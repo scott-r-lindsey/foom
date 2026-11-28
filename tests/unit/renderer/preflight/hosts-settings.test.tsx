@@ -49,6 +49,7 @@ const facts = {
 };
 const host = {
   host: "worker",
+  registrationId: "00000000-0000-4000-8000-000000000001",
   codeFolder: facts.codeFolder,
   foreignWorktrees: 2,
   foreignSessions: 1,
@@ -123,7 +124,7 @@ test("host setup maps every refusal to distinct fixed copy and validates unknown
     "host-key-changed": "show-host",
     "ssh-login-rejected": undefined,
     "ssh-unreachable": "refresh-host",
-    "agent-disabled": "local",
+    "agent-disabled": "global",
     "agent-missing": "local",
     "agent-prompt-unsupported": "choose-agent",
     "agent-discovery-failed": "local",
@@ -209,6 +210,8 @@ test("host setup filters repositories, keeps selected entries and surfaces launc
   expect(api).toHaveBeenLastCalledWith({
     action: "setup-agent",
     host: "worker",
+    registrationId: host.registrationId,
+    codeFolder: host.codeFolder,
     agent: "codex",
     repositories: ["/local/project"],
   });
@@ -235,6 +238,8 @@ test("host setup filters repositories, keeps selected entries and surfaces launc
   expect(api).toHaveBeenLastCalledWith({
     action: "setup-agent",
     host: "worker",
+    registrationId: host.registrationId,
+    codeFolder: host.codeFolder,
     agent: "claude",
     repositories: ["/local/site"],
   });
@@ -245,6 +250,7 @@ test("host setup filters repositories, keeps selected entries and surfaces launc
 
 test.each([
   ["agent-permission-conflict", "Open Agents settings"],
+  ["agent-disabled", "Open Agents settings"],
   ["agent-prompt-unsupported", "Choose another agent"],
   ["agent-bypass-cancelled", "Open Agents settings"],
   ["ssh-unreachable", "Refresh host"],
@@ -292,7 +298,7 @@ test.each([
   } else {
     expect(dialog.isConnected).toBe(false);
   }
-  if (failure === "agent-permission-conflict")
+  if (failure === "agent-permission-conflict" || failure === "agent-disabled")
     expect(openLocalAgents).toHaveBeenCalledWith("global");
   if (failure === "agent-bypass-cancelled") expect(openLocalAgents).toHaveBeenCalledWith("local");
   if (failure === "ssh-unreachable")
@@ -305,6 +311,53 @@ test.each([
     });
   if (failure === "host-key-changed")
     expect(screen.getByRole("button", { name: "Collapse worker" })).toBeTruthy();
+});
+
+test.each([
+  { registrationId: "00000000-0000-4000-8000-000000000002", nickname: "Replacement worker" },
+  { codeFolder: "/replacement" },
+])("host setup disables Start when live registration facts change (%j)", async (change) => {
+  const stream = viewStream();
+  const original = { ...host, nickname: "Former worker" };
+  stream.data.hosts = saved({ ...initial, hosts: [original] });
+  const api = vi.fn(() => Promise.resolve(stream.data.hosts));
+  render(
+    <HostsSettings
+      source={{ hosts: api, views: stream.api }}
+      headingRef={createRef()}
+      agents={{ codex: true }}
+      setupAgents={[
+        {
+          id: "codex",
+          path: "/fixture/codex",
+          version: "0.155.1",
+          hooks: false,
+          initialPrompt: true,
+          reason: "Fixture",
+        },
+      ]}
+      repositories={[{ path: "/repo", name: "Project" }]}
+    />,
+  );
+  const open = await screen.findByRole("button", { name: "Set up with an agent…" });
+  await waitFor(() => {
+    expect(open).toHaveProperty("disabled", false);
+  });
+  fireEvent.click(open);
+  const dialog = screen.getByRole("dialog", { name: "Set up Former worker with an agent" });
+  const start = within(dialog).getByRole("button", { name: "Start agent" });
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: "Project" }));
+  expect(start).toHaveProperty("disabled", false);
+  act(() => {
+    stream.data.hosts = saved({ ...initial, hosts: [{ ...original, ...change }] });
+    stream.push("hosts");
+  });
+  expect((await within(dialog).findByRole("alert")).textContent).toContain(
+    "The host registration changed.",
+  );
+  expect(start).toHaveProperty("disabled", true);
+  fireEvent.click(start);
+  expect(api).toHaveBeenCalledExactlyOnceWith({ action: "list" });
 });
 
 test("an empty setup dialog stays open on an interior click and closes on backdrop or Escape", async () => {
@@ -659,7 +712,7 @@ test.each(failures)(
 test("legacy and missing facts stay unknown; pending checks and rejected promises use fixed messages", async () => {
   const { api, unmount } = await mount({
     hosts: [
-      { host: "unchecked", codeFolder: "/code" },
+      { ...host, host: "unchecked", codeFolder: "/code", result: undefined },
       {
         ...host,
         result: {
@@ -1032,7 +1085,11 @@ test("inline host names validate, save without preflight, cancel and restore the
           entry.host === action.host
             ? action.nickname
               ? { ...entry, nickname: action.nickname }
-              : { host: entry.host, codeFolder: entry.codeFolder }
+              : {
+                  host: entry.host,
+                  codeFolder: entry.codeFolder,
+                  registrationId: entry.registrationId,
+                }
             : entry,
         ),
       };

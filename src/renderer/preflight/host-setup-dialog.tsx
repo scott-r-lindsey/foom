@@ -25,7 +25,7 @@ const failures: Record<HostSetupFailureReason, { text: string; recovery?: Recove
   "host-key-changed": { text: "The SSH host key changed.", recovery: "show-host" },
   "ssh-login-rejected": { text: "SSH rejected the login. Check your SSH credentials." },
   "ssh-unreachable": { text: "Could not reach the host over SSH.", recovery: "refresh-host" },
-  "agent-disabled": { text: "The local agent is turned off.", recovery: "local" },
+  "agent-disabled": { text: "The local agent is turned off.", recovery: "global" },
   "agent-missing": { text: "The local agent executable is unavailable.", recovery: "local" },
   "agent-prompt-unsupported": {
     text: "This agent cannot receive a setup brief.",
@@ -71,6 +71,7 @@ export function hostSetupFailurePresentation(value: unknown) {
 
 export function HostSetupDialog({
   host,
+  hostChanged,
   agents,
   defaultAgent,
   repositories,
@@ -81,6 +82,7 @@ export function HostSetupDialog({
   showHost,
 }: {
   host: string;
+  hostChanged: boolean;
   agents: readonly AgentInstallation[];
   defaultAgent: string | null;
   repositories: readonly Repository[];
@@ -102,7 +104,13 @@ export function HostSetupDialog({
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [filter, setFilter] = useState("");
   const [starting, setStarting] = useState(false);
-  const [failure, setFailure] = useState<ReturnType<typeof hostSetupFailurePresentation>>();
+  const [reason, setReason] = useState<HostSetupFailureReason>();
+  const stale = hostChanged || reason === "host-changed";
+  const failure = stale
+    ? failures["host-changed"]
+    : reason === undefined
+      ? undefined
+      : hostSetupFailurePresentation(reason);
   const chosen =
     agents.find(({ id }) => id === agent)?.id ??
     agents.find(({ id }) => id === defaultAgent)?.id ??
@@ -135,13 +143,13 @@ export function HostSetupDialog({
   };
   const launch = async () => {
     setStarting(true);
-    setFailure(undefined);
+    setReason(undefined);
     try {
-      const reason = await start(chosen, selection);
-      if (reason === undefined) close();
-      else setFailure(hostSetupFailurePresentation(reason));
+      const refusal = await start(chosen, selection);
+      if (refusal === undefined) close();
+      else setReason(refusal);
     } catch {
-      setFailure(hostSetupFailurePresentation(undefined));
+      setReason("launch-failed");
     } finally {
       setStarting(false);
     }
@@ -191,7 +199,7 @@ export function HostSetupDialog({
             disabled={starting}
             onChange={(event) => {
               setAgent(event.target.value);
-              setFailure(undefined);
+              if (!stale) setReason(undefined);
             }}
           >
             {agents.length === 0 && <option value="">No agents available</option>}
@@ -244,7 +252,7 @@ export function HostSetupDialog({
           <button
             type="button"
             className="primary"
-            disabled={starting || !chosen || !selection.length}
+            disabled={starting || stale || !chosen || !selection.length}
             onClick={() => {
               void launch();
             }}

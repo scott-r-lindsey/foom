@@ -612,7 +612,14 @@ test("setup agent IPC places the owned tile in the background and reveals it onl
   vi.spyOn(hosts, "startSetupAgent").mockResolvedValue("setup-id");
   const running = vi.spyOn(hosts, "setupAgentId").mockReturnValue(undefined);
   const place = vi.fn();
-  const input = { action: "setup-agent", host: "worker", agent: "codex", repositories: ["/repo"] };
+  const input = {
+    action: "setup-agent",
+    host: "worker",
+    registrationId: "00000000-0000-4000-8000-000000000001",
+    codeFolder: "/code",
+    agent: "codex",
+    repositories: ["/repo"],
+  };
   await expect(new Setup(deps).hosts(input)).resolves.toEqual({
     hosts: [],
     locations: [],
@@ -646,6 +653,10 @@ test.each([
   [new LaunchFailure("agent_unavailable"), "agent-missing"],
   [new LaunchFailure("host_busy"), "launch-failed"],
   [
+    new LocalLaunchRefusal("agent-provider-changed", "private manifest details"),
+    "agent-provider-changed",
+  ],
+  [
     new LocalLaunchRefusal("agent-bypass-cancelled", "private launch text"),
     "agent-bypass-cancelled",
   ],
@@ -670,7 +681,14 @@ test.each([
     placeHostSetupAgent: place,
   });
   await expect(
-    setup.hosts({ action: "setup-agent", host: "worker", agent: "codex", repositories: ["/repo"] }),
+    setup.hosts({
+      action: "setup-agent",
+      host: "worker",
+      registrationId: "00000000-0000-4000-8000-000000000001",
+      codeFolder: "/code",
+      agent: "codex",
+      repositories: ["/repo"],
+    }),
   ).resolves.toEqual({ ...hosts.state(), setupAgentFailure: reason });
   await expect(setup.hosts({ action: "progress" })).resolves.not.toHaveProperty(
     "setupAgentFailure",

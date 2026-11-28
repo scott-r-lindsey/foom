@@ -58,6 +58,7 @@ function fixture(initial = "global", initialHosts?: readonly HostRow[]) {
   const rows: readonly HostRow[] = initialHosts ?? [
     {
       host: "worker",
+      registrationId: "00000000-0000-4000-8000-000000000001",
       nickname: "Build",
       codeFolder: "/code",
       result: { ok: true, facts },
@@ -326,8 +327,13 @@ test("host cards show facts, reload only explicit targets and dispatch recipes",
 });
 test("offline and never-checked hosts expose cached state with disabled actions", async () => {
   const f = fixture("host:offline", [
-    { host: "offline", codeFolder: "/code", result: { ok: false, reason: "unreachable" } },
-    { host: "new", codeFolder: "/code" },
+    {
+      host: "offline",
+      registrationId: "00000000-0000-4000-8000-000000000001",
+      codeFolder: "/code",
+      result: { ok: false, reason: "unreachable" },
+    },
+    { host: "new", registrationId: "00000000-0000-4000-8000-000000000001", codeFolder: "/code" },
   ]);
   render(<f.View />);
   await screen.findByRole("option", { name: "offline · Offline" });
@@ -390,6 +396,7 @@ test("machine picker scales to twelve registered hosts and keeps navigation read
     Array.from({ length: 12 }, (_, index) => ({
       host: `machine-${String(index)}`,
       codeFolder: "/code",
+      registrationId: "00000000-0000-4000-8000-000000000001",
     })),
   );
   render(<f.View />);

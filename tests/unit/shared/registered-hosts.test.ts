@@ -24,8 +24,18 @@ export const facts = {
 };
 
 test("setup accepts only bounded unique repository selectors and registered-host action fields", () => {
-  const action = { action: "setup-agent", host: "worker", agent: "codex", repositories: ["/repo"] };
+  const action = {
+    action: "setup-agent",
+    host: "worker",
+    registrationId: "00000000-0000-4000-8000-000000000001",
+    codeFolder: "/code",
+    agent: "codex",
+    repositories: ["/repo"],
+  };
   expect(hostsAction(action)).toBe(true);
+  expect(hostsAction({ ...action, registrationId: undefined })).toBe(false);
+  expect(hostsAction({ ...action, registrationId: "worker" })).toBe(false);
+  expect(hostsAction({ ...action, codeFolder: "relative" })).toBe(false);
   expect(hostsAction({ action: "show-setup-agent", host: "worker", id: "setup-id" })).toBe(true);
   expect(hostsAction({ action: "show-setup-agent", host: "worker" })).toBe(false);
   expect(hostsAction({ ...action, prompt: "renderer text" })).toBe(false);

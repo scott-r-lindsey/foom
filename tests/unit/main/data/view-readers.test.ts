@@ -28,7 +28,14 @@ const result: HostResult = {
 };
 function fixture() {
   let hosts: HostsState = {
-    hosts: [{ host: "worker", codeFolder: "/code", result }],
+    hosts: [
+      {
+        host: "worker",
+        registrationId: "00000000-0000-4000-8000-000000000001",
+        codeFolder: "/code",
+        result,
+      },
+    ],
     locations: [],
   };
   const owners: ViewOwners = {
@@ -94,11 +101,27 @@ test("remote agents are observations of registered hosts and never invoke discov
   expect(f.owners.agents).not.toHaveBeenCalled();
   expect(() => f.read("agents", { machine: "host:foreign" })).toThrow("Unknown machine");
   f.hosts({
-    hosts: [{ host: "worker", codeFolder: "/code", result: { ok: false, reason: "unreachable" } }],
+    hosts: [
+      {
+        host: "worker",
+        registrationId: "00000000-0000-4000-8000-000000000001",
+        codeFolder: "/code",
+        result: { ok: false, reason: "unreachable" },
+      },
+    ],
     locations: [],
   });
   expect(await f.read("agents", { machine: "host:worker" })).toMatchObject({ agents: [] });
-  f.hosts({ hosts: [{ host: "worker", codeFolder: "/code" }], locations: [] });
+  f.hosts({
+    hosts: [
+      {
+        host: "worker",
+        registrationId: "00000000-0000-4000-8000-000000000001",
+        codeFolder: "/code",
+      },
+    ],
+    locations: [],
+  });
   expect(await f.read("agents", { machine: "host:worker" })).toMatchObject({ agents: [] });
 });
 

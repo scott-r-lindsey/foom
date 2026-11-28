@@ -1,6 +1,10 @@
 import { ApplicationError } from "../../shared/application-errors";
 import { imagePasteRecipient } from "../../shared/image-paste";
-import { LaunchFailure, LocalLaunchRefusal } from "../../shared/launch-failure";
+import {
+  LaunchFailure,
+  LocalLaunchRefusal,
+  validateLaunchProvider,
+} from "../../shared/launch-failure";
 import { ControlError } from "../../shared/control-validation";
 import { remoteAgentTarget } from "../terminals/remote-bootstrap";
 import { launchRemoteChild, type RemoteHooks } from "./remote-launch";
@@ -324,17 +328,7 @@ export class AgentService {
 
   private async start(request: AgentLaunch): Promise<AgentLaunched> {
     const provider = agentProvider(request.agent);
-    const validateProvider = async () => {
-      try {
-        await provider.validate?.();
-      } catch (error) {
-        throw new LocalLaunchRefusal(
-          "agent-provider-changed",
-          error instanceof Error ? error.message : "Agent plugin changed. Review it again.",
-          { cause: error },
-        );
-      }
-    };
+    const validateProvider = () => validateLaunchProvider(() => provider.validate?.());
     await validateProvider();
     const defaults = selectedArguments(
       provider.model,

@@ -55,3 +55,15 @@ export class LocalLaunchRefusal extends Error {
     super(message, options);
   }
 }
+
+export async function validateLaunchProvider(validate: () => Promise<void> | undefined) {
+  try {
+    await validate();
+  } catch (error) {
+    throw new LocalLaunchRefusal(
+      "agent-provider-changed",
+      error instanceof Error ? error.message : "Agent plugin changed. Review it again.",
+      { cause: error },
+    );
+  }
+}

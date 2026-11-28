@@ -104,11 +104,18 @@ beforeEach(() => {
   hosts = new Hosts(store, () => repositories, "0.1.0", run, undefined, undefined, checkSetupSsh);
 });
 
+function setupTarget() {
+  const entry = hosts.state().hosts.find(({ host }) => host === "worker");
+  if (!entry) throw new Error("Missing fixture registration");
+  const { host, registrationId, codeFolder } = entry;
+  return { host, registrationId, codeFolder };
+}
+
 test("a setup brief uses registered origins and rechecks exactly once even on an immediate exit", async () => {
   settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
   const input = {
     action: "setup-agent" as const,
-    host: "worker",
+    ...setupTarget(),
     agent: "codex",
     repositories: ["/local/repo"],
   };
@@ -146,7 +153,7 @@ test("setup refuses stale selections and unsafe origins and releases failed star
   settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
   const input = {
     action: "setup-agent" as const,
-    host: "worker",
+    ...setupTarget(),
     agent: "codex",
     repositories: ["/local/repo"],
   };
@@ -172,17 +179,19 @@ test("setup refuses stale selections and unsafe origins and releases failed star
 });
 
 test("setup distinguishes an invalid host, disabled agent, cancellation and oversized brief", async () => {
+  settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
   const input = {
     action: "setup-agent" as const,
-    host: "worker",
+    ...setupTarget(),
     agent: "codex",
     repositories: ["/local/repo"],
   };
   const launch = vi.fn<Parameters<Hosts["startSetupAgent"]>[1]>();
-  await expect(hosts.startSetupAgent(input, launch)).rejects.toMatchObject({
+  await expect(
+    hosts.startSetupAgent({ ...input, host: "unregistered" }, launch),
+  ).rejects.toMatchObject({
     reason: "host-changed",
   });
-  settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
   await expect(hosts.startSetupAgent(input, launch, AbortSignal.abort())).rejects.toMatchObject({
     reason: "setup-cancelled",
   });
@@ -209,7 +218,7 @@ test.each([
   const launch = vi.fn<Parameters<Hosts["startSetupAgent"]>[1]>();
   await expect(
     hosts.startSetupAgent(
-      { action: "setup-agent", host: "worker", agent: "codex", repositories: ["/local/repo"] },
+      { action: "setup-agent", ...setupTarget(), agent: "codex", repositories: ["/local/repo"] },
       launch,
     ),
   ).rejects.toMatchObject({ reason: code });
@@ -257,7 +266,7 @@ test.each([true, false])(
     });
     const launch = vi.fn<Parameters<Hosts["startSetupAgent"]>[1]>().mockResolvedValue(undefined);
     const starting = hosts.startSetupAgent(
-      { action: "setup-agent", host: "worker", agent: "codex", repositories: ["/local/repo"] },
+      { action: "setup-agent", ...setupTarget(), agent: "codex", repositories: ["/local/repo"] },
       launch,
     );
     await probing.promise;
@@ -297,7 +306,7 @@ test("a launch SSH refusal remains visible and retries saving the completed row"
   store.update.mockRejectedValueOnce(new Error("fixture SSH row write failure"));
   await expect(
     hosts.startSetupAgent(
-      { action: "setup-agent", host: "worker", agent: "codex", repositories: ["/local/repo"] },
+      { action: "setup-agent", ...setupTarget(), agent: "codex", repositories: ["/local/repo"] },
       () => Promise.reject(new Error("unexpected launch")),
     ),
   ).rejects.toMatchObject({ reason: "host-key-changed" });
@@ -374,7 +383,7 @@ test("destroying the IPC sender cancels setup SSH and prevents agent dispatch", 
     if (!invoke) throw new Error("Missing setup host handler");
     const launching = invoke(event, {
       action: "setup-agent",
-      host: "worker",
+      ...setupTarget(),
       agent: "codex",
       repositories: ["/local/repo"],
     });
@@ -404,7 +413,7 @@ test("setup cancellation during Git origin discovery stops the remaining lookups
   const launch = vi.fn<Parameters<Hosts["startSetupAgent"]>[1]>().mockResolvedValue(undefined);
   const input = {
     action: "setup-agent",
-    host: "worker",
+    ...setupTarget(),
     agent: "codex",
     repositories: ["/local/repo", "/local/second"],
   } as const;
@@ -448,7 +457,7 @@ test("closing the setup window releases the reservation while scanAgents is stil
   };
   const input = {
     action: "setup-agent",
-    host: "worker",
+    ...setupTarget(),
     agent: "codex",
     repositories: ["/local/repo"],
   } as const;
@@ -472,7 +481,7 @@ test("a replacement registration can start setup before the removed host's tile 
   settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
   const input = {
     action: "setup-agent" as const,
-    host: "worker",
+    ...setupTarget(),
     agent: "codex",
     repositories: ["/local/repo"],
   };
@@ -482,7 +491,14 @@ test("a replacement registration can start setup before the removed host's tile 
   await hosts.action({ action: "add", host: "worker", codeFolder: facts.codeFolder });
   expect(hosts.setupAgentId("worker")).toBeUndefined();
   expect(hosts.state().hosts[0]?.setupAgent).toBeUndefined();
-  const replacement = await hosts.startSetupAgent(input, launch);
+  mock.execute.mockClear();
+  checkSetupSsh.mockClear();
+  await expect(hosts.startSetupAgent(input, launch)).rejects.toMatchObject({
+    reason: "host-changed",
+  });
+  expect(mock.execute).not.toHaveBeenCalled();
+  expect(checkSetupSsh).not.toHaveBeenCalled();
+  const replacement = await hosts.startSetupAgent({ ...input, ...setupTarget() }, launch);
   expect(replacement).not.toBe(id);
   run.mockClear();
   await hosts.setupAgentExited(id, true);
@@ -495,7 +511,7 @@ test("a replacement registration can start setup before the removed host's tile 
 test("setup exit checks the code folder committed by an in-flight change", async () => {
   settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
   const id = await hosts.startSetupAgent(
-    { action: "setup-agent", host: "worker", agent: "codex", repositories: ["/local/repo"] },
+    { action: "setup-agent", ...setupTarget(), agent: "codex", repositories: ["/local/repo"] },
     () => Promise.resolve(),
   );
   const codeFolder = "/home/worker/new-folder";

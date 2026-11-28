@@ -226,7 +226,15 @@ if ((args.at(-1) === 'uname -s; uname -m' || args.at(-1).includes('FOOM-PROBED')
  return;
 }
 if ((args.at(-1) === 'uname -s; uname -m' || args.at(-1).includes('FOOM-PROBED')) && current.remoteHostKeyExit) { process.stderr.write('No ED25519 host key is known for fixture-cloud and you have requested strict checking.\\nHost key verification failed.\\n'); process.exit(current.remoteHostKeyExit); }
-if (args.at(-1) === 'uname -s; uname -m') { process.stdout.write(${JSON.stringify(`${platform === "darwin" ? "Darwin" : "Linux"}\n${process.arch === "x64" ? "x86_64" : platform === "darwin" ? "arm64" : "aarch64"}\n`)}); process.exit(0); }
+if (args.at(-1) === 'uname -s; uname -m') {
+ const sendPlatform = () => { process.stdout.write(${JSON.stringify(`${platform === "darwin" ? "Darwin" : "Linux"}\n${process.arch === "x64" ? "x86_64" : platform === "darwin" ? "arm64" : "aarch64"}\n`)}); process.exit(0); };
+ if (current.holdSetupSsh && args.includes('ControlPath=none')) {
+  appendFileSync(${JSON.stringify(calls)},JSON.stringify({host,phase:'setup-ssh-held'})+'\\n');
+  setInterval(() => { if(!JSON.parse(require('node:fs').readFileSync(${JSON.stringify(scenario)},'utf8')).holdSetupSsh) sendPlatform(); },20);
+  return;
+ }
+ sendPlatform();
+}
 // Standalone fixed libc preflight has no daemon protocol handshake.
 if (args.at(-1).includes('FOOM-LIBC-UNSUPPORTED') && !args.at(-1).includes('FOOM-READY') && !args.at(-1).includes('FOOM-PROBED')) {
  if (current.libcKeyChanged) { clientError('@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\\nHost key verification failed.\\n'); process.exit(255); }
@@ -601,9 +609,13 @@ test("Hosts setup agent dialog launches locally, keeps Settings open and recheck
   const request = async (extra = {}) =>
     page.evaluate(async (extra) => {
       const { repositories } = await window.desktop.workspace();
+      const { hosts } = await window.desktop.hosts({ action: "progress" });
+      const { registrationId, codeFolder } = hosts.find(({ host }) => host === "fixture-cloud");
       return window.desktop.hosts({
         action: "setup-agent",
         host: "fixture-cloud",
+        registrationId,
+        codeFolder,
         agent: "codex",
         repositories: [repositories[0].path],
         ...extra,
@@ -706,6 +718,99 @@ test("Hosts setup agent dialog launches locally, keeps Settings open and recheck
   await expect(ssh.getByText("Host key not trusted", { exact: true })).toBeVisible();
   await expect(ssh.getByRole("button", { name: "Trust host key…", exact: true })).toBeEnabled();
   await expect(action).toHaveCount(0);
+});
+
+test("Hosts setup refuses replaced registrations and routes disabled agents to Global", {
+  skip: process.platform === "win32",
+  timeout: deadline(60000),
+}, async (context) => {
+  const { app, page, card, navigation, updateScenario, calls } = await hostsFixture(
+    context,
+    false,
+    {},
+    { setupAgent: true },
+  );
+  const setupButton = () => card.getByRole("button", { name: "Set up with an agent…" });
+  const dialog = page.getByRole("dialog", { name: /^Set up .* with an agent$/u });
+  const start = dialog.getByRole("button", { name: "Start agent" });
+  const repository = dialog.getByRole("checkbox", { name: "shell-fixture" });
+
+  const stale = await page.evaluate(async () => {
+    const host = "fixture-cloud";
+    const { hosts } = await window.desktop.hosts({
+      action: "rename",
+      host,
+      nickname: "Former worker",
+    });
+    const { registrationId, codeFolder } = hosts.find((entry) => entry.host === host);
+    const { repositories } = await window.desktop.workspace();
+    return { host, registrationId, codeFolder, repositories: [repositories[0].path] };
+  });
+  await expect(
+    card.getByRole("button", { name: /^(Expand|Collapse) Former worker$/u }),
+  ).toBeVisible();
+  await setupButton().click();
+  await expect(dialog).toHaveAccessibleName("Set up Former worker with an agent");
+  await repository.check();
+  await expect(start).toBeEnabled();
+  const current = await page.evaluate(async ({ host, codeFolder }) => {
+    await window.desktop.hosts({ action: "remove", host });
+    const { hosts } = await window.desktop.hosts({
+      action: "add",
+      host,
+      codeFolder,
+      nickname: "Replacement worker",
+    });
+    return hosts.find((entry) => entry.host === host);
+  }, stale);
+  assert.notEqual(current.registrationId, stale.registrationId);
+  const refusal = await page.evaluate(
+    (target) => window.desktop.hosts({ action: "setup-agent", agent: "codex", ...target }),
+    stale,
+  );
+  assert.equal(refusal.setupAgentFailure, "host-changed");
+  await expect(dialog).toHaveAccessibleName("Set up Former worker with an agent");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "The host registration changed. Reopen setup from Hosts.",
+  );
+  await expect(start).toBeDisabled();
+  await captureHosts(app, page, "1378/setup-host-changed", dialog);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await page.evaluate(
+    ({ host, codeFolder }) => window.desktop.hosts({ action: "preflight", host, codeFolder }),
+    current,
+  );
+  await setupButton().click();
+  await expect(dialog).toHaveAccessibleName("Set up Replacement worker with an agent");
+  await dialog.getByRole("combobox", { name: "Agent" }).selectOption("claude");
+  await repository.check();
+  // Pause the SSH admission after Start so enablement can change before dispatch.
+  const sshBefore = (await readFile(calls, "utf8")).length;
+  await updateScenario({ holdSetupSsh: true });
+  await start.click();
+  await expect
+    .poll(async () => (await readFile(calls, "utf8")).slice(sshBefore))
+    .toContain('"phase":"setup-ssh-held"');
+  await page.evaluate(async () => {
+    const { settings } = await window.desktop.setupState();
+    await window.desktop.saveSetup({ agents: { ...settings.agents, claude: false } });
+  });
+  await updateScenario({});
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("The local agent is turned off.");
+  await captureHosts(app, page, "1378/setup-agent-disabled", dialog);
+  await alert.getByRole("button", { name: "Open Agents settings" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(navigation.getByRole("button", { name: "Agents", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Global", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const enable = page.getByRole("checkbox", { name: "Enable Claude Code", exact: true });
+  await expect(enable).toBeVisible();
+  await expect(enable).not.toBeChecked();
+  await captureHosts(app, page, "1378/setup-agent-enable", page.locator(".agents-scoped"));
 });
 
 test("Hosts setup can start local Claude Code for an unavailable remote machine", {

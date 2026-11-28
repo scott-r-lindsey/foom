@@ -186,7 +186,7 @@ interface HostSetupRun {
 
 type HostOperation =
   | Exclude<HostsAction, { action: "setup-agent" | "show-setup-agent" }>
-  | { action: "setup-recheck"; host: string; registration: symbol };
+  | { action: "setup-recheck"; host: string; registration: string };
 
 export class HostSetupRefusal extends Error {
   constructor(readonly reason: HostSetupFailureReason) {
@@ -196,12 +196,12 @@ export class HostSetupRefusal extends Error {
 
 export class Hosts {
   private readonly setupAgents = new Map<string, HostSetupRun>();
-  private readonly registrationIds = new Map<string, symbol>();
+  private readonly registrationIds = new Map<string, string>();
 
-  private registrationId(host: string): symbol {
+  private registrationId(host: string): string {
     const current = this.registrationIds.get(host);
     if (current) return current;
-    const id = Symbol();
+    const id = randomUUID();
     this.registrationIds.set(host, id);
     return id;
   }
@@ -224,15 +224,14 @@ export class Hosts {
     const signal = windowSignal
       ? AbortSignal.any([this.cancellation.signal, windowSignal])
       : this.cancellation.signal;
-    const { host, agent, repositories } = input;
-    const findRegistration = (folder?: string) => {
+    const { host, registrationId, codeFolder, agent, repositories } = input;
+    const findRegistration = () => {
       const entry = this.store.get().registeredHosts?.find((entry) => entry.host === host);
-      if (!entry || (folder !== undefined && entry.codeFolder !== folder))
+      if (!entry || entry.codeFolder !== codeFolder || this.registrationId(host) !== registrationId)
         throw new HostSetupRefusal("host-changed");
       return entry;
     };
     findRegistration();
-    const registrationId = this.registrationId(host);
     const provider = agentProviders().find((provider) => provider.id === agent);
     if (!provider) throw new HostSetupRefusal("agent-provider-changed");
     if (this.setupAgents.has(host)) throw new HostSetupRefusal("setup-running");
@@ -260,9 +259,8 @@ export class Hosts {
       const registration = findRegistration();
       const validate = (dispatch?: true) => {
         if (signal.aborted) throw new HostSetupRefusal("setup-cancelled");
-        findRegistration(registration.codeFolder);
-        if (this.registrationIds.get(host) !== registrationId || this.setupAgents.get(host) !== run)
-          throw new HostSetupRefusal("host-changed");
+        findRegistration();
+        if (this.setupAgents.get(host) !== run) throw new HostSetupRefusal("host-changed");
         if (this.store.get().agents[agent] !== true) throw new HostSetupRefusal("agent-disabled");
         if (agentProviders().find((entry) => entry.id === agent) !== provider)
           throw new HostSetupRefusal("agent-provider-changed");
@@ -1068,6 +1066,7 @@ export class Hosts {
         const setupAgent = this.setupAgents.get(host.host);
         return {
           ...host,
+          registrationId: this.registrationId(host.host),
           ...(setupAgent?.started
             ? { setupAgent: { id: setupAgent.id, name: setupAgent.name } }
             : {}),

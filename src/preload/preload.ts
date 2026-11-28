@@ -719,6 +719,8 @@ const validHostsState: Validator<HostInventoryState> = shape({
   recipeFailure: either(absent, literal("recipe-unavailable")),
   hosts: array(
     shape({
+      registrationId: (value): value is string =>
+        typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(value),
       setupAgent: either(
         absent,
         shape({

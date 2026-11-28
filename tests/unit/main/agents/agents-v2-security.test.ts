@@ -1,5 +1,6 @@
 import {
   enabledAgentService,
+  binding,
   cleanup,
   create,
   launchIdentity,
@@ -9,6 +10,9 @@ import {
   agentFixture,
   versions,
 } from "./agents-fixture";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { AgyPlugin } from "../../../../src/main/agents/agy-plugin";
@@ -21,6 +25,9 @@ import {
 import { bypassConsentIdentity } from "../../../../src/main/agents/default-arguments";
 import codexManifest from "../../../../src/shared/bundled-agents/codex.json";
 import { hostRequest } from "../../../../src/shared/terminal-host-protocol";
+import { ConfigCatalog } from "../../../../src/main/config/catalog";
+import { ConfigFiles } from "../../../../src/main/config/files";
+import externalManifest from "../../../fixtures/agent-plugins-v2/external.json";
 
 it("requires human acknowledgement to launch Codex with the bypass alias", async () => {
   const confirm = vi.fn(() => Promise.resolve(false));
@@ -228,6 +235,44 @@ it("v2 revokes launch on approval races, disposal and failed version/help probes
   await expect(
     agentFixture.service.launch({ ...request, agent: parsed.model.id, prompt: "task" }),
   ).rejects.toThrow("cannot take");
+});
+
+it("v2 classifies a config manifest edit during hook preparation as a provider change", async () => {
+  const root = await mkdtemp(join(tmpdir(), "foom-launch-manifest-"));
+  const manifest = {
+    ...externalManifest,
+    launch: { ...externalManifest.launch, prompt: { arguments: ["--prompt", "{prompt}"] } },
+  };
+  const hooks = Promise.withResolvers<typeof binding>();
+  const preparing = Promise.withResolvers<undefined>();
+  try {
+    const files = new ConfigFiles({ root });
+    const path = files.path(`agents/${manifest.id}.json`);
+    await mkdir(files.path("agents"));
+    await writeFile(path, JSON.stringify(manifest));
+    const catalog = new ConfigCatalog(files, new Map(), () => false, {
+      applyPlugins: replaceConfigProviders,
+    });
+    await catalog.scanPlugins();
+    versions[manifest.id] = "fixture 1.2.3";
+    const service = enabledAgentService({ listWorktrees, launchIdentity }, { create }, () => {
+      preparing.resolve(undefined);
+      return hooks.promise;
+    });
+    agentFixture.service = service;
+    await service.scan({ [manifest.id]: true });
+    const launch = service.launch({ ...request, agent: manifest.id, prompt: "Set up host" });
+    const refused = expect(launch).rejects.toMatchObject({ reason: "agent-provider-changed" });
+    await Promise.race([preparing.promise, launch]);
+    await writeFile(path, JSON.stringify({ ...manifest, name: "Edited fixture" }));
+    hooks.resolve(binding);
+    await refused;
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
+  } finally {
+    hooks.resolve(binding);
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 it("v2 revokes control credentials before removing launch resources on release, early exit and spawn failure", async () => {

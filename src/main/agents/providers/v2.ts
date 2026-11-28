@@ -1,4 +1,4 @@
-import { LocalLaunchRefusal } from "../../../shared/launch-failure";
+import { LocalLaunchRefusal, validateLaunchProvider } from "../../../shared/launch-failure";
 import {
   applyPermissionArguments,
   availablePermissionLevels,
@@ -178,7 +178,7 @@ export function v2Provider(
       binding,
       permissionLevel,
     ): Promise<PreparedLaunch> {
-      await validate();
+      await validateLaunchProvider(validate);
       const probe = probes.get(installation.path ?? "");
       const configGreeting = configSession && request.conversationId === undefined;
       const setupStatus =

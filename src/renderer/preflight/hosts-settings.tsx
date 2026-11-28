@@ -821,7 +821,16 @@ export function HostsSettings({
     () => source.hosts?.({ action: "list" }) ?? Promise.resolve(EMPTY_HOSTS),
   );
   const [state, setState] = useViewState(hostsQuery, EMPTY_HOSTS);
-  const [setupEntry, setSetupEntry] = useState<Pick<HostRow, "host" | "nickname">>();
+  const [setupEntry, setSetupEntry] =
+    useState<Pick<HostRow, "host" | "nickname" | "registrationId" | "codeFolder">>();
+  const currentSetupEntry =
+    setupEntry &&
+    state.hosts.find(
+      (entry) =>
+        entry.host === setupEntry.host &&
+        entry.registrationId === setupEntry.registrationId &&
+        entry.codeFolder === setupEntry.codeFolder,
+    );
   const [checks, setChecks] = useState<ReadonlyMap<string, HostPreflight>>(
     () => new Map<string, HostPreflight>(),
   );
@@ -1762,7 +1771,8 @@ export function HostsSettings({
       })}
       {api && setupEntry && (
         <HostSetupDialog
-          host={hostDisplayName(setupEntry)}
+          host={hostDisplayName(currentSetupEntry ?? setupEntry)}
+          hostChanged={!currentSetupEntry}
           agents={(setupAgents ?? []).filter(
             (agent) => agent.path && agent.initialPrompt && agents?.[agent.id] === true,
           )}
@@ -1784,14 +1794,19 @@ export function HostsSettings({
           }}
           refreshHost={() => {
             setSetupEntry(undefined);
-            const host = state.hosts.find(({ host }) => host === setupEntry.host);
-            if (host)
-              void act({ action: "preflight", host: host.host, codeFolder: host.codeFolder });
+            if (currentSetupEntry)
+              void act({
+                action: "preflight",
+                host: currentSetupEntry.host,
+                codeFolder: currentSetupEntry.codeFolder,
+              });
           }}
           start={async (agent, repositories) => {
             const { setupAgentFailure, ...next } = await api({
               action: "setup-agent",
               host: setupEntry.host,
+              registrationId: setupEntry.registrationId,
+              codeFolder: setupEntry.codeFolder,
               agent,
               repositories,
             });

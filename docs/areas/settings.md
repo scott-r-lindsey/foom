@@ -210,8 +210,10 @@ creation is explicit; checkout operations still require a canonical approved fol
 
 The **Set up with an agent…** dialog shows a single refusal message below its
 buttons. Where applicable the message opens local or global Agents settings,
-focuses the agent picker, shows the SSH row or rechecks the host. Main returns a
-fixed refusal code to the setup action only. The sandboxed preload allowlists
+focuses the agent picker, shows the SSH row or rechecks the host. A disabled
+agent opens Global, where it can be enabled. A removed or replaced registration
+or changed code folder requires reopening the dialog for the current destination.
+Main returns a fixed refusal code to the setup action only. The sandboxed preload allowlists
 the code and the renderer validates it before choosing display text. See
 [host setup](hosts.md#set-up-with-an-agent-1263).
 
