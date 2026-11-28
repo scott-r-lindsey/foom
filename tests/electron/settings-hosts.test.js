@@ -3946,7 +3946,14 @@ test("Hosts preload rejects an unversioned live SSH pass", {
       repositories: [],
     };
     const state = {
-      hosts: [{ host: "worker", codeFolder: "/code", observation: { checkedAt: 1, preflight } }],
+      hosts: [
+        {
+          host: "worker",
+          registrationId: "00000000-0000-4000-8000-000000000001",
+          codeFolder: "/code",
+          observation: { checkedAt: 1, preflight },
+        },
+      ],
       locations: [],
     };
     ipcMain.removeHandler("setup:hosts");

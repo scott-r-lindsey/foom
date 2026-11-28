@@ -183,6 +183,11 @@ it("v2 checks final environment bypass on every launch, redacts values, and reje
   ).rejects.toThrow("without MCP");
   validate.mockRejectedValue(Error("Agent plugin changed"));
   await expect(agentFixture.service.launch(v2Request)).rejects.toThrow("changed");
+  validate.mockRejectedValue("private validator detail");
+  await expect(agentFixture.service.launch(v2Request)).rejects.toMatchObject({
+    reason: "agent-provider-changed",
+    message: "Agent plugin changed. Review it again.",
+  });
 });
 
 it("v2 revokes launch on approval races, disposal and failed version/help probes", async () => {
