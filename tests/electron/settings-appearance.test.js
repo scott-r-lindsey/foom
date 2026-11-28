@@ -1816,6 +1816,8 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
 
     assertAccent(await measureAccent());
     const titleArt = header.locator('[data-theme-art="tile-header"]');
+    await expect(header).toHaveAttribute("data-header-art", "true");
+    await expect(header).toHaveCSS("isolation", "isolate");
     await expect(titleArt).toHaveCSS(
       "background-image",
       `url("${source(images["tile-header"][0])}")`,
@@ -1960,6 +1962,23 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
     JSON.stringify({ ...narrowTheme, images: { empty: narrowTheme.images.empty } }),
   );
   await expect(exitedHeader.locator('[data-theme-art="tile-header"]')).toHaveCount(0);
+  await expect(exitedHeader).not.toHaveAttribute("data-header-art");
+  // A child alone must not activate header-art CSS. Relational matching made
+  // Chromium re-evaluate these rules even on boards using the built-in theme.
+  assert.equal(
+    await exitedHeader.evaluate((element) => {
+      const decoration = document.createElement("div");
+      decoration.className = "theme-art";
+      decoration.hidden = true;
+      element.prepend(decoration);
+      try {
+        return getComputedStyle(element).isolation;
+      } finally {
+        decoration.remove();
+      }
+    }),
+    "auto",
+  );
   assert.deepEqual(await measureHeader(), decoratedHeader);
   assert.deepEqual(decoratedHeader, { height: 30, width: 64 });
   await narrowWidth.evaluate((style) => style.remove());

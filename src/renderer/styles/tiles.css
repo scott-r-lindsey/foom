@@ -930,7 +930,9 @@
   min-height: calc(2 * var(--tile-padding));
   transform: translateY(calc(-1 * var(--tile-padding)));
 }
-.tile-title:has(> .theme-art) {
+/* Match artwork on the header itself. Relational matching here slows down
+   Chromium style invalidation while terminal views release their WebGL contexts. */
+.tile-title[data-header-art] {
   position: relative;
   isolation: isolate;
 }
@@ -942,7 +944,7 @@
   display: flex;
   flex: none;
 }
-.tile-title:has(> .theme-art)
+.tile-title[data-header-art]
   :is(
     .tile-exit-status,
     .preview-glyph,
@@ -953,7 +955,7 @@
   ) {
   background-color: var(--surface);
 }
-.tile-title:has(> .theme-art) .tile-light-backing::before {
+.tile-title[data-header-art] .tile-light-backing::before {
   content: "";
   position: absolute;
   z-index: -1;
@@ -963,12 +965,12 @@
   pointer-events: none;
 }
 .terminal-tile:not(:hover, :focus-within, [data-focused="true"])
-  .tile-title:has(> .theme-art)
+  .tile-title[data-header-art]
   .tile-controls {
   opacity: 1;
 }
 .terminal-tile:not(:hover, :focus-within, [data-focused="true"])
-  .tile-title:has(> .theme-art)
+  .tile-title[data-header-art]
   .tile-controls:not(:has(.preview-reload))
   button {
   opacity: 0;
