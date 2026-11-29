@@ -14,11 +14,15 @@ const run = promisify(execFile);
 let directory = "";
 let cleanupDetachedRead: (() => Promise<void>) | undefined;
 afterEach(async () => {
+  // A timed-out hook can finish after the next test starts.
+  const fixtureDirectory = directory;
+  const cleanup = cleanupDetachedRead;
+  directory = "";
+  cleanupDetachedRead = undefined;
   try {
-    await cleanupDetachedRead?.();
+    await cleanup?.();
   } finally {
-    cleanupDetachedRead = undefined;
-    if (directory) await rm(directory, { recursive: true, force: true });
+    if (fixtureDirectory) await rm(fixtureDirectory, { recursive: true, force: true });
   }
 });
 
