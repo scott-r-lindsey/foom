@@ -86,9 +86,9 @@ Settings starts at 760 × 710 at 100% on the opener's display. Its geometry is
 validated and stored separately in private `settings-window.json`; saved
 coordinates are clamped to an available display. Foom restores board windows
 at launch and restores the Settings geometry when requested. Settings shares
-the app-wide interface scale. Foom saves the scale of the normal bounds with
-the geometry, so changes to the shared scale while Settings is closed preserve
-its size at 100%.
+the app-wide interface scale. Foom saves the scale of the normal bounds and the
+content size at 100%. Display clamping and shared scale changes while Settings
+is closed preserve that content size.
 
 The macOS app menu exposes Settings even when all boards are closed. On Linux
 and Windows, closing the last board requests app quit while Settings is open.

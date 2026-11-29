@@ -74,6 +74,24 @@ test("starts through the dedicated channel and validates the response", async ()
   mock.invoke.mockRejectedValue(new Error("spawn failed"));
   await expect(api.create(80, 24)).rejects.toThrow("spawn failed");
 });
+
+test("a new board receives the config launcher request sent before its renderer subscribes", async () => {
+  const api = await bridge(true);
+  const handler = mock.on.mock.calls.find(
+    ([channel]) => channel === "settings:config-launchers",
+  )?.[1];
+  handler?.({});
+  const open = vi.fn();
+  const stop = api.settingsWindow?.onConfigLaunchers(open);
+  expect(open).toHaveBeenCalledOnce();
+  handler?.({});
+  handler?.({}, "unexpected");
+  expect(open).toHaveBeenCalledTimes(2);
+  stop?.();
+  const reopened = vi.fn();
+  api.settingsWindow?.onConfigLaunchers(reopened);
+  expect(reopened).not.toHaveBeenCalled();
+});
 test("chunks large pastes and forwards resize and flow control", async () => {
   const api = await bridge();
   api.input("one", "x".repeat(65537));

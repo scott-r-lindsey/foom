@@ -984,7 +984,9 @@ export class ConfigService {
         const proposal = current ? await this.inspectSettings(current) : null;
         const committed = await this.files.withSettingsLock(async () => {
           if (current && !(await this.matchesSettings(current, proposal?.selection))) return false;
-          if (baseline) verifyArgumentBaseline(proposal?.values.agentArguments, baseline);
+          // The editor displays the applied arguments. A held file proposal
+          // can be replaced for this provider by an explicit Settings save.
+          if (baseline) verifyArgumentBaseline(this.liveValues?.agentArguments, baseline);
           await this.writeSettingsLocked(
             patch,
             proposal,

@@ -186,6 +186,24 @@ test("Settings can open from the macOS menu with no board", {
   assert.equal(await app.evaluate(({ app }) => app.isReady()), true);
 });
 
+test("the first Settings config-agent click opens the panel in a new board", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const board = await boardPage(app);
+  const settings = await openSettings(app, board, "appearance");
+  await app.evaluate(({ BrowserWindow }) => {
+    // Simulate the windowless macOS board state without requesting app quit.
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .destroy();
+  });
+  await expect.poll(() => board.isClosed()).toBe(true);
+  await settings.getByRole("button", { name: "config agent", exact: true }).first().click();
+  const opened = await boardPage(app);
+  await expect(
+    opened.getByRole("dialog", { name: "Foom config details and commands" }),
+  ).toBeVisible();
+});
+
 test("Settings restores its own size and clamps a saved off-screen origin", async (context) => {
   const { readFile, writeFile } = require("node:fs/promises");
   const { join } = require("node:path");
@@ -248,6 +266,31 @@ test("Settings restores its own size and clamps a saved off-screen origin", asyn
   assert.ok(
     Math.abs(reset.height - saved.height) <= 2,
     `reset height ${reset.height}, saved ${saved.height}`,
+  );
+
+  await zoomed.evaluate(() => window.desktop.saveSetup({ interfaceScale: 300 }));
+  await app.evaluate(({ BrowserWindow }, url) => {
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL() === url)
+      .close();
+  }, settingsUrl);
+  await expect.poll(() => zoomed.isClosed()).toBe(true);
+  const clamped = await openSettings(app, board);
+  await clamped.evaluate(() => window.desktop.saveSetup({ interfaceScale: 100 }));
+  const restored = await app.evaluate(
+    ({ BrowserWindow }, url) =>
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.getURL() === url)
+        .getNormalBounds(),
+    settingsUrl,
+  );
+  assert.ok(
+    Math.abs(restored.width - saved.width) <= 2,
+    `restored width ${restored.width}, saved ${saved.width}`,
+  );
+  assert.ok(
+    Math.abs(restored.height - saved.height) <= 2,
+    `restored height ${restored.height}, saved ${saved.height}`,
   );
 });
 

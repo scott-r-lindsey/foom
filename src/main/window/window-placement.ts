@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SCALES } from "../../shared/config-settings";
+import type { Size } from "./appearance";
 
 export interface WindowPlacement {
   id: string;
@@ -10,10 +11,20 @@ export interface WindowPlacement {
   maximized: boolean;
   /** Zoom of saved Settings bounds, also accepted for legacy board migration. */
   scale?: number;
+  /** Settings content size at 100%, before display constraints. */
+  baseContentSize?: Size;
 }
 export interface DisplayArea {
   id: number;
   workArea: WindowPlacement["bounds"];
+}
+
+function validSize(value: unknown): value is Size {
+  if (typeof value !== "object" || value === null || !("width" in value) || !("height" in value))
+    return false;
+  return [value.width, value.height].every(
+    (dimension) => typeof dimension === "number" && dimension > 0 && dimension <= 20000,
+  );
 }
 
 export function parsePlacements(value: unknown): WindowPlacement[] {
@@ -37,6 +48,8 @@ export function parsePlacements(value: unknown): WindowPlacement[] {
     )
       return [];
     const bounds = item.bounds;
+    const baseContentSize = "baseContentSize" in item ? item.baseContentSize : undefined;
+    if (baseContentSize !== undefined && !validSize(baseContentSize)) return [];
     if (
       typeof bounds !== "object" ||
       bounds === null ||
@@ -68,6 +81,9 @@ export function parsePlacements(value: unknown): WindowPlacement[] {
         display: item.display,
         maximized: item.maximized,
         ...("scale" in item && typeof item.scale === "number" ? { scale: item.scale } : {}),
+        ...(baseContentSize
+          ? { baseContentSize: { width: baseContentSize.width, height: baseContentSize.height } }
+          : {}),
         bounds: { x, y, width, height },
       },
     ];
@@ -111,7 +127,7 @@ export async function savePlacements(
   userData: string,
   placements: readonly WindowPlacement[],
   name = "windows.json",
-  includeScale = false,
+  includeZoom = false,
 ): Promise<void> {
   await mkdir(userData, { recursive: true, mode: 0o700 });
   const file = join(userData, name);
@@ -120,9 +136,11 @@ export async function savePlacements(
     await writeFile(
       temporary,
       JSON.stringify(
-        includeScale
+        includeZoom
           ? placements
-          : placements.map(({ scale: _legacyScale, ...placement }) => placement),
+          : placements.map(
+              ({ scale: _legacyScale, baseContentSize: _base, ...placement }) => placement,
+            ),
       ),
       { flag: "wx", mode: 0o600 },
     );

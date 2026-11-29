@@ -106,6 +106,7 @@ test("Settings retains its bounds, declines navigation and restores its opener a
         bounds: mock.window.getNormalBounds(),
         maximized: false,
         scale: 120,
+        baseContentSize: { width: 900, height: 640 },
       },
     ],
     "settings-window.json",
@@ -325,6 +326,7 @@ test("the macOS menu opens Settings without a board and quit only saves Settings
         bounds: mock.window.getNormalBounds(),
         maximized: false,
         scale: 120,
+        baseContentSize: { width: 900, height: 640 },
       },
     ],
     "settings-window.json",
@@ -369,7 +371,16 @@ test("Settings keeps its window usable if a geometry save fails and retries on t
   await vi.waitFor(() => {
     expect(mock.savePlacements).toHaveBeenLastCalledWith(
       "/test/user-data",
-      [{ id: "settings", display: 1, bounds: moved, maximized: false, scale: 120 }],
+      [
+        {
+          id: "settings",
+          display: 1,
+          bounds: moved,
+          maximized: false,
+          scale: 120,
+          baseContentSize: { width: 900, height: 640 },
+        },
+      ],
       "settings-window.json",
       true,
     );

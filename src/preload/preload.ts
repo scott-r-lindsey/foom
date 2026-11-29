@@ -1919,6 +1919,15 @@ const validSettingsSection: Validator<SettingsSection> = literal(
   "config",
 );
 const settingsPreload = typeof FOOM_SETTINGS_PRELOAD !== "undefined" && FOOM_SETTINGS_PRELOAD;
+const configLauncherListeners = new Set<() => void>();
+let configLaunchersPending = false;
+if (!settingsPreload) {
+  ipcRenderer.on("settings:config-launchers", (_event, ...args: unknown[]) => {
+    if (args.length) return;
+    if (configLauncherListeners.size === 0) configLaunchersPending = true;
+    else for (const listener of configLauncherListeners) listener();
+  });
+}
 
 const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWindow"]> } = {
   editAgent: (id, enabled) => reply("setup:edit-agent", validSetupState, id, enabled),
@@ -1931,12 +1940,13 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
     close: () => invokeVoid("settings:close"),
     openConfigLaunchers: () => invokeVoid("settings:config-launchers"),
     onConfigLaunchers(callback) {
-      const listener = () => {
+      configLauncherListeners.add(callback);
+      if (configLaunchersPending) {
+        configLaunchersPending = false;
         callback();
-      };
-      ipcRenderer.on("settings:config-launchers", listener);
+      }
       return () => {
-        ipcRenderer.removeListener("settings:config-launchers", listener);
+        configLauncherListeners.delete(callback);
       };
     },
     section: () => reply("settings:route", validSettingsSection),

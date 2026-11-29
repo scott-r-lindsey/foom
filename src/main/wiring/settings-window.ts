@@ -12,6 +12,7 @@ import { SoundLibrary } from "../sounds/library";
 import { attachThemes } from "../themes/ipc";
 import { attachAgentSettings } from "../workspace/workspace-ipc";
 import { scaledSize } from "../window/appearance";
+import type { Size } from "../window/appearance";
 import { loadPlacements, placeWindow, savePlacements } from "../window/window-placement";
 import { attachWindowScale } from "../window/window-scale";
 import { showWindowlessMenu } from "../window/app-menu";
@@ -27,7 +28,13 @@ async function geometry(
   profile: string,
   scale: number,
   opener: BrowserWindow | undefined,
-): Promise<BrowserWindowConstructorOptions & { maximized: boolean; savedScale: number }> {
+): Promise<
+  BrowserWindowConstructorOptions & {
+    maximized: boolean;
+    savedScale: number;
+    baseContentSize: Size | undefined;
+  }
+> {
   const preferred =
     opener && !opener.isDestroyed()
       ? screen.getDisplayMatching(opener.getBounds())
@@ -43,6 +50,7 @@ async function geometry(
   return {
     maximized: placed?.maximized ?? false,
     savedScale,
+    baseContentSize: placed?.baseContentSize,
     width,
     height,
     minWidth: floor.width,
@@ -63,7 +71,11 @@ export async function buildSettingsWindow(
 ) {
   const profile = app.getPath("userData");
   const scale = wiring.settings.get().interfaceScale;
-  const { maximized, savedScale, ...options } = await geometry(profile, scale, opener);
+  const { maximized, savedScale, baseContentSize, ...options } = await geometry(
+    profile,
+    scale,
+    opener,
+  );
   if (wiring.quitting || wiring.quitPending) throw new Error("Foom is quitting");
   const palette = () =>
     resolveInterfaceTheme(
@@ -137,8 +149,9 @@ export async function buildSettingsWindow(
     (bounds) => screen.getDisplayMatching(bounds).workArea,
     savedScale,
     minimum,
+    baseContentSize,
   );
-  windowScale.apply(scale);
+  windowScale.apply(scale, baseContentSize !== undefined);
   if (maximized) window.maximize();
   let appliedScale = scale;
   const applySettings = (next: Settings) => {
@@ -254,8 +267,9 @@ export async function buildSettingsWindow(
       id: "settings",
       display: screen.getDisplayMatching(bounds).id,
       bounds,
-      maximized: window.isMaximized(),
+      maximized: windowScale.maximized,
       scale: windowScale.normalScale,
+      baseContentSize: windowScale.baseContentSize,
     };
     placementWrite = placementWrite
       .catch(() => undefined)

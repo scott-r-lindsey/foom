@@ -14,9 +14,11 @@ terminal options and subscribed settings views use the same main-owned state
 as the board. Relative and absolute zoom writes share one order. Master-volume
 and sound controls send field edits that main merges with the latest file
 values inside the serialized config write. Unrelated changes awaiting approval
-remain held. Agent and Environment editors compare the displayed argument list or row revision
-with the current value before replacing it. A conflict keeps the draft visible
-with the current saved value for review. Environment row revisions are ephemeral
+remain held. Agent and Environment editors compare the displayed argument list
+or row revision with the current applied value before replacing it. An explicit
+Settings save replaces a held file proposal for that agent and preserves held
+proposals for other agents. A conflict keeps the draft visible with the current
+saved value for review. Environment row revisions are ephemeral
 and disclose no saved secret values.
 First-run preflight stays in the board and shares appearance, local agents,
 repository and readiness controls. Main gates preflight writes on active setup.

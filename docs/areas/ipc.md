@@ -22,7 +22,7 @@ payload at runtime. The preloads expose only the matching capabilities. Every te
 | `settings:open` | board → main | Optional allowlisted section ID. Opens or focuses the singleton. |
 | `settings:route` / `settings:section` | Settings → main / main → Settings | Initial section read and subsequent section selection. |
 | `settings:remember-section` | Settings → main | One allowlisted section ID. Retains the active section across reload. |
-| `settings:config-launchers` | Settings → main → board | No arguments. Focuses the target board and opens its Foom config panel. |
+| `settings:config-launchers` | Settings → main → board | No arguments. Focuses the target board and opens its Foom config panel. The board preload holds one open request until the renderer subscribes. |
 | `settings:close` | Settings → main | No arguments. Requests normal Settings close. |
 | `settings:flush-sound` | main → Settings | Request token. The renderer submits its queued sound edit through the usual scoped sound route. |
 | `settings:sound-flushed` | Settings → main | Acknowledges the matching request token after submitting the edit. Only the registered Settings main frame can acknowledge it. |

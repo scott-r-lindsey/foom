@@ -265,3 +265,22 @@ test("a queued Settings argument write compares the latest file before replacing
     claude: ["independent"],
   });
 });
+
+test("Settings can replace the displayed saved arguments while a file proposal is held", async () => {
+  const f = await fixture();
+  const approved = { codex: ["approved"], claude: ["approved"] };
+  await f.service.initialize({ agentArguments: approved });
+  await f.settings({ agentArguments: { codex: ["pending"], claude: ["pending"] } });
+  expect((await f.service.refresh()).pending?.detail).toBe(
+    "agentArguments.codex, agentArguments.claude",
+  );
+  await f.service.write({ agentArguments: { codex: ["replacement"] } }, undefined, {
+    id: "codex",
+    args: approved.codex,
+  });
+  expect(f.applied.at(-1)?.agentArguments).toEqual({ ...approved, codex: ["replacement"] });
+  expect(f.service.status().pending?.detail).toBe("agentArguments.claude");
+  expect(JSON.parse(await f.read("settings.json"))).toMatchObject({
+    agentArguments: { codex: ["replacement"], claude: ["pending"] },
+  });
+});
