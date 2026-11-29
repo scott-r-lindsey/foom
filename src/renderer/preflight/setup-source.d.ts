@@ -23,6 +23,7 @@ export type HostTerminalAction = Extract<HostsAction, { action: "recipe" | "trus
 
 /** What preflight needs from main. Components use this, never the bridge directly. */
 export interface SetupSource {
+  editAgent?(id: string, enabled: boolean): Promise<SetupState>;
   editArguments?(
     id: string,
     expected: readonly string[],

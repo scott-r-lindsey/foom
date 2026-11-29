@@ -517,3 +517,18 @@ test("a refused live preference command releases its local preview to the latest
   expect(error).toHaveBeenCalledWith("Unable to update settings.");
   expect(view.result.current.state.settings.hooks).toBe(f.initial.settings.hooks);
 });
+
+test("an agent checkbox sends one key and keeps an independent change from the other window", async () => {
+  const f = fixture(setupState({ agents: { claude: true, codex: false } }));
+  const editAgent = vi.fn((_id: string, _enabled: boolean) =>
+    Promise.resolve(setupState({ agents: { claude: false, codex: true } })),
+  );
+  const { result } = saves({ ...f, source: Object.assign(f.source, { editAgent }) });
+  await act(() => {
+    result.current.save({ agents: { claude: true, codex: true } });
+    return Promise.resolve();
+  });
+  expect(editAgent).toHaveBeenCalledExactlyOnceWith("codex", true);
+  expect(f.source.save).not.toHaveBeenCalled();
+  expect(result.current.state.settings.agents).toEqual({ claude: false, codex: true });
+});

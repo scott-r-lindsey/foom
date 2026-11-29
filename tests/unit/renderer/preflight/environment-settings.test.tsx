@@ -309,3 +309,36 @@ test("the global context links to agent settings", async () => {
   fireEvent.click(link);
   expect(onAgents).toHaveBeenCalledOnce();
 });
+
+test.each([false, true])(
+  "a conflict keeps the draft and shows the saved value safely (secret=%s)",
+  async (secret) => {
+    const original = state({
+      all: [{ name: "REGION", value: "west", secret: false, revision: 1 }],
+    });
+    const api = source(original);
+    const current = state({
+      all: [{ name: "REGION", value: secret ? null : "south", secret, revision: 2 }],
+    });
+    api.environmentState.mockResolvedValue(current);
+    api.saveEnvironment.mockRejectedValueOnce(new Error("foom-error:settings-edit-conflict"));
+    const field = await screen.findByLabelText("REGION value");
+    expect(field).toHaveProperty("value", "west");
+    fireEvent.change(field, { target: { value: "east" } });
+    fireEvent.focusOut(field, { relatedTarget: document.body });
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      secret ? "Saved value is secret." : "Saved value: south",
+    );
+    expect(field).toHaveProperty("value", "east");
+    fireEvent.change(field, { target: { value: "north" } });
+    fireEvent.focusOut(field, { relatedTarget: document.body });
+    expect(api.saveEnvironment).toHaveBeenLastCalledWith({
+      scope: "all",
+      previous: "REGION",
+      revision: 2,
+      name: "REGION",
+      value: "north",
+      secret: false,
+    });
+  },
+);

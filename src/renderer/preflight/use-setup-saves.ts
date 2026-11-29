@@ -11,7 +11,10 @@ import { message } from "./message";
 
 /** View-local write ordering; main remains the persisted source of truth. */
 export function useSetupSaves(
-  source: Pick<SetupSource, "save" | "state" | "views" | "editSound" | "editArguments">,
+  source: Pick<
+    SetupSource,
+    "save" | "state" | "views" | "editSound" | "editArguments" | "editAgent"
+  >,
   {
     setState,
     receiveState,
@@ -83,7 +86,16 @@ export function useSetupSaves(
       void saveSound(patch.sound);
       return;
     }
-    source.save(patch, ...(themeDigest ? [themeDigest] : [])).then(
+    const agentEdits = Object.entries(patch.agents ?? {}).filter(
+      ([id, enabled]) => enabled !== state.settings.agents[id],
+    );
+    const agentEdit =
+      Object.keys(patch).length === 1 && agentEdits.length === 1 ? agentEdits[0] : undefined;
+    const saving =
+      agentEdit && source.editAgent
+        ? source.editAgent(...agentEdit)
+        : source.save(patch, ...(themeDigest ? [themeDigest] : []));
+    void saving.then(
       (next) => {
         complete?.();
         receiveState(next);

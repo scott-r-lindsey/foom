@@ -12,6 +12,9 @@ test("preflight reaches main only through the setup bridge", async () => {
     restartToUpdate: vi.fn(async () => {}),
     setupState: vi.fn(() => Promise.resolve("state")),
     saveSetup: vi.fn(() => Promise.resolve("saved")),
+    editAgent: vi.fn(() => Promise.resolve("agent saved")),
+    editArguments: vi.fn(() => Promise.resolve("arguments saved")),
+    editSound: vi.fn(() => Promise.resolve("sound saved")),
     onSetupChange: vi.fn(() => "off"),
     codeSuggestions: vi.fn(() => Promise.resolve(["/code"])),
     scanCode: vi.fn(() => Promise.resolve("scan")),
@@ -39,6 +42,12 @@ test("preflight reaches main only through the setup bridge", async () => {
   expect(desktop.openThemesFolder).toHaveBeenCalledWith("theme");
   await expect(source.state()).resolves.toBe("state");
   await expect(source.save({ hooks: false })).resolves.toBe("saved");
+  await expect(source.editAgent?.("codex", true)).resolves.toBe("agent saved");
+  expect(desktop.editAgent).toHaveBeenCalledWith("codex", true);
+  await expect(source.editArguments?.("codex", [], ["--verbose"])).resolves.toBe("arguments saved");
+  expect(desktop.editArguments).toHaveBeenCalledWith("codex", [], ["--verbose"]);
+  await expect(source.editSound?.({ muted: true })).resolves.toBe("sound saved");
+  expect(desktop.editSound).toHaveBeenCalledWith({ muted: true });
   const listener = vi.fn();
   expect(source.subscribe(listener)).toBe("off");
   expect(desktop.onSetupChange).toHaveBeenCalledWith(listener);

@@ -20,6 +20,9 @@ test("creates and reuses the Settings owner with a role-specific page and preloa
   expect(options?.webPreferences?.nodeIntegration).toBe(false);
   expect(mock.window.webContents.send).toHaveBeenCalledWith("settings:section", "terminal");
   await expect(invokeWindow(1, "settings:route")).resolves.toBe("terminal");
+  await expect(invokeWindow(1, "settings:route", "terminal")).rejects.toThrow(
+    "foom-error:operation-failed",
+  );
   await invokeWindow(1, "settings:remember-section", "appearance");
   await invokeWindow(0, "settings:open");
   await expect(invokeWindow(1, "settings:route")).resolves.toBe("appearance");
@@ -223,11 +226,13 @@ test("the board loses preflight edits when setup completes while Settings keeps 
   expect(board.allowed("setup:save", [{ terminalFontSize: 18 }])).toBe(false);
   expect(board.allowed("setup:hosts", [{ action: "list" }])).toBe(false);
   expect(board.allowed("setup:edit-arguments", [])).toBe(true);
+  expect(board.allowed("setup:edit-agent", [])).toBe(true);
   expect(settings.allowed("setup:save", [{ setupComplete: true }])).toBe(false);
   expect(settings.allowed("setup:save", [{ terminalFontSize: 18 }])).toBe(true);
   expect(settings.allowed("setup:hosts", [{ action: "list" }])).toBe(true);
   profile.mockReturnValue({ ...preferences, setupComplete: true });
   expect(board.allowed("setup:edit-arguments", [])).toBe(false);
+  expect(board.allowed("setup:edit-agent", [])).toBe(false);
   expect(board.allowed("setup:save", [{ agents: { codex: true } }])).toBe(false);
   expect(board.allowed("setup:save", [{ interfaceScale: 110 }])).toBe(true);
 });
@@ -315,16 +320,19 @@ test("applying Settings theme and zoom updates both windows without changing the
   const setup = mock.setup.deps;
   if (!setup) throw new Error("Missing settings apply callback");
   mock.window.setBackgroundColor.mockClear();
-  setup.apply({
+  const settings = {
     ...DEFAULT_SETTINGS,
     setupComplete: true,
-    interfaceTheme: "eclipse-dark",
+    interfaceTheme: "eclipse-dark" as const,
     interfaceScale: 130,
-  });
+  };
+  setup.apply(settings);
   expect(mock.window.webContents.setZoomFactor).toHaveBeenCalledTimes(2);
   expect(mock.window.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.3);
   expect(mock.theme.themeSource).toBe("dark");
   expect(mock.window.setBackgroundColor).toHaveBeenCalledTimes(2);
+  setup.apply(settings);
+  expect(mock.window.webContents.setZoomFactor).toHaveBeenCalledTimes(2);
 });
 
 test("Settings keeps its window usable if a geometry save fails and retries on the next move", async () => {
@@ -374,4 +382,136 @@ test("Settings refuses unused native input and honors the macOS window close sho
   expect(mock.window.close).toHaveBeenCalledOnce();
   shortcut(event, { ...meta, key: "+", code: "Equal", shift: true });
   expect(mock.setupIpc.zoom).toHaveBeenCalledExactlyOnceWith("in");
+});
+
+test("a failed recipe stop leaves Settings open and the same owner can retry", async () => {
+  await start();
+  await invokeWindow(0, "settings:open", "hosts");
+  const setup = mock.setup.deps;
+  if (!setup) throw new Error("Missing Settings owner");
+  mock.workspace.startHostRecipe.mockResolvedValueOnce("t1");
+  const recipe = await setup.launchHostRecipe?.({
+    host: "worker",
+    human: true,
+    trustOrigin: "git@forge.test:team/project.git",
+  });
+  expect(recipe).toBe("t1");
+  await expect(invokeWindow(1, "settings:recipes")).resolves.toMatchObject({
+    terminals: [{ id: "t1" }],
+  });
+  await expect(invokeWindow(1, "settings:recipes", "other-owner")).rejects.toThrow(
+    "foom-error:operation-failed",
+  );
+  await expect(invokeWindow(1, "settings:close", true)).rejects.toThrow(
+    "foom-error:operation-failed",
+  );
+  await expect(invokeWindow(1, "settings:config-launchers", true)).rejects.toThrow(
+    "foom-error:operation-failed",
+  );
+  mock.message.mockResolvedValue({ response: 1 });
+  mock.terminals.stop.mockRejectedValueOnce(new Error("Fixture exit failed"));
+  const event = { preventDefault: vi.fn() };
+  const close = ownerEvent("close");
+  close(event);
+  await vi.waitFor(() => {
+    expect(mock.errorBox).toHaveBeenCalledWith(
+      "Unable to close window",
+      "Could not stop a Settings repair. Please try again.",
+    );
+  });
+  expect(mock.window.destroy).not.toHaveBeenCalled();
+  expect(mock.terminals.kill).not.toHaveBeenCalled();
+  close(event);
+  await vi.waitFor(() => {
+    expect(mock.window.destroy).toHaveBeenCalledOnce();
+    expect(mock.terminals.kill).toHaveBeenCalledExactlyOnceWith("t1");
+  });
+});
+
+test("Settings waits for accepted writes and a failed queued write does not block the next", async () => {
+  await start();
+  await invokeWindow(0, "settings:open");
+  const dispatcher = mock.attachSetup.mock.calls[1]?.[4];
+  if (!dispatcher) throw new Error("Missing Settings dispatcher");
+  const writing = Promise.withResolvers<string>();
+  const started = vi.fn();
+  const first = dispatcher.serialize(() => writing.promise);
+  const second = dispatcher.serialize(() => {
+    started();
+    return Promise.resolve("saved");
+  });
+  expect(started).not.toHaveBeenCalled();
+  const close = ownerEvent("close");
+  close({ preventDefault: vi.fn() });
+  await expect(Promise.resolve().then(() => mock.window.destroy.mock.calls.length)).resolves.toBe(
+    0,
+  );
+  writing.reject(new Error("Fixture write failed"));
+  await expect(first).rejects.toThrow("Fixture write failed");
+  await expect(second).resolves.toBe("saved");
+  await vi.waitFor(() => {
+    expect(mock.window.destroy).toHaveBeenCalledOnce();
+  });
+});
+
+test("the focused Settings menu can open the manual and keeps Settings available", async () => {
+  vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+  await start();
+  await invokeWindow(0, "settings:open");
+  ownerEvent("focus")({ preventDefault: vi.fn() });
+  const { Menu } = await import("electron");
+  const sections = vi.mocked(Menu).buildFromTemplate.mock.lastCall?.[0] ?? [];
+  const items = sections.flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []));
+  const click = (id: string) => {
+    const item = items.find((item) => item.id === id);
+    if (!item?.click) throw new Error(`Missing menu item ${id}`);
+    Reflect.apply(item.click, undefined, []);
+  };
+  click("settings");
+  await vi.waitFor(() => {
+    expect(mock.window.focus.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+  expect(mock.instances).toHaveLength(2);
+  click("manual");
+  await vi.waitFor(() => {
+    expect(mock.window.webContents.send).toHaveBeenCalledWith("board:command", "manual");
+  });
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  mock.window.loadURL.mockRejectedValueOnce(new Error("Board renderer unavailable"));
+  click("about");
+  await vi.waitFor(() => {
+    expect(warning).toHaveBeenCalledWith("Unable to open board");
+  });
+});
+
+test("Settings uses its trusted dialog for terminal links and handles native zoom failure", async () => {
+  await start();
+  await invokeWindow(0, "settings:open");
+  const confirm = mock.terminals.setLinkConfirmation.mock.lastCall?.[1];
+  const settings = mock.instances[1];
+  if (!confirm || !settings) throw new Error("Missing Settings terminal confirmation");
+  mock.message.mockResolvedValueOnce({ response: 1 });
+  await expect(
+    confirm({ title: "Open link?", accept: "Open link" }, new AbortController().signal),
+  ).resolves.toBe(true);
+  expect(mock.confirmParent).toHaveBeenLastCalledWith(settings);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  mock.setupIpc.zoom.mockRejectedValueOnce(new Error("No display"));
+  const mac = process.platform === "darwin";
+  const event = { preventDefault: vi.fn(), isMainFrame: true, isSameDocument: false };
+  const sameDocument = { ...event, isSameDocument: true };
+  contentsEvent("did-start-navigation")(sameDocument);
+  contentsEvent("did-start-navigation")(event);
+  contentsEvent("before-input-event")(event, {
+    type: "keyDown",
+    key: "=",
+    code: "Equal",
+    control: !mac,
+    meta: mac,
+    shift: !mac,
+    alt: false,
+  });
+  await vi.waitFor(() => {
+    expect(warn).toHaveBeenCalledWith("Unable to change interface size");
+  });
 });

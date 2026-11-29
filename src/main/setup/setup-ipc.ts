@@ -1,3 +1,4 @@
+import { validAgentId } from "../../shared/providers/catalog";
 import { applySoundEdit } from "../../shared/sound-edit";
 import { listTerminalFonts } from "../fonts/terminal-fonts";
 import type { WindowIpc } from "../window/window-ipc";
@@ -82,6 +83,23 @@ export function attachSetup(
   };
   contents.on("zoom-changed", nativeZoom);
   const handlers = new Map<string, (...args: unknown[]) => unknown>([
+    [
+      "setup:edit-agent",
+      (...args) => {
+        const [id, enabled] = args;
+        if (
+          args.length !== 2 ||
+          typeof id !== "string" ||
+          !validAgentId(id) ||
+          typeof enabled !== "boolean"
+        )
+          throw new Error("Invalid agent setting");
+        return serial(async () => {
+          const { settings } = await setup.state();
+          return setup.save({ agents: { ...settings.agents, [id]: enabled } });
+        });
+      },
+    ],
     [
       "setup:edit-arguments",
       (...args) => {

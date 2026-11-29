@@ -23,6 +23,15 @@ async function openSettings(app, board, section) {
   return opening;
 }
 
+async function escapeSettings(settings) {
+  try {
+    await settings.keyboard.press("Escape");
+  } catch (error) {
+    if (!settings.isClosed()) throw error;
+  }
+  await expect.poll(() => settings.isClosed()).toBe(true);
+}
+
 async function settingsFocused(app) {
   return app.evaluate(
     ({ BrowserWindow }, url) => BrowserWindow.getFocusedWindow()?.webContents.getURL() === url,
@@ -69,8 +78,16 @@ test("Settings is a single independent window with section links, live changes a
       ),
     )
     .toEqual([1.1, 1.1]);
-  await settings.keyboard.press("Escape");
-  await expect.poll(() => settings.isClosed()).toBe(true);
+  await settings.getByRole("button", { name: "Agents", exact: true }).click();
+  const agent = settings.getByRole("checkbox", { name: "Enable Claude Code", exact: true });
+  const enabled = !(await agent.isChecked());
+  await agent.setChecked(enabled);
+  await expect
+    .poll(() =>
+      board.evaluate(async () => (await window.desktop.setupState()).settings.agents.claude),
+    )
+    .toBe(enabled);
+  await escapeSettings(settings);
   await expect
     .poll(() =>
       app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL()),
@@ -110,6 +127,7 @@ test("Settings and board refuse one another's IPC requests", async (context) => 
       return Promise.all([
         invoke(board, "environment:state"),
         invoke(board, "theme:list"),
+        invoke(board, "setup:edit-agent", "claude", true),
         invoke(board, "setup:save", { terminalFontSize: 19 }),
         invoke(settings, "workspace:snapshot"),
         invoke(settings, "terminal:create", 80, 24),
@@ -119,7 +137,7 @@ test("Settings and board refuse one another's IPC requests", async (context) => 
     },
     { url: settingsUrl, terminalId },
   );
-  assert.deepEqual(results, Array(7).fill("refused"));
+  assert.deepEqual(results, Array(8).fill("refused"));
 });
 
 test("Closing Settings declines its pending trusted confirmation", async (context) => {
@@ -167,8 +185,7 @@ test("Settings can open from the macOS menu with no board", {
     app.windows().some((page) => page.url() === "app://bundle/index.html"),
     false,
   );
-  await settings.keyboard.press("Escape");
-  await expect.poll(() => settings.isClosed()).toBe(true);
+  await escapeSettings(settings);
   assert.equal(await app.evaluate(({ app }) => app.isReady()), true);
 });
 
@@ -183,9 +200,10 @@ test("Settings restores its own size and clamps a saved off-screen origin", asyn
       (window) => window.webContents.getURL() === url,
     );
     owner.setSize(715, 620);
-    return owner.getNormalBounds();
+    const bounds = owner.getNormalBounds();
+    owner.close();
+    return bounds;
   }, settingsUrl);
-  await settings.keyboard.press("Escape");
   await expect.poll(() => settings.isClosed()).toBe(true);
   const profile = await app.evaluate(({ app }) => app.getPath("userData"));
   const file = join(profile, "settings-window.json");
@@ -236,13 +254,26 @@ test("Settings close and reload discard unsubmitted text", async (context) => {
   const argumentsField = () => settings.getByLabel("Claude Code default arguments");
   const saved = await argumentsField().inputValue();
   await argumentsField().fill("--model\nclose-should-discard");
-  await settings.keyboard.press("Escape");
-  await expect.poll(() => settings.isClosed()).toBe(true);
+  await escapeSettings(settings);
   settings = await openSettings(app, board, "agents");
   await expect(argumentsField()).toHaveValue(saved);
   await argumentsField().fill("--model\nreload-should-discard");
   const reloaded = settings.waitForEvent("domcontentloaded");
-  await settings.keyboard.press(process.platform === "darwin" ? "Meta+R" : "Control+R");
+  await app.evaluate(
+    ({ BrowserWindow }, { url, mac }) => {
+      const owner = BrowserWindow.getAllWindows().find(
+        (window) => window.webContents.getURL() === url,
+      );
+      owner.focus();
+      for (const type of ["keyDown", "keyUp"])
+        owner.webContents.sendInputEvent({
+          type,
+          keyCode: "R",
+          modifiers: [mac ? "meta" : "control"],
+        });
+    },
+    { url: settingsUrl, mac: process.platform === "darwin" },
+  );
   await reloaded;
   await expect(settings.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
   await expect(argumentsField()).toHaveValue(saved);

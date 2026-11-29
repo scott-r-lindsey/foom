@@ -51,6 +51,7 @@ import type { ConfigApi } from "./foom-config";
 import type { WorkspaceApi } from "./workspace";
 
 export interface DesktopApi extends WorkspaceApi, SetupApi, ConfigApi, EnvironmentApi, DataViewApi {
+  editAgent(id: string, enabled: boolean): Promise<SetupState>;
   editArguments(
     id: string,
     expected: readonly string[],

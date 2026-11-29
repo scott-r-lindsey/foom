@@ -231,6 +231,7 @@ test("setup requests use their own channels and never read a key back", async ()
     worktreeRoot: "/fixture",
   });
   await api.saveSetup({ hooks: false });
+  await api.editAgent("codex", true);
   const digest = "a".repeat(64);
   await api.saveSetup({ interfaceTheme: "user:custom.json" }, digest);
   expect(mock.invoke.mock.calls).toEqual([
@@ -240,6 +241,7 @@ test("setup requests use their own channels and never read a key back", async ()
     ["theme:open-folder", "theme"],
     ["setup:state"],
     ["setup:save", { hooks: false }],
+    ["setup:edit-agent", "codex", true],
     ["setup:save", { interfaceTheme: "user:custom.json" }, digest],
   ]);
   expect(Object.keys(api).some((key) => /get.*key|read.*key/i.test(key))).toBe(false);
@@ -2562,4 +2564,22 @@ test("theme catalog validates scan identities and folder diagnostics", async () 
   }
   mock.invoke.mockResolvedValueOnce(response(undefined, "true"));
   await expect(api.listThemes()).rejects.toThrow();
+});
+
+test("the Settings preload accepts only fixed section names in replies and notifications", async () => {
+  const { settingsWindow } = await settingsBridge();
+  if (!settingsWindow) throw new Error("Missing Settings routes");
+  mock.invoke.mockResolvedValueOnce("appearance");
+  await expect(settingsWindow.section()).resolves.toBe("appearance");
+  mock.invoke.mockResolvedValueOnce("arbitrary");
+  await expect(settingsWindow.section()).rejects.toThrow();
+  const receive = vi.fn();
+  const remove = settingsWindow.onSection(receive);
+  const handler = mock.on.mock.lastCall?.[1];
+  handler?.({}, "terminal");
+  handler?.({}, "constructor");
+  handler?.({}, { name: "hosts" });
+  expect(receive).toHaveBeenCalledExactlyOnceWith("terminal");
+  remove();
+  expect(mock.removeListener).toHaveBeenCalledWith("settings:section", handler);
 });

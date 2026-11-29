@@ -1921,6 +1921,7 @@ const validSettingsSection: Validator<SettingsSection> = literal(
 const settingsPreload = typeof FOOM_SETTINGS_PRELOAD !== "undefined" && FOOM_SETTINGS_PRELOAD;
 
 const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWindow"]> } = {
+  editAgent: (id, enabled) => reply("setup:edit-agent", validSetupState, id, enabled),
   editArguments: (id, expected, args) =>
     reply("setup:edit-arguments", validSetupState, id, expected, args),
   editSound: (edit) => reply("setup:edit-sound", validSetupState, edit),
@@ -2745,6 +2746,7 @@ if (settingsPreload) {
     "subscribeView",
     "editSound",
     "editArguments",
+    "editAgent",
     "attach",
     "detach",
     "kill",

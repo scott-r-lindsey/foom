@@ -65,6 +65,7 @@ function invoke(channel: string, args: unknown[] = [], event: unknown = trusted)
 test("every channel rejects untrusted senders", () => {
   const channels = mock.handle.mock.calls.map(([name]) => name);
   expect(channels).toEqual([
+    "setup:edit-agent",
     "setup:edit-arguments",
     "setup:edit-sound",
     "setup:terminal-fonts",
@@ -345,4 +346,31 @@ test("Settings uses the registered role URL and serializes scoped edits", async 
   expect(setup.save).toHaveBeenCalledWith({ sound: { ...DEFAULT_SOUND, alertVolume: 0.2 } });
   expect(queue).toHaveBeenCalledOnce();
   frame.url = "app://bundle/index.html";
+});
+
+test("preflight and Settings agent toggles save only their own key against the current map", async () => {
+  let current = { claude: true, codex: false };
+  setup.state.mockImplementation(() => ({ settings: { interfaceScale: 100, agents: current } }));
+  setup.save.mockImplementation((patch) => {
+    if (
+      patch &&
+      typeof patch === "object" &&
+      "agents" in patch &&
+      patch.agents &&
+      typeof patch.agents === "object" &&
+      "claude" in patch.agents &&
+      "codex" in patch.agents &&
+      typeof patch.agents.claude === "boolean" &&
+      typeof patch.agents.codex === "boolean"
+    )
+      current = { claude: patch.agents.claude, codex: patch.agents.codex };
+    return { settings: { interfaceScale: 100, agents: current } };
+  });
+  for (const args of [[], ["claude", null], ["bad agent", true], [true]])
+    expect(() => invoke("setup:edit-agent", args)).toThrow("Invalid agent setting");
+  await Promise.all([
+    invoke("setup:edit-agent", ["claude", false]),
+    invoke("setup:edit-agent", ["codex", true]),
+  ]);
+  expect(current).toEqual({ claude: false, codex: true });
 });

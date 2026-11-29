@@ -76,6 +76,7 @@ export function attachWindowSetup(
         );
       }
       case "setup:edit-arguments":
+      case "setup:edit-agent":
       case "setup:local-agent-install":
       case "setup:readiness":
       case "setup:code-suggestions":

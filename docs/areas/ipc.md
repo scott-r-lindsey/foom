@@ -26,6 +26,7 @@ payload at runtime. The preloads expose only the matching capabilities. Every te
 | `settings:close` | Settings → main | No arguments. Requests normal Settings close. |
 | `settings:recipes` | Settings → main | No arguments. Only the owner's recipe terminal rows and the repository list used by shared controls. |
 | `settings:closed` | main → opener board | Focus return signal only. |
+| `setup:edit-agent` | Settings or active preflight → main | One agent ID and a boolean. Main merges that key against the current enablement map. |
 | `setup:edit-arguments` | Settings or active preflight → main | One known agent, the displayed argument list and its proposed replacement. Main compares the baseline before requesting consent and again inside the serialized config or profile write. |
 | `setup:edit-sound` | board or Settings → main | Validated sound field edits. Board may edit master volume and mute. Settings may also edit individual controls and recording choices. |
 | `approval:count` | board → main (invoke) / main → board | no arguments → nonnegative safe-integer app-wide pending count; registered board frame only |
