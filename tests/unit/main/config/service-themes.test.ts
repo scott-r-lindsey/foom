@@ -756,6 +756,7 @@ async function artFixture(deferThemeDecoding = false) {
   const changed = vi.fn();
   const f = await fixture({
     loadThemeBitmaps: load,
+    verifyArtworkWarnings: (sources) => bitmaps.verifyWarnings(sources),
     deferThemeDecoding,
     onActiveThemeChanged: changed,
   });
@@ -1040,6 +1041,42 @@ test.each(["current", "v1 full-file", "v2 theme"] as const)(
     }
   },
 );
+
+test("inactive artwork warnings survive palette scans only for matching bytes and JSON", async () => {
+  const f = await artFixture();
+  const image = "themes/first.png";
+  const text = illustrated({ empty: { file: "first.png" } });
+  const review = async () => {
+    const json = await f.read(artFile);
+    return f.service.reviewTheme(artFile, json, parseThemeFile(json, "theme"));
+  };
+  const warning = { path: "$.images.empty", reason: "image-status-color", severity: "warning" };
+  try {
+    await f.service.initialize();
+    await f.write(image, "original artwork");
+    await f.write(artFile, text);
+    expect((await review())?.imageDiagnostics).toBeUndefined();
+    await f.selectTheme("art.json");
+    await vi.waitFor(() => {
+      expect(f.service.activePalette()?.warnings).toMatchObject([warning]);
+    });
+
+    await f.service.write({ interfaceTheme: "eclipse-dark" });
+    await f.service.refresh();
+    expect(f.service.activePalette()).toBeUndefined();
+    expect((await review())?.imageDiagnostics).toMatchObject([warning]);
+    await f.write(image, "replacement artwork");
+    expect((await review())?.imageDiagnostics).toBeUndefined();
+    await f.write(image, "original artwork");
+    expect((await review())?.imageDiagnostics).toMatchObject([warning]);
+
+    await f.write(artFile, text.replace("Illustrated", "Edited"));
+    expect((await review())?.imageDiagnostics).toBeUndefined();
+    expect(f.normalize).toHaveBeenCalledOnce();
+  } finally {
+    f.bitmaps.dispose();
+  }
+});
 
 test("artwork warnings never add an approval or change the palette gate", async () => {
   const f = await artFixture();

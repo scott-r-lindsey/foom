@@ -409,6 +409,7 @@ const validBitmapPaint: Validator<ThemeBitmapPaint> = copying(
 const validBitmapSlot = array(validBitmapPaint, 1, 8);
 
 const validThemeCatalog: Validator<ThemeCatalog> = shape({
+  activeInterfaceTheme: either(absent, userThemeId),
   activeBitmaps: either(
     absent,
     shape({
@@ -425,6 +426,10 @@ const validThemeCatalog: Validator<ThemeCatalog> = shape({
       id: userThemeId,
       theme: validInterfaceTheme,
       digest: either(absent, text),
+      warningCount: either(
+        absent,
+        (value): value is number => finite(value) && Number.isSafeInteger(value) && value > 0,
+      ),
     }),
   ),
   terminal: array(
@@ -438,6 +443,11 @@ const validThemeCatalog: Validator<ThemeCatalog> = shape({
     shape({
       severity: either(absent, literal("error", "warning")),
       file: text,
+      fileId: either(
+        absent,
+        (value): value is string => text(value) && /^(?:active|0|[1-9][0-9]{0,2})$/u.test(value),
+      ),
+      folder: either(absent, literal(true)),
       path: text,
       reason: validThemeReason,
       detail: either(absent, text),
@@ -705,6 +715,7 @@ const validHostCheckTarget: Validator<HostCheckTarget> = either(
   shape({ kind: literal("origin", "checkout"), repository: text }),
 );
 const validHostsState: Validator<HostsState> = shape({
+  viewRevision: either(absent, count),
   gitOrigins: either(absent, array(shape({ repository: text, ...gitOriginEndpointFields }))),
   progress: either(
     absent,
@@ -1245,6 +1256,7 @@ const validSidebarInventory: Validator<SidebarInventory> = shape({
       canDeleteMerged: either(absent, boolean),
       mergedCount: either(absent, count),
       mergedError: either(absent, text),
+      mergedScanGeneration: either(absent, positiveCount),
     }),
   ),
   shell: text,
@@ -1988,7 +2000,14 @@ const desktop: DesktopApi = {
   },
   windows: {
     moves: {
-      list: () => reply("windows:list", array(shape({ id: positiveCount, label: moveId }))),
+      list: () =>
+        reply(
+          "windows:list",
+          array(shape({ id: positiveCount, label: moveId, repositories: array(text) })),
+        ),
+      reportRepositories: async (ids) => {
+        await ipcRenderer.invoke("windows:tile-repositories", ids);
+      },
       beginDrag: (content) => reply("windows:begin-drag", dragToken, content),
       endDrag: (token) => invokeVoid("windows:end-drag", token),
       drop: (token, placement) => invokeVoid("windows:drop", token, placement),

@@ -213,6 +213,7 @@ vi.mock("../../../src/main/themes/library", async (importOriginal) => ({
     }
     initialize = async () => {};
     snapshot = () => mock.catalog;
+    reload = () => mock.reloadThemes();
     dispose = vi.fn();
   },
 }));
@@ -643,6 +644,7 @@ const mock = vi.hoisted(() => {
     >(() => ipc),
     setup,
     themeChanged: () => {},
+    reloadThemes: vi.fn(() => Promise.resolve()),
     catalog,
     setupIpc: { dispose: vi.fn(), zoom: vi.fn<(direction: string) => Promise<void>>() },
     attachSetup: vi.fn<(...args: unknown[]) => unknown>(),
@@ -737,6 +739,7 @@ const mock = vi.hoisted(() => {
         (scheme: string, handler: (request: Request) => Response | Promise<Response>) => void
       >(),
     fetch: vi.fn<(url: string) => Promise<Response>>(),
+    flushStorageData: vi.fn(),
     permissionRequest:
       vi.fn<
         (
@@ -836,6 +839,7 @@ vi.mock("electron", () => ({
       setPermissionCheckHandler: (callback: () => boolean) => callback(),
     }),
     defaultSession: {
+      flushStorageData: mock.flushStorageData,
       setPermissionRequestHandler: mock.permissionRequest,
       setPermissionCheckHandler: mock.permissionCheck,
     },

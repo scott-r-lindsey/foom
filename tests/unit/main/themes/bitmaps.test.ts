@@ -81,7 +81,8 @@ test("deduplicates decoding, warns on reserved status colors and projects slots 
       id: "user:sample.json",
       theme: base,
       bitmaps: { empty: [empty] },
-      imageDiagnostics: result.diagnostics,
+      warnings: result.diagnostics.filter(({ severity }) => severity === "warning"),
+      imageErrors: result.diagnostics.filter(({ severity }) => severity === "error"),
     }),
   );
   disposers.push(() => {
@@ -308,6 +309,7 @@ test("a deterministic refusal is reused and the directory scan is bounded indepe
   expect(library.snapshot().errors).toContainEqual({
     kind: "theme",
     file: "(folder)",
+    folder: true,
     path: "$",
     reason: "too-many-files",
   });

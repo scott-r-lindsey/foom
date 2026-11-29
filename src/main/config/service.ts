@@ -20,6 +20,7 @@ import type { ConfigStatus } from "../../shared/foom-config";
 import { SOUND_KINDS } from "../../shared/sounds";
 import type {
   ParsedThemeFile,
+  ThemeDiagnostic,
   ThemeKind,
   ThemeSnapshot,
   UserThemeId,
@@ -28,8 +29,9 @@ import type {
   ActiveThemeBitmaps,
   ThemeApproval,
   ThemeBitmapSnapshot,
+  ThemeBitmapWarningSource,
 } from "../../shared/theme-bitmap";
-import { themeBitmapSlots } from "../../shared/theme-bitmaps";
+import { themeBitmapSlots, themeFolderLimit } from "../../shared/theme-bitmaps";
 import { parseThemeFile } from "../../shared/theme-files";
 import { attentionConflicts, attentionPalette } from "../../shared/user-interface-theme";
 import {
@@ -81,6 +83,8 @@ export interface ConfigServiceDependencies {
     previous: ThemeBitmapSnapshot | undefined,
     signal: AbortSignal,
   ): Promise<ThemeBitmapSnapshot>;
+  verifyArtworkWarnings?(sources: readonly ThemeBitmapWarningSource[]): Promise<ThemeDiagnostic[]>;
+  onArtworkWarningsChanged?(): void;
   deferThemeDecoding?: boolean;
   watch?: (directory: string, listener: (file: string | null) => void) => { close(): void };
   delay?: number;
@@ -212,6 +216,13 @@ export class ConfigService {
   private publishedTheme: string | undefined;
   private appliedThemes = new Map<string, Palette>();
   private artwork: { file: string; snapshot: ThemeBitmapSnapshot } | undefined;
+  private readonly artworkWarnings = new Map<
+    string,
+    {
+      digest: string;
+      sources: readonly ThemeBitmapWarningSource[];
+    }
+  >();
   private artworkRequest: ArtworkRequest | undefined;
   private artworkJob: { request: ArtworkRequest; controller: AbortController } | undefined;
   private heldThemes = new Map<
@@ -547,7 +558,8 @@ export class ConfigService {
         theme: Extract<ParsedThemeFile, { kind: "theme" }>["theme"] | undefined;
         digest?: string;
         bitmaps?: ActiveThemeBitmaps["slots"];
-        imageDiagnostics?: ThemeBitmapSnapshot["diagnostics"];
+        warnings: readonly ThemeDiagnostic[];
+        imageErrors?: readonly ThemeDiagnostic[];
       }
     | undefined {
     const id = effective(this.deps.defaults, this.applied.values).interfaceTheme;
@@ -560,12 +572,18 @@ export class ConfigService {
       const asset = artwork?.slots[slot];
       if (asset) bitmaps[slot] = asset.map(({ paint }) => paint);
     }
+    const diagnostics = artwork?.diagnostics ?? [];
+    const imageErrors = diagnostics.filter(({ severity }) => severity !== "warning");
     return {
       id,
       theme: palette?.parsed.kind === "theme" ? palette.parsed.theme : undefined,
       ...(palette && { digest: palette.digest }),
       ...(Object.keys(bitmaps).length > 0 && { bitmaps }),
-      ...(artwork?.diagnostics.length && { imageDiagnostics: artwork.diagnostics }),
+      ...(imageErrors.length > 0 && { imageErrors }),
+      warnings: [
+        ...(palette?.parsed.kind === "theme" ? (palette.parsed.warnings ?? []) : []),
+        ...diagnostics.filter(({ severity }) => severity === "warning"),
+      ],
     };
   }
 
@@ -583,7 +601,7 @@ export class ConfigService {
   private async applyValues(applied: Applied, selection?: Selection): Promise<void> {
     const palette = selection?.palette;
     if (selection) {
-      if (palette) this.appliedThemes.set(selection.file, palette);
+      if (palette) this.acceptTheme(selection.file, palette);
       else this.appliedThemes.delete(selection.file);
       this.heldThemes.delete(selection.file);
     }
@@ -609,12 +627,12 @@ export class ConfigService {
   }
 
   /** Both watchers pass through this serialized gate before a palette reaches any window. */
-  reviewTheme(
+  async reviewTheme(
     file: string,
     text: string,
     parsed: ParsedThemeFile,
   ): Promise<ThemeSnapshot | undefined> {
-    return this.serial(async () => {
+    const snapshot = await this.serial(async () => {
       // The library reads before joining this queue. A config scan may already
       // have reviewed a newer edit, so an old snapshot must not clear its hold
       // or replace the profile's approval baseline.
@@ -632,6 +650,14 @@ export class ConfigService {
           digest: snapshot.digest,
         };
     });
+    if (!snapshot) return;
+    const known = this.artworkWarnings.get(file);
+    if (known?.digest === snapshot.digest && this.deps.verifyArtworkWarnings) {
+      const imageDiagnostics = await this.deps.verifyArtworkWarnings(known.sources);
+      if (imageDiagnostics.length && this.artworkWarnings.get(file) === known)
+        return { ...snapshot, imageDiagnostics };
+    }
+    return snapshot;
   }
 
   private isActiveTheme(file: string): boolean {
@@ -705,12 +731,33 @@ export class ConfigService {
       const snapshot = await this.deps.loadThemeBitmaps(parsed, previous, controller.signal);
       if (this.artworkRequest === request) {
         this.artwork = { file, snapshot };
+        this.rememberArtworkWarnings(file, parsed, snapshot.warningSources);
         this.publishTheme();
       }
     } finally {
       this.artworkJob = undefined;
       if (this.artworkRequest !== request) void this.loadArtwork().catch(ignore);
     }
+  }
+
+  private rememberArtworkWarnings(
+    file: string,
+    parsed: ParsedInterfaceTheme,
+    sources: readonly ThemeBitmapWarningSource[],
+  ): void {
+    const applied = this.appliedThemes.get(file);
+    if (!applied || this.heldThemes.has(file) || !isDeepStrictEqual(applied.parsed, parsed)) return;
+    const next = sources.length ? { digest: applied.digest, sources } : undefined;
+    if (isDeepStrictEqual(next, this.artworkWarnings.get(file))) return;
+    this.artworkWarnings.delete(file);
+    if (next) {
+      if (this.artworkWarnings.size === themeFolderLimit) {
+        const oldest = this.artworkWarnings.keys().next().value;
+        if (oldest) this.artworkWarnings.delete(oldest);
+      }
+      this.artworkWarnings.set(file, next);
+    }
+    this.deps.onArtworkWarningsChanged?.();
   }
 
   private clearArtwork(): void {
@@ -726,6 +773,8 @@ export class ConfigService {
 
   private acceptTheme(file: string, candidate: Palette): void {
     this.heldThemes.delete(file);
+    if (this.artworkWarnings.get(file)?.digest !== candidate.digest)
+      this.artworkWarnings.delete(file);
     this.appliedThemes.set(file, candidate);
   }
 
@@ -786,6 +835,7 @@ export class ConfigService {
     }
     if (bytes === null) {
       this.appliedThemes.delete(relative);
+      this.artworkWarnings.delete(relative);
       this.heldThemes.delete(relative);
       if (this.isActiveTheme(relative)) this.clearArtwork();
       if (kind === "theme") await settle(this.deps.themeBaseline.set(relative, null), undefined);
@@ -896,7 +946,14 @@ export class ConfigService {
     if (this.closed) return;
     const active = this.activePalette();
     const projected =
-      active && JSON.stringify([active.id, active.digest, active.bitmaps, active.imageDiagnostics]);
+      active &&
+      JSON.stringify([
+        active.id,
+        active.digest,
+        active.bitmaps,
+        active.warnings,
+        active.imageErrors,
+      ]);
     if (projected !== this.publishedTheme) {
       this.publishedTheme = projected;
       this.deps.onActiveThemeChanged?.();

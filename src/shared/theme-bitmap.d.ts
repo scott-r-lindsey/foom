@@ -35,9 +35,16 @@ export interface ThemeBitmapAsset {
   /** Main-only identity of the filename and source bytes. */
   source: string;
 }
+export interface ThemeBitmapWarningSource {
+  file: string;
+  digest: string;
+  warning: ThemeDiagnostic;
+}
+
 export interface ThemeBitmapSnapshot {
   slots: Partial<Record<ThemeBitmapSlot, readonly ThemeBitmapAsset[]>>;
   diagnostics: readonly ThemeDiagnostic[];
+  warningSources: readonly ThemeBitmapWarningSource[];
 }
 
 /** Private profile baseline. Older records contain the full theme JSON digest. */

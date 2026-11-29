@@ -15,6 +15,7 @@ import type {
   ThemeBitmapAsset,
   ThemeBitmapSnapshot,
   ThemeBitmapStyle,
+  ThemeBitmapWarningSource,
 } from "../../shared/theme-bitmap";
 import type { ParsedThemeFile, ThemeDiagnostic } from "../../shared/theme-file";
 import { readThemeFile } from "./files";
@@ -51,6 +52,10 @@ function identifyPieces(
   }));
 }
 
+function bitmapDigest(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
 export class ThemeBitmaps {
   private readonly cancel = new AbortController();
   private readonly decoded = new Map<string, Promise<DecodedThemeBitmap> | number>();
@@ -71,15 +76,12 @@ export class ThemeBitmaps {
     const signal = request ? AbortSignal.any([request, this.cancel.signal]) : this.cancel.signal;
     signal.throwIfAborted();
     const diagnostics: ThemeDiagnostic[] = [];
+    const warningSources: ThemeBitmapWarningSource[] = [];
     const slots: ThemeBitmapSnapshot["slots"] = {};
     let count: number | undefined;
     let folderReason: ThemeDiagnostic["reason"] = "image-unavailable";
     try {
-      const files = await readThemeDirectory(this.directory);
-      count = files.filter(
-        (entry) =>
-          entry.isFile() && (validThemeFile(entry.name) || validThemeBitmapFile(entry.name)),
-      ).length;
+      count = await this.fileCount();
     } catch (error) {
       if (error instanceof ThemeValidationError) folderReason = error.reason;
     }
@@ -118,7 +120,7 @@ export class ThemeBitmaps {
           );
           continue;
         }
-        const source = createHash("sha256").update(bytes).digest("hex");
+        const source = bitmapDigest(bytes);
         let bitmap: DecodedThemeBitmap;
         try {
           bitmap = await this.decode(source, bytes, signal);
@@ -139,14 +141,53 @@ export class ThemeBitmaps {
               ].some((status) => colorDistance(color, status) < 40),
             ),
           )
-        )
-          report("image-status-color", "warning");
+        ) {
+          const warning = {
+            file: "",
+            path,
+            reason: "image-status-color",
+            severity: "warning",
+          } as const;
+          diagnostics.push(warning);
+          warningSources.push({ file, digest: source, warning });
+        }
         assets.push({ source: JSON.stringify([file, source]), style, png });
       }
       if (assets.length) slots[slot] = identifyPieces(assets, previous?.slots[slot]);
     }
     signal.throwIfAborted();
-    return { slots, diagnostics };
+    return { slots, diagnostics, warningSources };
+  }
+
+  /** Check only previously warned sources. Inactive artwork never enters the decoder. */
+  async verifyWarnings(sources: readonly ThemeBitmapWarningSource[]): Promise<ThemeDiagnostic[]> {
+    try {
+      if ((await this.fileCount()) > themeFolderLimit) return [];
+    } catch {
+      return [];
+    }
+    const digests = new Map<string, string>();
+    for (const { file } of sources) {
+      if (digests.has(file)) continue;
+      try {
+        digests.set(
+          file,
+          bitmapDigest(await readThemeFile(this.directory, file, IMAGE_BYTES, false)),
+        );
+      } catch {
+        digests.set(file, "");
+      }
+    }
+    return sources.flatMap(({ file, digest, warning }) =>
+      digests.get(file) === digest ? [warning] : [],
+    );
+  }
+
+  private async fileCount(): Promise<number> {
+    const files = await readThemeDirectory(this.directory);
+    return files.filter(
+      (entry) => entry.isFile() && (validThemeFile(entry.name) || validThemeBitmapFile(entry.name)),
+    ).length;
   }
 
   private decode(
