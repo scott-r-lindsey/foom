@@ -27,7 +27,7 @@ async function geometry(
   profile: string,
   scale: number,
   opener: BrowserWindow | undefined,
-): Promise<BrowserWindowConstructorOptions & { maximized: boolean }> {
+): Promise<BrowserWindowConstructorOptions & { maximized: boolean; savedScale: number }> {
   const preferred =
     opener && !opener.isDestroyed()
       ? screen.getDisplayMatching(opener.getBounds())
@@ -35,12 +35,14 @@ async function geometry(
   const saved = (await loadPlacements(profile, geometryFile))[0];
   const placed = saved && placeWindow(saved, screen.getAllDisplays(), preferred);
   const area = placed ? screen.getDisplayMatching(placed.bounds).workArea : preferred.workArea;
-  const floor = scaledSize(minimum, scale, area);
+  const savedScale = placed?.scale ?? scale;
+  const floor = scaledSize(minimum, savedScale, area);
   const size = scaledSize({ width: 760, height: 710 }, scale, area);
   const width = Math.max(floor.width, placed?.bounds.width ?? size.width);
   const height = Math.max(floor.height, placed?.bounds.height ?? size.height);
   return {
     maximized: placed?.maximized ?? false,
+    savedScale,
     width,
     height,
     minWidth: floor.width,
@@ -61,7 +63,7 @@ export async function buildSettingsWindow(
 ) {
   const profile = app.getPath("userData");
   const scale = wiring.settings.get().interfaceScale;
-  const { maximized, ...options } = await geometry(profile, scale, opener);
+  const { maximized, savedScale, ...options } = await geometry(profile, scale, opener);
   if (wiring.quitting || wiring.quitPending) throw new Error("Foom is quitting");
   const palette = () =>
     resolveInterfaceTheme(
@@ -88,7 +90,6 @@ export async function buildSettingsWindow(
       webviewTag: false,
     },
   });
-  if (maximized) window.maximize();
   const contents = window.webContents;
   let transitioning = false;
   let rendererLost = false;
@@ -134,9 +135,11 @@ export async function buildSettingsWindow(
   const windowScale = attachWindowScale(
     window,
     (bounds) => screen.getDisplayMatching(bounds).workArea,
-    scale,
+    savedScale,
     minimum,
   );
+  windowScale.apply(scale);
+  if (maximized) window.maximize();
   let appliedScale = scale;
   const applySettings = (next: Settings) => {
     updateBackground();
@@ -252,10 +255,11 @@ export async function buildSettingsWindow(
       display: screen.getDisplayMatching(bounds).id,
       bounds,
       maximized: window.isMaximized(),
+      scale: windowScale.normalScale,
     };
     placementWrite = placementWrite
       .catch(() => undefined)
-      .then(() => savePlacements(profile, [placement], geometryFile));
+      .then(() => savePlacements(profile, [placement], geometryFile, true));
     return placementWrite;
   };
   const saveAfterMove = () => {

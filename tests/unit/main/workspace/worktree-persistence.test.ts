@@ -248,7 +248,11 @@ describe("persistent ownership", () => {
       );
 
       const setup = new Setup({
-        store: { get: () => DEFAULT_SETTINGS, update: () => Promise.resolve(DEFAULT_SETTINGS) },
+        store: {
+          get: () => DEFAULT_SETTINGS,
+          update: () => Promise.resolve(DEFAULT_SETTINGS),
+          editSound: vi.fn(),
+        },
         worktreeRoot: root,
         apply: () => {},
         code: {

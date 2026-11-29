@@ -59,6 +59,7 @@ beforeEach(() => {
   deps = {
     store: {
       get: () => settings,
+      editSound: vi.fn(),
       update: vi.fn((patch: SettingsPatch) => {
         settings = { ...settings, ...patch };
         return Promise.resolve(settings);
@@ -184,7 +185,38 @@ test("a newer repository scan supersedes an in-flight scan for the same window",
   await expect(setup.scanCode(null, vi.fn())).resolves.toMatchObject({ folder: "/code" });
   reading.resolve({ folder: "/old", repositories: [], folders: 1, truncated: false });
   await expect(stale).resolves.toBeNull();
-  expect(deps.store.update).toHaveBeenCalledExactlyOnceWith({ codeFolder: "/code" });
+  expect(deps.store.update).toHaveBeenCalledExactlyOnceWith(
+    { codeFolder: "/code" },
+    expect.any(Function),
+  );
+});
+
+test("closing Settings cancels a folder save queued behind an earlier Setup save", async () => {
+  const started = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<undefined>();
+  const setup = new Setup({
+    ...deps,
+    gitReadiness: async () => {
+      started.resolve(undefined);
+      await release.promise;
+      return { git: "ready", platform: "linux", forges: [] };
+    },
+  });
+  const saving = setup.save({ setupComplete: true });
+  await started.promise;
+  pick.mockResolvedValueOnce("/code");
+  const queued = Promise.withResolvers<undefined>();
+  const scan = setup.scanCode(null, vi.fn(), (work) => {
+    const writing = work();
+    queued.resolve(undefined);
+    return writing;
+  });
+  await queued.promise;
+  setup.cancelCodeScan();
+  release.resolve(undefined);
+  await saving;
+  await expect(scan).resolves.toBeNull();
+  expect(settings.codeFolder).toBe(DEFAULT_SETTINGS.codeFolder);
 });
 
 test("suggestions are folders with repositories in them, counted by a quick scan", async () => {

@@ -18,6 +18,8 @@ const inside = (point: Point, rect: Rect) =>
   point.y < rect.y + rect.height;
 
 export interface WindowScale {
+  /** Zoom at which the current normal bounds were sized. */
+  readonly normalScale: number;
   /** Resize the window for a new interface scale. */
   apply: (scale: number) => void;
   /**
@@ -40,6 +42,7 @@ export function attachWindowScale(
   minimumSize = MINIMUM_SIZE,
 ): WindowScale {
   let scale = initialScale;
+  let normalScale = initialScale;
   let anchor: Point | undefined;
   const toBase = (size: Size): Size => ({
     width: (size.width * 100) / scale,
@@ -55,9 +58,15 @@ export function attachWindowScale(
   window.on("resize", () => {
     if (isExpected(window.getBounds())) return;
     expected = undefined;
-    if (!window.isMaximized() && !window.isFullScreen()) base = toBase(window.getContentBounds());
+    if (!window.isMaximized() && !window.isFullScreen()) {
+      base = toBase(window.getContentBounds());
+      normalScale = scale;
+    }
   });
   return {
+    get normalScale() {
+      return normalScale;
+    },
     anchorAt: (point) => {
       anchor = point;
     },
@@ -82,6 +91,7 @@ export function attachWindowScale(
       };
       const target = scaledBounds(bounds, base, scale, area, origin, frame, minimumSize);
       expected = target;
+      normalScale = scale;
       window.setBounds(target);
     },
   };

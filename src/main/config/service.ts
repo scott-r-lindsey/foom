@@ -1,5 +1,6 @@
 import { verifyArgumentBaseline } from "../../shared/providers/arguments";
 import type { ArgumentBaseline } from "../../shared/setup";
+import type { SoundUpdate } from "../../shared/sound";
 import { ApplicationError } from "../../shared/application-errors";
 import { ConfigCatalog } from "./catalog";
 import { ConfigFiles, decode, ignore, MAX_CONFIG_FILE_BYTES, settle } from "./files";
@@ -963,10 +964,14 @@ export class ConfigService {
   }
 
   /** Settings UI writes go through the same file. */
-  write(patch: ConfigSettings, themeDigest?: string, baseline?: ArgumentBaseline): Promise<void> {
+  write(
+    patch: ConfigSettings | SoundUpdate,
+    themeDigest?: string,
+    baseline?: ArgumentBaseline,
+  ): Promise<void> {
     return this.serial(async () => {
       const before = effective(this.deps.defaults, this.applied.values);
-      const requested = patch.interfaceTheme;
+      const requested = typeof patch === "function" ? undefined : patch.interfaceTheme;
       const explicit = requested !== undefined;
       const offered = explicit ? (themeDigest ?? null) : undefined;
       const chosen = explicit
@@ -1000,7 +1005,7 @@ export class ConfigService {
   }
 
   private async writeSettingsLocked(
-    patch: ConfigSettings,
+    patch: ConfigSettings | SoundUpdate,
     proposal: Pending | null,
     selection?: Selection,
     offered?: string | null,
@@ -1015,7 +1020,8 @@ export class ConfigService {
     let next: Applied;
     let approved: Applied;
     try {
-      if (patch.agentArguments) parseAgentDefaults(patch.agentArguments);
+      if (typeof patch !== "function" && patch.agentArguments)
+        parseAgentDefaults(patch.agentArguments);
       next = this.settingsFile(this.mergeSettings(proposal.values, patch));
       approved = proposal.weak.length ? this.approvedSettings(proposal, patch) : next;
     } catch {
@@ -1034,20 +1040,28 @@ export class ConfigService {
     }
   }
 
-  private mergeSettings(values: ConfigSettings, patch: ConfigSettings): ConfigSettings {
+  private mergeSettings(
+    values: ConfigSettings,
+    patch: ConfigSettings | SoundUpdate,
+  ): ConfigSettings {
+    if (typeof patch === "function")
+      return { ...values, sound: patch(values.sound ?? this.deps.defaults.sound) };
     const merged = { ...values, ...patch };
     if (patch.agentArguments)
       merged.agentArguments = { ...values.agentArguments, ...patch.agentArguments };
     return merged;
   }
 
-  private approvedSettings(proposal: Pending, patch: ConfigSettings = {}): Applied {
+  private approvedSettings(proposal: Pending, patch: ConfigSettings | SoundUpdate = {}): Applied {
     const baseline = this.applied.values;
     const approved = retainApproved(this.deps.defaults, baseline, proposal.values, proposal.weak);
     try {
       return this.settingsFile(this.mergeSettings(approved, patch));
     } catch (error) {
-      if (patch.agents !== undefined || !proposal.weak.some(({ field }) => field[0] === "agents"))
+      if (
+        (typeof patch !== "function" && patch.agents !== undefined) ||
+        !proposal.weak.some(({ field }) => field[0] === "agents")
+      )
         throw error;
       // Restoring enabled entries can exceed the provider map limit.
       if (baseline.agents === undefined) delete approved.agents;

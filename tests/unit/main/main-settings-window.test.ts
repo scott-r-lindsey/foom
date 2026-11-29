@@ -99,8 +99,17 @@ test("Settings retains its bounds, declines navigation and restores its opener a
   });
   expect(mock.savePlacements).toHaveBeenLastCalledWith(
     "/test/user-data",
-    [{ id: "settings", display: 1, bounds: mock.window.getNormalBounds(), maximized: false }],
+    [
+      {
+        id: "settings",
+        display: 1,
+        bounds: mock.window.getNormalBounds(),
+        maximized: false,
+        scale: 120,
+      },
+    ],
     "settings-window.json",
+    true,
   );
   for (const [name, close] of mock.window.once.mock.calls.slice(boardListeners))
     if (name === "closed") close();
@@ -309,8 +318,17 @@ test("the macOS menu opens Settings without a board and quit only saves Settings
   expect(mock.saveWindowSize).not.toHaveBeenCalled();
   expect(mock.savePlacements).toHaveBeenLastCalledWith(
     "/test/user-data",
-    [{ id: "settings", display: 1, bounds: mock.window.getNormalBounds(), maximized: false }],
+    [
+      {
+        id: "settings",
+        display: 1,
+        bounds: mock.window.getNormalBounds(),
+        maximized: false,
+        scale: 120,
+      },
+    ],
     "settings-window.json",
+    true,
   );
 });
 
@@ -351,8 +369,9 @@ test("Settings keeps its window usable if a geometry save fails and retries on t
   await vi.waitFor(() => {
     expect(mock.savePlacements).toHaveBeenLastCalledWith(
       "/test/user-data",
-      [{ id: "settings", display: 1, bounds: moved, maximized: false }],
+      [{ id: "settings", display: 1, bounds: moved, maximized: false, scale: 120 }],
       "settings-window.json",
+      true,
     );
   });
   expect(mock.window.destroy).not.toHaveBeenCalled();

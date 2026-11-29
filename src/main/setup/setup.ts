@@ -25,6 +25,7 @@ import { verifyArgumentBaseline } from "../../shared/providers/arguments";
 import { hostRegistrationIdentity, parseSettingsPatch } from "./settings";
 import type { SettingsStore } from "./settings";
 import type { ArgumentBaseline } from "../../shared/setup";
+import { applySoundEdit } from "../../shared/sound-edit";
 import type {
   CodeScan,
   CodeSuggestion,
@@ -60,7 +61,7 @@ export interface SetupDependencies {
   themes?: () => ThemeCatalog;
   /** IDs from the validated main-owned catalog, never manifest host declarations. */
   forgeIds?: () => readonly string[];
-  store: Pick<SettingsStore, "get" | "update">;
+  store: Pick<SettingsStore, "get" | "update" | "editSound">;
   worktreeRoot: string;
   /** Pushes hook and agent settings into the running services. */
   apply(settings: Settings): void;
@@ -294,6 +295,16 @@ export class Setup {
     return this.save({ agentArguments: { [id]: args } }, undefined, { id, args: current });
   }
 
+  editSound(edit: unknown, masterOnly?: boolean): Promise<SetupState> {
+    return this.queueSave(async () => {
+      const settings = await this.deps.store.editSound((current) =>
+        applySoundEdit(current, edit, masterOnly),
+      );
+      this.deps.apply(settings);
+      return this.state();
+    });
+  }
+
   async save(
     value: unknown,
     themeDigest?: unknown,
@@ -316,9 +327,11 @@ export class Setup {
       )
         throw new Error("Choose one agent permission level in Settings.");
     }
-    const saving = this.saving
-      .catch(() => undefined)
-      .then(() => this.savePatch(patch, themeDigest, baseline));
+    return this.queueSave(() => this.savePatch(patch, themeDigest, baseline));
+  }
+
+  private queueSave<T>(work: () => Promise<T>): Promise<T> {
+    const saving = this.saving.catch(() => undefined).then(work);
     this.saving = saving;
     return saving;
   }
@@ -481,7 +494,14 @@ export class Setup {
       signal.throwIfAborted();
       await commit(async () => {
         if (signal.aborted) return;
-        await this.save({ codeFolder: scan.folder });
+        await this.queueSave(async () => {
+          signal.throwIfAborted();
+          const settings = await this.deps.store.update(
+            { codeFolder: scan.folder },
+            () => !signal.aborted,
+          );
+          this.deps.apply(settings);
+        });
       });
       signal.throwIfAborted();
       this.scanned = new Set(scan.repositories.map((repository) => repository.path));

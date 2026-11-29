@@ -75,6 +75,7 @@ import { Hosts, hostsForStore } from "../../../../src/main/setup/hosts";
 import { UncertainEffect } from "../../../../src/main/workspace/worktree-outcome";
 let settings: Settings;
 const store = {
+  editSound: vi.fn(),
   get: () => settings,
   update: vi.fn((patch: Partial<Settings>) => {
     settings = { ...settings, ...patch };

@@ -211,7 +211,7 @@ test("Settings restores its own size and clamps a saved off-screen origin", asyn
   placement.bounds.x = 50_000;
   placement.bounds.y = -50_000;
   await writeFile(file, JSON.stringify([placement]));
-  await openSettings(app, board);
+  const reopened = await openSettings(app, board);
   const { bounds, area } = await app.evaluate(({ BrowserWindow, screen }, url) => {
     const owner = BrowserWindow.getAllWindows().find(
       (window) => window.webContents.getURL() === url,
@@ -224,6 +224,31 @@ test("Settings restores its own size and clamps a saved off-screen origin", asyn
   assert.ok(bounds.x >= area.x && bounds.y >= area.y);
   assert.ok(bounds.x + bounds.width <= area.x + area.width);
   assert.ok(bounds.y + bounds.height <= area.y + area.height);
+
+  await app.evaluate(({ BrowserWindow }, url) => {
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL() === url)
+      .close();
+  }, settingsUrl);
+  await expect.poll(() => reopened.isClosed()).toBe(true);
+  await board.evaluate(() => window.desktop.saveSetup({ interfaceScale: 120 }));
+  const zoomed = await openSettings(app, board);
+  await zoomed.evaluate(() => window.desktop.saveSetup({ interfaceScale: 100 }));
+  const reset = await app.evaluate(
+    ({ BrowserWindow }, url) =>
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.getURL() === url)
+        .getNormalBounds(),
+    settingsUrl,
+  );
+  assert.ok(
+    Math.abs(reset.width - saved.width) <= 2,
+    `reset width ${reset.width}, saved ${saved.width}`,
+  );
+  assert.ok(
+    Math.abs(reset.height - saved.height) <= 2,
+    `reset height ${reset.height}, saved ${saved.height}`,
+  );
 });
 
 test("closing the last board with Settings open requests quit on Linux and Windows", {

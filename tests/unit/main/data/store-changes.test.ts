@@ -53,7 +53,7 @@ test("every Settings write boundary publishes only after successful persistence"
   await published(() =>
     store.attachConfig(
       (patch) => {
-        store.setConfig(patch);
+        store.setConfig(typeof patch === "function" ? { sound: patch(store.get().sound) } : patch);
         return Promise.resolve();
       },
       {},

@@ -1,5 +1,4 @@
 import type * as Fs from "node:fs/promises";
-import type { ConfigSettings } from "../../../../src/shared/config";
 import { legacyBypassIdentities } from "../../../../src/main/agents/providers/bundled";
 import { interfaceThemes } from "../../../../src/shared/interface-themes";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -11,6 +10,7 @@ import {
   parseSettingsPatch,
   SettingsStore,
 } from "../../../../src/main/setup/settings";
+import type { ConfigWriter } from "../../../../src/main/setup/settings";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof Fs>();
@@ -73,6 +73,33 @@ test("a profile write can be superseded after its temporary file is staged", asy
   expect((await SettingsStore.open(root)).get().registeredHosts).toEqual(patch.registeredHosts);
 });
 
+test("a scan cancelled after staging its folder leaves the profile untouched", async () => {
+  const root = await directory();
+  const store = await SettingsStore.open(root);
+  const write = (await vi.importActual<typeof Fs>("node:fs/promises")).writeFile;
+  const controller = new AbortController();
+  vi.mocked(writeFile).mockImplementationOnce(async (...args) => {
+    await write(...args);
+    controller.abort();
+  });
+  await store.update({ codeFolder: root }, () => !controller.signal.aborted);
+  expect(store.get().codeFolder).toBeNull();
+  expect((await SettingsStore.open(root)).get().codeFolder).toBeNull();
+});
+
+test("sound edits in a profile without config apply to the latest queued settings", async () => {
+  const root = await directory();
+  const store = await SettingsStore.open(root);
+  await Promise.all([
+    store.editSound((sound) => ({ ...sound, volume: 0.75 })),
+    store.editSound((sound) => ({ ...sound, alertVolume: 0.2 })),
+  ]);
+  expect((await SettingsStore.open(root)).get().sound).toMatchObject({
+    volume: 0.75,
+    alertVolume: 0.2,
+  });
+});
+
 test("guarded writes reject mixed patches before applying any settings", async () => {
   const root = await directory();
   const store = await SettingsStore.open(root);
@@ -84,7 +111,7 @@ test("guarded writes reject mixed patches before applying any settings", async (
   // @ts-expect-error Mixed patches cannot use a commit guard.
   const rejected = store.update(patch, guard);
   await expect(rejected).rejects.toThrow(
-    "A commit guard requires a registeredHosts-only or agentPermissions-only patch",
+    "A commit guard requires a registeredHosts-only, agentPermissions-only or codeFolder-only patch",
   );
   expect(guard).not.toHaveBeenCalled();
   expect((await SettingsStore.open(root)).get()).toEqual(DEFAULT_SETTINGS);
@@ -196,7 +223,7 @@ test.each(["hidden host property", "mutating getter"] as const)(
 
     const guard = vi.fn(() => false);
     await expect(store.update(patch, guard)).rejects.toThrow(
-      "A commit guard requires a registeredHosts-only or agentPermissions-only patch",
+      "A commit guard requires a registeredHosts-only, agentPermissions-only or codeFolder-only patch",
     );
     expect(getter).not.toHaveBeenCalled();
     expect(guard).not.toHaveBeenCalled();
@@ -790,8 +817,8 @@ test.each([1, 2])(
     // Baseline persistence during config initialization must not drop the arguments.
     const reopened = await SettingsStore.open(dir);
     expect(reopened.get().agentArguments).toEqual(recovered);
-    const writer = vi.fn((patch: ConfigSettings) => {
-      store.setConfig(patch);
+    const writer = vi.fn<ConfigWriter>((patch) => {
+      store.setConfig(typeof patch === "function" ? { sound: patch(store.get().sound) } : patch);
       return Promise.resolve();
     });
     await store.attachConfig(writer, { agentArguments: recovered }, "b".repeat(64));

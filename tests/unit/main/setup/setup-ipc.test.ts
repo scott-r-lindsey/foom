@@ -1,7 +1,10 @@
 import { DEFAULT_SOUND } from "../../../../src/shared/sounds";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { BrowserWindow } from "electron";
-import type { Setup } from "../../../../src/main/setup/setup";
+import { join } from "node:path";
+import { Setup } from "../../../../src/main/setup/setup";
+import { SettingsStore } from "../../../../src/main/setup/settings";
+import { fixture } from "../config/service-fixture";
 
 const mock = vi.hoisted(() => ({
   handle:
@@ -39,6 +42,7 @@ const setup = {
     () => ({ settings: { interfaceScale: 100 } }),
   ),
   editArguments: vi.fn(() => "edited"),
+  editSound: vi.fn(() => Promise.resolve("edited")),
   save: vi.fn<(_patch?: unknown) => unknown>(() => "saved"),
   codeSuggestions: vi.fn(() => "suggestions"),
   scanCode: vi.fn((_folder: unknown, onProgress: (progress: unknown) => void) => {
@@ -343,12 +347,51 @@ test("Settings uses the registered role URL and serializes scoped edits", async 
   );
   expect(track).toHaveBeenCalledOnce();
   expect(setup.editArguments).toHaveBeenCalledWith("codex", [], ["--model", "fixture"]);
-  setup.state.mockReturnValue({ settings: { interfaceScale: 100, sound: DEFAULT_SOUND } });
   await invoke("setup:edit-sound", [{ alertVolume: 0.2 }], event);
-  expect(setup.save).toHaveBeenCalledWith({ sound: { ...DEFAULT_SOUND, alertVolume: 0.2 } });
+  expect(setup.editSound).toHaveBeenCalledWith({ alertVolume: 0.2 }, false);
   expect(queue).toHaveBeenCalledOnce();
   frame.url = "app://bundle/index.html";
 });
+
+test.each([false, true])(
+  "a sound edit preserves concurrent config changes (held mute: %s)",
+  async (muted) => {
+    const f = await fixture({
+      apply: (values) => {
+        store.setConfig(values);
+      },
+    });
+    const store = await SettingsStore.open(join(f.root, "profile"));
+    await store.attachConfig(
+      async (...args) => {
+        await f.settings({ sound: { ...DEFAULT_SOUND, volume: 0.75, muted } });
+        await f.service.refresh();
+        expect(store.get().sound.volume).toBe(muted ? 1 : 0.75);
+        await f.service.write(...args);
+      },
+      await f.service.initialize(),
+      null,
+    );
+    const owner = new Setup({
+      store,
+      worktreeRoot: join(f.root, "worktrees"),
+      apply: vi.fn(),
+      code: {
+        home: f.root,
+        worktrees: { listRepositories: vi.fn(), addRepository: vi.fn(), removeRepository: vi.fn() },
+        pickFolder: vi.fn(),
+      },
+    });
+    mock.handle.mockClear();
+    attachSetup(window, owner);
+    await invoke("setup:edit-sound", [{ alertVolume: 0.2 }]);
+    expect(JSON.parse(await f.read("settings.json"))).toMatchObject({
+      sound: { volume: 0.75, alertVolume: 0.2, muted },
+    });
+    expect(store.get().sound).toMatchObject({ volume: 0.75, alertVolume: 0.2, muted: false });
+    expect(f.service.status().pending?.detail).toBe(muted ? "sound.muted: off → on" : undefined);
+  },
+);
 
 test("preflight and Settings agent toggles save only their own key against the current map", async () => {
   let current = { claude: true, codex: false };

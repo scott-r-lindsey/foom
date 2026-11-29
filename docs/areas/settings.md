@@ -12,8 +12,9 @@ Decided implementation and security rules for this area. Read the [file map](../
 Main gives the singleton its own preload and route. Live appearance, zoom,
 terminal options and subscribed settings views use the same main-owned state
 as the board. Relative and absolute zoom writes share one order. Master-volume
-and sound controls send field edits that main merges with committed sound
-settings. Agent and Environment editors compare the displayed argument list or row revision
+and sound controls send field edits that main merges with the latest file
+values inside the serialized config write. Unrelated changes awaiting approval
+remain held. Agent and Environment editors compare the displayed argument list or row revision
 with the current value before replacing it. A conflict keeps the draft visible
 with the current saved value for review. Environment row revisions are ephemeral
 and disclose no saved secret values.
@@ -37,7 +38,7 @@ On close, reload, and confirmed quit, main asks the live Settings renderer to
 submit its queued sound edit before draining accepted writes. An unresponsive
 renderer cannot hold the window open indefinitely. Sound edits can still settle
 while a quit confirmation is open. Closing, reloading, or confirming quit
-cancels repository scans whose folder write has yet to start. Direct section
+cancels repository scans whose folder write has yet to commit. Direct section
 links run the same entry behavior as sidebar navigation, including scanning
 the saved code folder on Repositories.
 

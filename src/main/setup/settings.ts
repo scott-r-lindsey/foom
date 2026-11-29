@@ -23,6 +23,7 @@ import {
   parseConfigSettings,
 } from "../../shared/config-settings";
 import type { ConfigSettings } from "../../shared/config";
+import type { SoundUpdate } from "../../shared/sound";
 import { DEFAULT_SOUND, migrateSoundSettings } from "../../shared/sounds";
 import { randomUUID } from "node:crypto";
 import { renameSync } from "node:fs";
@@ -52,6 +53,10 @@ type RegisteredHostsPatch = {
 type AgentPermissionsPatch = {
   agentPermissions: NonNullable<Settings["agentPermissions"]>;
 } & { [Key in Exclude<keyof SettingsPatch, "agentPermissions">]?: never };
+
+type CodeFolderPatch = {
+  codeFolder: string;
+} & { [Key in Exclude<keyof SettingsPatch, "codeFolder">]?: never };
 
 function freezeSettings<T>(value: T): T {
   if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
@@ -249,7 +254,7 @@ export function parseSettingsPatch(value: unknown): SettingsPatch {
 
 /** Writes the agent-editable part to `~/.foom/config/settings.json` once attached. */
 export type ConfigWriter = (
-  patch: ConfigSettings,
+  patch: ConfigSettings | SoundUpdate,
   themeDigest?: string,
   baseline?: ArgumentBaseline,
 ) => Promise<void>;
@@ -532,14 +537,26 @@ export class SettingsStore {
     });
   }
 
-  /** Host observations and machine permission choices may be superseded before commit. */
+  async editSound(update: SoundUpdate): Promise<Settings> {
+    if (this.writer) await this.writer(update);
+    else
+      await this.write(() => {
+        this.settings = { ...this.settings, sound: update(this.settings.sound) };
+      });
+    return this.committedSettings;
+  }
+
+  /** Host observations, permission choices and scanned folders may be superseded before commit. */
   update(
     patch: SettingsPatch,
     themeDigest?: string,
     baseline?: ArgumentBaseline,
   ): Promise<Settings>;
   update(patch: RegisteredHostsPatch, canCommit: (() => boolean) | undefined): Promise<Settings>;
-  update(patch: AgentPermissionsPatch, canCommit: () => boolean): Promise<Settings>;
+  update(
+    patch: AgentPermissionsPatch | CodeFolderPatch,
+    canCommit: () => boolean,
+  ): Promise<Settings>;
   async update(
     patch: SettingsPatch,
     themeDigestOrGuard?: string | (() => boolean),
@@ -559,9 +576,11 @@ export class SettingsStore {
         snapshot = { registeredHosts: value };
       else if (keys.length === 1 && key === "agentPermissions" && agentPermissions(value))
         snapshot = { agentPermissions: value };
+      else if (keys.length === 1 && key === "codeFolder" && typeof value === "string")
+        snapshot = parseSettingsPatch({ codeFolder: value });
       else
         throw new Error(
-          "A commit guard requires a registeredHosts-only or agentPermissions-only patch",
+          "A commit guard requires a registeredHosts-only, agentPermissions-only or codeFolder-only patch",
         );
     }
     const config: ConfigSettings = {};

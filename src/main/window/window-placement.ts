@@ -8,7 +8,7 @@ export interface WindowPlacement {
   display: number;
   bounds: { x: number; y: number; width: number; height: number };
   maximized: boolean;
-  /** Accepted only for migration from old windows.json files. Never written. */
+  /** Zoom of saved Settings bounds, also accepted for legacy board migration. */
   scale?: number;
 }
 export interface DisplayArea {
@@ -111,6 +111,7 @@ export async function savePlacements(
   userData: string,
   placements: readonly WindowPlacement[],
   name = "windows.json",
+  includeScale = false,
 ): Promise<void> {
   await mkdir(userData, { recursive: true, mode: 0o700 });
   const file = join(userData, name);
@@ -118,7 +119,11 @@ export async function savePlacements(
   try {
     await writeFile(
       temporary,
-      JSON.stringify(placements.map(({ scale: _legacyScale, ...placement }) => placement)),
+      JSON.stringify(
+        includeScale
+          ? placements
+          : placements.map(({ scale: _legacyScale, ...placement }) => placement),
+      ),
       { flag: "wx", mode: 0o600 },
     );
     await rename(temporary, file);

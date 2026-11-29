@@ -97,6 +97,8 @@ test("persists windows atomically and fails closed for missing, corrupt and over
   };
   expect(await loadPlacements(dir)).toEqual([placement]);
   expect(JSON.parse(await readFile(join(dir, "windows.json"), "utf8"))).toEqual([placement]);
+  await savePlacements(dir, [saved], "settings-window.json", true);
+  expect(await loadPlacements(dir, "settings-window.json")).toEqual([saved]);
   await writeFile(join(dir, "windows.json"), JSON.stringify([saved]));
   expect(await loadPlacements(dir)).toEqual([saved]);
   await writeFile(join(dir, "windows.json"), "{");

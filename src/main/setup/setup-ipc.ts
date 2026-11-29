@@ -1,5 +1,4 @@
 import { validAgentId } from "../../shared/providers/catalog";
-import { applySoundEdit } from "../../shared/sound-edit";
 import { listTerminalFonts } from "../fonts/terminal-fonts";
 import type { WindowIpc } from "../window/window-ipc";
 import { ipcMain } from "electron";
@@ -115,11 +114,7 @@ export function attachSetup(
       "setup:edit-sound",
       (...args) => {
         if (args.length !== 1) throw new Error("Invalid sound edit");
-        return serial(async () => {
-          const before = await setup.state();
-          const sound = applySoundEdit(before.settings.sound, args[0], options?.board);
-          return setup.save({ sound });
-        });
+        return serial(() => setup.editSound(args[0], options?.board));
       },
     ],
     [
