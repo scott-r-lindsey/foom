@@ -142,6 +142,6 @@ test("saved user choices resolve through catalogs and fall back without replacin
     expect(resolveTerminalTheme("user:custom", dark, catalog)).toEqual(terminalThemes.dracula);
   }
   expect(interfaceThemeSource("user:custom", catalog)).toBe("light");
-  expect(interfaceThemeSource("user:missing.json", catalog)).toBe("system");
-  expect(interfaceThemeSource("user:missing.json")).toBe("system");
+  expect(interfaceThemeSource("user:missing", catalog)).toBe("system");
+  expect(interfaceThemeSource("user:missing")).toBe("system");
 });
