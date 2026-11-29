@@ -36,6 +36,9 @@ Stop waits for terminal cleanup and a failed stop leaves Settings open for retry
 Section changes retain recipe ownership. A confirmed app quit drains recipes
 and already submitted writes. Draft inputs live in renderer memory. Closing or
 reloading discards remaining drafts. A cancelled close keeps them.
+When a pending quit defers cleanup of a crashed Settings renderer, opening
+Settings after cancellation waits for the old owner's cleanup and creates a
+fresh window.
 On close, reload, and confirmed quit, main asks the live Settings renderer to
 submit its queued sound edit before draining accepted writes. An unresponsive
 renderer cannot hold the window open indefinitely. Sound edits can still settle

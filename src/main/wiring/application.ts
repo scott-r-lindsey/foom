@@ -224,17 +224,21 @@ export function runApplication() {
     return pending;
   }
   const drainSettings = () => Promise.allSettled([...settingsWrites]);
+  const canOpenSettings = () => initialized && !quitting && !quitPending;
   async function openSettings(opener?: BrowserWindow, route?: SettingsSection): Promise<void> {
-    if (!initialized || quitting || quitPending) throw new Error("Unable to open Settings");
-    openingSettings ??= settingsEntry
-      ? Promise.resolve(settingsEntry)
-      : buildSettingsWindow(wiring, opener, route ?? "general").then((entry) => {
-          settingsEntry = entry;
-          entry.window.once("closed", () => {
-            if (settingsEntry === entry) settingsEntry = undefined;
-          });
-          return entry;
-        });
+    if (!canOpenSettings()) throw new Error("Unable to open Settings");
+    openingSettings ??= (async () => {
+      // A quit prompt can defer cleanup of a crashed Settings owner.
+      await settingsEntry?.closeCrashedWindow();
+      if (!canOpenSettings()) throw new Error("Unable to open Settings");
+      if (settingsEntry) return settingsEntry;
+      const entry = await buildSettingsWindow(wiring, opener, route ?? "general");
+      settingsEntry = entry;
+      entry.window.once("closed", () => {
+        if (settingsEntry === entry) settingsEntry = undefined;
+      });
+      return entry;
+    })();
     const opening = openingSettings;
     try {
       const entry = await opening;

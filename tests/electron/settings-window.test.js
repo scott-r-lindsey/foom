@@ -317,6 +317,64 @@ test("closing the last board with Settings open requests quit on Linux and Windo
   await expect(settings.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
 });
 
+test("Settings reopens after its renderer crashes during a cancelled quit", {
+  skip: process.platform === "darwin",
+}, async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const board = await boardPage(app);
+  await openSettings(app, board);
+  const settings = await app.evaluate(({ BrowserWindow }, url) => {
+    const settings = BrowserWindow.getAllWindows().find(
+      (window) => window.webContents.getURL() === url,
+    );
+    const board = BrowserWindow.getAllWindows().find(
+      (window) => window.webContents.getURL() === "app://bundle/index.html",
+    );
+    return {
+      id: settings.id,
+      pid: settings.webContents.getOSProcessId(),
+      boardPid: board.webContents.getOSProcessId(),
+    };
+  }, settingsUrl);
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .close();
+  });
+  const dialog = await confirmationPage(app, "Quit with 1 terminal running?");
+  assert.ok(Number.isInteger(settings.pid) && settings.pid > 0);
+  assert.notEqual(settings.pid, settings.boardPid);
+  process.kill(settings.pid);
+  await expect
+    .poll(() =>
+      app.evaluate(({ BrowserWindow }, id) => {
+        const window = BrowserWindow.fromId(id);
+        return !window || window.webContents.isCrashed();
+      }, settings.id),
+    )
+    .toBe(true);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog.getByRole("alertdialog")).toHaveCount(0);
+  await board.evaluate(() => window.desktop.settingsWindow.open("appearance"));
+  await expect
+    .poll(() =>
+      app.evaluate(
+        ({ BrowserWindow }, { url, id }) =>
+          BrowserWindow.getAllWindows()
+            .filter((window) => window.webContents.getURL() === url)
+            .map((window) => ({
+              replaced: window.id !== id,
+              ready: window.isVisible() && !window.webContents.isCrashed(),
+            })),
+        { url: settingsUrl, id: settings.id },
+      ),
+    )
+    .toEqual([{ replaced: true, ready: true }]);
+  const reopened = await settingsPage(app);
+  await expect(reopened.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+  await expect(board.locator(".xterm").first()).toBeVisible();
+});
+
 test("Settings close and reload discard unsubmitted text", async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
   const board = await boardPage(app);

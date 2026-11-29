@@ -103,7 +103,7 @@ export async function buildSettingsWindow(
     },
   });
   const contents = window.webContents;
-  let transitioning = false;
+  let transition: Promise<void> | undefined;
   let rendererLost = false;
   const rendererAvailable = () => !rendererLost;
   let soundRendererReady = false;
@@ -113,10 +113,8 @@ export async function buildSettingsWindow(
     // An open quit prompt can still be cancelled. Let the ongoing sound
     // queue settle until shutdown actually owns the settings writes.
     if (channel === "setup:edit-sound")
-      return (
-        soundFlush !== undefined || (!transitioning && !wiring.quitCommitted && !wiring.quitting)
-      );
-    return !transitioning && !wiring.quitPending && !wiring.quitting;
+      return soundFlush !== undefined || (!transition && !wiring.quitCommitted && !wiring.quitting);
+    return !transition && !wiring.quitPending && !wiring.quitting;
   };
   const flushSound = () => {
     if (soundFlush) return soundFlush.promise;
@@ -294,8 +292,19 @@ export async function buildSettingsWindow(
   });
   const available = () => !window.isDestroyed() && !wiring.quitPending && !wiring.quitting;
   const leave = (reload?: "normal" | "force") => {
-    if (transitioning || wiring.quitPending || wiring.quitting) return;
-    transitioning = true;
+    if (transition || !available()) return transition;
+    let resolve = () => {};
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    transition = promise;
+    const finish = () => {
+      if (transition !== promise) return;
+      window.removeListener("closed", finish);
+      transition = undefined;
+      resolve();
+    };
+    window.once("closed", finish);
     confirmations.cancelOwnerActions();
     const proceed = async () => {
       owner.setup.cancelHostTrust();
@@ -313,9 +322,7 @@ export async function buildSettingsWindow(
       }
     };
     const afterStop = () => {
-      void proceed().finally(() => {
-        transitioning = false;
-      });
+      void proceed().then(finish, finish);
     };
     void (async () => {
       if (rendererAvailable() && owner.runningRecipes()) {
@@ -325,29 +332,26 @@ export async function buildSettingsWindow(
           { activate: true },
         );
         if (!stop && rendererAvailable()) {
-          transitioning = false;
+          finish();
           return;
         }
       }
-      const stopping = owner.stopRecipes(afterStop, () => {
-        transitioning = false;
-      });
+      const stopping = owner.stopRecipes(afterStop, finish);
       if (!stopping) afterStop();
-    })().catch(() => {
-      transitioning = false;
-    });
+    })().catch(finish);
+    return promise;
   };
   window.on("close", (event) => {
     if (wiring.quitting) return;
     event.preventDefault();
-    leave();
+    void leave();
   });
   contents.on("render-process-gone", () => {
     rendererLost = true;
     soundFlush?.finish();
     confirmations.cancelOwnerActions();
     owner.setup.cancelHostTrust();
-    leave();
+    void leave();
   });
   window.once("closed", () => {
     soundFlush?.finish();
@@ -408,7 +412,7 @@ export async function buildSettingsWindow(
       input.code === "KeyR"
     ) {
       event.preventDefault();
-      leave(input.shift ? "force" : "normal");
+      void leave(input.shift ? "force" : "normal");
       return;
     }
     if (input.type !== "keyDown" || input.alt) return;
@@ -459,6 +463,11 @@ export async function buildSettingsWindow(
     updateBackground,
     saveGeometry,
     flushSound,
+    async closeCrashedWindow() {
+      if (!rendererLost) return;
+      await leave();
+      if (!window.isDestroyed()) throw new Error("Unable to close crashed Settings window");
+    },
     async open(from: BrowserWindow | undefined, target: SettingsSection | undefined) {
       if (from && !from.isDestroyed()) {
         const previous = openers.indexOf(from);
@@ -468,6 +477,7 @@ export async function buildSettingsWindow(
       if (target) section = target;
       await loaded;
       if (window.isDestroyed()) return;
+      if (rendererLost) throw new Error("Settings renderer unavailable");
       if (target) contents.send("settings:section", target);
       if (window.isMinimized()) window.restore();
       window.show();

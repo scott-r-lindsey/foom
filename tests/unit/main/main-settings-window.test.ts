@@ -232,6 +232,53 @@ test("a lost Settings renderer drains its recipe without opening a stop prompt",
   expect(mock.terminals.stop).toHaveBeenCalledExactlyOnceWith("t1");
 });
 
+test("reopening after a cancelled quit waits for the crashed Settings owner's recipe", async () => {
+  await start();
+  const boardListeners = mock.window.once.mock.calls.length;
+  await invokeWindow(0, "settings:open");
+  const settings = mock.instances[1];
+  if (!settings) throw new Error("Missing Settings window");
+  mock.workspace.startHostRecipe.mockResolvedValueOnce("t1");
+  await mock.setup.deps?.launchHostRecipe?.({
+    host: "worker",
+    human: true,
+    trustOrigin: "git@forge.test:team/project.git",
+  });
+  mock.terminals.runningCount = 1;
+  const quitAnswer = Promise.withResolvers<{ response: number }>();
+  mock.message.mockReturnValueOnce(quitAnswer.promise);
+  quitting();
+  await vi.waitFor(() => {
+    expect(mock.message).toHaveBeenCalledOnce();
+  });
+  contentsEvent("render-process-gone")({ preventDefault: vi.fn() });
+  expect(mock.terminals.stop).not.toHaveBeenCalled();
+  await expect(invokeWindow(0, "settings:open")).rejects.toThrow("foom-error:operation-failed");
+  quitAnswer.resolve({ response: 0 });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  const stopping = Promise.withResolvers<boolean>();
+  mock.terminals.stop.mockReturnValueOnce(stopping.promise);
+  settings.destroy.mockImplementationOnce(() => {
+    settings.isDestroyed = vi.fn(() => true);
+    for (const [name, close] of mock.window.once.mock.calls.slice(boardListeners))
+      if (name === "closed") close();
+  });
+  const opening = invokeWindow(0, "settings:open");
+  void opening.catch(() => {});
+  await vi.waitFor(() => {
+    expect(mock.terminals.stop).toHaveBeenCalledExactlyOnceWith("t1");
+  });
+  expect(mock.instances).toHaveLength(2);
+  expect(mock.window.destroy).not.toHaveBeenCalled();
+  const reopening = invokeWindow(0, "settings:open", "appearance");
+  stopping.resolve(true);
+  await Promise.all([opening, reopening]);
+  expect(mock.terminals.kill).toHaveBeenCalledExactlyOnceWith("t1");
+  expect(mock.window.destroy).toHaveBeenCalledOnce();
+  expect(mock.instances).toHaveLength(3);
+});
+
 test("the board loses preflight edits when setup completes while Settings keeps its scoped controls", async () => {
   const preferences = mock.settingsStore.get();
   const profile = vi.spyOn(mock.settingsStore, "get").mockReturnValue({
