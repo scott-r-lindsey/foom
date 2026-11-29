@@ -1791,9 +1791,13 @@ test("Repositories lists existing checkouts and opens fixed repair recipes witho
       async () => (await readFile(recipeCalls, "utf8")).trim().split("\n").filter(Boolean).length,
     )
     .toBe(2);
-  await expect(
-    card().getByRole("region", { name: "Install terminal" }).locator(".xterm-screen"),
-  ).toContainText("FIXTURE_RECIPE_COMPLETE");
+  const installScreen = card()
+    .getByRole("region", { name: "Install terminal" })
+    .locator(".xterm-screen");
+  // xterm pauses painting when the terminal is below the Settings viewport.
+  await installScreen.scrollIntoViewIfNeeded();
+  await expect(installScreen).toBeInViewport();
+  await expect(installScreen).toContainText("FIXTURE_RECIPE_COMPLETE");
   await capture("fix-install-tile");
   const installed = {
     recipeExit: 0,
