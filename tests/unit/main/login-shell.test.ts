@@ -1,8 +1,10 @@
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { build } from "esbuild";
 import { afterEach, expect, it } from "vitest";
@@ -20,14 +22,14 @@ afterEach(async () => {
   }
 });
 
-async function fixture() {
-  directory = await mkdtemp(join(tmpdir(), "foom-login-shell-"));
+async function fixture(prefix = "foom-login-shell-") {
+  directory = await mkdtemp(join(tmpdir(), prefix));
   const shell = join(directory, "fixture-shell");
   const rc = join(directory, "rc");
   await writeFile(rc, "# Isolated interactive startup\n");
   await writeFile(
     shell,
-    `#!/bin/sh\nexec /bin/bash --noprofile --norc -ilc '. "$HOME/rc"; eval "$1"' "$0" "$2"\n`,
+    `#!/bin/sh\nexec /bin/bash --noprofile --norc -ilc '. "$HOME/rc"; eval "$1"' fixture "$2" "$3"\n`,
     { mode: 0o700 },
   );
   return {
@@ -42,26 +44,31 @@ async function fixture() {
   };
 }
 
-async function liveDetachedFixtureProcesses(
-  shell: string,
-  descendant: string,
-  env: NodeJS.ProcessEnv,
-) {
-  const { stdout } = await run("/bin/ps", ["-axww", "-o", "pid=,stat=,command="], { env });
-  return stdout.split("\n").filter((line) => {
-    const processFields = /^\s*\d+\s+(\S+)\s+(.*)$/.exec(line);
-    const state = processFields?.[1];
-    const command = processFields?.[2];
-    return (
-      state !== undefined &&
-      !state.startsWith("Z") &&
-      (command?.includes(` ${shell} `) || command?.endsWith(` ${descendant}`))
-    );
+async function liveDetachedFixtureProcesses(marker: string, env: NodeJS.ProcessEnv) {
+  const ps = spawn("/bin/ps", ["-axww", "-o", "pid=,stat=,command="], {
+    env,
+    stdio: ["ignore", "pipe", "ignore"],
   });
+  const live: string[] = [];
+  // Stream the process table and retain only matching PIDs.
+  const lines = createInterface({ input: ps.stdout });
+  lines.on("line", (line) => {
+    if (!line.trimEnd().endsWith(` ${marker}`)) return;
+    const [, pid, state] = /^\s*(\d+)\s+(\S+)\s/.exec(line) ?? [];
+    if (pid && state && !state.startsWith("Z")) live.push(pid);
+  });
+  const code = await new Promise<number | null>((resolveClose, rejectClose) => {
+    ps.once("close", resolveClose);
+    ps.once("error", rejectClose);
+  });
+  expect(code, "ps exit status").toBe(0);
+  return live;
 }
 
 async function detachedFixture(mode: "timeout" | "stdout" | "stderr" | "exit" | "cleanup") {
-  const { shell, options } = await fixture();
+  const { shell, options } = await fixture("foom-login-shell-café-");
+  // ps can replace non-ASCII path characters in its command output.
+  const marker = randomUUID();
   const descendant = join(directory, "wait.cjs");
   const stop = join(directory, "stop");
   await writeFile(
@@ -86,11 +93,11 @@ setTimeout(() => process.exit(0), 30_000);
   const program = `set +m
 trap '' TERM
 echo $$ > "$HOME/parent" || exit 1
-"$FIXTURE_NODE" "$HOME/wait.cjs" &
+"$FIXTURE_NODE" "$HOME/wait.cjs" "$2" &
 echo "$!" > "$HOME/descendant" || exit 1
 ${overflow}
 ${mode === "exit" ? "exit 0" : "wait"}`;
-  const liveProcesses = () => liveDetachedFixtureProcesses(shell, descendant, options.env);
+  const liveProcesses = () => liveDetachedFixtureProcesses(marker, options.env);
   cleanupDetachedRead = async () => {
     // Only this fixture reads the stop file. Its old numeric PGID may belong to
     // another session by the time the hook runs.
@@ -100,7 +107,7 @@ ${mode === "exit" ? "exit 0" : "wait"}`;
       .poll(liveProcesses, { message: "live processes after fixture cleanup" })
       .toEqual([]);
   };
-  const result = readLoginShell(shell, ["-ilc", program], {
+  const result = readLoginShell(shell, ["-ilc", program, marker], {
     ...options,
     env: { ...options.env, FIXTURE_NODE: process.execPath },
     timeout: mode === "timeout" ? 200 : 5000,
