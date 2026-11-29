@@ -80,7 +80,8 @@ const { join } = require("node:path");
 process.on("SIGTERM", () => {});
 const stop = join(__dirname, "stop");
 function stopIfRequested() {
-  if (existsSync(stop)) process.exit(0);
+  // The test runner removes this directory even if the worker is killed.
+  if (existsSync(stop) || !existsSync(__dirname)) process.exit(0);
 }
 stopIfRequested();
 setInterval(stopIfRequested, 50);
