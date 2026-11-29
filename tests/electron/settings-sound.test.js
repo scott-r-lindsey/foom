@@ -32,19 +32,17 @@ test("volume sliders keep the dragged value while sound saves settle", async (co
       .getBuiltinModule("node:module")
       .createRequire(app.getAppPath() + "/package.json");
     const { Setup } = load("./build/main/setup/setup.js");
-    const save = Setup.prototype.save;
+    const editSound = Setup.prototype.editSound;
     globalThis.soundSaveGates = [];
     globalThis.soundSaveCount = 0;
     globalThis.soundSaveRestore = () => {
-      Setup.prototype.save = save;
+      Setup.prototype.editSound = editSound;
       for (const release of globalThis.soundSaveGates.splice(0)) release();
     };
-    Setup.prototype.save = async function (patch) {
-      if (patch.sound) {
-        globalThis.soundSaveCount++;
-        await new Promise((resolve) => globalThis.soundSaveGates.push(resolve));
-      }
-      return save.call(this, patch);
+    Setup.prototype.editSound = async function (edit, masterOnly) {
+      globalThis.soundSaveCount++;
+      await new Promise((resolve) => globalThis.soundSaveGates.push(resolve));
+      return editSound.call(this, edit, masterOnly);
     };
   });
   const page = await openSettingsScreen(board, "sound");
