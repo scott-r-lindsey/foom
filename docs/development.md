@@ -179,7 +179,7 @@ Its lifecycle script stays disabled; Forge selects the bundled host 7-Zip files.
 
 ## Website product screenshots (#582)
 
-On Linux with `xvfb-run` installed, run:
+The Linux capture command requires `xvfb-run` and Python 3.9+.
 
 ```sh
 pnpm run start:samples --screenshots
@@ -204,10 +204,14 @@ No real agent CLI or user configuration is used. The shared launch guard verifie
 that the display belongs to the capture's Xvfb wrapper and explicitly forces X11,
 even when invoked from a Wayland session.
 
-The capture entry point owns one temporary root containing every home, profile,
-fixture and Xvfb authority directory. SIGINT, SIGTERM and SIGHUP terminate the
-runner and detached app process groups, remove that root, and exit with the
-signal's conventional code (130, 143 or 129). Normal completion removes it too.
+The capture supervisor owns one temporary root containing every home, profile,
+fixture and Xvfb authority directory. It uses Linux child subreaping so detached
+processes remain supervised even after their parents exit. SIGINT, SIGTERM and
+SIGHUP give the capture processes one second to exit gracefully. The supervisor
+then kills and reaps any remaining processes before removing the root and
+returning the signal's conventional code (130, 143 or 129). If forced cleanup
+cannot drain the processes within one second, the command fails and retains the
+root. Normal completion also drains the processes and removes the root.
 To check existing images without overwriting them, run
 `FOOM_COMPARE_PRODUCT_SHOTS=1 pnpm run start:samples --screenshots`; a changed or
 missing image fails comparison.

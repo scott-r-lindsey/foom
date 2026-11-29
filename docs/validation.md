@@ -36,9 +36,10 @@ for fixture selection and timing.
 On Linux, wrap Electron and packaged-smoke commands in `xvfb-run -a`.
 
 The Linux capture cancellation tests in `pnpm run test:ci` use Python 3.9+
-and Linux 5.3+ to open a process descriptor for each fixture process before
-cancellation. The kernel signals exit independently of when the capture driver
-exits or when the fixture is reaped.
+and Linux 5.3+ to open process descriptors before the supervisor signals the
+fixtures. The kernel signals exit independently of when the capture driver exits
+or when it reaps a fixture. One case forks a detached fixture after the first
+process scan and checks that cancellation still drains the tree.
 
 Local development Electron runs automatically reuse the app and its fixture when
 the receipt matches the checkout revision, build inputs and output. A missing

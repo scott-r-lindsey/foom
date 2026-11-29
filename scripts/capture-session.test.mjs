@@ -5,7 +5,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   readlinkSync,
   renameSync,
   rmSync,
@@ -15,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 const checkExitOrder = `import os, select, sys
 
@@ -43,9 +43,40 @@ os.symlink(str(os.getpid()), os.path.join(registry, "probe"))
 exec(probe)
 `;
 
-const fixtureProcesses = ["app", "runner", "probe"];
+const fixtureProcesses = ["late", "app", "runner", "probe"];
+const timeout = 10000;
 
-async function stopFixtureProcesses(registry, directory, env = process.env) {
+const instrumentSupervisor = `import os, runpy, signal, subprocess, sys, time
+from pathlib import Path
+
+supervisor, registry, runner_exits, late_fork, probe, check = sys.argv[1:7]
+sys.argv = [supervisor, *sys.argv[7:]]
+registry = Path(registry)
+kill = os.kill
+
+def intercept(pid, sig):
+    global runner_exits, late_fork
+    if sig == signal.SIGTERM and late_fork == "true":
+        late_fork = "false"
+        (registry / "fork").touch()
+        while not (registry / "signal-ready").exists():
+            time.sleep(0.01)
+    if sig == signal.SIGKILL and runner_exits == "true":
+        runner_exits = "false"
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", probe, str(registry), check,
+             os.readlink(registry / "runner"), os.readlink(registry / "app")],
+            capture_output=True, text=True, pass_fds=(3,),
+        )
+        if result.returncode:
+            raise RuntimeError(result.stderr)
+    kill(pid, sig)
+
+os.kill = intercept
+runpy.run_path(supervisor, run_name="__main__")
+`;
+
+async function stopFixtureProcesses(registry, directory, env = process.env, signal) {
   // The runner and app each own a one-process group. Use pidfds to signal
   // every registered process, including the probe, and wait for its exit.
   const cleanup = spawn(
@@ -77,7 +108,7 @@ for name in names:
       directory,
       ...fixtureProcesses,
     ],
-    { env, stdio: ["ignore", "ignore", "pipe"] },
+    { env, signal, killSignal: "SIGKILL", stdio: ["ignore", "ignore", "pipe"] },
   );
   let stderr = "";
   cleanup.stderr.on("data", (chunk) => {
@@ -105,14 +136,14 @@ function killRegisteredProcesses(registry, directory) {
   }
 }
 
-function fixture(context, { normal = false, runnerExits = false } = {}) {
+function fixture(context, { normal = false, runnerExits = false, lateFork = false } = {}) {
+  const deadline = performance.now() + timeout;
   const directory = mkdtempSync(join(tmpdir(), "foom-capture-signal-test-"));
   const registry = join(directory, "pids");
   mkdirSync(registry);
   const runner = join(directory, "runner.cjs");
-  const exitOrder = join(directory, "exit-order");
-  const app = `
-    require('node:fs').symlinkSync(String(process.pid), ${JSON.stringify(join(registry, "app"))});
+  const app = (name) => `
+    require('node:fs').symlinkSync(String(process.pid), ${JSON.stringify(join(registry, name))});
     process.on('SIGTERM', () => {});
     process.send('ready');
     setInterval(() => {}, 1000);
@@ -120,7 +151,7 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
   writeFileSync(
     runner,
     `
-    const {mkdirSync, symlinkSync} = require('node:fs');
+    const {existsSync, mkdirSync, symlinkSync, writeFileSync} = require('node:fs');
     const {join} = require('node:path');
     const {spawn} = require('node:child_process');
     symlinkSync(String(process.pid), ${JSON.stringify(join(registry, "runner"))});
@@ -136,9 +167,18 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
         }
       });
       // Like Playwright's Electron, the app owns a separate process group.
-      const app = spawn(process.execPath, ['-e', ${JSON.stringify(app)}],
-        {detached:true,stdio:['ignore','ignore','ignore','ipc',3]});
+      const app = spawn(process.execPath, ['-e', ${JSON.stringify(app("app"))}],
+        {detached:true,stdio:['ignore','ignore','ignore','ipc']});
       app.once('message', () => ready(app.pid));
+      if (${lateFork}) {
+        const request = setInterval(() => {
+          if (!existsSync(${JSON.stringify(join(registry, "fork"))})) return;
+          clearInterval(request);
+          const late = spawn(process.execPath, ['-e', ${JSON.stringify(app("late"))}],
+            {detached:true,stdio:['ignore','ignore','ignore','ipc']});
+          late.once('message', () => writeFileSync(${JSON.stringify(join(registry, "late-ready"))}, ''));
+        }, 10);
+      }
       setInterval(()=>{},1000);
     }
   `,
@@ -147,43 +187,22 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
   writeFileSync(
     driver,
     `
-    import {spawn, spawnSync} from 'node:child_process';
-    import {readlinkSync, writeFileSync} from 'node:fs';
+    import {spawn} from 'node:child_process';
     import {runCapture} from ${JSON.stringify(new URL("./capture-session.mjs", import.meta.url).href)};
     process.exitCode = await runCapture({cwd:${JSON.stringify(directory)},
-      launch: (_command, _args, options) => {
-        const runner = spawn(process.execPath, [${JSON.stringify(runner)}],
-          {...options, stdio:['inherit','inherit','inherit',3]});
-        if (${runnerExits}) {
-          const kill = process.kill.bind(process);
-          let recorded = false;
-          process.kill = (pid, signal) => {
-            if (signal === 'SIGKILL' && !recorded) {
-              // Observe both processes at escalation so watcher scheduling
-              // cannot hide which one was alive before forced termination.
-              recorded = true;
-              const app = readlinkSync(${JSON.stringify(join(registry, "app"))});
-              const result = spawnSync('python3', [
-                '-I', '-c', ${JSON.stringify(registerProbe)},
-                ${JSON.stringify(registry)}, ${JSON.stringify(checkExitOrder)}, String(runner.pid), app,
-              ], {encoding: 'utf8', stdio:['ignore','pipe','pipe',3]});
-              writeFileSync(${JSON.stringify(exitOrder)}, JSON.stringify({
-                status: result.status,
-                diagnostic: result.error?.message ?? result.stderr,
-              }));
-            }
-            return kill(pid, signal);
-          };
-        }
-        return runner;
-      }});
+      launch: (command, [isolated, supervisor], options) => spawn(command, [
+        isolated, '-c', ${JSON.stringify(instrumentSupervisor)}, supervisor,
+        ${JSON.stringify(registry)}, '${runnerExits}', '${lateFork}',
+        ${JSON.stringify(registerProbe)}, ${JSON.stringify(checkExitOrder)},
+        process.execPath, ${JSON.stringify(runner)},
+      ], {...options, stdio: [...options.stdio, 3]})});
   `,
   );
   const child = spawn(process.execPath, [driver], {
     cwd: directory,
+    detached: true,
     env: { ...process.env, TMPDIR: directory },
-    // Every fixture inherits this pipe's write end. The driver's close event
-    // waits for them to release it, even if no Python process can start.
+    // The escalation probe inherits fd 3. A blocked probe must not hang teardown.
     stdio: ["ignore", "pipe", "pipe", "pipe"],
   });
   child.stdio[3].resume();
@@ -193,18 +212,39 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
   });
   const closed = once(child, "close");
   context.after(async () => {
+    const sealed = join(directory, "pids-closing");
+    const cleanup = new AbortController();
+    let timer;
     try {
-      // Publishing a PID is one atomic operation. Once sealed, any process
-      // still starting fails registration before doing anything else.
-      const sealed = join(directory, "pids-closing");
+      // Publishing a PID is atomic. Sealing prevents registration after cleanup.
       renameSync(registry, sealed);
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      child.kill("SIGTERM");
+      await Promise.race([
+        (async () => {
+          await stopFixtureProcesses(sealed, directory, process.env, cleanup.signal);
+          await closed;
+        })(),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("capture fixture teardown timed out")),
+            Math.max(0, deadline - performance.now()),
+          );
+        }),
+      ]);
+    } catch (error) {
       try {
-        await stopFixtureProcesses(sealed, directory);
+        process.kill(-child.pid, "SIGKILL");
+      } catch (killError) {
+        if (killError.code !== "ESRCH") throw killError;
       } finally {
-        await closed;
+        cleanup.abort();
+        for (const stream of child.stdio) stream?.destroy();
+        child.unref();
+        killRegisteredProcesses(sealed, directory);
       }
+      throw error;
     } finally {
+      clearTimeout(timer);
       rmSync(directory, { recursive: true, force: true });
     }
   });
@@ -221,7 +261,7 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
       if (!output.includes("\n")) reject(new Error(stderr));
     });
   });
-  return { child, closed, ready, directory, registry, exitOrder, stderr: () => stderr };
+  return { child, closed, ready, directory, registry, stderr: () => stderr };
 }
 
 function watchFixtureExit(context, pids) {
@@ -278,7 +318,7 @@ for (const { signal, code, runnerExits } of [
   const scenario = runnerExits ? " (runner exits first)" : "";
   test(`capture ${signal} kills detached app groups and removes every disposable directory${scenario}`, {
     skip: process.platform !== "linux",
-    timeout: 10000,
+    timeout,
   }, async (context) => {
     const run = fixture(context, { runnerExits });
     const { root, paths, pid, app } = await run.ready;
@@ -291,16 +331,34 @@ for (const { signal, code, runnerExits } of [
     assert.equal(existsSync(root), false);
     assert.ok(paths.every((path) => !existsSync(path)));
     await exit.exited();
-    if (runnerExits) {
-      const { status, diagnostic } = JSON.parse(readFileSync(run.exitOrder, "utf8"));
-      assert.equal(status, 0, diagnostic);
-    }
   });
 }
 
+test("capture cancels a detached child forked after its first process scan", {
+  skip: process.platform !== "linux",
+  timeout,
+}, async (context) => {
+  const run = fixture(context, { lateFork: true, runnerExits: true });
+  const { root, pid, app } = await run.ready;
+  const exit = watchFixtureExit(context, [pid, app]);
+  await exit.ready;
+  assert.ok(run.child.kill("SIGTERM"));
+  while (!existsSync(join(run.registry, "late-ready"))) {
+    await delay(20, undefined, { signal: context.signal });
+  }
+  const late = Number(readlinkSync(join(run.registry, "late")));
+  const lateExit = watchFixtureExit(context, [late]);
+  await lateExit.ready;
+  writeFileSync(join(run.registry, "signal-ready"), "");
+  assert.deepEqual(await run.closed, [143, null], run.stderr());
+  await lateExit.exited();
+  assert.equal(existsSync(root), false);
+  await exit.exited();
+});
+
 test("normal capture exit also removes its entire temporary root", {
   skip: process.platform !== "linux",
-  timeout: 10000,
+  timeout,
 }, async (context) => {
   const run = fixture(context, { normal: true });
   const { root } = await run.ready;
@@ -310,7 +368,7 @@ test("normal capture exit also removes its entire temporary root", {
 
 test("fixture teardown exits detached processes when Python cannot start", {
   skip: process.platform !== "linux",
-  timeout: 10000,
+  timeout,
 }, async (context) => {
   const run = fixture(context);
   const { pid, app } = await run.ready;
