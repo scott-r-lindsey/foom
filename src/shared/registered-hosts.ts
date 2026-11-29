@@ -580,7 +580,10 @@ export function hostsAction(value: unknown): value is HostsAction {
   if (value["action"] === "setup-agent") {
     const repositories: unknown = value["repositories"];
     return (
-      keys(value, ["action", "host", "agent", "repositories"]) &&
+      keys(value, ["action", "host", "registrationId", "codeFolder", "agent", "repositories"]) &&
+      typeof value["registrationId"] === "string" &&
+      /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(value["registrationId"]) &&
+      codeFolder(value["codeFolder"]) &&
       agentId(value["agent"]) &&
       Array.isArray(repositories) &&
       repositories.length > 0 &&

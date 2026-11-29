@@ -69,7 +69,7 @@ async function captureHosts(
       await selectTheme(page, mode);
       await area.screenshot({
         path: evidencePath(
-          `${/^(?:1059|1061|1062|1067|1074|1131|1259|1260|1261|1262|1263|1264)\//u.test(name) ? name : `1074/${name}`}-${mode}.png`,
+          `${/^(?:1059|1061|1062|1067|1074|1131|1259|1260|1261|1262|1263|1264|1378)\//u.test(name) ? name : `1074/${name}`}-${mode}.png`,
         ),
       });
     }
@@ -226,7 +226,15 @@ if ((args.at(-1) === 'uname -s; uname -m' || args.at(-1).includes('FOOM-PROBED')
  return;
 }
 if ((args.at(-1) === 'uname -s; uname -m' || args.at(-1).includes('FOOM-PROBED')) && current.remoteHostKeyExit) { process.stderr.write('No ED25519 host key is known for fixture-cloud and you have requested strict checking.\\nHost key verification failed.\\n'); process.exit(current.remoteHostKeyExit); }
-if (args.at(-1) === 'uname -s; uname -m') { process.stdout.write(${JSON.stringify(`${platform === "darwin" ? "Darwin" : "Linux"}\n${process.arch === "x64" ? "x86_64" : platform === "darwin" ? "arm64" : "aarch64"}\n`)}); process.exit(0); }
+if (args.at(-1) === 'uname -s; uname -m') {
+ const sendPlatform = () => { process.stdout.write(${JSON.stringify(`${platform === "darwin" ? "Darwin" : "Linux"}\n${process.arch === "x64" ? "x86_64" : platform === "darwin" ? "arm64" : "aarch64"}\n`)}); process.exit(0); };
+ if (current.holdSetupSsh && args.includes('ControlPath=none')) {
+  appendFileSync(${JSON.stringify(calls)},JSON.stringify({host,phase:'setup-ssh-held'})+'\\n');
+  setInterval(() => { if(!JSON.parse(require('node:fs').readFileSync(${JSON.stringify(scenario)},'utf8')).holdSetupSsh) sendPlatform(); },20);
+  return;
+ }
+ sendPlatform();
+}
 // Standalone fixed libc preflight has no daemon protocol handshake.
 if (args.at(-1).includes('FOOM-LIBC-UNSUPPORTED') && !args.at(-1).includes('FOOM-READY') && !args.at(-1).includes('FOOM-PROBED')) {
  if (current.libcKeyChanged) { clientError('@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\\nHost key verification failed.\\n'); process.exit(255); }
@@ -358,6 +366,7 @@ process.stdin.on('data', bytes => {
   if(result.ok && message.operation==='list-worktrees') result.inventory={own:[],other:0};
   if(result.ok) { if(settings.facts) Object.assign(result.facts,settings.facts); if(!message.codexApprovalCheck) result.facts.agents = result.facts.agents.map(({codexApprovals, ...agent})=>agent); if(message.operation==='origin' && settings.origin) result={ok:false,reason:settings.origin}; if(message.operation==='repository' && settings.checkout && result.ok) { result.checkout.state=settings.checkout; } }
   if(message.operation==='inspect' && message.target?.kind==='facts' && settings.factsFailure) result={ok:false,reason:settings.factsFailure};
+  if(message.operation==='inspect' && !message.partial && settings.inventoryFailure) result={ok:false,reason:settings.inventoryFailure};
   if(message.operation==='inspect' && !message.target && settings.inspectFailure) result={ok:false,reason:settings.inspectFailure};
   if(host==='invalid-cloud') result={ok:true,facts:{}};
   const failures={'provider-cloud':'provider-invalid','configuration-cloud':'configuration-changed','cancelled-cloud':'cancelled'};
@@ -602,15 +611,19 @@ test("Hosts setup agent dialog launches locally, keeps Settings open and recheck
   const request = async (extra = {}) =>
     page.evaluate(async (extra) => {
       const { repositories } = await window.desktop.workspace();
+      const { hosts } = await window.desktop.hosts({ action: "progress" });
+      const { registrationId, codeFolder } = hosts.find(({ host }) => host === "fixture-cloud");
       return window.desktop.hosts({
         action: "setup-agent",
         host: "fixture-cloud",
+        registrationId,
+        codeFolder,
         agent: "codex",
         repositories: [repositories[0].path],
         ...extra,
       });
     }, extra);
-  await assert.rejects(request(), /foom-error:operation-failed/u);
+  assert.equal((await request()).setupAgentFailure, "setup-running");
   await assert.rejects(request({ prompt: "renderer text" }), /foom-error:operation-failed/u);
   await card.getByRole("button", { name: "Expand fixture-cloud" }).click();
   const show = card.getByRole("button", { name: "Show agent" });
@@ -666,10 +679,13 @@ test("Hosts setup agent dialog launches locally, keeps Settings open and recheck
   await expect(ssh.getByText("Pass · Host key trusted", { exact: true })).toBeVisible();
   await expect(action).toBeVisible();
   await action.click();
+  await picker.selectOption("claude");
   await repo.check();
   await start.click();
-  await expect(dialog.getByRole("alert")).toHaveText("Unable to start setup agent");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("The SSH host key changed.");
+  await captureHosts(app, page, "1378/setup-refusal", dialog);
+  await dialog.getByRole("button", { name: "Review host key" }).click();
+  await expect(dialog).toBeHidden();
   await expect(ssh.getByText("Host key changed", { exact: true })).toBeVisible();
   await expect(action).toHaveCount(0);
 
@@ -700,10 +716,214 @@ test("Hosts setup agent dialog launches locally, keeps Settings open and recheck
   assert.equal(refreshed.hosts[0].result.ok, true);
 
   await updateScenario({ sshFailure: "unknown" });
-  await assert.rejects(request(), /foom-error:operation-failed/u);
+  assert.equal((await request()).setupAgentFailure, "host-key-unknown");
   await expect(ssh.getByText("Host key not trusted", { exact: true })).toBeVisible();
   await expect(ssh.getByRole("button", { name: "Trust host key…", exact: true })).toBeEnabled();
   await expect(action).toHaveCount(0);
+});
+
+test("Hosts setup refuses replaced registrations and routes disabled agents to Global", {
+  skip: process.platform === "win32",
+  timeout: deadline(60000),
+}, async (context) => {
+  const { app, page, card, navigation, updateScenario, calls } = await hostsFixture(
+    context,
+    false,
+    {},
+    { setupAgent: true },
+  );
+  const setupButton = () => card.getByRole("button", { name: "Set up with an agent…" });
+  const dialog = page.getByRole("dialog", { name: /^Set up .* with an agent$/u });
+  const start = dialog.getByRole("button", { name: "Start agent" });
+  const repository = dialog.getByRole("checkbox", { name: "shell-fixture" });
+
+  const stale = await page.evaluate(async () => {
+    const host = "fixture-cloud";
+    const { hosts } = await window.desktop.hosts({
+      action: "rename",
+      host,
+      nickname: "Former worker",
+    });
+    const { registrationId, codeFolder } = hosts.find((entry) => entry.host === host);
+    const { repositories } = await window.desktop.workspace();
+    return { host, registrationId, codeFolder, repositories: [repositories[0].path] };
+  });
+  await expect(
+    card.getByRole("button", { name: /^(Expand|Collapse) Former worker$/u }),
+  ).toBeVisible();
+  await setupButton().click();
+  await expect(dialog).toHaveAccessibleName("Set up Former worker with an agent");
+  await repository.check();
+  await expect(start).toBeEnabled();
+  const current = await page.evaluate(async ({ host, codeFolder }) => {
+    await window.desktop.hosts({ action: "remove", host });
+    const { hosts } = await window.desktop.hosts({
+      action: "add",
+      host,
+      codeFolder,
+      nickname: "Replacement worker",
+    });
+    return hosts.find((entry) => entry.host === host);
+  }, stale);
+  assert.notEqual(current.registrationId, stale.registrationId);
+  const refusal = await page.evaluate(
+    (target) => window.desktop.hosts({ action: "setup-agent", agent: "codex", ...target }),
+    stale,
+  );
+  assert.equal(refusal.setupAgentFailure, "host-changed");
+  await expect(dialog).toHaveAccessibleName("Set up Former worker with an agent");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "The host registration changed. Reopen setup from Hosts.",
+  );
+  await expect(start).toBeDisabled();
+  await captureHosts(app, page, "1378/setup-host-changed", dialog);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await page.evaluate(
+    ({ host, codeFolder }) => window.desktop.hosts({ action: "preflight", host, codeFolder }),
+    current,
+  );
+  await setupButton().click();
+  await expect(dialog).toHaveAccessibleName("Set up Replacement worker with an agent");
+  await dialog.getByRole("combobox", { name: "Agent" }).selectOption("claude");
+  await repository.check();
+  // Pause the SSH admission after Start so enablement can change before dispatch.
+  const sshBefore = (await readFile(calls, "utf8")).length;
+  await updateScenario({ holdSetupSsh: true });
+  await start.click();
+  await expect
+    .poll(async () => (await readFile(calls, "utf8")).slice(sshBefore))
+    .toContain('"phase":"setup-ssh-held"');
+  await page.evaluate(async () => {
+    const { settings } = await window.desktop.setupState();
+    await window.desktop.saveSetup({ agents: { ...settings.agents, claude: false } });
+  });
+  await updateScenario({});
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("The local agent is turned off.");
+  await captureHosts(app, page, "1378/setup-agent-disabled", dialog);
+  await alert.getByRole("button", { name: "Open Agents settings" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(navigation.getByRole("button", { name: "Agents", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Global", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const enable = page.getByRole("checkbox", { name: "Enable Claude Code", exact: true });
+  await expect(enable).toBeVisible();
+  await expect(enable).not.toBeChecked();
+  await captureHosts(app, page, "1378/setup-agent-enable", page.locator(".agents-scoped"));
+});
+
+test("Hosts setup can start local Claude Code for an unavailable remote machine", {
+  skip: process.platform === "win32",
+  timeout: deadline(60000),
+}, async (context) => {
+  const scenario = {
+    inventoryFailure: "folder-missing",
+    origin: "origin-auth",
+    facts: {
+      folder: { state: "fail", reason: "folder-missing" },
+      tools: [
+        { id: "git", state: "ready", signIn: "unknown" },
+        { id: "gh", state: "missing", signIn: "unknown" },
+      ],
+      agents: ["claude", "codex", "agy", "copilot", "opencode", "pi"].map((id) => ({
+        id,
+        state: "missing",
+      })),
+    },
+  };
+  const { app, page, card, setupArguments, updateScenario } = await hostsFixture(
+    context,
+    false,
+    {},
+    { setupAgent: true },
+  );
+  const { repositories } = await page.evaluate(() => window.desktop.workspace());
+  for (const [name, url] of [
+    ["shell-fixture", "git@github.com:fixtures/project.git"],
+    ["app", "https://gitlab.com/fixtures/app.git"],
+  ]) {
+    const repository = repositories.find((repo) => repo.name === name);
+    gitSync(["remote", "set-url", "origin", url], { cwd: repository.path });
+  }
+  await updateScenario(scenario);
+  await card.getByRole("button", { name: "Check capabilities", exact: true }).click();
+  await expect(card.getByText("Code folder does not exist", { exact: true })).toBeVisible();
+  await expect(
+    card
+      .locator(".host-check-row")
+      .filter({ hasText: "GitHub" })
+      .getByText("SSH · key not accepted"),
+  ).toBeVisible();
+  await expect(
+    card
+      .locator(".host-check-row")
+      .filter({ hasText: "GitLab" })
+      .getByText("HTTPS · authentication failed"),
+  ).toBeVisible();
+  await expect(card.locator(".host-checks")).toHaveAttribute("aria-busy", "false");
+  await page.evaluate(() =>
+    window.desktop.saveSetup({
+      agents: { claude: true, codex: true, agy: true, copilot: true, opencode: true, pi: true },
+      agentArguments: {
+        claude: [...Array.from({ length: 15 }, () => "x".repeat(4096)), "x".repeat(3000)],
+      },
+    }),
+  );
+  await expect(
+    card.locator(".host-check-row").filter({ hasText: "GitHub CLI" }).getByText("Not found"),
+  ).toBeVisible();
+  await expect(card.getByText("0 of 6 ready", { exact: true })).toBeVisible();
+  const inventory = await page.evaluate(() => window.desktop.sidebarInventory());
+  assert.equal(inventory.machines.find(({ host }) => host === "fixture-cloud").available, false);
+  const action = card.getByRole("button", { name: "Set up with an agent…" });
+  const dialog = page.getByRole("dialog", { name: "Set up fixture-cloud with an agent" });
+  await action.click();
+  await dialog.getByRole("combobox", { name: "Agent" }).selectOption("claude");
+  await dialog.getByRole("checkbox", { name: "shell-fixture" }).check();
+  const start = dialog.getByRole("button", { name: "Start agent" });
+  const project = repositories.find(({ name }) => name === "shell-fixture");
+  gitSync(["remote", "remove", "origin"], { cwd: project.path });
+  await start.click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Local Git origin unavailable. Check the selected repositories.",
+  );
+  await assert.rejects(access(setupArguments), { code: "ENOENT" });
+  gitSync(["remote", "add", "origin", `git@github.com:fixtures/${"project".repeat(240)}.git`], {
+    cwd: project.path,
+  });
+  await start.click();
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("The agent’s default arguments are invalid.");
+  await assert.rejects(access(setupArguments), { code: "ENOENT" });
+  await captureHosts(app, page, "1378/setup-arguments-invalid", dialog);
+  await alert.getByRole("button", { name: "Open Agents settings" }).click();
+  await expect(page.getByRole("tab", { name: "Global", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.evaluate(() => window.desktop.saveSetup({ agentArguments: { claude: [] } }));
+  gitSync(["remote", "set-url", "origin", "git@github.com:fixtures/project.git"], {
+    cwd: project.path,
+  });
+  await page.getByRole("button", { name: "Hosts", exact: true }).click();
+  await action.click();
+  await dialog.getByRole("combobox", { name: "Agent" }).selectOption("claude");
+  await dialog.getByRole("checkbox", { name: "shell-fixture" }).check();
+  await start.click();
+  await expect(dialog).toBeHidden();
+  await expect
+    .poll(async () => JSON.parse(await readFile(setupArguments, "utf8").catch(() => "{}")).agent)
+    .toBe("claude");
+  await updateScenario({ ...scenario, finishSetup: true });
+  await expect
+    .poll(async () => {
+      const { terminals } = await page.evaluate(() => window.desktop.workspace());
+      return terminals.find(({ agent }) => agent === "claude")?.exited;
+    })
+    .toBe(true);
 });
 
 test("Hosts repository reloads bypass the SSH master and update the completed SSH row", {
@@ -4346,7 +4566,14 @@ test("Hosts preload rejects an unversioned live SSH pass", {
       repositories: [],
     };
     const state = {
-      hosts: [{ host: "worker", codeFolder: "/code", observation: { checkedAt: 1, preflight } }],
+      hosts: [
+        {
+          host: "worker",
+          registrationId: "00000000-0000-4000-8000-000000000001",
+          codeFolder: "/code",
+          observation: { checkedAt: 1, preflight },
+        },
+      ],
       locations: [],
     };
     ipcMain.removeHandler("setup:hosts");
@@ -4363,6 +4590,39 @@ test("Hosts preload rejects an unversioned live SSH pass", {
       ),
     /Invalid setup:hosts response/u,
   );
+});
+
+test("Hosts preload carries the launch size refusal only in the setup action reply", {
+  timeout: deadline(60000),
+}, async (context) => {
+  const app = await launchApp(context, { fixture: "repository" });
+  const page = await boardPage(app);
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("setup:hosts");
+    ipcMain.handle("setup:hosts", () => ({
+      hosts: [],
+      locations: [],
+      setupAgentFailure: "agent-launch-too-large",
+      error: "private launch output",
+    }));
+  });
+  const setup = await page.evaluate(() =>
+    window.desktop.hosts({
+      action: "setup-agent",
+      host: "worker",
+      registrationId: "00000000-0000-4000-8000-000000000001",
+      codeFolder: "/code",
+      agent: "claude",
+      repositories: ["/repo"],
+    }),
+  );
+  assert.deepEqual(setup, {
+    hosts: [],
+    locations: [],
+    setupAgentFailure: "agent-launch-too-large",
+  });
+  const listed = await page.evaluate(() => window.desktop.hosts({ action: "list" }));
+  assert.deepEqual(listed, { hosts: [], locations: [] });
 });
 
 test("Hosts preserves a changed SSH key warning when a queued trust attempt is refused", {

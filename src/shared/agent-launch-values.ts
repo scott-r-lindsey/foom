@@ -126,15 +126,20 @@ export function expandV2(
     },
   );
 }
+export class LaunchArgumentSizeError extends Error {
+  constructor() {
+    super("Expanded launch arguments exceed limits");
+  }
+}
+
 export function boundedArguments(args: string[]): string[] {
   if (
     args.length > 256 ||
-    args.some(
-      (arg) => new TextEncoder().encode(arg).length > 20480 || /[^\P{Cc}\n\t]/u.test(arg),
-    ) ||
-    args.reduce((total, arg) => total + new TextEncoder().encode(arg).length, 0) > 65536
+    args.some((arg) => new TextEncoder().encode(arg).length > 20480 || /[^\P{Cc}\n\t]/u.test(arg))
   )
     throw new Error("Expanded launch arguments exceed limits");
+  if (args.reduce((total, arg) => total + new TextEncoder().encode(arg).length, 0) > 65536)
+    throw new LaunchArgumentSizeError();
   return args;
 }
 

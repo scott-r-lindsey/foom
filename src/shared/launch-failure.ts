@@ -34,3 +34,36 @@ export class LaunchFailure extends Error {
     super(launchReasons[reason]);
   }
 }
+
+export type LocalLaunchRefusalReason =
+  | "setup-cancelled"
+  | "agent-prompt-unsupported"
+  | "agent-provider-changed"
+  | "agent-discovery-failed"
+  | "agent-permission-changed"
+  | "agent-environment-conflict"
+  | "agent-bypass-cancelled"
+  | "agent-hooks-conflict";
+
+/** Admission errors from local agent launch, distinct from the remote wire protocol. */
+export class LocalLaunchRefusal extends Error {
+  constructor(
+    readonly reason: LocalLaunchRefusalReason,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
+
+export async function validateLaunchProvider(validate: () => Promise<void> | undefined) {
+  try {
+    await validate();
+  } catch (error) {
+    throw new LocalLaunchRefusal(
+      "agent-provider-changed",
+      error instanceof Error ? error.message : "Agent plugin changed. Review it again.",
+      { cause: error },
+    );
+  }
+}

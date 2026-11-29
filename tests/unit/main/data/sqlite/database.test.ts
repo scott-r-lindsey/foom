@@ -389,7 +389,13 @@ test("two subscribed readers see only committed database snapshots", async () =>
         .all()
         .map((row): unknown => JSON.parse(String(row["data"])));
       if (!registeredHosts(hosts)) throw new Error("Invalid hosts");
-      return { hosts, locations: [] };
+      return {
+        hosts: hosts.map((host) => ({
+          ...host,
+          registrationId: "00000000-0000-4000-8000-000000000001",
+        })),
+        locations: [],
+      };
     } finally {
       raw.close();
     }
@@ -415,7 +421,13 @@ test("two subscribed readers see only committed database snapshots", async () =>
     });
     expect(a.mock.lastCall?.[0].data).toEqual(b.mock.lastCall?.[0].data);
     expect(b.mock.lastCall?.[0].data).toEqual({
-      hosts: [{ host: "example", codeFolder: "~/code" }],
+      hosts: [
+        {
+          host: "example",
+          codeFolder: "~/code",
+          registrationId: "00000000-0000-4000-8000-000000000001",
+        },
+      ],
       locations: [],
     });
   } finally {

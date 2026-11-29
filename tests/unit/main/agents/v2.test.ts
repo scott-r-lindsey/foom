@@ -20,9 +20,11 @@ import {
   collectMerge,
   discoveryFacts,
   expandV2,
+  LaunchArgumentSizeError,
   matchesArguments,
   selected,
 } from "../../../../src/shared/agent-launch-values";
+import { AgentArgumentsError } from "../../../../src/shared/providers/arguments";
 import { replaceConfigProviders } from "../../../../src/main/agents/providers/registry";
 import {
   parseAgentArguments,
@@ -103,6 +105,32 @@ it("uses the supported initial-prompt capability without child guidance for a se
     "",
   );
   expect(unavailable.initialPrompt).toBe(false);
+});
+it("blames saved arguments for an oversized setup launch only when removing them fits", async () => {
+  const manifest = model({
+    ...fixture,
+    conversation: { ...fixture.conversation, newId: undefined },
+    launch: {
+      ...fixture.launch,
+      arguments: { arguments: Array.from({ length: 13 }, () => "a".repeat(4000)) },
+      display: undefined,
+    },
+  });
+  const prepare = (briefBytes: number, defaults: readonly string[]) =>
+    launch(manifest, { humanHome: true, prompt: "b".repeat(briefBytes) }, defaults);
+  const quiet = ["--quiet"];
+
+  const { prepared } = await prepare(13000, quiet);
+  expect(prepared.args).toContain("--quiet");
+  expect(prepared.args.at(-1)).toBe("b".repeat(13000));
+
+  // The static arguments and the --prompt flag leave exactly 13,528 bytes.
+  const atLimit = await prepare(13528, []);
+  expect(atLimit.prepared.args.at(-1)).toBe("b".repeat(13528));
+  await expect(prepare(13528, quiet)).rejects.toBeInstanceOf(AgentArgumentsError);
+
+  for (const defaults of [quiet, []])
+    await expect(prepare(14900, defaults)).rejects.toBeInstanceOf(LaunchArgumentSizeError);
 });
 it("uses stable numeric versions, complete option boundaries and earlier fact dependencies", () => {
   const m = model();

@@ -1,3 +1,4 @@
+import type { LocalLaunchRefusalReason } from "./launch-failure";
 import type { RemoteReviewSnapshot } from "./remote-agent";
 export interface RegisteredHost {
   host: string;
@@ -182,6 +183,8 @@ export type HostKeyTrustFailure =
   | "trust-unavailable";
 
 export interface HostRow extends RegisteredHost {
+  /** Main-process identity for this registration's current code folder. */
+  registrationId: string;
   setupAgent?: { id: string; name: string };
   checklist?: LiveHostChecklist;
   hostKeyTrustFailure?: HostKeyTrustFailure;
@@ -218,7 +221,30 @@ export interface HostCheckProgress {
     checkout?: HostResult;
   }[];
 }
+export type HostSetupFailureReason =
+  | "setup-unavailable"
+  | "setup-running"
+  | "host-changed"
+  | "repositories-changed"
+  | "origin-unavailable"
+  | "brief-too-long"
+  | "host-key-unknown"
+  | "host-key-changed"
+  | "ssh-login-rejected"
+  | "ssh-unreachable"
+  | "agent-disabled"
+  | "agent-missing"
+  | "agent-arguments-invalid"
+  | "agent-launch-too-large"
+  | "agent-permission-conflict"
+  | "agent-permission-unavailable"
+  | "agent-permission-acknowledgement"
+  | "launch-failed"
+  | LocalLaunchRefusalReason;
+
 export interface HostsState {
+  /** Returned only to the requesting setup-agent action. */
+  setupAgentFailure?: HostSetupFailureReason;
   /** Hosts publication revision reflected by the returned checklist rows. */
   viewRevision?: number;
   /** Display-only endpoints of registered local origins. */
@@ -235,7 +261,14 @@ export interface HostsState {
   result?: HostResult | undefined;
 }
 export type HostsAction =
-  | { action: "setup-agent"; host: string; agent: string; repositories: readonly string[] }
+  | {
+      action: "setup-agent";
+      host: string;
+      registrationId: string;
+      codeFolder: string;
+      agent: string;
+      repositories: readonly string[];
+    }
   | { action: "show-setup-agent"; host: string; id: string }
   | { action: "trust-host-key"; host: string }
   | { action: "cancel-trust" }

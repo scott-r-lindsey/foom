@@ -1427,6 +1427,43 @@ test("sidebar repository unavailability is validated and preserved", async () =>
   await expect(api.sidebarInventory()).rejects.toThrow();
 });
 
+const hostRegistrationId = "00000000-0000-4000-8000-000000000001";
+
+test("only the setup-agent reply admits a validated, fixed refusal reason", async () => {
+  const api = await bridge();
+  const request = {
+    action: "setup-agent" as const,
+    host: "worker",
+    registrationId: hostRegistrationId,
+    codeFolder: "/code",
+    agent: "claude",
+    repositories: ["/repo"],
+  };
+  const state = { hosts: [], locations: [], viewRevision: 3 };
+  for (const setupAgentFailure of ["host-key-changed", "agent-launch-too-large"]) {
+    mock.invoke.mockResolvedValue({ ...state, setupAgentFailure, error: "private launch output" });
+    await expect(api.hosts(request)).resolves.toEqual({ ...state, setupAgentFailure });
+    await expect(api.hosts({ action: "list" })).resolves.toEqual(state);
+  }
+  mock.invoke.mockResolvedValue({
+    ...state,
+    viewRevision: -1,
+    setupAgentFailure: "host-key-changed",
+  });
+  await expect(api.hosts(request)).rejects.toThrow("Invalid setup:hosts response");
+  for (const setupAgentFailure of [
+    "host-key-changed:/private/path",
+    "unknown",
+    "constructor",
+    { code: "host-key-changed" },
+    null,
+    1,
+  ]) {
+    mock.invoke.mockResolvedValue({ ...state, setupAgentFailure });
+    await expect(api.hosts(request)).rejects.toThrow("Invalid setup:hosts response");
+  }
+});
+
 test("host bridge validates every nested fact and strips undeclared host data", async () => {
   const api = await bridge();
   const facts = {
@@ -1452,6 +1489,7 @@ test("host bridge validates every nested fact and strips undeclared host data", 
     hosts: [
       {
         host: "worker",
+        registrationId: hostRegistrationId,
         nickname: "Build box",
         codeFolder: facts.codeFolder,
         setupAgent: { id: "setup-id", name: "Codex" },
@@ -1469,12 +1507,21 @@ test("host bridge validates every nested fact and strips undeclared host data", 
   expect(mock.invoke).toHaveBeenCalledWith("setup:hosts", { action: "list" });
   for (const bad of [
     {},
+    { ...value, hosts: value.hosts.map((host) => ({ ...host, registrationId: undefined })) },
+    { ...value, hosts: value.hosts.map((host) => ({ ...host, registrationId: "worker" })) },
     ...[-1, 0.5, "3"].map((viewRevision) => ({ ...value, viewRevision })),
     { ...value, result: { ok: false, reason: "secret" } },
     { ...value, remoteHostsAvailable: "false" },
     ...["", "x".repeat(201)].map((id) => ({
       ...value,
-      hosts: [{ host: "worker", codeFolder: facts.codeFolder, setupAgent: { id, name: "Codex" } }],
+      hosts: [
+        {
+          host: "worker",
+          registrationId: hostRegistrationId,
+          codeFolder: facts.codeFolder,
+          setupAgent: { id, name: "Codex" },
+        },
+      ],
     })),
 
     {
@@ -1487,12 +1534,23 @@ test("host bridge validates every nested fact and strips undeclared host data", 
         { repository: "/local/repo", host: "git@forge.test", protocol: "ssh", port: 22 },
       ],
     },
-    { ...value, hosts: [{ host: "worker", codeFolder: facts.codeFolder, nickname: "<invalid>" }] },
     {
       ...value,
       hosts: [
         {
           host: "worker",
+          registrationId: hostRegistrationId,
+          codeFolder: facts.codeFolder,
+          nickname: "<invalid>",
+        },
+      ],
+    },
+    {
+      ...value,
+      hosts: [
+        {
+          host: "worker",
+          registrationId: hostRegistrationId,
           codeFolder: facts.codeFolder,
           result: { ok: true, facts: { ...facts, cores: NaN } },
         },
@@ -1729,7 +1787,7 @@ test("preflight bridge validates and rebuilds every partial observation", async 
   const result = { ok: false, reason: "folder-refused" };
   const check = { state: "fail", reason: "artifact-unavailable" };
   const value = {
-    hosts: [{ host: "worker", codeFolder: "~/code" }],
+    hosts: [{ host: "worker", registrationId: hostRegistrationId, codeFolder: "~/code" }],
     locations: [],
     preflight: {
       ssh: { state: "pass" },
@@ -1944,6 +2002,7 @@ test("host row failures are validated and projected without raw errors", async (
     hosts: [
       {
         host: "worker",
+        registrationId: hostRegistrationId,
         codeFolder: "~/code",
         rowFailures: [
           { target: { kind: "tool", tool: "gh" }, reason: "save-failed" },
@@ -1963,7 +2022,14 @@ test("host row failures are validated and projected without raw errors", async (
     { target: { kind: "folder" }, reason: "raw EACCES detail" },
   ]) {
     mock.invoke.mockResolvedValue({
-      hosts: [{ host: "worker", codeFolder: "~/code", rowFailures: [row] }],
+      hosts: [
+        {
+          host: "worker",
+          registrationId: hostRegistrationId,
+          codeFolder: "~/code",
+          rowFailures: [row],
+        },
+      ],
       locations: [],
     });
     await expect(api.hosts({ action: "list" })).rejects.toThrow();
@@ -1993,6 +2059,7 @@ test("agent display details are bounded, copied and never expose undeclared meta
     hosts: [
       {
         host: "worker",
+        registrationId: hostRegistrationId,
         codeFolder: "/code",
         recipes: [{ tool: "agy", install: false, signIn: false, pluginInstall: true }],
       },
@@ -2024,6 +2091,7 @@ test("agent display details are bounded, copied and never expose undeclared meta
     hosts: [
       {
         host: "worker",
+        registrationId: hostRegistrationId,
         codeFolder: "/code",
         recipes: [{ tool: "agy", install: false, signIn: false, pluginInstall: "invalid" }],
       },
@@ -2036,6 +2104,7 @@ test("host setup validates fixed host failure reasons and bounded recipe IDs", a
   const api = await bridge();
   const host = {
     host: "worker",
+    registrationId: hostRegistrationId,
     codeFolder: "/code",
     hostKeyTrustFailure: "askpass-prompt-rejected",
     factsRefreshFailure: "facts-unavailable",

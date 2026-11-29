@@ -815,6 +815,7 @@ export function HostsSettings({
   setupAgents,
   repositories = [],
   openAgents,
+  openLocalAgents,
   source,
   headingRef,
 }: {
@@ -823,6 +824,7 @@ export function HostsSettings({
   setupAgents?: readonly AgentInstallation[] | undefined;
   repositories?: readonly Repository[];
   openAgents?: (host: string) => void;
+  openLocalAgents?: (scope: "local" | "global") => void;
   source: Pick<
     SetupSource,
     | "hosts"
@@ -841,8 +843,16 @@ export function HostsSettings({
   );
   const snapshotFailed = hostsQuery.isError;
   const [state, setState] = useViewState(hostsQuery, EMPTY_HOSTS);
-  const [setupHost, setSetupHost] = useState<string>();
-  const setupEntry = state.hosts.find((entry) => entry.host === setupHost);
+  const [setupEntry, setSetupEntry] =
+    useState<Pick<HostRow, "host" | "nickname" | "registrationId" | "codeFolder">>();
+  const currentSetupEntry =
+    setupEntry &&
+    state.hosts.find(
+      (entry) =>
+        entry.host === setupEntry.host &&
+        entry.registrationId === setupEntry.registrationId &&
+        entry.codeFolder === setupEntry.codeFolder,
+    );
   const [checks, setChecks] = useState<ReadonlyMap<string, HostPreflight>>(
     () => new Map<string, HostPreflight>(),
   );
@@ -1617,7 +1627,7 @@ export function HostsSettings({
                   className={summary === "Ready" ? undefined : "primary"}
                   disabled={controlsDisabled}
                   onClick={() => {
-                    setSetupHost(entry.host);
+                    setSetupEntry(entry);
                   }}
                 >
                   Set up with an agent…
@@ -1934,23 +1944,47 @@ export function HostsSettings({
       })}
       {api && setupEntry && (
         <HostSetupDialog
-          host={hostDisplayName(setupEntry)}
+          host={hostDisplayName(currentSetupEntry ?? setupEntry)}
+          hostChanged={!currentSetupEntry}
           agents={(setupAgents ?? []).filter(
             (agent) => agent.path && agent.initialPrompt && agents?.[agent.id] === true,
           )}
           defaultAgent={defaultAgent}
           repositories={repositories}
           close={() => {
-            setSetupHost(undefined);
+            setSetupEntry(undefined);
+          }}
+          openAgentSettings={
+            openLocalAgents &&
+            ((scope) => {
+              setSetupEntry(undefined);
+              openLocalAgents(scope);
+            })
+          }
+          showHost={() => {
+            setSetupEntry(undefined);
+            setExpanded((previous) => new Map(previous).set(setupEntry.host, true));
+          }}
+          refreshHost={() => {
+            setSetupEntry(undefined);
+            if (currentSetupEntry)
+              void act({
+                action: "preflight",
+                host: currentSetupEntry.host,
+                codeFolder: currentSetupEntry.codeFolder,
+              });
           }}
           start={async (agent, repositories) => {
-            const next = await api({
+            const { setupAgentFailure, ...next } = await api({
               action: "setup-agent",
               host: setupEntry.host,
+              registrationId: setupEntry.registrationId,
+              codeFolder: setupEntry.codeFolder,
               agent,
               repositories,
             });
             setState(next);
+            return setupAgentFailure;
           }}
         />
       )}

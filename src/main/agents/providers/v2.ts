@@ -1,3 +1,5 @@
+import { LocalLaunchRefusal, validateLaunchProvider } from "../../../shared/launch-failure";
+import { AgentArgumentsError } from "../../../shared/providers/arguments";
 import {
   applyPermissionArguments,
   availablePermissionLevels,
@@ -23,6 +25,7 @@ import {
 import { CHILD_PROMPT, CONFIG_PROMPT, CLI_GUIDANCE } from "./cli-launch";
 import {
   boundedArguments,
+  LaunchArgumentSizeError,
   collectMerge,
   discoveryFacts,
   expandV2,
@@ -114,7 +117,7 @@ export function v2Provider(
     },
     async enrich(installation) {
       if (!model.setup || !installation.path) return installation;
-      await validate();
+      await validateLaunchProvider(validate);
       const probe = probes.get(installation.path);
       const facts = discoveryFacts(model, probe?.version ?? "", probe?.help ?? "", {
         setupState: "unavailable",
@@ -130,7 +133,7 @@ export function v2Provider(
             healthTrusted: false,
           }) ?? {},
       );
-      await validate();
+      await validateLaunchProvider(validate);
       const mcpAvailable = (resume: boolean) => {
         const enrichedFacts = discoveryFacts(model, probe?.version ?? "", probe?.help ?? "", {
           control: true,
@@ -177,7 +180,7 @@ export function v2Provider(
       binding,
       permissionLevel,
     ): Promise<PreparedLaunch> {
-      await validate();
+      await validateLaunchProvider(validate);
       const probe = probes.get(installation.path ?? "");
       const configGreeting = configSession && request.conversationId === undefined;
       const setupStatus =
@@ -215,21 +218,13 @@ export function v2Provider(
         model.launch.prompt !== undefined &&
         (!model.launch.prompt.requires || facts[model.launch.prompt.requires] === true);
       if (request.prompt !== undefined && !promptSupported)
-        throw new Error("This agent cannot take an initial prompt");
+        throw new LocalLaunchRefusal(
+          "agent-prompt-unsupported",
+          "This agent cannot take an initial prompt",
+        );
       const guidance =
         model.launch.guidance && selected(model.launch.guidance.when, facts) && promptSupported;
-      let userDefaults = [...defaults];
       const prompts: string[] = [];
-      if (guidance && model.launch.guidance?.merge) {
-        const collected = collectMerge(
-          userDefaults,
-          model.launch.guidance.merge,
-          model.launch,
-          false,
-        );
-        userDefaults = collected.args;
-        prompts.push(...collected.values);
-      }
       if (request.prompt !== undefined)
         prompts.push(
           request.humanHome
@@ -248,7 +243,6 @@ export function v2Provider(
         ...binding?.v2?.values,
         ...(request.conversationId === undefined ? {} : { conversationId: request.conversationId }),
         ...(newId === undefined ? {} : { newId }),
-        ...(prompts.length ? { prompt: prompts.join("\n\n") } : {}),
       };
       binding?.v2?.channels.clear();
       for (const channel of model.hooks?.channels ?? []) {
@@ -401,97 +395,130 @@ export function v2Provider(
             await verifyPrivate(target, false);
           }
         }
-        const args: string[] = [];
-        let mcpArguments: string[] = [];
-        let grants: string[] = [];
-        let toolIndex = 0;
-        let permissionIndex = 0;
-        const tools = model.launch.toolPermissions;
-        if (mcp && tools)
-          grants = (
-            verification
-              ? [{ name: "ping" }]
-              : mcpTools(1, []).filter(
-                  (tool) =>
-                    tools.names.includes(tool.name) &&
-                    (control?.toolNames === undefined || control.toolNames.includes(tool.name)),
-                )
-          ).map(({ name: tool }) =>
-            tools.format === "server-underscore"
-              ? `${String(values["mcpName"] ?? "")}_${tool}`
-              : tools.format === "mcp-double-underscore"
-                ? `mcp__${String(values["mcpName"] ?? "")}__${tool}`
-                : `${String(values["mcpName"] ?? "")}(${tool})`,
-          );
-        const expand = (templates: readonly string[]) =>
-          templates.map((arg) => expandV2(arg, values));
-        for (const stage of model.launch.order) {
-          if (stage === "defaults") {
-            permissionIndex = args.length;
-            args.push(...userDefaults);
-          } else if (stage === "arguments") {
-            if (newId && model.conversation.newId)
-              args.push(...expand(model.conversation.newId.arguments));
-            if (model.launch.arguments && selected(model.launch.arguments.when, facts))
-              args.push(...expand(model.launch.arguments.arguments));
-          } else if (stage === "resume") {
-            if (request.conversationId !== undefined) {
-              if (!model.launch.resume || !selected(model.launch.resume.when, facts))
-                throw new Error("This agent cannot resume conversations");
-              args.push(...expand(model.launch.resume.arguments));
-            }
-          } else if (stage === "display") {
-            if (model.launch.display && selected(model.launch.display.when, facts))
-              args.push(...expand(model.launch.display.arguments));
-          } else if (stage === "mcp") {
-            if (mcp && model.launch.mcp) {
-              mcpArguments = expand(model.launch.mcp.arguments);
-            }
-            if (attachExtension && extension) {
-              const extensionArgs = expand(extension.arguments);
-              if (mcp) mcpArguments.push(...extensionArgs);
-              else args.push(...extensionArgs);
-            }
-            args.push(...mcpArguments);
-          } else if (stage === "hooks") {
-            for (const channel of binding?.v2?.channels.values() ?? [])
-              args.push(...expand(channel.arguments));
-          } else if (stage === "tools") {
-            toolIndex = args.length;
-            if (tools?.merge && mcp && grants.length) args.push(tools.merge.output, ...grants);
-            else if (tools)
-              for (const tool of grants)
-                args.push(...tools.arguments.map((arg) => expandV2(arg, { ...values, tool })));
-          } else if (stage === "prompt" && prompts.length && model.launch.prompt) {
-            const merge = guidance ? model.launch.guidance?.merge : undefined;
-            args.push(
-              ...expand(merge ? [merge.output, "{prompt}"] : model.launch.prompt.arguments),
+        const promptMerge = guidance ? model.launch.guidance?.merge : undefined;
+        const composeArguments = (savedDefaults: readonly string[]) => {
+          const collected = promptMerge
+            ? collectMerge(savedDefaults, promptMerge, model.launch, false)
+            : { args: savedDefaults, values: [] };
+          const launchPrompts = [...collected.values, ...prompts];
+          const args: string[] = [];
+          let mcpArguments: string[] = [];
+          let grants: string[] = [];
+          let toolIndex = 0;
+          let permissionIndex = 0;
+          const tools = model.launch.toolPermissions;
+          if (mcp && tools)
+            grants = (
+              verification
+                ? [{ name: "ping" }]
+                : mcpTools(1, []).filter(
+                    (tool) =>
+                      tools.names.includes(tool.name) &&
+                      (control?.toolNames === undefined || control.toolNames.includes(tool.name)),
+                  )
+            ).map(({ name: tool }) =>
+              tools.format === "server-underscore"
+                ? `${String(values["mcpName"] ?? "")}_${tool}`
+                : tools.format === "mcp-double-underscore"
+                  ? `mcp__${String(values["mcpName"] ?? "")}__${tool}`
+                  : `${String(values["mcpName"] ?? "")}(${tool})`,
             );
+          const expand = (templates: readonly string[]) =>
+            templates.map((arg) => expandV2(arg, values));
+          for (const stage of model.launch.order) {
+            if (stage === "defaults") {
+              permissionIndex = args.length;
+              args.push(...collected.args);
+            } else if (stage === "arguments") {
+              if (newId && model.conversation.newId)
+                args.push(...expand(model.conversation.newId.arguments));
+              if (model.launch.arguments && selected(model.launch.arguments.when, facts))
+                args.push(...expand(model.launch.arguments.arguments));
+            } else if (stage === "resume") {
+              if (request.conversationId !== undefined) {
+                if (!model.launch.resume || !selected(model.launch.resume.when, facts))
+                  throw new Error("This agent cannot resume conversations");
+                args.push(...expand(model.launch.resume.arguments));
+              }
+            } else if (stage === "display") {
+              if (model.launch.display && selected(model.launch.display.when, facts))
+                args.push(...expand(model.launch.display.arguments));
+            } else if (stage === "mcp") {
+              if (mcp && model.launch.mcp) {
+                mcpArguments = expand(model.launch.mcp.arguments);
+              }
+              if (attachExtension && extension) {
+                const extensionArgs = expand(extension.arguments);
+                if (mcp) mcpArguments.push(...extensionArgs);
+                else args.push(...extensionArgs);
+              }
+              args.push(...mcpArguments);
+            } else if (stage === "hooks") {
+              for (const channel of binding?.v2?.channels.values() ?? [])
+                args.push(...expand(channel.arguments));
+            } else if (stage === "tools") {
+              toolIndex = args.length;
+              if (tools?.merge && mcp && grants.length) args.push(tools.merge.output, ...grants);
+              else if (tools)
+                for (const tool of grants)
+                  args.push(...tools.arguments.map((arg) => expandV2(arg, { ...values, tool })));
+            } else if (stage === "prompt" && launchPrompts.length && model.launch.prompt) {
+              const promptValues = { ...values, prompt: launchPrompts.join("\n\n") };
+              const templates = promptMerge
+                ? [promptMerge.output, "{prompt}"]
+                : model.launch.prompt.arguments;
+              args.push(...templates.map((arg) => expandV2(arg, promptValues)));
+            }
           }
-        }
-        let finalArgs = args;
-        if (mcp && tools?.merge) {
-          const merged = collectMerge(args, tools.merge, model.launch);
-          const insertion = collectMerge(args.slice(0, toolIndex), tools.merge, model.launch).args
-            .length;
-          finalArgs = [...merged.args];
-          const toolsFirst = toolIndex < permissionIndex;
-          permissionIndex = collectMerge(args.slice(0, permissionIndex), tools.merge, model.launch)
-            .args.length;
-          const permissions = [...new Set(merged.values)];
-          if (permissions.length) {
-            finalArgs.splice(insertion, 0, tools.merge.output, ...permissions);
-            if (toolsFirst) permissionIndex += permissions.length + 1;
+          let finalArgs = args;
+          if (mcp && tools?.merge) {
+            const merged = collectMerge(args, tools.merge, model.launch);
+            const insertion = collectMerge(args.slice(0, toolIndex), tools.merge, model.launch).args
+              .length;
+            finalArgs = [...merged.args];
+            const toolsFirst = toolIndex < permissionIndex;
+            permissionIndex = collectMerge(
+              args.slice(0, permissionIndex),
+              tools.merge,
+              model.launch,
+            ).args.length;
+            const permissions = [...new Set(merged.values)];
+            if (permissions.length) {
+              finalArgs.splice(insertion, 0, tools.merge.output, ...permissions);
+              if (toolsFirst) permissionIndex += permissions.length + 1;
+            }
           }
+          const expanded = applyPermissionArguments(
+            model,
+            permissionLevel,
+            finalArgs,
+            permissionIndex,
+            facts,
+          );
+          return { expanded, mcpArguments };
+        };
+        const { expanded, mcpArguments } = composeArguments(defaults);
+        let launchArgs: string[];
+        try {
+          launchArgs = boundedArguments(expanded);
+        } catch (error) {
+          if (!(error instanceof LaunchArgumentSizeError) || !defaults.length) throw error;
+          try {
+            // Defaults can contribute through the prompt and tool merges as well as directly.
+            boundedArguments(composeArguments([]).expanded);
+          } catch {
+            throw error;
+          }
+          throw new AgentArgumentsError("Default arguments exceed the launch size limit.", {
+            cause: error,
+          });
         }
         return {
           environment: environment.map(({ name, value }) => ({
             name,
             value: expandV2(value, values),
           })),
-          args: boundedArguments(
-            applyPermissionArguments(model, permissionLevel, finalArgs, permissionIndex, facts),
-          ),
+          args: launchArgs,
           mcp,
           mcpArguments,
           ...(newId ? { conversationId: newId } : {}),
