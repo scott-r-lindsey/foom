@@ -10,7 +10,11 @@ import { setupOffers } from "../agents/setup-offers";
 import { ForgeTracking } from "../control/forge-tracking";
 import { ControlRuntime } from "../control/runtime";
 import { VerdictLog } from "../evaluator/verdict-log";
-import { decisionPreview, previewBackend } from "../previews/control-backend";
+import {
+  decisionPreview,
+  previewBackend,
+  resolveDecisionDocument,
+} from "../previews/control-backend";
 import { buildLaunchEnvironment, inheritedEnvironment } from "../setup/environment";
 import { attachTerminal } from "../terminals/terminal-ipc";
 import { InventoryWatch } from "../workspace/inventory-watch";
@@ -274,16 +278,35 @@ export async function initializeWorkspace(
               const pr = forge?.readDecision(repository, number, after);
               return pr && { headSha: pr.headSha, checks: pr.requiredChecks };
             },
-            preview: async (preview) => {
+            preview: async (preview, windowId) => {
               const repo = wiring.worktrees
                 .listRepositories()
                 .find((row) => locationId(row.path) === preview.repository);
               if (!repo) return null;
-              if (preview.relativeTo === "repository")
-                return renderDecisionPreview(repo.path, preview.path);
-              const worktrees = await wiring.worktrees.listWorktrees(repo.path).catch(() => []);
-              const worktree = worktrees.find((row) => locationId(row.path) === preview.worktree);
-              return worktree ? renderDecisionPreview(worktree.path, preview.path) : null;
+              const root =
+                preview.relativeTo === "repository"
+                  ? repo.path
+                  : (await wiring.worktrees.listWorktrees(repo.path).catch(() => [])).find(
+                      (row) => locationId(row.path) === preview.worktree,
+                    )?.path;
+              if (!root) return null;
+              if (windowId === undefined) return renderDecisionPreview(root, preview.path);
+              const host = wiring.previewHosts.get(windowId);
+              const placement = wiring.previewPlacements.get(windowId);
+              if (!host || !placement) return null;
+              const document = await resolveDecisionDocument(root, preview.path);
+              if (!document) return null;
+              const existing = [...host.registry.records.values()].find(
+                (record) =>
+                  record.worktree === document.root.path &&
+                  record.relativePath === document.relative &&
+                  !record.agentOpened &&
+                  !record.network,
+              );
+              if (!existing && host.registry.records.size >= 256) return null;
+              const id = existing?.id ?? (await host.open(document.root, document.relative));
+              await placement.place(id);
+              return id;
             },
           },
           wiring.workspace.dispatcherHost,

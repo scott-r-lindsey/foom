@@ -53,6 +53,8 @@ it("captures a contained read-only preview and releases the native window and pr
     expect(await rendering).toBe("data:image/png;base64,AA==");
     expect(capture.options.mock.lastCall?.[0]).toMatchObject({
       show: false,
+      width: 1200,
+      height: 607,
       webPreferences: { sandbox: true, contextIsolation: true, javascript: false, offscreen: true },
     });
     expect(capture.open.mock.lastCall?.[0]()).toEqual({ action: "deny" });

@@ -142,13 +142,13 @@ export class PreviewHost {
   }
 
   async open(
-    worktree: string,
+    worktree: string | CanonicalRoot,
     relativePath: string,
     agent?: { id: string; openedBy?: PreviewRecord["openedBy"] },
   ): Promise<string> {
     if (!previewPath(relativePath)) throw new Error("Invalid preview path");
     if (this.closed()) throw new Error("Preview host closed");
-    const root = canonicalRoot(worktree);
+    const root = typeof worktree === "string" ? canonicalRoot(worktree) : worktree;
     const file = await openDocument(root, documentPathname(relativePath));
     if (file.status !== 200) this.refuseOpen(file, relativePath);
     return this.register(root, relativePath, agent);

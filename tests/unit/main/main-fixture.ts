@@ -121,6 +121,8 @@ const previewMock = vi.hoisted(() => ({
     ) => Promise.resolve("a".repeat(32)),
   ),
   hosts: [] as {
+    open: (worktree: string | { path: string }, path: string) => Promise<string>;
+    records: Map<string, PreviewRecord>;
     validate: (root: string, relativePath: string) => Promise<void>;
     changed: () => void;
     confirm: (content: unknown, signal: AbortSignal) => Promise<boolean>;
@@ -135,7 +137,7 @@ const previewMock = vi.hoisted(() => ({
 vi.mock("../../../src/main/previews/host", () => ({
   PreviewHost: class {
     registry = { records: new Map<string, PreviewRecord>() };
-    open = vi.fn((_worktree: string, _path: string, _agent?: { id: string }) =>
+    open = vi.fn((_worktree: string | { path: string }, _path: string, _agent?: { id: string }) =>
       Promise.resolve("preview"),
     );
     openManual = vi.fn(() => {
@@ -170,6 +172,8 @@ vi.mock("../../../src/main/previews/host", () => ({
       placeMoved: (id: string) => void,
     ) {
       previewMock.hosts.push({
+        open: this.open,
+        records: this.registry.records,
         validate,
         changed,
         confirm,

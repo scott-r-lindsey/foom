@@ -79,11 +79,15 @@ export function useDecisionCounts(
 function DecisionPreview({
   row,
   preview,
+  openPreview,
 }: {
   row: BoardDecision;
   preview: NonNullable<MessageBoardApi["preview"]>;
+  openPreview: MessageBoardApi["openPreview"];
 }) {
   const [image, setImage] = useState<string | null>();
+  const [openFailed, setOpenFailed] = useState(false);
+  const openingRef = useRef(false);
   const { post, index } = row;
   useEffect(() => {
     let active = true;
@@ -99,14 +103,45 @@ function DecisionPreview({
       active = false;
     };
   }, [post, index, preview]);
+  const path = row.question.preview?.path ?? "document";
+  const picture = image && <img src={image} alt={`Preview of ${path}`} />;
   return (
     <figure className="decision-preview">
-      {image ? (
-        <img src={image} alt={`Preview of ${row.question.preview?.path ?? "document"}`} />
+      {picture ? (
+        openPreview ? (
+          <button
+            type="button"
+            className="decision-preview-open"
+            aria-label={`Open full-size preview of ${path}`}
+            onClick={() => {
+              if (openingRef.current) return;
+              openingRef.current = true;
+              setOpenFailed(false);
+              void openPreview({ post, index })
+                .then(
+                  (opened) => {
+                    setOpenFailed(!opened);
+                  },
+                  () => {
+                    setOpenFailed(true);
+                  },
+                )
+                .finally(() => {
+                  openingRef.current = false;
+                });
+            }}
+          >
+            {picture}
+            <span aria-hidden="true">⤢</span>
+          </button>
+        ) : (
+          picture
+        )
       ) : (
         <div role="status">{image === null ? "Preview unavailable" : "Loading preview…"}</div>
       )}
       <figcaption>{row.question.preview?.path}</figcaption>
+      {openFailed && <p role="alert">Unable to open preview.</p>}
     </figure>
   );
 }
@@ -143,11 +178,13 @@ function QuestionPage({
   choice,
   choose,
   preview,
+  openPreview,
 }: {
   row: BoardDecision;
   choice: DecisionChoice | undefined;
   choose: (choice: DecisionChoice) => void;
   preview: MessageBoardApi["preview"];
+  openPreview: MessageBoardApi["openPreview"];
 }) {
   const groupId = useId();
   const titleId = useId();
@@ -182,7 +219,7 @@ function QuestionPage({
       {question.detail && <p>{question.detail}</p>}
       {status === "stale" && <p>Waiting for a new question</p>}
       {preview && question.preview && status !== "withdrawn" && (
-        <DecisionPreview row={row} preview={preview} />
+        <DecisionPreview row={row} preview={preview} openPreview={openPreview} />
       )}
       <fieldset
         className="decision-options"
@@ -384,6 +421,7 @@ export function DecisionsDialog({
                 setChoices((previous) => ({ ...previous, [key]: next }));
               }}
               preview={api.preview}
+              openPreview={api.openPreview}
             />
           ) : (
             <>

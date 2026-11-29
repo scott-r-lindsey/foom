@@ -1,8 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { BrowserWindow } from "electron";
-import { documentPathname, resolveDocument } from "./contained-files";
+import { canonicalRoot, documentPathname, resolveDocument } from "./contained-files";
 import { createPartition, previewPreferences } from "./partition";
 import type { PreviewBackend } from "../control/previews";
 import { ControlError } from "../../shared/control-validation";
@@ -50,26 +49,40 @@ export function previewBackend(
   };
 }
 
+/** Decision paths may only resolve within the checkout recorded on the post. */
+export async function resolveDecisionDocument(root: string, path: string) {
+  const expected = canonicalRoot(root);
+  const document = await resolveDocument(join(root, path), true);
+  return document.status === 200 &&
+    document.root.path === expected.path &&
+    document.root.dev === expected.dev &&
+    document.root.ino === expected.ino
+    ? document
+    : null;
+}
+
 /** Only this raster leaves the preview partition. The board never embeds active content. */
 export function decisionPreview() {
   let pending = 0;
   let queue = Promise.resolve();
   const capture = async (root: string, path: string): Promise<string | null> => {
     try {
-      const document = await resolveDocument(join(root, path), true);
-      if (document.status !== 200 || document.root.path !== (await realpath(root))) return null;
+      const document = await resolveDecisionDocument(root, path);
+      if (!document) return null;
       const id = randomBytes(16).toString("hex");
       const { partition, setDocumentUrl } = createPartition(
         { id, worktree: document.root.path, relativePath: document.relative, network: false },
         document.root,
+        undefined,
+        true,
       );
       let window: BrowserWindow | undefined;
       const deadline = setTimeout(() => window?.destroy(), 5000);
       try {
         window = new BrowserWindow({
           show: false,
-          width: 680,
-          height: 240,
+          width: 1200,
+          height: 607,
           useContentSize: true,
           webPreferences: {
             ...previewPreferences(partition),

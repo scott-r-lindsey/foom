@@ -2388,7 +2388,8 @@ test("validates and projects recorded host requirements", async () => {
 test("projects decision facts and accepts only a bounded PNG preview response", async () => {
   await import("../../../src/preload/preload");
   const api = mock.expose.mock.calls[0]?.[1].messageBoard;
-  if (!api?.decisions || !api.answer || !api.preview) throw new Error("Missing board capabilities");
+  if (!api?.decisions || !api.answer || !api.preview || !api.openPreview)
+    throw new Error("Missing board capabilities");
   const address = { post: "q", index: 0 };
   const result = {
     counts: { repo: 1 },
@@ -2426,6 +2427,11 @@ test("projects decision facts and accepts only a bounded PNG preview response", 
     mock.invoke.mockResolvedValueOnce(payload);
     expect(await api.preview(address)).toBe(payload);
   }
+  mock.invoke.mockResolvedValueOnce(true);
+  await expect(api.openPreview(address)).resolves.toBe(true);
+  expect(mock.invoke).toHaveBeenLastCalledWith("workspace:message-board", "open-preview", address);
+  mock.invoke.mockResolvedValueOnce("preview");
+  await expect(api.openPreview(address)).rejects.toThrow();
   for (const payload of [
     "data:text/html,evil",
     "data:image/png;base64,!",

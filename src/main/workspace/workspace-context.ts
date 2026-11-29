@@ -212,7 +212,7 @@ export class WorkspaceContext {
     if (!control?.dispatcher) throw new ControlError("unavailable");
     await control.dispatcher.demote(id, control.setRole.bind(control));
   }
-  async messageBoard(method: string, input: unknown): Promise<unknown> {
+  async messageBoard(method: string, input: unknown, windowId?: number): Promise<unknown> {
     await this.initializeControl();
     const runtime = await this.control;
     const board = runtime?.board;
@@ -225,6 +225,12 @@ export class WorkspaceContext {
     if (method === "preview") {
       const request = board.preview(input);
       return request ? ((await runtime.decisionPreview?.(request)) ?? null) : null;
+    }
+    if (method === "open-preview") {
+      const request = board.preview(input);
+      return Boolean(
+        request && windowId !== undefined && (await runtime.decisionPreview?.(request, windowId)),
+      );
     }
     if (method === "resolve") return board.resolve("human", input);
     throw new Error("Invalid board method");

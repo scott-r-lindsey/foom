@@ -7,6 +7,7 @@ const path = require("node:path");
 const { mkdtemp, rename } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { waitForFixtureRecord } = require("./fixture-records.js");
+const { pollPreviewContents } = require("./preview-fixture.js");
 const { deadline, expect } = require("./test-policy.js");
 const {
   FAKE_ORCHESTRATED_CLAUDE,
@@ -478,13 +479,50 @@ process.stdout.write("FOOM_AGENT_READY`,
       { id: "approve", label: "Approve screenshots", hint: "Use the current draft assets" },
       { id: "revise", label: "Request changes" },
     ];
-    await app.evaluate(({ BrowserWindow }) => {
-      const window = BrowserWindow.getAllWindows().find(
-        (window) => window.webContents.getURL() === "app://bundle/index.html",
+    const defaultSize = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
+    const captureReview = process.env.FOOM_SCREENSHOTS === "1";
+    const captureNative = captureReview && process.platform === "linux";
+    const resize = async (size) => {
+      await app.evaluate(
+        ({ BrowserWindow }, { size: [width, height], captureNative }) => {
+          const window = BrowserWindow.getAllWindows().find(
+            (window) => window.webContents.getURL() === "app://bundle/index.html",
+          );
+          if (captureNative) window.setPosition(0, 0);
+          window.setContentSize(width, height);
+        },
+        { size, captureNative },
       );
-      window.setContentSize(1280, 900);
-    });
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280);
+      await expect
+        .poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight]))
+        .toEqual(size);
+    };
+    const theme = async (base) => {
+      await page.evaluate(
+        (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
+        base,
+      );
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.style.colorScheme))
+        .toBe(base);
+    };
+    await resize([1280, 900]);
+    await parentRow.locator(":scope > .board-row").click();
+    await expect(page.locator(".tile-terminal")).toBeVisible();
+    const sharp = require("sharp");
+    const panels = [];
+    for (const base of ["dark", "light"]) {
+      await theme(base);
+      const input = await sharp(await page.screenshot())
+        .resize(870, 880, { fit: "cover", position: "left" })
+        .png()
+        .toBuffer();
+      panels.push({ input, left: panels.length * 870, top: 0 });
+    }
+    await sharp({ create: { width: 1740, height: 880, channels: 3, background: "black" } })
+      .composite(panels)
+      .png()
+      .toFile(path.join(repo, "board-comparison.png"));
     const summary = page.locator(".board-summary");
     const boardButton = (count) =>
       page.getByRole("button", {
@@ -554,7 +592,11 @@ process.stdout.write("FOOM_AGENT_READY`,
           subject,
         },
         { title: "Ship the site update?", options, preview: { path: "outside.html" } },
-        { title: "How should I handle the draft?", options },
+        {
+          title: "How should I handle the draft?",
+          options,
+          preview: { path: "board-comparison.png" },
+        },
       ],
     });
     assert.equal(posted.status, "succeeded");
@@ -576,15 +618,6 @@ process.stdout.write("FOOM_AGENT_READY`,
         exact: true,
       });
     const dialog = page.getByRole("dialog", { name: / · decisions/ });
-    const theme = async (base) => {
-      await page.evaluate(
-        (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
-        base,
-      );
-      await expect
-        .poll(() => page.evaluate(() => document.documentElement.style.colorScheme))
-        .toBe(base);
-    };
     const screenshot = (name, base) =>
       page.screenshot({ path: evidencePath(`decisions-1297/${name}-${base}.png`) });
     const checkBadgeAlignment = async () => {
@@ -677,8 +710,92 @@ process.stdout.write("FOOM_AGENT_READY`,
       await dialog.getByRole("radio", { name: /Approve screenshots/ }).check();
       await dialog.getByRole("button", { name: "Next" }).click();
       await expect(dialog.getByText("Preview unavailable", { exact: true })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: /Open full-size preview/ })).toHaveCount(0);
+      assert.equal(
+        await page.evaluate(
+          (post) => window.desktop.messageBoard.openPreview({ post, index: 1 }),
+          post,
+        ),
+        false,
+      );
+      await assert.rejects(
+        page.evaluate(
+          (post) => window.desktop.messageBoard.openPreview({ post, index: 1, path: "shots.html" }),
+          post,
+        ),
+      );
       await dialog.getByRole("button", { name: "Skip" }).click();
       await dialog.getByLabel("Other answer").fill("Keep it in draft for now");
+      await resize(defaultSize);
+      const open = dialog.getByRole("button", {
+        name: "Open full-size preview of board-comparison.png",
+      });
+      await expect(open).toBeVisible();
+      const inline = open.getByRole("img");
+      const dimensions = await inline.evaluate(async (image) => {
+        await image.decode();
+        const { width, height } = image.getBoundingClientRect();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0);
+        const sample = (x) =>
+          context.getImageData(Math.floor(canvas.width * x), Math.floor(canvas.height / 2), 1, 1)
+            .data[0];
+        return { width, height, naturalWidth: canvas.width, contrast: sample(0.62) - sample(0.12) };
+      });
+      if (captureReview) {
+        await dialog.locator(".decisions-body").evaluate((body) => {
+          body.scrollTop = 0;
+        });
+        await page.screenshot({ path: evidencePath(`review-1394/dialog-${base}.png`) });
+      }
+      assert.ok(dimensions.width >= 800 && dimensions.height >= 360, JSON.stringify(dimensions));
+      assert.ok(dimensions.naturalWidth >= dimensions.width);
+      assert.ok(dimensions.contrast >= 150, "The capture shows both screenshot panels");
+      if (base === "light") await open.click();
+      else {
+        await dialog.getByRole("button", { name: "Hide", exact: true }).focus();
+        await page.keyboard.press("Tab");
+        await expect(open).toBeFocused();
+        await page.keyboard.press("Enter");
+      }
+      const tile = page.locator("[data-preview-id]").filter({ hasText: "board-comparison.png" });
+      await expect(tile).toHaveCount(1);
+      await expect(open).toBeFocused();
+      await expect(dialog.getByText("3 / 3")).toBeVisible();
+      await expect(dialog.getByLabel("Other answer")).toHaveValue("Keep it in draft for now");
+      await dialog.getByRole("button", { name: "Hide", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await resize([1280, 900]);
+      await tile.getByRole("button", { name: "Maximize tile" }).click();
+      await expect(tile.getByRole("button", { name: "Restore tile" })).toBeVisible();
+      await tile.evaluate((element) =>
+        Promise.all(element.getAnimations().map((animation) => animation.finished)),
+      );
+      const id = await tile.getAttribute("data-preview-id");
+      await pollPreviewContents(app, id, 'document.querySelector("img")?.naturalWidth').toBe(1740);
+      await pollPreviewContents(app, id, 'document.querySelector("img")?.naturalHeight').toBe(880);
+      await pollPreviewContents(app, id, "window.innerWidth").toBeGreaterThanOrEqual(900);
+      if (captureNative) {
+        const handle = await app.evaluate(({ BrowserWindow }) => {
+          const window = BrowserWindow.getAllWindows().find(
+            (window) => window.webContents.getURL() === "app://bundle/index.html",
+          );
+          return window.getNativeWindowHandle().readUInt32LE();
+        });
+        require("node:child_process").execFileSync("import", [
+          "-window",
+          String(handle),
+          evidencePath(`review-1394/tile-${base}.png`),
+        ]);
+      }
+      await tile.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(tile).toHaveCount(0);
+      await pill(3).click();
+      await expect(dialog.getByText("3 / 3")).toBeVisible();
+      await expect(dialog.getByLabel("Other answer")).toHaveValue("Keep it in draft for now");
       await dialog.getByRole("button", { name: "Next" }).click();
       await expect(dialog.getByText("Skipped · stays open")).toBeVisible();
       await expect(dialog.getByText("Keep it in draft for now")).toBeVisible();

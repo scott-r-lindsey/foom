@@ -162,6 +162,14 @@ current local checkout, runs the shared preview resolver and restricts the
 canonical preview root to that checkout. It loads the document in a sandboxed
 preview partition with network and JavaScript disabled and blocks navigation
 and popups. Main queues overlapping captures within a fixed bound. The board
-receives a bounded PNG capture. Missing, unsupported or
-refused documents show Preview unavailable. The preview cannot receive input
-or use Board IPC.
+receives a bounded PNG capture. Missing, unsupported or refused documents show
+Preview unavailable. The inline image cannot receive document input or use
+Board IPC.
+
+The image uses the available dialog width, with a height cap relative to the
+window. Activating it by click or keyboard opens a sandboxed preview tile in
+the requesting board. Main accepts only the decision's post and question index
+from the registered board frame and runs the same checkout and document
+validation used for the capture. The preview opens with network access off.
+The stepper keeps focus, its current question and the draft. Hide reveals the
+board without submitting the draft.
