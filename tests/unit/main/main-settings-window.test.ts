@@ -117,6 +117,23 @@ test("Settings retains its bounds, declines navigation and restores its opener a
   expect(board.webContents.send).toHaveBeenCalledWith("settings:closed");
 });
 
+test("closing Settings returns focus to an already presented board confirmation", async () => {
+  await start();
+  const boardListeners = mock.window.once.mock.calls.length;
+  await invokeWindow(0, "settings:open");
+  const board = mock.instances[0];
+  if (!board) throw new Error("Missing board");
+  board.focus.mockClear();
+  board.webContents.focus.mockClear();
+  mock.restorePresentedFocus.mockReturnValueOnce(true);
+  for (const [name, close] of mock.window.once.mock.calls.slice(boardListeners))
+    if (name === "closed") close();
+  expect(mock.restorePresentedFocus).toHaveBeenCalledOnce();
+  expect(board.focus).not.toHaveBeenCalled();
+  expect(board.webContents.focus).not.toHaveBeenCalled();
+  expect(board.webContents.send).not.toHaveBeenCalledWith("settings:closed");
+});
+
 test("Settings uses native reload and zoom shortcuts while preserving the app window", async () => {
   await start();
   await invokeWindow(0, "settings:open");

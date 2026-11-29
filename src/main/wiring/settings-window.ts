@@ -363,6 +363,8 @@ export async function buildSettingsWindow(
     const board = returnBoard();
     if (!board) return;
     if (board.isMinimized()) board.restore();
+    // A pending trusted decision owns input and can make its board nonfocusable.
+    if (wiring.windows.get(board.id)?.confirmations.restorePresentedFocus()) return;
     board.focus();
     board.webContents.focus();
     board.webContents.send("settings:closed");

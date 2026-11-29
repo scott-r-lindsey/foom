@@ -204,6 +204,11 @@ test("the branch field creates a worktree by keyboard without launching; dirty r
     await expect
       .poll(() => confirmation.evaluate(() => document.documentElement.style.colorScheme))
       .toBe(colorMode);
+    await expect
+      .poll(() =>
+        app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL()),
+      )
+      .toBe(confirmation.url());
     await mkdir("test-results", { recursive: true });
     await confirmation.screenshot({
       path: evidencePath(`confirmation-dirty-${colorMode}.png`),

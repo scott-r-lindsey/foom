@@ -158,6 +158,11 @@ test("terminal links open and copy complete targets with trusted confirmation, w
         dialog.locator("html").evaluate((element) => getComputedStyle(element).colorScheme),
       )
       .toContain(theme);
+    await expect
+      .poll(() =>
+        app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL()),
+      )
+      .toBe(dialog.url());
     await dialog.screenshot({
       path: evidencePath(`screenshots-1065/${theme}-confirmation.png`),
       animations: "disabled",

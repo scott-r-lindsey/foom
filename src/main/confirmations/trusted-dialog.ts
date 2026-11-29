@@ -733,7 +733,14 @@ export class TrustedDialog {
     }
     if (!this.parent.isVisible() || this.parent.isMinimized()) this.finish(false);
   };
-  private present(): void {
+  /** Return to a decision already shown over the board when Settings closes. */
+  restorePresentedFocus(): boolean {
+    if (!this.pending?.request.presented || this.approvalFeed) return false;
+    // Cocoa may report key focus before the child is back above the board.
+    this.present(false);
+    return true;
+  }
+  private present(allowAppActivation = true): void {
     const window = this.window;
     if (!window || !this.pending || !this.settled || !this.size || this.presenting) return;
     if (this.approvalFeed && !this.approvalsOpened) return;
@@ -744,7 +751,8 @@ export class TrustedDialog {
       this.syncBounds();
       // On macOS, window.focus() cannot activate an app behind another app.
       // Only steal activation for a measured request a person started.
-      if (this.platform === "darwin" && this.pending.activate) app.focus({ steal: true });
+      if (allowAppActivation && this.platform === "darwin" && this.pending.activate)
+        app.focus({ steal: true });
       window.show();
       // Some window managers place a child when mapping it. Reapply after show
       // only if native geometry changed; an already-correct map needs no move.

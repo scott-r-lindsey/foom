@@ -947,6 +947,24 @@ test("one aborted removal rotates the answer ID while peers stay under review", 
   dialog.dispose();
 });
 
+test("restoring an already presented confirmation raises and focuses it without activating the app", async () => {
+  const dialog = setup("darwin");
+  expect(dialog.restorePresentedFocus()).toBe(false);
+  const pending = dialog.request(content, undefined, { activate: true });
+  const id = await shown();
+  mock.activate.mockClear();
+  // Cocoa can report the child as key before it is ordered above the board.
+  expect(dialog.restorePresentedFocus()).toBe(true);
+  expect(window().moveTop).toHaveBeenCalledTimes(2);
+  expect(window().focus).toHaveBeenCalledTimes(2);
+  expect(window().webContents.focus).toHaveBeenCalledTimes(2);
+  expect(mock.activate).not.toHaveBeenCalled();
+  answer(id, false);
+  await expect(pending).resolves.toBe(false);
+  expect(dialog.restorePresentedFocus()).toBe(false);
+  dialog.dispose();
+});
+
 test("macOS blocks board input and native focus without a disabling sheet, then restores them", async () => {
   parent.isFocusable.mockReturnValue(false);
   const dialog = setup("darwin");

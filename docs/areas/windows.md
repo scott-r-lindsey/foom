@@ -79,8 +79,10 @@ Main owns one independent Settings window. Concurrent open requests share one
 creation. An unqualified first open shows General and an unqualified request
 while open focuses the current section. Qualified requests select their section
 in the same window. The board keeps its tiles, reservations and attached streams.
-Closing Settings restores native focus and the invoking control or terminal in
-the latest surviving opener, with a live-board fallback.
+Closing Settings returns to the latest surviving opener, with a live-board
+fallback. A presented trusted decision for that board retains input ownership
+and receives native and web focus. Otherwise Foom restores the board and its
+invoking control or terminal.
 
 Settings starts at 760 × 710 at 100% on the opener's display. Its geometry is
 validated and stored separately in private `settings-window.json`; saved
