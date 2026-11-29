@@ -235,6 +235,7 @@ export type HostSetupFailureReason =
   | "agent-disabled"
   | "agent-missing"
   | "agent-arguments-invalid"
+  | "agent-launch-too-large"
   | "agent-permission-conflict"
   | "agent-permission-unavailable"
   | "agent-permission-acknowledgement"

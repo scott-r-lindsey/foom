@@ -1440,16 +1440,11 @@ test("only the setup-agent reply admits a validated, fixed refusal reason", asyn
     repositories: ["/repo"],
   };
   const state = { hosts: [], locations: [], viewRevision: 3 };
-  mock.invoke.mockResolvedValue({
-    ...state,
-    setupAgentFailure: "host-key-changed",
-    error: "private SSH output",
-  });
-  await expect(api.hosts(request)).resolves.toEqual({
-    ...state,
-    setupAgentFailure: "host-key-changed",
-  });
-  await expect(api.hosts({ action: "list" })).resolves.toEqual(state);
+  for (const setupAgentFailure of ["host-key-changed", "agent-launch-too-large"]) {
+    mock.invoke.mockResolvedValue({ ...state, setupAgentFailure, error: "private launch output" });
+    await expect(api.hosts(request)).resolves.toEqual({ ...state, setupAgentFailure });
+    await expect(api.hosts({ action: "list" })).resolves.toEqual(state);
+  }
   mock.invoke.mockResolvedValue({
     ...state,
     viewRevision: -1,

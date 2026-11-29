@@ -40,6 +40,7 @@ const failures: Record<HostSetupFailureReason, { text: string; recovery?: Recove
     text: "The agent’s default arguments are invalid.",
     recovery: "global",
   },
+  "agent-launch-too-large": { text: "This setup launch exceeds the agent argument size limit." },
   "agent-permission-conflict": {
     text: "Default arguments conflict with the permission level.",
     recovery: "global",

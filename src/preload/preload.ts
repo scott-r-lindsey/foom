@@ -815,6 +815,7 @@ const hostSetupFailureReason: Validator<HostSetupFailureReason> = literal(
   "agent-discovery-failed",
   "agent-provider-changed",
   "agent-arguments-invalid",
+  "agent-launch-too-large",
   "agent-permission-conflict",
   "agent-permission-unavailable",
   "agent-permission-acknowledgement",

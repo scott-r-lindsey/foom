@@ -130,6 +130,7 @@ test("host setup maps every refusal to distinct fixed copy and validates unknown
     "agent-discovery-failed": "local",
     "agent-provider-changed": "local",
     "agent-arguments-invalid": "global",
+    "agent-launch-too-large": undefined,
     "agent-permission-conflict": "global",
     "agent-permission-unavailable": "local",
     "agent-permission-acknowledgement": "local",

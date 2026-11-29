@@ -4592,6 +4592,39 @@ test("Hosts preload rejects an unversioned live SSH pass", {
   );
 });
 
+test("Hosts preload carries the launch size refusal only in the setup action reply", {
+  timeout: deadline(60000),
+}, async (context) => {
+  const app = await launchApp(context, { fixture: "repository" });
+  const page = await boardPage(app);
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("setup:hosts");
+    ipcMain.handle("setup:hosts", () => ({
+      hosts: [],
+      locations: [],
+      setupAgentFailure: "agent-launch-too-large",
+      error: "private launch output",
+    }));
+  });
+  const setup = await page.evaluate(() =>
+    window.desktop.hosts({
+      action: "setup-agent",
+      host: "worker",
+      registrationId: "00000000-0000-4000-8000-000000000001",
+      codeFolder: "/code",
+      agent: "claude",
+      repositories: ["/repo"],
+    }),
+  );
+  assert.deepEqual(setup, {
+    hosts: [],
+    locations: [],
+    setupAgentFailure: "agent-launch-too-large",
+  });
+  const listed = await page.evaluate(() => window.desktop.hosts({ action: "list" }));
+  assert.deepEqual(listed, { hosts: [], locations: [] });
+});
+
 test("Hosts preserves a changed SSH key warning when a queued trust attempt is refused", {
   skip: process.platform === "win32",
   timeout: deadline(60000),

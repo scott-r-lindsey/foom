@@ -7,6 +7,7 @@ import type { DialogContent, DialogOutcome, PlainDialogContent } from "../../sha
 import type { RepositoryRequirementsStore } from "./repository-requirements";
 import { type Hosts, HostSetupRefusal } from "./hosts";
 import { LaunchFailure, LocalLaunchRefusal } from "../../shared/launch-failure";
+import { LaunchArgumentSizeError } from "../../shared/agent-launch-values";
 import { AgentArgumentsError } from "../../shared/providers/arguments";
 import type { HostSetupFailureReason } from "../../shared/registered-hosts.d";
 import type { UpdateState } from "../../shared/updates";
@@ -78,6 +79,7 @@ export interface SetupDependencies {
 
 function hostSetupFailure(error: unknown): HostSetupFailureReason {
   if (error instanceof HostSetupRefusal || error instanceof LocalLaunchRefusal) return error.reason;
+  if (error instanceof LaunchArgumentSizeError) return "agent-launch-too-large";
   if (error instanceof LaunchFailure) {
     if (error.reason === "agent_disabled") return "agent-disabled";
     if (error.reason === "agent_unavailable") return "agent-missing";

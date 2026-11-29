@@ -7,6 +7,7 @@ import { Setup } from "../../../../src/main/setup/setup";
 import { ApplicationError } from "../../../../src/shared/application-errors";
 import { ControlError } from "../../../../src/shared/control-validation";
 import { LaunchFailure, LocalLaunchRefusal } from "../../../../src/shared/launch-failure";
+import { LaunchArgumentSizeError } from "../../../../src/shared/agent-launch-values";
 import { AgentArgumentsError } from "../../../../src/shared/providers/arguments";
 import { bypassConsentIdentity } from "../../../../src/main/agents/default-arguments";
 import { agentProvider } from "../../../../src/main/agents/providers/registry";
@@ -667,6 +668,7 @@ test.each([
   [new ControlError("not_found"), "launch-failed"],
   [new ApplicationError("operation-failed"), "launch-failed"],
   [new AgentArgumentsError("private argv"), "agent-arguments-invalid"],
+  [new LaunchArgumentSizeError(), "agent-launch-too-large"],
   [new Error("agent-bypass-cancelled"), "launch-failed"],
   [new Error("/private/path"), "launch-failed"],
 ])("setup agent sanitizes the launch refusal %#", async (error, reason) => {
