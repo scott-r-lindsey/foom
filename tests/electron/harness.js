@@ -1221,12 +1221,17 @@ async function waitForSettingsScreen(board) {
 }
 
 async function closeSettingsScreen(settings) {
-  try {
-    await settings.evaluate(() => window.desktop.settingsWindow.close());
-  } catch (error) {
-    if (!settings.isClosed()) throw error;
-  }
-  await expect.poll(() => settings.isClosed()).toBe(true);
+  const closing = settings.isClosed()
+    ? Promise.resolve()
+    : settings.waitForEvent("close", { timeout: deadline(10_000) });
+  await Promise.all([
+    closing,
+    settings
+      .evaluate(() => window.desktop.settingsWindow.close())
+      .catch((error) => {
+        if (!settings.isClosed()) throw error;
+      }),
+  ]);
 }
 
 async function escapeSettingsScreen(settings) {

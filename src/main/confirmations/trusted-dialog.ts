@@ -67,6 +67,7 @@ export class TrustedDialog {
   private parentFocusable = true;
   private reachability: NodeJS.Timeout | undefined;
   private reachabilityEstablished = false;
+  private coveredBySettings = false;
   private presenting = false;
   private unavailableDuringPresentation = false;
   private settling: NodeJS.Timeout | undefined;
@@ -79,6 +80,7 @@ export class TrustedDialog {
     private readonly theme: () => InterfaceTheme,
     private readonly platform = process.platform,
     private readonly removalPresentations = new RemovalPresentations(),
+    prewarm = true,
   ) {
     this.parentContents = parent.webContents;
     this.parent.once("closed", this.ownerClosed);
@@ -89,7 +91,7 @@ export class TrustedDialog {
     ipcMain.on("confirmation:hide-approvals", this.hideApprovals);
     ipcMain.on("confirmation:size", this.resize);
     ipcMain.on("confirmation:copy-path", this.copyPath);
-    this.prepare();
+    if (prewarm) this.prepare();
   }
   private readonly ownerClosed = () => {
     this.dispose();
@@ -722,7 +724,9 @@ export class TrustedDialog {
     if (
       window &&
       (window.isMinimized() ||
-        (!window.isVisible() && !(this.platform === "darwin" && window.isFocused())))
+        (!window.isVisible() &&
+          !this.coveredBySettings &&
+          !(this.platform === "darwin" && window.isFocused())))
     )
       this.finish(false);
   };
@@ -731,8 +735,24 @@ export class TrustedDialog {
       this.unavailableDuringPresentation = true;
       return;
     }
-    if (!this.parent.isVisible() || this.parent.isMinimized()) this.finish(false);
+    if (this.parent.isMinimized() || (!this.parent.isVisible() && !this.coveredBySettings))
+      this.finish(false);
   };
+  /** Cocoa can report order-out visibility as Settings covers a presented decision. */
+  coverWithSettings(): (() => void) | undefined {
+    const pending = this.pending;
+    if (
+      this.platform !== "darwin" ||
+      !pending?.request.presented ||
+      this.approvalFeed ||
+      this.coveredBySettings
+    )
+      return undefined;
+    this.coveredBySettings = true;
+    return () => {
+      if (this.pending === pending) this.coveredBySettings = false;
+    };
+  }
   /** Return to a decision already shown over the board when Settings closes. */
   restorePresentedFocus(): boolean {
     if (!this.pending?.request.presented || this.approvalFeed) return false;
@@ -742,7 +762,15 @@ export class TrustedDialog {
   }
   private present(allowAppActivation = true): void {
     const window = this.window;
-    if (!window || !this.pending || !this.settled || !this.size || this.presenting) return;
+    if (
+      !window ||
+      !this.pending ||
+      !this.settled ||
+      !this.size ||
+      this.presenting ||
+      this.coveredBySettings
+    )
+      return;
     if (this.approvalFeed && !this.approvalsOpened) return;
     this.unavailableDuringPresentation = false;
     this.presenting = true;
@@ -785,7 +813,15 @@ export class TrustedDialog {
   private isReachable(): boolean {
     const window = this.window;
     const expected = this.bounds;
-    if (!window || !this.settled || !this.size || !expected || this.presenting) return false;
+    if (
+      !window ||
+      !this.settled ||
+      !this.size ||
+      !expected ||
+      this.presenting ||
+      this.coveredBySettings
+    )
+      return false;
     if (
       !window.isFocused() ||
       window.isMinimized() ||
@@ -839,9 +875,10 @@ export class TrustedDialog {
   };
   private pauseReachability(): boolean {
     return (
-      this.pending?.activate === true &&
-      this.reachabilityEstablished &&
-      BrowserWindow.getFocusedWindow() === null
+      this.coveredBySettings ||
+      (this.pending?.activate === true &&
+        this.reachabilityEstablished &&
+        BrowserWindow.getFocusedWindow() === null)
     );
   }
   private readonly appFocused = () => {
@@ -880,6 +917,7 @@ export class TrustedDialog {
     this.approvalFeed = undefined;
     this.approvalsOpened = false;
     this.pending = undefined;
+    this.coveredBySettings = false;
     if (!accepted) this.removalFeed?.select([]);
     clearTimeout(this.settling);
     this.settling = undefined;

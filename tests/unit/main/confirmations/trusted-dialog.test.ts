@@ -965,6 +965,63 @@ test("restoring an already presented confirmation raises and focuses it without 
   dialog.dispose();
 });
 
+test("Settings occlusion preserves a presented macOS decision until its owner can refocus it", async () => {
+  const dialog = setup("darwin");
+  const pending = dialog.request(content);
+  const id = await shown();
+  const uncover = dialog.coverWithSettings();
+  if (!uncover) throw new Error("Missing Settings cover");
+
+  window().isFocused.mockReturnValue(false);
+  window().isVisible.mockReturnValue(false);
+  parent.isVisible.mockReturnValue(false);
+  window().emit("blur");
+  parent.emit("hide");
+  expect(window().hide).not.toHaveBeenCalled();
+  expect(window().moveTop).toHaveBeenCalledOnce();
+
+  uncover();
+  parent.isVisible.mockReturnValue(true);
+  window().isVisible.mockReturnValue(true);
+  expect(dialog.restorePresentedFocus()).toBe(true);
+  expect(window().moveTop).toHaveBeenCalledTimes(2);
+  window().isFocused.mockReturnValue(true);
+  answer(id, true);
+  await expect(pending).resolves.toBe(true);
+  dialog.dispose();
+});
+
+test("an on-demand owner creates its trusted child on the first request", async () => {
+  const dialog = new TrustedDialog(
+    parent as unknown as BrowserWindow,
+    {} as Session,
+    () => theme,
+    "linux",
+    undefined,
+    false,
+  );
+  expect(mock.construct).not.toHaveBeenCalled();
+  const pending = dialog.request(content);
+  const id = await shown();
+  expect(mock.construct).toHaveBeenCalledOnce();
+  answer(id, false);
+  await expect(pending).resolves.toBe(false);
+  dialog.dispose();
+});
+
+test("a confirmation covered by Settings cannot approve even if Cocoa still reports key focus", async () => {
+  const dialog = setup("darwin");
+  const pending = dialog.request(content);
+  const id = await shown();
+  const uncover = dialog.coverWithSettings();
+  if (!uncover) throw new Error("Missing Settings cover");
+  answer(id, true);
+  await expect(pending).resolves.toBe(false);
+  uncover();
+  expect(dialog.restorePresentedFocus()).toBe(false);
+  dialog.dispose();
+});
+
 test("macOS blocks board input and native focus without a disabling sheet, then restores them", async () => {
   parent.isFocusable.mockReturnValue(false);
   const dialog = setup("darwin");

@@ -136,7 +136,16 @@ export async function buildSettingsWindow(
     return promise;
   };
   const ipc = wiring.router.forWindow(contents, SETTINGS_URL);
-  const confirmations = new TrustedDialog(window, session.fromPartition("confirmation"), palette);
+  // Settings frequently opens just to edit a preference. Load its trusted page
+  // on the first request that needs it.
+  const confirmations = new TrustedDialog(
+    window,
+    session.fromPartition("confirmation"),
+    palette,
+    process.platform,
+    undefined,
+    false,
+  );
   const updateBackground = () => {
     window.setBackgroundColor(palette().colors.bg);
     confirmations.refresh();
@@ -183,6 +192,7 @@ export async function buildSettingsWindow(
   const openers = opener ? [opener] : [];
   const returnBoard = () =>
     openers.find((board) => !board.isDestroyed()) ?? [...wiring.windows.values()].at(-1)?.window;
+  const releaseCoveredDecisions: (() => void)[] = [];
   const placeHostSetupAgent = (id: string, background?: boolean) => {
     void (async () => {
       const board = returnBoard() ?? (await wiring.createWindow());
@@ -363,15 +373,21 @@ export async function buildSettingsWindow(
     confirmations.dispose();
     for (const channel of channels) ipc.removeHandler(channel);
     wiring.views.close(window.id);
-    if (wiring.quitting || wiring.quitPending) return;
-    const board = returnBoard();
-    if (!board) return;
-    if (board.isMinimized()) board.restore();
-    // A pending trusted decision owns input and can make its board nonfocusable.
-    if (wiring.windows.get(board.id)?.confirmations.restorePresentedFocus()) return;
-    board.focus();
-    board.webContents.focus();
-    board.webContents.send("settings:closed");
+    const restoreOpener = () => {
+      for (const release of releaseCoveredDecisions) release();
+      if (wiring.quitting || wiring.quitPending) return;
+      const board = returnBoard();
+      if (!board) return;
+      if (board.isMinimized()) board.restore();
+      // A pending trusted decision owns input and can make its board nonfocusable.
+      if (wiring.windows.get(board.id)?.confirmations.restorePresentedFocus()) return;
+      board.focus();
+      board.webContents.focus();
+      board.webContents.send("settings:closed");
+    };
+    // Let Cocoa finish closing the covering window before asking it for key focus.
+    if (releaseCoveredDecisions.length) setImmediate(restoreOpener);
+    else restoreOpener();
   });
   window.on("page-title-updated", (event) => {
     event.preventDefault();
@@ -479,6 +495,9 @@ export async function buildSettingsWindow(
       if (window.isDestroyed()) return;
       if (rendererLost) throw new Error("Settings renderer unavailable");
       if (target) contents.send("settings:section", target);
+      const board = returnBoard();
+      const release = board && wiring.windows.get(board.id)?.confirmations.coverWithSettings();
+      if (release) releaseCoveredDecisions.push(release);
       if (window.isMinimized()) window.restore();
       window.show();
       window.focus();

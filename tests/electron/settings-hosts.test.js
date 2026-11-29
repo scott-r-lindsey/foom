@@ -3073,7 +3073,13 @@ async function verifyGitReloadAfterSnapshotFailure(context, reopen) {
   } finally {
     await app.evaluate(() => globalThis.restoreFixtureHostsView());
   }
+  await expect
+    .poll(() =>
+      app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL()),
+    )
+    .toBe(page.url());
   await card().getByRole("button", { name: "Collapse fixture-cloud", exact: true }).click();
+  await expect(card().locator(".host-expand")).toHaveAttribute("aria-expanded", "false");
   await card().getByRole("button", { name: "Expand fixture-cloud", exact: true }).click();
   await expect(loadError).toBeVisible();
   await expect(reload()).toBeEnabled();

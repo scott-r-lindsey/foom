@@ -50,6 +50,17 @@ test("Settings is a single independent window with section links, live changes a
   await boardCommand(app, ",", process.platform !== "darwin");
   const settings = await opening;
   await expect(settings.getByRole("heading", { name: "General", exact: true })).toBeFocused();
+  assert.equal(
+    await app.evaluate(
+      ({ BrowserWindow }, url) =>
+        BrowserWindow.getAllWindows().some(
+          (window) => window.getParentWindow()?.webContents.getURL() === url,
+        ),
+      settingsUrl,
+    ),
+    false,
+    "Opening Settings without a decision does not create its trusted child",
+  );
   await expect(board.locator(".xterm").first()).toBeVisible();
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()

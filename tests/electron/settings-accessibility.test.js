@@ -46,7 +46,6 @@ test("Settings transitions restore background fullscreen output repeatedly", {
   const rows = page.locator(".xterm-rows");
   await expect(rows).toContainText("NORMAL_VIEW_READY");
   let settings = await openSettingsScreen(page);
-  await expect(settings.getByRole("region", { name: "Settings" })).toBeVisible();
   await expect(open).toBeEnabled();
   await expect(page.locator(".tile-terminal")).toBeVisible();
   await page.evaluate(() => {
@@ -64,7 +63,6 @@ test("Settings transitions restore background fullscreen output repeatedly", {
     await expect(rows).not.toContainText("NORMAL_VIEW_READY");
     await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
     settings = await openSettingsScreen(page);
-    await expect(settings.getByRole("region", { name: "Settings" })).toBeVisible();
     await expect(open).toBeEnabled();
   }
   await page.evaluate(() => window.desktop.input(window.viewId, "n"));
@@ -80,7 +78,6 @@ test("Settings transitions restore background fullscreen output repeatedly", {
   // repeated attachments, and transitions between both buffers.
   for (const mode of ["a", "n", "a", "n"]) {
     settings = await openSettingsScreen(page);
-    await expect(settings.getByRole("region", { name: "Settings" })).toBeVisible();
     await expect(open).toBeEnabled();
     await page.evaluate((key) => window.desktop.input(window.viewId, key), mode);
     await expect.poll(() => readFile(marker, "utf8")).toBe(mode === "a" ? "alternate" : "normal");
@@ -114,7 +111,6 @@ test("Settings transitions restore background fullscreen output repeatedly", {
         const tail = await page.evaluate(() => window.desktop.tail(window.viewId, 10000));
         assert.deepEqual(tail.slice(-6), expected);
         settings = await openSettingsScreen(page);
-        await expect(settings.getByRole("region", { name: "Settings" })).toBeVisible();
         await expect(open).toBeEnabled();
       }
     }
