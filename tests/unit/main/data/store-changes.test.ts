@@ -175,7 +175,7 @@ test("the approved config copy, its digest and selected palette publish as one p
     }),
   );
   const digest = "b".repeat(64);
-  const text = '{"kind":"settings","interfaceTheme":"user:example.json"}';
+  const text = '{"kind":"settings","interfaceTheme":"user:example"}';
   const themeDigest = "d".repeat(64);
   await store.setConfigBaseline(digest, text, { file, digest: themeDigest });
   expect(publications).toEqual([[digest, text, themeDigest]]);

@@ -5,6 +5,7 @@ import { bundledForgeManifests } from "../control/forge-manifests";
 import type { LoadedForgeManifest } from "./plugins";
 import type { AgentProvider } from "../agents/providers/registry";
 import { watch } from "node:fs";
+import { readThemeCatalog, ThemeFolderError } from "../theme-directory";
 import { isDeepStrictEqual } from "node:util";
 import type { rename } from "node:fs/promises";
 import { lstat, mkdir } from "node:fs/promises";
@@ -31,14 +32,16 @@ import type {
   ThemeBitmapSnapshot,
   ThemeBitmapWarningSource,
 } from "../../shared/theme-bitmap";
-import { themeBitmapSlots, themeFolderLimit } from "../../shared/theme-bitmaps";
+import { themeBitmapSlots } from "../../shared/theme-bitmaps";
 import { parseThemeFile } from "../../shared/theme-files";
 import { attentionConflicts, attentionPalette } from "../../shared/user-interface-theme";
 import {
+  displayThemeFilename,
   isUserThemeId,
   themeRecord,
   ThemeValidationError,
-  validThemeFile,
+  themeCountLimit,
+  validThemeFolder,
 } from "../../shared/theme-validation";
 import {
   argumentChanges,
@@ -79,11 +82,15 @@ export interface ConfigServiceDependencies {
   onThemeDecision?(): void;
   onActiveThemeChanged?(): void;
   loadThemeBitmaps?(
+    folder: string,
     parsed: Extract<ParsedThemeFile, { kind: "theme" }>,
     previous: ThemeBitmapSnapshot | undefined,
     signal: AbortSignal,
   ): Promise<ThemeBitmapSnapshot>;
-  verifyArtworkWarnings?(sources: readonly ThemeBitmapWarningSource[]): Promise<ThemeDiagnostic[]>;
+  verifyArtworkWarnings?(
+    folder: string,
+    sources: readonly ThemeBitmapWarningSource[],
+  ): Promise<ThemeDiagnostic[]>;
   onArtworkWarningsChanged?(): void;
   deferThemeDecoding?: boolean;
   watch?: (directory: string, listener: (file: string | null) => void) => { close(): void };
@@ -197,7 +204,7 @@ function invalid(error: unknown): string {
 
 function themeKind(path: string): ThemeKind | undefined {
   const [folder, name, ...rest] = path.split("/");
-  if (rest.length || !name || !validThemeFile(name)) return undefined;
+  if (rest.length || !name || !validThemeFolder(name)) return undefined;
   return folder === THEME_FOLDERS.theme
     ? "theme"
     : folder === THEME_FOLDERS["terminal-theme"]
@@ -235,8 +242,9 @@ export class ConfigService {
     }
   >();
   /** Each rejected file: the digest of the bytes rejected and a fixed reason. */
-  private rejected = new Map<string, { object: string; reason: string }>();
+  private rejected = new Map<string, { object: string; reason: string; label?: string }>();
   private queue: Promise<unknown> = Promise.resolve();
+  private themeProblems = new Map<string, string>();
   private watchers = new Map<string, { close(): void }>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private available = true;
@@ -429,8 +437,8 @@ export class ConfigService {
     });
   }
 
-  private reject(file: string, object: string, reason: string): void {
-    this.rejected.set(file, { object, reason });
+  private reject(file: string, object: string, reason: string, label?: string): void {
+    this.rejected.set(file, { object, reason, ...(label && { label }) });
   }
 
   private async scanLive(): Promise<void> {
@@ -446,14 +454,30 @@ export class ConfigService {
     if (this.closed) return;
     await this.scanSettings(lockSettings);
     await this.scanPlugins();
-    // Known names too, so a removed theme clears its applied, held or rejected state.
-    const themes = new Set([
-      ...(await this.plugins.themePaths()),
+    const { paths, problems } = await this.plugins.themePaths();
+    this.themeProblems = problems;
+    const eligible = new Set(paths);
+    for (const path of this.watchers.keys()) {
+      if (!themeKind(path)) continue;
+      this.watchers.get(path)?.close();
+      this.watchers.delete(path);
+    }
+    for (const path of paths.sort()) {
+      if (await this.files.contained(path)) this.watchFolder(path);
+      await this.scanTheme(path);
+    }
+    for (const path of new Set([
       ...this.appliedThemes.keys(),
       ...this.heldThemes.keys(),
-      ...[...this.rejected.keys()].filter((path) => themeKind(path) !== undefined),
-    ]);
-    for (const relative of [...themes].sort()) await this.scanTheme(relative);
+      ...this.rejected.keys(),
+    ])) {
+      const kind = themeKind(path);
+      if (!kind || eligible.has(path)) continue;
+      this.forgetTheme(path);
+      if (kind === "theme" && !problems.has(THEME_FOLDERS[kind]))
+        await settle(this.deps.themeBaseline.set(path, null), undefined);
+      this.rejected.delete(path);
+    }
     this.publish();
   }
 
@@ -546,7 +570,7 @@ export class ConfigService {
 
   private async matchesSelection(selection?: Selection): Promise<boolean> {
     if (!selection) return true;
-    const bytes = await this.files.read(selection.file).catch(ignore);
+    const bytes = await this.readCatalogTheme(selection.file).catch(ignore);
     if (!bytes) return selection.source === null && selection.unavailable === (bytes === undefined);
     return selection.source === digest(bytes);
   }
@@ -636,7 +660,7 @@ export class ConfigService {
       // The library reads before joining this queue. A config scan may already
       // have reviewed a newer edit, so an old snapshot must not clear its hold
       // or replace the profile's approval baseline.
-      const bytes = await settle(this.files.read(file), null);
+      const bytes = await settle(this.files.read(`${file}/theme.json`), null);
       if (bytes && decode(bytes) === text) {
         const candidate = readPalette(text, parsed);
         await this.reviewThemeValue(file, candidate);
@@ -653,7 +677,7 @@ export class ConfigService {
     if (!snapshot) return;
     const known = this.artworkWarnings.get(file);
     if (known?.digest === snapshot.digest && this.deps.verifyArtworkWarnings) {
-      const imageDiagnostics = await this.deps.verifyArtworkWarnings(known.sources);
+      const imageDiagnostics = await this.deps.verifyArtworkWarnings(file.slice(7), known.sources);
       if (imageDiagnostics.length && this.artworkWarnings.get(file) === known)
         return { ...snapshot, imageDiagnostics };
     }
@@ -728,7 +752,12 @@ export class ConfigService {
     this.artworkJob = { request, controller };
     try {
       const previous = this.artwork?.file === file ? this.artwork.snapshot : undefined;
-      const snapshot = await this.deps.loadThemeBitmaps(parsed, previous, controller.signal);
+      const snapshot = await this.deps.loadThemeBitmaps(
+        file.slice(7),
+        parsed,
+        previous,
+        controller.signal,
+      );
       if (this.artworkRequest === request) {
         this.artwork = { file, snapshot };
         this.rememberArtworkWarnings(file, parsed, snapshot.warningSources);
@@ -751,7 +780,7 @@ export class ConfigService {
     if (isDeepStrictEqual(next, this.artworkWarnings.get(file))) return;
     this.artworkWarnings.delete(file);
     if (next) {
-      if (this.artworkWarnings.size === themeFolderLimit) {
+      if (this.artworkWarnings.size === themeCountLimit) {
         const oldest = this.artworkWarnings.keys().next().value;
         if (oldest) this.artworkWarnings.delete(oldest);
       }
@@ -778,15 +807,23 @@ export class ConfigService {
     this.appliedThemes.set(file, candidate);
   }
 
+  private async readCatalogTheme(file: string): Promise<Buffer | null> {
+    const { entries } = await readThemeCatalog(this.files.path("themes"));
+    const name = file.slice("themes/".length);
+    if (!entries.some((entry) => entry.name === name)) return null;
+    return this.files.read(`${file}/theme.json`);
+  }
+
   private async readSelection(
     before: EffectiveConfig["interfaceTheme"],
     after: EffectiveConfig["interfaceTheme"],
   ): Promise<Selection | undefined> {
-    if (before === after || !isUserThemeId(after)) return undefined;
+    if (before === after || !isUserThemeId(after) || !validThemeFolder(after.slice(5)))
+      return undefined;
     const file = `themes/${after.slice(5)}`;
     let source: string | null = null;
     try {
-      const bytes = await this.files.read(file);
+      const bytes = await this.readCatalogTheme(file);
       if (bytes) {
         source = digest(bytes);
         const text = decode(bytes);
@@ -821,23 +858,32 @@ export class ConfigService {
     return weak;
   }
 
+  private forgetTheme(file: string): void {
+    this.appliedThemes.delete(file);
+    this.artworkWarnings.delete(file);
+    this.heldThemes.delete(file);
+    if (this.isActiveTheme(file)) this.clearArtwork();
+  }
+
   private async scanTheme(relative: string): Promise<void> {
     const kind = themeKind(relative);
     if (!kind) return;
     let bytes: Buffer | null;
     try {
-      bytes = await this.files.read(relative);
+      bytes = await this.files.read(`${relative}/theme.json`);
     } catch (error) {
       this.heldThemes.delete(relative);
-      this.refreshLastGoodArt(relative);
-      this.reject(relative, invalid(error), invalid(error));
+      if (error instanceof ThemeFolderError) this.forgetTheme(relative);
+      else this.refreshLastGoodArt(relative);
+      const label =
+        error instanceof ThemeFolderError
+          ? `${relative}/${displayThemeFilename(error.file)}`
+          : undefined;
+      this.reject(relative, invalid(error), invalid(error), label);
       return;
     }
     if (bytes === null) {
-      this.appliedThemes.delete(relative);
-      this.artworkWarnings.delete(relative);
-      this.heldThemes.delete(relative);
-      if (this.isActiveTheme(relative)) this.clearArtwork();
+      this.forgetTheme(relative);
       if (kind === "theme") await settle(this.deps.themeBaseline.set(relative, null), undefined);
       this.rejected.delete(relative);
       return;
@@ -868,7 +914,11 @@ export class ConfigService {
     const pending = this.pending;
     const held = this.heldThemes.entries().next().value;
     const rejected = [...this.rejected]
-      .map(([file, { reason }]) => ({ file, reason }))
+      .map(([file, { reason, label }]) => ({
+        file: label ?? (themeKind(file) ? `${file}/theme.json` : file),
+        reason,
+      }))
+      .concat([...this.themeProblems].map(([file, reason]) => ({ file, reason })))
       .sort((a, b) => a.file.localeCompare(b.file));
     return {
       forgePlugins: [
@@ -925,7 +975,7 @@ export class ConfigService {
         : held
           ? {
               id: held[1].id,
-              file: held[0],
+              file: `${held[0]}/theme.json`,
               action: attentionWeakening.action,
               detail: attentionWeakening.detail,
             }
@@ -1197,7 +1247,7 @@ export class ConfigService {
     const committed = await this.files.withSettingsLock(async () => {
       const current = await this.readSettings();
       const matches = async () =>
-        (await settle(this.files.read(file), null))?.equals(expected) === true;
+        (await settle(this.readCatalogTheme(file), null))?.equals(expected) === true;
       if (
         !current ||
         digest(current.text) !== proposal.settings ||
@@ -1207,7 +1257,7 @@ export class ConfigService {
         return false;
       if (decision === "keep" && previous) {
         const restored = restoreThemePalette(previous.text, text);
-        if (!(await this.files.writeFile(file, restored, expected))) return false;
+        if (!(await this.files.writeFile(`${file}/theme.json`, restored, expected))) return false;
       } else {
         if (!(await matches())) return false;
         if (decision === "allow") {

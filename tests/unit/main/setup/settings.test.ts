@@ -1161,7 +1161,7 @@ test.each([
   [{}, "follow"],
   [{ interfaceTheme: "follow" }, "follow"],
   [{ interfaceTheme: "moonlight", colorMode: "dark" }, "moonlight"],
-  [{ interfaceTheme: "user:custom.json", colorMode: "light" }, "user:custom.json"],
+  [{ interfaceTheme: "user:custom", colorMode: "light" }, "user:custom"],
   [{ interfaceTheme: interfaceThemes.graphite, colorMode: "light" }, interfaceThemes.graphite],
 ])(
   "migrates profile appearance %j and never stores the retired mode",

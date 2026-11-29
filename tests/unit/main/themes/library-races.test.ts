@@ -3,7 +3,7 @@ import type * as FsPromises from "node:fs/promises";
 import type * as Fs from "node:fs";
 import { writeFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
-import { mkdtemp, rename, rm, writeFile, appendFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile, appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 const fsMock = vi.hoisted(() => ({
@@ -40,7 +40,7 @@ vi.mock("node:fs", async (importOriginal) => {
           directory: String(args[0]),
           closed: false,
           deliver: () => {
-            listener("change", "race.json");
+            listener("change", "race/theme.json");
           },
         };
         fsMock.notifications.push(notification);
@@ -83,7 +83,8 @@ const theme = JSON.stringify({
 });
 test("a replacement during a descriptor read cannot supply an uninspected palette", async () => {
   const { library } = await fixture();
-  const path = join(library.folder("theme"), "race.json");
+  const path = join(library.folder("theme"), "race/theme.json");
+  await mkdir(dirname(path), { recursive: true });
   await writeFile(path, theme);
   await library.reload();
   fsMock.opened = async (_file, target) => {
@@ -96,7 +97,7 @@ test("a replacement during a descriptor read cannot supply an uninspected palett
   expect(library.snapshot().errors).toContainEqual(
     expect.objectContaining({
       kind: "theme",
-      file: "race.json",
+      file: "race/theme.json",
       path: "$",
       reason: "unsafe-file",
     }),
@@ -105,7 +106,8 @@ test("a replacement during a descriptor read cannot supply an uninspected palett
 });
 test("growth after stat stays bounded and cannot replace a last-good palette", async () => {
   const { library } = await fixture();
-  const path = join(library.folder("theme"), "growing.json");
+  const path = join(library.folder("theme"), "growing/theme.json");
+  await mkdir(dirname(path), { recursive: true });
   await writeFile(path, theme);
   await library.reload();
   fsMock.opened = (file, target) => {
@@ -148,7 +150,8 @@ test("an edit after the palette read survives publication and watcher reconcilia
   let editAfterRead = false;
   let pending: (typeof fsMock.notifications)[number] | undefined;
   const light = { ...interfaceThemes["eclipse-light"], name: "Light edit" };
-  const file = join(root, "themes", "race.json");
+  const file = join(root, "themes", "race/theme.json");
+  await mkdir(dirname(file), { recursive: true });
   const library = new ThemeLibrary(
     root,
     () => {},

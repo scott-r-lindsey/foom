@@ -1,4 +1,4 @@
-import { readThemeDirectory } from "../theme-directory";
+import { readThemeCatalog } from "../theme-directory";
 import { readdir } from "node:fs/promises";
 import { parsePluginManifest } from "../../shared/plugin-parser";
 import { AgentManifestError } from "../../shared/agent-manifest";
@@ -6,13 +6,16 @@ import { v2Provider } from "../agents/providers/v2";
 import type { AgentProvider } from "../agents/providers/registry";
 import type { LoadedForgeManifest } from "./plugins";
 import type { ConfigServiceDependencies } from "./service";
-import { decode, settle } from "./files";
+import { decode } from "./files";
 import type { ConfigFiles } from "./files";
 import { digest, THEME_FOLDERS } from "./layout";
 
-import { validThemeFile } from "../../shared/theme-validation";
-
-const MAX_THEMES = 50;
+import {
+  displayThemeFilename,
+  flatThemeMessage,
+  ThemeValidationError,
+  validThemeFolder,
+} from "../../shared/theme-validation";
 
 type LoadedPlugin = { text: string } & (
   | { kind: "agent"; provider: AgentProvider }
@@ -29,21 +32,29 @@ export class ConfigCatalog {
     private readonly deps: Pick<ConfigServiceDependencies, "applyForges" | "applyPlugins">,
   ) {}
 
-  /** At most 50 eligible names per theme folder, sorted. */
-  async themePaths(): Promise<string[]> {
+  async themePaths(): Promise<{ paths: string[]; problems: Map<string, string> }> {
     const paths: string[] = [];
+    const problems = new Map<string, string>();
     for (const folder of Object.values(THEME_FOLDERS)) {
-      if (!(await this.files.contained(folder))) continue;
-      const entries = await settle(readThemeDirectory(this.files.path(folder)), []);
-      paths.push(
-        ...entries
-          .filter(({ name }) => validThemeFile(name))
-          .sort((a, b) => Number(b.isFile()) - Number(a.isFile()) || a.name.localeCompare(b.name))
-          .slice(0, MAX_THEMES)
-          .map(({ name }) => `${folder}/${name}`),
-      );
+      try {
+        const { entries } = await readThemeCatalog(this.files.path(folder));
+        for (const entry of entries) {
+          const name = displayThemeFilename(entry.name);
+          const path = `${folder}/${name}`;
+          if (entry.isDirectory() && validThemeFolder(entry.name)) paths.push(path);
+          else if (entry.isFile() && /\.json$/iu.test(entry.name))
+            problems.set(path, `$: theme-folder-required: ${flatThemeMessage}`);
+          else if (entry.isDirectory() || entry.isSymbolicLink() || /\.json$/iu.test(entry.name))
+            problems.set(path, "$: unsafe-file");
+        }
+      } catch (error) {
+        problems.set(
+          folder,
+          error instanceof ThemeValidationError ? `$: ${error.reason}` : "$: unreadable",
+        );
+      }
     }
-    return paths;
+    return { paths, problems };
   }
 
   private async pluginPaths(): Promise<string[]> {

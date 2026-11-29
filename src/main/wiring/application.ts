@@ -748,8 +748,9 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
     },
     onStatus: wiring.configStatusChanged,
     onActiveThemeChanged: wiring.themesChanged,
-    loadThemeBitmaps: (parsed, previous, signal) => bitmaps.load(parsed, previous, signal),
-    verifyArtworkWarnings: (sources) => bitmaps.verifyWarnings(sources),
+    loadThemeBitmaps: (folder, parsed, previous, signal) =>
+      bitmaps.load(folder, parsed, previous, signal),
+    verifyArtworkWarnings: (folder, sources) => bitmaps.verifyWarnings(folder, sources),
     onArtworkWarningsChanged: () => {
       void wiring.themes.reload();
     },

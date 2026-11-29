@@ -130,7 +130,8 @@ file, and retains the existing file, applied values and pending approval.
 
 `config/service.ts` keeps approval baselines, held settings and theme changes, trusted argument disclosure, and decision revalidation together. `config/files.ts` owns bounded reads, directory containment and atomic replacement; `config/catalog.ts` owns theme path discovery and agent and forge manifest discovery, validation and reload.
 
-**Live reload.** Main watches `settings.json`, `themes/` and `terminal-themes/`,
+**Live reload.** Main watches `settings.json`, `themes/`, `terminal-themes/` and their direct
+theme folders,
 waits 250 ms after the last event and scans serially. The initial Settings
 review reads a snapshot before attaching the writer. Live Settings reviews
 use the shared lock. If a live scan times out waiting for that lock, the watcher

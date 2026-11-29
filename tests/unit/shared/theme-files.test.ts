@@ -102,7 +102,8 @@ test("terminal syntax and exact keys are enforced", () => {
       ThemeValidationError,
     );
 });
-test("user IDs accept only direct bounded JSON filenames", () => {
+test("user IDs accept bounded folder names and legacy filenames", () => {
+  expect(isUserThemeId("user:my-theme")).toBe(true);
   expect(isUserThemeId("user:my-theme.json")).toBe(true);
   for (const value of [
     null,
@@ -124,25 +125,23 @@ test("saved user choices resolve through catalogs and fall back without replacin
     "../../../src/shared/terminal-themes"
   );
   const catalog = {
-    interface: [{ id: "user:custom.json" as const, theme: interfaceThemes.moonlight }],
-    terminal: [{ id: "user:custom.json" as const, name: "Custom", theme: terminalThemes.dracula }],
+    interface: [{ id: "user:custom" as const, theme: interfaceThemes.moonlight }],
+    terminal: [{ id: "user:custom" as const, name: "Custom", theme: terminalThemes.dracula }],
     errors: [],
   };
-  expect(parseInterfaceTheme("user:custom.json")).toBe("user:custom.json");
-  expect(parseTerminalThemeChoice("user:custom.json")).toBe("user:custom.json");
+  expect(parseInterfaceTheme("user:custom")).toBe("user:custom");
+  expect(parseTerminalThemeChoice("user:custom")).toBe("user:custom");
   for (const dark of [false, true]) {
-    expect(resolveInterfaceTheme("user:missing.json", dark, catalog)).toEqual(
+    expect(resolveInterfaceTheme("user:custom.json", dark, catalog)).toEqual(
       interfaceThemes[dark ? "eclipse-dark" : "eclipse-light"],
     );
-    expect(resolveTerminalTheme("user:missing.json", dark, catalog)).toEqual(
+    expect(resolveTerminalTheme("user:custom.json", dark, catalog)).toEqual(
       terminalThemes[dark ? "foom-dark" : "foom-light"],
     );
-    expect(resolveInterfaceTheme("user:custom.json", dark, catalog)).toEqual(
-      interfaceThemes.moonlight,
-    );
-    expect(resolveTerminalTheme("user:custom.json", dark, catalog)).toEqual(terminalThemes.dracula);
+    expect(resolveInterfaceTheme("user:custom", dark, catalog)).toEqual(interfaceThemes.moonlight);
+    expect(resolveTerminalTheme("user:custom", dark, catalog)).toEqual(terminalThemes.dracula);
   }
-  expect(interfaceThemeSource("user:custom.json", catalog)).toBe("light");
+  expect(interfaceThemeSource("user:custom", catalog)).toBe("light");
   expect(interfaceThemeSource("user:missing.json", catalog)).toBe("system");
   expect(interfaceThemeSource("user:missing.json")).toBe("system");
 });

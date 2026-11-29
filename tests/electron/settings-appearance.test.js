@@ -3,7 +3,16 @@ const { evidencePath } = require("../helpers/evidence.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { link, mkdtemp, readdir, readFile, rm, writeFile } = require("node:fs/promises");
+const {
+  copyFile,
+  link,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} = require("node:fs/promises");
 const { hostname, tmpdir } = require("node:os");
 const { afterEach } = require("node:test");
 const { deadline, expect } = require("./test-policy.js");
@@ -22,6 +31,12 @@ let previousTest;
 afterEach((context) => {
   previousTest = context.name;
 });
+
+async function themeManifest(catalog, folder) {
+  const directory = path.join(catalog, folder);
+  await mkdir(directory, { recursive: true });
+  return path.join(directory, "theme.json");
+}
 
 async function chooseTheme(page, name, label = "Theme") {
   await page.getByRole("button", { name: new RegExp(`^${label} `) }).click();
@@ -385,7 +400,7 @@ test("Appearance refuses a custom palette changed after it was offered", async (
   await page.getByRole("button", { name: "Appearance", exact: true }).click();
   const { interfaceThemes } = require("../../build/shared/interface-themes.js");
   const { base, colors } = interfaceThemes["eclipse-dark"];
-  const file = path.join(root, ".foom/config/themes/review.json");
+  const file = await themeManifest(path.join(root, ".foom/config/themes"), "review");
   const original = { kind: "theme", name: "Review palette", base, colors };
   await writeFile(file, JSON.stringify(original));
   await page.getByRole("button", { name: /^Theme / }).click();
@@ -404,7 +419,7 @@ test("Appearance refuses a custom palette changed after it was offered", async (
       const { ConfigService } = load("./build/main/config/service.js");
       const write = ConfigService.prototype.write;
       ConfigService.prototype.write = async function (patch, ...args) {
-        if (patch.interfaceTheme === "user:review.json") {
+        if (patch.interfaceTheme === "user:review") {
           ConfigService.prototype.write = write;
           await writeFile(file, weakened);
         }
@@ -431,7 +446,7 @@ test("Appearance refuses a custom palette changed after it was offered", async (
   const settings = JSON.parse(
     await readFile(path.join(root, ".foom/config/settings.json"), "utf8"),
   );
-  assert.notEqual(settings.interfaceTheme, "user:review.json");
+  assert.notEqual(settings.interfaceTheme, "user:review");
 });
 
 test("custom theme files appear live, update selected colors and retain rejected edits", {
@@ -445,7 +460,7 @@ test("custom theme files appear live, update selected colors and retain rejected
   await page.getByRole("button", { name: "Appearance", exact: true }).click();
   const { interfaceThemes } = require("../../build/shared/interface-themes.js");
   const { terminalThemes, ansiNames } = require("../../build/shared/terminal-themes.js");
-  const file = path.join(root, ".foom/config/themes/custom.json");
+  const file = await themeManifest(path.join(root, ".foom/config/themes"), "custom");
   const palette = interfaceThemes["eclipse-dark"];
   const theme = { kind: "theme", name: "Live custom", base: palette.base, colors: palette.colors };
   await writeFile(file, JSON.stringify(theme));
@@ -454,7 +469,7 @@ test("custom theme files appear live, update selected colors and retain rejected
     .poll(() =>
       page.evaluate(async () => (await window.desktop.setupState()).settings.interfaceTheme),
     )
-    .toBe("user:custom.json");
+    .toBe("user:custom");
   await expect
     .poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--bg")))
     .toBe(palette.colors.bg);
@@ -467,19 +482,22 @@ test("custom theme files appear live, update selected colors and retain rejected
     file,
     JSON.stringify({ ...theme, colors: { ...theme.colors, accent: "url(https://example.org)" } }),
   );
-  await expectThemeRejection(page, "custom.json $.colors.accent · not-a-color");
+  await expectThemeRejection(page, "custom/theme.json $.colors.accent · not-a-color");
   assert.equal(
     await page.evaluate(() => document.documentElement.style.getPropertyValue("--bg")),
     theme.colors.bg,
   );
   assert.equal(
     await page.evaluate(async () => (await window.desktop.setupState()).settings.interfaceTheme),
-    "user:custom.json",
+    "user:custom",
   );
   await page.getByRole("button", { name: "Appearance", exact: true }).click();
   await page.getByRole("button", { name: "Terminal", exact: true }).click();
   const terminal = terminalThemes.dracula;
-  const terminalFile = path.join(root, ".foom/config/terminal-themes/custom.json");
+  const terminalFile = await themeManifest(
+    path.join(root, ".foom/config/terminal-themes"),
+    "custom",
+  );
   const terminalTheme = {
     kind: "terminal-theme",
     name: "Live terminal",
@@ -516,7 +534,7 @@ test("custom theme files appear live, update selected colors and retain rejected
   await writeFile(terminalFile, "{");
   await expectThemeRejection(
     page.locator(".terminal-theme-picker-column"),
-    "custom.json $ · malformed-json",
+    "custom/theme.json $ · malformed-json",
   );
   await expect(page.getByLabel("Terminal theme preview")).toHaveCSS(
     "background-color",
@@ -530,7 +548,12 @@ test("custom theme files appear live, update selected colors and retain rejected
 test("Appearance shows palette and bitmap warnings only in each theme disclosure", async (context) => {
   const home = await mkdtemp(path.join(tmpdir(), "foom-theme-warnings-"));
   removeAfterApps(context, home);
-  const app = await launchApp(context, { fixture: "empty-board", home });
+  const capture = process.env.FOOM_SCREENSHOTS === "1";
+  const app = await launchApp(context, {
+    fixture: "empty-board",
+    home,
+    ...(capture && { args: ["--force-device-scale-factor=2"] }),
+  });
   const page = await boardPage(app);
   const { interfaceThemes } = require("../../build/shared/interface-themes.js");
   const sharp = require("sharp");
@@ -547,27 +570,46 @@ test("Appearance shows palette and bitmap warnings only in each theme disclosure
       colors: { ...interfaceThemes[`eclipse-${base}`].colors, line: "#402600", hole: "#100f15" },
       images: { empty: { file: bitmap } },
     });
+  const flatFile = path.join(themes, "legacy.json");
+  const flatTheme = themeText("dark", "Legacy flat", "room.png");
+  await writeFile(flatFile, flatTheme);
+  const darkFile = await themeManifest(themes, "dark");
   await sharp({
     create: { width: 16, height: 16, channels: 3, background: "#000000" },
   })
     .png()
-    .toFile(path.join(themes, "unflagged.png"));
+    .toFile(path.join(path.dirname(darkFile), "unflagged.png"));
   for (const [base, name] of modes) {
+    const manifest = await themeManifest(themes, base);
     const { colors } = interfaceThemes[`eclipse-${base}`];
     await sharp({
       create: { width: 16, height: 16, channels: 3, background: colors.attention },
     })
       .png()
-      .toFile(path.join(themes, `${base}.png`));
-    await writeFile(path.join(themes, `${base}.json`), themeText(base, name, `${base}.png`));
+      .toFile(path.join(path.dirname(manifest), "room.png"));
+    await writeFile(manifest, themeText(base, name, "room.png"));
   }
 
-  const capture = process.env.FOOM_SCREENSHOTS === "1";
-  if (capture) await sizeTileBoard(app, page, 1200, 800);
+  if (capture) {
+    await sizeTileBoard(app, page, 1600, 1000);
+    await expect.poll(() => page.evaluate(() => window.devicePixelRatio)).toBe(2);
+  }
   await openSettingsScreen(page);
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   const sections = settings.getByRole("navigation", { name: "Settings sections" });
   await sections.getByRole("button", { name: "Appearance", exact: true }).click();
+  const rejection = settings.locator("details.theme-rejections");
+  await expect(rejection.locator("summary")).toHaveText("1 file rejected");
+  await rejection.locator("summary").press("Enter");
+  await expect(rejection.getByRole("listitem")).toHaveText(
+    "legacy.json $ · Theme must be a folder containing theme.json.",
+  );
+  const initialCatalog = await page.evaluate(() => window.desktop.listThemes());
+  assert.equal(
+    initialCatalog.interface.some(({ theme }) => theme.name === "Legacy flat"),
+    false,
+  );
+  assert.equal(await readFile(flatFile, "utf8"), flatTheme);
   const disclosures = settings.locator("details.theme-warnings");
   const reasons = settings.getByText(/reserved-color|hole-color|image-status-color/);
   const visibleReasons = reasons.filter({ visible: true });
@@ -583,14 +625,14 @@ test("Appearance shows palette and bitmap warnings only in each theme disclosure
     await summary.press("Enter");
     const items = row.getByRole("listitem");
     await expect(items).toHaveText([
-      `${base}.json $.colors.hole · hole-color`,
-      `${base}.json $.colors.line · reserved-color`,
-      `${base}.json $.images.empty · image-status-color`,
+      `${base}/theme.json $.colors.hole · hole-color`,
+      `${base}/theme.json $.colors.line · reserved-color`,
+      `${base}/room.png $.images.empty · image-status-color`,
     ]);
     await expect(visibleReasons).toHaveCount(3);
     if (capture) {
-      await settings.screenshot({
-        path: evidencePath(`screenshots-1366/appearance-${base}.png`),
+      await page.screenshot({
+        path: evidencePath(`review-1399/appearance-${base}.png`),
         animations: "disabled",
       });
     }
@@ -652,10 +694,11 @@ test("Appearance shows palette and bitmap warnings only in each theme disclosure
     }
   }
 
+  await rm(flatFile);
+  await expect(rejection).toHaveCount(0);
   const catalog = () => page.evaluate(() => window.desktop.listThemes());
   const pending = () => page.evaluate(async () => (await window.desktop.configStatus()).pending);
   const darkRow = disclosures.filter({ hasText: "Nightfall" });
-  const darkFile = path.join(themes, "dark.json");
   const expectArtwork = async (previous, warned, available = true) => {
     await expect
       .poll(async () => {
@@ -664,7 +707,7 @@ test("Appearance shows palette and bitmap warnings only in each theme disclosure
         return {
           artworkChanged: available ? Boolean(id && id !== previous) : id === undefined,
           warned: themes.errors.some(
-            ({ file, reason }) => file === "dark.json" && reason === "image-status-color",
+            ({ file, reason }) => file === "dark/room.png" && reason === "image-status-color",
           ),
         };
       })
@@ -678,10 +721,10 @@ test("Appearance shows palette and bitmap warnings only in each theme disclosure
   const original = await expectArtwork(undefined, true);
   await writeFile(darkFile, themeText("dark", "Nightfall", "unflagged.png"));
   const replacement = await expectArtwork(original, false);
-  await writeFile(darkFile, themeText("dark", "Nightfall", "dark.png"));
+  await writeFile(darkFile, themeText("dark", "Nightfall", "room.png"));
   const restored = await expectArtwork(replacement, true);
   await writeFile(darkFile, themeText("dark", "Nightfall", "missing.png"));
-  await expectThemeRejection(settings, "dark.json $.images.empty · image-unavailable");
+  await expectThemeRejection(settings, "dark/missing.png $.images.empty · image-unavailable");
   await expectArtwork(restored, false, false);
 
   for (const name of await sections.getByRole("button").allTextContents()) {
@@ -702,13 +745,14 @@ test("Appearance retains known artwork warnings when a theme is deselected", asy
   const sharp = require("sharp");
   const themes = path.join(home, ".foom/config/themes");
   const theme = interfaceThemes["eclipse-dark"];
-  const image = path.join(themes, "board.png");
+  await mkdir(path.join(themes, "illustrated"), { recursive: true });
+  const image = path.join(themes, "illustrated", "board.png");
   const png = (background) =>
     sharp({ create: { width: 16, height: 16, channels: 3, background } })
       .png()
       .toBuffer();
   await writeFile(image, await png(theme.colors.attention));
-  const file = path.join(themes, "illustrated.json");
+  const file = path.join(themes, "illustrated", "theme.json");
   const text = JSON.stringify({
     ...theme,
     name: "Illustrated",
@@ -731,16 +775,16 @@ test("Appearance retains known artwork warnings when a theme is deselected", asy
   assert.equal((await catalog()).activeBitmaps, undefined);
   await summary.press("Enter");
   await expect(row.getByRole("listitem")).toHaveText(
-    "illustrated.json $.images.empty · image-status-color",
+    "illustrated/board.png $.images.empty · image-status-color",
   );
 
   await writeFile(file, "{");
   await rm(image);
-  await expectThemeRejection(settings, "illustrated.json $ · malformed-json");
+  await expectThemeRejection(settings, "illustrated/theme.json $ · malformed-json");
   await expect(row).toHaveCount(0);
   assert.deepEqual(
     (await catalog()).errors
-      .filter(({ file }) => file === "illustrated.json")
+      .filter(({ file }) => file.startsWith("illustrated/"))
       .map(({ reason }) => reason),
     ["malformed-json"],
   );
@@ -750,24 +794,22 @@ test("Appearance retains known artwork warnings when a theme is deselected", asy
   await expect(settings.locator("details.theme-rejections")).toHaveCount(0);
   await expect(row).toHaveCount(0);
   await chooseTheme(page, "Illustrated");
-  await expect
-    .poll(async () => (await catalog()).activeInterfaceTheme)
-    .toBe("user:illustrated.json");
+  await expect.poll(async () => (await catalog()).activeInterfaceTheme).toBe("user:illustrated");
   await expect(row).toHaveCount(0);
 
   await expect(page.locator("html")).toHaveAttribute("data-theme-bitmaps", "empty");
   await rm(image);
   const rejections = settings.locator("details.theme-rejections");
   const rejectionItems = rejections.getByRole("listitem");
-  await expectThemeRejection(settings, "illustrated.json $.images.empty · image-unavailable");
+  await expectThemeRejection(settings, "illustrated/board.png $.images.empty · image-unavailable");
   await writeFile(file, "{");
   await expect(rejectionItems).toHaveText([
-    "illustrated.json $ · malformed-json",
-    "illustrated.json $.images.empty · image-unavailable",
+    "illustrated/theme.json $ · malformed-json",
+    "illustrated/board.png $.images.empty · image-unavailable",
   ]);
   await expect(rejections.locator("summary")).toHaveText("1 file rejected");
   await writeFile(image, await png("#000000"));
-  await expect(rejectionItems).toHaveText(["illustrated.json $ · malformed-json"]);
+  await expect(rejectionItems).toHaveText(["illustrated/theme.json $ · malformed-json"]);
   await expect(page.locator("html")).toHaveAttribute("data-theme-bitmaps", "empty");
   assert.ok((await catalog()).activeBitmaps?.slots.empty?.[0]?.id);
 });
@@ -821,7 +863,7 @@ test("Appearance keeps applied theme warnings visible and counts truncated detai
   });
   const warnings = parseThemeFile(text, "theme").warnings;
   assert.equal(warnings.length, 227);
-  await writeFile(path.join(themes, "warned.json"), text);
+  await writeFile(await themeManifest(themes, "warned"), text);
   await openSettingsScreen(page);
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
@@ -839,18 +881,20 @@ test("Appearance keeps applied theme warnings visible and counts truncated detai
   await expect(summary).toHaveText("Many Warnings · Applied · 227 warnings");
   const catalog = await page.evaluate(() => window.desktop.listThemes());
   assert.equal(catalog.errors.length, 212);
-  assert.ok(catalog.errors.slice(0, 100).every(({ file }) => file === "warned.json"));
+  assert.ok(catalog.errors.slice(0, 100).every(({ file }) => file === "warned/theme.json"));
   await rejectedSummary.press("Enter");
   const rejectionItems = rejected.getByRole("listitem");
   await expect(rejectionItems).toHaveCount(101);
-  await expect(rejectionItems.first()).toHaveText("bad-0.json $ · malformed-json");
+  await expect(rejectionItems.first()).toHaveText(
+    "bad-0.json $ · Theme must be a folder containing theme.json.",
+  );
   await expect(rejectionItems.last()).toHaveText("and 12 more");
   await rejectedSummary.press("Enter");
   await expect(rejected.getByRole("list")).toHaveCount(0);
   await summary.press("Enter");
   const items = row.getByRole("listitem");
   await expect(items).toHaveText([
-    ...warnings.slice(0, 100).map(({ path, reason }) => `warned.json ${path} · ${reason}`),
+    ...warnings.slice(0, 100).map(({ path, reason }) => `warned/theme.json ${path} · ${reason}`),
     "and 127 more",
   ]);
   if (process.env.FOOM_SCREENSHOTS === "1") {
@@ -866,8 +910,12 @@ test("Appearance keeps applied theme warnings visible and counts truncated detai
   await writeFile(path.join(themes, `${truncatedName}-2.json`), "{");
   await expect(rejectedSummary).toHaveText("114 files rejected");
   await rejectedSummary.press("Enter");
-  await expect(rejectionItems.nth(0)).toHaveText(`${truncatedName} $ · unsafe-file`);
-  await expect(rejectionItems.nth(1)).toHaveText(`${truncatedName} $ · unsafe-file`);
+  await expect(rejectionItems.nth(0)).toHaveText(
+    `${truncatedName} $ · Theme must be a folder containing theme.json.`,
+  );
+  await expect(rejectionItems.nth(1)).toHaveText(
+    `${truncatedName} $ · Theme must be a folder containing theme.json.`,
+  );
   await expect(rejectionItems.last()).toHaveText("and 14 more");
 
   const { themeDirectoryEntryLimit } = require("../../build/main/theme-directory.js");
@@ -905,7 +953,7 @@ test("version 2 themes scope portaled colors, shape and warnings and hold attent
       },
     },
   };
-  const file = path.join(root, ".foom/config/themes/personal.json");
+  const file = await themeManifest(path.join(root, ".foom/config/themes"), "personal");
   const sharp = require("sharp");
   const pixels = await sharp({
     create: { width: 8, height: 8, channels: 3, background: "#142039" },
@@ -976,12 +1024,12 @@ test("version 2 themes scope portaled colors, shape and warnings and hold attent
     const decode = ThemeBitmaps.prototype.load;
     const { promise, resolve } = Promise.withResolvers();
     globalThis.releaseArtwork = resolve;
-    ThemeBitmaps.prototype.load = async function (parsed, ...args) {
+    ThemeBitmaps.prototype.load = async function (folder, parsed, ...args) {
       if (parsed.images?.["tile-header"]?.[0]?.opacity === 0.5) {
         ThemeBitmaps.prototype.load = decode;
         await promise;
       }
-      return decode.call(this, parsed, ...args);
+      return decode.call(this, folder, parsed, ...args);
     };
   });
   try {
@@ -1034,10 +1082,10 @@ test("approved theme artwork placement can change between launches", async (cont
     colors: { ...base.colors, attention: base.colors.ink },
   };
   const themes = path.join(home, ".foom/config/themes");
-  const file = path.join(themes, "art.json");
+  const file = await themeManifest(themes, "art");
   await sharp({ create: { width: 8, height: 8, channels: 3, background: "#142039" } })
     .png()
-    .toFile(path.join(themes, "art.png"));
+    .toFile(path.join(themes, "art", "art.png"));
   await writeFile(file, JSON.stringify(theme));
   await openSettingsScreen(page);
   await page.getByRole("button", { name: "Appearance", exact: true }).click();
@@ -1449,7 +1497,7 @@ test("extended user themes apply through both bridges and reject malformed theme
   const dialog = await confirmationPage(app);
   await page.emulateMedia({ reducedMotion: "reduce" });
   const { interfaceThemes } = require("../../build/shared/interface-themes.js");
-  const file = path.join(root, ".foom/config/themes/extended.json");
+  const file = await themeManifest(path.join(root, ".foom/config/themes"), "extended");
   let theme;
   const terminal = await page.locator(".xterm-rows").evaluate((node) => ({
     size: getComputedStyle(node).fontSize,
@@ -1495,7 +1543,7 @@ test("extended user themes apply through both bridges and reject malformed theme
     const transported = await page.evaluate(
       async () =>
         (await window.desktop.setupState()).themes.interface.find(
-          (entry) => entry.id === "user:extended.json",
+          (entry) => entry.id === "user:extended",
         ).theme,
     );
     assert.deepEqual(transported, theme, "Every bounded theme field survives the board bridge");
@@ -1534,12 +1582,12 @@ test("extended user themes apply through both bridges and reject malformed theme
   await writeFile(file, JSON.stringify({ ...theme, type: { scale: 2 } }));
   await openSettingsScreen(page);
   await page.getByRole("button", { name: "Appearance", exact: true }).click();
-  await expectThemeRejection(page, "extended.json $.type.scale · invalid-value");
+  await expectThemeRejection(page, "extended/theme.json $.type.scale · invalid-value");
   assert.deepEqual(
     await page.evaluate(
       async () =>
         (await window.desktop.setupState()).themes.interface.find(
-          (entry) => entry.id === "user:extended.json",
+          (entry) => entry.id === "user:extended",
         ).theme,
     ),
     good,
@@ -1635,7 +1683,7 @@ test("extended user themes apply through both bridges and reject malformed theme
         ipcMain.removeHandler("setup:state");
         ipcMain.handle("setup:state", () => state);
       },
-      { ...state, themes: { ...state.themes, interface: [{ id: "user:extended.json", theme }] } },
+      { ...state, themes: { ...state.themes, interface: [{ id: "user:extended", theme }] } },
     );
     assert.equal(
       await page.evaluate(() =>
@@ -1659,11 +1707,14 @@ test("sample user themes paint visible sidebar and board gradients in light and 
   await sizeTileBoard(app, page, 1200, 800);
   for (const base of ["dark", "light"]) {
     const text = await readFile(
-      path.join(__dirname, `../fixtures/themes/gradient-${base}.json`),
+      path.join(__dirname, `../fixtures/themes/gradient-${base}/theme.json`),
       "utf8",
     );
     const sample = JSON.parse(text);
-    await writeFile(path.join(root, `.foom/config/themes/gradient-${base}.json`), text);
+    await writeFile(
+      await themeManifest(path.join(root, ".foom/config/themes"), `gradient-${base}`),
+      text,
+    );
     await openSettingsScreen(page);
     await page.getByRole("button", { name: "Appearance", exact: true }).click();
     await chooseTheme(page, sample.name);
@@ -1734,7 +1785,7 @@ test("nested theme inks stay readable over parent gradients and trusted header p
     name: "Nested palette",
     areas: { titlebar: header },
   };
-  const file = path.join(root, ".foom/config/themes/nested.json");
+  const file = await themeManifest(path.join(root, ".foom/config/themes"), "nested");
   await writeFile(file, JSON.stringify(sample));
   await openSettingsScreen(page);
   await page.getByRole("button", { name: "Appearance", exact: true }).click();
@@ -1755,7 +1806,7 @@ test("nested theme inks stay readable over parent gradients and trusted header p
       page.evaluate(
         async () =>
           (await window.desktop.setupState()).themes.errors.find(
-            (entry) => entry.file === "nested.json",
+            (entry) => entry.file === "nested/theme.json",
           )?.reason,
       ),
     )
@@ -1889,9 +1940,10 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
     await sharp(svg)
       .withExif({ IFD0: { Artist: "Private source metadata" } })
       .png()
-      .toFile(path.join(themes, `${base}-${slot}.png`));
+      .toFile(path.join(themes, `bitmap-${base}`, `${base}-${slot}.png`));
   };
   for (const base of ["light", "dark"]) {
+    const manifest = await themeManifest(themes, `bitmap-${base}`);
     for (const [slot, color] of Object.entries(
       base === "light"
         ? { orbit: "#35218a", field: "#005975", sidebar: "#075f79", header: "#35218a" }
@@ -1899,7 +1951,7 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
     ))
       await bitmap(slot, color, base);
     await writeFile(
-      path.join(themes, `bitmap-${base}.json`),
+      manifest,
       JSON.stringify({
         ...interfaceThemes[`eclipse-${base}`],
         version: 2,
@@ -2196,16 +2248,21 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
   }
 
   assert.equal(await paintsImage(oldBoard), false);
-  await rm(path.join(themes, "dark-orbit.png"));
-  await rm(path.join(themes, "dark-field.png"));
+  await rm(path.join(themes, "bitmap-dark", "dark-orbit.png"));
+  await rm(path.join(themes, "bitmap-dark", "dark-field.png"));
   await expect(page.locator("html")).toHaveAttribute("data-theme-bitmaps", "sidebar tile-header");
   await expect(emptyArt).toHaveCount(0);
 
   const attention = "#00ff00";
   const statusBitmap = "status.png";
+  const narrowThemeFile = await themeManifest(themes, "narrow-artwork");
+  await copyFile(
+    path.join(themes, "bitmap-dark", "dark-sidebar.png"),
+    path.join(path.dirname(narrowThemeFile), "dark-sidebar.png"),
+  );
   await sharp({ create: { width: 8, height: 8, channels: 3, background: attention } })
     .png()
-    .toFile(path.join(themes, statusBitmap));
+    .toFile(path.join(path.dirname(narrowThemeFile), statusBitmap));
   const narrowTheme = {
     ...interfaceThemes["eclipse-dark"],
     version: 2,
@@ -2214,7 +2271,6 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
     type: { scale: 1.25 },
     images: { empty: { file: "dark-sidebar.png" }, "tile-header": { file: statusBitmap } },
   };
-  const narrowThemeFile = path.join(themes, "narrow-artwork.json");
   await writeFile(narrowThemeFile, JSON.stringify(narrowTheme));
   await apply(narrowTheme.name);
   await expect(page.locator("html")).toHaveAttribute("data-theme-bitmaps", "empty tile-header");
@@ -2282,7 +2338,7 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
       page.evaluate(async () =>
         (await window.desktop.setupState()).themes.errors.some(
           ({ file, path, reason, severity }) =>
-            file === "narrow-artwork.json" &&
+            file === "narrow-artwork/status.png" &&
             path === "$.images.tile-header" &&
             reason === "image-status-color" &&
             severity === "warning",

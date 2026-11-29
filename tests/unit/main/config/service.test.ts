@@ -277,22 +277,22 @@ test("files already invalid at first launch are reported", async () => {
   const f = await fixture();
   await mkdir(path.join(f.folder, "themes"), { recursive: true });
   await writeFile(path.join(f.folder, "settings.json"), Buffer.from([0x7b, 0xff, 0x7d]));
-  await f.write("themes/good.json", theme("Good"));
-  await f.write("themes/bad.json", theme("Bad", { ...palette.colors, bg: "nope" }));
+  await f.write("themes/good", theme("Good"));
+  await f.write("themes/bad", theme("Bad", { ...palette.colors, bg: "nope" }));
   await f.service.initialize();
   expect(f.service.status().rejected).toEqual([
     { file: "settings.json", reason: "$: malformed-json" },
-    { file: "themes/bad.json", reason: "$.colors.bg: not-a-color" },
+    { file: "themes/bad/theme.json", reason: "$.colors.bg: not-a-color" },
   ]);
 });
 
 test("theme folder events schedule a scan", async () => {
   const f = await fixture();
   await f.service.initialize();
-  await f.write("themes/live.json", theme("Live", { ...palette.colors, bg: "nope" }));
+  await f.write("themes/live", theme("Live", { ...palette.colors, bg: "nope" }));
   f.listeners[1]?.("live.json");
   await vi.waitFor(() => {
-    expect(f.service.status().rejected[0]?.file).toBe("themes/live.json");
+    expect(f.service.status().rejected[0]?.file).toBe("themes/live/theme.json");
   });
   // Root events for other files are ignored.
   f.listeners[0]?.("README.md");
@@ -313,7 +313,7 @@ test.skipIf(process.platform === "win32")(
   async () => {
     const f = await fixture();
     await f.service.initialize();
-    await f.write("themes/deep.json", theme("Deep"));
+    await f.write("themes/deep", theme("Deep"));
     await f.service.refresh();
     const outside = path.join(f.root, "outside");
     await mkdir(outside);
@@ -322,7 +322,7 @@ test.skipIf(process.platform === "win32")(
     await rm(path.join(f.folder, "themes"), { recursive: true });
     await symlink(outside, path.join(f.folder, "themes"));
     const status = await f.service.refresh();
-    expect(status.rejected).toEqual([{ file: "themes/deep.json", reason: "$: unsafe-file" }]);
+    expect(status.rejected).toEqual([{ file: "themes", reason: "$: unsafe-file" }]);
     expect(await readFile(path.join(outside, "deep.json"), "utf8")).toBe(theme("Deep"));
   },
 );
@@ -357,10 +357,10 @@ test("a replaced theme folder gets a new watcher", async () => {
   const before = f.listeners.length;
   f.listeners[0]?.("themes");
   expect(f.listeners.length).toBe(before + 1);
-  await f.write("themes/again.json", theme("Again", { ...palette.colors, bg: "nope" }));
+  await f.write("themes/again", theme("Again", { ...palette.colors, bg: "nope" }));
   f.listeners.at(-1)?.("again.json");
   await vi.waitFor(() => {
-    expect(f.service.status().rejected[0]?.file).toBe("themes/again.json");
+    expect(f.service.status().rejected[0]?.file).toBe("themes/again/theme.json");
   });
 });
 
@@ -517,24 +517,24 @@ test("Keep restores the whole baseline when restored arguments and safe edits ca
 });
 
 test("Keep restores the exact baseline when the defensive palette fallback cannot fit", async () => {
-  const oldFile = `${"p".repeat(85)}x.json`;
+  const oldFolder = `${"p".repeat(85)}x-long`;
   const baseline = {
     kind: "settings",
-    interfaceTheme: `user:${oldFile}`,
+    interfaceTheme: `user:${oldFolder}`,
     agentArguments: { fixture: Array.from({ length: 64 }, () => "é".repeat(508)) },
   };
   const approved = JSON.stringify(baseline);
   const f = await fixture({ baseline: digest(approved), appliedText: approved });
   await mkdir(path.join(f.folder, "themes"), { recursive: true });
   await f.write("settings.json", approved);
-  await f.write(`themes/${oldFile}`, theme("Original palette"));
-  await f.write("themes/x.json", theme("Proposed palette"));
+  await f.write(`themes/${oldFolder}`, theme("Original palette"));
+  await f.write("themes/x", theme("Proposed palette"));
   await f.service.initialize();
 
   const agents = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`new${String(i)}`, true]));
   const safe = {
     ...baseline,
-    interfaceTheme: "user:x.json",
+    interfaceTheme: "user:x",
     agents: { ...agents, claude: true, codex: true, agy: true },
     interfaceScale: 120,
   };

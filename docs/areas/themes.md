@@ -24,31 +24,44 @@ six-digit hex value. Names are 1–40 letters, numbers, spaces, dots, underscore
 or hyphens, with at least one nonspace character. Unknown keys, including `id`,
 reject the whole file; files cannot choose or replace a built-in ID.
 
-`main/themes/library.ts` reads at most 50 eligible files per folder, at most
-64 KiB per JSON file. Names are at most 100 characters, nonhidden and path-free. Reads
-inspect an open descriptor, reject nonregular files and links outside the direct
-folder, bound allocation, and recheck file and directory identity. A file link to
-a target directly in that same folder is accepted by this library; the config
-scanner and [offline validator](console.md) reject file links, including in-folder
-links. Subfolders and
-redirected theme directories are refused. Only eligible regular files count
-toward the 50-file budget. The scan inspects up to 512 entries plus an overflow
-check and refuses an over-limit folder without admitting a partial catalog. The library bounds its published catalog separately, reserving space
-for retained palettes and admitting in-folder JSON aliases after regular files. Previously loaded files are considered first so added files cannot
-evict their last-good versions; remaining names are sorted. Folder failures produce fixed diagnostics shown separately from file rejections.
+Each theme lives in one direct subfolder of its catalog, with a required
+`theme.json` and any artwork alongside it. For example, use
+`themes/night-sky/theme.json` or `terminal-themes/night-shell/theme.json`.
+Copy the whole folder to share it. Image names can repeat across different folders.
+Folder names are at most 100 characters, start with a letter, digit, underscore or
+hyphen, and can also contain spaces and dots. A trailing dot, space or `.json`
+suffix is reserved. Selections use `user:<folder>`. Renaming the folder gives it a
+new selection and approval identity. Legacy flat JSON files are refused outright
+with `theme-folder-required` (“Theme must be a folder containing theme.json.”).
+Foom leaves those files in place. A saved legacy ID can still be read from
+settings and resolves to Default.
+
+Each catalog admits up to 50 theme folders and inspects at most 512 directory
+entries plus an overflow check. Each theme folder has a 50-entry limit including
+`theme.json`, artwork and any other entries, including invalid or hidden ones.
+Exceeding a limit refuses the corresponding folder or catalog whole. Subfolders
+inside a theme and linked or redirected directories are refused. JSON files are
+limited to 64 KiB. Main reads through open descriptors, checks regular-file type
+and size, and rechecks file and directory identities. The theme library can read
+a manifest symlink when its resolved target is directly inside that theme folder.
+Hard links are refused.
+The config scanner and [offline validator](console.md) refuse file links they
+encounter. Artwork has its own stricter link rules below.
 The read descriptor closes before parsing or waiting for the config approval queue,
 so a queued restore never waits behind a reader holding its rename target open.
-The folder watcher debounces changes for 250 ms, reloads serially and closes on
-shutdown. Reloads reconnect watchers before reading the catalog. They never close
-them after a read: an intervening edit may still have a pending notification on
+The folder watcher covers the config root, both catalogs and their direct theme
+folders. It debounces for 250 ms, reloads serially and closes on shutdown.
+Reloads reconnect watchers before reading the catalog. An intervening edit may
+still have a pending notification on
 the old watcher, and a replacement watcher need not replay it (#1215).
-Parsed palettes and bounded diagnostics contain no absolute paths or
-raw file contents; diagnostics have a filename, JSON path and fixed reason code.
+Diagnostics name the theme folder and file, JSON path and fixed reason code.
+Parsed palettes and bounded diagnostics contain no absolute paths or raw file contents.
 They never echo parser exception messages or arbitrary unknown property names.
 
-Main keeps the last good palette for a rejected edit during the current session.
-A missing file disappears from the catalog. Invalid or missing selections after
-restart use Default without overwriting the saved ID, and recover when a valid file
+Main keeps the last good palette for a rejected manifest edit during the current
+session. A missing manifest or a structurally refused folder disappears from the
+catalog. Invalid or missing selections after restart use Default without
+overwriting the saved ID and recover when a valid file
 returns. Built-ins precede custom themes; colliding names gain “(custom)”.
 `theme:list` and `theme:open-folder` validate the owning top frame and exact argument
 counts. Open accepts only the enumerated theme kind and chooses the folder in main.
@@ -88,7 +101,7 @@ checked globally and against every area's effective bg/surface for ink, muted,
 accent, highlight and status inks, plus badge and space-ink pairs. Brand hue,
 reserved-color, color-distance, base-luminance and hole deviations are warnings.
 Warnings contain a filename, fixed JSON path, fixed reason and warning severity.
-Settings → Appearance groups palette and bitmap warnings by theme filename in
+Settings → Appearance groups palette and bitmap warnings by theme folder in
 one collapsed disclosure per warned theme. Its summary shows the theme name
 and warning count. Main identifies the active user theme in the catalog for the
 “Applied” marker. Each expanded entry shows the filename, JSON path and reason.
@@ -114,11 +127,11 @@ file changed since it was offered, Appearance refuses the save and asks the user
 to choose again after the list refreshes. Attention distinctness includes
 separation from readable ink as well as failure, accent, highlight and done.
 
-The profile keys approval per file by a digest of the normalized colors the
+The profile keys approval per folder by a digest of the normalized colors the
 attention check uses. This includes global colors, effective area overrides,
 gradient stop colors and area scrollbar colors. Artwork, placement and version
-changes preserve approval across restarts. Older approvals migrate when the
-loaded file verifies against its recorded digest. Active selections display the
+changes preserve approval across restarts. Older digest formats can be read when the loaded theme verifies against the
+recorded digest for the same folder. Legacy flat-file approvals do not carry over. Active selections display the
 accepted palette from the first window, including while artwork decodes. A held
 palette edit leaves the approved colors in use and applies the new artwork as it
 becomes available. Allow verifies the proposal digest and current bytes before
@@ -269,10 +282,10 @@ stepper and terminal text have no art. Tile menus, window controls, status light
 and badges have opaque backings. Palette edits that weaken attention distinctness
 still require **Allow / Keep it on**.
 
-Regular bitmap files share the 50-file folder budget with regular JSON files.
-Over budget, the loader omits bitmap paint. Filenames are limited to 100 ASCII
+Bitmaps share the 50-entry budget of their own theme folder. Filenames are limited to 100 ASCII
 letters, digits, spaces, dots, underscores and hyphens, starting with a letter,
-digit, underscore or hyphen, and ending in PNG, JPEG/JPG or WebP. Subfolders,
+digit, underscore or hyphen, and ending in PNG, JPEG/JPG or WebP. Path separators
+and two consecutive dots are forbidden. Subfolders,
 symlinks and hard links are refused. Main reads through the theme library’s
 descriptor and identity checks, up to 4 MiB per file. The disposable
 [image decoder](terminals.md#image-paste-937) sniffs and verifies PNG, JPEG and WebP,

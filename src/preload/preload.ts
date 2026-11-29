@@ -183,7 +183,9 @@ function both<A, B>(first: Validator<A>, second: Validator<B>): Validator<A & B>
   );
 }
 const userThemeId: Validator<`user:${string}`> = (value): value is `user:${string}` =>
-  typeof value === "string" && /^user:.+$/u.test(value);
+  typeof value === "string" &&
+  value.length <= 105 &&
+  /^user:[\p{L}\p{N}_-](?:[\p{L}\p{N} ._-]*[\p{L}\p{N}_-])?$/u.test(value);
 
 const bytes: Validator<Uint8Array> = copying(
   (value): value is Uint8Array =>
@@ -372,6 +374,8 @@ const validThemeReason: Validator<ThemeReason> = literal(
   "too-large",
   "unsafe-file",
   "too-many-files",
+  "too-many-themes",
+  "theme-folder-required",
   "invalid-value",
   "unreadable",
   "image-unavailable",

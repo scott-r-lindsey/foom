@@ -1001,18 +1001,18 @@ test("live terminal themes update shared colors and fixed palettes ignore interf
   expect(mock.options.theme?.background).toBe("#fdf6e3");
   mock.onSetupChange.mock.calls[0]?.[0](
     setupState(
-      { terminalTheme: "user:live.json" },
+      { terminalTheme: "user:live" },
       {
         themes: {
           interface: [],
-          terminal: [{ id: "user:live.json", name: "Live", theme: terminalThemes.dracula }],
+          terminal: [{ id: "user:live", name: "Live", theme: terminalThemes.dracula }],
           errors: [],
         },
       },
     ),
   );
   expect(mock.options.theme?.background).toBe("#282a36");
-  mock.onSetupChange.mock.calls[0]?.[0](setupState({ terminalTheme: "user:missing.json" }));
+  mock.onSetupChange.mock.calls[0]?.[0](setupState({ terminalTheme: "user:missing" }));
   expect(mock.options.theme?.background).toBe(mock.dark ? "#05040a" : "#f3f0fa");
   mock.onSetupChange.mock.calls[0]?.[0](setupState({ terminalTheme: "solarized-light" }));
   controller.dispose();

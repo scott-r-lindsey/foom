@@ -198,7 +198,7 @@ test("projects fixed new areas, typography and sRGB paints and clears them on sw
 test("only the active theme supplies artwork to the board", async () => {
   media();
   const id = "a".repeat(64);
-  const theme = "user:gallery.json";
+  const theme = "user:gallery";
   const state: SetupState = {
     ...setupState({ interfaceTheme: theme }),
     themes: {

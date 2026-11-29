@@ -26,7 +26,7 @@ in the profile. Validation alone grants no approval.
 | Allowed key | Value |
 | --- | --- |
 | `panelColor` | `vivid`, `subtle`, `plain` |
-| `interfaceTheme`, `terminalTheme` | `follow`, a corresponding built-in ID, or `user:<filename>.json`; no inline palette objects |
+| `interfaceTheme`, `terminalTheme` | `follow`, a corresponding built-in ID, or `user:<folder>`; no inline palette objects |
 | `interfaceScale` | 80–150 in steps of 10, then 175, 200, 250 and 300 |
 | `terminalFont` | Validated family name, default Hack Nerd Font Mono |
 | `terminalFontSize` | Integer 10–32 |
@@ -94,7 +94,7 @@ enabling agents without mistaking layout or display changes for user zoom.
 `terminalFontSize` is a separate validated integer setting (10–32 CSS pixels, default 14). Each mounted terminal controller reads it before its initial attachment, subscribes to `setup:changed`, and updates xterm options. Visible attachments refit and send an ID-scoped resize; hidden views use the new size on their next attachment. Disposal removes the subscription.
 
 Interface colors are independently stored as `interfaceTheme`: `follow` (default),
-a built-in ID, a `user:<filename>` ID, or a version 1 portable object with `name`, `base` and `colors`.
+a built-in ID, a `user:<folder>` ID, or a version 1 portable object with `name`, `base` and `colors`.
 Default uses Eclipse Light/Dark following the OS live. Fixed themes use their declared
 light/dark base for `nativeTheme.themeSource`. There is no separate color mode.
 
@@ -126,7 +126,7 @@ The board theme subscription is separate from terminal output and activity.
 The existing preload channels project the fixed bitmap metadata. The board image
 CSP follows the [theme bitmap rules](themes.md#decorative-bitmaps-1189).
 
-Terminal colors are independently stored as `terminalTheme`: `follow` (default), a built-in ID (`foom-light`, `foom-dark`, `solarized-light`, `solarized-dark`, `dracula`), a `user:<filename>.json` ID, or a portable palette object accepted by profile/IPC validation. Config files use the named choices; custom palette files have the format in [Custom theme files](themes.md#custom-theme-files-205). The object has exactly foreground, background, cursor, selectionBackground and the 16 named ANSI colors (black through brightWhite), each a six-digit `#RRGGBB` color. Main validates every key and value; the host protocol validates palettes again. Both processes and the renderer share the same resolver. Palette replacement resets OSC overrides; OSC 104 restores the active theme's ANSI defaults. Settings previews all 16 colors, bold, dim and selection. Third-party palette licenses are bundled in the packaged notices.
+Terminal colors are independently stored as `terminalTheme`: `follow` (default), a built-in ID (`foom-light`, `foom-dark`, `solarized-light`, `solarized-dark`, `dracula`), a `user:<folder>` ID, or a portable palette object accepted by profile/IPC validation. Config files use the named choices; custom palette files have the format in [Custom theme files](themes.md#custom-theme-files-205). The object has exactly foreground, background, cursor, selectionBackground and the 16 named ANSI colors (black through brightWhite), each a six-digit `#RRGGBB` color. Main validates every key and value; the host protocol validates palettes again. Both processes and the renderer share the same resolver. Palette replacement resets OSC overrides; OSC 104 restores the active theme's ANSI defaults. Settings previews all 16 colors, bold, dim and selection. Third-party palette licenses are bundled in the packaged notices.
 
 The renderer shows preflight until setup is complete; subsequent configuration lives in Settings. The default worktree location applies to the New worktree flow.
 
