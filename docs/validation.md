@@ -35,6 +35,11 @@ six Windows and eight macOS shards. See [explicit Electron fixtures](electron-fi
 for fixture selection and timing.
 On Linux, wrap Electron and packaged-smoke commands in `xvfb-run -a`.
 
+The Linux capture cancellation tests in `pnpm run test:ci` use Python 3.9+
+and Linux 5.3+ to open a process descriptor for each fixture process before
+cancellation. The kernel signals exit independently of when the capture driver
+exits or when the fixture is reaped.
+
 Local development Electron runs automatically reuse the app and its fixture when
 the receipt matches the checkout revision, build inputs and output. A missing
 receipt, changed recorded input, or modified output triggers a rebuild.

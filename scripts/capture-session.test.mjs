@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-function fixture(context, normal = false) {
+function fixture(context, { normal = false, runnerExits = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "foom-capture-signal-test-"));
   const owned = [];
   context.after(() => {
@@ -20,10 +20,11 @@ function fixture(context, normal = false) {
     rmSync(directory, { recursive: true, force: true });
   });
   const runner = join(directory, "runner.cjs");
+  const runnerHandledTerm = join(directory, "runner-handled-sigterm");
   writeFileSync(
     runner,
     `
-    const {mkdirSync} = require('node:fs');
+    const {mkdirSync, writeFileSync} = require('node:fs');
     const {join} = require('node:path');
     const {spawn} = require('node:child_process');
     const root = process.env.TMPDIR;
@@ -32,7 +33,12 @@ function fixture(context, normal = false) {
     const ready = (pid) => console.log(JSON.stringify({root,paths,pid:process.pid,app:pid}));
     if (${normal}) { ready(null); process.exit(0); }
     else {
-      process.on('SIGTERM', () => {});
+      process.on('SIGTERM', () => {
+        if (${runnerExits}) {
+          writeFileSync(${JSON.stringify(runnerHandledTerm)}, "");
+          process.exit(0);
+        }
+      });
       // Like Playwright's Electron, the app owns a separate process group.
       const app = spawn(process.execPath, ['-e',
         "process.on('SIGTERM',()=>{}); process.send('ready'); setInterval(()=>{},1000)"],
@@ -80,38 +86,77 @@ function fixture(context, normal = false) {
       if (!output.includes("\n")) reject(new Error(stderr));
     });
   });
-  return { child, closed, ready, stderr: () => stderr };
+  return { child, closed, ready, runnerHandledTerm, stderr: () => stderr };
 }
 
-function alive(pid) {
-  try {
-    return !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, "utf8"));
-  } catch (error) {
-    if (error.code === "ENOENT") return false;
-    throw error;
-  }
+function watchFixtureExit(context, pids) {
+  // The fixture has one process in each group. Neither is a child of this
+  // test worker, so hold Linux process descriptors before sending the signal.
+  // They become readable when the corresponding process exits, even if its
+  // parent exits first or the kernel has not reaped it yet.
+  const observer = spawn(
+    "python3",
+    [
+      "-I",
+      "-u",
+      "-c",
+      `import os, select, sys
+
+descriptors = [os.pidfd_open(int(pid)) for pid in sys.argv[1:]]
+if select.select(descriptors, [], [], 0)[0]:
+    sys.exit("capture fixture exited before cancellation")
+print("ready")
+for descriptor in descriptors:
+    select.select([descriptor], [], [])
+`,
+      ...pids.map(String),
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let stderr = "";
+  observer.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const closed = once(observer, "close");
+  context.after(() => {
+    observer.kill();
+    return closed;
+  });
+  const ready = Promise.race([
+    once(observer.stdout, "data"),
+    closed.then(() => assert.fail(`could not watch capture fixture exits: ${stderr}`)),
+  ]);
+  return {
+    ready,
+    async exited() {
+      assert.deepEqual(await closed, [0, null], stderr);
+    },
+  };
 }
 
-for (const [signal, code] of [
-  ["SIGINT", 130],
-  ["SIGTERM", 143],
-  ["SIGHUP", 129],
+for (const { signal, code, runnerExits } of [
+  { signal: "SIGINT", code: 130 },
+  { signal: "SIGTERM", code: 143 },
+  { signal: "SIGHUP", code: 129 },
+  { signal: "SIGTERM", code: 143, runnerExits: true },
 ]) {
-  test(`capture ${signal} kills detached app groups and removes every disposable directory`, {
+  const scenario = runnerExits ? " (runner exits first)" : "";
+  test(`capture ${signal} kills detached app groups and removes every disposable directory${scenario}`, {
     skip: process.platform !== "linux",
     timeout: 10000,
   }, async (context) => {
-    const run = fixture(context);
+    const run = fixture(context, { runnerExits });
     const { root, paths, pid, app } = await run.ready;
     assert.ok(existsSync(root));
     assert.ok(paths.every(existsSync));
-    assert.ok(alive(app));
-    run.child.kill(signal);
+    const exit = watchFixtureExit(context, [pid, app]);
+    await exit.ready;
+    assert.ok(run.child.kill(signal));
     assert.deepEqual(await run.closed, [code, null], run.stderr());
     assert.equal(existsSync(root), false);
     assert.ok(paths.every((path) => !existsSync(path)));
-    assert.equal(alive(pid), false, "runner group survived cancellation");
-    assert.equal(alive(app), false, "detached Electron-like group survived cancellation");
+    await exit.exited();
+    if (runnerExits) assert.ok(existsSync(run.runnerHandledTerm));
   });
 }
 
@@ -119,7 +164,7 @@ test("normal capture exit also removes its entire temporary root", {
   skip: process.platform !== "linux",
   timeout: 10000,
 }, async (context) => {
-  const run = fixture(context, true);
+  const run = fixture(context, { normal: true });
   const { root } = await run.ready;
   assert.deepEqual(await run.closed, [0, null], run.stderr());
   assert.equal(existsSync(root), false);
