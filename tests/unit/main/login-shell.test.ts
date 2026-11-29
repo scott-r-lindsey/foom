@@ -73,7 +73,7 @@ async function detachedFixture(mode: "timeout" | "stdout" | "stderr" | "exit" | 
   const stop = join(directory, "stop");
   await writeFile(
     descendant,
-    `const { existsSync } = require("node:fs");
+    `const { existsSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 process.on("SIGTERM", () => {});
 const stop = join(__dirname, "stop");
@@ -83,6 +83,7 @@ function stopIfRequested() {
 stopIfRequested();
 setInterval(stopIfRequested, 50);
 setTimeout(() => process.exit(0), 30_000);
+writeFileSync(join(__dirname, "descendant"), process.pid + "\\n");
 `,
   );
   // Keep the descendant in the detached read's group and holding the output pipes.
@@ -90,11 +91,18 @@ setTimeout(() => process.exit(0), 30_000);
     mode === "stdout" || mode === "stderr"
       ? `printf '%8192s' '' ${mode === "stderr" ? ">&2" : ""}`
       : "";
+  const waitForDescendant =
+    mode === "timeout" || mode === "cleanup"
+      ? ""
+      : `until [ -s "$HOME/descendant" ]; do
+  kill -0 "$!" 2>/dev/null || exit 1
+  /bin/sleep 0.01
+done`;
   const program = `set +m
 trap '' TERM
 echo $$ > "$HOME/parent" || exit 1
 "$FIXTURE_NODE" "$HOME/wait.cjs" "$2" &
-echo "$!" > "$HOME/descendant" || exit 1
+${waitForDescendant}
 ${overflow}
 ${mode === "exit" ? "exit 0" : "wait"}`;
   const liveProcesses = () => liveDetachedFixtureProcesses(marker, options.env);
