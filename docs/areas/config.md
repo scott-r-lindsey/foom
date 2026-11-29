@@ -99,6 +99,8 @@ closed). Release removes only a matching token. Live owners and foreign-host
 records never expire. Unreadable, linked and nonregular locks fail closed.
 Readable corrupt records also fail closed at any age: atomic publication means
 a crash while writing the record leaves only an unpublished temporary file.
+A lock that disappears or changes identity between inspection and opening is
+ordinary contention. Acquisition continues within the existing attempt limit.
 There is no longer a need for the 24-hour corrupt-record recovery rule, which
 could steal a live, paused writer's lock after a clock jump. Legacy corrupt locks
 require manual removal while all sharing apps are stopped. Settings failures use
