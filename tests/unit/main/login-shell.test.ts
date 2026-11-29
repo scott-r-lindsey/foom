@@ -270,10 +270,15 @@ it.skipIf(process.platform === "win32").each(["timeout", "stdout", "stderr", "ex
   "kills the detached shell and descendants on %s",
   async (mode) => {
     const { directory, result, liveProcesses } = await detachedFixture(mode);
-    if (mode === "exit") await expect(result).resolves.toMatchObject({ stdout: "" });
-    else await expect(result).rejects.toThrow(mode === "timeout" ? "timed out" : "output limit");
-    for (const name of ["parent", "descendant"]) {
-      expect(await readFile(join(directory, name), "utf8")).toMatch(/^[1-9]\d*\n$/);
+    if (mode === "timeout") {
+      // The deadline can expire before either startup PID file is written.
+      await expect(result).rejects.toThrow("timed out");
+    } else {
+      if (mode === "exit") await expect(result).resolves.toMatchObject({ stdout: "" });
+      else await expect(result).rejects.toThrow("output limit");
+      for (const name of ["parent", "descendant"]) {
+        expect(await readFile(join(directory, name), "utf8")).toMatch(/^[1-9]\d*\n$/);
+      }
     }
     expect(await liveProcesses()).toEqual([]);
   },
