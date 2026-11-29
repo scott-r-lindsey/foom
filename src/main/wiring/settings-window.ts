@@ -17,6 +17,7 @@ import { attachWindowScale } from "../window/window-scale";
 import { showWindowlessMenu } from "../window/app-menu";
 import { windowIcon } from "../window/app-icon";
 import { attachWindowSetup } from "./window-setup";
+import { openBoardFromMenu } from "./window";
 import type { ApplicationWiring } from "./application-wiring";
 
 const geometryFile = "settings-window.json";
@@ -92,7 +93,31 @@ export async function buildSettingsWindow(
   let transitioning = false;
   let rendererLost = false;
   const rendererAvailable = () => !rendererLost;
-  const acceptsActions = () => !transitioning && !wiring.quitPending && !wiring.quitting;
+  let soundRendererReady = false;
+  let soundFlushSequence = 0;
+  let soundFlush: { token: number; promise: Promise<void>; finish(): void } | undefined;
+  const acceptsActions = (channel?: string) =>
+    (channel === "setup:edit-sound" && soundFlush !== undefined) ||
+    (!transitioning && !wiring.quitPending && !wiring.quitting);
+  const flushSound = () => {
+    if (soundFlush) return soundFlush.promise;
+    if (!soundRendererReady || rendererLost || contents.isDestroyed()) return Promise.resolve();
+    const token = ++soundFlushSequence;
+    let resolve = () => {};
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    const finish = () => {
+      clearTimeout(timer);
+      soundFlush = undefined;
+      resolve();
+    };
+    // A hung renderer must not prevent native close, reload or quit.
+    const timer = setTimeout(finish, 3000);
+    soundFlush = { token, promise, finish };
+    contents.send("settings:flush-sound", token);
+    return promise;
+  };
   const ipc = wiring.router.forWindow(contents, SETTINGS_URL);
   const confirmations = new TrustedDialog(window, session.fromPartition("confirmation"), palette);
   const updateBackground = () => {
@@ -168,6 +193,7 @@ export async function buildSettingsWindow(
   );
   const channels = [
     "settings:route",
+    "settings:sound-flushed",
     "settings:close",
     "settings:recipes",
     "settings:remember-section",
@@ -176,7 +202,13 @@ export async function buildSettingsWindow(
   let section = initial;
   ipc.handle("settings:route", (_event, ...args) => {
     if (args.length) throw new Error("Invalid Settings route request");
+    soundRendererReady = true;
     return section;
+  });
+  ipc.handle("settings:sound-flushed", (_event, ...args: unknown[]) => {
+    if (args.length !== 1 || typeof args[0] !== "number" || !Number.isSafeInteger(args[0]))
+      throw new Error("Invalid Settings sound acknowledgement");
+    if (soundFlush?.token === args[0]) soundFlush.finish();
   });
   ipc.handle("settings:remember-section", (_event, ...args) => {
     if (args.length !== 1 || !settingsSection(args[0])) throw new Error("Invalid Settings section");
@@ -243,6 +275,7 @@ export async function buildSettingsWindow(
     confirmations.cancelOwnerActions();
     const proceed = async () => {
       owner.setup.cancelHostTrust();
+      await flushSound();
       await wiring.drainSettings();
       if (!available()) return;
       if (rendererAvailable() && reload === "normal") contents.reload();
@@ -286,11 +319,13 @@ export async function buildSettingsWindow(
   });
   contents.on("render-process-gone", () => {
     rendererLost = true;
+    soundFlush?.finish();
     confirmations.cancelOwnerActions();
     owner.setup.cancelHostTrust();
     leave();
   });
   window.once("closed", () => {
+    soundFlush?.finish();
     nativeTheme.removeListener("updated", updateBackground);
     disposeAgents();
     disposeConfig();
@@ -321,15 +356,7 @@ export async function buildSettingsWindow(
     if (process.platform === "darwin")
       showWindowlessMenu(
         (about) => {
-          void wiring
-            .createWindow()
-            .then((board) => {
-              if (about === true) board.webContents.send("board:command", "about");
-              else if (about === "manual") board.webContents.send("board:command", "manual");
-            })
-            .catch(() => {
-              console.warn("Unable to open board");
-            });
+          openBoardFromMenu(wiring, about);
         },
         () => wiring.openSettings(),
         true,
@@ -337,6 +364,8 @@ export async function buildSettingsWindow(
   });
   contents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
     if (isMainFrame && !isSameDocument) {
+      soundRendererReady = false;
+      soundFlush?.finish();
       confirmations.cancelOwnerActions();
       owner.setup.cancelHostTrust();
     }
@@ -402,6 +431,7 @@ export async function buildSettingsWindow(
     applySettings,
     updateBackground,
     saveGeometry,
+    flushSound,
     async open(from: BrowserWindow | undefined, target: SettingsSection | undefined) {
       if (from && !from.isDestroyed()) {
         const previous = openers.indexOf(from);

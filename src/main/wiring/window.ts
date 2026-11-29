@@ -28,6 +28,44 @@ import { initializeWorkspace } from "./workspace";
 
 const manualOpenings = new WeakMap<ApplicationWiring, Promise<void>>();
 
+function openBoardManual(wiring: ApplicationWiring, preferredOwner?: number) {
+  const pending = manualOpenings.get(wiring);
+  if (pending) return pending;
+  const opening = (async () => {
+    const existing = [...wiring.previewHosts.entries()].find(([, host]) =>
+      [...host.registry.records.values()].some((record) => record.bundled === "manual"),
+    );
+    const owner = existing?.[0] ?? preferredOwner ?? (await wiring.createWindow()).id;
+    const host = existing?.[1] ?? wiring.previewHosts.get(owner);
+    if (!host) return;
+    const id = await host.openManual();
+    const target = wiring.windows.get(owner)?.window;
+    if (target?.isMinimized()) target.restore();
+    target?.show();
+    target?.focus();
+    target?.webContents.send("board:command", "manual");
+    await wiring.previewPlacements.get(owner)?.place(id);
+    host.focusManual(id);
+  })().finally(() => {
+    manualOpenings.delete(wiring);
+  });
+  manualOpenings.set(wiring, opening);
+  return opening;
+}
+
+export function openBoardFromMenu(wiring: ApplicationWiring, about?: boolean | "manual") {
+  void (async () => {
+    if (about === "manual") {
+      await openBoardManual(wiring);
+      return;
+    }
+    const board = await wiring.createWindow();
+    if (about) board.webContents.send("board:command", "about");
+  })().catch((error: unknown) => {
+    console.error("Unable to open window:", error);
+  });
+}
+
 export async function buildWindow(
   wiring: ApplicationWiring,
   savedSize?: Size,
@@ -136,43 +174,11 @@ export async function buildWindow(
     nativeTheme.removeListener("updated", updateBackground);
   });
 
-  const openWindow = (about: boolean | "manual" = false) => {
-    void wiring
-      .createWindow()
-      .then(async (created) => {
-        if (about === "manual") {
-          await openManual(created.id);
-        } else if (about) created.webContents.send("board:command", "about");
-      })
-      .catch((error: unknown) => {
-        console.error("Unable to open window:", error);
-      });
+  const openWindow = (about?: boolean | "manual") => {
+    openBoardFromMenu(wiring, about);
   };
   let manualPending = false;
-  const openManual = (preferredOwner = window.id) => {
-    const pending = manualOpenings.get(wiring);
-    if (pending) return pending;
-    const opening = (async () => {
-      const existing = [...wiring.previewHosts.entries()].find(([, host]) =>
-        [...host.registry.records.values()].some((record) => record.bundled === "manual"),
-      );
-      const owner = existing?.[0] ?? preferredOwner;
-      const host = existing?.[1] ?? wiring.previewHosts.get(owner);
-      if (!host) return;
-      const id = await host.openManual();
-      const target = wiring.windows.get(owner)?.window;
-      if (target?.isMinimized()) target.restore();
-      target?.show();
-      target?.focus();
-      target?.webContents.send("board:command", "manual");
-      await wiring.previewPlacements.get(owner)?.place(id);
-      host.focusManual(id);
-    })().finally(() => {
-      manualOpenings.delete(wiring);
-    });
-    manualOpenings.set(wiring, opening);
-    return opening;
-  };
+  const openManual = (preferredOwner = window.id) => openBoardManual(wiring, preferredOwner);
   const appMenu = attachAppMenu(
     window,
     (direction) => setupIpc.zoom(direction),

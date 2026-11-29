@@ -1,6 +1,6 @@
 import { settingsStep, sectionForStep } from "../../shared/settings-window";
 import type { SettingsSection } from "../../shared/settings-window";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { STEPS } from "./preflight";
 import { pending } from "./repository-picker";
 import type { useRepositorySelection } from "./use-repository-selection";
@@ -25,14 +25,11 @@ export function usePreflightNavigation(
   rememberSection?: (section: SettingsSection) => void,
 ) {
   const [step, setStep] = useState(settingsMode ? settingsStep(initialSection ?? "general") : 0);
-  useEffect(() => {
-    if (settingsMode && initialSection) setStep(settingsStep(initialSection));
-  }, [initialSection, sectionSequence, settingsMode]);
   const [reached, setReached] = useState(closable ? STEPS.length - 1 : 0);
-  const move = (next: number) => {
+  const move = (next: number, remember = true) => {
     setStep(next);
     const section = settingsMode ? sectionForStep(next) : undefined;
-    if (section) rememberSection?.(section);
+    if (section && remember) rememberSection?.(section);
     setReached((current) => Math.max(current, next));
     setError(undefined);
     // Arriving at Repositories with a saved folder shows what's in it now.
@@ -48,5 +45,12 @@ export function usePreflightNavigation(
       if (ok) move(next);
     });
   };
+  const enterSection = useEffectEvent((section: SettingsSection) => {
+    // Main already remembers link destinations, including links to the current section.
+    move(settingsStep(section), false);
+  });
+  useEffect(() => {
+    if (settingsMode && initialSection) enterSection(initialSection);
+  }, [initialSection, sectionSequence, settingsMode]);
   return { step, reached, go };
 }

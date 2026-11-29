@@ -33,6 +33,11 @@ Stop waits for terminal cleanup and a failed stop leaves Settings open for retry
 Section changes retain recipe ownership. A confirmed app quit drains recipes
 and already submitted writes. Draft inputs live in renderer memory. Closing or
 reloading discards remaining drafts. A cancelled close keeps them.
+On close, reload, and confirmed quit, main asks the live Settings renderer to
+submit its queued sound edit before draining accepted writes. An unresponsive
+renderer cannot hold the window open indefinitely. Direct section links run
+the same entry behavior as sidebar navigation, including scanning the saved
+code folder on Repositories.
 
 ## Settings and setup
 

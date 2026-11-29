@@ -35,12 +35,12 @@ export function attachWindowSetup(
   url: string,
   placeHostSetupAgent: (id: string, background?: boolean) => void,
   setupCompleted: () => void = () => undefined,
-  acceptsActions: () => boolean = () => true,
+  acceptsActions: (channel?: string) => boolean = () => true,
 ) {
   const preflight = () => !wiring.settings.get().setupComplete;
   const allowSetup = (channel: string, args: unknown[]) => {
     if (role === "settings") {
-      if (channel !== "setup:state" && !acceptsActions()) return false;
+      if (channel !== "setup:state" && !acceptsActions(channel)) return false;
       const patch = args[0];
       return (
         channel !== "setup:save" ||

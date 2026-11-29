@@ -472,15 +472,19 @@ test("the focused Settings menu can open the manual and keeps Settings available
     expect(mock.window.focus.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
   expect(mock.instances).toHaveLength(2);
+  const { PreviewPlacement } = await import("../../../src/main/previews/placement");
+  const place = vi.spyOn(PreviewPlacement.prototype, "place").mockResolvedValue("empty");
   click("manual");
   await vi.waitFor(() => {
-    expect(mock.window.webContents.send).toHaveBeenCalledWith("board:command", "manual");
+    expect(place).toHaveBeenCalledWith("f".repeat(32));
   });
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
-  mock.window.loadURL.mockRejectedValueOnce(new Error("Board renderer unavailable"));
+  expect(mock.instances).toHaveLength(3);
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const unavailable = new Error("Board renderer unavailable");
+  mock.window.loadURL.mockRejectedValueOnce(unavailable);
   click("about");
   await vi.waitFor(() => {
-    expect(warning).toHaveBeenCalledWith("Unable to open board");
+    expect(error).toHaveBeenCalledWith("Unable to open window:", unavailable);
   });
 });
 
@@ -514,4 +518,45 @@ test("Settings uses its trusted dialog for terminal links and handles native zoo
   await vi.waitFor(() => {
     expect(warn).toHaveBeenCalledWith("Unable to change interface size");
   });
+});
+
+test("native close drains queued sound without allowing unrelated Settings actions", async () => {
+  await start();
+  await invokeWindow(0, "settings:open", "sound");
+  await invokeWindow(1, "settings:route");
+  ownerEvent("close")({ preventDefault: vi.fn() });
+  await vi.waitFor(() => {
+    expect(mock.window.webContents.send).toHaveBeenCalledWith("settings:flush-sound", 1);
+  });
+  const setup = mock.attachSetup.mock.calls[1]?.[4];
+  if (!setup) throw new Error("Missing Settings permissions");
+  expect(setup.allowed("setup:edit-sound", [{ alertVolume: 0.02 }])).toBe(true);
+  expect(setup.allowed("setup:save", [{ terminalFontSize: 18 }])).toBe(false);
+  await expect(invokeWindow(0, "settings:sound-flushed", 1)).rejects.toThrow(
+    "foom-error:operation-failed",
+  );
+  await expect(invokeWindow(1, "settings:sound-flushed", "1")).rejects.toThrow(
+    "foom-error:operation-failed",
+  );
+  await invokeWindow(1, "settings:sound-flushed", 2);
+  expect(mock.window.destroy).not.toHaveBeenCalled();
+  await invokeWindow(1, "settings:sound-flushed", 1);
+  await vi.waitFor(() => {
+    expect(mock.window.destroy).toHaveBeenCalledOnce();
+  });
+});
+
+test("a Settings renderer that stops answering cannot prevent native close", async () => {
+  await start();
+  await invokeWindow(0, "settings:open", "sound");
+  await invokeWindow(1, "settings:route");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    ownerEvent("close")({ preventDefault: vi.fn() });
+    expect(mock.window.webContents.send).toHaveBeenCalledWith("settings:flush-sound", 1);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(mock.window.destroy).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });

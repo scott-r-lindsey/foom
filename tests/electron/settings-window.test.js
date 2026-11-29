@@ -275,3 +275,93 @@ test("Settings close and reload discard unsubmitted text", async (context) => {
   await expect(settings.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
   await expect(argumentsField()).toHaveValue(saved);
 });
+
+test("native Settings close saves the final queued alert volume", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const board = await boardPage(app);
+  const settings = await openSettings(app, board, "sound");
+  await app.evaluate(({ ipcMain }) => {
+    const channel = "setup:edit-sound";
+    const save = ipcMain._invokeHandlers.get(channel);
+    const gate = Promise.withResolvers();
+    globalThis.releaseSettingsSoundSave = gate.resolve;
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, (event, ...args) => {
+      const result = save(event, ...args);
+      return args[0]?.alertVolume === 0 ? gate.promise.then(() => result) : result;
+    });
+  });
+  const alert = settings.getByRole("slider", { name: "Alert volume", exact: true });
+  await alert.press("Home");
+  await expect(alert).toHaveValue("0");
+  await alert.press("ArrowRight");
+  await alert.press("ArrowRight");
+  await expect(alert).toHaveValue("2");
+  await app.evaluate(({ BrowserWindow }, url) => {
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL() === url)
+      .close();
+    globalThis.releaseSettingsSoundSave();
+  }, settingsUrl);
+  await expect.poll(() => settings.isClosed()).toBe(true);
+  await expect
+    .poll(() =>
+      board.evaluate(async () => (await window.desktop.setupState()).settings.sound.alertVolume),
+    )
+    .toBe(0.02);
+});
+
+test("a direct Settings Repositories link scans the saved code folder", async (context) => {
+  const app = await launchApp(context, { fixture: "repository" });
+  const board = await boardPage(app);
+  const general = await openSettings(app, board);
+  const repository = (await board.evaluate(() => window.desktop.workspace())).repositories[0];
+  const codeFolder = require("node:path").dirname(repository.path);
+  await general.evaluate((codeFolder) => window.desktop.saveSetup({ codeFolder }), codeFolder);
+  await escapeSettingsScreen(general);
+
+  const repositories = await openSettings(app, board, "repositories");
+  await expect(
+    repositories.getByRole("heading", { name: "Repositories", exact: true }),
+  ).toBeVisible();
+  await expect(repositories.getByRole("checkbox", { name: repository.name })).toBeChecked();
+});
+
+test("the Settings macOS Help menu opens the manual on a board", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const board = await boardPage(app);
+  const settings = await openSettings(app, board);
+  await expect.poll(() => settingsFocused(app)).toBe(true);
+  await app.evaluate(({ BrowserWindow, Menu }, url) => {
+    let menu = Menu.getApplicationMenu();
+    if (process.platform !== "darwin") {
+      // Capture the macOS projection without installing it into a Linux/Windows
+      // menu bar, then execute its real command under the original platform.
+      const platform = Object.getOwnPropertyDescriptor(process, "platform");
+      const setMenu = Menu.setApplicationMenu;
+      Menu.setApplicationMenu = (next) => {
+        menu = next;
+      };
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      try {
+        BrowserWindow.getAllWindows()
+          .find((window) => window.webContents.getURL() === url)
+          .emit("focus");
+      } finally {
+        Object.defineProperty(process, "platform", platform);
+        Menu.setApplicationMenu = setMenu;
+      }
+    }
+    menu.getMenuItemById("manual").click();
+  }, settingsUrl);
+  await expect
+    .poll(() =>
+      app.windows().some((page) => page !== board && page.url() === "app://bundle/index.html"),
+    )
+    .toBe(true);
+  const manualBoard = app
+    .windows()
+    .find((page) => page !== board && page.url() === "app://bundle/index.html");
+  await expect(manualBoard.locator(".tile-title").filter({ hasText: "manual.html" })).toBeVisible();
+  assert.equal(settings.isClosed(), false);
+});

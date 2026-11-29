@@ -46,6 +46,7 @@ function PreflightContents({
   initialSection,
   sectionSequence,
   rememberSection,
+  onSoundFlush,
 }: {
   source: SetupSource;
   initial: SetupState;
@@ -55,6 +56,7 @@ function PreflightContents({
   initialSection?: SettingsSection;
   sectionSequence?: number;
   rememberSection?: (section: SettingsSection) => void;
+  onSoundFlush?: ((callback: () => void) => () => void) | undefined;
 }) {
   const setup = useSetupState(source, initial);
   const { state, receiveState } = setup;
@@ -72,6 +74,7 @@ function PreflightContents({
   const [launching, setLaunching] = useState(false);
   const saves = useSetupSaves(source, setup, setError);
   const { save, flushSound } = saves;
+  useEffect(() => onSoundFlush?.(flushSound), [onSoundFlush, flushSound]);
   const selection = useRepositorySelection(source, settingsMode, setError);
   const { repositories, code, applying } = selection;
   const { step, reached, go } = usePreflightNavigation(

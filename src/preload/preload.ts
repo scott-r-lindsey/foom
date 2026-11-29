@@ -1950,6 +1950,17 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
         ipcRenderer.removeListener("settings:section", listener);
       };
     },
+    onSoundFlush(callback) {
+      const listener = (_event: IpcRendererEvent, token: unknown) => {
+        if (typeof token !== "number" || !Number.isSafeInteger(token)) return;
+        callback();
+        void invokeVoid("settings:sound-flushed", token).catch(() => undefined);
+      };
+      ipcRenderer.on("settings:flush-sound", listener);
+      return () => {
+        ipcRenderer.removeListener("settings:flush-sound", listener);
+      };
+    },
     onClose(callback) {
       const listener = () => {
         callback();
@@ -2805,6 +2816,7 @@ if (settingsPreload) {
     },
     settingsWindow: {
       close: () => desktop.settingsWindow.close(),
+      onSoundFlush: (callback: () => void) => desktop.settingsWindow.onSoundFlush(callback),
       openConfigLaunchers: () => desktop.settingsWindow.openConfigLaunchers(),
       section: () => desktop.settingsWindow.section(),
       rememberSection: (section: SettingsSection) =>

@@ -234,6 +234,7 @@ export function SettingsApp() {
             settingsMode
             initialSection={section.name}
             sectionSequence={section.sequence}
+            onSoundFlush={window.desktop.settingsWindow?.onSoundFlush}
             rememberSection={(name) => {
               void window.desktop.settingsWindow?.rememberSection(name).catch(() => undefined);
             }}

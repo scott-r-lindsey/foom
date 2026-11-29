@@ -513,6 +513,7 @@ export function runApplication() {
         current.confirmations.cancelOwnerActions();
         current.setup.cancelHostTrust();
       }
+      await settingsEntry?.flushSound();
       await drainSettings();
       await settingsEntry?.saveGeometry().catch(() => {
         console.warn("Unable to save Settings window position");
