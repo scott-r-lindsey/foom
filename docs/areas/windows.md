@@ -14,8 +14,7 @@ control runtime and evaluator route for the app. Window creation is serialized.
 `window-ipc.ts` routes invoke channels by registered WebContents and validates the
 top frame and exact app page before dispatch; each capability retains its payload
 validation. Unknown windows and confirmation renderers cannot use board channels.
-Closing a board unregisters only its own routes and disposes its trusted dialog,
-setup IPC and menu listeners. Disposing its trusted dialog declines queued
+Closing a board unregisters its routes and disposes its trusted dialog, setup IPC and menu listeners. Settings remains open until explicitly closed or app quit. Disposing its trusted dialog declines queued
 requests before waiting for any other board, releasing their callers' repository
 registration reservations once their own preparation has settled. It never
 disposes the workspace or terminal host.
@@ -23,8 +22,7 @@ disposes the workspace or terminal host.
 `terminal-views.ts` holds app-wide view reservations. ID-only `windows:sync` reserves
 up to 256 known sessions for one window and returns accepted IDs. Another window's
 reservation cannot be replaced. Removing a reservation detaches that window's old
-host stream before another window can attach. Settings may detach a stream while
-retaining its reservation. `windows:select` focuses an existing foreign view;
+host stream before another window can attach. `windows:select` focuses an existing foreign view;
 `windows:popout` requires a reservation in the requesting window. Main transfers
 that reservation and detaches the old stream before opening the new view. A failed
 window load releases its reservations; the terminal remains available in sidebars.
@@ -64,7 +62,7 @@ source and never resolve preview paths or own a preview registry.
 
 Existing single-window tile layouts migrate once from `foom.tiles.v1` into the
 first window’s namespace. Subsequent windows start with independent layouts.
-With no macOS windows, an app-only native menu retains New Window and Quit
+With no macOS windows, an app-only native menu retains Settings, New Window and Quit
 accelerators and has no callbacks into a destroyed board. Windows taskbar
 overlays use the same app-level count on every live window so none retain stale
 attention after focus changes.
@@ -74,6 +72,28 @@ to the focused board. It flushes every live renderer, stops PTYs, drains workspa
 persistence, and disposes the terminal host before exiting. Cancellation and failed
 shutdown retain sessions and windows. macOS activation recreates a board after the
 last one closes; Windows/Linux route the last close through confirmed quit.
+
+## Settings window (#1330)
+
+Main owns one independent Settings window. Concurrent open requests share one
+creation. An unqualified first open shows General and an unqualified request
+while open focuses the current section. Qualified requests select their section
+in the same window. The board keeps its tiles, reservations and attached streams.
+Closing Settings restores native focus and the invoking control or terminal in
+the latest surviving opener, with a live-board fallback.
+
+Settings starts at 760 × 710 at 100% on the opener's display. Its geometry is
+validated and stored separately in private `settings-window.json`; saved
+coordinates are clamped to an available display. Foom restores board windows
+at launch and restores the Settings geometry when requested. Settings shares
+the app-wide interface scale and remembers its own size at 100%.
+
+The macOS app menu exposes Settings even when all boards are closed. On Linux
+and Windows, closing the last board requests app quit while Settings is open.
+Cancelling leaves both windows. Closing Settings alone leaves the app running.
+Quit confirmation belongs to the initiating live window or the last board
+requesting quit. See [Settings](settings.md#standalone-settings-1330) for
+confirmation, recipe and draft lifetimes.
 
 ## Cross-window moves (#950)
 

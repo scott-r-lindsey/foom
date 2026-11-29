@@ -1,3 +1,4 @@
+import { applySoundEdit } from "../../shared/sound-edit";
 import { listTerminalFonts } from "../fonts/terminal-fonts";
 import type { WindowIpc } from "../window/window-ipc";
 import { ipcMain } from "electron";
@@ -21,8 +22,16 @@ export function attachSetup(
    */
   pointerZoom: (active: boolean) => void = () => undefined,
   ipc: WindowIpc = ipcMain,
+  options?: {
+    url: string;
+    board: boolean;
+    allowed(channel: string, args: unknown[]): boolean;
+    serialize: <T>(work: () => Promise<T>) => Promise<T>;
+    track: <T>(work: () => Promise<T>) => Promise<T>;
+  },
 ): { dispose(): void; zoom(direction: ZoomDirection): Promise<void> } {
   const contents = window.webContents;
+  const url = options?.url ?? APP_URL;
   const cancelTrust = () => {
     setup.cancelHostTrust();
   };
@@ -36,19 +45,21 @@ export function attachSetup(
     event.sender === contents &&
     event.senderFrame !== null &&
     event.senderFrame === event.sender.mainFrame &&
-    event.senderFrame.url === APP_URL;
+    event.senderFrame.url === url;
   /** Progress and changes go only to the app document. */
   const send = (channel: string, ...args: unknown[]) => {
-    if (!contents.isDestroyed() && contents.mainFrame.url === APP_URL)
-      contents.send(channel, ...args);
+    if (!contents.isDestroyed() && contents.mainFrame.url === url) contents.send(channel, ...args);
   };
   // Native zoom requests, shortcuts and explicit controls share write order.
   let pending: Promise<unknown> = Promise.resolve();
-  const serial = <T>(work: () => Promise<T>): Promise<T> => {
-    const next = pending.catch(() => undefined).then(work);
-    pending = next;
-    return next;
-  };
+  const serial =
+    options?.serialize ??
+    (<T>(work: () => Promise<T>): Promise<T> => {
+      const next = pending.catch(() => undefined).then(work);
+      pending = next;
+      return next;
+    });
+  const track = options?.track ?? serial;
   const ensureZoom = (scale: number) => {
     const factor = scale / 100;
     if (contents.getZoomFactor() !== factor) contents.setZoomFactor(factor);
@@ -71,6 +82,24 @@ export function attachSetup(
   };
   contents.on("zoom-changed", nativeZoom);
   const handlers = new Map<string, (...args: unknown[]) => unknown>([
+    [
+      "setup:edit-arguments",
+      (...args) => {
+        if (args.length !== 3) throw new Error("Invalid arguments edit");
+        return track(() => setup.editArguments(args[0], args[1], args[2]));
+      },
+    ],
+    [
+      "setup:edit-sound",
+      (...args) => {
+        if (args.length !== 1) throw new Error("Invalid sound edit");
+        return serial(async () => {
+          const before = await setup.state();
+          const sound = applySoundEdit(before.settings.sound, args[0], options?.board);
+          return setup.save({ sound });
+        });
+      },
+    ],
     [
       "setup:terminal-fonts",
       (...args) => {
@@ -140,8 +169,10 @@ export function attachSetup(
       (...args) => {
         if (args.length < 1 || args.length > 2) throw new Error("Invalid settings command");
         const patch = args[0];
-        const zooming = typeof patch === "object" && patch !== null && "interfaceScale" in patch;
-        return serial(async () => {
+        const object = typeof patch === "object" && patch !== null;
+        const zooming = object && "interfaceScale" in patch;
+        const write = zooming || (object && "sound" in patch) ? serial : track;
+        return write(async () => {
           if (zooming) pointerZoom(true);
           try {
             const state = await setup.save(patch, ...args.slice(1));
@@ -154,10 +185,18 @@ export function attachSetup(
         });
       },
     ],
-    ["setup:code-suggestions", () => setup.codeSuggestions()],
+    [
+      "setup:code-suggestions",
+      (...args) => {
+        if (args.length) throw new Error("Invalid code suggestions request");
+        return setup.codeSuggestions();
+      },
+    ],
     [
       "setup:scan-code",
-      (id, folder) => {
+      (...args) => {
+        if (args.length !== 2) throw new Error("Invalid code scan request");
+        const [id, folder] = args;
         if (typeof id !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(id))
           throw new Error("Invalid scan ID");
         return setup.scanCode(folder, (progress) => {
@@ -167,8 +206,9 @@ export function attachSetup(
     ],
     [
       "setup:apply-repositories",
-      async (selected) => {
-        const result = await setup.applyRepositories(selected);
+      async (...args) => {
+        if (args.length !== 1) throw new Error("Invalid repository selection request");
+        const result = await setup.applyRepositories(args[0]);
         send("workspace:changed");
         return result;
       },
@@ -176,7 +216,8 @@ export function attachSetup(
   ]);
   for (const [channel, handler] of handlers)
     ipc.handle(channel, (event, ...args: unknown[]) => {
-      if (!trusted(event)) throw new Error("Untrusted IPC sender");
+      if (!trusted(event) || (options && !options.allowed(channel, args)))
+        throw new Error("Untrusted IPC sender");
       return handler(...args);
     });
   return {

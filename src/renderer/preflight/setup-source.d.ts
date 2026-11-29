@@ -1,3 +1,4 @@
+import type { SoundEdit } from "../../shared/sound-edit";
 import type { RepositoryRequirementsApi } from "../../shared/repository-requirements";
 import type { DataViewApi } from "../../shared/data-views";
 import type { TerminalViewSource } from "../terminal/terminal-view-source.d";
@@ -22,6 +23,12 @@ export type HostTerminalAction = Extract<HostsAction, { action: "recipe" | "trus
 
 /** What preflight needs from main. Components use this, never the bridge directly. */
 export interface SetupSource {
+  editArguments?(
+    id: string,
+    expected: readonly string[],
+    args: readonly string[],
+  ): Promise<SetupState>;
+  editSound?(edit: SoundEdit): Promise<SetupState>;
   views?: DataViewApi;
   /** Embedded recipes started in this Settings window. */
   installs?: {

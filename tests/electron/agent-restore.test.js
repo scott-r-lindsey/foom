@@ -8,6 +8,7 @@ const { mkdir, mkdtemp, readFile, realpath, writeFile } = require("node:fs/promi
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   FAKE_ORCHESTRATED_CLAUDE,
   boardPage,
   approvalPage,
@@ -401,7 +402,8 @@ req.end(JSON.stringify(payload));
           ownerPage.locator('.terminal-tile[data-empty="false"] .tile-restoring'),
         ).toHaveCount(await ownerPage.locator('.terminal-tile[data-empty="false"]').count());
         for (const theme of ["eclipse-light", "eclipse-dark"]) {
-          await ownerPage.evaluate(
+          await evaluateSettings(
+            ownerPage,
             (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
             theme,
           );
@@ -522,7 +524,7 @@ req.end(JSON.stringify(payload));
       assert.equal((await call(ordinaryParent, "whoami")).role, "agent");
     }
     const beforeDisabled = await rows(page);
-    await page.evaluate(() => window.desktop.saveSetup({ restoreSessions: false }));
+    await evaluateSettings(page, () => window.desktop.saveSetup({ restoreSessions: false }));
     await quit(restored);
     const disabled = await launchApp(context, { ...options, fixture: "restored" });
     const off = await boardPage(disabled);

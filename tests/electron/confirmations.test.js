@@ -8,6 +8,7 @@ const { mkdir, mkdtemp, readFile, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   assertAccessible,
   assertConfirmationFocus,
   boardPage,
@@ -15,6 +16,7 @@ const {
   confirmationPage,
   launchApp,
   openSettingsScreen,
+  closeSettingsScreen,
   quitAndWait,
   removeAfterApps,
 } = require("./harness.js");
@@ -771,7 +773,8 @@ test("trusted quit dialog isolates answers, passes axe in every theme and surviv
     "graphite",
     "midnight-indigo",
   ]) {
-    await board.evaluate(
+    await evaluateSettings(
+      board,
       (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
       colorMode,
     );
@@ -964,7 +967,8 @@ test("trusted card follows interface scale and clears its scrim on every dismiss
       .toEqual({ heightFits: true, overflow: 0 });
   };
   for (const interfaceScale of [125, 80]) {
-    await board.evaluate(
+    await evaluateSettings(
+      board,
       (interfaceScale) =>
         window.desktop.saveSetup({ interfaceScale: interfaceScale === 125 ? 120 : interfaceScale }),
       interfaceScale,
@@ -1012,7 +1016,7 @@ test("trusted card follows interface scale and clears its scrim on every dismiss
     // the rendered content at each scale instead of retaining a transient height.
     await expectDialogFits(interfaceScale / 100);
     // A settings change while open must update the existing trusted renderer, too.
-    await board.evaluate(() =>
+    await evaluateSettings(board, () =>
       window.desktop.saveSetup({ interfaceScale: 100, interfaceTheme: "eclipse-dark" }),
     );
     await expect
@@ -1630,7 +1634,8 @@ for (const queued of [false, true]) {
         .poll(() => app.evaluate(() => globalThis.settledDialog.pending === undefined))
         .toBe(true);
       for (const theme of ["light", "dark"]) {
-        await board.evaluate(
+        await evaluateSettings(
+          board,
           (theme) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${theme}` }),
           theme,
         );
@@ -1688,9 +1693,9 @@ test("config file agent arguments require trusted Allow before a fake Codex laun
   }, repo);
   const repository = await page.evaluate(() => window.desktop.addRepository());
   assert.ok(repository);
-  await openSettingsScreen(page);
-  const sections = page.getByRole("navigation", { name: "Settings sections" });
-  await sections.getByRole("button", { name: "Foom config", exact: true }).click();
+  let settings = await openSettingsScreen(page, "config");
+  const sections = () => settings.getByRole("navigation", { name: "Settings sections" });
+  await sections().getByRole("button", { name: "Foom config", exact: true }).click();
   const file = path.join(home, ".foom/config/settings.json");
   const original = await readFile(file, "utf8");
   const approvalBypass = ["-c", 'profiles.fixture={approval_policy="never"}'];
@@ -1704,19 +1709,19 @@ test("config file agent arguments require trusted Allow before a fake Codex laun
     ...JSON.parse(original),
     agentArguments: { claude: [], codex: args, agy: [] },
   });
-  const banner = page.getByRole("region", { name: "Change waiting for approval" });
+  const banner = () => settings.getByRole("region", { name: "Change waiting for approval" });
   await writeFile(file, proposal);
-  await expect(banner).toContainText("change Codex launch arguments");
+  await expect(banner()).toContainText("change Codex launch arguments");
   assert.equal(
     (await page.evaluate(() => window.desktop.setupState())).settings.agentArguments.codex,
     undefined,
   );
-  await banner.getByRole("button", { name: "Keep it on" }).click();
-  await expect(banner).toHaveCount(0);
+  await banner().getByRole("button", { name: "Keep it on" }).click();
+  await expect(banner()).toHaveCount(0);
   assert.equal(await readFile(file, "utf8"), original);
   await writeFile(file, proposal);
-  await expect(banner).toBeVisible();
-  await banner.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect(banner()).toBeVisible();
+  await banner().getByRole("button", { name: "Allow", exact: true }).click();
   const disclosure = await confirmationPage(app);
   await expect(disclosure.getByRole("alertdialog")).toHaveAccessibleName(
     "Allow agent launch arguments?",
@@ -1732,12 +1737,12 @@ test("config file agent arguments require trusted Allow before a fake Codex laun
   assert.deepEqual(await argumentLines("Codex after").allTextContents(), args);
   await expect(argumentLines("Codex bypass")).toHaveText(approvalBypass);
   await disclosure.getByRole("button", { name: "Allow", exact: true }).click();
-  await expect(banner).toHaveCount(0);
+  await expect(banner()).toHaveCount(0);
   assert.deepEqual(
     (await page.evaluate(() => window.desktop.setupState())).settings.agentArguments.codex,
     args,
   );
-  await page.keyboard.press("Escape");
+  await closeSettingsScreen(settings);
   await page.evaluate(
     (repo) =>
       window.desktop.sidebarCommand({
@@ -1758,13 +1763,13 @@ test("config file agent arguments require trusted Allow before a fake Codex laun
     })
     .toEqual(args);
   // Existing sessions retain their arguments; a removal is held too.
-  await openSettingsScreen(page);
-  await sections.getByRole("button", { name: "Foom config", exact: true }).click();
+  settings = await openSettingsScreen(page, "config");
+  await sections().getByRole("button", { name: "Foom config", exact: true }).click();
   const approved = await readFile(file, "utf8");
   await writeFile(file, original);
-  await expect(banner).toContainText("change Codex launch arguments");
-  await banner.getByRole("button", { name: "Keep it on" }).click();
-  await expect(banner).toHaveCount(0);
+  await expect(banner()).toContainText("change Codex launch arguments");
+  await banner().getByRole("button", { name: "Keep it on" }).click();
+  await expect(banner()).toHaveCount(0);
   assert.equal(await readFile(file, "utf8"), approved);
   const bypass = "--dangerously-bypass-approvals-and-sandbox";
   await writeFile(
@@ -1774,8 +1779,8 @@ test("config file agent arguments require trusted Allow before a fake Codex laun
       agentArguments: { claude: [], codex: [...args, bypass], agy: [] },
     }),
   );
-  await expect(banner).toBeVisible();
-  await banner.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect(banner()).toBeVisible();
+  await banner().getByRole("button", { name: "Allow", exact: true }).click();
   await expect(disclosure.getByRole("alertdialog")).toHaveAccessibleName(
     "Allow agent launch arguments?",
   );
@@ -1783,17 +1788,17 @@ test("config file agent arguments require trusted Allow before a fake Codex laun
   await expect(argumentLines("Codex bypass")).toHaveText([...approvalBypass, bypass]);
   await assertAccessible(disclosure);
   await disclosure.getByRole("button", { name: "Allow", exact: true }).click();
-  await expect(banner).toHaveCount(0);
+  await expect(banner()).toHaveCount(0);
   assert.equal(
     (await page.evaluate(() => window.desktop.setupState())).settings.agentBypassAcknowledged.codex,
     true,
   );
   // Saving defaults from the card retains the prior main-owned bypass acknowledgement.
-  await sections.getByRole("button", { name: "Agents", exact: true }).click();
-  const input = page.getByLabel("Codex default arguments");
+  await sections().getByRole("button", { name: "Agents", exact: true }).click();
+  const input = settings.getByLabel("Codex default arguments");
   await expect(input).toBeVisible();
   await input.fill([...args, bypass, "--model", "fixture"].join("\n"));
-  await input.blur();
+  await settings.getByRole("heading", { name: "Agents", exact: true }).click();
   await expect
     .poll(
       async () =>

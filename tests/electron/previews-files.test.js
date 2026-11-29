@@ -8,6 +8,7 @@ const { mkdir, mkdtemp, readFile, realpath, writeFile } = require("node:fs/promi
 const { tmpdir } = require("node:os");
 const { expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   boardPage,
   confirmationPage,
   launchApp,
@@ -234,7 +235,8 @@ test("Markdown previews render hostile documents safely, follow native theme and
     ["dark", "rgb(5, 4, 10)"],
     ["light", "rgb(243, 240, 250)"],
   ]) {
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (colorMode) =>
         window.desktop.saveSetup({
           interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -322,7 +324,8 @@ test("raster image previews validate content, fit, show actual size and preserve
     ["light", "rgb(243, 240, 250)"],
     ["dark", "rgb(5, 4, 10)"],
   ]) {
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
       mode,
     );

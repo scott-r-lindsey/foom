@@ -8,12 +8,14 @@ const { mkdir, mkdtemp, realpath } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   assertAccessible,
   boardCommand,
   boardPage,
   installSoundSink,
   launchApp,
   openSettingsScreen,
+  closeSettingsScreen,
   removeAfterApps,
 } = require("./harness.js");
 
@@ -312,16 +314,15 @@ test("tile terminal viewport has no native overflow bars", async (context) => {
   const terminalId = await page.locator(".terminal-tile").getAttribute("data-tile");
   const terminal = page.locator(`[data-tile="${terminalId}"]`);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
-  await page.getByRole("button", { name: /^Colors / }).click();
-  await page.getByRole("menuitemradio", { name: "Dracula", exact: true }).click();
+  const settings = await openSettingsScreen(page, "terminal");
+  await settings.getByRole("button", { name: /^Colors / }).click();
+  await settings.getByRole("menuitemradio", { name: "Dracula", exact: true }).click();
   await expect
     .poll(() =>
       page.evaluate(async () => (await window.desktop.setupState()).settings.terminalTheme),
     )
     .toBe("dracula");
-  await page.keyboard.press("Escape");
+  await closeSettingsScreen(settings);
   await page.evaluate(() => window.desktop.appMenu.execute("split-right"));
   await expect(page.locator(".terminal-tile")).toHaveCount(2);
   await page.evaluate(() => window.desktop.appMenu.execute("split-down"));
@@ -954,7 +955,8 @@ test("tile layouts restore v1 terminal content and v2 mixed content after invent
     ["dark", 100],
     ["light", 150],
   ]) {
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       ({ theme, scale }) =>
         window.desktop.saveSetup({ interfaceTheme: `eclipse-${theme}`, interfaceScale: scale }),
       { theme, scale },
@@ -1125,7 +1127,8 @@ test("directional pads and empty-space menu split, grow, launch and close", {
   await menuButton.click();
   await page.getByRole("menuitem", { name: "Split terminal down", exact: true }).click();
   for (const colorScheme of ["light", "dark"]) {
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (base) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${base}` }),
       colorScheme,
     );
@@ -1309,7 +1312,7 @@ for (const shrink of ["ancestor drag", "window resize", "sidebar resize", "resto
       }, width);
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
     };
-    await page.evaluate(() => window.desktop.saveSetup({ terminalFontSize: 32 }));
+    await evaluateSettings(page, () => window.desktop.saveSetup({ terminalFontSize: 32 }));
     await size(shrink === "sidebar resize" ? 1200 : 2400);
     if (shrink === "sidebar resize")
       await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
@@ -1361,7 +1364,7 @@ test("startup preserves usable landing space while loading a saved small termina
   const app = await launchApp(context, { fixture: "running-shell" });
   const page = await boardPage(app);
   await sizeTileBoard(app, page, 1150);
-  await page.evaluate(() => window.desktop.saveSetup({ terminalFontSize: 10 }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ terminalFontSize: 10 }));
   await page.evaluate(async () => {
     const [session] = (await window.desktop.workspace()).terminals;
     localStorage.setItem(
@@ -1461,7 +1464,8 @@ test("small tile splits refuse visibly in both menus and keyboard commands", asy
   );
   for (const base of ["light", "dark"]) {
     await page.keyboard.press("Escape");
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (base) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${base}` }),
       base,
     );

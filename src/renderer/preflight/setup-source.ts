@@ -5,6 +5,7 @@ import type { HostTerminalAction, SetupSource } from "./setup-source.d";
 export function createSetupSource(
   createView = createTerminalView,
   closeSession?: (id: string) => Promise<void>,
+  role: "preflight" | "settings" = "settings",
 ): SetupSource {
   const desktop = window.desktop;
   const ghSessions = new Map<string, boolean>();
@@ -68,6 +69,8 @@ export function createSetupSource(
   };
   return {
     views,
+    editArguments: (id, expected, args) => desktop.editArguments(id, expected, args),
+    editSound: (edit) => desktop.editSound(edit),
     hostTerminal: {
       stop: async (id) => {
         await (closeSession?.(id) ?? desktop.kill(id));
@@ -184,14 +187,23 @@ export function createSetupSource(
     suggestions: () => desktop.codeSuggestions(),
     scan: (id, folder, onProgress) => desktop.scanCode(id, folder, onProgress),
     apply: (selected) => desktop.applyRepositories(selected),
-    environment: {
-      views,
-      environmentState: () => desktop.environmentState(),
-      saveEnvironment: (change) => desktop.saveEnvironment(change),
-      removeEnvironment: (scope, name) => desktop.removeEnvironment(scope, name),
-      readShellEnvironment: () => desktop.readShellEnvironment(),
-      importEnvironment: (names) => desktop.importEnvironment(names),
-    },
+    ...(role === "settings"
+      ? {
+          environment: {
+            views,
+            environmentState: () => desktop.environmentState(),
+            saveEnvironment: (change) => desktop.saveEnvironment(change),
+            removeEnvironment: (scope, name, revision) =>
+              desktop.removeEnvironment(
+                scope,
+                name,
+                ...(revision === undefined ? [] : ([revision] as const)),
+              ),
+            readShellEnvironment: () => desktop.readShellEnvironment(),
+            importEnvironment: (names) => desktop.importEnvironment(names),
+          },
+        }
+      : {}),
     config: {
       views,
       status: () => desktop.configStatus(),

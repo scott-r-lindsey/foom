@@ -22,6 +22,7 @@ const path = require("node:path");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   boardPage,
   confirmationPage,
   fixtureCleanup,
@@ -64,15 +65,20 @@ test("re-enrolling a host discards its Full access approval", {
   const { app, page } = await remoteApp(context, fixture);
   const host = "fixture-cloud";
   const enroll = (codeFolder) =>
-    page.evaluate((input) => window.desktop.hosts(input), { action: "add", host, codeFolder });
+    evaluateSettings(page, (input) => window.desktop.hosts(input), {
+      action: "add",
+      host,
+      codeFolder,
+    });
   assert.equal((await enroll(original)).result.ok, true);
-  await page.evaluate(() => window.desktop.saveSetup({ agents: { codex: true } }));
-  await page.evaluate(() =>
+  await evaluateSettings(page, () => window.desktop.saveSetup({ agents: { codex: true } }));
+  await evaluateSettings(page, () =>
     window.desktop.saveSetup({
       agentPermissions: { global: { codex: { level: "ask" } } },
     }),
   );
-  const pending = page.evaluate(
+  const pending = evaluateSettings(
+    page,
     (scope) =>
       window.desktop.saveSetup({
         agentPermissions: { [scope]: { codex: { level: "full" } } },
@@ -80,7 +86,7 @@ test("re-enrolling a host discards its Full access approval", {
     `host:${host}`,
   );
   const disclosure = await confirmationPage(app, "Allow Full access for Codex?");
-  const checked = await page.evaluate((input) => window.desktop.hosts(input), {
+  const checked = await evaluateSettings(page, (input) => window.desktop.hosts(input), {
     action: "preflight",
     host,
     codeFolder: original,
@@ -92,7 +98,8 @@ test("re-enrolling a host discards its Full access approval", {
   assert.ok(approved.settings.registeredHosts.find((entry) => entry.host === host)?.observation);
   assert.equal(approved.settings.agentPermissions[`host:${host}`].codex.level, "full");
 
-  const removed = await page.evaluate(
+  const removed = await evaluateSettings(
+    page,
     (host) => window.desktop.hosts({ action: "remove", host }),
     host,
   );
@@ -145,14 +152,16 @@ else if (args[0] !== 'status') process.exit(1);
   );
   await installPermissionFixture(bin);
   const { app, page, profilePath, profileTag, hubHome } = await remoteApp(context, fixture);
-  await page.evaluate(() => window.desktop.saveSetup({ agents: { codex: true } }));
-  const enrolled = await page.evaluate(
+  await evaluateSettings(page, () => window.desktop.saveSetup({ agents: { codex: true } }));
+  const enrolled = await evaluateSettings(
+    page,
     (folder) => window.desktop.hosts({ action: "add", host: "fixture-cloud", codeFolder: folder }),
     codeFolder,
   );
   assert.equal(enrolled.result.ok, true);
   const save = (level) =>
-    page.evaluate(
+    evaluateSettings(
+      page,
       (choice) => window.desktop.saveSetup({ agentPermissions: { global: { codex: choice } } }),
       level ? { level } : null,
     );
@@ -360,7 +369,8 @@ else {
     { mode: 0o700 },
   );
   const { app, page } = await remoteApp(context, fixture);
-  const enrolled = await page.evaluate(
+  const enrolled = await evaluateSettings(
+    page,
     (codeFolder) => window.desktop.hosts({ action: "add", host: "fixture-cloud", codeFolder }),
     codeFolder,
   );
@@ -476,7 +486,8 @@ test("remote host fixture checks preflight failures and enrolls an incomplete co
       "Unsupported · glibc < 2.28",
     ]);
   for (const [host, row, reason] of failures) {
-    const checked = await page.evaluate(
+    const checked = await evaluateSettings(
+      page,
       ({ host, codeFolder }) =>
         window.desktop.hosts({ action: "draft-preflight", host, codeFolder }),
       { host, codeFolder: path.join(remoteHome, "code") },
@@ -488,24 +499,22 @@ test("remote host fixture checks preflight failures and enrolls an incomplete co
     assert.ok(!JSON.stringify(checked).includes("private fixture"));
   }
 
-  await openSettingsScreen(page);
-  const settings = page.getByRole("region", { name: "Settings" });
-  await settings.getByRole("button", { name: "Hosts", exact: true }).click();
+  const settings = await openSettingsScreen(page, "hosts");
   const add = settings.locator(".host-add");
   const hostRow = (card, label) =>
-    card.locator(".host-check-row").filter({ has: page.getByText(label, { exact: true }) });
+    card.locator(".host-check-row").filter({ has: settings.getByText(label, { exact: true }) });
   for (const [host, row, reason, label, message] of failures) {
     await settings.getByRole("button", { name: "Add host", exact: true }).click();
     await add.getByLabel("SSH host", { exact: true }).fill(host);
     await add.getByLabel("Code folder", { exact: true }).fill("~/pending");
     await add.getByRole("button", { name: "Add host", exact: true }).click();
-    const card = page.getByRole("region", { name: host, exact: true });
+    const card = settings.getByRole("region", { name: host, exact: true });
     const remove = card.getByRole("button", { name: "Remove", exact: true });
     await expect(remove).toBeEnabled();
     await expect(hostRow(card, label).getByText(message, { exact: true })).toBeVisible();
     await expect(card.getByRole("region", { name: "Host check output" })).toHaveCount(0);
     if (row === "ssh") {
-      const offline = await page.evaluate(() => window.desktop.hosts({ action: "list" }));
+      const offline = await evaluateSettings(page, () => window.desktop.hosts({ action: "list" }));
       assert.equal(offline.hosts[0].codeFolder, "~/pending");
       assert.equal(offline.hosts[0].result.reason, reason);
       await expect(card.getByText("private fixture SSH output")).toHaveCount(0);
@@ -513,7 +522,8 @@ test("remote host fixture checks preflight failures and enrolls an incomplete co
     await remove.click();
     await expect(card).toHaveCount(0);
   }
-  const preflight = await page.evaluate(
+  const preflight = await evaluateSettings(
+    page,
     (codeFolder) =>
       window.desktop.hosts({ action: "draft-preflight", host: "fixture-cloud", codeFolder }),
     path.join(remoteHome, "code"),
@@ -535,7 +545,8 @@ test("remote host fixture checks preflight failures and enrolls an incomplete co
   );
   assert.ok(preflight.preflight.result.facts.agents.every(({ state }) => state === "missing"));
   await assert.rejects(stat(path.join(remoteHome, "code")), { code: "ENOENT" });
-  const enrolled = await page.evaluate(
+  const enrolled = await evaluateSettings(
+    page,
     (codeFolder) => window.desktop.hosts({ action: "add", host: "fixture-cloud", codeFolder }),
     path.join(remoteHome, "code"),
   );
@@ -545,16 +556,16 @@ test("remote host fixture checks preflight failures and enrolls an incomplete co
     reason: "folder-missing",
   });
   await assert.rejects(stat(path.join(remoteHome, "code")), { code: "ENOENT" });
-  const card = page.getByRole("region", { name: "fixture-cloud", exact: true });
+  const card = settings.getByRole("region", { name: "fixture-cloud", exact: true });
   await card.getByRole("button", { name: "Expand fixture-cloud", exact: true }).click();
   await card.getByRole("button", { name: "Check capabilities", exact: true }).click();
   const folder = hostRow(card, "Code folder");
   await expect(folder.getByText("Code folder does not exist", { exact: true })).toBeVisible();
-  await page.screenshot({ path: evidencePath("1005-incomplete-host.png") });
+  await settings.screenshot({ path: evidencePath("1005-incomplete-host.png") });
   await folder.getByRole("button", { name: "Create", exact: true }).click();
   await expect(folder.getByText("Pass · Valid", { exact: true })).toBeVisible();
   assert.ok((await stat(path.join(remoteHome, "code"))).isDirectory());
-  await page.keyboard.press("Escape");
+  await settings.keyboard.press("Escape");
   fixture.phase("host preflight and enrollment");
 });
 
@@ -665,7 +676,7 @@ test("remote shell fixture uploads a pinned headless host and replays the same P
   const { app, page } = await remoteApp(context, fixture);
   const { id, tail } = await remoteShell(page, fixture.phase);
   // OSC 52 crosses SSH only as live fixture output; clipboard remains hub-owned.
-  await page.evaluate(() => window.desktop.saveSetup({ terminalClipboardWrites: true }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ terminalClipboardWrites: true }));
   await page.keyboard.type("printf '\\033]52;c;cmVtb3RlIGNsaXBib2FyZA==\\007\\n'");
   await page.keyboard.press("Enter");
   await expect
@@ -704,7 +715,8 @@ test("remote shell fixture uploads a pinned headless host and replays the same P
   const firstSsh = owners[0];
   assert.ok(firstSsh);
   // A later management connection must not change which SSH owns this PTY.
-  await page.evaluate(
+  await evaluateSettings(
+    page,
     (codeFolder) =>
       window.desktop.hosts({
         action: "draft-preflight",
@@ -761,7 +773,8 @@ test("remote shell fixture restores profile sessions and palettes after hub rest
   const { app, page, profilePath, profileTag, hubHome } = await remoteApp(context, fixture);
   // Enrollment is a precondition here; its failure/UI coverage has its own case.
   await mkdir(path.join(remoteHome, "code"), { mode: 0o700 });
-  await page.evaluate(
+  await evaluateSettings(
+    page,
     (codeFolder) =>
       window.desktop.hosts({
         action: "add",
@@ -772,7 +785,7 @@ test("remote shell fixture restores profile sessions and palettes after hub rest
   );
   const { id, tail } = await remoteShell(page, fixture.phase);
   // Keep the saved terminal palette different from the interface/native default.
-  await page.evaluate(() => window.desktop.saveSetup({ interfaceTheme: "eclipse-light" }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ interfaceTheme: "eclipse-light" }));
   const pid = await preparePersistentShell(page, fixture, tail);
   const colorRecord = `${fixture.colorRecord}.${pid}`;
   await quitAndWait(app, async () => {
@@ -832,7 +845,7 @@ test("remote shell fixture restores profile sessions and palettes after hub rest
   assert.equal(restoredSettings.terminalTheme, "foom-dark");
   assert.equal(restoredSettings.interfaceTheme, "eclipse-light");
   // Refreshing unchanged saved settings must not erase retained application colours.
-  await restored.evaluate(() => window.desktop.saveSetup({ terminalTheme: "foom-dark" }));
+  await evaluateSettings(restored, () => window.desktop.saveSetup({ terminalTheme: "foom-dark" }));
   await expect
     .poll(async () =>
       (await restored.evaluate(() => window.desktop.workspace())).terminals
@@ -898,7 +911,8 @@ test("remote host fixture confirms foreign-session cleanup and copies host detai
   const { remoteHome, socket, manifest, cleanup } = fixture;
   const { app: restarted, page: restored } = await remoteApp(context, fixture);
   await mkdir(path.join(remoteHome, "code"), { mode: 0o700 });
-  const enrolled = await restored.evaluate(
+  const enrolled = await evaluateSettings(
+    restored,
     (codeFolder) =>
       window.desktop.hosts({
         action: "add",
@@ -912,49 +926,46 @@ test("remote host fixture confirms foreign-session cleanup and copies host detai
   const foreign = await hostChannel(socket, manifest.sha256, "legacy-foreign", cleanup);
   foreign.close();
   fixture.phase("registered host and foreign session ready");
-  await openSettingsScreen(restored);
-  await restored
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Hosts", exact: true })
-    .click();
-  await restored.getByRole("button", { name: "Expand fixture-cloud", exact: true }).click();
-  await restored.getByRole("button", { name: "Check capabilities", exact: true }).click();
+  const settings = await openSettingsScreen(restored, "hosts");
+  await settings.getByRole("button", { name: "Expand fixture-cloud", exact: true }).click();
+  await settings.getByRole("button", { name: "Check capabilities", exact: true }).click();
   await expect(
-    restored.getByRole("button", { name: "Check capabilities", exact: true }),
+    settings.getByRole("button", { name: "Check capabilities", exact: true }),
   ).toBeEnabled();
-  await restored.locator(".host-details > summary").click();
-  await expect(restored.getByText("Other profiles or untagged: 1", { exact: true })).toBeVisible();
-  await restored.getByRole("button", { name: "Copy host alias", exact: true }).click();
+  await settings.locator(".host-details > summary").click();
+  await expect(settings.getByText("Other profiles or untagged: 1", { exact: true })).toBeVisible();
+  await settings.getByRole("button", { name: "Copy host alias", exact: true }).click();
   await expect
     .poll(() => restarted.evaluate(({ clipboard }) => clipboard.readText()))
     .toBe("fixture-cloud");
-  const codeCopy = restored.getByRole("button", { name: "Copy code folder", exact: true });
+  const codeCopy = settings.getByRole("button", { name: "Copy code folder", exact: true });
   await codeCopy.click();
   await expect
     .poll(() => restarted.evaluate(({ clipboard }) => clipboard.readText()))
     .toBe(path.join(remoteHome, "code"));
-  await restored.screenshot({
+  await settings.screenshot({
     path: evidencePath("960-settings-hosts.png"),
     animations: "disabled",
   });
   for (const theme of ["eclipse-light", "eclipse-dark"]) {
-    await restored.evaluate(
+    await evaluateSettings(
+      restored,
       (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
       theme,
     );
-    await restored.screenshot({ path: evidencePath(`757-hosts-${theme}.png`) });
+    await settings.screenshot({ path: evidencePath(`757-hosts-${theme}.png`) });
   }
-  await restored.getByRole("button", { name: "End…", exact: true }).click();
-  const endDialog = await confirmationPage(restarted);
+  await settings.getByRole("button", { name: "End…", exact: true }).click();
+  const endDialog = await confirmationPage(restarted, "End remote sessions?");
   await expect(endDialog.getByRole("heading", { name: "End remote sessions?" })).toBeVisible();
   await endDialog.screenshot({ path: evidencePath("757-end-confirmation.png") });
   await endDialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(restored.getByText("Other profiles or untagged: 1", { exact: true })).toBeVisible();
-  await restored.getByRole("button", { name: "End…", exact: true }).click();
-  await (await confirmationPage(restarted))
+  await expect(settings.getByText("Other profiles or untagged: 1", { exact: true })).toBeVisible();
+  await settings.getByRole("button", { name: "End…", exact: true }).click();
+  await (await confirmationPage(restarted, "End remote sessions?"))
     .getByRole("button", { name: "End sessions", exact: true })
     .click();
-  await expect(restored.getByText("Other profiles or untagged: 0", { exact: true })).toBeVisible();
+  await expect(settings.getByText("Other profiles or untagged: 0", { exact: true })).toBeVisible();
   const ended = await hostChannel(socket, manifest.sha256, "legacy-foreign", cleanup, 80, 24, true);
   assert.equal(ended.opened.state, "gone");
   ended.close();
@@ -1024,7 +1035,8 @@ async function remoteResizeFixture(context) {
   const fixture = await remoteFixture(context);
   const { remoteHome } = fixture;
   const { app, page } = await remoteApp(context, fixture);
-  const enrolled = await page.evaluate(
+  const enrolled = await evaluateSettings(
+    page,
     (codeFolder) => window.desktop.hosts({ action: "add", host: "fixture-cloud", codeFolder }),
     remoteHome,
   );
@@ -1060,7 +1072,8 @@ test("Forget removes an unavailable host session locally and recovers its live d
   const { root, remoteHome, bin, cleanup, closeDaemon } = fixture;
   const { app, page, profilePath, hubHome } = await remoteApp(context, fixture);
   await mkdir(path.join(remoteHome, "code"), { mode: 0o700 });
-  await page.evaluate(
+  await evaluateSettings(
+    page,
     (codeFolder) => window.desktop.hosts({ action: "add", host: "fixture-cloud", codeFolder }),
     path.join(remoteHome, "code"),
   );
@@ -1225,7 +1238,9 @@ test("Forget removes an unavailable host session locally and recovers its live d
   assert.equal(fixture.daemon.exitCode, null);
   // Host removal reviews the same local dormant metadata, including when the
   // daemon is reachable and still owns the process.
-  await recovered.page.evaluate(() => window.desktop.saveSetup({ restoreSessions: false }));
+  await evaluateSettings(recovered.page, () =>
+    window.desktop.saveSetup({ restoreSessions: false }),
+  );
   await quitAndWait(recovered.app, async () => {
     await recovered.app.evaluate(({ app }) => app.quit());
     await (await confirmationPage(recovered.app))
@@ -1241,7 +1256,7 @@ test("Forget removes an unavailable host session locally and recovers its live d
         )?.dormant,
     )
     .toBe(true);
-  const removal = dormant.page.evaluate(() =>
+  const removal = evaluateSettings(dormant.page, () =>
     window.desktop.hosts({ action: "remove", host: "fixture-cloud" }),
   );
   const removalDialog = await confirmationPage(dormant.app);
@@ -1282,7 +1297,8 @@ process.stdin.resume();
   );
   const codeFolder = path.join(remoteHome, "code");
   await mkdir(codeFolder, { mode: 0o700 });
-  await page.evaluate(
+  await evaluateSettings(
+    page,
     (codeFolder) => window.desktop.hosts({ action: "add", host: "fixture-cloud", codeFolder }),
     codeFolder,
   );
@@ -1615,7 +1631,7 @@ async function remoteShell(page, phase) {
         window.remoteReplayTokens.add(token);
     });
   });
-  await page.evaluate(() => window.desktop.saveSetup({ terminalTheme: "foom-dark" }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ terminalTheme: "foom-dark" }));
   // Await the launch capability's completion before asserting its UI. Bootstrap
   // transfers a full runtime and is an asynchronous operation, unlike a local PTY.
   await page.evaluate(() => window.desktop.sidebarCommand({ kind: "home-shell" }));

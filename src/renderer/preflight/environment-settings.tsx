@@ -1,3 +1,4 @@
+import { applicationErrorCode } from "../../shared/application-errors";
 import { useEnvironmentView } from "../data/view-hooks";
 import { builtinAgent } from "../../shared/providers/catalog";
 import { useEffect, useRef, useState } from "react";
@@ -33,6 +34,7 @@ interface Draft {
   /** Null while a saved secret stays masked. */
   value: string | null;
   secret: boolean;
+  revision?: number | undefined;
   dirty: boolean;
   error: string;
 }
@@ -114,15 +116,18 @@ export function EnvironmentSettings({
       const next = drafts(state);
       if (selectedScope && !next[selectedScope]) next[selectedScope] = [];
       if (!previous) return next;
-      for (const scope of Object.keys(next)) {
+      for (const scope of new Set([...Object.keys(next), ...Object.keys(previous)])) {
         const savedRows = rowsFor(next, scope);
         const oldRows = rowsFor(previous, scope);
+        const savedNames = new Set(savedRows.map((row) => row.saved));
         next[scope] = [
           ...savedRows.map((row) => {
             const old = oldRows.find((entry) => entry.saved === row.saved);
             return old?.dirty ? old : old ? { ...row, key: old.key } : row;
           }),
-          ...oldRows.filter((row) => row.saved === null),
+          ...oldRows.filter(
+            (row) => row.saved === null || (row.dirty && !savedNames.has(row.saved)),
+          ),
         ];
       }
       return next;
@@ -181,7 +186,12 @@ export function EnvironmentSettings({
    * Takes main's rows for a scope, keeping unsaved edits, including edits made to the saving
    * row after its save was sent.
    */
-  const accept = (reply: EnvironmentState, scope: EnvironmentScope, sent?: Sent) => {
+  const accept = (
+    reply: EnvironmentState,
+    scope: EnvironmentScope,
+    sent?: Sent,
+    removed?: number,
+  ) => {
     // Live command replies acknowledge only the sent draft. Reconcile against the
     // latest ordered snapshot, including publications that arrived while awaiting.
     const next = source.views ? query.getData() : reply;
@@ -190,7 +200,7 @@ export function EnvironmentSettings({
     setState(next);
     setLists((current) => {
       if (!current) return drafts(next);
-      const kept = rowsFor(current, scope);
+      const kept = rowsFor(current, scope).filter((entry) => entry.key !== removed);
       const rows = rowsFor(next.lists, scope).map((row) => {
         if (sent && fold(row.name) === fold(sent.name)) {
           const entry = kept.find((candidate) => candidate.key === sent.key);
@@ -199,7 +209,12 @@ export function EnvironmentSettings({
             entry.name.trim() !== sent.name ||
             entry.value !== sent.value ||
             entry.secret !== sent.secret;
-          return newer ? { ...entry, saved: row.name } : { ...draft(row), key: entry.key };
+          const ownRevision = rowsFor(reply.lists, scope).find(
+            (entry) => fold(entry.name) === fold(sent.name),
+          )?.revision;
+          return newer
+            ? { ...entry, saved: row.name, revision: ownRevision }
+            : { ...draft(row), key: entry.key };
         }
         const existing = kept.find(
           (entry) =>
@@ -216,7 +231,12 @@ export function EnvironmentSettings({
         );
         return same ? { ...draft(row), key: same.key } : draft(row);
       });
-      const unsaved = kept.filter((entry) => entry.saved === null && entry.key !== key);
+      const savedNames = new Set(rows.map((row) => row.saved));
+      const unsaved = kept.filter(
+        (entry) =>
+          entry.key !== key &&
+          (entry.saved === null || (entry.dirty && !savedNames.has(entry.saved))),
+      );
       return { ...current, [scope]: [...rows, ...unsaved] };
     });
   };
@@ -246,7 +266,16 @@ export function EnvironmentSettings({
         return;
       }
       try {
-        accept(await source.removeEnvironment(scope, row.saved), scope);
+        accept(
+          await source.removeEnvironment(
+            scope,
+            row.saved,
+            ...(row.revision === undefined ? [] : ([row.revision] as const)),
+          ),
+          scope,
+          undefined,
+          row.key,
+        );
         saved();
       } catch (caught) {
         update(scope, row.key, { error: message(caught) });
@@ -260,6 +289,7 @@ export function EnvironmentSettings({
       const next = await source.saveEnvironment({
         scope,
         previous: row.saved,
+        ...(row.revision === undefined ? {} : { revision: row.revision }),
         name,
         value: row.value,
         secret: row.secret,
@@ -267,12 +297,36 @@ export function EnvironmentSettings({
       accept(next, scope, sent);
       saved();
     } catch (caught) {
+      if (applicationErrorCode(caught) === "settings-edit-conflict") {
+        const latest = await source.environmentState().catch(() => undefined);
+        const current =
+          latest && rowsFor(latest.lists, scope).find((entry) => entry.name === row.saved);
+        if (current) {
+          const savedValue = current.secret
+            ? "Saved value is secret."
+            : `Saved value: ${current.value ?? ""}`;
+          update(scope, row.key, {
+            revision: current.revision,
+            error: `${message(caught)} ${savedValue}`,
+          });
+          return;
+        }
+        if (latest) {
+          update(scope, row.key, {
+            saved: null,
+            revision: undefined,
+            error: `${message(caught)} The saved variable was removed.`,
+          });
+          return;
+        }
+      }
       update(scope, row.key, { error: message(caught) });
     }
   };
 
   const leave = (scope: EnvironmentScope, key: number) => (event: FocusEvent<HTMLDivElement>) => {
     if (event.currentTarget.contains(event.relatedTarget)) return;
+    if (!event.relatedTarget && !document.hasFocus()) return;
     const row = rowsFor(lists, scope).find((entry) => entry.key === key);
     if (row) void commit(scope, row);
   };

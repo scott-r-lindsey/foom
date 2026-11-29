@@ -213,9 +213,9 @@ test("registry-only agent cards save literal defaults and hook choices, with fac
   });
   fireEvent.change(within(card).getByRole("textbox"), { target: { value: "--yolo\na model\n" } });
   expect(within(card).getByText(/Bypass approvals/)).toBeTruthy();
-  fireEvent.blur(within(card).getByRole("textbox"));
+  fireEvent.blur(within(card).getByRole("textbox"), { relatedTarget: document.body });
   await waitFor(() => {
-    expect(f.saveArguments).toHaveBeenCalledWith("fixture", ["--yolo", "a model"]);
+    expect(f.saveArguments).toHaveBeenCalledWith("fixture", ["--yolo", "a model"], []);
   });
   const missing = screen.getByRole("region", { name: "missing" });
   expect(missing.querySelectorAll(".agent-setting")).toHaveLength(0);

@@ -11,7 +11,7 @@ menu is the same everywhere and lists app-wide commands, the sidebar toggle and 
 
 - New window, New worktree…, Add repository… (orchestration is granted from a
   session's menu, #303)
-- **Settings…**, which opens General. Config-agent launchers remain in the sidebar’s Foom config gear panel.
+- **Settings…**, which opens the Settings window on General or focuses it if already open. Config-agent launchers remain in the sidebar’s Foom config gear panel.
 - **View › Collapse sidebar / Expand sidebar**, plus **Tidy tiles**, which removes empty spaces and evens every run in the focused window
 - **Size − 100% +**, one row that steps the interface size and stays open
 - Keyboard shortcuts, About Foom, Third-party licenses
@@ -74,13 +74,17 @@ and Ctrl+Shift+O on Windows/Linux.
 Foom commands use Command on macOS or Ctrl+Shift on Windows/Linux; plain Ctrl letters
 remain terminal input, except Ctrl+R on Windows/Linux, which is reserved for preview reload. Settings is
 Command+, or Ctrl+Shift+,; Quit is Command+Q or Ctrl+Shift+Q; New Worktree is Command+T
-or Ctrl+Shift+T. Alt+F4 and Command+W use the existing quit confirmation. Interface
+or Ctrl+Shift+T. Alt+F4 and Command+W close the focused window. Closing the last
+board on Windows or Linux can prompt to quit. Closing Settings can prompt to
+stop its active install. Interface
 actual size uses Command+0 or Ctrl+Shift+0. Edit roles retain native macOS text-field
 behavior. Reload, Force Reload and Toggle Developer Tools exist only in development
 builds. Packaged windows disable DevTools and provide no window reload/developer
 commands or shortcuts. Preview tiles offer Reload in their header and tile menu in every
-build. Command+R / Ctrl+R reloads only the preview with keyboard focus; it does nothing
-with a terminal focused and never reloads the Foom window.
+build. In the board, Command+R / Ctrl+R reloads the preview with keyboard focus
+and leaves a focused terminal alone. In a development build, the same shortcut
+reloads the Settings window when it has focus and applies its normal draft and
+install rules.
 
 The app icon counts only sessions that **need you**, including hidden sessions,
 and clears at zero. macOS uses the Dock badge; Windows uses a taskbar overlay

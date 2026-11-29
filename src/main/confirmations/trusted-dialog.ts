@@ -94,6 +94,11 @@ export class TrustedDialog {
   private readonly ownerClosed = () => {
     this.dispose();
   };
+  /** Revoke unanswered owner actions while the owner is closing or reloading. */
+  cancelOwnerActions(): void {
+    this.cancelQueued();
+    if (this.pluginFeed?.current()?.phase !== "running") this.finish(false, false, "cancelled");
+  }
   private readonly cancelQueued = () => {
     this.cancelAdmissions("cancelled");
   };

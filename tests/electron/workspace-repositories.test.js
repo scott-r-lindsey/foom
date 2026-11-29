@@ -7,6 +7,7 @@ const { mkdir, mkdtemp, readFile, realpath, writeFile } = require("node:fs/promi
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   FAKE_CLAUDE,
   assertAccessible,
   boardCommand,
@@ -90,7 +91,7 @@ test("the branch field creates a worktree by keyboard without launching; dirty r
   const page = await boardPage(app);
   await page.getByRole("button", { name: "Add repository", exact: true }).waitFor();
   await expect(page.locator(".board-row")).toHaveCount(0);
-  await page.evaluate(() => window.desktop.saveSetup({ worktreeLocation: "adjacent" }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ worktreeLocation: "adjacent" }));
   await app.evaluate(({ dialog }, repo) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [repo] });
   }, repo);
@@ -192,7 +193,8 @@ test("the branch field creates a worktree by keyboard without launching; dirty r
   await confirmation.getByRole("button", { name: "Cancel", exact: true }).focus();
   await expect(page.locator(".board-confirmation-scrim")).toBeVisible();
   for (const colorMode of ["light", "dark"]) {
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (colorMode) =>
         window.desktop.saveSetup({
           interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -862,7 +864,8 @@ test("broken checkout shows Clean up directly and refuses uninspectable leftover
   }
   await mkdir(evidencePath("screenshots-729"), { recursive: true });
   for (const colorMode of ["light", "dark"]) {
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (colorMode) =>
         window.desktop.saveSetup({
           interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,

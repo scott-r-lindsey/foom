@@ -5,11 +5,13 @@ const { mkdtemp, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   boardPage,
   confirmationPage,
   launchApp,
   removeAfterApps,
   openSettingsScreen,
+  closeSettingsScreen,
 } = require("./harness.js");
 const { evidencePath } = require("../helpers/evidence.js");
 
@@ -69,9 +71,7 @@ test("terminal links open and copy complete targets with trusted confirmation, w
   await page.keyboard.type(command);
   await page.keyboard.press("Enter");
   await expect(page.locator(".xterm-rows")).toContainText("LINK_FIXTURE_READY");
-  await openSettingsScreen(page);
-  await expect(page.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await closeSettingsScreen(await openSettingsScreen(page));
   await page.locator(".board-row[data-kind='shell']").click();
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   await writeFile(
@@ -148,7 +148,8 @@ test("terminal links open and copy complete targets with trusted confirmation, w
   await expect(dialog.locator(".subject")).toHaveText("actual.example.test");
   for (const theme of ["light", "dark"]) {
     // Theme publications also update an already visible trusted window.
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (theme) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${theme}` }),
       theme,
     );
@@ -229,7 +230,8 @@ test("terminal links open and copy complete targets with trusted confirmation, w
   await nonLinkMenu();
   await menu.getByRole("menuitem", { name: "Select all", exact: true }).click();
   for (const theme of ["light", "dark"]) {
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (theme) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${theme}` }),
       theme,
     );
@@ -356,8 +358,7 @@ test("terminal links retain complete targets under oversized normal and alternat
   await expect(page.locator(".xterm-rows")).toContainText("BUDGET_FIXTURE_READY");
   const id = (await page.evaluate(() => window.desktop.workspace())).terminals[0].id;
   const reattach = async (marker) => {
-    await openSettingsScreen(page);
-    await page.keyboard.press("Escape");
+    await closeSettingsScreen(await openSettingsScreen(page));
     await page.locator(".board-row[data-kind='shell']").click();
     await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
     await expect(page.locator(".xterm-rows")).toContainText(marker);

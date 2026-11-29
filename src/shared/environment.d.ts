@@ -13,6 +13,7 @@ export interface EnvironmentRow {
   readonly name: string;
   readonly value: string | null;
   readonly secret: boolean;
+  readonly revision?: number;
 }
 
 export interface EnvironmentState {
@@ -35,6 +36,7 @@ export interface EnvironmentChange {
   readonly name: string;
   readonly value: string | null;
   readonly secret: boolean;
+  readonly revision?: number;
 }
 
 /** A proxy or certificate variable from the login shell. Credentials in a URL are masked. */
@@ -49,7 +51,11 @@ export interface EnvironmentApi {
   views?: DataViewApi;
   environmentState(): Promise<EnvironmentState>;
   saveEnvironment(change: EnvironmentChange): Promise<EnvironmentState>;
-  removeEnvironment(scope: EnvironmentScope, name: string): Promise<EnvironmentState>;
+  removeEnvironment(
+    scope: EnvironmentScope,
+    name: string,
+    revision?: number,
+  ): Promise<EnvironmentState>;
   /** One-time read of the login shell; nothing is added until `importEnvironment`. */
   readShellEnvironment(): Promise<readonly EnvironmentCandidate[]>;
   /** Adds the picked names from the last read to All sessions. */

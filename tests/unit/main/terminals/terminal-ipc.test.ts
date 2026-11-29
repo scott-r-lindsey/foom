@@ -1454,7 +1454,8 @@ test("two windows share app terminals but cannot steal, resize, type into or det
     sender: secondContents,
     senderFrame: secondFrame,
   } as unknown as IpcMainInvokeEvent & IpcMainEvent;
-  terminalControl.addWindow(secondWindow as unknown as BrowserWindow);
+  const recipes = new Set<string>();
+  terminalControl.addWindow(secondWindow as unknown as BrowserWindow, (id) => recipes.has(id));
   expect(() => {
     terminalControl.addWindow(secondWindow as unknown as BrowserWindow);
   }).toThrow("already registered");
@@ -1480,6 +1481,23 @@ test("two windows share app terminals but cannot steal, resize, type into or det
     expect.any(String),
     expect.stringContaining("first window"),
   );
+  const recipe = await terminalControl.create({ ...spec, settingsRecipe: true });
+  expect(contents.send).not.toHaveBeenCalledWith("terminal:availability", [recipe], true, true);
+  expect(secondContents.send).not.toHaveBeenCalledWith(
+    "terminal:availability",
+    [recipe],
+    true,
+    true,
+  );
+  await expect(invoke("attach", [recipe], secondEvent)).rejects.toThrow("foreign terminal ID");
+  recipes.add(recipe);
+  await expect(invoke("attach", [recipe])).rejects.toThrow("foreign terminal ID");
+  await expect(invoke("attach", [recipe], secondEvent)).resolves.toBeUndefined();
+  pty(2).emitExit();
+  await vi.waitFor(() => {
+    expect(secondContents.send).toHaveBeenCalledWith("terminal:exit", recipe, 0);
+  });
+  expect(contents.send).not.toHaveBeenCalledWith("terminal:exit", recipe, 0);
   secondWindow.once.mock.calls[0]?.[1]();
   expect(terminalControl.runningCount).toBe(2);
   expect(pty(1).kill).not.toHaveBeenCalled();

@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { mkdir, readFile, writeFile } = require("node:fs/promises");
 const { execFileSync } = require("node:child_process");
 const { deadline, expect } = require("./test-policy.js");
-const { launchApp, boardPage, launchCheckoutShell } = require("./harness.js");
+const { evaluateSettings, launchApp, boardPage, launchCheckoutShell } = require("./harness.js");
 
 test("blank-window manual and terminals share the leftmost column geometry", async (context) => {
   const app = await launchApp(context, { fixture: "repository" });
@@ -44,7 +44,8 @@ test("blank-window manual and terminals share the leftmost column geometry", asy
         .readUInt32LE(),
     );
     for (const mode of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (colorMode) =>
           window.desktop.saveSetup({
             interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -183,7 +184,8 @@ test("Help Manual opens a contained offline guide and focuses the existing tile"
   }
   await page.evaluate(() => window.desktop.appMenu.execute("maximize"));
   for (const mode of ["light", "dark"]) {
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (colorMode) =>
         window.desktop.saveSetup({
           interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -342,7 +344,8 @@ test("bundled manual search supports keyboard navigation and section jumps", asy
     await key("/");
     await type("worktree");
     for (const mode of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (colorMode) =>
           window.desktop.saveSetup({
             interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,

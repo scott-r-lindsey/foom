@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { SidebarControls } from "../../../../src/renderer/board/sidebar-controls";
 import { setupState } from "../../../fixtures/setup";
 import type { SettingsPatch, SetupState } from "../../../../src/shared/setup";
+import type { SoundEdit } from "../../../../src/shared/sound-edit";
 const sink = vi.hoisted(() => ({
   configure: vi.fn(),
   alert: vi.fn(),
@@ -175,4 +176,24 @@ test("zoom wheel accumulates pixels, steps in both directions and stops at the e
     await settle(() => fireEvent.wheel(zoom, { deltaY, deltaMode: 2 }));
     expect(f.source.save).not.toHaveBeenCalled();
   }
+});
+
+test("board volume sends only its edited fields and leaves the latest Settings choices intact", async () => {
+  const f = fixture();
+  const sound = setupState().settings.sound;
+  const editSound = vi.fn((edit: SoundEdit) => {
+    const next = setupState({
+      sound: { ...sound, working: true, volume: edit.volume ?? sound.volume },
+    });
+    f.send(next);
+    return Promise.resolve(next);
+  });
+  const view = render(<SidebarControls source={{ ...f.source, editSound }} />);
+  await settle();
+  await settle(() => fireEvent.change(view.getByRole("slider"), { target: { value: "40" } }));
+  expect(editSound).toHaveBeenCalledExactlyOnceWith({ volume: 0.4 });
+  expect(f.source.save).not.toHaveBeenCalled();
+  expect((await f.source.state()).settings.sound.working).toBe(true);
+  await settle(() => fireEvent.click(view.getByRole("button", { name: "Zoom in" })));
+  expect(f.source.save).toHaveBeenCalledWith({ interfaceScale: 110 });
 });

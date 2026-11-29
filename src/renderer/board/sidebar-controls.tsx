@@ -1,3 +1,5 @@
+import { changedSound } from "../../shared/sound-edit";
+import type { SoundEdit } from "../../shared/sound-edit";
 import { useBackgroundErrors } from "./error-presentation";
 import { useEffect, useRef, useState } from "react";
 import { SCALES } from "../../shared/config-settings";
@@ -9,11 +11,13 @@ import { VolumeControl } from "../sound/volume-control";
 import { useWheelNotch } from "../wheel-notch";
 import { createAudioSink } from "../sound/web-audio";
 
-type FooterSource = Pick<SetupSource, "state" | "subscribe"> & Partial<Pick<SetupSource, "save">>;
+type FooterSource = Pick<SetupSource, "state" | "subscribe"> &
+  Partial<Pick<SetupSource, "save" | "editSound">>;
 export function SidebarControls({ source }: { source: FooterSource | undefined }) {
   const { report, clear } = useBackgroundErrors();
   const [settings, setSettings] = useState({ interfaceScale: 100, sound: DEFAULT_SOUND });
   const settingsRef = useRef(settings);
+  const soundEditsRef = useRef<SoundEdit>({});
   const pendingRef = useRef<SettingsPatch>(undefined);
   const savingRef = useRef(false);
   const sinkRef = useRef<AudioSink>(undefined);
@@ -60,6 +64,11 @@ export function SidebarControls({ source }: { source: FooterSource | undefined }
   }, [settings.sound.muted, settings.sound.volume]);
   const hasPending = () => Boolean(pendingRef.current);
   const save = async (patch: SettingsPatch) => {
+    if (patch.sound)
+      soundEditsRef.current = {
+        ...soundEditsRef.current,
+        ...changedSound(settingsRef.current.sound, patch.sound),
+      };
     settingsRef.current = { ...settingsRef.current, ...patch };
     setSettings(settingsRef.current);
     pendingRef.current = { ...pendingRef.current, ...patch };
@@ -69,7 +78,14 @@ export function SidebarControls({ source }: { source: FooterSource | undefined }
       const next: SettingsPatch = pendingRef.current;
       // Retain the optimistic patch through broadcasts from this save.
       try {
-        const saved = await source.save(next);
+        const sound = soundEditsRef.current;
+        soundEditsRef.current = {};
+        if (source.editSound && Object.keys(sound).length) await source.editSound(sound);
+        const saved = source.editSound
+          ? next.interfaceScale === undefined
+            ? await source.state()
+            : await source.save({ interfaceScale: next.interfaceScale })
+          : await source.save(next);
         clear("footer-preferences");
         if (pendingRef.current === next) {
           pendingRef.current = undefined;

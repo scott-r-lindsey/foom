@@ -8,7 +8,7 @@ import type { RepositoryRequirementsStore } from "./repository-requirements";
 import { type Hosts, HostSetupRefusal } from "./hosts";
 import { LaunchFailure, LocalLaunchRefusal } from "../../shared/launch-failure";
 import { LaunchArgumentSizeError } from "../../shared/agent-launch-values";
-import { AgentArgumentsError } from "../../shared/providers/arguments";
+import { AgentArgumentsError, parseAgentDefaults } from "../../shared/providers/arguments";
 import type { HostSetupFailureReason } from "../../shared/registered-hosts.d";
 import type { UpdateState } from "../../shared/updates";
 import type { ReadinessReport } from "../../shared/readiness";
@@ -21,8 +21,10 @@ import { agentProviders } from "../agents/providers/registry";
 import { bypassConsentIdentity, hasBypassArgument } from "../agents/default-arguments";
 import type { AgentId } from "../../shared/agents";
 import { isRecent, scanCodeFolder, suggestCodeFolders } from "./code-scan";
+import { verifyArgumentBaseline } from "../../shared/providers/arguments";
 import { hostRegistrationIdentity, parseSettingsPatch } from "./settings";
 import type { SettingsStore } from "./settings";
+import type { ArgumentBaseline } from "../../shared/setup";
 import type {
   CodeScan,
   CodeSuggestion,
@@ -284,7 +286,18 @@ export class Setup {
     });
   }
 
-  async save(value: unknown, themeDigest?: unknown): Promise<SetupState> {
+  editArguments(id: unknown, expected: unknown, args: unknown): Promise<SetupState> {
+    if (typeof id !== "string") throw new Error("Invalid agent");
+    const current = parseAgentDefaults({ [id]: expected })[id];
+    if (!current) throw new Error("Invalid prior arguments");
+    return this.save({ agentArguments: { [id]: args } }, undefined, { id, args: current });
+  }
+
+  async save(
+    value: unknown,
+    themeDigest?: unknown,
+    baseline?: ArgumentBaseline,
+  ): Promise<SetupState> {
     const patch = parseSettingsPatch(value);
     if (
       patch.registeredHosts !== undefined ||
@@ -304,13 +317,18 @@ export class Setup {
     }
     const saving = this.saving
       .catch(() => undefined)
-      .then(() => this.savePatch(patch, themeDigest));
+      .then(() => this.savePatch(patch, themeDigest, baseline));
     this.saving = saving;
     return saving;
   }
 
-  private async savePatch(patch: SettingsPatch, themeDigest: unknown): Promise<SetupState> {
+  private async savePatch(
+    patch: SettingsPatch,
+    themeDigest: unknown,
+    baseline?: ArgumentBaseline,
+  ): Promise<SetupState> {
     const before = this.deps.store.get();
+    if (baseline) verifyArgumentBaseline(before.agentArguments, baseline);
     if (isUserThemeId(patch.interfaceTheme) && patch.interfaceTheme !== before.interfaceTheme) {
       const offered = this.deps.themes?.().interface.find(({ id }) => id === patch.interfaceTheme);
       if (typeof themeDigest !== "string" || offered?.digest !== themeDigest)
@@ -368,27 +386,34 @@ export class Setup {
       }
     }
     if (patch.agentArguments) {
-      const acknowledged = { ...before.agentBypassAcknowledged };
-      const identities = { ...before.agentBypassIdentities };
+      const acknowledged: Record<string, boolean> = {};
+      const identities: Record<string, string> = {};
       for (const [agent, args] of Object.entries(patch.agentArguments)) {
         const identity = bypassConsentIdentity(agent);
-        if (identity && hasBypassArgument(agent, args) && identities[agent] !== identity) {
+        if (
+          identity &&
+          hasBypassArgument(agent, args) &&
+          before.agentBypassIdentities?.[agent] !== identity
+        ) {
           if (!(await this.deps.confirmBypass?.(agent, args)))
             throw new Error("Default arguments were not saved. Bypass disclosure was cancelled.");
           acknowledged[agent] = true;
           identities[agent] = identity;
         }
       }
-      patch.agentBypassAcknowledged = acknowledged;
-      patch.agentBypassIdentities = identities;
+      if (Object.keys(acknowledged).length) patch.agentBypassAcknowledged = acknowledged;
+      if (Object.keys(identities).length) patch.agentBypassIdentities = identities;
     }
+    if (baseline) verifyArgumentBaseline(this.deps.store.get().agentArguments, baseline);
     const settings =
       machineCurrent && patch.agentPermissions
         ? await this.deps.store.update({ agentPermissions: patch.agentPermissions }, machineCurrent)
-        : await this.deps.store.update(
-            patch,
-            ...(typeof themeDigest === "string" ? [themeDigest] : []),
-          );
+        : baseline
+          ? await this.deps.store.update(patch, undefined, baseline)
+          : await this.deps.store.update(
+              patch,
+              ...(typeof themeDigest === "string" ? [themeDigest] : []),
+            );
     this.deps.apply(settings);
     return this.state();
   }

@@ -1,5 +1,7 @@
+import { changedSound } from "../../shared/sound-edit";
+import type { SoundEdit } from "../../shared/sound-edit";
 import type { AgentPermissionLevel } from "../../shared/agent-permissions";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useBackgroundErrors } from "../board/error-presentation";
 import type { SoundSettings } from "../../shared/sound";
 import type { SetupState } from "../../shared/setup";
@@ -9,26 +11,40 @@ import { message } from "./message";
 
 /** View-local write ordering; main remains the persisted source of truth. */
 export function useSetupSaves(
-  source: Pick<SetupSource, "save" | "state" | "views">,
-  { setState, receiveState, pendingSoundRef, previewSettings }: ReturnType<typeof useSetupState>,
+  source: Pick<SetupSource, "save" | "state" | "views" | "editSound" | "editArguments">,
+  {
+    setState,
+    receiveState,
+    pendingSoundRef,
+    previewSettings,
+    state,
+  }: ReturnType<typeof useSetupState>,
   setError: (error: string) => void,
 ) {
   const { report: reportFailure, clear } = useBackgroundErrors();
   const argumentSaveRef = useRef<Promise<void>>(Promise.resolve());
   const queuedSoundRef = useRef<SoundSettings>(undefined);
+  const soundEdits = useRef<SoundEdit>({});
   const savingSoundRef = useRef(false);
-  useEffect(
-    () => () => {
-      // Submit the last edit before a reopened Settings view can save newer edits.
-      const sound = queuedSoundRef.current;
-      queuedSoundRef.current = undefined;
-      if (sound) void source.save({ sound }).catch(() => undefined);
-    },
-    [source],
-  );
+  const flushSound = useCallback(() => {
+    const sound = queuedSoundRef.current;
+    queuedSoundRef.current = undefined;
+    const edit = soundEdits.current;
+    soundEdits.current = {};
+    if (sound) void (source.editSound?.(edit) ?? source.save({ sound })).catch(() => undefined);
+  }, [source]);
+  useEffect(() => flushSound, [flushSound]);
   // Keep at most one sound save in flight and one latest edit behind it. The
   // queue drains even when Settings closes, so the final drag position is saved.
   const saveSound = async (sound: SoundSettings) => {
+    const changes = changedSound(pendingSoundRef.current ?? state.settings.sound, sound);
+    soundEdits.current = {
+      ...soundEdits.current,
+      ...changes,
+      ...(changes.choices
+        ? { choices: { ...soundEdits.current.choices, ...changes.choices } }
+        : {}),
+    };
     pendingSoundRef.current = sound;
     queuedSoundRef.current = sound;
     if (savingSoundRef.current) return;
@@ -42,7 +58,9 @@ export function useSetupSaves(
     while (nextSound) {
       let saved: SetupState | undefined;
       try {
-        saved = await source.save({ sound: nextSound });
+        const edit = soundEdits.current;
+        soundEdits.current = {};
+        saved = await (source.editSound?.(edit) ?? source.save({ sound: nextSound }));
         clear("sound-preferences");
       } catch {
         reportFailure("sound-preferences", "Unable to save sound preferences.");
@@ -77,11 +95,15 @@ export function useSetupSaves(
       },
     );
   };
-  const saveArguments = (id: string, args: readonly string[]) => {
+  const saveArguments = (id: string, args: readonly string[], expected?: readonly string[]) => {
     const saving = argumentSaveRef.current
       .catch(() => undefined)
       .then(async () => {
-        receiveState(await source.save({ agentArguments: { [id]: args } }));
+        const next =
+          expected && source.editArguments
+            ? await source.editArguments(id, expected, args)
+            : await source.save({ agentArguments: { [id]: args } });
+        receiveState(next);
       });
     argumentSaveRef.current = saving;
     return saving;
@@ -95,5 +117,5 @@ export function useSetupSaves(
       await source.save({ agentPermissions: { [scope]: { [agent]: level ? { level } : null } } }),
     );
   };
-  return { save, saveArguments, savePermission };
+  return { save, saveArguments, savePermission, flushSound };
 }

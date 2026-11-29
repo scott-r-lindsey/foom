@@ -13,6 +13,8 @@ const {
   installSoundSink,
   launchApp,
   openSettingsScreen,
+  waitForSettingsScreen,
+  evaluateSettings,
   removeAfterApps,
 } = require("./harness.js");
 
@@ -21,7 +23,7 @@ test("volume sliders keep the dragged value while sound saves settle", async (co
   fixtureCleanup(context).apps.unshift(async () => {
     await app.evaluate(() => globalThis.soundSaveRestore?.()).catch(() => {});
   });
-  const page = await boardPage(app);
+  const board = await boardPage(app);
   // Hold real persistence at the service boundary, then deliver its actual
   // settings broadcasts and replies after the pointer has moved farther.
   await app.evaluate(({ app }) => {
@@ -44,8 +46,7 @@ test("volume sliders keep the dragged value while sound saves settle", async (co
       return save.call(this, patch);
     };
   });
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Sound", exact: true }).click();
+  const page = await openSettingsScreen(board, "sound");
   const working = page.getByLabel("Working volume", { exact: true });
   await working.scrollIntoViewIfNeeded();
   const box = await working.boundingBox();
@@ -76,13 +77,14 @@ test("volume sliders keep the dragged value while sound saves settle", async (co
   await alerts.press("ArrowRight");
   await expect(alerts).toHaveValue("2");
   await alerts.press("Escape");
-  await expect(alerts).toHaveCount(0);
+
   await app.evaluate(() => globalThis.soundSaveGates.shift()());
   await expect.poll(() => app.evaluate(() => globalThis.soundSaveCount)).toBe(4);
   await app.evaluate(() => globalThis.soundSaveGates.shift()());
+  await expect.poll(() => page.isClosed()).toBe(true);
   await expect
     .poll(() =>
-      page.evaluate(async () => (await window.desktop.setupState()).settings.sound.alertVolume),
+      board.evaluate(async () => (await window.desktop.setupState()).settings.sound.alertVolume),
     )
     .toBe(0.02);
 });
@@ -105,7 +107,7 @@ test("recorded sounds refresh and preview user files while shell attention and c
   const page = await boardPage(app);
   await installSoundSink(page);
   // Working audio is enabled, but this plain shell must contribute no loop.
-  await page.evaluate(async () => {
+  await evaluateSettings(page, async () => {
     const { settings } = await window.desktop.setupState();
     await window.desktop.saveSetup({ sound: { ...settings.sound, working: true } });
   });
@@ -123,11 +125,13 @@ test("recorded sounds refresh and preview user files while shell attention and c
     `${process.platform === "win32" ? "& " : ""}"${process.execPath}" "${path.join(__dirname, "input-probe.js")}" "${marker}"; exit`,
   );
   await page.keyboard.press("Enter");
-  // Capture its ID before Settings detaches the view and stops output delivery.
+  // Capture its ID while the probe is attached to the board.
   await page.waitForFunction(() => typeof window.soundTerminal === "string");
-  // Hide the terminal before its verdict settles; settings keeps the source subscribed.
+  // Settings leaves the terminal view and its events connected.
   await boardCommand(app, ",", process.platform !== "darwin");
-  await page.getByRole("button", { name: "Sound", exact: true }).click();
+  const settings = await waitForSettingsScreen(page);
+  await installSoundSink(settings, false);
+  await settings.getByRole("button", { name: "Sound", exact: true }).click();
   await expect(page.locator(".board-row")).toHaveAttribute("data-state", "needs_input");
   // Silence must persist past the alert settling/debounce window.
   await page.waitForTimeout(2200);
@@ -151,28 +155,28 @@ test("recorded sounds refresh and preview user files while shell attention and c
   for (let i = 0; i < 4000; i++)
     sample.writeInt16LE(Math.round(2000 * Math.sin(i * 0.2)), 44 + i * 2);
   await writeFile(path.join(home, ".foom/config/sounds/done/test-bell.wav"), sample);
-  await expect(page.getByRole("option", { name: "Test bell", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
-  await page.getByRole("button", { name: "Sound", exact: true }).click();
-  await page.screenshot({
+  await expect(settings.getByRole("option", { name: "Test bell", exact: true })).toHaveCount(0);
+  await settings.getByRole("button", { name: "Terminal", exact: true }).click();
+  await settings.getByRole("button", { name: "Sound", exact: true }).click();
+  await settings.screenshot({
     path: evidencePath("sound-settings.png"),
   });
-  await page.getByLabel("Done sound", { exact: true }).selectOption("user:test-bell.wav");
+  await settings.getByLabel("Done sound", { exact: true }).selectOption("user:test-bell.wav");
   await expect
     .poll(() =>
       page.evaluate(async () => (await window.desktop.setupState()).settings.sound.choices.done),
     )
     .toEqual({ source: "user", file: "test-bell.wav" });
-  await page.getByRole("button", { name: "Preview done", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.soundTones)).toEqual([0.25]);
+  await settings.getByRole("button", { name: "Preview done", exact: true }).click();
+  await expect.poll(() => settings.evaluate(() => window.soundTones)).toEqual([0.25]);
   // The launch command queues exit after the probe, avoiding input before PowerShell
   // has resumed. Process exit is a Done verdict on every supported platform.
   await page.evaluate(() => window.desktop.input(window.soundTerminal, "q"));
   await expect(page.locator(".board-row")).toHaveAttribute("data-state", "shell");
   await expect(page.locator(".board-row")).toHaveAttribute("data-exited", "true");
   await page.waitForTimeout(2200);
-  assert.deepEqual(await page.evaluate(() => window.soundTones), [0.25]);
-  await page.getByLabel("Alerts on", { exact: true }).uncheck();
+  assert.deepEqual(await settings.evaluate(() => window.soundTones), [0.25]);
+  await settings.getByLabel("Alerts on", { exact: true }).uncheck();
   await expect
     .poll(() =>
       page.evaluate(async () => (await window.desktop.setupState()).settings.sound.alerts),
@@ -276,20 +280,24 @@ test("sidebar footer zoom and master volume stay synchronized and presets are ab
       page.evaluate(async () => (await window.desktop.setupState()).settings.sound.volume),
     )
     .toBe(0.05);
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Sound", exact: true }).click();
-  const settingsVolume = page
+  const settings = await openSettingsScreen(page, "sound");
+  const settingsVolume = settings
     .locator(".sound-controls")
     .getByRole("slider", { name: "Volume", exact: true });
   await expect(settingsVolume).toHaveValue("5");
   await settingsVolume.press("End");
   await expect(volume).toHaveValue("100");
-  await page.locator(".sound-controls").getByRole("button", { name: "Mute", exact: true }).click();
+  await settings
+    .locator(".sound-controls")
+    .getByRole("button", { name: "Mute", exact: true })
+    .click();
   await expect(footer.getByRole("button", { name: "Unmute", exact: true })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await settings.keyboard.press("Escape");
+  await expect.poll(() => settings.isClosed()).toBe(true);
   await footer.getByRole("button", { name: "Unmute", exact: true }).click();
   for (const colorMode of ["dark", "light"]) {
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (colorMode) =>
         window.desktop.saveSetup({
           interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -345,13 +353,13 @@ test("secondary window forwards Refusal through windows:refuse to the audio owne
   const app = await launchApp(context, { fixture: "empty-board" });
   const first = await boardPage(app);
   await installSoundSink(first);
-  await first.evaluate(async () => {
+  await evaluateSettings(first, async () => {
     const state = await window.desktop.setupState();
     await window.desktop.saveSetup({
       sound: { ...state.settings.sound, alerts: true, alertVolume: 0.5, muted: false, volume: 1 },
     });
-    await window.desktop.appMenu.execute("new-window");
   });
+  await first.evaluate(() => window.desktop.appMenu.execute("new-window"));
   let second;
   await expect
     .poll(() => {

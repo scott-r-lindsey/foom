@@ -1383,6 +1383,16 @@ test("permission preferences merge by scope and are purged when a host is remove
     expect(() => parseSettingsPatch({ agentPermissions: invalid })).toThrow("Invalid settings");
 });
 
+test("profile-only argument baselines reject a stale queued edit", async () => {
+  const store = await SettingsStore.open(await directory());
+  await store.update({ agentArguments: { codex: ["old"] } });
+  const baseline = { id: "codex", args: ["old"] };
+  const first = store.update({ agentArguments: { codex: ["first"] } }, undefined, baseline);
+  const stale = store.update({ agentArguments: { codex: ["second"] } }, undefined, baseline);
+  await expect(stale).rejects.toThrow("foom-error:settings-edit-conflict");
+  expect((await first).agentArguments["codex"]).toEqual(["first"]);
+});
+
 test("concurrent permission edits cannot commit a scope the profile parser rejects", async () => {
   const root = await directory();
   const store = await SettingsStore.open(root);

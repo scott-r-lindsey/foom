@@ -6,8 +6,10 @@ const { mkdir, mkdtemp, readFile, realpath, writeFile } = require("node:fs/promi
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   assertAccessible,
-  boardCommand,
+  openSettingsScreen,
+  closeSettingsScreen,
   boardPage,
   launchApp,
   removeAfterApps,
@@ -94,25 +96,25 @@ process.stdin.on("data", (key) => {
   // 2. It writes a theme and validates the folder with the bundled CLI.
   await page.evaluate((id) => window.desktop.input(id, "t"), id);
   await expect.poll(tail).toContain("validate exit=0");
-  await boardCommand(app, ",", process.platform !== "darwin");
-  const sections = page.getByRole("navigation", { name: "Settings sections" });
+  const settings = await openSettingsScreen(page, "config");
+  const sections = settings.getByRole("navigation", { name: "Settings sections" });
   await sections.getByRole("button", { name: "Foom config", exact: true }).click();
   // Nothing needs the user, so the section lists nothing beyond the folder.
-  await expect(page.getByRole("button", { name: "Open folder", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Recent changes" })).toHaveCount(0);
-  const problems = page.getByRole("list", { name: "Rejected files" });
+  await expect(settings.getByRole("button", { name: "Open folder", exact: true })).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "Recent changes" })).toHaveCount(0);
+  const problems = settings.getByRole("list", { name: "Rejected files" });
   await expect(problems).toHaveCount(0);
   await sections.getByRole("button", { name: "Appearance", exact: true }).click();
-  await page.getByRole("button", { name: /^Theme / }).click();
-  await expect(page.getByRole("menuitemradio", { name: "Agent", exact: true })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await settings.getByRole("button", { name: /^Theme / }).click();
+  await expect(settings.getByRole("menuitemradio", { name: "Agent", exact: true })).toBeVisible();
+  await settings.keyboard.press("Escape");
 
   // 3. An invalid theme is rejected and the last good colors stay.
   await page.evaluate((id) => window.desktop.input(id, "i"), id);
   await sections.getByRole("button", { name: "Foom config", exact: true }).click();
   const rejected = problems.getByRole("listitem").filter({ hasText: "themes/agent.json" });
   await expect(rejected).toContainText("$.colors.accent: not-a-color");
-  const catalog = await page.evaluate(() => window.desktop.listThemes());
+  const catalog = await settings.evaluate(() => window.desktop.listThemes());
   assert.equal(
     catalog.interface.find((entry) => entry.theme.name === "Agent").theme.colors.accent,
     palette.colors.accent,
@@ -120,9 +122,10 @@ process.stdin.on("data", (key) => {
 
   // 4. Turning off the needs-you sound is held; Keep it on restores the file.
   await page.evaluate((id) => window.desktop.input(id, "s"), id);
-  const banner = page.getByRole("region", { name: "Change waiting for approval" });
+  const banner = settings.getByRole("region", { name: "Change waiting for approval" });
   await expect(banner).toContainText("An agent wants to turn off the needs-you sound");
   await expect(banner).toHaveCSS("border-top-color", /rgb/);
+  await closeSettingsScreen(settings);
   await page.locator(".config-gear").click();
   await expect(page.locator(".config-dock")).toContainText("Needs you");
   await expect(gear).toHaveAttribute("aria-label", /needs you/);
@@ -162,8 +165,10 @@ process.stdin.on("data", (key) => {
     (await page.evaluate(() => window.desktop.setupState())).settings.sound.alerts,
     true,
   );
-  await banner.getByRole("button", { name: "Keep it on" }).click();
-  await expect(banner).toHaveCount(0);
+  const reopened = await openSettingsScreen(page, "config");
+  const pending = reopened.getByRole("region", { name: "Change waiting for approval" });
+  await pending.getByRole("button", { name: "Keep it on" }).click();
+  await expect(pending).toHaveCount(0);
   const restored = JSON.parse(await readFile(path.join(folder, "settings.json"), "utf8"));
   assert.notEqual(restored.sound?.alerts, false);
 
@@ -172,7 +177,13 @@ process.stdin.on("data", (key) => {
   await expect
     .poll(() => readFile(path.join(folder, "themes/agent.json"), "utf8"))
     .toBe(JSON.stringify(good));
-  await expect(rejected).toHaveCount(0);
+  await expect(
+    reopened
+      .getByRole("list", { name: "Rejected files" })
+      .getByRole("listitem")
+      .filter({ hasText: "themes/agent.json" }),
+  ).toHaveCount(0);
+  await closeSettingsScreen(reopened);
   await assert.rejects(require("node:fs/promises").access(path.join(folder, ".git")));
   await assertAccessible(page);
 });
@@ -374,7 +385,7 @@ test("fresh profiles adopt shared config without resetting a running profile", {
     args: [`--user-data-dir=${profileA}`],
   });
   const pageA = await boardPage(a);
-  await pageA.evaluate(() =>
+  await evaluateSettings(pageA, () =>
     window.desktop.saveSetup({
       interfaceTheme: "eclipse-dark",
       terminalFontSize: 19,
@@ -449,7 +460,7 @@ test("start:fresh state isolation keeps config and worktrees inside its temporar
     (await page.evaluate(() => window.desktop.setupState())).worktreeRoot,
     path.join(profile, ".foom", "worktrees"),
   );
-  await page.evaluate(() => window.desktop.saveSetup({ interfaceTheme: "eclipse-dark" }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ interfaceTheme: "eclipse-dark" }));
   assert.equal(
     JSON.parse(await readFile(path.join(profile, ".foom", "config", "settings.json"), "utf8"))
       .interfaceTheme,

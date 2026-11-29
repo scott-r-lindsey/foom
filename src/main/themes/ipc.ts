@@ -6,6 +6,7 @@ export function attachThemes(
   window: BrowserWindow,
   library: ThemeLibrary,
   ipc: WindowIpc = ipcMain,
+  url = "app://bundle/index.html",
 ): () => void {
   const channels = ["theme:list", "theme:open-folder"];
   for (const channel of channels)
@@ -14,7 +15,7 @@ export function attachThemes(
         event.sender !== window.webContents ||
         !event.senderFrame ||
         event.senderFrame !== event.sender.mainFrame ||
-        event.senderFrame.url !== "app://bundle/index.html"
+        event.senderFrame.url !== url
       )
         throw new Error("Untrusted IPC sender");
       if (

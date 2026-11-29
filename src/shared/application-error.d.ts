@@ -10,6 +10,7 @@ export type ApplicationErrorCode =
   | "launch-cancel-incomplete"
   | "preview-file-unreadable"
   | "preview-image-invalid"
+  | "settings-edit-conflict"
   | "operation-failed"
   | "session-has-children"
   | "agent-permission-conflict"

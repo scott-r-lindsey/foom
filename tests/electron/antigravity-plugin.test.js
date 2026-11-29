@@ -6,6 +6,7 @@ const { mkdir, mkdtemp, writeFile, readFile, rm, access } = require("node:fs/pro
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   assertAccessible,
   boardPage,
   confirmationPage,
@@ -145,7 +146,8 @@ async function checkCollapsedDisclosure(board, dialog, operation, captureScreens
   if (captureScreenshots && process.env.FOOM_AGY_SCREENSHOTS) {
     await mkdir(evidencePath("agy_screenshots"), { recursive: true });
     for (const mode of ["light", "dark"]) {
-      await board.evaluate(
+      await evaluateSettings(
+        board,
         (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
         `eclipse-${mode}`,
       );
@@ -342,6 +344,7 @@ for (const firstRun of [false, true]) {
       env: { HOME: home, PATH: bin },
     });
     const page = await boardPage(app);
+    let settings = page;
     if (!firstRun && process.env.FOOM_AGY_SCREENSHOTS) {
       await app.evaluate(({ BrowserWindow }) => {
         const board = BrowserWindow.getAllWindows().find(
@@ -361,26 +364,25 @@ for (const firstRun of [false, true]) {
         .toBe(true);
       await page.getByRole("button", { name: "Re-check This computer", exact: true }).click();
     } else {
-      await openSettingsScreen(page);
-      await page.getByRole("button", { name: "Agents", exact: true }).click();
-      await page.getByRole("tab", { name: "Machines", exact: true }).click();
-      await expect(page.getByText("Plugin available", { exact: true })).toBeVisible();
+      settings = await openSettingsScreen(page, "agents");
+      await settings.getByRole("tab", { name: "Machines", exact: true }).click();
+      await expect(settings.getByText("Plugin available", { exact: true })).toBeVisible();
     }
-    const agyRow = page
+    const agyRow = settings
       .locator(".agent-card")
-      .filter({ has: page.getByText("Antigravity", { exact: true }) });
+      .filter({ has: settings.getByText("Antigravity", { exact: true }) });
     await expect(agyRow.getByRole("button", { name: "Screen rules", exact: true })).toBeVisible();
     await expect(agyRow.getByText("Screen rules active", { exact: true })).toBeVisible();
     await agyRow.getByRole("button", { name: "Install", exact: true }).click();
-    let disclosure = await confirmationPage(app);
-    await checkCollapsedDisclosure(page, disclosure, "install", !firstRun);
+    let disclosure = await confirmationPage(app, /Install Antigravity plugin/);
+    await checkCollapsedDisclosure(settings, disclosure, "install", !firstRun);
     await expect(disclosure.locator("details").nth(1).locator("summary")).toContainText(
       "agy · ~/.gemini/config/plugins/foom · not-installed",
     );
     await expect(disclosure.getByText(/Foom MCP server only in Foom launches/u)).toBeVisible();
     await expect(disclosure.getByText(/agy plugin uninstall foom/u)).toBeVisible();
     await disclosure.getByRole("button", { name: "Cancel" }).click();
-    await expect(page.getByText("Plugin available", { exact: true })).toHaveCount(0);
+    await expect(settings.getByText("Plugin available", { exact: true })).toHaveCount(0);
     await expect(agyRow.getByRole("button", { name: "Install", exact: true })).toBeEnabled();
     await expect
       .poll(() =>
@@ -392,13 +394,13 @@ for (const firstRun of [false, true]) {
       )
       .toBe(true);
     await agyRow.getByRole("button", { name: "Install", exact: true }).click();
-    disclosure = await confirmationPage(app);
+    disclosure = await confirmationPage(app, /Install Antigravity plugin/);
     await disclosure.getByRole("button", { name: "Install", exact: true }).click();
     await disclosure.getByRole("button", { name: "Done", exact: true }).click();
-    await expect(page.getByText("Plugin · installed", { exact: true })).toBeVisible();
+    await expect(settings.getByText("Plugin · installed", { exact: true })).toBeVisible();
     await expect(agyRow.getByRole("button", { name: "Hooks", exact: true })).toBeVisible();
     if (!firstRun) {
-      const capture = async (name, target = page) => {
+      const capture = async (name, target = settings) => {
         if (!process.env.FOOM_AGY_SCREENSHOTS) return;
         await mkdir(evidencePath("agy_screenshots"), { recursive: true });
         await target.screenshot({
@@ -411,7 +413,10 @@ for (const firstRun of [false, true]) {
       await capture("installed-reinstall");
       const metadataFile = path.join(home, ".gemini/config/plugins/foom/plugin.json");
       const scan = async () => {
-        const recheck = page.getByRole("button", { name: "Re-check This computer", exact: true });
+        const recheck = settings.getByRole("button", {
+          name: "Re-check This computer",
+          exact: true,
+        });
         await recheck.click();
         // A subscribed status can arrive before its command finishes. Keep the
         // fixture unchanged until the scan has released the action controls.
@@ -435,7 +440,7 @@ for (const firstRun of [false, true]) {
         disclosure.getByRole("heading", { name: "Reinstall Antigravity plugin?", exact: true }),
       ).toBeVisible();
       await expect(disclosure.getByText(/Reinstall first uninstalls/u)).toBeVisible();
-      await checkCollapsedDisclosure(page, disclosure, "reinstall");
+      await checkCollapsedDisclosure(settings, disclosure, "reinstall");
       await capture("reinstall-pending", disclosure);
       await disclosure.getByRole("button", { name: "Reinstall plugin", exact: true }).click();
       await disclosure.getByRole("button", { name: "Done", exact: true }).click();
@@ -446,7 +451,7 @@ for (const firstRun of [false, true]) {
       await capture("missing-observer-update");
       await agyRow.getByRole("button", { name: "Update", exact: true }).click();
       disclosure = await confirmationPage(app);
-      await checkCollapsedDisclosure(page, disclosure, "update");
+      await checkCollapsedDisclosure(settings, disclosure, "update");
       await disclosure.getByRole("button", { name: "Update", exact: true }).click();
       await disclosure.getByRole("button", { name: "Done", exact: true }).click();
       await expect(agyRow.getByText("Plugin · installed", { exact: true })).toBeVisible();
@@ -572,7 +577,7 @@ for (const firstRun of [false, true]) {
           ?.worktree,
     );
     await expect(access(path.join(launched, "planted-marker"))).rejects.toThrow();
-    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await settings.getByRole("button", { name: "Remove", exact: true }).click();
     disclosure = await confirmationPage(app);
     await disclosure.getByRole("button", { name: "Remove", exact: true }).click();
     await disclosure.getByRole("button", { name: "Done", exact: true }).click();
@@ -642,18 +647,18 @@ test("Antigravity plugin MCP inherits an owned child's read-only role", {
     expect(response.status).toBe(200);
     return (await response.json()).result;
   };
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
-  await page.getByRole("tab", { name: "Machines", exact: true }).click();
-  const agyRow = page
+  const settings = await openSettingsScreen(page, "agents");
+  await settings.getByRole("tab", { name: "Machines", exact: true }).click();
+  const agyRow = settings
     .locator(".agent-card")
-    .filter({ has: page.getByText("Antigravity", { exact: true }) });
+    .filter({ has: settings.getByText("Antigravity", { exact: true }) });
   await agyRow.getByRole("button", { name: "Install", exact: true }).click();
   const install = await confirmationPage(app);
   await install.getByRole("button", { name: "Install", exact: true }).click();
   await install.getByRole("button", { name: "Done", exact: true }).click();
   await expect(agyRow.getByText("Plugin · installed", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Close settings (Esc)" }).click();
+  await settings.keyboard.press("Escape");
+  await expect.poll(() => settings.isClosed()).toBe(true);
   const parentId = (await call("whoami")).terminalId;
   const row = page
     .locator(".session-entry")
@@ -724,12 +729,11 @@ for (const mode of ["light", "dark"]) {
       env: { HOME: home, PATH: bin },
     });
     const page = await boardPage(app);
-    await openSettingsScreen(page);
-    await page.getByRole("button", { name: "Agents", exact: true }).click();
-    await page.getByRole("tab", { name: "Machines", exact: true }).click();
-    const row = page
+    const settings = await openSettingsScreen(page, "agents");
+    await settings.getByRole("tab", { name: "Machines", exact: true }).click();
+    const row = settings
       .locator(".agent-card")
-      .filter({ has: page.getByText("Antigravity", { exact: true }) });
+      .filter({ has: settings.getByText("Antigravity", { exact: true }) });
     const hold = path.join(plugins, "hold-install");
     await writeFile(hold, "");
     await row.getByRole("button", { name: "Install", exact: true }).click();
@@ -739,7 +743,7 @@ for (const mode of ["light", "dark"]) {
     } catch (error) {
       console.info(
         "Plugin consent diagnostics",
-        await page.getByRole("alert").allTextContents(),
+        await settings.getByRole("alert").allTextContents(),
         await dialog.locator("body").innerText(),
         await app.evaluate(({ BrowserWindow }) =>
           BrowserWindow.getAllWindows().map((window) => ({
@@ -787,7 +791,7 @@ for (const mode of ["light", "dark"]) {
     await dialog.getByRole("button", { name: "Done", exact: true }).click();
     await expect(row.getByRole("status")).toContainText("Uninstalled the old version");
     await expect(row.getByRole("button", { name: "Install", exact: true })).toBeEnabled();
-    await page.getByRole("button", { name: "Re-check This computer", exact: true }).click();
+    await settings.getByRole("button", { name: "Re-check This computer", exact: true }).click();
     await expect(row.getByRole("status")).toHaveCount(0);
   });
 }

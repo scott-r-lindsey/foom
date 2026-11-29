@@ -8,6 +8,7 @@ const { mkdir, mkdtemp, readFile, realpath, writeFile } = require("node:fs/promi
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   assertConfirmationFocus,
   boardPage,
   confirmationPage,
@@ -505,7 +506,8 @@ test("group cleanup reviews untracked files and removes detached checkouts insid
   await expect(confirmation.getByRole("button", { name: "Cancel" })).toBeFocused();
   await mkdir(evidencePath("screenshots-729"), { recursive: true });
   for (const colorMode of ["light", "dark"]) {
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (colorMode) =>
         window.desktop.saveSetup({
           interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -1188,7 +1190,8 @@ test("zero merged cleanup eligibility opens the kept review and refreshes while 
 
   if (process.env.FOOM_SCREENSHOTS === "1") {
     for (const mode of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
         mode,
       );

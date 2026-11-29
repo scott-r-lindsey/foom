@@ -38,17 +38,19 @@ await writeFile(
   JSON.stringify({ source: sourceRevision }),
 );
 // Inline the pure board registry: the sandbox loader still requires only Electron.
-await bundleBuild({
-  entryPoints: [join(root, "src/preload/preload.ts")],
-  bundle: true,
-  platform: "browser",
-  format: "cjs",
-  external: ["electron"],
-  outfile: join(root, "build/preload/preload.js"),
-});
+for (const name of ["preload", "settings"])
+  await bundleBuild({
+    entryPoints: [join(root, "src/preload/preload.ts")],
+    define: { FOOM_SETTINGS_PRELOAD: JSON.stringify(name === "settings") },
+    bundle: true,
+    platform: "browser",
+    format: "cjs",
+    external: ["electron"],
+    outfile: join(root, "build/preload", `${name}.js`),
+  });
 
 await mkdir(new URL("../build/renderer/", import.meta.url), { recursive: true });
-for (const asset of ["index.html", "confirmation.html", "tokens.css"]) {
+for (const asset of ["index.html", "settings.html", "confirmation.html", "tokens.css"]) {
   await copyFile(
     new URL(
       `../src/renderer/${asset.endsWith(".html") ? asset : `styles/${asset}`}`,

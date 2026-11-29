@@ -11,6 +11,7 @@ export function attachConfig(
   service: Pick<ConfigService, "status" | "decide" | "folder">,
   ipc: WindowIpc = ipcMain,
   openPath: (path: string) => Promise<string> = (path) => shell.openPath(path),
+  url = "app://bundle/index.html",
 ): () => void {
   for (const channel of CHANNELS)
     ipc.handle(channel, async (event, ...args: unknown[]) => {
@@ -18,7 +19,7 @@ export function attachConfig(
         event.sender !== window.webContents ||
         !event.senderFrame ||
         event.senderFrame !== event.sender.mainFrame ||
-        event.senderFrame.url !== "app://bundle/index.html"
+        event.senderFrame.url !== url
       )
         throw new Error("Untrusted IPC sender");
       const expected = channel === "config:decide" ? 2 : 0;

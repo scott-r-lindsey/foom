@@ -1,3 +1,5 @@
+import { verifyArgumentBaseline } from "../../shared/providers/arguments";
+import type { ArgumentBaseline } from "../../shared/setup";
 import { ApplicationError } from "../../shared/application-errors";
 import { ConfigCatalog } from "./catalog";
 import { ConfigFiles, decode, ignore, MAX_CONFIG_FILE_BYTES, settle } from "./files";
@@ -961,7 +963,7 @@ export class ConfigService {
   }
 
   /** Settings UI writes go through the same file. */
-  write(patch: ConfigSettings, themeDigest?: string): Promise<void> {
+  write(patch: ConfigSettings, themeDigest?: string, baseline?: ArgumentBaseline): Promise<void> {
     return this.serial(async () => {
       const before = effective(this.deps.defaults, this.applied.values);
       const requested = patch.interfaceTheme;
@@ -977,6 +979,7 @@ export class ConfigService {
         const proposal = current ? await this.inspectSettings(current) : null;
         const committed = await this.files.withSettingsLock(async () => {
           if (current && !(await this.matchesSettings(current, proposal?.selection))) return false;
+          if (baseline) verifyArgumentBaseline(proposal?.values.agentArguments, baseline);
           await this.writeSettingsLocked(
             patch,
             proposal,

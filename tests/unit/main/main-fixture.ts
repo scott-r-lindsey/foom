@@ -281,6 +281,7 @@ vi.mock("../../../src/main/confirmations/approvals", () => ({
 vi.mock("../../../src/main/confirmations/trusted-dialog", () => ({
   TrustedDialog: class {
     refresh = vi.fn();
+    cancelOwnerActions = vi.fn();
     consumeLocalFocusReturn = mock.confirmLocalFocusReturn;
     openApprovals = vi.fn();
     request: (content: unknown, signal?: AbortSignal) => Promise<boolean>;
@@ -305,6 +306,7 @@ import type { ConfigSettings } from "../../../src/shared/config";
 import type { BrowserWindowConstructorOptions, Input } from "electron";
 
 import type * as setupModule from "../../../src/main/setup/setup";
+import type { attachSetup } from "../../../src/main/setup/setup-ipc";
 
 import { beforeEach, expect, vi } from "vitest";
 
@@ -392,6 +394,7 @@ vi.mock("../../../src/main/workspace/workspace", () => ({
 
 vi.mock("../../../src/main/workspace/workspace-ipc", () => ({
   attachWorkspace: mock.attachWorkspace,
+  attachAgentSettings: vi.fn(() => vi.fn()),
 }));
 
 vi.mock("../../../src/main/agents/hook-receiver", () => ({
@@ -417,6 +420,7 @@ vi.mock("../../../src/main/setup/setup", async (original) => ({
     readiness = () => Promise.resolve({ git: "ready", platform: "linux", forges: [] });
     readinessView = this.readiness;
     refresh = mock.setupRefresh;
+    cancelHostTrust = vi.fn();
     constructor(deps: ConstructorParameters<typeof setupModule.Setup>[0]) {
       mock.setup.deps = deps;
     }
@@ -450,6 +454,9 @@ const mock = vi.hoisted(() => {
       send: vi.fn(),
       copy: vi.fn(),
       paste: vi.fn(),
+      focus: vi.fn(),
+      reload: vi.fn(),
+      reloadIgnoringCache: vi.fn(),
       setZoomFactor: vi.fn(),
       setWindowOpenHandler: vi.fn<(handler: () => { action: "deny" }) => void>(),
       on: vi.fn(
@@ -533,10 +540,18 @@ const mock = vi.hoisted(() => {
     setBackgroundColor = window.setBackgroundColor;
     loadURL = window.loadURL;
     constructor(options: BrowserWindowConstructorOptions) {
-      if (this.id > 1)
-        this.webContents = { ...window.webContents, mainFrame: { url: "app://bundle/index.html" } };
+      if (this.id > 1) {
+        const url =
+          options.title === "Foom Settings"
+            ? "app://bundle/settings.html"
+            : "app://bundle/index.html";
+        this.webContents = { ...window.webContents, mainFrame: { url }, getURL: () => url };
+      }
       instances.push(this);
       construct(options);
+    }
+    static getFocusedWindow() {
+      return undefined;
     }
     static getAllWindows() {
       return state.windows;
@@ -647,7 +662,7 @@ const mock = vi.hoisted(() => {
     reloadThemes: vi.fn(() => Promise.resolve()),
     catalog,
     setupIpc: { dispose: vi.fn(), zoom: vi.fn<(direction: string) => Promise<void>>() },
-    attachSetup: vi.fn<(...args: unknown[]) => unknown>(),
+    attachSetup: vi.fn<typeof attachSetup>(),
     loadPlacements: vi.fn<() => Promise<WindowPlacement[]>>(() => Promise.resolve([])),
     savePlacements: vi.fn<
       (_userData: string, placements: readonly WindowPlacement[]) => Promise<void>

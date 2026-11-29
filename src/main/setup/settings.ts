@@ -1,3 +1,4 @@
+import { verifyArgumentBaseline } from "../../shared/providers/arguments";
 import { isDeepStrictEqual } from "node:util";
 import type { ThemeApproval } from "../../shared/theme-bitmap";
 import { parseAgentDefaults as parseStoredAgentDefaults } from "../../shared/providers/arguments";
@@ -28,7 +29,7 @@ import { renameSync } from "node:fs";
 import { link, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { validAgentId } from "../../shared/providers/catalog";
-import type { Settings, SettingsPatch } from "../../shared/setup";
+import type { ArgumentBaseline, Settings, SettingsPatch } from "../../shared/setup";
 
 /** Twice the theme folder limit, so renames settle before old entries are removed. */
 const MAX_THEME_DIGESTS = 100;
@@ -247,7 +248,11 @@ export function parseSettingsPatch(value: unknown): SettingsPatch {
 }
 
 /** Writes the agent-editable part to `~/.foom/config/settings.json` once attached. */
-export type ConfigWriter = (patch: ConfigSettings, themeDigest?: string) => Promise<void>;
+export type ConfigWriter = (
+  patch: ConfigSettings,
+  themeDigest?: string,
+  baseline?: ArgumentBaseline,
+) => Promise<void>;
 
 const CONFIG_DEFAULTS: ConfigSettings = Object.fromEntries(
   CONFIG_SETTINGS.map((key) => [key, DEFAULT_SETTINGS[key]]),
@@ -528,12 +533,17 @@ export class SettingsStore {
   }
 
   /** Host observations and machine permission choices may be superseded before commit. */
-  update(patch: SettingsPatch, themeDigest?: string): Promise<Settings>;
+  update(
+    patch: SettingsPatch,
+    themeDigest?: string,
+    baseline?: ArgumentBaseline,
+  ): Promise<Settings>;
   update(patch: RegisteredHostsPatch, canCommit: (() => boolean) | undefined): Promise<Settings>;
   update(patch: AgentPermissionsPatch, canCommit: () => boolean): Promise<Settings>;
   async update(
     patch: SettingsPatch,
     themeDigestOrGuard?: string | (() => boolean),
+    baseline?: ArgumentBaseline,
   ): Promise<Settings> {
     const canCommit = typeof themeDigestOrGuard === "function" ? themeDigestOrGuard : undefined;
     const themeDigest = typeof themeDigestOrGuard === "string" ? themeDigestOrGuard : undefined;
@@ -558,15 +568,29 @@ export class SettingsStore {
     const profile: SettingsPatch = {};
     for (const [key, value] of Object.entries(structuredClone(snapshot)))
       Object.assign(this.writer && isConfigSetting(key) ? config : profile, { [key]: value });
-    if (this.writer && Object.keys(config).length)
-      await this.writer(config, ...(themeDigest ? [themeDigest] : []));
+    if (this.writer && Object.keys(config).length) {
+      if (baseline) await this.writer(config, themeDigest, baseline);
+      else await this.writer(config, ...(themeDigest ? [themeDigest] : []));
+    }
     if (Object.keys(config).length && !Object.keys(profile).length) return this.committedSettings;
     await this.write(() => {
       const argumentsPatch = profile.agentArguments;
+      if (baseline && argumentsPatch)
+        verifyArgumentBaseline(this.settings.agentArguments, baseline);
       const agentArguments = argumentsPatch
         ? parseStoredAgentDefaults({ ...this.settings.agentArguments, ...argumentsPatch })
         : this.settings.agentArguments;
       const next = { ...this.settings, ...profile, agentArguments };
+      if (profile.agentBypassAcknowledged)
+        next.agentBypassAcknowledged = {
+          ...this.settings.agentBypassAcknowledged,
+          ...profile.agentBypassAcknowledged,
+        };
+      if (profile.agentBypassIdentities)
+        next.agentBypassIdentities = {
+          ...this.settings.agentBypassIdentities,
+          ...profile.agentBypassIdentities,
+        };
       if (profile.registeredHosts) {
         const current = new Map(this.settings.registeredHosts?.map((host) => [host.host, host]));
         for (const host of profile.registeredHosts) {

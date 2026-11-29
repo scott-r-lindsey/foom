@@ -9,11 +9,11 @@ const { afterEach } = require("node:test");
 const { deadline, expect } = require("./test-policy.js");
 const {
   assertAccessible,
-  boardCommand,
   boardPage,
   confirmationPage,
   launchApp,
   openSettingsScreen,
+  closeSettingsScreen,
   quitAndWait,
   removeAfterApps,
 } = require("./harness.js");
@@ -193,6 +193,7 @@ test("every interface theme applies live to native chrome and passes axe on boar
 }, async (context) => {
   const app = await launchApp(context, { fixture: "running-shell" });
   const page = await boardPage(app);
+  const settings = await openSettingsScreen(page, "appearance");
   const choices = [
     ["eclipse-light", "Eclipse Light", "light", "#f3f0fa"],
     ["eclipse-dark", "Eclipse Dark", "dark", "#05040a"],
@@ -203,13 +204,10 @@ test("every interface theme applies live to native chrome and passes axe on boar
     ["midnight-indigo", "Midnight Indigo", "dark", "#101027"],
   ];
   for (const [id, name, base, background] of choices) {
-    await boardCommand(app, ",", process.platform !== "darwin");
-    await page.getByRole("button", { name: "Appearance", exact: true }).click();
-    await chooseTheme(page, name);
-    await expect(page.getByRole("button", { name: `Theme ${name}`, exact: true })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
+    await chooseTheme(settings, name);
+    await expect(
+      settings.getByRole("button", { name: `Theme ${name}`, exact: true }),
+    ).toHaveAttribute("aria-expanded", "false");
     await expect
       .poll(() =>
         page.evaluate(async () => (await window.desktop.setupState()).settings.interfaceTheme),
@@ -230,14 +228,14 @@ test("every interface theme applies live to native chrome and passes axe on boar
       background,
     );
     await expect(
-      page.getByRole("list", { name: "Terminal status previews" }).getByRole("listitem"),
+      settings.getByRole("list", { name: "Terminal status previews" }).getByRole("listitem"),
     ).toHaveCount(5);
     const expectedHighlight = {
       "deep-field": "#6cc7ff",
       graphite: "#9fb1c7",
       moonlight: "#2f5fbf",
     }[id];
-    const colors = await page.evaluate(() => {
+    const colors = await settings.evaluate(() => {
       const root = getComputedStyle(document.documentElement);
       const preview = document.querySelector(".interface-theme-preview");
       const working = preview.querySelector('[data-state="working"] .board-light');
@@ -254,15 +252,16 @@ test("every interface theme applies live to native chrome and passes axe on boar
         highlightRgb: cssColor(highlight),
         accentRgb: cssColor(accent),
         working: getComputedStyle(working).backgroundColor,
-        brand: getComputedStyle(document.querySelector(".wordmark")).color,
         inkRgb: cssColor(root.getPropertyValue("--ink").trim()),
       };
     });
     assert.equal(colors.highlight, expectedHighlight ?? colors.accent);
     assert.equal(colors.working, colors.accentRgb);
-    assert.equal(colors.brand, colors.inkRgb);
-    await assertAccessible(page);
-    await page.keyboard.press("Escape");
+    assert.equal(
+      await page.locator(".wordmark").evaluate((node) => getComputedStyle(node).color),
+      colors.inkRgb,
+    );
+    await assertAccessible(settings);
     await expect(page.locator(".tile-terminal")).toBeVisible();
     await expect(page.locator('.terminal-tile[data-focused="true"]')).toHaveCSS(
       "border-color",
@@ -270,9 +269,7 @@ test("every interface theme applies live to native chrome and passes axe on boar
     );
     await assertAccessible(page);
   }
-  await boardCommand(app, ",", process.platform !== "darwin");
-  await page.getByRole("button", { name: "Appearance", exact: true }).click();
-  await chooseTheme(page, "Default");
+  await chooseTheme(settings, "Default");
   await expect
     .poll(() => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource))
     .toBe("system");
@@ -286,7 +283,7 @@ test("every interface theme applies live to native chrome and passes axe on boar
       .toBe(expected);
   }
   await page.emulateMedia({ colorScheme: null });
-  await chooseTheme(page, "High Contrast");
+  await chooseTheme(settings, "High Contrast");
   await app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows().find(
       (window) => window.webContents.getURL() === "app://bundle/index.html",
@@ -380,9 +377,8 @@ test("Appearance refuses a custom palette changed after it was offered", async (
   const root = await mkdtemp(path.join(tmpdir(), "foom-theme-selection-"));
   removeAfterApps(context, root);
   const app = await launchApp(context, { fixture: "empty-board", home: root });
-  const page = await boardPage(app);
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Appearance", exact: true }).click();
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board, "appearance");
   const { interfaceThemes } = require("../../build/shared/interface-themes.js");
   const { base, colors } = interfaceThemes["eclipse-dark"];
   const file = path.join(root, ".foom/config/themes/review.json");
@@ -440,9 +436,8 @@ test("custom theme files appear live, update selected colors and retain rejected
   const root = await mkdtemp(path.join(tmpdir(), "foom-custom-theme-"));
   removeAfterApps(context, root);
   const app = await launchApp(context, { fixture: "empty-board", home: root });
-  const page = await boardPage(app);
-  await boardCommand(app, ",", process.platform !== "darwin");
-  await page.getByRole("button", { name: "Appearance", exact: true }).click();
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board, "appearance");
   const { interfaceThemes } = require("../../build/shared/interface-themes.js");
   const { terminalThemes, ansiNames } = require("../../build/shared/terminal-themes.js");
   const file = path.join(root, ".foom/config/themes/custom.json");
@@ -531,7 +526,7 @@ test("Appearance shows palette and bitmap warnings only in each theme disclosure
   const home = await mkdtemp(path.join(tmpdir(), "foom-theme-warnings-"));
   removeAfterApps(context, home);
   const app = await launchApp(context, { fixture: "empty-board", home });
-  const page = await boardPage(app);
+  const board = await boardPage(app);
   const { interfaceThemes } = require("../../build/shared/interface-themes.js");
   const sharp = require("sharp");
   const themes = path.join(home, ".foom/config/themes");
@@ -563,8 +558,8 @@ test("Appearance shows palette and bitmap warnings only in each theme disclosure
   }
 
   const capture = process.env.FOOM_SCREENSHOTS === "1";
-  if (capture) await sizeTileBoard(app, page, 1200, 800);
-  await openSettingsScreen(page);
+  if (capture) await sizeTileBoard(app, board, 1200, 800);
+  const page = await openSettingsScreen(board, "appearance");
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   const sections = settings.getByRole("navigation", { name: "Settings sections" });
   await sections.getByRole("button", { name: "Appearance", exact: true }).click();
@@ -697,7 +692,7 @@ test("Appearance retains known artwork warnings when a theme is deselected", asy
   const home = await mkdtemp(path.join(tmpdir(), "foom-inactive-artwork-"));
   removeAfterApps(context, home);
   const app = await launchApp(context, { fixture: "empty-board", home });
-  const page = await boardPage(app);
+  const board = await boardPage(app);
   const { interfaceThemes } = require("../../build/shared/interface-themes.js");
   const sharp = require("sharp");
   const themes = path.join(home, ".foom/config/themes");
@@ -717,7 +712,7 @@ test("Appearance retains known artwork warnings when a theme is deselected", asy
   });
   await writeFile(file, text);
 
-  await openSettingsScreen(page);
+  const page = await openSettingsScreen(board, "appearance");
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   const row = settings.locator("details.theme-warnings").filter({ hasText: "Illustrated" });
@@ -776,7 +771,7 @@ test("Appearance keeps applied theme warnings visible and counts truncated detai
   const home = await mkdtemp(path.join(tmpdir(), "foom-theme-warning-limit-"));
   removeAfterApps(context, home);
   const app = await launchApp(context, { fixture: "empty-board", home });
-  const page = await boardPage(app);
+  const board = await boardPage(app);
   const { interfaceThemes } = require("../../build/shared/interface-themes.js");
   const { parseThemeFile } = require("../../build/shared/theme-files.js");
   const themes = path.join(home, ".foom/config/themes");
@@ -822,7 +817,7 @@ test("Appearance keeps applied theme warnings visible and counts truncated detai
   const warnings = parseThemeFile(text, "theme").warnings;
   assert.equal(warnings.length, 227);
   await writeFile(path.join(themes, "warned.json"), text);
-  await openSettingsScreen(page);
+  const page = await openSettingsScreen(board, "appearance");
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   const row = settings.locator("details.theme-warnings").filter({ hasText: "Many Warnings" });
@@ -915,15 +910,14 @@ test("version 2 themes scope portaled colors, shape and warnings and hold attent
   for (const piece of ["art.png", "alternate.png"])
     await writeFile(path.join(path.dirname(file), piece), pixels);
   await writeFile(file, JSON.stringify(theme));
-  await boardCommand(app, ",", process.platform !== "darwin");
-  await page.getByRole("button", { name: "Appearance", exact: true }).click();
+  const settings = await openSettingsScreen(page, "appearance");
   const artwork = page.locator('.tile-title [data-theme-art="tile-header"]').first();
   await page.evaluate(() => {
     globalThis.fixtureThemeRandom = Math.random;
     Math.random = () => 0.5;
   });
   try {
-    await chooseTheme(page, "Personal v2");
+    await chooseTheme(settings, "Personal v2");
     await expect(artwork).toHaveAttribute("data-fit", "cover");
   } finally {
     await page.evaluate(() => {
@@ -931,11 +925,14 @@ test("version 2 themes scope portaled colors, shape and warnings and hold attent
       delete globalThis.fixtureThemeRandom;
     });
   }
-  await page.getByRole("button", { name: "Theme Personal v2", exact: true }).click();
-  await expect(page.locator(".theme-menu-options:popover-open")).toHaveCSS("--surface", "#161616");
-  await page.keyboard.press("Escape");
+  await settings.getByRole("button", { name: "Theme Personal v2", exact: true }).click();
+  await expect(settings.locator(".theme-menu-options:popover-open")).toHaveCSS(
+    "--surface",
+    "#161616",
+  );
+  await settings.keyboard.press("Escape");
   await expect(page.locator(".sidebar-shell")).toHaveCSS("background-color", "rgb(1, 2, 3)");
-  await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
+  await closeSettingsScreen(settings);
   await expect(page.locator(".tile-title").first()).toHaveCSS("--surface", "#141414");
   await expect(artwork).toHaveCSS("opacity", "0.25");
   const image = await artwork.evaluate((element) => getComputedStyle(element).backgroundImage);
@@ -984,14 +981,10 @@ test("version 2 themes scope portaled colors, shape and warnings and hold attent
       return decode.call(this, parsed, ...args);
     };
   });
+  const config = await openSettingsScreen(page, "config");
   try {
     await writeFile(file, JSON.stringify(theme));
-    await boardCommand(app, ",", process.platform !== "darwin");
-    await page
-      .getByRole("region", { name: "Settings", exact: true })
-      .getByRole("button", { name: "Foom config", exact: true })
-      .click();
-    await expect(page.getByRole("region", { name: "Change waiting for approval" })).toContainText(
+    await expect(config.getByRole("region", { name: "Change waiting for approval" })).toContainText(
       "needs-you is hard to tell apart",
     );
     await expect(artwork).toHaveCSS("opacity", "0.25");
@@ -1008,12 +1001,12 @@ test("version 2 themes scope portaled colors, shape and warnings and hold attent
   await expect(artwork).toHaveCSS("opacity", "0.5");
   await expect(artwork).toHaveCSS("background-position", "50% 100%");
   await expect(artwork).toHaveCSS("background-image", image);
-  await page.getByRole("button", { name: "Keep it on", exact: true }).click();
+  await config.getByRole("button", { name: "Keep it on", exact: true }).click();
   // Wait for the write to finish before opening the file on Windows.
-  await expect(page.getByRole("region", { name: "Change waiting for approval" })).toHaveCount(0);
+  await expect(config.getByRole("region", { name: "Change waiting for approval" })).toHaveCount(0);
   theme.colors.attention = originalAttention;
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), theme);
-  await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
+  await closeSettingsScreen(config);
   await expect(artwork).toHaveCSS("opacity", "0.5");
   await expect(page.locator("html")).toHaveCSS("--attention", originalAttention);
 });
@@ -1039,10 +1032,9 @@ test("approved theme artwork placement can change between launches", async (cont
     .png()
     .toFile(path.join(themes, "art.png"));
   await writeFile(file, JSON.stringify(theme));
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Appearance", exact: true }).click();
-  await chooseTheme(page, theme.name);
-  await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
+  const settings = await openSettingsScreen(page, "appearance");
+  await chooseTheme(settings, theme.name);
+  await closeSettingsScreen(settings);
   const artwork = '.tile-area [data-theme-art="empty"]';
   await expect(page.locator("html")).toHaveCSS("--attention", theme.colors.attention);
   await quitAndWait(app, () => app.evaluate(({ app }) => app.quit()));
@@ -1093,17 +1085,16 @@ test("terminal font picker updates open shells and config shells and refits thei
     // Inject at the main-owned catalog so the real subscription/projection is exercised.
     load("./build/main/fonts/terminal-fonts.js").listTerminalFonts = () => global.fontList;
   });
-  await openSettingsScreen(page);
-  await page
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Terminal", exact: true })
-    .click();
-  const picker = page.getByRole("button", { name: /^Terminal font (?!size)/ });
+  await app.evaluate(() => {
+    global.fontResizes = [];
+  });
+  let settings = await openSettingsScreen(page, "terminal");
+  const picker = settings.getByRole("button", { name: /^Terminal font (?!size)/ });
   const family = "Geist Mono";
   // Section markup precedes the effect that moves focus to its heading, and
   // families arrive over IPC independently. Both must be ready before typing.
-  await expect(page.getByRole("heading", { name: "Terminal", exact: true })).toBeFocused();
-  const option = page.getByRole("menuitemradio", {
+  await expect(settings.getByRole("heading", { name: "Terminal", exact: true })).toBeFocused();
+  const option = settings.getByRole("menuitemradio", {
     name: family,
     exact: true,
     includeHidden: true,
@@ -1112,14 +1103,14 @@ test("terminal font picker updates open shells and config shells and refits thei
   await app.evaluate(() => global.releaseFontList(["Geist Mono"]));
   await expect(option).toHaveCount(1);
   await picker.focus();
-  await page.keyboard.type("Geist");
-  await expect(page.getByRole("menuitemradio", { name: family, exact: true })).toBeFocused();
-  await page.keyboard.press("Enter");
-  const sizePicker = page.getByRole("button", { name: /^Terminal font size / });
+  await settings.keyboard.type("Geist");
+  await expect(settings.getByRole("menuitemradio", { name: family, exact: true })).toBeFocused();
+  await settings.keyboard.press("Enter");
+  const sizePicker = settings.getByRole("button", { name: /^Terminal font size / });
   await sizePicker.focus();
-  await page.keyboard.type("24");
-  await expect(page.getByRole("menuitemradio", { name: "24 px", exact: true })).toBeFocused();
-  await page.keyboard.press("Enter");
+  await settings.keyboard.type("24");
+  await expect(settings.getByRole("menuitemradio", { name: "24 px", exact: true })).toBeFocused();
+  await settings.keyboard.press("Enter");
   await expect
     .poll(() =>
       page.evaluate(async () => (await window.desktop.setupState()).settings.terminalFontSize),
@@ -1131,11 +1122,8 @@ test("terminal font picker updates open shells and config shells and refits thei
       page.evaluate(async () => (await window.desktop.setupState()).settings.terminalFont),
     )
     .toBe(family);
-  await expect(page.getByLabel("Terminal theme preview")).toHaveCSS("font-family", stack);
-  await app.evaluate(() => {
-    global.fontResizes = [];
-  });
-  await page.keyboard.press("Escape");
+  await expect(settings.getByLabel("Terminal theme preview")).toHaveCSS("font-family", stack);
+  await closeSettingsScreen(settings);
   for (const rows of await page.locator(".xterm-rows").all())
     await expect(rows).toHaveCSS("font-family", stack);
   await expect
@@ -1151,14 +1139,11 @@ test("terminal font picker updates open shells and config shells and refits thei
       ),
     )
     .toEqual(ids.sort());
-  await openSettingsScreen(page);
-  await page
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Terminal", exact: true })
-    .click();
-  await expect(picker).toHaveText(`${family}⌄`);
-  await picker.click();
-  await page
+  settings = await openSettingsScreen(page, "terminal");
+  const rebuiltPicker = settings.getByRole("button", { name: /^Terminal font (?!size)/ });
+  await expect(rebuiltPicker).toHaveText(`${family}⌄`);
+  await rebuiltPicker.click();
+  await settings
     .getByRole("menuitemradio", { name: "Hack Nerd Font Mono (bundled)", exact: true })
     .click();
   await expect
@@ -1166,7 +1151,7 @@ test("terminal font picker updates open shells and config shells and refits thei
       page.evaluate(async () => (await window.desktop.setupState()).settings.terminalFont),
     )
     .toBe("Hack Nerd Font Mono");
-  await page.keyboard.press("Escape");
+  await closeSettingsScreen(settings);
   for (const rows of await page.locator(".xterm-rows").all())
     await expect(rows).toHaveCSS("font-family", '"Hack Nerd Font Mono", "Geist Mono", monospace');
 });
@@ -1243,114 +1228,111 @@ test("Default themes follow native appearance live and Settings theme menus shar
     assert.equal(settings.interfaceTheme, "follow");
     assert.equal(settings.terminalTheme, "follow");
     assert.equal(Object.hasOwn(settings, "colorMode"), false);
-    await openSettingsScreen(page);
-    await page.getByRole("button", { name: "Appearance", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Themes", exact: true })).toHaveCount(0);
+    let view = await openSettingsScreen(page, "appearance");
+    await expect(view.getByRole("button", { name: "Themes", exact: true })).toHaveCount(0);
     await expect(
-      page.getByRole("button", {
+      view.getByRole("button", {
         name: `Theme Default · Eclipse ${mode === "dark" ? "Dark" : "Light"}`,
         exact: true,
       }),
     ).toBeVisible();
-    await page.getByRole("button", { name: /^Theme Default · Eclipse / }).click();
-    await expect(page.getByRole("menuitemradio", { name: /^Default · Eclipse / })).toHaveAttribute(
+    await view.getByRole("button", { name: /^Theme Default · Eclipse / }).click();
+    await expect(view.getByRole("menuitemradio", { name: /^Default · Eclipse / })).toHaveAttribute(
       "aria-checked",
       "true",
     );
-    await assertAccessible(page);
-    await page.screenshot({ path: evidencePath(`screenshots-878/appearance-${mode}.png`) });
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
-    await expect(page.locator(".interface-theme-picker-column > .custom-theme-hint")).toBeVisible();
-    await page.screenshot({ path: evidencePath(`screenshots-878/appearance-${mode}-closed.png`) });
+    await assertAccessible(view);
+    await view.screenshot({ path: evidencePath(`screenshots-878/appearance-${mode}.png`) });
+    await view.keyboard.press("Escape");
+    await expect(view.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
+    await expect(view.locator(".interface-theme-picker-column > .custom-theme-hint")).toBeVisible();
+    await view.screenshot({ path: evidencePath(`screenshots-878/appearance-${mode}-closed.png`) });
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()
-        .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+        .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
         .setSize(900, 640);
     });
-    const pickerBox = await page
+    const pickerBox = await view
       .locator(".interface-theme-picker-column .theme-menu")
       .boundingBox();
-    const hintBox = await page
+    const hintBox = await view
       .locator(".interface-theme-picker-column > .custom-theme-hint")
       .boundingBox();
     assert.ok(pickerBox && hintBox && hintBox.y >= pickerBox.y + pickerBox.height);
-    assert.ok(hintBox.y + hintBox.height <= (await page.evaluate(() => innerHeight)));
-    await page.screenshot({
+    assert.ok(hintBox.y + hintBox.height <= (await view.evaluate(() => innerHeight)));
+    await view.screenshot({
       path: evidencePath(`screenshots-878/appearance-${mode}-closed-default-size.png`),
     });
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()
-        .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+        .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
         .setSize(1200, 900);
     });
 
-    await page.getByRole("button", { name: "config agent", exact: true }).click();
+    await view.getByRole("button", { name: "config agent", exact: true }).click();
     await expect(page.locator(".sidebar-panel:not(.session-panel-preview)")).toContainText(
       "Foom config",
     );
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
-    await expect(page.getByLabel("Terminal theme preview")).toHaveCSS("background-color", bg);
-    await expect(page.getByLabel("Terminal theme preview").locator("[title]")).toHaveCount(16);
+    view = await openSettingsScreen(page, "terminal");
+    await expect(view.getByLabel("Terminal theme preview")).toHaveCSS("background-color", bg);
+    await expect(view.getByLabel("Terminal theme preview").locator("[title]")).toHaveCount(16);
     await expect(
-      page.getByRole("button", {
+      view.getByRole("button", {
         name: `Colors Default · Foom ${mode === "dark" ? "Dark" : "Light"}`,
         exact: true,
       }),
     ).toBeVisible();
-    await assertAccessible(page);
-    await page.screenshot({ path: evidencePath(`screenshots-878/terminal-${mode}.png`) });
-    await page.getByRole("button", { name: /^Colors Default/ }).click();
+    await assertAccessible(view);
+    await view.screenshot({ path: evidencePath(`screenshots-878/terminal-${mode}.png`) });
+    await view.getByRole("button", { name: /^Colors Default/ }).click();
     await expect(
-      page.getByRole("menuitemradio", {
+      view.getByRole("menuitemradio", {
         name: `Default · Foom ${mode === "dark" ? "Dark" : "Light"}`,
         exact: true,
       }),
     ).toHaveAttribute("aria-checked", "true");
     if (mode === "dark")
-      await page.screenshot({
+      await view.screenshot({
         path: evidencePath("screenshots-878/terminal-dark-colors-open.png"),
       });
-    await page.keyboard.press("Escape");
-    await chooseTheme(page, "Dracula", "Colors");
-    await expect(page.getByLabel("Terminal theme preview")).toHaveCSS(
+    await view.keyboard.press("Escape");
+    await chooseTheme(view, "Dracula", "Colors");
+    await expect(view.getByLabel("Terminal theme preview")).toHaveCSS(
       "background-color",
       "rgb(40, 42, 54)",
     );
-    await page.keyboard.press("Escape");
+    await closeSettingsScreen(view);
     await expect(page.locator(".xterm-scrollable-element")).toHaveCSS(
       "background-color",
       "rgb(40, 42, 54)",
     );
-    await openSettingsScreen(page);
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
-    await chooseTheme(page, "Default", "Colors");
-    await page.getByRole("button", { name: "config agent", exact: true }).click();
+    view = await openSettingsScreen(page, "terminal");
+    await chooseTheme(view, "Default", "Colors");
+    await view.getByRole("button", { name: "config agent", exact: true }).click();
     await expect(page.locator(".sidebar-panel:not(.session-panel-preview)")).toContainText(
       "Foom config",
     );
     await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
+    await closeSettingsScreen(view);
   }
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
-  await page.getByRole("button", { name: /^Colors Default/ }).click();
+  const view = await openSettingsScreen(page, "terminal");
+  await view.getByRole("button", { name: /^Colors Default/ }).click();
   for (const base of ["light", "dark"]) {
-    await page.evaluate(
+    await view.evaluate(
       (base) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${base}` }),
       base,
     );
     const name = `Default · Foom ${base === "dark" ? "Dark" : "Light"}`;
-    await expect(page.getByRole("button", { name: `Colors ${name}`, exact: true })).toBeVisible();
-    await expect(page.getByRole("menuitemradio", { name, exact: true })).toHaveAttribute(
+    await expect(view.getByRole("button", { name: `Colors ${name}`, exact: true })).toBeVisible();
+    await expect(view.getByRole("menuitemradio", { name, exact: true })).toHaveAttribute(
       "aria-checked",
       "true",
     );
   }
-  await page.keyboard.press("Escape");
+  await view.keyboard.press("Escape");
   await expect(
-    page.getByRole("button", { name: "Colors Default · Foom Dark", exact: true }),
+    view.getByRole("button", { name: "Colors Default · Foom Dark", exact: true }),
   ).toBeFocused();
 });
 
@@ -1483,10 +1465,9 @@ test("extended user themes apply through both bridges and reject malformed theme
     };
     await writeFile(file, JSON.stringify(theme));
     if (base === "dark") {
-      await openSettingsScreen(page);
-      await page.getByRole("button", { name: "Appearance", exact: true }).click();
-      await chooseTheme(page, theme.name);
-      await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
+      const settings = await openSettingsScreen(page, "appearance");
+      await chooseTheme(settings, theme.name);
+      await closeSettingsScreen(settings);
     }
     await expect(page.locator(".sidebar-shell")).toHaveCSS(
       "background-color",
@@ -1532,9 +1513,8 @@ test("extended user themes apply through both bridges and reject malformed theme
   // Rejected file edits must retain the complete last-good theme through the watcher.
   const good = structuredClone(theme);
   await writeFile(file, JSON.stringify({ ...theme, type: { scale: 2 } }));
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Appearance", exact: true }).click();
-  await expectThemeRejection(page, "extended.json $.type.scale · invalid-value");
+  const view = await openSettingsScreen(page, "appearance");
+  await expectThemeRejection(view, "extended.json $.type.scale · invalid-value");
   assert.deepEqual(
     await page.evaluate(
       async () =>
@@ -1664,10 +1644,9 @@ test("sample user themes paint visible sidebar and board gradients in light and 
     );
     const sample = JSON.parse(text);
     await writeFile(path.join(root, `.foom/config/themes/gradient-${base}.json`), text);
-    await openSettingsScreen(page);
-    await page.getByRole("button", { name: "Appearance", exact: true }).click();
-    await chooseTheme(page, sample.name);
-    await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
+    const settings = await openSettingsScreen(page, "appearance");
+    await chooseTheme(settings, sample.name);
+    await closeSettingsScreen(settings);
     const [first, second] =
       base === "dark" ? ["0, 60, 82", "71, 22, 79"] : ["144, 233, 242", "229, 181, 252"];
     const gradient = (angle, start, end) =>
@@ -1736,10 +1715,9 @@ test("nested theme inks stay readable over parent gradients and trusted header p
   };
   const file = path.join(root, ".foom/config/themes/nested.json");
   await writeFile(file, JSON.stringify(sample));
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Appearance", exact: true }).click();
-  await chooseTheme(page, sample.name);
-  await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
+  const settings = await openSettingsScreen(page, "appearance");
+  await chooseTheme(settings, sample.name);
+  await closeSettingsScreen(settings);
   await expect(page.locator(".board-top")).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect(page.locator(".wordmark-menu")).toHaveCSS("color", "rgb(20, 16, 31)");
   assert.ok(
@@ -1921,10 +1899,9 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
   }
   const tileArea = page.locator(".tile-area");
   const apply = async (name) => {
-    await openSettingsScreen(page);
-    await page.getByRole("button", { name: "Appearance", exact: true }).click();
-    await chooseTheme(page, name);
-    await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
+    const settings = await openSettingsScreen(page, "appearance");
+    await chooseTheme(settings, name);
+    await closeSettingsScreen(settings);
   };
   const select = async (base) => {
     await apply(`Bitmap ${base}`);

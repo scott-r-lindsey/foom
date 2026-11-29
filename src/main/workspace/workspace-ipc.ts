@@ -284,12 +284,22 @@ export function attachWorkspace(
   ipc: WindowIpc = ipcMain,
   previews: () => readonly PreviewRecord[] = () => [],
   previewActions: () => readonly PreviewOpenAction[] = () => [],
+  mayConfigure: () => boolean = () => true,
+  maySeeTerminal: (id: string) => boolean = () => true,
 ): {
   sendExecution(event: ExecutionTransition): void;
   sendState(state: TerminalState): void;
   sendChanged(localOnly?: boolean): void;
   dispose(): void;
 } {
+  const disposeAgents = attachAgentSettings(
+    window,
+    workspace,
+    requestDialog,
+    ipc,
+    APP_URL,
+    mayConfigure,
+  );
   const contents = window.webContents;
   const launches = new Map<string, AbortController>();
   // Display associations only. Preview opens and worktree actions still validate
@@ -634,7 +644,17 @@ export function attachWorkspace(
         return workspace.clearActionLog();
       },
     ],
-    ["workspace:snapshot", () => workspace.snapshot()],
+    [
+      "workspace:snapshot",
+      (...args) => {
+        if (args.length) throw new Error("Invalid workspace request");
+        const snapshot = workspace.snapshot();
+        return {
+          ...snapshot,
+          terminals: snapshot.terminals.filter(({ id }) => maySeeTerminal(id)),
+        };
+      },
+    ],
     [
       "workspace:add-repository",
       async () => {
@@ -677,62 +697,6 @@ export function attachWorkspace(
         return host === undefined
           ? workspace.createWorktree(repository, branch, location)
           : workspace.createWorktree(repository, branch, location, host);
-      },
-    ],
-    [
-      "agents:scan",
-      (...args) => {
-        const [refresh, agent] = args;
-        if (
-          args.length > 2 ||
-          typeof refresh !== "boolean" ||
-          (agent !== undefined && (!refresh || typeof agent !== "string" || !knownAgentId(agent)))
-        )
-          throw new Error("Invalid scan request");
-        return agent === undefined
-          ? workspace.scanAgents(refresh)
-          : workspace.scanAgents(refresh, agent);
-      },
-    ],
-    [
-      "agents:setup",
-      (...args) => {
-        const [id, action] = args;
-        if (
-          args.length !== 2 ||
-          !agent(id) ||
-          !text(action, 40) ||
-          !/^[a-z][a-z0-9-]*$/u.test(action)
-        )
-          throw new Error("Invalid setup request");
-        return workspace.changeAgentSetup(id, action, (content) => {
-          if (contents.isDestroyed() || contents.mainFrame.url !== APP_URL)
-            return Promise.resolve(false);
-          contents.send("confirmation:dialog");
-          return requestDialog(content);
-        });
-      },
-    ],
-    [
-      "agents:agy-plugin",
-      (...args) => {
-        const [action] = args;
-        if (
-          args.length !== 1 ||
-          (action !== "install" &&
-            action !== "update" &&
-            action !== "remove" &&
-            action !== "enable")
-        )
-          throw new Error("Invalid plugin request");
-        // Keep the old bridge name as an alias, with the same model-owned
-        // ownership checks and separate confirmation for every action.
-        return workspace.changeAgentSetup("agy", action, (content) => {
-          if (contents.isDestroyed() || contents.mainFrame.url !== APP_URL)
-            return Promise.resolve(false);
-          contents.send("confirmation:dialog");
-          return requestDialog(content);
-        });
       },
     ],
     [
@@ -784,10 +748,103 @@ export function attachWorkspace(
       contents.send("terminal:state", state);
     },
     dispose() {
+      disposeAgents();
       cancelLaunches();
       contents.removeListener("did-start-navigation", cancelLaunches);
       contents.removeListener("render-process-gone", cancelLaunches);
       for (const channel of handlers.keys()) ipc.removeHandler(channel);
     },
+  };
+}
+
+/** Agent discovery is shared; setup mutations require a Settings or preflight owner. */
+export function attachAgentSettings(
+  window: BrowserWindow,
+  workspace: Pick<Workspace, "scanAgents" | "changeAgentSetup">,
+  requestDialog: (content: DialogContent) => Promise<boolean>,
+  ipc: WindowIpc,
+  url: string,
+  mayConfigure: () => boolean = () => true,
+): () => void {
+  const contents = window.webContents;
+  const handlers = new Map<string, (...args: unknown[]) => unknown>([
+    [
+      "agents:scan",
+      (...args) => {
+        const [refresh, agent] = args;
+        if (
+          args.length > 2 ||
+          typeof refresh !== "boolean" ||
+          (agent !== undefined && (!refresh || typeof agent !== "string" || !knownAgentId(agent)))
+        )
+          throw new Error("Invalid scan request");
+        return agent === undefined
+          ? workspace.scanAgents(refresh)
+          : workspace.scanAgents(refresh, agent);
+      },
+    ],
+    [
+      "agents:setup",
+      (...args) => {
+        if (!mayConfigure()) throw new Error("Untrusted IPC sender");
+        const [id, action] = args;
+        if (
+          args.length !== 2 ||
+          !agent(id) ||
+          !text(action, 40) ||
+          !/^[a-z][a-z0-9-]*$/u.test(action)
+        )
+          throw new Error("Invalid setup request");
+        return workspace.changeAgentSetup(id, action, (content) => {
+          if (contents.isDestroyed() || contents.mainFrame.url !== url)
+            return Promise.resolve(false);
+          contents.send("confirmation:dialog");
+          return requestDialog(content);
+        });
+      },
+    ],
+    [
+      "agents:agy-plugin",
+      (...args) => {
+        if (!mayConfigure()) throw new Error("Untrusted IPC sender");
+        const [action] = args;
+        if (
+          args.length !== 1 ||
+          (action !== "install" &&
+            action !== "update" &&
+            action !== "remove" &&
+            action !== "enable")
+        )
+          throw new Error("Invalid plugin request");
+        // Keep the old bridge name as an alias, with the same model-owned
+        // ownership checks and separate confirmation for every action.
+        return workspace.changeAgentSetup("agy", action, (content) => {
+          if (contents.isDestroyed() || contents.mainFrame.url !== url)
+            return Promise.resolve(false);
+          contents.send("confirmation:dialog");
+          return requestDialog(content);
+        });
+      },
+    ],
+  ]);
+  for (const [channel, handle] of handlers)
+    ipc.handle(channel, (event, ...args) => {
+      try {
+        if (
+          event.sender !== contents ||
+          !event.senderFrame ||
+          event.senderFrame !== contents.mainFrame ||
+          event.senderFrame.url !== url
+        )
+          throw new Error("Untrusted IPC sender");
+        return Promise.resolve(handle(...args)).catch((error: unknown) => {
+          throw capabilityError(error);
+        });
+      } catch (error) {
+        throw capabilityError(error);
+      }
+    });
+  return () => {
+    for (const channel of handlers.keys()) ipc.removeHandler(channel);
   };
 }

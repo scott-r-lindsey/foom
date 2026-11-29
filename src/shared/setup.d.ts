@@ -9,6 +9,11 @@ import type { TerminalThemeChoice } from "./terminal-theme";
 import type { AgentPermissionSettings } from "./agent-permissions";
 import type { AgentValues } from "./agents";
 import type { Repository } from "./worktrees";
+/** The launch arguments displayed when the user began editing one agent. */
+export interface ArgumentBaseline {
+  readonly id: string;
+  readonly args: readonly string[];
+}
 /** Everything first-run setup decides. Stored in main; the renderer holds only a copy. */
 export interface Settings {
   /** Main-owned host authorizations, never agent-editable config. */

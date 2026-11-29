@@ -7,6 +7,7 @@ const { mkdtemp, readFile, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   assertAccessible,
   boardCommand,
   boardPage,
@@ -15,6 +16,7 @@ const {
   launchApp,
   launchCheckoutShell,
   openSettingsScreen,
+  closeSettingsScreen,
   quitAndWait,
   removeAfterApps,
   restartShellFromSidebar,
@@ -139,9 +141,7 @@ process.stdin.once("data", () => {
     await expect.poll(rendered).toBe(prompt.trimEnd());
   }
   const tokenCount = await page.evaluate(() => window.reflowTokens.length);
-  await openSettingsScreen(page);
-  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await closeSettingsScreen(await openSettingsScreen(page));
   await page.locator(".board-row[data-kind='shell']").click();
   await expect
     .poll(() => page.evaluate(() => window.reflowTokens.length))
@@ -478,19 +478,16 @@ test("fresh focused terminal cursor blinks and preserves application style on re
     expectedOutput = /CURSOR_STEADY/;
     await page.keyboard.press("c");
     await expectCursor(/xterm-cursor-underline/, false);
-    await openSettingsScreen(page);
-    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-    await page.keyboard.press("Escape");
+    await closeSettingsScreen(await openSettingsScreen(page));
     await page.locator(".board-row[data-kind='shell']").click();
     await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
     await expectCursor(/xterm-cursor-underline/, false);
-    await openSettingsScreen(page);
-    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+    await page.getByRole("button", { name: "Hide", exact: true }).click();
+    await expect(page.locator(".xterm")).toHaveCount(0);
     stage = "blinking cursor reattach";
     expectedOutput = /CURSOR_BLINKING/;
     await page.evaluate((id) => window.desktop.input(id, "b"), id);
     await expect.poll(() => readFile(marker, "utf8")).toBe("blinking");
-    await page.keyboard.press("Escape");
     await page.locator(".board-row[data-kind='shell']").click();
     await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
     await expectCursor(/xterm-cursor-bar/, true, /blink_bar_/);
@@ -499,9 +496,7 @@ test("fresh focused terminal cursor blinks and preserves application style on re
     await page.keyboard.press("r");
     await expect(rows).toContainText("CURSOR_DEFAULT_STEADY");
     await expectCursor(/xterm-cursor-block/, false);
-    await openSettingsScreen(page);
-    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-    await page.keyboard.press("Escape");
+    await closeSettingsScreen(await openSettingsScreen(page));
     await page.locator(".board-row[data-kind='shell']").click();
     await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
     await expectCursor(/xterm-cursor-block/, false);
@@ -1430,16 +1425,15 @@ test("host answers color queries once through real view transitions and system t
   await page.waitForFunction(() => window.probeId);
   for (const theme of ["light", "dark", "dracula"]) {
     if (theme === "dracula") {
-      await openSettingsScreen(page);
-      await page.getByRole("button", { name: "Terminal", exact: true }).click();
-      await page.getByRole("button", { name: /^Colors / }).click();
-      await page.getByRole("menuitemradio", { name: "Dracula", exact: true }).click();
+      const settings = await openSettingsScreen(page, "terminal");
+      await settings.getByRole("button", { name: /^Colors / }).click();
+      await settings.getByRole("menuitemradio", { name: "Dracula", exact: true }).click();
       await expect
         .poll(() =>
           page.evaluate(async () => (await window.desktop.setupState()).settings.terminalTheme),
         )
         .toBe("dracula");
-      await page.keyboard.press("Escape");
+      await closeSettingsScreen(settings);
       await expect(page.locator(".xterm-scrollable-element")).toHaveCSS(
         "background-color",
         "rgb(40, 42, 54)",
@@ -2131,13 +2125,16 @@ test("macOS private selection pastes from terminal A to B through bracketed past
   });
   await page.locator(".board-row[data-kind='shell']").click();
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
-  await openSettingsScreen(page);
-  await expect(page.getByRole("checkbox", { name: "Middle-click pastes selection" })).toHaveCount(
-    0,
-  );
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Terminal", exact: true })).toBeFocused();
-  const toggle = page.getByRole("checkbox", { name: "Middle-click pastes selection", exact: true });
+  const settings = await openSettingsScreen(page);
+  await expect(
+    settings.getByRole("checkbox", { name: "Middle-click pastes selection" }),
+  ).toHaveCount(0);
+  await settings.getByRole("button", { name: "Terminal", exact: true }).click();
+  await expect(settings.getByRole("heading", { name: "Terminal", exact: true })).toBeFocused();
+  const toggle = settings.getByRole("checkbox", {
+    name: "Middle-click pastes selection",
+    exact: true,
+  });
   await expect(toggle).not.toBeChecked();
   await toggle.check();
   await expect
@@ -2147,7 +2144,8 @@ test("macOS private selection pastes from terminal A to B through bracketed past
     .toBe(true);
   if (process.env.FOOM_CAPTURE_856 === "1") {
     for (const mode of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (colorMode) =>
           window.desktop.saveSetup({
             interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -2158,13 +2156,14 @@ test("macOS private selection pastes from terminal A to B through bracketed past
         .poll(() => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
         .toBe(mode === "dark");
       await toggle.scrollIntoViewIfNeeded();
-      await page.screenshot({
+      await settings.screenshot({
         path: evidencePath(`screenshots-856/settings-terminal-${mode}.png`),
         animations: "disabled",
       });
     }
   }
-  await assertAccessible(page);
+  await assertAccessible(settings);
+  await closeSettingsScreen(settings);
   // Selecting the row queues input focus after the serialized reattachment.
   await page.locator(".board-row[data-kind='shell']").click();
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
@@ -2246,15 +2245,15 @@ test("copy on select writes only completed terminal selections when enabled", {
   // Wait for reattachment before Settings claims focus, especially on Windows.
   await page.locator(".board-row[data-kind='shell']").click();
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
-  const toggle = page.getByRole("checkbox", { name: "Copy on select", exact: true });
-  if (process.platform === "linux") await expect(toggle).toHaveCount(0);
-  else await expect(toggle).not.toBeChecked();
+  let settings = await openSettingsScreen(page, "terminal");
+  const toggle = () => settings.getByRole("checkbox", { name: "Copy on select", exact: true });
+  if (process.platform === "linux") await expect(toggle()).toHaveCount(0);
+  else await expect(toggle()).not.toBeChecked();
   await expect(
-    page.getByRole("checkbox", { name: "Middle-click pastes selection", exact: true }),
+    settings.getByRole("checkbox", { name: "Middle-click pastes selection", exact: true }),
   ).toHaveCount(process.platform === "darwin" ? 1 : 0);
-  await assertAccessible(page);
+  await assertAccessible(settings);
+  await closeSettingsScreen(settings);
   await page.locator(".board-row[data-kind='shell']").click();
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   const command = `${process.platform === "win32" ? "& " : ""}"${process.execPath}" "${path.join(__dirname, "input-probe.js")}" "${marker}"`;
@@ -2274,14 +2273,14 @@ test("copy on select writes only completed terminal selections when enabled", {
     return;
   }
 
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
-  await toggle.check();
+  settings = await openSettingsScreen(page, "terminal");
+  await toggle().check();
   await expect
     .poll(() =>
       page.evaluate(async () => (await window.desktop.setupState()).settings.copyOnSelect),
     )
     .toBe(true);
+  await closeSettingsScreen(settings);
   await page.locator(".board-row[data-kind='shell']").click();
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   await expect(page.locator(".xterm-rows")).toContainText("INPUT_READY");
@@ -2330,9 +2329,9 @@ test("copy on select writes only completed terminal selections when enabled", {
   await expect
     .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()))
     .toBe("INPUT_READY");
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
-  await toggle.uncheck();
+  settings = await openSettingsScreen(page, "terminal");
+  await toggle().uncheck();
+  await closeSettingsScreen(settings);
   // The fixture cleanup owns confirmation and quit ordering.
   await page.locator(".board-row[data-kind='shell']").click();
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
@@ -2439,7 +2438,8 @@ test("terminal context menu targets the clicked shell and preserves tracked righ
   await expect(shellA.locator(".xterm-helper-textarea")).toBeFocused();
   // Capture the plain shell menu, then the same menu with an xterm selection.
   for (const mode of ["dark", "light"]) {
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       async (theme) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${theme}` }),
       mode,
     );
@@ -2560,9 +2560,10 @@ test("OSC 52 clipboard writes require consent and reject queries, malformed outp
   await emit("w");
   assert.equal(await clipboard(), "sentinel");
   await emit("q");
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
-  const toggle = page.getByRole("checkbox", { name: "Allow terminal clipboard writes (OSC 52)" });
+  const settings = await openSettingsScreen(page, "terminal");
+  const toggle = settings.getByRole("checkbox", {
+    name: "Allow terminal clipboard writes (OSC 52)",
+  });
   await expect(toggle).not.toBeChecked();
   await toggle.check();
   await expect
@@ -2573,14 +2574,18 @@ test("OSC 52 clipboard writes require consent and reject queries, malformed outp
     )
     .toBe(true);
   for (const theme of ["eclipse-light", "eclipse-dark"]) {
-    await page.evaluate((interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }), theme);
-    await expect(page.getByLabel("Terminal theme preview")).toHaveCSS(
+    await evaluateSettings(
+      page,
+      (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
+      theme,
+    );
+    await expect(settings.getByLabel("Terminal theme preview")).toHaveCSS(
       "background-color",
       theme === "eclipse-light" ? "rgb(243, 240, 250)" : "rgb(5, 4, 10)",
     );
-    await page.screenshot({ path: evidencePath(`screenshots-1073/terminal-${theme}.png`) });
+    await settings.screenshot({ path: evidencePath(`screenshots-1073/terminal-${theme}.png`) });
   }
-  await page.keyboard.press("Escape");
+  await closeSettingsScreen(settings);
   await page.locator(".board-row[data-kind='shell']").click();
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   assert.equal(await clipboard(), "sentinel");
@@ -2598,14 +2603,13 @@ test("OSC 52 clipboard writes require consent and reject queries, malformed outp
   await emit("w");
   await expect.poll(clipboard).toBe("fixture clipboard 🔒");
   await app.evaluate(({ clipboard }) => clipboard.writeText("after write"));
-  await openSettingsScreen(page);
-  await page.keyboard.press("Escape");
+  await closeSettingsScreen(await openSettingsScreen(page));
   await page.locator(".board-row[data-kind='shell']").click();
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   await emit("q");
   assert.equal(await clipboard(), "after write");
   assert.equal(await readFile(replies, "utf8"), "");
-  await page.evaluate(() => window.desktop.saveSetup({ terminalClipboardWrites: false }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ terminalClipboardWrites: false }));
   await emit("w");
   assert.equal(await clipboard(), "after write");
   await page.keyboard.type("x");

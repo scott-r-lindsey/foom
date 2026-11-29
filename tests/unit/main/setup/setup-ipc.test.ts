@@ -1,3 +1,4 @@
+import { DEFAULT_SOUND } from "../../../../src/shared/sounds";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { BrowserWindow } from "electron";
 import type { Setup } from "../../../../src/main/setup/setup";
@@ -33,7 +34,10 @@ const setup = {
   repositoryRequirements: vi.fn(() => null),
   restartToUpdate: vi.fn(() => Promise.resolve()),
   readiness: vi.fn(() => "readiness"),
-  state: vi.fn(() => ({ settings: { interfaceScale: 100 } })),
+  state: vi.fn<() => { settings: { interfaceScale: number; sound?: typeof DEFAULT_SOUND } }>(
+    () => ({ settings: { interfaceScale: 100 } }),
+  ),
+  editArguments: vi.fn(() => "edited"),
   save: vi.fn<(_patch?: unknown) => unknown>(() => "saved"),
   codeSuggestions: vi.fn(() => "suggestions"),
   scanCode: vi.fn((_folder: unknown, onProgress: (progress: unknown) => void) => {
@@ -61,6 +65,8 @@ function invoke(channel: string, args: unknown[] = [], event: unknown = trusted)
 test("every channel rejects untrusted senders", () => {
   const channels = mock.handle.mock.calls.map(([name]) => name);
   expect(channels).toEqual([
+    "setup:edit-arguments",
+    "setup:edit-sound",
     "setup:terminal-fonts",
     "setup:readiness",
     "setup:copy-host",
@@ -102,6 +108,11 @@ test("passes payloads to Setup, which validates them, and never offers a key rea
   });
   contents.send.mockClear();
   expect(invoke("setup:code-suggestions")).toBe("suggestions");
+  expect(() => invoke("setup:code-suggestions", [{}])).toThrow("Invalid code suggestions request");
+  expect(() => invoke("setup:scan-code", ["s1"])).toThrow("Invalid code scan request");
+  await expect(invoke("setup:apply-repositories", [[], []])).rejects.toThrow(
+    "Invalid repository selection request",
+  );
   expect(invoke("setup:scan-code", ["s1", "/code"])).toBe("scanned");
   expect(setup.scanCode).toHaveBeenCalledWith("/code", expect.any(Function));
   expect(contents.send).toHaveBeenLastCalledWith("setup:scan-progress", "s1", {
@@ -289,4 +300,49 @@ test("native zoom failure is contained and the listener is disposed", async () =
   });
   attached.dispose();
   expect(contents.removeListener).toHaveBeenCalledWith("zoom-changed", native);
+});
+
+test("Settings uses the registered role URL and serializes scoped edits", async () => {
+  mock.handle.mockClear();
+  const event = trusted;
+  const queue = vi.fn();
+  const track = vi.fn();
+  attachSetup(
+    window,
+    setup as unknown as Setup,
+    undefined,
+    { handle: mock.handle, removeHandler: mock.removeHandler },
+    {
+      url: "app://bundle/settings.html",
+      board: false,
+      allowed: (channel) => channel === "setup:edit-sound" || channel === "setup:edit-arguments",
+      serialize: (work) => {
+        queue();
+        return work();
+      },
+      track: (work) => {
+        track();
+        return work();
+      },
+    },
+  );
+  expect(() => invoke("setup:edit-sound", [{ volume: 0.5 }], event)).toThrow(
+    "Untrusted IPC sender",
+  );
+  frame.url = "app://bundle/settings.html";
+  expect(() => invoke("setup:state", [], event)).toThrow("Untrusted IPC sender");
+  expect(() => invoke("setup:edit-sound", [], event)).toThrow("Invalid sound edit");
+  expect(() => invoke("setup:edit-arguments", ["codex", []], event)).toThrow(
+    "Invalid arguments edit",
+  );
+  expect(invoke("setup:edit-arguments", ["codex", [], ["--model", "fixture"]], event)).toBe(
+    "edited",
+  );
+  expect(track).toHaveBeenCalledOnce();
+  expect(setup.editArguments).toHaveBeenCalledWith("codex", [], ["--model", "fixture"]);
+  setup.state.mockReturnValue({ settings: { interfaceScale: 100, sound: DEFAULT_SOUND } });
+  await invoke("setup:edit-sound", [{ alertVolume: 0.2 }], event);
+  expect(setup.save).toHaveBeenCalledWith({ sound: { ...DEFAULT_SOUND, alertVolume: 0.2 } });
+  expect(queue).toHaveBeenCalledOnce();
+  frame.url = "app://bundle/index.html";
 });

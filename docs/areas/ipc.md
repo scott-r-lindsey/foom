@@ -9,24 +9,37 @@ Decided implementation and security rules for this area. Read the [file map](../
 
 ## IPC contract
 
-Every channel checks the sender (a registered app window, its main frame, `app://bundle/index.html`) and validates every payload at runtime. Every terminal-scoped message carries a terminal ID. Creation returns the new ID; it accepts only dimensions, with shell and working directory selected in main. Worktree launch remains a main-only capability.
+Each route authorizes its registered WebContents, its main frame and the exact
+URL for its role. Board routes use `app://bundle/index.html`, Settings routes
+use `app://bundle/settings.html` and trusted confirmation answers use the
+owning dialog at `app://confirmation/confirmation.html`. Main validates every
+payload at runtime. The preloads expose only the matching capabilities. Every terminal-scoped message carries a terminal ID. Creation returns the new ID; it accepts only dimensions, with shell and working directory selected in main. Worktree launch remains a main-only capability.
 
 | Channel | Direction | Payload |
 |---|---|---|
 | `app-menu:legal` | renderer → main (invoke) / main → renderer | fixed `licenses` or `notices` ID → bundled text (1–1,048,576 UTF-16 code units); trusted board frame, preload validates IDs and text |
 | `app-menu:version` | renderer → main (invoke) | no payload → `{ app, electron }`; trusted board frame, preload validates bounded version strings |
+| `settings:open` | board → main | Optional allowlisted section ID. Opens or focuses the singleton. |
+| `settings:route` / `settings:section` | Settings → main / main → Settings | Initial section read and subsequent section selection. |
+| `settings:remember-section` | Settings → main | One allowlisted section ID. Retains the active section across reload. |
+| `settings:config-launchers` | Settings → main → board | No arguments. Focuses the target board and opens its Foom config panel. |
+| `settings:close` | Settings → main | No arguments. Requests normal Settings close. |
+| `settings:recipes` | Settings → main | No arguments. Only the owner's recipe terminal rows and the repository list used by shared controls. |
+| `settings:closed` | main → opener board | Focus return signal only. |
+| `setup:edit-arguments` | Settings or active preflight → main | One known agent, the displayed argument list and its proposed replacement. Main compares the baseline before requesting consent and again inside the serialized config or profile write. |
+| `setup:edit-sound` | board or Settings → main | Validated sound field edits. Board may edit master volume and mute. Settings may also edit individual controls and recording choices. |
 | `approval:count` | board → main (invoke) / main → board | no arguments → nonnegative safe-integer app-wide pending count; registered board frame only |
 | `approval:open` | board → main (invoke) | no arguments; explicitly open/focus the shared trusted queue; grants no decision capability |
 | `confirmation:hide-approvals` | trusted page → main | no arguments; exact queue window/main frame/origin only; hides without answering |
 | `board:command` | main → renderer | registry board actions (including Tidy tiles and new worktree); preload rejects unknown commands, covered boards ignore them |
-| `terminal:create` | renderer → main (invoke) | `cols`, `rows` → `{ id, title }` |
+| `terminal:create` | board → main (invoke) | `cols`, `rows` → `{ id, title }` |
 | `terminal:attach` / `terminal:detach` | renderer → main | `id` → snapshot via `terminal:data` on attach; attach optionally accepts the fixed `refresh` mode, which only replays the caller’s existing, non-closing attachment and quietly does nothing after detach or revocation; malformed modes/IDs and untrusted senders still reject |
 | `terminal:kill` | renderer → main (invoke) | `id` |
 | `terminal:input` | renderer → main | `id`, `data` (≤ 64 KB; chunked on code-point boundaries) |
 | `terminal:write-clipboard` | renderer → main (invoke) | owned attached `id`, bounded OSC 52 body; main validates base64/UTF-8 and profile consent before writing at most 65,536 bytes of text; no reads |
 | `terminal:copy-selection` | renderer → main (invoke) | owned attached `id`, nonempty text ≤65,536 UTF-16 units; writes clipboard only on macOS/Windows while Copy on select is enabled; no read capability |
 | `terminal:copy-link` | renderer → main (invoke) | owned attached `id`, exact canonical printable-ASCII HTTP(S) target without userinfo, ≤16,384 UTF-16 units; main parses and validates it before a write-only clipboard operation |
-| `terminal:open-link` | renderer → main (invoke) | owned attached `id`, canonical printable-ASCII HTTP(S) target without userinfo (≤16,384 UTF-16 units); every activation requires the owning board's trusted confirmation showing the actual host and full URL; attachment is rechecked after approval |
+| `terminal:open-link` | renderer → main (invoke) | owned attached `id`, canonical printable-ASCII HTTP(S) target without userinfo (≤16,384 UTF-16 units); every activation requires the owning window's trusted confirmation showing the actual host and full URL; attachment is rechecked after approval |
 | `terminal:paste` | renderer → main (invoke) | owned attached live `id` → one validated `text` insertion or fixed `unsupported` / `empty` / `failed` / `cancelled` result; main captures clipboard on the gesture, binds work to the attachment generation and serializes a bounded FIFO; image bytes never reach renderer |
 | `terminal:resize` | renderer → main | `id`, `cols`, `rows` |
 | `terminal:ack` | renderer → main | `id`, attachment token, `count` (attached terminals only) |
@@ -62,8 +75,8 @@ Every channel checks the sender (a registered app window, its main frame, `app:/
 | `setup:save` | renderer → main (invoke) | settings patch (known fields only), optional offered custom interface palette digest → state |
 | `setup:changed` | main → renderer | setup state after a successful settings save or zoom shortcut |
 | `environment:state` | renderer → main (invoke) | → `{ lists, windows, secrets }`; saved secrets have a null value |
-| `environment:save` | renderer → main (invoke) | exactly `{ scope, previous, name, value, secret }`; a null value keeps a saved secret → state |
-| `environment:remove` | renderer → main (invoke) | scope, name → state |
+| `environment:save` | renderer → main (invoke) | `{ scope, previous, name, value, secret }` and optional displayed row revision; a null value keeps a saved secret → state |
+| `environment:remove` | renderer → main (invoke) | scope, name and optional displayed row revision → state |
 | `environment:read-shell` | renderer → main (invoke) | → importable candidates with masked credentials; values stay in main |
 | `environment:import` | renderer → main (invoke) | names from the last read → state |
 

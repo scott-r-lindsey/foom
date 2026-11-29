@@ -7,6 +7,33 @@ in production until phases B–D migrate them.
 
 Decided implementation and security rules for this area. Read the [file map](../map.md) to locate related owners. User-visible rules: [behavior](../behavior/settings.md).
 
+## Standalone Settings (#1330)
+
+Main gives the singleton its own preload and route. Live appearance, zoom,
+terminal options and subscribed settings views use the same main-owned state
+as the board. Relative and absolute zoom writes share one order. Master-volume
+and sound controls send field edits that main merges with committed sound
+settings. Agent and Environment editors compare the displayed argument list or row revision
+with the current value before replacing it. A conflict keeps the draft visible
+with the current saved value for review. Environment row revisions are ephemeral
+and disclose no saved secret values.
+First-run preflight stays in the board and shares appearance, local agents,
+repository and readiness controls. Main gates preflight writes on active setup.
+
+User-started Settings confirmations belong to its trusted child. This includes
+host removal, host-key trust, plugin setup and permission and launch-default
+consent. Pending requests decline when the document closes or reloads, and
+SSH host-key trust loses its bound authorization. Accepted fixed plugin commands
+retain their bounded operation lifetime. The existing app-wide approval queue
+still owns background approvals.
+
+Settings owns the Add host form, enrollment and recipe terminals. Closing
+cancels enrollment that has yet to commit. Running recipes use Stop / Keep open.
+Stop waits for terminal cleanup and a failed stop leaves Settings open for retry.
+Section changes retain recipe ownership. A confirmed app quit drains recipes
+and already submitted writes. Draft inputs live in renderer memory. Closing or
+reloading discards remaining drafts. A cancelled close keeps them.
+
 ## Settings and setup
 
 The main settings store copies incoming values and exposes immutable snapshots
@@ -85,7 +112,7 @@ is null, false or otherwise harmless in isolation.
 Appearance lives in Settings and the preflight rail through the same `AppearanceControls` component and applies at once. Default (`interfaceTheme: "follow"`) sets `nativeTheme.themeSource` to system and follows OS appearance live; fixed themes supply their own base. Main applies the source before the window is created at startup, so the CSS (`prefers-color-scheme`), the window background and terminals using Default all follow it; changing the resolved terminal palette resets colors a program set in the terminal; fixed terminal themes ignore interface changes. `interfaceScale` (80–150% in steps of 10, then 175, 200, 250 and 300%, matching Chromium's zoom steps; `SCALES` in `src/shared/config-settings.ts` is the one list) is Chromium zoom: the window starts with it as `zoomFactor` and later changes use `setZoomFactor`. The window resizes with it in both directions (`src/main/window/window-scale.ts`): main remembers the window's size at 100% and sets the window to that size times the scale, capped to the display's usable area and moved back on screen if needed, so zooming in and back out restores the same size. A resize by the user sets a new size at 100%. On first launch, the window uses 60% of the primary display’s usable width and height. After a successful quit, main saves every window's normal bounds, display and maximized state in `windows.json` in user data and restores them on connected displays, clamped to the current work area and minimum. The legacy `window-size.json` remains a fallback for the first window. Missing or invalid saved geometry uses the first-launch size. The minimum size (900 × 640 at 100%) scales too. The scaled minimum is capped to the work area, so a large size on a small or OS-scaled display can leave less CSS space than the 100% minimum; the layout compacts instead of refusing the zoom: the page never scrolls sideways, the compact sidebar wraps its tile layouts, Settings scrolls as a whole on a short window, and dialogs (the shortcut sheet, which is portaled so the compact sidebar cannot hide it, and the trusted confirmation, which measures its natural size in fractional pixels so a capped window settles) scroll within themselves. Maximized and full-screen windows keep their size. Tiling window managers may ignore the resize; zoom still applies. Main handles the zoom keys before the terminal sees them: ⌘ =, − and 0 on macOS, and Ctrl+Shift+= / Ctrl+Shift+− and Ctrl+Shift+0 elsewhere, because plain Ctrl+− is readline's undo. All zoom controls save the shared scale and broadcast `setup:changed` to every window, so sidebar, Settings and preflight controls follow. Trusted dialogs and previews refresh immediately in every window. Native user zoom requests (`zoom-changed`) use the same main-owned zoom command
 as shortcuts, starting from the current native factor and saving the nearest
 supported step. Zoom commands and explicit Settings scale controls are ordered
-per window. Loading, ordinary resizing and programmatic factor changes never
+under the same main-owned write order. Loading, ordinary resizing and programmatic factor changes never
 save or normalize the scale. Unrelated Settings changes do not reapply an
 unchanged interface scale; explicit scale controls still apply even when the
 saved percentage is unchanged. This keeps a visible native zoom intact while
@@ -144,15 +171,12 @@ The profile-only `showNestedRepositoryNames` boolean defaults to false and displ
 repository names relative to `codeFolder` when enabled. Repositories outside that
 folder, or the code folder itself, retain their registered name.
 
-Settings opens beside the persistent sidebar from the Foom config gear panel or app menu, with ⌘, on macOS or Ctrl+Shift+, elsewhere.
-Main reserves the shortcut through the existing validated `board:command` channel.
-Each registered window has its own trusted IPC sender and setup coordinator. The board keeps its terminal
-controllers mounted but detaches and hides their views while Settings is open. Esc
-restores sidebar row focus after the terminal has reattached; selecting a sidebar
-terminal closes Settings. Every Settings exit first applies the
-[install lifetime decision](hosts.md#embedded-host-terminals-1062); native window
-close and quit keep their existing main-owned confirmation. The Settings shortcut
-toggles the Settings view. The shared setup coordinator renders the same Agents,
+The Foom config gear panel, app menu, ⌘, on macOS and Ctrl+Shift+, elsewhere
+open or focus the standalone Settings window. Main reserves the board shortcut
+through the validated `board:command` channel. Board terminals remain attached and
+usable. Esc and the native close control close Settings and return focus to the
+opener. Settings close and reload apply the
+[install lifetime decision](hosts.md#embedded-host-terminals-1062). The shared setup coordinator renders the same Agents,
 Repositories and Appearance controls in both paths, with guided navigation only in
 preflight: Welcome → Agents (T-2) → Repositories (T-1) → Go / no-go (T-0). Worktree
 location controls live only in Settings → General. The existing `worktreeLocation` schema and

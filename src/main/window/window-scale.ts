@@ -37,6 +37,7 @@ export function attachWindowScale(
   window: ScaledWindow,
   workArea: (bounds: Rect) => Rect,
   initialScale: number,
+  minimumSize = MINIMUM_SIZE,
 ): WindowScale {
   let scale = initialScale;
   let anchor: Point | undefined;
@@ -67,7 +68,7 @@ export function attachWindowScale(
       const bounds = window.getBounds();
       const content = window.getContentBounds();
       const area = workArea(bounds);
-      const minimum = scaledSize(MINIMUM_SIZE, scale, area);
+      const minimum = scaledSize(minimumSize, scale, area);
       window.setMinimumSize(minimum.width, minimum.height);
       // macOS also reports maximized when our own resize fills the work area.
       // That window must still shrink; only a user-maximized window stays put.
@@ -79,7 +80,7 @@ export function attachWindowScale(
         width: bounds.width - content.width,
         height: bounds.height - content.height,
       };
-      const target = scaledBounds(bounds, base, scale, area, origin, frame);
+      const target = scaledBounds(bounds, base, scale, area, origin, frame, minimumSize);
       expected = target;
       window.setBounds(target);
     },

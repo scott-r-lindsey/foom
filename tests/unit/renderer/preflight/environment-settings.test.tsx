@@ -65,7 +65,9 @@ test("a new valid row saves when focus leaves it; invalid rows show reasons and 
   fireEvent.change(within(group).getByLabelText("CODEXHOME value"), {
     target: { value: "/home/me/.codex" },
   });
-  fireEvent.focusOut(within(group).getByLabelText("CODEXHOME value"));
+  fireEvent.focusOut(within(group).getByLabelText("CODEXHOME value"), {
+    relatedTarget: document.body,
+  });
   await waitFor(() => {
     expect(api.saveEnvironment).toHaveBeenCalledExactlyOnceWith({
       scope: "codex",
@@ -83,7 +85,9 @@ test("a new valid row saves when focus leaves it; invalid rows show reasons and 
   expect(within(refused).getByRole("alert").textContent).toBe(
     "LD_PRELOAD can't be set: it loads code into every process",
   );
-  fireEvent.focusOut(within(refused).getByLabelText("Variable name"));
+  fireEvent.focusOut(within(refused).getByLabelText("Variable name"), {
+    relatedTarget: document.body,
+  });
   expect(api.saveEnvironment).toHaveBeenCalledOnce();
   fireEvent.click(within(refused).getByRole("button", { name: "Remove LD_PRELOAD" }));
   expect(screen.queryByRole("group", { name: "LD_PRELOAD" })).toBeNull();
@@ -105,7 +109,7 @@ test("credentials in a URL force Secret; main's refusal is shown on the row", as
   const secret = within(group).getByRole("button", { name: "Secret" });
   expect(secret.getAttribute("aria-pressed")).toBe("true");
   expect(secret).toHaveProperty("disabled", true);
-  fireEvent.focusOut(value);
+  fireEvent.focusOut(value, { relatedTarget: document.body });
   await waitFor(() => {
     expect(within(group).getByRole("alert").textContent).toBe("Unable to update settings.");
   });
@@ -142,7 +146,7 @@ test("another row's autosave keeps the focused row mounted", async () => {
   const proxy = row("All sessions", "HTTPS_PROXY");
   const input = within(proxy).getByLabelText("HTTPS_PROXY value");
   fireEvent.change(input, { target: { value: "http://other:1" } });
-  fireEvent.focusOut(input);
+  fireEvent.focusOut(input, { relatedTarget: document.body });
   await waitFor(() => {
     expect(api.saveEnvironment).toHaveBeenCalledOnce();
   });
@@ -161,7 +165,7 @@ test("a save's reply keeps edits made to that row while it was in flight", async
   const proxy = await waitFor(() => row("All sessions", "HTTPS_PROXY"));
   const input = within(proxy).getByLabelText("HTTPS_PROXY value");
   fireEvent.change(input, { target: { value: "http://first:1" } });
-  fireEvent.focusOut(input);
+  fireEvent.focusOut(input, { relatedTarget: document.body });
   fireEvent.change(input, { target: { value: "http://newer:2" } });
   const first = state({
     all: [
@@ -175,7 +179,7 @@ test("a save's reply keeps edits made to that row while it was in flight", async
   });
   expect(input).toHaveProperty("value", "http://newer:2");
   api.saveEnvironment.mockResolvedValueOnce(first);
-  fireEvent.focusOut(input);
+  fireEvent.focusOut(input, { relatedTarget: document.body });
   await waitFor(() => {
     expect(api.saveEnvironment).toHaveBeenLastCalledWith({
       scope: "all",
@@ -263,7 +267,7 @@ test("an agent card edits a manifest-only scope with inherited overrides and no 
   const region = screen.getByRole("region", { name: "Fixture environment" });
   expect(within(region).getByText("overrides all")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("REGION value"), { target: { value: "local" } });
-  fireEvent.focusOut(screen.getByLabelText("REGION value"));
+  fireEvent.focusOut(screen.getByLabelText("REGION value"), { relatedTarget: document.body });
   await waitFor(() => {
     expect(api.saveEnvironment).toHaveBeenCalledWith({
       scope: "fixture",

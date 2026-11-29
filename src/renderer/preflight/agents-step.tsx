@@ -107,7 +107,11 @@ export function AgentsStep({
     scan: (refresh: boolean, agent?: string) => Promise<void>;
     source?: SetupSource | undefined;
     permissionControl?: (id: string, name: string) => React.ReactNode;
-    saveArguments: (id: string, args: readonly string[]) => Promise<void>;
+    saveArguments: (
+      id: string,
+      args: readonly string[],
+      expected?: readonly string[],
+    ) => Promise<void>;
   }) {
   const { report: reportFailure, clear } = useBackgroundErrors();
   const [installable, setInstallable] = useState<readonly string[]>([]);
@@ -492,8 +496,8 @@ export function AgentsStep({
                             name={name}
                             value={state.settings.agentArguments[id] ?? []}
                             bypass={agent?.bypassArguments ?? []}
-                            save={async (args) => {
-                              await saveArguments(id, args);
+                            save={async (args, expected) => {
+                              await saveArguments(id, args, expected);
                             }}
                           />
                         </div>

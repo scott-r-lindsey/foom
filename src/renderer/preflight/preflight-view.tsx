@@ -1,3 +1,4 @@
+import type { SettingsSection } from "../../shared/settings-window";
 import { useAgentsView } from "../data/view-hooks";
 import { useSetupState } from "./use-setup-state";
 import { useSetupSaves } from "./use-setup-saves";
@@ -43,13 +44,17 @@ function PreflightContents({
   onClose,
   settingsMode = false,
   initialSection,
+  sectionSequence,
+  rememberSection,
 }: {
   source: SetupSource;
   initial: SetupState;
   onLaunched: (state: SetupState) => void;
   onClose?: () => void;
   settingsMode?: boolean;
-  initialSection?: "config" | "hosts";
+  initialSection?: SettingsSection;
+  sectionSequence?: number;
+  rememberSection?: (section: SettingsSection) => void;
 }) {
   const setup = useSetupState(source, initial);
   const { state, receiveState } = setup;
@@ -66,7 +71,7 @@ function PreflightContents({
   }, [setup.error, reportFailure, clear]);
   const [launching, setLaunching] = useState(false);
   const saves = useSetupSaves(source, setup, setError);
-  const { save } = saves;
+  const { save, flushSound } = saves;
   const selection = useRepositorySelection(source, settingsMode, setError);
   const { repositories, code, applying } = selection;
   const { step, reached, go } = usePreflightNavigation(
@@ -76,6 +81,8 @@ function PreflightContents({
     state.settings.codeFolder,
     selection,
     setError,
+    sectionSequence,
+    rememberSection,
   );
   const readiness = useReadiness(
     source,
@@ -108,13 +115,16 @@ function PreflightContents({
       // Native-modal dialogs own Escape until they close.
       if (event.target instanceof Element && event.target.closest("dialog")) return;
       event.preventDefault();
-      if (!applying) onClose?.();
+      if (!applying) {
+        flushSound();
+        onClose?.();
+      }
     };
     window.addEventListener("keydown", escape);
     return () => {
       window.removeEventListener("keydown", escape);
     };
-  }, [settingsMode, applying, onClose]);
+  }, [settingsMode, applying, onClose, flushSound]);
 
   const scan = useCallback(
     async (refresh: boolean, agent?: string) => {

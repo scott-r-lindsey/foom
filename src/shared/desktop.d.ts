@@ -1,3 +1,6 @@
+import type { SoundEdit } from "./sound-edit";
+import type { SetupState } from "./setup";
+import type { SettingsSection } from "./settings-window";
 import type { DataViewApi } from "./data-views";
 import type { TerminalPaste } from "./image-paste.d";
 import type { RemoteTarget } from "./remote-host";
@@ -48,6 +51,22 @@ import type { ConfigApi } from "./foom-config";
 import type { WorkspaceApi } from "./workspace";
 
 export interface DesktopApi extends WorkspaceApi, SetupApi, ConfigApi, EnvironmentApi, DataViewApi {
+  editArguments(
+    id: string,
+    expected: readonly string[],
+    args: readonly string[],
+  ): Promise<SetupState>;
+  editSound(edit: SoundEdit): Promise<SetupState>;
+  settingsWindow?: {
+    open(section?: SettingsSection): Promise<void>;
+    close(): Promise<void>;
+    openConfigLaunchers(): Promise<void>;
+    onConfigLaunchers: (callback: () => void) => () => void;
+    section(): Promise<SettingsSection>;
+    rememberSection(section: SettingsSection): Promise<void>;
+    onSection(callback: (section: SettingsSection) => void): () => void;
+    onClose(callback: () => void): () => void;
+  };
   previews?: PreviewApi;
   windows?: WindowsApi;
   sounds: SoundApi;

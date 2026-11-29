@@ -25,6 +25,7 @@ const messages = {
   "preview-file-unreadable": "Preview file is missing or unreadable.",
   "preview-image-invalid":
     "Invalid or oversized image. Use PNG, JPEG or WebP, at most 16 MiB and 16 million pixels.",
+  "settings-edit-conflict": "This setting changed. Review the saved value and try again.",
   "operation-failed": "Unable to complete this action.",
   "worktree-prunable": "This worktree needs pruning.",
   "worktree-locked": "This worktree is locked.",

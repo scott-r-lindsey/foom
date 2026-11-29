@@ -1,0 +1,421 @@
+import { app, BrowserWindow, nativeTheme, screen, session } from "electron";
+import type { BrowserWindowConstructorOptions } from "electron";
+import { join } from "node:path";
+import { SETTINGS_URL, settingsSection } from "../../shared/settings-window";
+import type { SettingsSection } from "../../shared/settings-window";
+import type { Settings } from "../../shared/setup";
+import { resolveInterfaceTheme } from "../../shared/interface-themes";
+import { TrustedDialog } from "../confirmations/trusted-dialog";
+import { attachConfig } from "../config/ipc";
+import { attachSounds } from "../sounds/ipc";
+import { SoundLibrary } from "../sounds/library";
+import { attachThemes } from "../themes/ipc";
+import { attachAgentSettings } from "../workspace/workspace-ipc";
+import { scaledSize } from "../window/appearance";
+import { loadPlacements, placeWindow, savePlacements } from "../window/window-placement";
+import { attachWindowScale } from "../window/window-scale";
+import { showWindowlessMenu } from "../window/app-menu";
+import { windowIcon } from "../window/app-icon";
+import { attachWindowSetup } from "./window-setup";
+import type { ApplicationWiring } from "./application-wiring";
+
+const geometryFile = "settings-window.json";
+const minimum = { width: 540, height: 420 };
+
+async function geometry(
+  profile: string,
+  scale: number,
+  opener: BrowserWindow | undefined,
+): Promise<BrowserWindowConstructorOptions & { maximized: boolean }> {
+  const preferred =
+    opener && !opener.isDestroyed()
+      ? screen.getDisplayMatching(opener.getBounds())
+      : screen.getPrimaryDisplay();
+  const saved = (await loadPlacements(profile, geometryFile))[0];
+  const placed = saved && placeWindow(saved, screen.getAllDisplays(), preferred);
+  const area = placed ? screen.getDisplayMatching(placed.bounds).workArea : preferred.workArea;
+  const floor = scaledSize(minimum, scale, area);
+  const size = scaledSize({ width: 760, height: 710 }, scale, area);
+  const width = Math.max(floor.width, placed?.bounds.width ?? size.width);
+  const height = Math.max(floor.height, placed?.bounds.height ?? size.height);
+  return {
+    maximized: placed?.maximized ?? false,
+    width,
+    height,
+    minWidth: floor.width,
+    minHeight: floor.height,
+    x: placed
+      ? Math.min(placed.bounds.x, area.x + area.width - width)
+      : area.x + Math.round((area.width - width) / 2),
+    y: placed
+      ? Math.min(placed.bounds.y, area.y + area.height - height)
+      : area.y + Math.round((area.height - height) / 2),
+  };
+}
+
+export async function buildSettingsWindow(
+  wiring: ApplicationWiring,
+  opener: BrowserWindow | undefined,
+  initial: SettingsSection,
+) {
+  const profile = app.getPath("userData");
+  const scale = wiring.settings.get().interfaceScale;
+  const { maximized, ...options } = await geometry(profile, scale, opener);
+  if (wiring.quitting || wiring.quitPending) throw new Error("Foom is quitting");
+  const palette = () =>
+    resolveInterfaceTheme(
+      wiring.settings.get().interfaceTheme,
+      nativeTheme.shouldUseDarkColors,
+      wiring.themes.snapshot(),
+    );
+  const window = new BrowserWindow({
+    ...options,
+    title: "Foom Settings",
+    backgroundColor: palette().colors.bg,
+    show: false,
+    acceptFirstMouse: true,
+    autoHideMenuBar: true,
+    ...windowIcon(process.platform, join(__dirname, "../..")),
+    webPreferences: {
+      backgroundThrottling: false,
+      zoomFactor: scale / 100,
+      preload: join(__dirname, "../../preload/settings.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      devTools: !app.isPackaged,
+      webviewTag: false,
+    },
+  });
+  if (maximized) window.maximize();
+  const contents = window.webContents;
+  let transitioning = false;
+  let rendererLost = false;
+  const rendererAvailable = () => !rendererLost;
+  const acceptsActions = () => !transitioning && !wiring.quitPending && !wiring.quitting;
+  const ipc = wiring.router.forWindow(contents, SETTINGS_URL);
+  const confirmations = new TrustedDialog(window, session.fromPartition("confirmation"), palette);
+  const updateBackground = () => {
+    window.setBackgroundColor(palette().colors.bg);
+    confirmations.refresh();
+  };
+  nativeTheme.on("updated", updateBackground);
+  const windowScale = attachWindowScale(
+    window,
+    (bounds) => screen.getDisplayMatching(bounds).workArea,
+    scale,
+    minimum,
+  );
+  let appliedScale = scale;
+  const applySettings = (next: Settings) => {
+    updateBackground();
+    if (next.interfaceScale === appliedScale) return;
+    appliedScale = next.interfaceScale;
+    windowScale.apply(appliedScale);
+    contents.setZoomFactor(appliedScale / 100);
+  };
+  const sounds = new SoundLibrary(
+    join(__dirname, "../../sounds"),
+    join(wiring.configRoot, "sounds"),
+  );
+  const disposeSounds = attachSounds(
+    window,
+    sounds,
+    join(__dirname, "../../sounds/NOTICES.txt"),
+    ipc,
+    SETTINGS_URL,
+  );
+  const disposeThemes = attachThemes(window, wiring.themes, ipc, SETTINGS_URL);
+  const disposeConfig = attachConfig(window, wiring.config, ipc, undefined, SETTINGS_URL);
+  const disposeAgents = attachAgentSettings(
+    window,
+    wiring.workspace,
+    (content) => (acceptsActions() ? confirmations.request(content) : Promise.resolve(false)),
+    ipc,
+    SETTINGS_URL,
+    acceptsActions,
+  );
+  const openers = opener ? [opener] : [];
+  const returnBoard = () =>
+    openers.find((board) => !board.isDestroyed()) ?? [...wiring.windows.values()].at(-1)?.window;
+  const placeHostSetupAgent = (id: string, background?: boolean) => {
+    void (async () => {
+      const board = returnBoard() ?? (await wiring.createWindow());
+      board.webContents.send("app-menu:session", id, background);
+      if (background !== true) board.focus();
+    })().catch(() => {
+      console.warn("Unable to show setup agent");
+    });
+  };
+  const owner = attachWindowSetup(
+    wiring,
+    window,
+    ipc,
+    confirmations,
+    sounds,
+    windowScale,
+    applySettings,
+    "settings",
+    SETTINGS_URL,
+    placeHostSetupAgent,
+    undefined,
+    acceptsActions,
+  );
+  const owns = (id: string) => wiring.views.ownsSettings(id, window.id);
+  wiring.terminals.addWindow(window, owns, SETTINGS_URL, true);
+  wiring.terminals.setLinkConfirmation(contents, (content, signal) =>
+    confirmations.request(content, signal),
+  );
+  const channels = [
+    "settings:route",
+    "settings:close",
+    "settings:recipes",
+    "settings:remember-section",
+    "settings:config-launchers",
+  ] as const;
+  let section = initial;
+  ipc.handle("settings:route", (_event, ...args) => {
+    if (args.length) throw new Error("Invalid Settings route request");
+    return section;
+  });
+  ipc.handle("settings:remember-section", (_event, ...args) => {
+    if (args.length !== 1 || !settingsSection(args[0])) throw new Error("Invalid Settings section");
+    section = args[0];
+  });
+  ipc.handle("settings:close", (_event, ...args) => {
+    if (args.length) throw new Error("Invalid Settings close request");
+    setImmediate(() => {
+      if (!window.isDestroyed()) window.close();
+    });
+  });
+  ipc.handle("settings:config-launchers", async (_event, ...args) => {
+    if (args.length) throw new Error("Invalid Settings command");
+    const board = returnBoard() ?? (await wiring.createWindow());
+    if (board.isMinimized()) board.restore();
+    board.show();
+    board.focus();
+    board.webContents.send("settings:config-launchers");
+  });
+  ipc.handle("settings:recipes", (_event, ...args) => {
+    if (args.length) throw new Error("Invalid Settings recipe request");
+    const snapshot = wiring.workspace.snapshot();
+    return {
+      repositories: snapshot.repositories,
+      terminals: snapshot.terminals.filter(({ id }) => owns(id)),
+    };
+  });
+  let placementWrite: Promise<void> = Promise.resolve();
+  let placementTimer: ReturnType<typeof setTimeout> | undefined;
+  const saveGeometry = () => {
+    clearTimeout(placementTimer);
+    const bounds = window.getNormalBounds();
+    const placement = {
+      id: "settings",
+      display: screen.getDisplayMatching(bounds).id,
+      bounds,
+      maximized: window.isMaximized(),
+    };
+    placementWrite = placementWrite
+      .catch(() => undefined)
+      .then(() => savePlacements(profile, [placement], geometryFile));
+    return placementWrite;
+  };
+  const saveAfterMove = () => {
+    clearTimeout(placementTimer);
+    placementTimer = setTimeout(() => {
+      if (!window.isDestroyed())
+        void saveGeometry().catch(() => {
+          console.warn("Unable to save Settings window position");
+        });
+    }, 200);
+  };
+  window.on("move", saveAfterMove);
+  window.on("resize", saveAfterMove);
+  window.on("maximize", saveAfterMove);
+  window.on("unmaximize", saveAfterMove);
+  window.once("closed", () => {
+    clearTimeout(placementTimer);
+  });
+  const available = () => !window.isDestroyed() && !wiring.quitPending && !wiring.quitting;
+  const leave = (reload?: "normal" | "force") => {
+    if (transitioning || wiring.quitPending || wiring.quitting) return;
+    transitioning = true;
+    confirmations.cancelOwnerActions();
+    const proceed = async () => {
+      owner.setup.cancelHostTrust();
+      await wiring.drainSettings();
+      if (!available()) return;
+      if (rendererAvailable() && reload === "normal") contents.reload();
+      else if (rendererAvailable() && reload === "force") contents.reloadIgnoringCache();
+      else {
+        await saveGeometry().catch(() => {
+          console.warn("Unable to save Settings window position");
+        });
+        if (available()) window.destroy();
+      }
+    };
+    const afterStop = () => {
+      void proceed().finally(() => {
+        transitioning = false;
+      });
+    };
+    void (async () => {
+      if (rendererAvailable() && owner.runningRecipes()) {
+        const stop = await confirmations.request(
+          { title: "Stop the install?", accept: "Stop", cancel: "Keep open" },
+          undefined,
+          { activate: true },
+        );
+        if (!stop && rendererAvailable()) {
+          transitioning = false;
+          return;
+        }
+      }
+      const stopping = owner.stopRecipes(afterStop, () => {
+        transitioning = false;
+      });
+      if (!stopping) afterStop();
+    })().catch(() => {
+      transitioning = false;
+    });
+  };
+  window.on("close", (event) => {
+    if (wiring.quitting) return;
+    event.preventDefault();
+    leave();
+  });
+  contents.on("render-process-gone", () => {
+    rendererLost = true;
+    confirmations.cancelOwnerActions();
+    owner.setup.cancelHostTrust();
+    leave();
+  });
+  window.once("closed", () => {
+    nativeTheme.removeListener("updated", updateBackground);
+    disposeAgents();
+    disposeConfig();
+    disposeSounds();
+    disposeThemes();
+    confirmations.dispose();
+    for (const channel of channels) ipc.removeHandler(channel);
+    wiring.views.close(window.id);
+    if (wiring.quitting || wiring.quitPending) return;
+    const board = returnBoard();
+    if (!board) return;
+    if (board.isMinimized()) board.restore();
+    board.focus();
+    board.webContents.focus();
+    board.webContents.send("settings:closed");
+  });
+  window.on("page-title-updated", (event) => {
+    event.preventDefault();
+  });
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  contents.on("will-navigate", (event) => {
+    event.preventDefault();
+  });
+  contents.on("will-attach-webview", (event) => {
+    event.preventDefault();
+  });
+  window.on("focus", () => {
+    if (process.platform === "darwin")
+      showWindowlessMenu(
+        (about) => {
+          void wiring
+            .createWindow()
+            .then((board) => {
+              if (about === true) board.webContents.send("board:command", "about");
+              else if (about === "manual") board.webContents.send("board:command", "manual");
+            })
+            .catch(() => {
+              console.warn("Unable to open board");
+            });
+        },
+        () => wiring.openSettings(),
+        true,
+      );
+  });
+  contents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) {
+      confirmations.cancelOwnerActions();
+      owner.setup.cancelHostTrust();
+    }
+  });
+  contents.on("before-input-event", (event, input) => {
+    if (
+      !app.isPackaged &&
+      input.type === "keyDown" &&
+      !input.alt &&
+      (process.platform === "darwin"
+        ? input.meta && !input.control
+        : input.control && !input.meta) &&
+      input.code === "KeyR"
+    ) {
+      event.preventDefault();
+      leave(input.shift ? "force" : "normal");
+      return;
+    }
+    if (input.type !== "keyDown" || input.alt) return;
+    if (process.platform === "darwin" ? !input.meta || input.control : !input.control || input.meta)
+      return;
+    if (process.platform === "darwin" && input.code === "KeyW" && !input.shift) {
+      event.preventDefault();
+      window.close();
+      return;
+    }
+    if (
+      input.shift !== (process.platform !== "darwin") &&
+      !(process.platform === "darwin" && input.code === "Equal")
+    )
+      return;
+    if (input.code === "Comma") {
+      event.preventDefault();
+      window.focus();
+    } else {
+      const direction =
+        input.code === "Equal"
+          ? "in"
+          : input.code === "Minus"
+            ? "out"
+            : input.code === "Digit0"
+              ? "reset"
+              : undefined;
+      if (!direction) return;
+      event.preventDefault();
+      void owner.setupIpc.zoom(direction).catch(() => {
+        console.warn("Unable to change interface size");
+      });
+    }
+  });
+  const loaded = window.loadURL(SETTINGS_URL).catch((error: unknown) => {
+    if (!window.isDestroyed()) window.destroy();
+    throw error;
+  });
+  return {
+    window,
+    setup: owner.setup,
+    confirmations,
+    beginSettingsStopping: owner.beginSettingsStopping,
+    get settingsStop() {
+      return owner.settingsStop;
+    },
+    applySettings,
+    updateBackground,
+    saveGeometry,
+    async open(from: BrowserWindow | undefined, target: SettingsSection | undefined) {
+      if (from && !from.isDestroyed()) {
+        const previous = openers.indexOf(from);
+        if (previous >= 0) openers.splice(previous, 1);
+        openers.unshift(from);
+      }
+      if (target) section = target;
+      await loaded;
+      if (window.isDestroyed()) return;
+      if (target) contents.send("settings:section", target);
+      if (window.isMinimized()) window.restore();
+      window.show();
+      window.focus();
+      contents.focus();
+    },
+  };
+}

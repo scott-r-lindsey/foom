@@ -29,12 +29,13 @@ forward and focuses its tile. Sidebar tile numbers always refer to the current
 window. The longest-waiting shortcut starts from the current window and focuses
 another window when that session is already shown there.
 
-Closing a window hides its board sessions. Foom stops Settings repairs owned by
-that window before it closes and shows **Stopping…** while it waits. A failed
-stop leaves the window open for retry. On macOS, closing
-the last window leaves Foom running; Dock activation opens another window. On
-Windows and Linux, closing the last window requests quit. Quit from any window
-stops the entire app and uses the focused window's trusted confirmation.
+Closing a board hides its board sessions. Closing Settings leaves Foom running.
+If Settings is running a repair, **Stop** waits for cleanup and **Keep open**
+returns to the repair. A failed stop leaves Settings open for retry. On macOS,
+closing the last board leaves Foom running. Dock activation can open a board,
+and the app menu can open Settings with no board. On Windows and Linux, closing
+the last board requests quit even when Settings is open. Quit from any window
+stops the entire app and uses the initiating window's trusted confirmation.
 After confirmation, every board shows **Stopping…** while app quit waits for
 Settings recipe cleanup. If a pending quit interrupts an owner close, the
 owner's progress clears when its stop completes. Other

@@ -8,7 +8,13 @@ const { tmpdir } = require("node:os");
 const { gitSync } = require("../helpers/git.js");
 const { evidencePath } = require("../helpers/evidence.js");
 const { deadline, expect } = require("./test-policy.js");
-const { boardPage, launchApp, removeAfterApps, assertAccessible } = require("./harness.js");
+const {
+  evaluateSettings,
+  boardPage,
+  launchApp,
+  removeAfterApps,
+  assertAccessible,
+} = require("./harness.js");
 
 async function sidebarMachines(context, startupOnly = false, scenario = "standard") {
   const origin =
@@ -156,7 +162,8 @@ wait();`,
   gitSync(["remote", "add", "origin", origin], { cwd: repository });
   const capture = async (name) => {
     for (const mode of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (mode) =>
           window.desktop.saveSetup({
             interfaceTheme: mode === "light" ? "eclipse-light" : "eclipse-dark",
@@ -180,13 +187,13 @@ wait();`,
   };
   await expect(page.getByRole("group", { name: "Machines" })).toHaveCount(0);
   await capture("single-machine");
-  await page.evaluate(() =>
+  await evaluateSettings(page, () =>
     window.desktop.hosts({ action: "add", host: "fixture-cloud", codeFolder: "/remote/code" }),
   );
-  await page.evaluate(() =>
+  await evaluateSettings(page, () =>
     window.desktop.hosts({ action: "add", host: "offline-cloud", codeFolder: "/remote/code" }),
   );
-  await page.evaluate(() =>
+  await evaluateSettings(page, () =>
     window.desktop.hosts({ action: "rename", host: "fixture-cloud", nickname: "Builder" }),
   );
   await expect(
@@ -238,7 +245,8 @@ wait();`,
       return count((await savedLayout())?.tree);
     };
     for (const mode of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
         mode,
       );
@@ -309,7 +317,8 @@ wait();`,
       await rm(launchGate, { force: true });
       await expect(page.locator('.tile-startup[data-failed="true"]')).toHaveCount(1);
       for (const mode of ["light", "dark"]) {
-        await page.evaluate(
+        await evaluateSettings(
+          page,
           (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
           mode,
         );
@@ -823,7 +832,8 @@ wait();`,
     await expect(remoteTile.locator(".host-chip svg")).toHaveCount(1);
     await expect(remoteWorktree.locator(".host-chip svg")).toHaveCount(0);
     for (const mode of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
         mode,
       );
@@ -909,7 +919,8 @@ wait();`,
       badgeTheme,
     );
   await expect.poll(offeredDigest).toBeDefined();
-  await page.evaluate(
+  await evaluateSettings(
+    page,
     ([interfaceTheme, digest]) => window.desktop.saveSetup({ interfaceTheme }, digest),
     [badgeTheme, await offeredDigest()],
   );
@@ -936,7 +947,7 @@ wait();`,
     await expect(hostMenu).toHaveAttribute("aria-expanded", "false");
     await writeFile(`${agentChoice}.next`, choice);
     await rename(`${agentChoice}.next`, agentChoice);
-    const checked = await page.evaluate(() =>
+    const checked = await evaluateSettings(page, () =>
       window.desktop.hosts({
         action: "preflight",
         host: "fixture-cloud",
@@ -955,7 +966,7 @@ wait();`,
       .toEqual(choice === "multiple" ? ["claude", "codex"] : []);
     const inventory = await page.evaluate(() => window.desktop.sidebarInventory());
     const machine = inventory.machines.find((entry) => entry.host === "fixture-cloud");
-    const cached = await page.evaluate(() => window.desktop.hosts({ action: "progress" }));
+    const cached = await evaluateSettings(page, () => window.desktop.hosts({ action: "progress" }));
     const observations = (result) =>
       result?.ok ? result.facts.agents.map(({ id, state }) => ({ id, state })) : result;
     context.diagnostic(
@@ -986,7 +997,7 @@ wait();`,
   await refreshAgents("none");
   await page.keyboard.press("Escape");
   await writeFile(offline, "offline");
-  await page.evaluate(() =>
+  await evaluateSettings(page, () =>
     window.desktop.hosts({
       action: "preflight",
       host: "fixture-cloud",

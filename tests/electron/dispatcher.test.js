@@ -9,6 +9,7 @@ const { gitSync } = require("../helpers/git.js");
 const { test } = require("./test-shard.js");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   boardPage,
   confirmationPage,
   FAKE_ORCHESTRATED_CLAUDE,
@@ -160,7 +161,8 @@ function consoleCall(credentials, ...args) {
 async function captureThemes(board, view, name) {
   if (!process.env.FOOM_UI_SCREENSHOTS) return;
   for (const theme of ["light", "dark"]) {
-    await board.evaluate(
+    await evaluateSettings(
+      board,
       (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
       `eclipse-${theme}`,
     );

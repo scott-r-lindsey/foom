@@ -62,7 +62,13 @@ export async function initializeWorkspace(
         const entry = [...wiring.windows.values()].find(
           (entry) => entry.window.webContents === contents,
         );
-        if (!entry) return false;
+        if (!entry) {
+          const settings = wiring.settingsEntry;
+          return (
+            settings?.window.webContents === contents &&
+            wiring.views.ownsSettings(id, settings.window.id)
+          );
+        }
         if (wiring.workspace.isSettingsTerminal(id))
           return wiring.views.ownsSettings(id, entry.window.id);
         const accepted = wiring.views.claim(id, entry.window.id);
@@ -77,8 +83,9 @@ export async function initializeWorkspace(
       () => wiring.settings.get().copyOnSelect,
       wiring.settings.profileTag(),
       () => wiring.settings.get().terminalClipboardWrites,
+      (id) => wiring.views.ownsSettings(id, window.id),
     );
-  else wiring.terminals.addWindow(window);
+  else wiring.terminals.addWindow(window, (id) => wiring.views.ownsSettings(id, window.id));
   if (!wiring.initialized) {
     // A process can exit before its creation reply registers workspace ownership.
     wiring.terminals.onExit((id) => {
@@ -326,6 +333,8 @@ export async function initializeWorkspace(
       },
       onChange: (localOnly) => {
         for (const entry of wiring.windows.values()) entry.workspaceIpc.sendChanged(localOnly);
+        const contents = wiring.settingsEntry?.window.webContents;
+        if (contents && !contents.isDestroyed()) contents.send("workspace:changed");
         for (const host of wiring.previewHosts.values())
           void host.reconcile().catch(() => {
             console.warn("Unable to reconcile previews");

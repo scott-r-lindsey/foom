@@ -8,6 +8,7 @@ const { mkdir, mkdtemp, readFile, realpath, writeFile } = require("node:fs/promi
 const { tmpdir } = require("node:os");
 const { expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   FAKE_ORCHESTRATED_CLAUDE,
   assertAccessible,
   boardPage,
@@ -206,7 +207,7 @@ test("a narrow agent-opened preview shows its enabled network indicator", {
     "Close",
   ]);
 
-  await page.evaluate(() =>
+  await evaluateSettings(page, () =>
     window.desktop.saveSetup({ interfaceScale: 250, terminalFontSize: 10 }),
   );
   await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(512);
@@ -291,7 +292,8 @@ test("agent previews split a blank window into terminal-width columns", {
         .readUInt32LE(),
     );
     for (const mode of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (colorMode) =>
           window.desktop.saveSetup({
             interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -321,7 +323,7 @@ test("agent previews split a blank window into terminal-width columns", {
         evidencePath(`screenshots-746/agent-preview-terminal-${mode}.png`),
       ]);
     }
-    await page.evaluate(() => window.desktop.saveSetup({ interfaceTheme: "follow" }));
+    await evaluateSettings(page, () => window.desktop.saveSetup({ interfaceTheme: "follow" }));
   }
   await page.evaluate((id) => window.desktop.previews.close(id), blankPreview.previewId);
 });
@@ -624,7 +626,8 @@ test("agent reopen is visible with free space and reports sidebar only at protec
         .readUInt32LE(),
     );
     for (const mode of ["dark", "light"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
         mode,
       );

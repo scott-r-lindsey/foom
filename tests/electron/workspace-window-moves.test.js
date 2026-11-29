@@ -5,7 +5,13 @@ const { mkdir, writeFile } = require("node:fs/promises");
 const { deadline, expect } = require("./test-policy.js");
 const { evidencePath } = require("../helpers/evidence.js");
 const { git } = require("../helpers/git.js");
-const { assertAccessible, boardPage, confirmationPage, launchApp } = require("./harness.js");
+const {
+  evaluateSettings,
+  assertAccessible,
+  boardPage,
+  confirmationPage,
+  launchApp,
+} = require("./harness.js");
 const { pollPreviewContents, previewViewState } = require("./preview-fixture.js");
 const { sizeTileBoard } = require("./tile-fixture.js");
 
@@ -121,7 +127,11 @@ test("terminals move between boards through menus and token-backed sidebar/title
   const sourceLabel = (await second.evaluate(() => window.desktop.windows.moves.list()))[0].label;
   await mkdir("test-results/950-cross-window-drag", { recursive: true });
   for (const theme of ["eclipse-light", "eclipse-dark"]) {
-    await first.evaluate((theme) => window.desktop.saveSetup({ interfaceTheme: theme }), theme);
+    await evaluateSettings(
+      first,
+      (theme) => window.desktop.saveSetup({ interfaceTheme: theme }),
+      theme,
+    );
     await first.getByRole("button", { name: "Tile 1 menu", exact: true }).click();
     await first.getByRole("menuitem", { name: "Move to window", exact: true }).click();
     for (const destination of labels)
@@ -255,7 +265,8 @@ test("pioneer window names remain stable, reuse the lowest free name and show re
   await sizeTileBoard(app, third, 1200, 800);
   if (process.env.FOOM_SCREENSHOTS === "1") await prepareMenuCapture(third);
   for (const base of ["light", "dark"]) {
-    await third.evaluate(
+    await evaluateSettings(
+      third,
       (base) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${base}` }),
       base,
     );
@@ -451,7 +462,9 @@ test("at 300% the window picker drills in without covering tile commands", {
   await expect
     .poll(() => source.evaluate(() => window.desktop.windows.moves.list()))
     .toMatchObject([{ label: "Lovelace", repositories: ["shell-fixture"] }]);
-  await source.evaluate(() => window.desktop.saveSetup({ interfaceTheme: "eclipse-dark" }));
+  await evaluateSettings(source, () =>
+    window.desktop.saveSetup({ interfaceTheme: "eclipse-dark" }),
+  );
   await expect(source.locator("html")).toHaveCSS("color-scheme", "dark");
   if (process.env.FOOM_SCREENSHOTS === "1") await prepareMenuCapture(source);
   await sizeTileBoard(app, source, 1280, 1024);

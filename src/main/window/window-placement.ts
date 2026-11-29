@@ -96,9 +96,12 @@ export function placeWindow(
   };
 }
 
-export async function loadPlacements(userData: string): Promise<WindowPlacement[]> {
+export async function loadPlacements(
+  userData: string,
+  name = "windows.json",
+): Promise<WindowPlacement[]> {
   try {
-    const raw = await readFile(join(userData, "windows.json"), "utf8");
+    const raw = await readFile(join(userData, name), "utf8");
     return raw.length <= 32768 ? parsePlacements(JSON.parse(raw)) : [];
   } catch {
     return [];
@@ -107,9 +110,10 @@ export async function loadPlacements(userData: string): Promise<WindowPlacement[
 export async function savePlacements(
   userData: string,
   placements: readonly WindowPlacement[],
+  name = "windows.json",
 ): Promise<void> {
   await mkdir(userData, { recursive: true, mode: 0o700 });
-  const file = join(userData, "windows.json");
+  const file = join(userData, name);
   const temporary = `${file}.${randomUUID()}.tmp`;
   try {
     await writeFile(

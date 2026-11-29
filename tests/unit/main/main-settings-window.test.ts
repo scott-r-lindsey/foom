@@ -1,0 +1,377 @@
+import { expect, test, vi } from "vitest";
+import { DEFAULT_SETTINGS } from "../../../src/main/setup/settings";
+import { invokeWindow, mock, quitting, start } from "./main-fixture";
+
+const settingsUrl = "app://bundle/settings.html";
+
+test("creates and reuses the Settings owner with a role-specific page and preload", async () => {
+  await start();
+  await invokeWindow(0, "settings:open");
+  await invokeWindow(0, "settings:open", "terminal");
+  expect(mock.instances).toHaveLength(2);
+  expect(mock.window.loadURL).toHaveBeenLastCalledWith(settingsUrl);
+  const options = mock.construct.mock.lastCall?.[0];
+  expect(options?.title).toBe("Foom Settings");
+  expect(options?.width).toBe(912);
+  expect(options?.height).toBe(852);
+  expect(options?.webPreferences?.preload).toMatch(/settings\.js$/u);
+  expect(options?.webPreferences?.contextIsolation).toBe(true);
+  expect(options?.webPreferences?.sandbox).toBe(true);
+  expect(options?.webPreferences?.nodeIntegration).toBe(false);
+  expect(mock.window.webContents.send).toHaveBeenCalledWith("settings:section", "terminal");
+  await expect(invokeWindow(1, "settings:route")).resolves.toBe("terminal");
+  await invokeWindow(1, "settings:remember-section", "appearance");
+  await invokeWindow(0, "settings:open");
+  await expect(invokeWindow(1, "settings:route")).resolves.toBe("appearance");
+  await expect(invokeWindow(0, "settings:route")).rejects.toThrow("foom-error:operation-failed");
+  await expect(invokeWindow(1, "settings:open")).rejects.toThrow("foom-error:operation-failed");
+  await expect(invokeWindow(0, "settings:open", "unknown")).rejects.toThrow(
+    "foom-error:operation-failed",
+  );
+  await expect(invokeWindow(1, "settings:remember-section", "unknown")).rejects.toThrow(
+    "foom-error:operation-failed",
+  );
+  expect(mock.instances).toHaveLength(2);
+});
+
+test("the Settings window uses its own restored normal geometry", async () => {
+  await start();
+  mock.window.isMinimized.mockReturnValueOnce(true);
+  mock.loadPlacements.mockResolvedValueOnce([
+    {
+      id: "settings",
+      display: 1,
+      bounds: { x: 20, y: 80, width: 880, height: 750 },
+      maximized: true,
+    },
+  ]);
+  await invokeWindow(0, "settings:open", "hosts");
+  expect(mock.loadPlacements).toHaveBeenLastCalledWith("/test/user-data", "settings-window.json");
+  expect(mock.construct).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      x: 20,
+      y: 80,
+      width: 880,
+      height: 750,
+    }),
+  );
+  expect(mock.instances[1]?.maximize).toHaveBeenCalledOnce();
+  expect(mock.window.restore).toHaveBeenCalled();
+});
+
+function ownerEvent(name: string) {
+  const action = mock.window.on.mock.calls.findLast(([event]) => event === name)?.[1];
+  if (!action) throw new Error(`Missing native listener for ${name}`);
+  return action;
+}
+
+function contentsEvent(name: string) {
+  const action = mock.window.webContents.on.mock.calls.findLast(([event]) => event === name)?.[1];
+  if (!action) throw new Error(`Missing web contents listener for ${name}`);
+  return action;
+}
+
+test("Settings retains its bounds, declines navigation and restores its opener after closing", async () => {
+  await start();
+  const boardListeners = mock.window.once.mock.calls.length;
+  await invokeWindow(0, "settings:open");
+  const board = mock.instances[0];
+  if (!board) throw new Error("Missing board");
+  const event = { preventDefault: vi.fn() };
+  contentsEvent("will-navigate")(event);
+  contentsEvent("will-attach-webview")(event);
+  ownerEvent("page-title-updated")(event);
+  expect(event.preventDefault).toHaveBeenCalledTimes(3);
+  expect(mock.window.webContents.setWindowOpenHandler.mock.lastCall?.[0]()).toEqual({
+    action: "deny",
+  });
+  ownerEvent("resize")(event);
+  await invokeWindow(1, "settings:close");
+  await vi.waitFor(() => {
+    expect(mock.window.close).toHaveBeenCalled();
+  });
+  ownerEvent("close")(event);
+  await vi.waitFor(() => {
+    expect(mock.window.destroy).toHaveBeenCalled();
+  });
+  expect(mock.savePlacements).toHaveBeenLastCalledWith(
+    "/test/user-data",
+    [{ id: "settings", display: 1, bounds: mock.window.getNormalBounds(), maximized: false }],
+    "settings-window.json",
+  );
+  for (const [name, close] of mock.window.once.mock.calls.slice(boardListeners))
+    if (name === "closed") close();
+  expect(board.webContents.send).toHaveBeenCalledWith("settings:closed");
+});
+
+test("Settings uses native reload and zoom shortcuts while preserving the app window", async () => {
+  await start();
+  await invokeWindow(0, "settings:open");
+  const event = { preventDefault: vi.fn() };
+  const shortcut = contentsEvent("before-input-event");
+  const mac = process.platform === "darwin";
+  const key = (code: string, shift: boolean) => ({
+    key: code,
+    type: "keyDown" as const,
+    alt: false,
+    control: !mac,
+    meta: mac,
+    code,
+    shift,
+  });
+  shortcut(event, key("KeyR", false));
+  await vi.waitFor(() => {
+    expect(mock.window.webContents.reload).toHaveBeenCalledOnce();
+  });
+  shortcut(event, key("KeyR", true));
+  await vi.waitFor(() => {
+    expect(mock.window.webContents.reloadIgnoringCache).toHaveBeenCalledOnce();
+  });
+  shortcut(event, key("Comma", !mac));
+  for (const code of ["Equal", "Minus", "Digit0", "KeyQ"]) shortcut(event, key(code, !mac));
+  expect(mock.setupIpc.zoom.mock.calls).toEqual([["in"], ["out"], ["reset"]]);
+  expect(mock.window.destroy).not.toHaveBeenCalled();
+});
+
+test("declining a recipe stop keeps Settings open and retry waits for host exit", async () => {
+  await start();
+  await invokeWindow(0, "settings:open", "hosts");
+  mock.workspace.startHostRecipe.mockResolvedValueOnce("t1");
+  await mock.setup.deps?.launchHostRecipe?.({
+    host: "worker",
+    human: true,
+    trustOrigin: "git@forge.test:team/project.git",
+  });
+  const close = ownerEvent("close");
+  const event = { preventDefault: vi.fn() };
+  close(event);
+  await vi.waitFor(() => {
+    expect(mock.message).toHaveBeenCalledExactlyOnceWith({
+      title: "Stop the install?",
+      accept: "Stop",
+      cancel: "Keep open",
+    });
+  });
+  expect(mock.terminals.stop).not.toHaveBeenCalled();
+  expect(mock.window.destroy).not.toHaveBeenCalled();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const stopping = Promise.withResolvers<boolean>();
+  mock.terminals.stop.mockReturnValueOnce(stopping.promise);
+  mock.message.mockResolvedValueOnce({ response: 1 });
+  close(event);
+  await vi.waitFor(() => {
+    expect(mock.errorBox).not.toHaveBeenCalled();
+    expect(mock.terminals.suspendViews).toHaveBeenCalled();
+    expect(mock.terminals.stop).toHaveBeenCalledExactlyOnceWith("t1");
+  });
+  expect(mock.window.destroy).not.toHaveBeenCalled();
+  stopping.resolve(true);
+  await vi.waitFor(() => {
+    expect(mock.window.destroy).toHaveBeenCalledOnce();
+  });
+  expect(mock.terminals.kill).toHaveBeenCalledExactlyOnceWith("t1");
+});
+
+test("failed Settings navigation can be retried with a fresh window", async () => {
+  await start();
+  mock.window.loadURL.mockRejectedValueOnce(new Error("navigation failed"));
+  await expect(invokeWindow(0, "settings:open")).rejects.toThrow("foom-error:operation-failed");
+  expect(mock.window.destroy).toHaveBeenCalledOnce();
+  const closed = mock.window.once.mock.calls.filter(([name]) => name === "closed").at(-1)?.[1];
+  closed?.();
+  await invokeWindow(0, "settings:open", "terminal");
+  expect(mock.instances).toHaveLength(3);
+});
+
+test("a lost Settings renderer drains its recipe without opening a stop prompt", async () => {
+  await start();
+  await invokeWindow(0, "settings:open");
+  mock.workspace.startHostRecipe.mockResolvedValueOnce("t1");
+  await mock.setup.deps?.launchHostRecipe?.({
+    host: "worker",
+    human: true,
+    trustOrigin: "git@forge.test:team/project.git",
+  });
+  contentsEvent("render-process-gone")({ preventDefault: vi.fn() });
+  await vi.waitFor(() => {
+    expect(mock.errorBox).not.toHaveBeenCalled();
+    expect(mock.terminals.suspendViews).toHaveBeenCalled();
+    expect(mock.window.destroy).toHaveBeenCalledOnce();
+  });
+  expect(mock.message).not.toHaveBeenCalled();
+  expect(mock.terminals.stop).toHaveBeenCalledExactlyOnceWith("t1");
+});
+
+test("the board loses preflight edits when setup completes while Settings keeps its scoped controls", async () => {
+  const preferences = mock.settingsStore.get();
+  const profile = vi.spyOn(mock.settingsStore, "get").mockReturnValue({
+    ...preferences,
+    setupComplete: false,
+  });
+  await start();
+  await invokeWindow(0, "settings:open");
+  const board = mock.attachSetup.mock.calls[0]?.[4];
+  const settings = mock.attachSetup.mock.calls[1]?.[4];
+  if (!board || !settings) throw new Error("Missing permission rule for window");
+  expect(board.allowed("setup:state", [])).toBe(true);
+  expect(board.allowed("setup:edit-sound", [{ muted: true }])).toBe(true);
+  expect(board.allowed("setup:save", [null])).toBe(false);
+  expect(board.allowed("setup:save", [{ setupComplete: false }])).toBe(false);
+  expect(board.allowed("setup:save", [{ agents: { codex: true }, setupComplete: true }])).toBe(
+    true,
+  );
+  expect(board.allowed("setup:save", [{ terminalFontSize: 18 }])).toBe(false);
+  expect(board.allowed("setup:hosts", [{ action: "list" }])).toBe(false);
+  expect(board.allowed("setup:edit-arguments", [])).toBe(true);
+  expect(settings.allowed("setup:save", [{ setupComplete: true }])).toBe(false);
+  expect(settings.allowed("setup:save", [{ terminalFontSize: 18 }])).toBe(true);
+  expect(settings.allowed("setup:hosts", [{ action: "list" }])).toBe(true);
+  profile.mockReturnValue({ ...preferences, setupComplete: true });
+  expect(board.allowed("setup:edit-arguments", [])).toBe(false);
+  expect(board.allowed("setup:save", [{ agents: { codex: true } }])).toBe(false);
+  expect(board.allowed("setup:save", [{ interfaceScale: 110 }])).toBe(true);
+});
+
+test("Settings actions and terminal placement use the originating owners", async () => {
+  await start();
+  await invokeWindow(0, "settings:open", "agents");
+  const settings = mock.instances[1];
+  const board = mock.instances[0];
+  const setup = mock.setup.deps;
+  if (!settings || !board || !setup) throw new Error("Missing Settings or its opener");
+  mock.message.mockResolvedValue({ response: 1 });
+  for (const [scope, subject] of [
+    ["global", "All machines"],
+    ["local", "This computer"],
+    ["host:worker", "worker"],
+  ] as const) {
+    await expect(setup.confirmBypass?.("codex", ["--fixture"], scope)).resolves.toBe(true);
+    expect(mock.message).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "Allow Full access for Codex?", subject }),
+    );
+  }
+  await expect(setup.confirmBypass?.("codex", ["--fixture"])).resolves.toBe(true);
+  expect(mock.message).toHaveBeenLastCalledWith(
+    expect.objectContaining({ title: "Save bypass defaults for Codex?" }),
+  );
+  expect(mock.confirmParent).toHaveBeenLastCalledWith(settings);
+  await expect(
+    setup.confirmHostKey?.(
+      { title: "Trust host key?", accept: "Trust host key" },
+      new AbortController().signal,
+    ),
+  ).resolves.toBe("accepted");
+  expect(mock.confirmParent).toHaveBeenLastCalledWith(settings);
+  await expect(
+    setup.confirmRemoteSessions?.(
+      { title: "Remove host?", accept: "Remove" },
+      new AbortController().signal,
+    ),
+  ).resolves.toBe(true);
+  expect(mock.confirmParent).toHaveBeenLastCalledWith(settings);
+  setup.placeHostSetupAgent?.("ordinary-agent", true);
+  await vi.waitFor(() => {
+    expect(board.webContents.send).toHaveBeenCalledWith("app-menu:session", "ordinary-agent", true);
+  });
+  await invokeWindow(1, "settings:config-launchers");
+  expect(board.webContents.send).toHaveBeenCalledWith("settings:config-launchers");
+  await expect(invokeWindow(0, "settings:config-launchers")).rejects.toThrow(
+    "foom-error:operation-failed",
+  );
+});
+
+test("the macOS menu opens Settings without a board and quit only saves Settings geometry", async () => {
+  vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+  await start();
+  mock.readyEvents.get("closed")?.();
+  const { Menu } = await import("electron");
+  const menu = vi.mocked(Menu).buildFromTemplate.mock.lastCall?.[0];
+  const foom = menu?.find((entry) => entry.label === "Foom");
+  const settings = Array.isArray(foom?.submenu)
+    ? foom.submenu.find((entry) => entry.id === "settings")
+    : undefined;
+  if (!settings?.click) throw new Error("The windowless menu has no Settings command");
+  Reflect.apply(settings.click, undefined, []);
+  await vi.waitFor(() => {
+    expect(mock.window.loadURL).toHaveBeenLastCalledWith(settingsUrl);
+    expect(mock.window.show).toHaveBeenCalledTimes(2);
+  });
+  expect(mock.instances).toHaveLength(2);
+  quitting();
+  await vi.waitFor(() => {
+    expect(mock.quit).toHaveBeenCalledOnce();
+  });
+  expect(mock.saveWindowSize).not.toHaveBeenCalled();
+  expect(mock.savePlacements).toHaveBeenLastCalledWith(
+    "/test/user-data",
+    [{ id: "settings", display: 1, bounds: mock.window.getNormalBounds(), maximized: false }],
+    "settings-window.json",
+  );
+});
+
+test("applying Settings theme and zoom updates both windows without changing their roles", async () => {
+  await start();
+  await invokeWindow(0, "settings:open", "appearance");
+  const setup = mock.setup.deps;
+  if (!setup) throw new Error("Missing settings apply callback");
+  mock.window.setBackgroundColor.mockClear();
+  setup.apply({
+    ...DEFAULT_SETTINGS,
+    setupComplete: true,
+    interfaceTheme: "eclipse-dark",
+    interfaceScale: 130,
+  });
+  expect(mock.window.webContents.setZoomFactor).toHaveBeenCalledTimes(2);
+  expect(mock.window.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.3);
+  expect(mock.theme.themeSource).toBe("dark");
+  expect(mock.window.setBackgroundColor).toHaveBeenCalledTimes(2);
+});
+
+test("Settings keeps its window usable if a geometry save fails and retries on the next move", async () => {
+  await start();
+  await invokeWindow(0, "settings:open");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  mock.savePlacements.mockRejectedValueOnce(new Error("disk busy"));
+  const event = { preventDefault: vi.fn() };
+  ownerEvent("move")(event);
+  await vi.waitFor(() => {
+    expect(warn).toHaveBeenCalledWith("Unable to save Settings window position");
+  });
+  const moved = { x: 30, y: 60, width: 710, height: 630 };
+  mock.window.getNormalBounds.mockReturnValueOnce(moved);
+  ownerEvent("resize")(event);
+  await vi.waitFor(() => {
+    expect(mock.savePlacements).toHaveBeenLastCalledWith(
+      "/test/user-data",
+      [{ id: "settings", display: 1, bounds: moved, maximized: false }],
+      "settings-window.json",
+    );
+  });
+  expect(mock.window.destroy).not.toHaveBeenCalled();
+});
+
+test("Settings refuses unused native input and honors the macOS window close shortcut", async () => {
+  vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+  await start();
+  await invokeWindow(0, "settings:open");
+  const event = { preventDefault: vi.fn() };
+  const shortcut = contentsEvent("before-input-event");
+  const meta = {
+    key: "w",
+    code: "KeyW",
+    type: "keyDown" as const,
+    control: false,
+    meta: true,
+    shift: false,
+    alt: false,
+  };
+  shortcut(event, { ...meta, type: "keyUp" });
+  shortcut(event, { ...meta, alt: true });
+  shortcut(event, { ...meta, control: true });
+  shortcut(event, { ...meta, shift: true });
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  shortcut(event, meta);
+  expect(mock.window.close).toHaveBeenCalledOnce();
+  shortcut(event, { ...meta, key: "+", code: "Equal", shift: true });
+  expect(mock.setupIpc.zoom).toHaveBeenCalledExactlyOnceWith("in");
+});

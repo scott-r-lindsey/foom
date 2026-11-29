@@ -241,3 +241,27 @@ test("saving one provider does not approve or discard another provider’s held 
     agentArguments: { ...approved, ...patch },
   });
 });
+
+test("a queued Settings argument write compares the latest file before replacing one agent", async () => {
+  const f = await fixture();
+  await f.service.initialize();
+  await f.service.write({ agentArguments: { codex: ["old"] } });
+  const accepted = f.service.write({ agentArguments: { codex: ["first"] } }, undefined, {
+    id: "codex",
+    args: ["old"],
+  });
+  const stale = f.service.write({ agentArguments: { codex: ["second"] } }, undefined, {
+    id: "codex",
+    args: ["old"],
+  });
+  const disjoint = f.service.write({ agentArguments: { claude: ["independent"] } }, undefined, {
+    id: "claude",
+    args: [],
+  });
+  await expect(stale).rejects.toThrow("foom-error:settings-edit-conflict");
+  await Promise.all([accepted, disjoint]);
+  expect(f.applied.at(-1)?.agentArguments).toEqual({
+    codex: ["first"],
+    claude: ["independent"],
+  });
+});

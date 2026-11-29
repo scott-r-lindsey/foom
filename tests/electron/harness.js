@@ -242,7 +242,7 @@ async function boardPage(app) {
 }
 
 // Real decoding with a silent output sink: observe the selected recording without speaker output.
-async function installSoundSink(page) {
+async function installSoundSink(page, waitForDecode = true) {
   await page.addInitScript(() => {
     const Decoder = window.AudioContext;
     window.soundTones = [];
@@ -281,7 +281,7 @@ async function installSoundSink(page) {
     };
   });
   await page.reload();
-  await page.waitForFunction(() => window.soundDecoded >= 4);
+  if (waitForDecode) await page.waitForFunction(() => window.soundDecoded >= 4);
 }
 
 async function stopSession(page, id) {
@@ -1196,14 +1196,53 @@ process.stdin.on("data", (key) => {
 });
 `;
 
-async function openSettingsScreen(page) {
-  // These tests exercise Settings and terminal transitions. The dedicated footer
-  // test below covers reaching Settings through the gear's config panel.
-  await page.evaluate(() => window.desktop.appMenu.execute("settings"));
-  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-  // Markup is visible before the mount effects install Escape and focus the
-  // heading. Wait for that handoff before callers send keyboard input.
-  await expect(page.getByRole("heading", { name: "General", exact: true })).toBeFocused();
+function currentSettingsPage(page) {
+  return page
+    .context()
+    .pages()
+    .find((candidate) => !candidate.isClosed() && candidate.url() === "app://bundle/settings.html");
+}
+
+async function openSettingsScreen(board, section) {
+  await board.evaluate((target) => window.desktop.settingsWindow.open(target), section);
+  return waitForSettingsScreen(board);
+}
+
+async function waitForSettingsScreen(board) {
+  let settings;
+  await expect
+    .poll(() => {
+      settings = currentSettingsPage(board);
+      return Boolean(settings);
+    })
+    .toBe(true);
+  await expect(settings.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
+  return settings;
+}
+
+async function closeSettingsScreen(settings) {
+  try {
+    await settings.evaluate(() => window.desktop.settingsWindow.close());
+  } catch (error) {
+    if (!settings.isClosed()) throw error;
+  }
+  await expect.poll(() => settings.isClosed()).toBe(true);
+}
+
+/** Apply preferences through their real owner when a board fixture needs a custom configuration. */
+async function evaluateSettings(board, callback, argument) {
+  if (board.url() === "app://bundle/settings.html") return board.evaluate(callback, argument);
+  const complete = await board.evaluate(
+    async () => (await window.desktop.setupState()).settings.setupComplete,
+  );
+  if (!complete) return board.evaluate(callback, argument);
+  const existing = currentSettingsPage(board);
+  const settings = existing ?? (await openSettingsScreen(board));
+  try {
+    return await settings.evaluate(callback, argument);
+  } finally {
+    if (!existing && !settings.isClosed()) await closeSettingsScreen(settings);
+  }
 }
 
 module.exports = {
@@ -1229,4 +1268,8 @@ module.exports = {
   tabTo,
   FAKE_ORCHESTRATED_CLAUDE,
   openSettingsScreen,
+  waitForSettingsScreen,
+  currentSettingsPage,
+  closeSettingsScreen,
+  evaluateSettings,
 };

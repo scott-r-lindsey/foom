@@ -51,6 +51,8 @@ const mock = vi.hoisted(() => ({
   sidebarCommand: vi.fn(),
   off: vi.fn(),
   setupState: vi.fn<() => Promise<SetupState>>(),
+  openSettings: vi.fn<(section?: string) => Promise<void>>(),
+  settingsClosed: undefined as (() => void) | undefined,
   mount: vi.fn(),
   dispose: vi.fn(),
   open: vi.fn(),
@@ -137,6 +139,7 @@ beforeEach(() => {
     repositories: [{ path: "/code/app", name: "app" }],
     terminals: [],
   });
+  mock.openSettings.mockResolvedValue(undefined);
   mock.setupState.mockResolvedValue(setupState({ setupComplete: true }));
   mock.tail.mockResolvedValue(["real output"]);
   mock.feedback.mockResolvedValue(undefined);
@@ -171,6 +174,16 @@ beforeEach(() => {
         notices: () => Promise.resolve(""),
       },
       setupState: mock.setupState,
+      settingsWindow: {
+        open: mock.openSettings,
+        onClose: (listener: () => void) => {
+          mock.settingsClosed = listener;
+          return () => {
+            mock.settingsClosed = undefined;
+          };
+        },
+        onConfigLaunchers: () => () => {},
+      },
       localAgentInstall: () => Promise.resolve({ available: [] }),
       environmentState: () =>
         Promise.resolve({

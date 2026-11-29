@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { mkdir, writeFile } = require("node:fs/promises");
 const { expect } = require("./test-policy.js");
-const { boardPage, launchApp } = require("./harness.js");
+const { evaluateSettings, boardPage, launchApp } = require("./harness.js");
 const {
   pickPreviewFile,
   previewContents,
@@ -256,7 +256,8 @@ test("preview manual reload controls preserve focus and shortcut targets only th
     .toBe("0.4");
   if (process.env.FOOM_RELOAD_SCREENSHOTS === "1") {
     for (const theme of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (interfaceTheme) =>
           window.desktop.saveSetup({ interfaceTheme: `eclipse-${interfaceTheme}` }),
         theme,
@@ -331,7 +332,8 @@ test("preview manual reload controls preserve focus and shortcut targets only th
       artworkTheme,
     );
   await expect.poll(offeredDigest).toBeDefined();
-  await page.evaluate(
+  await evaluateSettings(
+    page,
     ([interfaceTheme, digest]) => window.desktop.saveSetup({ interfaceTheme }, digest),
     [artworkTheme, await offeredDigest()],
   );

@@ -10,6 +10,7 @@ const { mkdir, mkdtemp, writeFile, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   FAKE_ORCHESTRATED_CLAUDE,
   assertAccessible,
   boardPage,
@@ -165,7 +166,8 @@ for (const scenario of [
     const tileId = await focusedTile.getAttribute("data-tile");
     const input = focusedTile.locator("textarea.xterm-helper-textarea");
     await expect(input).toBeFocused();
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (showNewChildren) => window.desktop.saveSetup({ showNewChildren }),
       showNewChildren,
     );
@@ -223,7 +225,9 @@ for (const scenario of [
       authorHead,
     );
     if (scenario.review) {
-      await page.evaluate(() => window.desktop.saveSetup({ autoRemoveMergedWorktrees: false }));
+      await evaluateSettings(page, () =>
+        window.desktop.saveSetup({ autoRemoveMergedWorktrees: false }),
+      );
       const missing = await mcp("tools/call", {
         name: "review",
         arguments: { pullRequest: 340, idempotencyKey: "no-default-review" },
@@ -233,7 +237,8 @@ for (const scenario of [
       const branches = git("branch", "--format=%(refname)");
       for (const dirty of [false, true]) {
         const suffix = dirty ? "dirty" : "clean";
-        if (dirty) await page.evaluate(() => window.desktop.saveSetup({ defaultAgent: "codex" }));
+        if (dirty)
+          await evaluateSettings(page, () => window.desktop.saveSetup({ defaultAgent: "codex" }));
         const reviewer = await tool("review", {
           pullRequest: 340,
           ...(dirty ? {} : { agent: "codex" }),
@@ -395,8 +400,8 @@ for (const scenario of [
       // The review flow outlasts discovery's short follow-up. Request a fresh
       // observation instead of depending on the normal two-minute poll cadence.
       if (scenario.review)
-        await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: false }));
-      await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: true }));
+        await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: false }));
+      await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: true }));
       await expect
         .poll(
           async () =>
@@ -600,10 +605,10 @@ test("board pull requests show running failed and passed checks through fixture 
     .poll(() => app.evaluate(() => globalThis.forgeOpened))
     .toEqual(["https://github.com/fixture/offline/pull/340"]);
   const transition = async (bucket) => {
-    await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: false }));
+    await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: false }));
     await expect(page.locator(".pull-request")).toHaveCount(0);
     await writeFile(state, JSON.stringify({ checks: [{ bucket }] }));
-    await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: true }));
+    await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: true }));
   };
   await transition("fail");
   await expect(
@@ -631,7 +636,8 @@ test("board pull requests show running failed and passed checks through fixture 
     const directory = evidencePath("forge_screenshots");
     await mkdir(directory, { recursive: true });
     for (const variant of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (variant) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${variant}` }),
         variant,
       );
@@ -697,10 +703,10 @@ test("board merge requests show pipeline marks and failure notifications through
     .poll(() => app.evaluate(() => globalThis.forgeOpened))
     .toEqual(["https://gitlab.com/scott-test-projects/foom-forge-fixtures/-/merge_requests/2"]);
   const transition = async (pipelineStatus) => {
-    await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: false }));
+    await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: false }));
     await expect(page.locator(".pull-request")).toHaveCount(0);
     await writeFile(state, JSON.stringify({ ...recordedGitlab(), pipelineStatus }));
-    await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: true }));
+    await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: true }));
   };
   await transition("FAILED");
   await expect(
@@ -730,7 +736,8 @@ test("board merge requests show pipeline marks and failure notifications through
     const directory = evidencePath("forge_screenshots");
     await mkdir(directory, { recursive: true });
     for (const variant of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (variant) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${variant}` }),
         variant,
       );

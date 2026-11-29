@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { settingsStep, sectionForStep } from "../../shared/settings-window";
+import type { SettingsSection } from "../../shared/settings-window";
+import { useEffect, useState } from "react";
 import { STEPS } from "./preflight";
 import { pending } from "./repository-picker";
 import type { useRepositorySelection } from "./use-repository-selection";
 
 export function usePreflightNavigation(
   settingsMode: boolean,
-  initialSection: "config" | "hosts" | undefined,
+  initialSection: SettingsSection | undefined,
   closable: boolean,
   codeFolder: string | null,
   {
@@ -19,13 +21,18 @@ export function usePreflightNavigation(
     "code" | "codeScanning" | "repositories" | "scanCode" | "applySelection"
   >,
   setError: (error: string | undefined) => void,
+  sectionSequence?: number,
+  rememberSection?: (section: SettingsSection) => void,
 ) {
-  const [step, setStep] = useState(
-    settingsMode ? (initialSection === "config" ? 9 : initialSection === "hosts" ? 13 : 11) : 0,
-  );
+  const [step, setStep] = useState(settingsMode ? settingsStep(initialSection ?? "general") : 0);
+  useEffect(() => {
+    if (settingsMode && initialSection) setStep(settingsStep(initialSection));
+  }, [initialSection, sectionSequence, settingsMode]);
   const [reached, setReached] = useState(closable ? STEPS.length - 1 : 0);
   const move = (next: number) => {
     setStep(next);
+    const section = settingsMode ? sectionForStep(next) : undefined;
+    if (section) rememberSection?.(section);
     setReached((current) => Math.max(current, next));
     setError(undefined);
     // Arriving at Repositories with a saved folder shows what's in it now.
