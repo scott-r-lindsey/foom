@@ -1,10 +1,29 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+
+const checkExitOrder = `import os, select, sys
+
+def exited(pid):
+    try:
+        descriptor = os.pidfd_open(int(pid))
+    except ProcessLookupError:
+        return True
+    try:
+        return bool(select.select([descriptor], [], [], 0)[0])
+    finally:
+        os.close(descriptor)
+
+runner, app = sys.argv[1:]
+if not exited(runner):
+    sys.exit("runner still running before SIGKILL")
+if exited(app):
+    sys.exit("detached app had already exited before SIGKILL")
+`;
 
 function fixture(context, { normal = false, runnerExits = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "foom-capture-signal-test-"));
@@ -20,7 +39,8 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
     rmSync(directory, { recursive: true, force: true });
   });
   const runner = join(directory, "runner.cjs");
-  const runnerHandledTerm = join(directory, "runner-handled-sigterm");
+  const appPid = join(directory, "app-pid");
+  const exitOrder = join(directory, "exit-order");
   writeFileSync(
     runner,
     `
@@ -35,7 +55,6 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
     else {
       process.on('SIGTERM', () => {
         if (${runnerExits}) {
-          writeFileSync(${JSON.stringify(runnerHandledTerm)}, "");
           process.exit(0);
         }
       });
@@ -43,7 +62,10 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
       const app = spawn(process.execPath, ['-e',
         "process.on('SIGTERM',()=>{}); process.send('ready'); setInterval(()=>{},1000)"],
         {detached:true,stdio:['ignore','ignore','ignore','ipc']});
-      app.once('message', () => ready(app.pid));
+      app.once('message', () => {
+        if (${runnerExits}) writeFileSync(${JSON.stringify(appPid)}, String(app.pid));
+        ready(app.pid);
+      });
       setInterval(()=>{},1000);
     }
   `,
@@ -52,10 +74,34 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
   writeFileSync(
     driver,
     `
-    import {spawn} from 'node:child_process';
+    import {spawn, spawnSync} from 'node:child_process';
+    import {readFileSync, writeFileSync} from 'node:fs';
     import {runCapture} from ${JSON.stringify(new URL("./capture-session.mjs", import.meta.url).href)};
     process.exitCode = await runCapture({cwd:${JSON.stringify(directory)},
-      launch: (_command, _args, options) => spawn(process.execPath, [${JSON.stringify(runner)}], options)});
+      launch: (_command, _args, options) => {
+        const runner = spawn(process.execPath, [${JSON.stringify(runner)}], options);
+        if (${runnerExits}) {
+          const kill = process.kill.bind(process);
+          let recorded = false;
+          process.kill = (pid, signal) => {
+            if (signal === 'SIGKILL' && !recorded) {
+              // Observe both processes at escalation so watcher scheduling
+              // cannot hide which one was alive before forced termination.
+              recorded = true;
+              const app = readFileSync(${JSON.stringify(appPid)}, 'utf8');
+              const result = spawnSync('python3', [
+                '-I', '-c', ${JSON.stringify(checkExitOrder)}, String(runner.pid), app,
+              ], {encoding: 'utf8'});
+              writeFileSync(${JSON.stringify(exitOrder)}, JSON.stringify({
+                status: result.status,
+                diagnostic: result.error?.message ?? result.stderr,
+              }));
+            }
+            return kill(pid, signal);
+          };
+        }
+        return runner;
+      }});
   `,
   );
   const child = spawn(process.execPath, [driver], {
@@ -86,7 +132,7 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
       if (!output.includes("\n")) reject(new Error(stderr));
     });
   });
-  return { child, closed, ready, runnerHandledTerm, stderr: () => stderr };
+  return { child, closed, ready, exitOrder, stderr: () => stderr };
 }
 
 function watchFixtureExit(context, pids) {
@@ -156,7 +202,10 @@ for (const { signal, code, runnerExits } of [
     assert.equal(existsSync(root), false);
     assert.ok(paths.every((path) => !existsSync(path)));
     await exit.exited();
-    if (runnerExits) assert.ok(existsSync(run.runnerHandledTerm));
+    if (runnerExits) {
+      const { status, diagnostic } = JSON.parse(readFileSync(run.exitOrder, "utf8"));
+      assert.equal(status, 0, diagnostic);
+    }
   });
 }
 
