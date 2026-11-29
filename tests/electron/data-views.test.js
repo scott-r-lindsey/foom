@@ -120,12 +120,12 @@ test("data views: repository removal reaches an already open Settings inventory"
   await expect(observer.getByText(repository.name, { exact: true }).last()).toBeVisible();
   await evaluateSettings(
     writer,
-    async (folder) => {
+    async ({ folder, repository }) => {
       await window.desktop.saveSetup({ codeFolder: folder });
       await window.desktop.scanCode("view-repositories", folder, () => {});
-      await window.desktop.applyRepositories([]);
+      await window.desktop.editRepositories([repository], false);
     },
-    path.dirname(repository.path),
+    { folder: path.dirname(repository.path), repository: repository.path },
   );
   await expect(
     observer.locator(".repository-hosts").getByText(repository.name, { exact: true }),

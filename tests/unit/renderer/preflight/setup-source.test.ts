@@ -56,7 +56,8 @@ test("preflight reaches main only through the setup bridge", async () => {
   const onProgress = vi.fn();
   await expect(source.scan("s1", null, onProgress)).resolves.toBe("scan");
   expect(desktop.scanCode).toHaveBeenCalledWith("s1", null, onProgress);
-  await expect(source.apply(["/code/a"])).resolves.toBe("applied");
+  const preflight = createSetupSource(undefined, undefined, "preflight");
+  await expect(preflight.apply(["/code/a"])).resolves.toBe("applied");
   expect(desktop.applyRepositories).toHaveBeenCalledWith(["/code/a"]);
   await expect(source.editRepositories?.(["/code/a"], false)).resolves.toBe("edited");
   expect(desktop.editRepositories).toHaveBeenCalledWith(["/code/a"], false);

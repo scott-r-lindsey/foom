@@ -176,11 +176,14 @@ test("readiness views share probes across subscriptions and follow repository co
     };
   });
   const settings = await openSettingsScreen(writer);
-  await settings.evaluate(async (folder) => {
-    await window.desktop.saveSetup({ codeFolder: folder });
-    await window.desktop.scanCode("readiness-remove", folder, () => {});
-    await window.desktop.applyRepositories([]);
-  }, path.dirname(repository));
+  await settings.evaluate(
+    async ({ folder, repository }) => {
+      await window.desktop.saveSetup({ codeFolder: folder });
+      await window.desktop.scanCode("readiness-remove", folder, () => {});
+      await window.desktop.editRepositories([repository], false);
+    },
+    { folder: path.dirname(repository), repository },
+  );
   await settings
     .getByRole("navigation", { name: "Settings sections" })
     .getByRole("button", { name: "Forges", exact: true })
@@ -219,7 +222,7 @@ test("readiness views share probes across subscriptions and follow repository co
   await settings.evaluate(
     async ({ folder, repository }) => {
       await window.desktop.scanCode("readiness-add", folder, () => {});
-      await window.desktop.applyRepositories([repository]);
+      await window.desktop.editRepositories([repository], true);
     },
     { folder: path.dirname(repository), repository },
   );

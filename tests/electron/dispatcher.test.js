@@ -81,7 +81,7 @@ process.stdout.write("FOOM_AGENT_READY`,
     page,
     async (paths) => {
       await window.desktop.scanCode("dispatcher-fixture", null, () => {});
-      await window.desktop.applyRepositories(paths);
+      await window.desktop.editRepositories(paths, true);
     },
     [projects.billing, projects.ledger, projects.tools],
   );

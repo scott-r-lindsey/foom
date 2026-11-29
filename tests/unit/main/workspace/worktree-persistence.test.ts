@@ -276,7 +276,9 @@ describe("persistent ownership", () => {
       });
       await setup.scanCode(null, () => {});
       failure.mockRejectedValueOnce(new Error("Disk full"));
-      expect(await setup.applyRepositories(action === "add" ? [repo, other] : [])).toEqual({
+      expect(
+        await setup.editRepositories([action === "add" ? other : repo], action === "add"),
+      ).toEqual({
         repositories: registered,
         failures: [{ path: action === "add" ? other : repo, message: "Disk full" }],
       });
