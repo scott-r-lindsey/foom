@@ -163,7 +163,7 @@ it.skipIf(process.platform === "win32").each(["login", "probe"])(
     const { shell, options } = await fixture();
     await writeFile(
       join(directory, "rc"),
-      'printf "%s\\n" "$$" >> "$HOME/ready"\nwhile [ ! -f "$HOME/release" ]; do /bin/sleep 0.01; done\n',
+      'printf "%s\\n" "$$" >> "$HOME/ready"\nwhile [ -d "$HOME" ] && [ ! -f "$HOME/release" ]; do /bin/sleep 0.01; done\n',
     );
     const bundled = join(directory, "reader.cjs");
     await build({
