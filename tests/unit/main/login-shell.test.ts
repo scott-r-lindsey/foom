@@ -22,8 +22,7 @@ afterEach(async () => {
   }
 });
 
-async function fixture(prefix = "foom-login-shell-") {
-  directory = await mkdtemp(join(tmpdir(), prefix));
+async function fixtureAt(directory: string) {
   const shell = join(directory, "fixture-shell");
   const rc = join(directory, "rc");
   await writeFile(rc, "# Isolated interactive startup\n");
@@ -42,6 +41,11 @@ async function fixture(prefix = "foom-login-shell-") {
       maxBuffer: 256 * 1024,
     },
   };
+}
+
+async function fixture() {
+  directory = await mkdtemp(join(tmpdir(), "foom-login-shell-"));
+  return fixtureAt(directory);
 }
 
 async function liveDetachedFixtureProcesses(marker: string, env: NodeJS.ProcessEnv) {
@@ -65,12 +69,10 @@ async function liveDetachedFixtureProcesses(marker: string, env: NodeJS.ProcessE
   return live;
 }
 
-async function detachedFixture(mode: "timeout" | "stdout" | "stderr" | "exit" | "cleanup") {
-  const { shell, options } = await fixture("foom-login-shell-café-");
-  // ps can replace non-ASCII path characters in its command output.
-  const marker = randomUUID();
+type DetachedFixtureMode = "timeout" | "stdout" | "stderr" | "exit" | "cleanup";
+
+async function prepareDetachedProgram(directory: string, mode: DetachedFixtureMode) {
   const descendant = join(directory, "wait.cjs");
-  const stop = join(directory, "stop");
   await writeFile(
     descendant,
     `const { existsSync, writeFileSync } = require("node:fs");
@@ -98,31 +100,56 @@ writeFileSync(join(__dirname, "descendant"), process.pid + "\\n");
   kill -0 "$!" 2>/dev/null || exit 1
   /bin/sleep 0.01
 done`;
-  const program = `set +m
+  return `set +m
 trap '' TERM
 echo $$ > "$HOME/parent" || exit 1
 "$FIXTURE_NODE" "$HOME/wait.cjs" "$2" &
 ${waitForDescendant}
 ${overflow}
 ${mode === "exit" ? "exit 0" : "wait"}`;
-  const liveProcesses = () => liveDetachedFixtureProcesses(marker, options.env);
+}
+
+async function detachedFixture(mode: DetachedFixtureMode) {
+  const lifetime: { closed: boolean; cleanupRead?: () => Promise<void> } = { closed: false };
   cleanupDetachedRead = async () => {
-    // Only this fixture reads the stop file. Its old numeric PGID may belong to
-    // another session by the time the hook runs.
-    await writeFile(stop, "");
-    await settled;
-    await expect
-      .poll(liveProcesses, { message: "live processes after fixture cleanup" })
-      .toEqual([]);
+    lifetime.closed = true;
+    await lifetime.cleanupRead?.();
   };
-  const result = readLoginShell(shell, ["-ilc", program, marker], {
-    ...options,
-    env: { ...options.env, FIXTURE_NODE: process.execPath },
-    timeout: mode === "timeout" ? 200 : 5000,
-    maxBuffer: 4096,
-  });
-  const settled = result.catch(() => undefined);
-  return { result, liveProcesses };
+  const directory = await mkdtemp(join(tmpdir(), "foom-login-shell-café-"));
+  try {
+    const { shell, options } = await fixtureAt(directory);
+    const program = await prepareDetachedProgram(directory, mode);
+    // A timed-out test can resume setup after afterEach has run.
+    if (lifetime.closed) throw new Error("Detached fixture closed before spawn");
+
+    // ps can replace non-ASCII path characters in its command output.
+    const marker = randomUUID();
+    const liveProcesses = () => liveDetachedFixtureProcesses(marker, options.env);
+    const result = readLoginShell(shell, ["-ilc", program, marker], {
+      ...options,
+      env: { ...options.env, FIXTURE_NODE: process.execPath },
+      timeout: mode === "timeout" ? 200 : 5000,
+      maxBuffer: 4096,
+    });
+    const settled = result.catch(() => undefined);
+    lifetime.cleanupRead = async () => {
+      try {
+        // Only this fixture reads the stop file. Its old numeric PGID may belong to
+        // another session by the time the hook runs.
+        await writeFile(join(directory, "stop"), "");
+        await settled;
+        await expect
+          .poll(liveProcesses, { message: "live processes after fixture cleanup" })
+          .toEqual([]);
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    };
+    return { directory, result, liveProcesses };
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 it.skipIf(process.platform === "win32").each(["login", "probe"])(
@@ -242,7 +269,7 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32").each(["timeout", "stdout", "stderr", "exit"] as const)(
   "kills the detached shell and descendants on %s",
   async (mode) => {
-    const { result, liveProcesses } = await detachedFixture(mode);
+    const { directory, result, liveProcesses } = await detachedFixture(mode);
     if (mode === "exit") await expect(result).resolves.toMatchObject({ stdout: "" });
     else await expect(result).rejects.toThrow(mode === "timeout" ? "timed out" : "output limit");
     for (const name of ["parent", "descendant"]) {
@@ -255,7 +282,7 @@ it.skipIf(process.platform === "win32").each(["timeout", "stdout", "stderr", "ex
 it.skipIf(process.platform === "win32")(
   "stops the live fixture without signaling a recycled process group",
   async ({ onTestFinished }) => {
-    const { result, liveProcesses } = await detachedFixture("cleanup");
+    const { directory, result, liveProcesses } = await detachedFixture("cleanup");
     await expect.poll(liveProcesses).toHaveLength(2);
 
     const unrelated = spawn(
