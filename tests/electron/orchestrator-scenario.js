@@ -480,8 +480,15 @@ process.stdout.write("FOOM_AGENT_READY`,
       { id: "revise", label: "Request changes" },
     ];
     const defaultSize = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
+    const shortSize = [1280, 656];
     const captureReview = process.env.FOOM_SCREENSHOTS === "1";
     const captureNative = captureReview && process.platform === "linux";
+    const contentSize = () =>
+      app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()
+          .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+          .getContentSize(),
+      );
     const resize = async (size) => {
       await app.evaluate(
         ({ BrowserWindow }, { size: [width, height], captureNative }) => {
@@ -493,9 +500,16 @@ process.stdout.write("FOOM_AGENT_READY`,
         },
         { size, captureNative },
       );
+      // A native window can be clamped to the display's work area.
       await expect
-        .poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight]))
-        .toEqual(size);
+        .poll(async () => {
+          const native = await contentSize();
+          const viewport = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
+          return viewport.every(
+            (length, index) => length === native[index] && length <= size[index],
+          );
+        })
+        .toBe(true);
     };
     const theme = async (base) => {
       await page.evaluate(
@@ -506,7 +520,7 @@ process.stdout.write("FOOM_AGENT_READY`,
         .poll(() => page.evaluate(() => document.documentElement.style.colorScheme))
         .toBe(base);
     };
-    await resize([1280, 900]);
+    await resize(shortSize);
     await parentRow.locator(":scope > .board-row").click();
     await expect(page.locator(".tile-terminal")).toBeVisible();
     const sharp = require("sharp");
@@ -725,8 +739,10 @@ process.stdout.write("FOOM_AGENT_READY`,
         ),
       );
       await dialog.getByRole("button", { name: "Skip" }).click();
-      await dialog.getByLabel("Other answer").fill("Keep it in draft for now");
-      await resize(defaultSize);
+      await resize(base === "light" ? defaultSize : shortSize);
+      const other = dialog.getByLabel("Other answer");
+      await other.fill("Keep it in draft for now");
+      await expect(other).toBeInViewport({ ratio: 1 });
       const open = dialog.getByRole("button", {
         name: "Open full-size preview of board-comparison.png",
       });
@@ -735,15 +751,27 @@ process.stdout.write("FOOM_AGENT_READY`,
       const dimensions = await inline.evaluate(async (image) => {
         await image.decode();
         const { width, height } = image.getBoundingClientRect();
+        const body = image.closest(".decisions-body");
+        const style = getComputedStyle(body);
+        const contentWidth =
+          body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
         const canvas = document.createElement("canvas");
         canvas.width = image.naturalWidth;
         canvas.height = image.naturalHeight;
         const context = canvas.getContext("2d");
         context.drawImage(image, 0, 0);
         const sample = (x) =>
-          context.getImageData(Math.floor(canvas.width * x), Math.floor(canvas.height / 2), 1, 1)
+          context.getImageData(Math.floor(canvas.width * x), Math.floor(canvas.height * 0.75), 1, 1)
             .data[0];
-        return { width, height, naturalWidth: canvas.width, contrast: sample(0.62) - sample(0.12) };
+        return {
+          width,
+          height,
+          contentWidth,
+          viewportHeight: window.innerHeight,
+          heightCap: Math.min(600, window.innerHeight * 0.64),
+          naturalWidth: canvas.width,
+          contrast: sample(0.58) - sample(0.08),
+        };
       });
       if (captureReview) {
         await dialog.locator(".decisions-body").evaluate((body) => {
@@ -751,9 +779,24 @@ process.stdout.write("FOOM_AGENT_READY`,
         });
         await page.screenshot({ path: evidencePath(`review-1394/dialog-${base}.png`) });
       }
-      assert.ok(dimensions.width >= 800 && dimensions.height >= 360, JSON.stringify(dimensions));
+      assert.ok(
+        Math.abs(dimensions.width - dimensions.contentWidth) <= 1,
+        JSON.stringify(dimensions),
+      );
+      if (base === "dark") assert.ok(dimensions.viewportHeight <= shortSize[1]);
+      assert.ok(dimensions.height <= dimensions.heightCap + 1, JSON.stringify(dimensions));
       assert.ok(dimensions.naturalWidth >= dimensions.width);
-      assert.ok(dimensions.contrast >= 150, "The capture shows both screenshot panels");
+      assert.ok(
+        dimensions.contrast >= 150,
+        `Expected both screenshot panels: ${JSON.stringify(dimensions)}`,
+      );
+      await inline.scrollIntoViewIfNeeded();
+      await expect(inline).toBeInViewport({ ratio: 0.99 });
+      for (const name of ["Hide", "Back", "Skip", "Next"]) {
+        await expect(dialog.getByRole("button", { name, exact: true })).toBeInViewport({
+          ratio: 1,
+        });
+      }
       if (base === "light") await open.click();
       else {
         await dialog.getByRole("button", { name: "Hide", exact: true }).focus();
@@ -768,7 +811,7 @@ process.stdout.write("FOOM_AGENT_READY`,
       await expect(dialog.getByLabel("Other answer")).toHaveValue("Keep it in draft for now");
       await dialog.getByRole("button", { name: "Hide", exact: true }).click();
       await expect(dialog).toBeHidden();
-      await resize([1280, 900]);
+      await resize(shortSize);
       await tile.getByRole("button", { name: "Maximize tile" }).click();
       await expect(tile.getByRole("button", { name: "Restore tile" })).toBeVisible();
       await tile.evaluate((element) =>
