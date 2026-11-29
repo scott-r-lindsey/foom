@@ -33,14 +33,18 @@ export function attachSetup(
 ): { dispose(): void; zoom(direction: ZoomDirection): Promise<void> } {
   const contents = window.webContents;
   const url = options?.url ?? APP_URL;
-  const cancelTrust = () => {
+  const cancelActions = () => {
     setup.cancelHostTrust();
+    setup.cancelCodeScan();
   };
-  const navigating = (_event: unknown, _url: string, inPlace: boolean, mainFrame: boolean) => {
-    if (!inPlace && mainFrame) cancelTrust();
+  const navigating = ({
+    isMainFrame,
+    isSameDocument,
+  }: Electron.WebContentsDidStartNavigationEventParams) => {
+    if (isMainFrame && !isSameDocument) cancelActions();
   };
-  contents.on("destroyed", cancelTrust);
-  contents.on("render-process-gone", cancelTrust);
+  contents.on("destroyed", cancelActions);
+  contents.on("render-process-gone", cancelActions);
   contents.on("did-start-navigation", navigating);
   const trusted = (event: IpcMainInvokeEvent) =>
     event.sender === contents &&
@@ -217,9 +221,15 @@ export function attachSetup(
         const [id, folder] = args;
         if (typeof id !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(id))
           throw new Error("Invalid scan ID");
-        return setup.scanCode(folder, (progress) => {
-          send("setup:scan-progress", id, progress);
-        });
+        // Track the write once the scan is ready to commit, without making
+        // window close wait for a slow directory read.
+        return setup.scanCode(
+          folder,
+          (progress) => {
+            send("setup:scan-progress", id, progress);
+          },
+          serial,
+        );
       },
     ],
     [
@@ -240,10 +250,10 @@ export function attachSetup(
     });
   return {
     dispose() {
-      cancelTrust();
+      cancelActions();
       contents.removeListener("zoom-changed", nativeZoom);
-      contents.removeListener("destroyed", cancelTrust);
-      contents.removeListener("render-process-gone", cancelTrust);
+      contents.removeListener("destroyed", cancelActions);
+      contents.removeListener("render-process-gone", cancelActions);
       contents.removeListener("did-start-navigation", navigating);
       for (const channel of handlers.keys()) ipc.removeHandler(channel);
     },

@@ -98,6 +98,20 @@ test("the folder itself can be a repository; limits, exclusions and bad input", 
   await expect(scanCodeFolder(join(root, "file"))).rejects.toThrow("Not a folder");
 });
 
+test("a cancelled traversal stops reporting progress", async () => {
+  await Promise.all(
+    Array.from({ length: 51 }, (_, index) => mkdir(join(root, `folder-${String(index)}`))),
+  );
+  const controller = new AbortController();
+  const onProgress = vi.fn(() => {
+    controller.abort();
+  });
+  await expect(
+    scanCodeFolder(root, { signal: controller.signal, onProgress }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(onProgress).toHaveBeenCalledExactlyOnceWith({ folders: 50, repositories: 0 });
+});
+
 test("an unreadable folder is skipped, not fatal", async () => {
   if (process.platform === "win32" || process.getuid?.() === 0) return;
   const { chmod } = await import("node:fs/promises");

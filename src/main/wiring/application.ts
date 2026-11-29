@@ -185,6 +185,7 @@ export function runApplication() {
   let windowQueue: Promise<unknown> = Promise.resolve();
   let quitting = false;
   let quitPending = false;
+  let quitCommitted = false;
   let savingWindows = Promise.resolve();
   const windows = new Map<
     number,
@@ -505,6 +506,8 @@ export function runApplication() {
         quitConfirmation = undefined;
         if (!accepted) return;
       }
+      quitCommitted = true;
+      for (const current of windowEntries()) current.setup.cancelCodeScan();
       if (windows.size)
         await saveWindows().catch((error: unknown) => {
           console.error("Unable to save windows:", error);
@@ -577,6 +580,7 @@ export function runApplication() {
     } finally {
       quitConfirmation = undefined;
       quitPending = false;
+      quitCommitted = false;
     }
   }
 
@@ -643,6 +647,9 @@ export function runApplication() {
     publishViews,
     get quitPending() {
       return quitPending;
+    },
+    get quitCommitted() {
+      return quitCommitted;
     },
     get quitting() {
       return quitting;

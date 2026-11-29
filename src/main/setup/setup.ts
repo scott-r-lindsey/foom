@@ -119,6 +119,7 @@ export class Setup {
   private suggested: readonly string[] = [];
   /** Paths from the latest scan: the only ones the renderer may add or remove. */
   private scanned = new Set<string>();
+  private codeScan: AbortController | undefined;
 
   private readonly readinessOwner: ReadinessOwner;
   constructor(private readonly deps: SetupDependencies) {
@@ -442,44 +443,66 @@ export class Setup {
     return suggestions;
   }
 
+  cancelCodeScan(): void {
+    this.codeScan?.abort();
+    this.codeScan = undefined;
+  }
+
   /**
-   * Scans a suggested folder, the saved one, or (for null) one the user picks. The
-   * folder is saved, and its repositories become the only paths `applyRepositories`
-   * accepts.
+   * Scans a suggested folder, the saved one, or (for null) one the user picks.
+   * Only the latest live scan may save its folder and authorize repository paths.
    */
   async scanCode(
     folder: unknown,
     onProgress: (progress: ScanProgress) => void,
+    commit: (work: () => Promise<void>) => Promise<void> = (work) => work(),
   ): Promise<CodeScan | null> {
-    let target: string;
-    if (folder === null) {
-      const picked = await this.deps.code.pickFolder();
-      if (picked === null) return null;
-      target = picked;
-    } else if (
-      typeof folder === "string" &&
-      (this.suggested.includes(folder) || folder === this.deps.store.get().codeFolder)
-    )
-      target = folder;
-    else throw new Error("Unknown code folder");
-    const scan = await (this.deps.code.scan ?? scanCodeFolder)(target, {
-      exclude: [this.deps.worktreeRoot],
-      onProgress,
-    });
-    await this.save({ codeFolder: scan.folder });
-    this.scanned = new Set(scan.repositories.map((repository) => repository.path));
-    const added = new Set(this.deps.code.worktrees.listRepositories().map((entry) => entry.path));
-    const now = (this.deps.code.now ?? Date.now)();
-    return {
-      folder: scan.folder,
-      folders: scan.folders,
-      truncated: scan.truncated,
-      repositories: scan.repositories.map((repository) => ({
-        ...repository,
-        recent: isRecent(repository.lastActive, now, this.deps.store.get().recentRepositoryDays),
-        added: added.has(repository.path),
-      })),
-    };
+    this.cancelCodeScan();
+    const controller = new AbortController();
+    this.codeScan = controller;
+    const { signal } = controller;
+    try {
+      let target: string;
+      if (folder === null) {
+        const picked = await this.deps.code.pickFolder();
+        if (picked === null || signal.aborted) return null;
+        target = picked;
+      } else if (
+        typeof folder === "string" &&
+        (this.suggested.includes(folder) || folder === this.deps.store.get().codeFolder)
+      )
+        target = folder;
+      else throw new Error("Unknown code folder");
+      const scan = await (this.deps.code.scan ?? scanCodeFolder)(target, {
+        exclude: [this.deps.worktreeRoot],
+        onProgress,
+        signal,
+      });
+      signal.throwIfAborted();
+      await commit(async () => {
+        if (signal.aborted) return;
+        await this.save({ codeFolder: scan.folder });
+      });
+      signal.throwIfAborted();
+      this.scanned = new Set(scan.repositories.map((repository) => repository.path));
+      const added = new Set(this.deps.code.worktrees.listRepositories().map((entry) => entry.path));
+      const now = (this.deps.code.now ?? Date.now)();
+      return {
+        folder: scan.folder,
+        folders: scan.folders,
+        truncated: scan.truncated,
+        repositories: scan.repositories.map((repository) => ({
+          ...repository,
+          recent: isRecent(repository.lastActive, now, this.deps.store.get().recentRepositoryDays),
+          added: added.has(repository.path),
+        })),
+      };
+    } catch (error: unknown) {
+      if (signal.aborted) return null;
+      throw error;
+    } finally {
+      if (this.codeScan === controller) this.codeScan = undefined;
+    }
   }
 
   /** Adds and removes scanned repositories so that exactly `selected` are added. */

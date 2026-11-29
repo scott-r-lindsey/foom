@@ -27,6 +27,7 @@ const window = { webContents: contents } as unknown as BrowserWindow;
 const trusted = { sender: contents, senderFrame: frame };
 const setup = {
   cancelHostTrust: vi.fn(),
+  cancelCodeScan: vi.fn(),
   localAgentInstall: vi.fn(() => "installer"),
   githubSignIn: vi.fn(() => "device-state"),
   copyHost: vi.fn(),
@@ -115,7 +116,7 @@ test("passes payloads to Setup, which validates them, and never offers a key rea
     "Invalid repository selection request",
   );
   expect(invoke("setup:scan-code", ["s1", "/code"])).toBe("scanned");
-  expect(setup.scanCode).toHaveBeenCalledWith("/code", expect.any(Function));
+  expect(setup.scanCode).toHaveBeenCalledWith("/code", expect.any(Function), expect.any(Function));
   expect(contents.send).toHaveBeenLastCalledWith("setup:scan-progress", "s1", {
     folders: 1,
     repositories: 0,
@@ -233,19 +234,20 @@ test("host copy accepts exactly one validated command and routes no raw text", (
     expect(() => invoke("setup:copy-host", args)).toThrow();
 });
 
-test("navigation, renderer loss and disposal cancel only the window's host trust run", () => {
+test("navigation, renderer loss and disposal cancel the window's host trust and repository scan", () => {
   for (const event of ["destroyed", "render-process-gone"]) {
     const listener = contents.on.mock.calls.find(([name]) => name === event)?.[1];
     listener?.();
   }
   const navigate = contents.on.mock.calls.find(([name]) => name === "did-start-navigation")?.[1];
-  navigate?.({}, "app://bundle/index.html", true, true);
-  navigate?.({}, "other", false, false);
+  navigate?.({ isSameDocument: true, isMainFrame: true });
+  navigate?.({ isSameDocument: false, isMainFrame: false });
   expect(setup.cancelHostTrust).toHaveBeenCalledTimes(2);
-  navigate?.({}, "other", false, true);
+  navigate?.({ isSameDocument: false, isMainFrame: true });
   expect(setup.cancelHostTrust).toHaveBeenCalledTimes(3);
   attached.dispose();
   expect(setup.cancelHostTrust).toHaveBeenCalledTimes(4);
+  expect(setup.cancelCodeScan).toHaveBeenCalledTimes(4);
 });
 
 test("local installer IPC accepts exactly one payload and delegates validation", () => {

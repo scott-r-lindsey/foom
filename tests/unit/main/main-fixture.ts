@@ -421,6 +421,7 @@ vi.mock("../../../src/main/setup/setup", async (original) => ({
     readinessView = this.readiness;
     refresh = mock.setupRefresh;
     cancelHostTrust = vi.fn();
+    cancelCodeScan = vi.fn();
     constructor(deps: ConstructorParameters<typeof setupModule.Setup>[0]) {
       mock.setup.deps = deps;
     }

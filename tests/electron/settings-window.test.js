@@ -276,10 +276,7 @@ test("Settings close and reload discard unsubmitted text", async (context) => {
   await expect(argumentsField()).toHaveValue(saved);
 });
 
-test("native Settings close saves the final queued alert volume", async (context) => {
-  const app = await launchApp(context, { fixture: "empty-board" });
-  const board = await boardPage(app);
-  const settings = await openSettings(app, board, "sound");
+async function queueAlertVolumeEdit(app, settings) {
   await app.evaluate(({ ipcMain }) => {
     const channel = "setup:edit-sound";
     const save = ipcMain._invokeHandlers.get(channel);
@@ -297,6 +294,13 @@ test("native Settings close saves the final queued alert volume", async (context
   await alert.press("ArrowRight");
   await alert.press("ArrowRight");
   await expect(alert).toHaveValue("2");
+}
+
+test("native Settings close saves the final queued alert volume", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const board = await boardPage(app);
+  const settings = await openSettings(app, board, "sound");
+  await queueAlertVolumeEdit(app, settings);
   await app.evaluate(({ BrowserWindow }, url) => {
     BrowserWindow.getAllWindows()
       .find((window) => window.webContents.getURL() === url)
@@ -364,4 +368,93 @@ test("the Settings macOS Help menu opens the manual on a board", async (context)
     .find((page) => page !== board && page.url() === "app://bundle/index.html");
   await expect(manualBoard.locator(".tile-title").filter({ hasText: "manual.html" })).toBeVisible();
   assert.equal(settings.isClosed(), false);
+});
+
+test("cancelling quit preserves a queued Settings sound edit", async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const board = await boardPage(app);
+  const settings = await openSettings(app, board, "sound");
+  await queueAlertVolumeEdit(app, settings);
+  await app.evaluate(({ app, BrowserWindow }) => {
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .focus();
+    app.quit();
+  });
+  const dialog = await confirmationPage(app, "Quit with 1 terminal running?");
+  try {
+    await app.evaluate(() => globalThis.releaseSettingsSoundSave());
+    // The write must settle while the quit prompt is still pending.
+    await expect
+      .poll(() =>
+        board.evaluate(async () => (await window.desktop.setupState()).settings.sound.alertVolume),
+      )
+      .toBe(0.02);
+  } finally {
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+  await expect(settings.getByRole("slider", { name: "Alert volume", exact: true })).toHaveValue(
+    "2",
+  );
+});
+
+test("closing Settings cancels a repository scan before it can overwrite the next folder", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const board = await boardPage(app);
+  const first = await openSettings(app, board, "repositories");
+  const folders = await app.evaluate(async ({ app, dialog, ipcMain }) => {
+    const fs = process.getBuiltinModule("node:fs/promises");
+    const { join } = process.getBuiltinModule("node:path");
+    const old = join(app.getPath("userData"), "scan-first");
+    const next = join(app.getPath("userData"), "scan-second");
+    await Promise.all([fs.mkdir(old), fs.mkdir(next)]);
+    const held = await fs.realpath(old);
+    const selected = [old, next];
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected.shift()] });
+    const gate = Promise.withResolvers();
+    const readdir = fs.readdir;
+    fs.readdir = async (path, ...args) => {
+      if (path === held) {
+        globalThis.firstCodeScanReading = true;
+        await gate.promise;
+      }
+      return readdir(path, ...args);
+    };
+    const channel = "setup:scan-code";
+    const scan = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, id, ...args) => {
+      try {
+        return await scan(event, id, ...args);
+      } finally {
+        if (id === "first-scan") globalThis.firstCodeScanFinished = true;
+      }
+    });
+    globalThis.releaseFirstCodeScan = gate.resolve;
+    return { next: await fs.realpath(next) };
+  });
+  const scanning = first.evaluate(() => window.desktop.scanCode("first-scan", null, () => {}));
+  // Native window destruction can close the Playwright request before its handler returns.
+  void scanning.catch(() => undefined);
+  try {
+    await expect.poll(() => app.evaluate(() => globalThis.firstCodeScanReading)).toBe(true);
+    await app.evaluate(({ BrowserWindow }, url) => {
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.getURL() === url)
+        .close();
+    }, settingsUrl);
+    await expect.poll(() => first.isClosed()).toBe(true);
+    const second = await openSettings(app, board, "repositories");
+    const result = await second.evaluate(() =>
+      window.desktop.scanCode("second-scan", null, () => {}),
+    );
+    assert.equal(result.folder, folders.next);
+  } finally {
+    await app.evaluate(() => globalThis.releaseFirstCodeScan());
+  }
+  await expect.poll(() => app.evaluate(() => globalThis.firstCodeScanFinished)).toBe(true);
+  assert.equal(
+    await board.evaluate(async () => (await window.desktop.setupState()).settings.codeFolder),
+    folders.next,
+  );
 });

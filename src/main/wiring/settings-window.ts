@@ -96,9 +96,15 @@ export async function buildSettingsWindow(
   let soundRendererReady = false;
   let soundFlushSequence = 0;
   let soundFlush: { token: number; promise: Promise<void>; finish(): void } | undefined;
-  const acceptsActions = (channel?: string) =>
-    (channel === "setup:edit-sound" && soundFlush !== undefined) ||
-    (!transitioning && !wiring.quitPending && !wiring.quitting);
+  const acceptsActions = (channel?: string) => {
+    // An open quit prompt can still be cancelled. Let the ongoing sound
+    // queue settle until shutdown actually owns the settings writes.
+    if (channel === "setup:edit-sound")
+      return (
+        soundFlush !== undefined || (!transitioning && !wiring.quitCommitted && !wiring.quitting)
+      );
+    return !transitioning && !wiring.quitPending && !wiring.quitting;
+  };
   const flushSound = () => {
     if (soundFlush) return soundFlush.promise;
     if (!soundRendererReady || rendererLost || contents.isDestroyed()) return Promise.resolve();
@@ -275,6 +281,7 @@ export async function buildSettingsWindow(
     confirmations.cancelOwnerActions();
     const proceed = async () => {
       owner.setup.cancelHostTrust();
+      owner.setup.cancelCodeScan();
       await flushSound();
       await wiring.drainSettings();
       if (!available()) return;

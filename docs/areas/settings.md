@@ -35,9 +35,11 @@ and already submitted writes. Draft inputs live in renderer memory. Closing or
 reloading discards remaining drafts. A cancelled close keeps them.
 On close, reload, and confirmed quit, main asks the live Settings renderer to
 submit its queued sound edit before draining accepted writes. An unresponsive
-renderer cannot hold the window open indefinitely. Direct section links run
-the same entry behavior as sidebar navigation, including scanning the saved
-code folder on Repositories.
+renderer cannot hold the window open indefinitely. Sound edits can still settle
+while a quit confirmation is open. Closing, reloading, or confirming quit
+cancels repository scans whose folder write has yet to start. Direct section
+links run the same entry behavior as sidebar navigation, including scanning
+the saved code folder on Repositories.
 
 ## Settings and setup
 

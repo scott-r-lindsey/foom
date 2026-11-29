@@ -16,7 +16,8 @@ import { legacyBypassIdentities } from "../../../../src/main/agents/providers/bu
 import type { ReadinessReport } from "../../../../src/shared/readiness";
 import { interfaceThemes } from "../../../../src/shared/interface-themes";
 import type { SetupDependencies } from "../../../../src/main/setup/setup";
-import type { ScanProgress, Settings, SettingsPatch } from "../../../../src/shared/setup";
+import type { ScanOptions } from "../../../../src/main/setup/code-scan";
+import type { Settings, SettingsPatch } from "../../../../src/shared/setup";
 
 let settings: Settings;
 const apply = vi.fn<(settings: Settings) => void>();
@@ -31,26 +32,21 @@ const found = (name: string, daysAgo: number | null) => ({
   branch: "main",
   lastActive: daysAgo === null ? null : NOW - daysAgo * 86_400_000,
 });
-const scanFolder = vi.fn(
-  (
-    folder: string,
-    options?: { exclude?: readonly string[]; onProgress?: (p: ScanProgress) => void },
-  ) => {
-    options?.onProgress?.({ folders: 4, repositories: 3 });
-    return Promise.resolve({
-      folder,
-      folders: 4,
-      truncated: false,
-      repositories: [
-        found("new", 1),
-        found("old", 90),
-        found("busy", 5),
-        found("broken", 2),
-        found("idle", null),
-      ],
-    });
-  },
-);
+const scanFolder = vi.fn((folder: string, options?: ScanOptions) => {
+  options?.onProgress?.({ folders: 4, repositories: 3 });
+  return Promise.resolve({
+    folder,
+    folders: 4,
+    truncated: false,
+    repositories: [
+      found("new", 1),
+      found("old", 90),
+      found("busy", 5),
+      found("broken", 2),
+      found("idle", null),
+    ],
+  });
+});
 
 beforeEach(() => {
   added = [
@@ -124,10 +120,13 @@ test("scanning a code folder marks recent and added repositories and saves the f
   await expect(setup.scanCode(null, progress)).resolves.toBeNull();
   pick.mockResolvedValueOnce("/code");
   const scan = await setup.scanCode(null, progress);
-  expect(scanFolder).toHaveBeenLastCalledWith("/code", {
+  const [folder, options] = scanFolder.mock.lastCall ?? [];
+  expect(folder).toBe("/code");
+  expect(options).toMatchObject({
     exclude: ["/home/me/.foom/worktrees"],
     onProgress: progress,
   });
+  expect(options?.signal).toBeInstanceOf(AbortSignal);
   expect(progress).toHaveBeenCalledWith({ folders: 4, repositories: 3 });
   expect(scan?.repositories.map((repo) => [repo.name, repo.recent, repo.added])).toEqual([
     ["new", true, false],
@@ -140,6 +139,52 @@ test("scanning a code folder marks recent and added repositories and saves the f
   // The saved folder can be scanned again without the picker.
   await setup.scanCode("/code", progress);
   expect(pick).toHaveBeenCalledTimes(2);
+});
+
+test("a cancelled folder picker cannot start a repository scan", async () => {
+  const setup = new Setup(deps);
+  const picked = Promise.withResolvers<string>();
+  pick.mockReturnValueOnce(picked.promise);
+  const scan = setup.scanCode(null, vi.fn());
+  setup.cancelCodeScan();
+  picked.resolve("/code");
+  await expect(scan).resolves.toBeNull();
+  expect(scanFolder).not.toHaveBeenCalled();
+  expect(deps.store.update).not.toHaveBeenCalled();
+});
+
+test("a repository scan cancelled while its write is queued cannot save the folder", async () => {
+  const setup = new Setup(deps);
+  const queued = Promise.withResolvers<() => Promise<void>>();
+  const drained = Promise.withResolvers<undefined>();
+  pick.mockResolvedValueOnce("/code");
+  const scan = setup.scanCode(null, vi.fn(), (work) => {
+    queued.resolve(work);
+    return drained.promise;
+  });
+  const write = await queued.promise;
+  setup.cancelCodeScan();
+  await write();
+  drained.resolve(undefined);
+  await expect(scan).resolves.toBeNull();
+  expect(deps.store.update).not.toHaveBeenCalled();
+});
+
+test("a newer repository scan supersedes an in-flight scan for the same window", async () => {
+  const setup = new Setup(deps);
+  const reading = Promise.withResolvers<Awaited<ReturnType<typeof scanFolder>>>();
+  const started = Promise.withResolvers<undefined>();
+  scanFolder.mockImplementationOnce(() => {
+    started.resolve(undefined);
+    return reading.promise;
+  });
+  pick.mockResolvedValueOnce("/old").mockResolvedValueOnce("/code");
+  const stale = setup.scanCode(null, vi.fn());
+  await started.promise;
+  await expect(setup.scanCode(null, vi.fn())).resolves.toMatchObject({ folder: "/code" });
+  reading.resolve({ folder: "/old", repositories: [], folders: 1, truncated: false });
+  await expect(stale).resolves.toBeNull();
+  expect(deps.store.update).toHaveBeenCalledExactlyOnceWith({ codeFolder: "/code" });
 });
 
 test("suggestions are folders with repositories in them, counted by a quick scan", async () => {
