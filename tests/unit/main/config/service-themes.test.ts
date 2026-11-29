@@ -1133,3 +1133,23 @@ test("a legacy selection stays saved and a folder uses its own approval key", as
   expect(await f.read("settings.json")).toContain('"user:mine"');
   expect(await readFile(legacy, "utf8")).toBe(text);
 });
+
+test("configuration rejects invalid theme directories and catalogs over the theme count", async () => {
+  const f = await fixture();
+  await f.service.initialize();
+  await f.write("themes/personal", theme("Personal"));
+  await f.selectTheme("personal");
+  await mkdir(path.join(f.folder, "themes", "legacy.json"));
+  await writeFile(path.join(f.folder, "themes", "README.txt"), "");
+  expect((await f.service.refresh()).rejected).toContainEqual({
+    file: "themes/legacy.json",
+    reason: "$: unsafe-file",
+  });
+  for (let index = 0; index < 50; index++)
+    await mkdir(path.join(f.folder, "themes", `theme-${String(index)}`));
+  expect((await f.service.refresh()).rejected).toEqual([
+    { file: "themes", reason: "$: too-many-themes" },
+  ]);
+  expect(f.service.activePalette()?.theme).toBeUndefined();
+  expect(await f.read("settings.json")).toContain('"user:personal"');
+});

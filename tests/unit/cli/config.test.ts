@@ -572,3 +572,23 @@ test("flat files inside a theme catalog and standalone themes use the same refus
     });
   }
 });
+
+test("the validator refuses a nested theme directory and requires a direct manifest", async () => {
+  const root = await fixture();
+  const theme = join(root, "themes", "main");
+  await mkdir(theme, { recursive: true });
+  expect(await validateConfig(theme)).toMatchObject({
+    code: 1,
+    problems: [{ file: "main/theme.json", reason: "missing-key" }],
+  });
+  await put(
+    theme,
+    "theme.json",
+    JSON.stringify({ ...interfaceThemes["eclipse-dark"], version: 2 }),
+  );
+  await mkdir(join(theme, "nested"));
+  expect(await validateConfig(theme)).toMatchObject({
+    code: 1,
+    problems: [{ file: "main/nested", reason: "unsafe-file" }],
+  });
+});
