@@ -49,6 +49,7 @@ foom read-handoff ID [--seq N]
 foom tail ID [--lines 1-40]
 foom wait-for ID... [--after '{"ID":"REVISION"}'] [--timeout-ms 0-30000]
 foom wait-for [ID...] --until-event [--after '{"ID":"EVENT"}'] [--timeout SECONDS]
+foom wait-for --attention [--cursor CURSOR] [--board-after EVENT] [--timeout SECONDS]
 ```
 
 Every mutation requires an idempotency key. After losing a response, query
@@ -65,6 +66,16 @@ in use. `tail` retains secret
 redaction, the 40-line/16 KiB cap and one request per child per second; `wait-for`
 accepts one to the configured child limit of distinct IDs and waits at most 30 seconds. The console gives
 that wait a 35-second transport deadline.
+
+For orchestrator attention, use `foom wait-for --attention --json`. It calls
+`wait_for` with `mode: "attention"` and dynamically follows all owned children
+and reviewers. Pass back `cursor` as `--cursor` and `board.event` as
+`--board-after`. `--timeout` accepts 0–30 seconds, or use `--timeout-ms`
+with 0–30000, with a default of 25 seconds. An attention or board wake, including
+an overflow, exits 0. Timeout exits 5. Both print the usual `{result}` envelope.
+Invalid arguments or a foreign or expired cursor exit 2, denied access exits 3,
+and transport failures exit 4. The `whoami` tool entry advertises this form
+as `attentionWait`. See [the event contract](control-mutations.md#attention-waits-1396).
 
 `--until-event` removes the transport deadline and waits for a watched child's
 lifecycle state, handoff, PR state or required-check conclusion to change. Terminal

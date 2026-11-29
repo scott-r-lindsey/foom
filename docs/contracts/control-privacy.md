@@ -2,6 +2,12 @@
 
 ## Output, privacy and visibility
 
+[Attention waits](control-mutations.md#attention-waits-1396) expose only owned
+child IDs, event kinds, fixed reasons, handoff sequences and cursor metadata.
+Board wakes carry the existing board cursor. Read report text separately through
+`read_handoff`; it remains child-authored, untrusted data.
+
+
 `tail` reads only the child's headless screen through main's existing host client,
 without attaching a view or pausing a hidden terminal. Apply the evaluator's
 `prepareTail` redaction before final line/byte truncation; oversize input fails

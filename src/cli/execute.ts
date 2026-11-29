@@ -197,7 +197,7 @@ export async function execute(
         output({ result });
         if (
           request.method === "wait_for" &&
-          request.params["untilEvent"] &&
+          (request.params["untilEvent"] || request.params["mode"] === "attention") &&
           typeof result === "object" &&
           result !== null &&
           "timedOut" in result &&

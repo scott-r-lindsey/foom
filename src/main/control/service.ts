@@ -62,6 +62,7 @@ export class ControlService {
         Pick<
           Orchestration,
           | "authorizeBoard"
+          | "assertAttentionVisible"
           | "boardAnswered"
           | "boardAnswerRead"
           | "setBoard"
@@ -296,6 +297,8 @@ export class ControlService {
                 }),
             ...(name === "wait_for" && actor.role !== "dispatcher"
               ? {
+                  attentionWait:
+                    "foom wait-for --attention [--cursor CURSOR] [--board-after EVENT] [--timeout SECONDS]",
                   longWait:
                     "foom wait-for [ID...] --until-event [--after JSON_ID_TO_EVENT] [--timeout SECONDS]",
                 }
@@ -566,6 +569,10 @@ export class ControlService {
           "succeeded",
           typeof params["id"] === "string" ? params["id"] : null,
         );
+      if (method === "wait_for" && params["mode"] === "attention") {
+        this.assertActive(actor);
+        this.orchestration.assertAttentionVisible?.(actor, result);
+      }
       return result;
     } catch (error) {
       await this.refused(actor, method, "refused", null);

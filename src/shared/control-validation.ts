@@ -1,5 +1,7 @@
 import type { LaunchSelection } from "./agents";
 
+export const ATTENTION_WAIT_DEFAULT_MS = 25000;
+
 export class ControlError extends Error {
   constructor(
     readonly code:

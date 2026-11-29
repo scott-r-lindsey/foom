@@ -1,0 +1,212 @@
+import { randomUUID } from "node:crypto";
+import type { WorkspaceTerminal } from "../../shared/workspace";
+import type { ReviewState } from "../../shared/review";
+import type { HandoffMetadata } from "../../shared/handoff";
+import type { PullRequest } from "./forge.d";
+import { sessionExecution } from "./metadata";
+import { ControlError } from "../../shared/control-validation";
+
+export const ATTENTION_STALL_MS = 5 * 60 * 1000;
+const HISTORY_LIMIT = 4096;
+const PAGE_LIMIT = 100;
+
+interface Observation {
+  row: WorkspaceTerminal;
+  readHandoff: number;
+  handoff?: HandoffMetadata | undefined;
+  review?: ReviewState | undefined;
+  checks?: PullRequest | undefined;
+  settledChecks?: PullRequest | undefined;
+}
+
+interface ChildAttention {
+  input: "needs_input" | "permission" | undefined;
+  report: number;
+  review: ReviewState["phase"] | undefined;
+  redHead?: string;
+  stall?: { key: string; due: number; reported: boolean };
+}
+
+type EventDetails =
+  | {
+      kind:
+        | "needs_input"
+        | "permission"
+        | "review_escalated"
+        | "review_clean"
+        | "waiting_on_parent"
+        | "stall"
+        | "checks_failed";
+      reason: string;
+    }
+  | { kind: "handoff"; reason: HandoffMetadata["status"]; seq: number };
+
+interface AttentionEvent {
+  event: number;
+  id: string;
+  details: EventDetails;
+}
+
+/** One generation's bounded journal. It retains only explicit attention facts. */
+export class AttentionEvents {
+  private readonly epoch = randomUUID();
+  private readonly children = new Map<string, ChildAttention>();
+  private events: AttentionEvent[] = [];
+  private sequence = 0;
+  private droppedThrough = 0;
+
+  sync(observations: readonly Observation[], now: number): number {
+    const visible = new Map(observations.map((row) => [row.row.id, row.readHandoff]));
+    for (const id of this.children.keys()) if (!visible.has(id)) this.children.delete(id);
+    this.events = this.events.filter(({ id, details }) => {
+      const read = visible.get(id);
+      return read !== undefined && (details.kind !== "handoff" || details.seq > read);
+    });
+    let due = Infinity;
+    for (const observation of observations) due = Math.min(due, this.observe(observation, now));
+    return due;
+  }
+
+  position(cursor: string | undefined): number {
+    if (cursor === undefined) return 0;
+    const prefix = `${this.epoch}_`;
+    const position = Number(cursor.slice(prefix.length));
+    if (
+      !cursor.startsWith(prefix) ||
+      !Number.isSafeInteger(position) ||
+      position < 0 ||
+      position > this.sequence ||
+      cursor !== `${prefix}${String(position)}`
+    )
+      throw new ControlError("invalid_request");
+    return position;
+  }
+
+  read(after: number) {
+    const page = this.events.filter(({ event }) => event > after).slice(0, PAGE_LIMIT);
+    const position = page.length === PAGE_LIMIT ? (page.at(-1)?.event ?? after) : this.sequence;
+    return {
+      events: page.map(({ id, details }) => ({ id, ...details })),
+      cursor: `${this.epoch}_${String(position)}`,
+      overflow: after < this.droppedThrough,
+    };
+  }
+
+  private observe(
+    { row, handoff, review, checks, settledChecks, readHandoff }: Observation,
+    now: number,
+  ): number {
+    const id = row.id;
+    let child = this.children.get(id);
+    if (!child) {
+      child = { input: undefined, report: 0, review: undefined };
+      this.children.set(id, child);
+    }
+    const { current, execution, reported } = sessionExecution(row);
+    // Output can invalidate a verdict before its replacement arrives. Keep the
+    // observed prompt through that gap so output alone cannot re-arm it.
+    let input = child.input;
+    if (reported === "needs_input") {
+      if (current) input = row.state?.attentionKind === "permission" ? "permission" : "needs_input";
+      else input ??= "needs_input";
+    } else if (
+      current ||
+      reported === "working" ||
+      reported === "exited" ||
+      execution?.phase === "starting"
+    ) {
+      input = undefined;
+    }
+    if (input && input !== child.input)
+      this.emit(
+        id,
+        input === "permission"
+          ? { kind: input, reason: "Child needs a permission decision" }
+          : { kind: input, reason: "Child needs input" },
+      );
+    child.input = input;
+    const phase = review?.phase;
+    const active =
+      phase === "building" ||
+      phase === "reviewing" ||
+      phase === "fixing" ||
+      phase === "waiting-on-parent";
+    if (handoff && handoff.seq > child.report) {
+      child.report = handoff.seq;
+      if (!active && handoff.seq > readHandoff)
+        this.emit(id, { kind: "handoff", reason: handoff.status, seq: handoff.seq });
+    }
+    const author = review?.authorId === id;
+    if (author && phase !== child.review) {
+      if (phase === "waiting-on-parent")
+        this.emit(id, { kind: "waiting_on_parent", reason: "Author is waiting for its parent" });
+      else if (phase === "clean")
+        this.emit(id, { kind: "review_clean", reason: "Review approved the changes" });
+      else if (phase === "escalated")
+        this.emit(id, {
+          kind: "review_escalated",
+          reason: review.reason ?? "Review needs intervention",
+        });
+    }
+    child.review = phase;
+    const idle =
+      row.exited ||
+      (!input && (execution?.phase === "idle" || (!execution && reported !== "working")));
+    const head =
+      checks?.state === "OPEN" ? `${String(checks.number)}:${checks.headSha}` : undefined;
+    if (
+      head &&
+      (child.redHead !== head ||
+        checks?.requiredChecks === "pending" ||
+        checks?.requiredChecks === "success")
+    )
+      delete child.redHead;
+    if (
+      idle &&
+      (!review || author) &&
+      head &&
+      checks?.requiredChecks === "failure" &&
+      child.redHead !== head
+    ) {
+      child.redHead = head;
+      this.emit(id, {
+        kind: "checks_failed",
+        reason: "PR required checks finished red while the child was idle",
+      });
+    }
+    if (!author || !idle || review.waiting || (phase !== "building" && phase !== "fixing")) {
+      delete child.stall;
+      return Infinity;
+    }
+    const key = JSON.stringify([
+      phase,
+      review.round,
+      execution?.launch,
+      execution?.turn,
+      handoff?.seq,
+    ]);
+    if (child.stall?.key !== key)
+      child.stall = { key, due: now + ATTENTION_STALL_MS, reported: false };
+    const stall = child.stall;
+    if (stall.reported) return Infinity;
+    if (now < stall.due) return stall.due;
+    stall.reported = true;
+    const unknown =
+      handoff?.status === "done" &&
+      (!settledChecks ||
+        settledChecks.requiredChecks === "unknown" ||
+        settledChecks.requiredChecks === "none");
+    this.emit(id, {
+      kind: "stall",
+      reason: unknown
+        ? "Done author is idle and required checks are unknown or stale"
+        : "Author has been idle in the review phase for five minutes",
+    });
+    return Infinity;
+  }
+
+  private emit(id: string, details: EventDetails): void {
+    this.events.push({ event: ++this.sequence, id, details });
+    if (this.events.length > HISTORY_LIMIT) this.droppedThrough = this.events.shift()?.event ?? 0;
+  }
+}

@@ -38,8 +38,9 @@ prompt/key channel. The board derives an idle parent's **Waiting on N** presenta
 owned running children without a read handoff and children with a newer unread
 report (#515). Successful `read_handoff` advances that child's in-memory read
 cursor monotonically; reading metadata or opening the human panel does not.
-Read cursors belong to the current ownership and are not restored after restart;
-retained reports start unread. No new control-plane write or execution state is added.
+Read cursors belong to the current ownership grant and survive reconnects to it.
+A new grant or app restart starts with retained reports unread. Attention waits
+suppress handoff events through the successfully read sequence. No new control-plane write or execution state is added.
 
 Take over, revoke/transfer and parent exit end access as they do for tails. A
 restored parent can read retained reports only after its child ownership has been

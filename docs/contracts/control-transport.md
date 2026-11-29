@@ -21,7 +21,7 @@ reconnection. Reject browser Origin headers and any Host other than the actual
 loopback literal and bound port; no CORS, redirects, URL tokens, or nonloopback
 binding. An MCP session ID is protocol state, never authorization. Bind it to the
 principal and recheck revocation on every request. Initially use JSON responses
-and bounded `wait_for` calls or a blocking `foom wait-for --until-event` command.
+and bounded `wait_for` calls in attention mode or `foom wait-for --attention`.
 Echo a supported requested MCP protocol version; otherwise return Foom's latest
 supported version for the client to accept or disconnect. Validate subsequent
 protocol headers against the negotiated session version. Bound headers to 8 KiB,
