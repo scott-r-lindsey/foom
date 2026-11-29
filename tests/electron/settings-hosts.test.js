@@ -5146,15 +5146,15 @@ test("Hosts reports dialog-unavailable when native trust presentation fails", {
   const { app, page, card, knownHosts } = await hostsFixture(context, false, {
     sshFailure: "unknown",
   });
-  await app.evaluate(({ BrowserWindow }) => {
-    const dialog = BrowserWindow.getAllWindows().find(
-      (window) =>
-        window.webContents.getURL() === "app://confirmation/confirmation.html" &&
-        window.getParentWindow()?.webContents.getURL() === "app://bundle/settings.html",
-    );
-    dialog.show = () => {
-      throw new Error("Fixture native presentation failure");
+  await app.evaluate(({ app }) => {
+    const failPresentation = (_event, window) => {
+      if (window.getParentWindow()?.webContents.getURL() !== "app://bundle/settings.html") return;
+      app.removeListener("browser-window-created", failPresentation);
+      window.show = () => {
+        throw new Error("Fixture native presentation failure");
+      };
     };
+    app.on("browser-window-created", failPresentation);
   });
   await card.getByRole("button", { name: "Trust host key…", exact: true }).click();
   const ssh = card
