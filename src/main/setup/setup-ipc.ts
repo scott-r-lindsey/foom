@@ -236,6 +236,13 @@ export function attachSetup(
         return result;
       },
     ],
+    [
+      "setup:edit-repositories",
+      (...args) => {
+        if (args.length !== 2) throw new Error("Invalid repository edit");
+        return serial(() => setup.editRepositories(args[0], args[1]));
+      },
+    ],
   ]);
   for (const [channel, handler] of handlers)
     ipc.handle(channel, (event, ...args: unknown[]) => {

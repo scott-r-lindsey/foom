@@ -454,6 +454,10 @@ export const replies: Record<string, unknown> = {
     repositories: [repository],
     failures: [{ path: "/code/refused", message: "Refused" }],
   },
+  "setup:edit-repositories": {
+    repositories: [repository],
+    failures: [{ path: "/code/refused", message: "Refused" }],
+  },
   "sound:list": [
     { kind: "done", source: "user", file: "bell.wav", name: "Bell", error: "Unavailable" },
   ],

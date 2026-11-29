@@ -41,6 +41,7 @@ export function attachWindowSetup(
   const allowSetup = (channel: string, args: unknown[]) => {
     if (role === "settings") {
       if (channel !== "setup:state" && !acceptsActions(channel)) return false;
+      if (channel === "setup:apply-repositories") return false;
       const patch = args[0];
       return (
         channel !== "setup:save" ||
@@ -64,6 +65,7 @@ export function attachWindowSetup(
                 "hooks",
                 "interfaceTheme",
                 "interfaceScale",
+                "panelColor",
                 "codeFolder",
                 "recentRepositoryDays",
                 "setupComplete",

@@ -54,6 +54,8 @@ test("preload exposes only the role's Settings window capabilities", async () =>
   expect(typeof board.hosts).toBe("undefined");
   expect(typeof board.saveEnvironment).toBe("undefined");
   expect(typeof board.listThemes).toBe("undefined");
+  expect(typeof board.editRepositories).toBe("undefined");
+  expect(typeof board.applyRepositories).toBe("function");
   vi.resetModules();
   const settings = await settingsBridge();
   expect(typeof settings.settingsWindow?.close).toBe("function");
@@ -62,6 +64,8 @@ test("preload exposes only the role's Settings window capabilities", async () =>
   expect(typeof settings.previews).toBe("undefined");
   expect(typeof settings.hosts).toBe("function");
   expect(typeof settings.listThemes).toBe("function");
+  expect(typeof settings.editRepositories).toBe("function");
+  expect(typeof settings.applyRepositories).toBe("undefined");
 });
 
 test("starts through the dedicated channel and validates the response", async () => {
@@ -1111,6 +1115,7 @@ const invokeReply: Record<string, (api: DesktopApi) => Promise<unknown>> = {
   "setup:scan-code": (api) => api.scanCode("scan", "/code", vi.fn()),
   "setup:code-suggestions": (api) => api.codeSuggestions(),
   "setup:apply-repositories": (api) => api.applyRepositories(["/repo"]),
+  "setup:edit-repositories": (api) => api.editRepositories(["/repo"], false),
   "sound:list": (api) => api.sounds.list(),
   "sound:read": (api) => api.sounds.read({ kind: "done", source: "builtin", file: "bell.ogg" }),
   "sound:notices": (api) => api.sounds.notices(),
@@ -1126,6 +1131,7 @@ test.each(Object.entries(invokeReply))(
   "%s checks every nested reply field before resolving",
   async (channel, call) => {
     const api = await (channel.startsWith("environment:") ||
+    channel === "setup:edit-repositories" ||
     channel === "setup:terminal-fonts" ||
     channel === "theme:list" ||
     channel === "sound:notices"
@@ -1383,6 +1389,7 @@ test.each(Object.entries(invokeReply))(
   "%s reconstructs validated replies without undeclared nested data",
   async (channel, call) => {
     const api = await (channel.startsWith("environment:") ||
+    channel === "setup:edit-repositories" ||
     channel === "setup:terminal-fonts" ||
     channel === "theme:list" ||
     channel === "sound:notices"

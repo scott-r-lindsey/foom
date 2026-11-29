@@ -106,9 +106,11 @@ soon as Foom reads it. Both built-in and copy can remain on, or the built-in can
 Local machine cards retain attention, capability chips and their environment editor;
 Settings default arguments live in Global. Hooks/Screen rules
 appears only for agents with hook support; the global Attach hooks switch still
-wins. Per-agent attention preferences apply to future launches. Changes apply immediately and persist. A repository scan in Settings
-starts with the already-added repositories checked; toggling a selection saves it
-at once and reports any refusal.
+wins. Per-agent attention preferences apply to future launches. Changes apply immediately and persist.
+In Settings → Repositories, scanned checkboxes follow current registrations,
+including changes made on the board. Toggling a checkbox saves that repository's
+registration at once and reports any refusal. Select all and Select none apply
+to the scan results shown by the current filter.
 When agy is detected without its plugin and the user has never answered the offer,
 Settings → Agents shows a neutral **Plugin available** marker. There is no
 launch modal or toast. Answering the install confirmation, including **Not now**,

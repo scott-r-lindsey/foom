@@ -154,8 +154,10 @@ export interface SetupApi extends HostsApi, RepositoryRequirementsApi {
     onProgress: (progress: ScanProgress) => void,
   ): Promise<CodeScan | null>;
   /**
-   * Makes the added repositories among the last scan's results exactly `selected`.
+   * Preflight makes the added repositories among the last scan's results exactly `selected`.
    * Paths must come from that scan.
    */
   applyRepositories(selected: readonly string[]): Promise<RepositoryUpdate>;
+  /** Settings adds or removes only the given paths from its latest scan. */
+  editRepositories(paths: readonly string[], registered: boolean): Promise<RepositoryUpdate>;
 }

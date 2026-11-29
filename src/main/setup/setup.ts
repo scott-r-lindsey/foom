@@ -527,27 +527,47 @@ export class Setup {
 
   /** Adds and removes scanned repositories so that exactly `selected` are added. */
   async applyRepositories(selected: unknown): Promise<RepositoryUpdate> {
-    if (
-      !Array.isArray(selected) ||
-      !selected.every((path): path is string => typeof path === "string" && this.scanned.has(path))
-    )
+    if (!this.scannedPaths(selected)) throw new Error("Choose repositories from the latest scan");
+    const wanted = new Set(selected);
+    return this.updateRepositories(this.scanned, wanted, selected);
+  }
+
+  async editRepositories(paths: unknown, registered: unknown): Promise<RepositoryUpdate> {
+    if (typeof registered !== "boolean" || !this.scannedPaths(paths))
       throw new Error("Choose repositories from the latest scan");
-    if (selected.length && this.deps.gitReadiness) {
+    const targets = new Set(paths);
+    const current = new Set(this.deps.code.worktrees.listRepositories().map((entry) => entry.path));
+    const additions = registered ? [...targets].filter((path) => !current.has(path)) : [];
+    return this.updateRepositories(targets, registered ? targets : new Set(), additions);
+  }
+
+  private scannedPaths(paths: unknown): paths is string[] {
+    return (
+      Array.isArray(paths) &&
+      Array.from(paths).every((path: unknown) => typeof path === "string" && this.scanned.has(path))
+    );
+  }
+
+  private async updateRepositories(
+    paths: Iterable<string>,
+    wanted: ReadonlySet<string>,
+    additions: readonly string[],
+  ): Promise<RepositoryUpdate> {
+    if (additions.length && this.deps.gitReadiness) {
       const report = await this.deps.gitReadiness();
       if (report.git !== "ready")
         return {
           repositories: this.deps.code.worktrees.listRepositories(),
-          failures: selected.map((path: string) => ({
+          failures: additions.map((path) => ({
             path,
             message: "Git is unavailable. Install Git and recheck on Go / no-go.",
           })),
         };
     }
-    const wanted = new Set<string>(selected);
     const { worktrees } = this.deps.code;
     const added = new Set(worktrees.listRepositories().map((entry) => entry.path));
     const failures: { path: string; message: string }[] = [];
-    for (const path of this.scanned) {
+    for (const path of paths) {
       try {
         if (wanted.has(path) && !added.has(path)) await worktrees.addRepository(path);
         else if (!wanted.has(path) && added.has(path)) await worktrees.removeRepository(path);

@@ -301,6 +301,43 @@ test("theme selection survives size edits and retired mode patches are rejected"
   await expect(setup.save({ colorMode: "dark" })).rejects.toThrow();
 });
 
+test("editing scanned repositories uses current registrations and leaves other paths alone", async () => {
+  const gitReadiness = vi.fn<NonNullable<SetupDependencies["gitReadiness"]>>();
+  const setup = new Setup({ ...deps, gitReadiness });
+  await expect(setup.editRepositories(["/code/new"], true)).rejects.toThrow("latest scan");
+  pick.mockResolvedValueOnce("/code");
+  await setup.scanCode(null, vi.fn());
+  const { worktrees } = deps.code;
+  for (const paths of ["/code/new", ["/etc"], [7], Array(1)])
+    await expect(setup.editRepositories(paths, true)).rejects.toThrow("latest scan");
+  await expect(setup.editRepositories(["/code/new"], "true")).rejects.toThrow("latest scan");
+
+  await worktrees.addRepository("/code/old");
+  await expect(setup.editRepositories(["/code/old"], true)).resolves.toMatchObject({
+    failures: [],
+  });
+  expect(gitReadiness).not.toHaveBeenCalled();
+  gitReadiness.mockResolvedValue({ git: "ready", forges: [], platform: "linux" });
+  await expect(setup.editRepositories(["/code/new"], true)).resolves.toMatchObject({
+    failures: [],
+    repositories: [
+      { path: "/code/busy", name: "busy" },
+      { path: "/elsewhere/x", name: "x" },
+      { path: "/code/old", name: "old" },
+      { path: "/code/new", name: "new" },
+    ],
+  });
+  await expect(setup.editRepositories(["/code/new"], false)).resolves.toMatchObject({
+    failures: [],
+    repositories: [
+      { path: "/code/busy", name: "busy" },
+      { path: "/elsewhere/x", name: "x" },
+      { path: "/code/old", name: "old" },
+    ],
+  });
+  expect(worktrees.removeRepository).toHaveBeenCalledExactlyOnceWith("/code/new");
+});
+
 test("confirms bypass once per agent, persists it and serializes concurrent saves", async () => {
   const confirm = vi.fn(() => Promise.resolve(true));
   const setup = new Setup({ ...deps, confirmBypass: confirm });

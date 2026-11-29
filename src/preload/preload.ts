@@ -2681,6 +2681,8 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
   },
   applyRepositories: (selected) =>
     reply("setup:apply-repositories", validRepositoryUpdate, selected),
+  editRepositories: (paths, registered) =>
+    reply("setup:edit-repositories", validRepositoryUpdate, paths, registered),
   onSetupChange(callback) {
     const listener = (_event: IpcRendererEvent, state: unknown) => {
       if (validSetupState(state)) callback(state);
@@ -2808,7 +2810,7 @@ if (settingsPreload) {
     "scanAgents",
     "codeSuggestions",
     "scanCode",
-    "applyRepositories",
+    "editRepositories",
     "environmentState",
     "saveEnvironment",
     "removeEnvironment",
@@ -2837,6 +2839,7 @@ if (settingsPreload) {
   });
 } else {
   const settingsOnly: ReadonlySet<string> = new Set([
+    "editRepositories",
     "hosts",
     "copyHost",
     "githubSignIn",

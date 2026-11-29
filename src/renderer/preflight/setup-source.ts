@@ -190,6 +190,7 @@ export function createSetupSource(
     apply: (selected) => desktop.applyRepositories(selected),
     ...(role === "settings"
       ? {
+          editRepositories: (paths, registered) => desktop.editRepositories(paths, registered),
           environment: {
             views,
             environmentState: () => desktop.environmentState(),

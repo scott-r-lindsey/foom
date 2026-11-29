@@ -72,6 +72,7 @@ export interface SetupSource {
     onProgress: (progress: ScanProgress) => void,
   ): Promise<CodeScan | null>;
   apply(selected: readonly string[]): Promise<RepositoryUpdate>;
+  editRepositories?(paths: readonly string[], registered: boolean): Promise<RepositoryUpdate>;
   /** Settings → Environment; absent where main offers none, such as sample boards. */
   environment?: EnvironmentApi;
   config?: {

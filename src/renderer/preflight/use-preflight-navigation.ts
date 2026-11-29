@@ -37,7 +37,7 @@ export function usePreflightNavigation(
   };
   /** Leaving Repositories saves the selection first; a refusal keeps you there. */
   const go = (next: number) => {
-    if (step !== 2 || next === 2 || !code || !pending(code, repositories)) {
+    if (settingsMode || step !== 2 || next === 2 || !code || !pending(code, repositories)) {
       move(next);
       return;
     }

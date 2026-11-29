@@ -1352,6 +1352,17 @@ test("first-run rail shares the Theme menu and saves its live selection", async 
       page.locator(".preflight-rail").evaluate((rail) => rail.scrollWidth - rail.clientWidth),
     )
     .toBe(0);
+  const plain = page.getByRole("radio", { name: "Plain", exact: true });
+  await plain.click();
+  await expect
+    .poll(() => page.evaluate(async () => (await window.desktop.setupState()).settings.panelColor))
+    .toBe("plain");
+  await expect(plain).toBeChecked();
+  await assert.rejects(page.evaluate(() => window.desktop.saveSetup({ panelColor: "invalid" })));
+  assert.equal(
+    await page.evaluate(async () => (await window.desktop.setupState()).settings.panelColor),
+    "plain",
+  );
   await page.getByRole("button", { name: /^Theme / }).focus();
   await page.keyboard.type("Moon");
   await expect(page.getByRole("menuitemradio", { name: "Moonlight", exact: true })).toBeFocused();

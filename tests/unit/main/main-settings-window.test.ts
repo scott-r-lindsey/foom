@@ -234,17 +234,23 @@ test("the board loses preflight edits when setup completes while Settings keeps 
     true,
   );
   expect(board.allowed("setup:save", [{ terminalFontSize: 18 }])).toBe(false);
+  expect(board.allowed("setup:save", [{ panelColor: "plain" }])).toBe(true);
+  expect(board.allowed("setup:edit-repositories", [])).toBe(false);
+  expect(board.allowed("setup:apply-repositories", [])).toBe(true);
   expect(board.allowed("setup:hosts", [{ action: "list" }])).toBe(false);
   expect(board.allowed("setup:edit-arguments", [])).toBe(true);
   expect(board.allowed("setup:edit-agent", [])).toBe(true);
   expect(settings.allowed("setup:save", [{ setupComplete: true }])).toBe(false);
   expect(settings.allowed("setup:save", [{ terminalFontSize: 18 }])).toBe(true);
   expect(settings.allowed("setup:hosts", [{ action: "list" }])).toBe(true);
+  expect(settings.allowed("setup:edit-repositories", [])).toBe(true);
+  expect(settings.allowed("setup:apply-repositories", [])).toBe(false);
   profile.mockReturnValue({ ...preferences, setupComplete: true });
   expect(board.allowed("setup:edit-arguments", [])).toBe(false);
   expect(board.allowed("setup:edit-agent", [])).toBe(false);
   expect(board.allowed("setup:save", [{ agents: { codex: true } }])).toBe(false);
   expect(board.allowed("setup:save", [{ interfaceScale: 110 }])).toBe(true);
+  expect(board.allowed("setup:save", [{ panelColor: "plain" }])).toBe(false);
 });
 
 test("Settings actions and terminal placement use the originating owners", async () => {

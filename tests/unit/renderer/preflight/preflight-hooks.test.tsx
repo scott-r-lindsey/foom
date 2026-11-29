@@ -53,6 +53,9 @@ function fixture(initial = setupState()) {
     suggestions: vi.fn(() => Promise.resolve([])),
     scan: vi.fn<SetupSource["scan"]>(() => Promise.resolve(null)),
     apply: vi.fn<SetupSource["apply"]>(() => Promise.resolve({ repositories: [], failures: [] })),
+    editRepositories: vi.fn<NonNullable<SetupSource["editRepositories"]>>(() =>
+      Promise.resolve({ repositories: [], failures: [] }),
+    ),
   } satisfies SetupSource;
   return { initial, source, unsubscribe, broadcast: (next: SetupState) => listener?.(next) };
 }
@@ -260,16 +263,24 @@ test.each([false, true])(
     expect(result.current.codeScanning).toBeUndefined();
     await act(async () => {
       await Promise.resolve();
-      result.current.selectRepositories({ scan, selected: new Set(["/code/recent"]) });
+      result.current.selectRepositories(
+        { scan, selected: new Set(["/code/recent"]) },
+        ["/code/recent"],
+        true,
+      );
     });
-    expect(f.source.apply).toHaveBeenCalledTimes(settingsMode ? 1 : 0);
+    if (settingsMode)
+      expect(f.source.editRepositories).toHaveBeenCalledExactlyOnceWith(["/code/recent"], true);
+    else expect(f.source.editRepositories).not.toHaveBeenCalled();
+    expect(f.source.apply).not.toHaveBeenCalled();
     await act(async () => {
       await Promise.resolve();
       result.current.go(3);
     });
     expect(result.current.step).toBe(3);
     expect(result.current.reached).toBe(3);
-    expect(f.source.apply).toHaveBeenCalledWith(["/code/recent"]);
+    if (settingsMode) expect(f.source.apply).not.toHaveBeenCalled();
+    else expect(f.source.apply).toHaveBeenCalledWith(["/code/recent"]);
   },
 );
 
@@ -325,19 +336,19 @@ test("Settings restores registered selection on refusal and on a rejected apply"
     result.current.go(2);
   });
   const selection = { scan, selected: new Set(["/code/recent"]) };
-  f.source.apply.mockResolvedValueOnce({
+  f.source.editRepositories.mockResolvedValueOnce({
     repositories: registered,
     failures: [{ path: "/code/recent", message: "Refused" }],
   });
   await act(async () => {
     await Promise.resolve();
-    result.current.selectRepositories(selection);
+    result.current.selectRepositories(selection, ["/code/recent"], true);
   });
   expect(result.current.code?.selected).toEqual(new Set(["/code/added"]));
-  f.source.apply.mockRejectedValueOnce(Error("Offline"));
+  f.source.editRepositories.mockRejectedValueOnce(Error("Offline"));
   await act(async () => {
     await Promise.resolve();
-    result.current.selectRepositories(selection);
+    result.current.selectRepositories(selection, ["/code/recent"], true);
   });
   expect(result.current.code?.selected).toEqual(new Set(["/code/added"]));
   expect(error).toHaveBeenLastCalledWith("Unable to update settings.");

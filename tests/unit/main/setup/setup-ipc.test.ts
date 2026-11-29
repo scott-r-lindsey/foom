@@ -50,6 +50,7 @@ const setup = {
     return "scanned";
   }),
   applyRepositories: vi.fn(() => "applied"),
+  editRepositories: vi.fn(() => Promise.resolve("edited")),
 };
 let attached: ReturnType<typeof attachSetup>;
 
@@ -86,6 +87,7 @@ test("every channel rejects untrusted senders", () => {
     "setup:code-suggestions",
     "setup:scan-code",
     "setup:apply-repositories",
+    "setup:edit-repositories",
   ]);
   for (const channel of channels)
     for (const event of [
@@ -129,6 +131,9 @@ test("passes payloads to Setup, which validates them, and never offers a key rea
   await expect(invoke("setup:apply-repositories", [["/code/a"]])).resolves.toBe("applied");
   expect(contents.send).toHaveBeenLastCalledWith("workspace:changed");
   expect(setup.applyRepositories).toHaveBeenCalledWith(["/code/a"]);
+  expect(() => invoke("setup:edit-repositories", [["/code/a"]])).toThrow("Invalid repository edit");
+  await expect(invoke("setup:edit-repositories", [["/code/a"], false])).resolves.toBe("edited");
+  expect(setup.editRepositories).toHaveBeenCalledWith(["/code/a"], false);
   expect(mock.handle.mock.calls.some(([name]) => /get-key|read-key/.test(name))).toBe(false);
 });
 

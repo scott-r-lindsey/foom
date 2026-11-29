@@ -1,10 +1,15 @@
 const assert = require("node:assert/strict");
+const { mkdir, mkdtemp } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { gitSync } = require("../helpers/git.js");
 const {
   boardCommand,
   boardPage,
   confirmationPage,
   launchApp,
   escapeSettingsScreen,
+  removeAfterApps,
 } = require("./harness.js");
 const { expect } = require("./test-policy.js");
 const { test } = require("./test-shard.js");
@@ -397,6 +402,49 @@ test("a direct Settings Repositories link scans the saved code folder", async (c
     repositories.getByRole("heading", { name: "Repositories", exact: true }),
   ).toBeVisible();
   await expect(repositories.getByRole("checkbox", { name: repository.name })).toBeChecked();
+});
+
+test("Settings repository toggles preserve registrations made on the board", async (context) => {
+  const code = await mkdtemp(join(tmpdir(), "foom-settings-repositories-"));
+  removeAfterApps(context, code);
+  for (const name of ["repo-a", "repo-b"]) {
+    const repo = join(code, name);
+    await mkdir(repo);
+    gitSync(["init", "-q", "-b", "main"], { cwd: repo });
+  }
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const board = await boardPage(app);
+  const settings = await openSettings(app, board, "repositories");
+  await app.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+  }, code);
+  await settings.getByRole("button", { name: "Choose folder…" }).click();
+  const a = settings.getByRole("checkbox", { name: "repo-a" });
+  const b = settings.getByRole("checkbox", { name: "repo-b" });
+  await expect(a).not.toBeChecked();
+  await expect(b).not.toBeChecked();
+
+  await app.evaluate(
+    ({ dialog }, folder) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+    },
+    join(code, "repo-a"),
+  );
+  await board.getByRole("button", { name: "Add repository", exact: true }).click();
+  const registered = () =>
+    board.evaluate(async () =>
+      (await window.desktop.workspace()).repositories.map((repo) => repo.name).sort(),
+    );
+  await expect.poll(registered).toEqual(["repo-a"]);
+  await expect(a).toBeChecked();
+
+  await b.click();
+  await expect.poll(registered).toEqual(["repo-a", "repo-b"]);
+  await expect(a).toBeChecked();
+  await expect(b).toBeChecked();
+  await b.click();
+  await expect.poll(registered).toEqual(["repo-a"]);
+  await expect(b).not.toBeChecked();
 });
 
 test("the Settings macOS Help menu opens the manual on a board", async (context) => {
