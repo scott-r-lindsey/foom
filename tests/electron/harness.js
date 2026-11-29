@@ -1229,6 +1229,15 @@ async function closeSettingsScreen(settings) {
   await expect.poll(() => settings.isClosed()).toBe(true);
 }
 
+async function escapeSettingsScreen(settings) {
+  try {
+    await settings.keyboard.press("Escape");
+  } catch (error) {
+    if (!settings.isClosed()) throw error;
+  }
+  await expect.poll(() => settings.isClosed()).toBe(true);
+}
+
 /** Apply preferences through their real owner when a board fixture needs a custom configuration. */
 async function evaluateSettings(board, callback, argument) {
   if (board.url() === "app://bundle/settings.html") return board.evaluate(callback, argument);
@@ -1271,5 +1280,6 @@ module.exports = {
   waitForSettingsScreen,
   currentSettingsPage,
   closeSettingsScreen,
+  escapeSettingsScreen,
   evaluateSettings,
 };

@@ -12,6 +12,7 @@ const {
   closeSettingsScreen,
   boardCommand,
   waitForSettingsScreen,
+  evaluateSettings,
   assertAccessible,
   boardPage,
   confirmationPage,
@@ -534,7 +535,7 @@ test("first run goes from no agents to go, launches by keyboard, and can be repl
   await page.locator(".launch canvas").click();
   await expect(page.getByRole("dialog", { name: "Launch", exact: true })).toHaveCount(0);
   await expect(page.locator("html")).toHaveCSS("background-color", "rgb(243, 240, 250)");
-  await page.evaluate(() => window.desktop.saveSetup({ interfaceTheme: "follow" }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ interfaceTheme: "follow" }));
   await expect(page.locator(".tile-title").filter({ hasText: "manual.html" })).toHaveCount(1);
   const firstManual = (await page.evaluate(() => window.desktop.sidebarInventory())).previews.find(
     (entry) => entry.worktree === "foom:manual",
@@ -558,7 +559,8 @@ test("first run goes from no agents to go, launches by keyboard, and can be repl
       return board.getNativeWindowHandle().readUInt32LE();
     });
     for (const mode of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (colorMode) =>
           window.desktop.saveSetup({
             interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -584,7 +586,7 @@ test("first run goes from no agents to go, launches by keyboard, and can be repl
         evidencePath(`screenshots-680/first-run-${mode}.png`),
       ]);
     }
-    await page.evaluate(() => window.desktop.saveSetup({ interfaceTheme: "follow" }));
+    await evaluateSettings(page, () => window.desktop.saveSetup({ interfaceTheme: "follow" }));
   }
 
   await page.evaluate((id) => window.desktop.previews.close(id), firstManual.id);

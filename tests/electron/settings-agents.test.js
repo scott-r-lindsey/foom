@@ -383,7 +383,7 @@ test("Pi Settings card discloses project trust bypass and keeps MCP roles unavai
   assert.equal(pi.restoreControl, false);
   await input.fill("--approve");
   await input.blur();
-  const disclosure = await confirmationPage(app);
+  const disclosure = await confirmationPage(app, "Save bypass defaults for Pi?");
   await expect(disclosure.getByRole("alertdialog")).toHaveAccessibleName(
     "Save bypass defaults for Pi?",
   );
@@ -1746,7 +1746,7 @@ else {
     if (shots)
       await target.screenshot({ path: evidencePath(`1078/${name}`), animations: "disabled" });
   };
-  const defaults = await page.evaluate(() =>
+  const defaults = await evaluateSettings(page, () =>
     window.desktop.saveSetup({ agentArguments: { codex: ["-c", 'profile="team"'] } }),
   );
   assert.deepEqual(defaults.settings.agentArguments.codex, ["-c", 'profile="team"']);
@@ -1779,7 +1779,8 @@ else {
     ),
   );
   const selectTheme = (theme) =>
-    settings.evaluate(
+    evaluateSettings(
+      page,
       (theme) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${theme}` }),
       theme,
     );

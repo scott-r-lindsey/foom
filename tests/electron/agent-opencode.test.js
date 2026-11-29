@@ -145,7 +145,7 @@ if(process.argv.includes('--help')){console.log('--standalone --session --prompt
     settings.locator(".agent-global-row").filter({ has: defaults }).locator(".agent-bypass"),
   ).toContainText("Bypass approvals");
   await defaults.blur();
-  const disclosure = await confirmationPage(app);
+  const disclosure = await confirmationPage(app, "Save bypass defaults for OpenCode?");
   await expect(disclosure.getByRole("alertdialog")).toHaveAccessibleName(
     "Save bypass defaults for OpenCode?",
   );

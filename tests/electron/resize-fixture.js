@@ -79,7 +79,7 @@ process.stdin.on("data", (data) => {
     });
   }, id);
   await page.getByRole("button", { name: "Hide", exact: true }).click();
-  await expect(page.locator(".xterm")).toHaveCount(0);
+  await expect(page.locator(".xterm")).toBeHidden();
   await page.locator(`[data-drag-session="${id}"]`).click();
   await expect.poll(() => page.evaluate(() => window.rawResizeTokens.size)).toBeGreaterThan(0);
   const input = page.locator(".xterm-helper-textarea");

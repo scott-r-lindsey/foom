@@ -56,12 +56,13 @@ process.stdin.once("data", () => {
     },
     { command: process.execPath, script },
   );
-  await page.evaluate(() => {
+  const observeReplay = () => {
     window.reflowTokens = [];
     window.desktop.onData((_id, token) => {
       if (!window.reflowTokens.includes(token)) window.reflowTokens.push(token);
     });
-  });
+  };
+  await page.evaluate(observeReplay);
   await launchCheckoutShell(app, page);
   await expect(page.locator(".board-row[data-kind='shell']")).toHaveCount(1);
   const id = (await page.evaluate(() => window.desktop.workspace())).terminals[0].id;
@@ -142,10 +143,12 @@ process.stdin.once("data", () => {
   }
   const tokenCount = await page.evaluate(() => window.reflowTokens.length);
   await closeSettingsScreen(await openSettingsScreen(page));
+  await expect.poll(() => page.evaluate(() => window.reflowTokens.length)).toBe(tokenCount);
+  await page.addInitScript(observeReplay);
+  await page.reload();
   await page.locator(".board-row[data-kind='shell']").click();
-  await expect
-    .poll(() => page.evaluate(() => window.reflowTokens.length))
-    .toBeGreaterThan(tokenCount);
+  await expect.poll(() => page.evaluate(() => window.reflowTokens.length)).toBeGreaterThan(0);
+  await expect(rows).toBeVisible();
   await expect.poll(tail).toBe(prompt);
   await expect.poll(rendered).toBe(prompt.trimEnd());
 }
@@ -483,7 +486,7 @@ test("fresh focused terminal cursor blinks and preserves application style on re
     await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
     await expectCursor(/xterm-cursor-underline/, false);
     await page.getByRole("button", { name: "Hide", exact: true }).click();
-    await expect(page.locator(".xterm")).toHaveCount(0);
+    await expect(page.locator(".xterm")).toBeHidden();
     stage = "blinking cursor reattach";
     expectedOutput = /CURSOR_BLINKING/;
     await page.evaluate((id) => window.desktop.input(id, "b"), id);
@@ -753,6 +756,10 @@ test("terminal runs an interactive shell behind an isolated bridge", {
         node: "undefined",
         process: "undefined",
         capabilities: [
+          "editAgent",
+          "editArguments",
+          "editSound",
+          "settingsWindow",
           "subscribeView",
           "previews",
           "windows",
@@ -800,23 +807,10 @@ test("terminal runs an interactive shell behind an isolated bridge", {
           "decideConfig",
           "openConfigFolder",
           "onConfigChange",
-          "copyHost",
           "localAgentInstall",
-          "githubSignIn",
-          "repositoryRequirements",
-          "hosts",
-          "listTerminalFonts",
-          "listThemes",
-          "openThemesFolder",
           "checkReadiness",
-          "restartToUpdate",
           "setupState",
           "saveSetup",
-          "environmentState",
-          "saveEnvironment",
-          "removeEnvironment",
-          "readShellEnvironment",
-          "importEnvironment",
           "codeSuggestions",
           "scanCode",
           "applyRepositories",
@@ -2125,7 +2119,10 @@ test("macOS private selection pastes from terminal A to B through bracketed past
   });
   await page.locator(".board-row[data-kind='shell']").click();
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
-  const settings = await openSettingsScreen(page);
+  const settings = await openSettingsScreen(page, "general");
+  await settings.evaluate(() => {
+    Object.defineProperty(navigator, "platform", { get: () => "MacIntel" });
+  });
   await expect(
     settings.getByRole("checkbox", { name: "Middle-click pastes selection" }),
   ).toHaveCount(0);

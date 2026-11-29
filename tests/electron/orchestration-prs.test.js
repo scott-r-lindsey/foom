@@ -594,8 +594,8 @@ test("board pull requests show running failed and passed checks through fixture 
   const repository = await page.evaluate(async () => (await window.desktop.addRepository()).path);
   await page.evaluate(async (repository) => {
     await window.desktop.createWorktree(repository, "child-one");
-    await window.desktop.saveSetup({ showPullRequests: true });
   }, repository);
+  await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: true }));
   await page.getByRole("button", { name: "Expand app", exact: true }).click();
   const mark = page.getByRole("button", { name: "Pull request #340 · running", exact: true });
   await expect(mark).toBeVisible();
@@ -692,8 +692,8 @@ test("board merge requests show pipeline marks and failure notifications through
   const repository = await page.evaluate(async () => (await window.desktop.addRepository()).path);
   await page.evaluate(async (repository) => {
     await window.desktop.createWorktree(repository, "evidence-522/success");
-    await window.desktop.saveSetup({ showPullRequests: true });
   }, repository);
+  await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: true }));
   await page.getByRole("button", { name: "Expand app", exact: true }).click();
   const mark = page.getByRole("button", { name: "Merge request !2 · running", exact: true });
   await expect(mark).toBeVisible();

@@ -77,7 +77,8 @@ process.stdout.write("FOOM_AGENT_READY`,
   await app.evaluate(({ dialog }, directory) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
   }, source);
-  await page.evaluate(
+  await evaluateSettings(
+    page,
     async (paths) => {
       await window.desktop.scanCode("dispatcher-fixture", null, () => {});
       await window.desktop.applyRepositories(paths);

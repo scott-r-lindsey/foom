@@ -10,6 +10,8 @@ const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
   evaluateSettings,
+  waitForSettingsScreen,
+  closeSettingsScreen,
   assertAccessible,
   boardCommand,
   boardPage,
@@ -799,8 +801,10 @@ test("sidebar collapses at any width, refits once and opens a narrow overlay wit
     .getByRole("dialog")
     .getByRole("menuitem", { name: /^Settings/ })
     .click();
-  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  const settings = await waitForSettingsScreen(page);
+  await expect(settings.getByRole("heading", { name: "General", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Close sidebar", exact: true })).toBeVisible();
+  await closeSettingsScreen(settings);
   await toggle();
   await expect(page.getByRole("button", { name: "Open sidebar", exact: true })).toBeVisible();
   await assertAccessible(page);

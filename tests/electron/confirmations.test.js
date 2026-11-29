@@ -16,7 +16,9 @@ const {
   confirmationPage,
   launchApp,
   openSettingsScreen,
+  waitForSettingsScreen,
   closeSettingsScreen,
+  escapeSettingsScreen,
   quitAndWait,
   removeAfterApps,
 } = require("./harness.js");
@@ -1016,9 +1018,10 @@ test("trusted card follows interface scale and clears its scrim on every dismiss
     // the rendered content at each scale instead of retaining a transient height.
     await expectDialogFits(interfaceScale / 100);
     // A settings change while open must update the existing trusted renderer, too.
-    await evaluateSettings(board, () =>
-      window.desktop.saveSetup({ interfaceScale: 100, interfaceTheme: "eclipse-dark" }),
-    );
+    await board.evaluate(() => window.desktop.saveSetup({ interfaceScale: 100 }));
+    await app.evaluate(({ nativeTheme }) => {
+      nativeTheme.themeSource = "dark";
+    });
     await expect
       .poll(() =>
         dialog.evaluate(() => ({
@@ -2019,9 +2022,9 @@ test("modal dismissal restores the same terminal input for cancel, approve, Esca
       .poll(async () => (await board.evaluate((id) => window.desktop.tail(id, 30), id)).join(""))
       .toContain("aboutrestored");
     await board.evaluate(() => window.desktop.appMenu.execute("settings"));
-    await expect(board.getByRole("heading", { name: "General", exact: true })).toBeFocused();
-    await board.keyboard.press("Escape");
-    await expect(board.getByRole("region", { name: "Settings" })).toHaveCount(0);
+    const settings = await waitForSettingsScreen(board);
+    await expect(settings.getByRole("heading", { name: "General", exact: true })).toBeFocused();
+    await escapeSettingsScreen(settings);
     await expect(board.locator(".xterm-helper-textarea")).toBeFocused();
     await typeIntoFocusedContents(app, "settingsrestored");
     await expect

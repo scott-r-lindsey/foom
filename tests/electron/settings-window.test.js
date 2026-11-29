@@ -1,5 +1,11 @@
 const assert = require("node:assert/strict");
-const { boardCommand, boardPage, confirmationPage, launchApp } = require("./harness.js");
+const {
+  boardCommand,
+  boardPage,
+  confirmationPage,
+  launchApp,
+  escapeSettingsScreen,
+} = require("./harness.js");
 const { expect } = require("./test-policy.js");
 const { test } = require("./test-shard.js");
 
@@ -21,15 +27,6 @@ async function openSettings(app, board, section) {
   const opening = settingsPage(app);
   await board.evaluate((target) => window.desktop.settingsWindow.open(target), section);
   return opening;
-}
-
-async function escapeSettings(settings) {
-  try {
-    await settings.keyboard.press("Escape");
-  } catch (error) {
-    if (!settings.isClosed()) throw error;
-  }
-  await expect.poll(() => settings.isClosed()).toBe(true);
 }
 
 async function settingsFocused(app) {
@@ -87,7 +84,7 @@ test("Settings is a single independent window with section links, live changes a
       board.evaluate(async () => (await window.desktop.setupState()).settings.agents.claude),
     )
     .toBe(enabled);
-  await escapeSettings(settings);
+  await escapeSettingsScreen(settings);
   await expect
     .poll(() =>
       app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL()),
@@ -185,7 +182,7 @@ test("Settings can open from the macOS menu with no board", {
     app.windows().some((page) => page.url() === "app://bundle/index.html"),
     false,
   );
-  await escapeSettings(settings);
+  await escapeSettingsScreen(settings);
   assert.equal(await app.evaluate(({ app }) => app.isReady()), true);
 });
 
@@ -254,7 +251,7 @@ test("Settings close and reload discard unsubmitted text", async (context) => {
   const argumentsField = () => settings.getByLabel("Claude Code default arguments");
   const saved = await argumentsField().inputValue();
   await argumentsField().fill("--model\nclose-should-discard");
-  await escapeSettings(settings);
+  await escapeSettingsScreen(settings);
   settings = await openSettings(app, board, "agents");
   await expect(argumentsField()).toHaveValue(saved);
   await argumentsField().fill("--model\nreload-should-discard");

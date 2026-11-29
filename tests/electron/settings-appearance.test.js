@@ -505,7 +505,9 @@ test("custom theme files appear live, update selected colors and retain rejected
   );
   await expect
     .poll(() =>
-      page.evaluate(() => document.documentElement.style.getPropertyValue("--terminal-background")),
+      board.evaluate(() =>
+        document.documentElement.style.getPropertyValue("--terminal-background"),
+      ),
     )
     .toBe("#101010");
   await writeFile(terminalFile, "{");
@@ -1214,7 +1216,8 @@ test("Default themes follow native appearance live and Settings theme menus shar
   ]) {
     // Preference previews can settle before their serialized save applies the native source.
     // Finish those writes before simulating the next OS update.
-    const saved = await page.evaluate(() => window.desktop.saveSetup({}));
+    let view = await openSettingsScreen(page, "appearance");
+    const saved = await view.evaluate(() => window.desktop.saveSetup({}));
     assert.equal(saved.settings.interfaceTheme, "follow");
     assert.equal(saved.settings.terminalTheme, "follow");
     // Simulate the native OS appearance update, including Chromium media and host palettes.
@@ -1228,7 +1231,6 @@ test("Default themes follow native appearance live and Settings theme menus shar
     assert.equal(settings.interfaceTheme, "follow");
     assert.equal(settings.terminalTheme, "follow");
     assert.equal(Object.hasOwn(settings, "colorMode"), false);
-    let view = await openSettingsScreen(page, "appearance");
     await expect(view.getByRole("button", { name: "Themes", exact: true })).toHaveCount(0);
     await expect(
       view.getByRole("button", {

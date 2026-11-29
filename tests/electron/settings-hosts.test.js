@@ -924,7 +924,7 @@ test("Hosts setup can start local Claude Code for an unavailable remote machine"
   await updateScenario({ ...scenario, finishSetup: true });
   await expect
     .poll(async () => {
-      const { terminals } = await page.evaluate(() => window.desktop.workspace());
+      const { terminals } = await board.evaluate(() => window.desktop.workspace());
       return terminals.find(({ agent }) => agent === "claude")?.exited;
     })
     .toBe(true);
@@ -980,7 +980,7 @@ test("first-use repository launch exposes each fixed clone failure and Settings 
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { page, card, cloneReason, calls, capture } = await hostsFixture(context);
+  const { board, page, card, cloneReason, calls, capture } = await hostsFixture(context);
   await expect(card.getByRole("button", { name: "Clone here", exact: true })).toHaveCount(0);
   await capture("no-clone-control");
   for (const reason of [
@@ -991,7 +991,7 @@ test("first-use repository launch exposes each fixed clone failure and Settings 
     "checkout-invalid",
   ]) {
     await writeFile(cloneReason, reason);
-    const message = await page.evaluate(async () => {
+    const message = await board.evaluate(async () => {
       const repository = (await window.desktop.workspace()).repositories[0].path;
       try {
         await window.desktop.sidebarCommand({
@@ -1013,41 +1013,42 @@ test("first-use repository launch exposes each fixed clone failure and Settings 
     .split("\n")
     .map((line) => JSON.parse(line));
   assert.equal(recorded.filter(({ message }) => message.operation === "clone").length, 5);
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Actions for shell-fixture", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New worktree", exact: true }).click();
-  await expect(page.getByRole("menuitem", { name: "fixture-cloud", exact: true })).toBeVisible();
+  await board.getByRole("button", { name: "Actions for shell-fixture", exact: true }).click();
+  await board.getByRole("menuitem", { name: "New worktree", exact: true }).click();
+  await expect(board.getByRole("menuitem", { name: "fixture-cloud", exact: true })).toBeVisible();
   for (const mode of ["light", "dark"]) {
     await page.evaluate(
       (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
       mode,
     );
     await expect
-      .poll(() => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
+      .poll(() => board.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
       .toBe(mode === "dark");
-    await page.screenshot({ path: evidencePath(`1074/sidebar-first-use-${mode}.png`) });
+    await board.screenshot({ path: evidencePath(`1074/sidebar-first-use-${mode}.png`) });
   }
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
+  await board.keyboard.press("Escape");
+  await board.keyboard.press("Escape");
+  await closeSettingsScreen(page);
   await writeFile(cloneReason, "origin-auth");
-  await page.getByRole("button", { name: "Actions for shell-fixture", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New agent", exact: true }).click();
-  await page.getByRole("menuitem", { name: "fixture-cloud", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
-  const failure = page.getByRole("region", { name: "Tile 1: Claude Code", exact: true });
+  await board.getByRole("button", { name: "Actions for shell-fixture", exact: true }).click();
+  await board.getByRole("menuitem", { name: "New agent", exact: true }).click();
+  await board.getByRole("menuitem", { name: "fixture-cloud", exact: true }).click();
+  await board.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
+  const failure = board.getByRole("region", { name: "Tile 1: Claude Code", exact: true });
   await expect(failure).toContainText(
     "Configure Git access on the host: HTTPS through gh, a deploy key, or ssh-agent.",
   );
   await expect(failure).not.toContainText("RAW GIT SECRET");
   for (const mode of ["light", "dark"]) {
-    await page.evaluate(
+    await evaluateSettings(
+      board,
       (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
       mode,
     );
     await expect
-      .poll(() => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
+      .poll(() => board.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
       .toBe(mode === "dark");
-    await page.screenshot({ path: evidencePath(`1074/origin-auth-hints-${mode}.png`) });
+    await board.screenshot({ path: evidencePath(`1074/origin-auth-hints-${mode}.png`) });
   }
 });
 
@@ -1230,7 +1231,7 @@ test("Hosts shows independent inspection and repository check progress", {
   await capture("progress-origin");
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
       .setContentSize(960, 960),
   );
   const progressBounds = await card.locator(".host-summary-row").evaluate((heading) => ({
@@ -1241,7 +1242,7 @@ test("Hosts shows independent inspection and repository check progress", {
   await capture("progress-origin-narrow");
   await app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows().find(
-      (window) => window.webContents.getURL() === "app://bundle/index.html",
+      (window) => window.webContents.getURL() === "app://bundle/settings.html",
     );
     window.setMinimumSize(600, 640);
     window.setContentSize(640, 960);
@@ -1250,7 +1251,7 @@ test("Hosts shows independent inspection and repository check progress", {
   await assertSpinnerCentered();
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
       .setContentSize(1280, 1200),
   );
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -1493,7 +1494,7 @@ test("Hosts shows readiness and read-only checkouts with explicit origin trust",
   await expect(card.getByText("Ready", { exact: true })).toBeVisible();
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
       .setContentSize(960, 960),
   );
   const dimensions = await card
@@ -1505,7 +1506,7 @@ test("Hosts shows readiness and read-only checkouts with explicit origin trust",
   await assertAccessible(page);
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
       .setContentSize(1280, 1200),
   );
   const recorded = (await readFile(calls, "utf8"))
@@ -2041,7 +2042,7 @@ test("Hosts opens saved checks without SSH and keeps ready repositories compact"
   await capture("collapsed");
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
       .setContentSize(1280, 800),
   );
 
@@ -2064,7 +2065,7 @@ test("Hosts opens saved checks without SSH and keeps ready repositories compact"
   for (const width of [900, 640]) {
     await app.evaluate(({ BrowserWindow }, width) => {
       const window = BrowserWindow.getAllWindows().find(
-        (window) => window.webContents.getURL() === "app://bundle/index.html",
+        (window) => window.webContents.getURL() === "app://bundle/settings.html",
       );
       window.setMinimumSize(600, 640);
       window.setContentSize(width, 1000);
@@ -2075,7 +2076,7 @@ test("Hosts opens saved checks without SSH and keeps ready repositories compact"
   }
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
       .setContentSize(1280, 800),
   );
   await card.getByText("Host facts", { exact: true }).click();
@@ -2502,7 +2503,7 @@ test("Hosts embeds interactive installs, retains outcomes, and refreshes only th
   await captureHosts(app, page, "1062/install-prompt");
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
       .setContentSize(900, 760),
   );
   await expect.poll(() => page.evaluate(() => innerWidth)).toBe(900);
@@ -3028,14 +3029,15 @@ async function verifyGitReloadAfterSnapshotFailure(context, reopen) {
   await expect(terminal.getByRole("status")).toHaveText("Done");
   await waitForHeldGitInspection(calls);
   const reload = () => card().getByRole("button", { name: "Reload git", exact: true });
-  const gitRow = card
-    .locator(".host-check-row")
-    .filter({ has: page.getByRole("button", { name: "Reload git", exact: true }) });
-  await expect(gitRow).toContainText("Checking…");
+  const gitRow = () =>
+    card()
+      .locator(".host-check-row")
+      .filter({ has: page.getByRole("button", { name: "Reload git", exact: true }) });
+  await expect(gitRow()).toContainText("Checking…");
   if (reopen) {
     await closeSettingsScreen(page);
     page = await openSettingsScreen(board, "hosts");
-    await expect(gitRow).toContainText("Not found");
+    await expect(gitRow()).toContainText("Not found");
     await expect(reload()).toBeDisabled();
   }
   await app.evaluate(({ app }) => {
@@ -3071,11 +3073,11 @@ async function verifyGitReloadAfterSnapshotFailure(context, reopen) {
   await card().getByRole("button", { name: "Expand fixture-cloud", exact: true }).click();
   await expect(loadError).toBeVisible();
   await expect(reload()).toBeEnabled();
-  await expect(gitRow).not.toContainText("Checking…");
-  await expect(gitRow.getByRole("button", { name: "Install git", exact: true })).toBeDisabled();
+  await expect(gitRow()).not.toContainText("Checking…");
+  await expect(gitRow().getByRole("button", { name: "Install git", exact: true })).toBeDisabled();
   await reload().click();
   await expect(loadError).toHaveCount(0);
-  await expect(gitRow).toContainText("Pass · Installed");
+  await expect(gitRow()).toContainText("Pass · Installed");
   await expect(card().getByRole("button", { name: "Install git", exact: true })).toHaveCount(0);
 }
 
@@ -3512,18 +3514,31 @@ test("Origin trust stays off both boards and remains stoppable after host remova
   await navigation.getByRole("button", { name: "General", exact: true }).click();
   await expect(terminal).toHaveCount(0);
   await page.evaluate((id) => window.desktop.detach(id), id);
+  const otherWindow = await app.browserWindow(other);
+  const otherWindowId = await otherWindow.evaluate((window) => window.id);
+  await otherWindow.dispose();
+  // Invoke the real handler with the other board's sender. This deliberate
+  // denial stays out of the harness's check for accidental stale terminal IDs.
   assert.equal(
-    await other.evaluate(
-      (id) =>
-        window.desktop.attach(id).then(
-          () => true,
-          () => false,
-        ),
-      id,
+    await app.evaluate(
+      async ({ BrowserWindow, ipcMain }, { id, otherWindowId }) => {
+        const sender = BrowserWindow.fromId(otherWindowId).webContents;
+        try {
+          await ipcMain._invokeHandlers.get("terminal:attach")(
+            { sender, senderFrame: sender.mainFrame },
+            id,
+          );
+          return true;
+        } catch (error) {
+          if (error.message === "Unknown or foreign terminal ID") return false;
+          throw error;
+        }
+      },
+      { id, otherWindowId },
     ),
     false,
   );
-  await other.evaluate(() => window.desktop.hosts({ action: "remove", host: "fixture-cloud" }));
+  await page.evaluate(() => window.desktop.hosts({ action: "remove", host: "fixture-cloud" }));
 
   await navigation.getByRole("button", { name: "Hosts", exact: true }).click();
   await expect(card).toHaveCount(0);
@@ -3554,7 +3569,7 @@ test("Closing the owner window stops a removed host's origin repair", {
   const owner = await app.evaluate(
     ({ BrowserWindow }) =>
       BrowserWindow.getAllWindows().find(
-        (window) => window.webContents.getURL() === "app://bundle/index.html",
+        (window) => window.webContents.getURL() === "app://bundle/settings.html",
       ).id,
   );
   await board.evaluate(() => window.desktop.appMenu.execute("new-window"));
@@ -3635,6 +3650,8 @@ test("Closing the owner window stops a removed host's origin repair", {
 
   const closed = page.waitForEvent("close");
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).close(), owner);
+  const stop = await confirmationPage(app, "Stop the install?");
+  await stop.getByRole("button", { name: "Stop", exact: true }).click();
   await closed;
   assert.ok(
     (await readFile(calls, "utf8"))
@@ -4286,10 +4303,10 @@ test("Hosts orders SSH checks across two open Settings windows", {
     await check(card).click();
     await expect(page.getByText("Unable to update hosts", { exact: true })).toBeVisible();
     await expect(ssh(card).getByText("Host key changed", { exact: true })).toBeVisible();
-    await expect(other.getByText("Unable to update hosts", { exact: true })).toBeVisible();
+    assert.equal(await openSettingsScreen(other, "hosts"), page);
+    await expect(sharedSettings.getByText("Unable to update hosts", { exact: true })).toBeVisible();
     await expect(ssh(otherCard).getByText("Host key changed", { exact: true })).toBeVisible();
     await expect(card.locator(".host-footer time")).toHaveAttribute("datetime", trustedAt);
-    await otherCard.getByText("Host facts", { exact: true }).click();
     const otherFacts = otherCard.locator(".host-details");
     await otherFacts.getByRole("button", { name: "Refresh facts", exact: true }).click();
     await expect(otherFacts.getByText("Host key changed", { exact: true })).toBeVisible();
@@ -4507,7 +4524,8 @@ test("Hosts preload rejects an unversioned live SSH pass", {
   timeout: deadline(60000),
 }, async (context) => {
   const app = await launchApp(context, { fixture: "repository" });
-  const page = await boardPage(app);
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board, "general");
   await app.evaluate(({ ipcMain }) => {
     const preflight = {
       ssh: { state: "pass" },
@@ -4547,7 +4565,8 @@ test("Hosts preload carries the launch size refusal only in the setup action rep
   timeout: deadline(60000),
 }, async (context) => {
   const app = await launchApp(context, { fixture: "repository" });
-  const page = await boardPage(app);
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board, "general");
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("setup:hosts");
     ipcMain.handle("setup:hosts", () => ({
@@ -5119,7 +5138,9 @@ test("Hosts reports dialog-unavailable when native trust presentation fails", {
   });
   await app.evaluate(({ BrowserWindow }) => {
     const dialog = BrowserWindow.getAllWindows().find(
-      (window) => window.webContents.getURL() === "app://confirmation/confirmation.html",
+      (window) =>
+        window.webContents.getURL() === "app://confirmation/confirmation.html" &&
+        window.getParentWindow()?.webContents.getURL() === "app://bundle/settings.html",
     );
     dialog.show = () => {
       throw new Error("Fixture native presentation failure");

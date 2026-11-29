@@ -9,6 +9,7 @@ const { tmpdir } = require("node:os");
 const { expect } = require("./test-policy.js");
 const {
   evaluateSettings,
+  openSettingsScreen,
   FAKE_ORCHESTRATED_CLAUDE,
   assertAccessible,
   boardPage,
@@ -874,8 +875,8 @@ test("agent previews stay visible after window moves while sidebar inventory is 
   const childDocument = path.join(child, "docs", "preview.html");
   const first = await requestPreview("before-move", "notes.md");
   await movePreviewTile(app, page, first.previewId, async (target) => {
-    await target.evaluate(() => window.desktop.appMenu.execute("settings"));
-    await expect(target.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+    const settings = await openSettingsScreen(target, "general");
+    await expect(settings.getByRole("heading", { name: "General", exact: true })).toBeVisible();
     // Gate the expensive sidebar read, without load or a timer override. A
     // placement must not spend its five-second deadline waiting on inventory.
     await app.evaluate(({ ipcMain }) => {

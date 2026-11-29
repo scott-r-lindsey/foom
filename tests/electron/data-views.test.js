@@ -32,6 +32,7 @@ async function twoBoards(context) {
   return {
     app,
     writer,
+    board: observer,
     observer: settings,
     nav: settings.getByRole("region", { name: "Settings" }),
   };
@@ -65,7 +66,15 @@ test("data views: Appearance and Sound update from another board", {
   ).toHaveText("110%");
   await nav.getByRole("button", { name: "Sound", exact: true }).click();
   await writer.evaluate(() => window.desktop.editSound({ volume: 0.23 }));
-  await expect(observer.getByRole("slider", { name: "Volume", exact: true })).toHaveValue("23");
+  await expect
+    .poll(() =>
+      writer.evaluate(async () => (await window.desktop.setupState()).settings.sound.volume),
+    )
+    .toBe(0.23);
+  await expect(observer.getByRole("slider", { name: "Volume", exact: true })).toHaveAttribute(
+    "aria-valuetext",
+    "23%",
+  );
 });
 test("data views: Environment changes and masked secrets update another open editor", {
   timeout: deadline(45_000),
@@ -161,7 +170,7 @@ test("data views: main write-to-push latency is measured with the real sandboxed
 test("data views: checkout, session and agent lifecycle changes publish across boards", {
   timeout: deadline(60_000),
 }, async (context) => {
-  const { writer, observer } = await twoBoards(context);
+  const { writer, board: observer } = await twoBoards(context);
   const repository = (await writer.evaluate(() => window.desktop.workspace())).repositories[0].path;
   // Older system Git cannot add a worktree from an unborn repository. Give
   // this lifecycle fixture a HEAD before testing checkout publication.

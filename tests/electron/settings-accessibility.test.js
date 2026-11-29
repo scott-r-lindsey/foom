@@ -15,6 +15,7 @@ const {
   launchApp,
   openSettingsScreen,
   closeSettingsScreen,
+  escapeSettingsScreen,
   waitForSettingsScreen,
   removeAfterApps,
   tabTo,
@@ -347,8 +348,7 @@ test("Settings shares live preflight values, sizes the terminal and restores key
       page.evaluate(async () => (await window.desktop.setupState()).settings.terminalFontSize),
     )
     .toBe(15);
-  await settings.keyboard.press("Escape");
-  await expect.poll(() => settings.isClosed()).toBe(true);
+  await escapeSettingsScreen(settings);
 
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   await expect(page.locator(".xterm-rows")).toHaveCSS("font-size", "15px");
@@ -361,16 +361,14 @@ test("Settings shares live preflight values, sizes the terminal and restores key
   await settings.getByRole("button", { name: /^Theme / }).click();
   await settings.getByRole("menuitemradio", { name: "Eclipse Light", exact: true }).click();
   await settings.getByRole("button", { name: "Larger", exact: true }).click();
-  await settings.keyboard.press("Escape");
-  await expect.poll(() => settings.isClosed()).toBe(true);
+  await escapeSettingsScreen(settings);
   await shortcut();
   await section("Appearance");
   await expect(
     settings.getByRole("button", { name: "Theme Eclipse Light", exact: true }),
   ).toBeVisible();
   await expect(settings.getByRole("status").filter({ hasText: "120%" })).toBeVisible();
-  await settings.keyboard.press("Escape");
-  await expect.poll(() => settings.isClosed()).toBe(true);
+  await escapeSettingsScreen(settings);
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   for (const scale of [100, 150, 300]) {
     await evaluateSettings(
@@ -385,8 +383,7 @@ test("Settings shares live preflight values, sizes the terminal and restores key
       await settings.evaluate(() => document.documentElement.scrollWidth > innerWidth),
       false,
     );
-    await settings.keyboard.press("Escape");
-    await expect.poll(() => settings.isClosed()).toBe(true);
+    await escapeSettingsScreen(settings);
     await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   }
 });

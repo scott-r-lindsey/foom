@@ -28,6 +28,7 @@ const {
   fixtureCleanup,
   launchApp,
   openSettingsScreen,
+  escapeSettingsScreen,
   removeAfterApps,
   stopSession,
   quitAndWait,
@@ -332,7 +333,7 @@ else if (args[0] !== 'status') process.exit(1);
   await expect(recoveredClone).toHaveCount(0);
   await quitAndWait(restarted, async () => {
     await restarted.evaluate(({ app }) => app.quit());
-    await (await confirmationPage(restarted))
+    await (await confirmationPage(restarted, /^Quit with \d+ terminals? running\?$/))
       .getByRole("button", { name: "Stop all and quit" })
       .click();
   });
@@ -565,7 +566,7 @@ test("remote host fixture checks preflight failures and enrolls an incomplete co
   await folder.getByRole("button", { name: "Create", exact: true }).click();
   await expect(folder.getByText("Pass · Valid", { exact: true })).toBeVisible();
   assert.ok((await stat(path.join(remoteHome, "code"))).isDirectory());
-  await settings.keyboard.press("Escape");
+  await escapeSettingsScreen(settings);
   fixture.phase("host preflight and enrollment");
 });
 
@@ -896,7 +897,7 @@ test("remote shell fixture restores profile sessions and palettes after hub rest
   fixture.phase("hub restart and session replay");
   await quitAndWait(restarted, async () => {
     await restarted.evaluate(({ app }) => app.quit());
-    await (await confirmationPage(restarted))
+    await (await confirmationPage(restarted, /^Quit with \d+ terminals? running\?$/))
       .getByRole("button", { name: "Stop all and quit" })
       .click();
   });
@@ -976,7 +977,7 @@ test("remote host fixture confirms foreign-session cleanup and copies host detai
   );
   await quitAndWait(restarted, async () => {
     await restarted.evaluate(({ app }) => app.quit());
-    await (await confirmationPage(restarted))
+    await (await confirmationPage(restarted, /^Quit with \d+ terminals? running\?$/))
       .getByRole("button", { name: "Stop all and quit" })
       .click();
   });
@@ -1259,7 +1260,7 @@ test("Forget removes an unavailable host session locally and recovers its live d
   const removal = evaluateSettings(dormant.page, () =>
     window.desktop.hosts({ action: "remove", host: "fixture-cloud" }),
   );
-  const removalDialog = await confirmationPage(dormant.app);
+  const removalDialog = await confirmationPage(dormant.app, "Remove host and forget sessions?");
   await expect(
     removalDialog.getByRole("heading", { name: "Remove host and forget sessions?" }),
   ).toBeVisible();

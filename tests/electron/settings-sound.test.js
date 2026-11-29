@@ -13,6 +13,7 @@ const {
   installSoundSink,
   launchApp,
   openSettingsScreen,
+  escapeSettingsScreen,
   waitForSettingsScreen,
   evaluateSettings,
   removeAfterApps,
@@ -292,8 +293,7 @@ test("sidebar footer zoom and master volume stay synchronized and presets are ab
     .getByRole("button", { name: "Mute", exact: true })
     .click();
   await expect(footer.getByRole("button", { name: "Unmute", exact: true })).toBeVisible();
-  await settings.keyboard.press("Escape");
-  await expect.poll(() => settings.isClosed()).toBe(true);
+  await escapeSettingsScreen(settings);
   await footer.getByRole("button", { name: "Unmute", exact: true }).click();
   for (const colorMode of ["dark", "light"]) {
     await evaluateSettings(

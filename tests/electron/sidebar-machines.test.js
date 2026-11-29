@@ -993,9 +993,9 @@ wait();`,
   await refreshAgents("multiple");
   await expect(page.getByRole("menuitem", { name: "New Codex", exact: true })).toBeVisible();
   await capture("machine-menu");
-  await page.keyboard.press("Escape");
+  await hostMenu.click();
   await refreshAgents("none");
-  await page.keyboard.press("Escape");
+  await hostMenu.click();
   await writeFile(offline, "offline");
   await evaluateSettings(page, () =>
     window.desktop.hosts({

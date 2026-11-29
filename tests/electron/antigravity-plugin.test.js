@@ -14,6 +14,7 @@ const {
   clickApproval,
   launchApp,
   openSettingsScreen,
+  escapeSettingsScreen,
   removeAfterApps,
 } = require("./harness.js");
 
@@ -435,7 +436,7 @@ for (const firstRun of [false, true]) {
       await expect(agyRow.getByRole("button", { name: "Enable", exact: true })).toBeVisible();
       await capture("disabled-reinstall");
       await agyRow.getByRole("button", { name: "Reinstall plugin", exact: true }).click();
-      disclosure = await confirmationPage(app);
+      disclosure = await confirmationPage(app, "Reinstall Antigravity plugin?");
       await expect(
         disclosure.getByRole("heading", { name: "Reinstall Antigravity plugin?", exact: true }),
       ).toBeVisible();
@@ -450,7 +451,7 @@ for (const firstRun of [false, true]) {
       await expect(agyRow.getByText("Plugin · outdated", { exact: true })).toBeVisible();
       await capture("missing-observer-update");
       await agyRow.getByRole("button", { name: "Update", exact: true }).click();
-      disclosure = await confirmationPage(app);
+      disclosure = await confirmationPage(app, /Update Antigravity plugin/);
       await checkCollapsedDisclosure(settings, disclosure, "update");
       await disclosure.getByRole("button", { name: "Update", exact: true }).click();
       await disclosure.getByRole("button", { name: "Done", exact: true }).click();
@@ -578,7 +579,7 @@ for (const firstRun of [false, true]) {
     );
     await expect(access(path.join(launched, "planted-marker"))).rejects.toThrow();
     await settings.getByRole("button", { name: "Remove", exact: true }).click();
-    disclosure = await confirmationPage(app);
+    disclosure = await confirmationPage(app, /Remove Antigravity plugin/);
     await disclosure.getByRole("button", { name: "Remove", exact: true }).click();
     await disclosure.getByRole("button", { name: "Done", exact: true }).click();
     await expect(agyRow.getByRole("button", { name: "Install", exact: true })).toBeEnabled();
@@ -653,12 +654,11 @@ test("Antigravity plugin MCP inherits an owned child's read-only role", {
     .locator(".agent-card")
     .filter({ has: settings.getByText("Antigravity", { exact: true }) });
   await agyRow.getByRole("button", { name: "Install", exact: true }).click();
-  const install = await confirmationPage(app);
+  const install = await confirmationPage(app, /Install Antigravity plugin/);
   await install.getByRole("button", { name: "Install", exact: true }).click();
   await install.getByRole("button", { name: "Done", exact: true }).click();
   await expect(agyRow.getByText("Plugin · installed", { exact: true })).toBeVisible();
-  await settings.keyboard.press("Escape");
-  await expect.poll(() => settings.isClosed()).toBe(true);
+  await escapeSettingsScreen(settings);
   const parentId = (await call("whoami")).terminalId;
   const row = page
     .locator(".session-entry")
@@ -737,7 +737,7 @@ for (const mode of ["light", "dark"]) {
     const hold = path.join(plugins, "hold-install");
     await writeFile(hold, "");
     await row.getByRole("button", { name: "Install", exact: true }).click();
-    const dialog = await confirmationPage(app);
+    const dialog = await confirmationPage(app, "Install Antigravity plugin?");
     try {
       await dialog.getByRole("button", { name: "Install", exact: true }).click();
     } catch (error) {
