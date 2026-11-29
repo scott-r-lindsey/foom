@@ -983,9 +983,6 @@
           10.814, 0, 15.771
         ],
         "the board stays usable at 300% in a small window": [7.066, 10.181, 6.821],
-        "theme bitmaps render only in approved slots with a narrow board CSP and clean fallback": [
-          5.454, 13.413, 11.702
-        ],
         "tile drag drops replace, split every edge, swap and move without reattachment; keyboard swaps and Escape": [
           11.204, 31.588, 12.414
         ],
@@ -1464,9 +1461,6 @@
         ],
         "the branch field creates a worktree by keyboard without launching; dirty removal confirms": [
           10.343, 19.865, 11.147
-        ],
-        "theme bitmaps render only in approved slots with a narrow board CSP and clean fallback": [
-          5.454, 13.413, 11.702
         ],
         "tiles build irregular layouts, preserve views and replace explicitly for attention": [
           11.042, 19.291, 17.463
@@ -2824,9 +2818,6 @@
         ],
         "sample user themes paint visible sidebar and board gradients in light and dark": [
           4.91, 10.603, 9.413
-        ],
-        "theme bitmaps render only in approved slots with a narrow board CSP and clean fallback": [
-          5.454, 13.413, 11.702
         ],
         "unread child events mark the orchestrator row and tile until human focus": [
           67.093, 0, 72.777

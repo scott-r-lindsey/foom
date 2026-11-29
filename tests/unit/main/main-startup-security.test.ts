@@ -1,4 +1,6 @@
 import { mock, start } from "./main-fixture";
+import type { ThemeBitmapWarningSource } from "../../../src/shared/theme-bitmap";
+import { ThemeBitmaps } from "../../../src/main/themes/library";
 import { join } from "node:path";
 
 import { expect, test, vi } from "vitest";
@@ -259,6 +261,30 @@ test("defers bitmap decoding until the first window loads", async () => {
   await vi.waitFor(() => {
     expect(mock.config.startThemeDecoding).toHaveBeenCalledOnce();
   });
+});
+
+test("artwork warning changes refresh the theme catalog and recheck known source bytes", async () => {
+  const sources: ThemeBitmapWarningSource[] = [
+    {
+      file: "art.png",
+      digest: "fixture-source",
+      warning: {
+        file: "",
+        path: "$.images.empty",
+        reason: "image-status-color",
+        severity: "warning",
+      },
+    },
+  ];
+  const warnings = sources.map(({ warning }) => warning);
+  const verify = vi.spyOn(ThemeBitmaps.prototype, "verifyWarnings").mockResolvedValue(warnings);
+  await start();
+
+  expect(mock.reloadThemes).not.toHaveBeenCalled();
+  mock.config.deps?.onArtworkWarningsChanged?.();
+  expect(mock.reloadThemes).toHaveBeenCalledOnce();
+  expect(await mock.config.deps?.verifyArtworkWarnings?.(sources)).toEqual(warnings);
+  expect(verify).toHaveBeenCalledWith(sources);
 });
 
 test("a failed deferred bitmap refresh leaves the first window open", async () => {

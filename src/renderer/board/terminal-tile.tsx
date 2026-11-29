@@ -1,3 +1,4 @@
+import { ThemeArt, ThemeArtContext } from "./theme-art";
 import { agentPermissionLabels } from "../../shared/agent-permission-arguments";
 import { DecisionPill } from "./message-board-decisions";
 import { HostChip } from "./sidebar-machine-row";
@@ -10,7 +11,7 @@ import { TerminalMenu } from "../terminal/terminal-menu";
 import type { TerminalContextMenu } from "../terminal/terminal-view-source.d";
 import { SpaceMenu, TileMenu } from "./tile-menu";
 import { AgentBadge } from "./agent-badge";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { use, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 import type { BoardSource } from "./board-source.d";
 import type { BoardRow } from "./board.d";
@@ -154,6 +155,7 @@ export const position = (rect: TileRect): CSSProperties => ({
   width: `${String(rect.width)}%`,
   height: `${String(rect.height)}%`,
 });
+
 export function Tile({
   tile,
   rect,
@@ -224,6 +226,7 @@ export function Tile({
   const parent = row ? sidebarParent(row, rows) : undefined;
   const driver = rows.find((entry) => entry.id === row?.probeOwner);
   const occupied = Boolean(row || preview);
+  const hasHeaderArt = Boolean(use(ThemeArtContext)?.slots["tile-header"]?.length);
   const removalControls = tileRemovalControls(row, Boolean(preview));
   // Preserve the primary button's focus when Hide becomes Close on exit.
   const [primaryRemoval] = removalControls;
@@ -429,9 +432,11 @@ export function Tile({
         }
       }}
     >
+      {!occupied && <ThemeArt slot="empty" />}
       {occupied && (
         <header
           className="tile-title"
+          data-header-art={hasHeaderArt || undefined}
           draggable={!row?.startup}
           onDoubleClick={(event) => {
             if (event.target instanceof Element && !event.target.closest("button"))
@@ -444,12 +449,15 @@ export function Tile({
               setMenu({ anchor: menuRef.current, point: { x: event.clientX, y: event.clientY } });
           }}
         >
+          <ThemeArt slot="tile-header" />
           <div className="tile-title-main">
             <div className="tile-heading">
               <div className="tile-heading-content">
                 {row && (
                   <>
-                    <TileLight row={row} lightRef={lightRef} />
+                    <span className="tile-light-backing">
+                      <TileLight row={row} lightRef={lightRef} />
+                    </span>
                     {exitStatus && (
                       <span className="tile-exit-status session-program" title={exitDescription}>
                         <span>{exitStatus}</span>
