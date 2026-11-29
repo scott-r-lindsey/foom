@@ -9,9 +9,20 @@ import { readLoginShell } from "../../../src/main/login-shell";
 
 const run = promisify(execFile);
 let directory = "";
+let cleanupDetachedRead: (() => Promise<void>) | undefined;
 afterEach(async () => {
-  if (directory) await rm(directory, { recursive: true, force: true });
+  try {
+    await cleanupDetachedRead?.();
+  } finally {
+    cleanupDetachedRead = undefined;
+    if (directory) await rm(directory, { recursive: true, force: true });
+  }
 });
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return error instanceof Error && "code" in error && error.code === code;
+}
+
 async function fixture() {
   directory = await mkdtemp(join(tmpdir(), "foom-login-shell-"));
   const shell = join(directory, "fixture-shell");
@@ -153,7 +164,51 @@ it.skipIf(process.platform === "win32").each(["timeout", "stdout", "stderr", "ex
   async (mode) => {
     const { shell, options } = await fixture();
     // Disable job control so the stubborn grandchild stays in the detached read's group.
-    const program = `set +m; trap '' TERM; /bin/sh -c 'trap "" TERM; echo $$ > "$HOME/descendant"; while :; do :; done' & echo $$ > "$HOME/parent"; while [ ! -f "$HOME/descendant" ]; do /bin/sleep 0.01; done; ${mode === "exit" ? "exit 0" : mode === "timeout" ? "wait" : `while :; do printf 'too much output\\n' ${mode === "stderr" ? ">&2" : ""}; done`}`;
+    // The bounded sleep inherits ignored TERM and retains the output pipes.
+    const program = `set +m
+trap '' TERM
+echo $$ > "$HOME/parent" || exit 1
+/bin/sleep 30 &
+echo "$!" > "$HOME/descendant" || exit 1
+${mode === "exit" ? "exit 0" : mode === "timeout" ? "wait" : `printf '%8192s' '' ${mode === "stderr" ? ">&2" : ""}; wait`}`;
+    const parentFile = join(directory, "parent");
+    const readParent = () =>
+      readFile(parentFile, "utf8").catch((error: unknown) => {
+        if (hasErrorCode(error, "ENOENT")) return "";
+        throw error;
+      });
+    cleanupDetachedRead = async () => {
+      let parent = await readParent();
+      if (!parent.trim()) {
+        // If teardown raced startup, wait for the child to close and check the marker again.
+        await result.catch(() => undefined);
+        parent = await readParent();
+        if (!parent.trim()) return;
+      }
+      const group = Number(parent);
+      expect(Number.isSafeInteger(group) && group > 1).toBe(true);
+      try {
+        // A group signal covers the shell and its descendant in one operation.
+        process.kill(-group, "SIGKILL");
+      } catch (error) {
+        if (!hasErrorCode(error, "ESRCH")) throw error;
+      }
+      await result.catch(() => undefined);
+      await expect
+        .poll(
+          async () => {
+            const { stdout } = await run("/bin/ps", ["-axo", "pgid=,stat=,pid="], {
+              env: options.env,
+            });
+            return stdout.split("\n").filter((line) => {
+              const [pgid, state] = line.trim().split(/\s+/);
+              return Number(pgid) === group && !state?.startsWith("Z");
+            });
+          },
+          { message: `live fixture processes in group ${String(group)} after cleanup` },
+        )
+        .toEqual([]);
+    };
     const result = readLoginShell(shell, ["-ilc", program], {
       ...options,
       timeout: mode === "timeout" ? 200 : 5000,
