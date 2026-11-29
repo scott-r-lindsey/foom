@@ -46,7 +46,7 @@ env:
   HUSKY: '0'
 
 jobs:
-  # Start Linux and Windows Electron alongside static checks.
+  # Start host builds alongside static checks.
   changes:
     name: Change detection
     if: github.event_name != 'workflow_dispatch' || !inputs.check_macos_credentials
@@ -215,7 +215,7 @@ jobs:
 
   desktop-linux:
     name: Electron (${{ matrix.os }}, ${{ matrix.shard }})
-    needs: [changes]
+    needs: [changes, platform]
     if: needs.changes.outputs.desktop_required == 'true' && needs.changes.outputs.reused_run_id == ''
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -223,7 +223,8 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.desktop_matrix_linux) }}
-    env: &electron_env
+    env:
+      FOOM_CI_ELECTRON_BUILD_RECEIPT: ${{ needs.platform.outputs.electron_build_receipt }}
       FOOM_ELECTRON_SHARD: ${{ matrix.shard }}
       FOOM_CI_ELECTRON_SUITES: ${{ needs.changes.outputs.electron_suites }}
     steps: &electron_steps
@@ -255,6 +256,12 @@ jobs:
         # Electron 44 can download lazily on require; keep network setup outside
         # the first Playwright launch deadline and the desktop test budget.
         run: node .github/scripts/prepare-electron.mjs
+      - name: Download shared Electron build
+        timeout-minutes: 3
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v4
+        with:
+          name: electron-build-${{ runner.os }}
+          path: ${{ runner.temp }}/electron-build
       - name: Prepare Linux display and sandbox
         timeout-minutes: 3
         if: runner.os == 'Linux'
@@ -281,14 +288,18 @@ jobs:
       - name: Test Electron on Linux
         timeout-minutes: 14
         if: runner.os == 'Linux'
+        env: &shared_build_env
+          FOOM_CI_ELECTRON_BUILD_DIR: ${{ runner.temp }}/electron-build
         run: xvfb-run -a pnpm run test:electron:affected --ci
       - name: Test Electron on Windows
         timeout-minutes: 14
         if: runner.os == 'Windows'
+        env: *shared_build_env
         run: pnpm run test:electron:affected --ci
       - name: Test Electron on macOS
         timeout-minutes: 20
         if: runner.os == 'macOS'
+        env: *shared_build_env
         run: pnpm run test:electron:affected --ci
       - name: Upload Electron timing and process diagnostics
         if: always()
@@ -301,7 +312,7 @@ jobs:
 
   desktop-windows:
     name: Electron (${{ matrix.os }}, ${{ matrix.shard }})
-    needs: [changes]
+    needs: [changes, platform-windows]
     if: needs.changes.outputs.desktop_required == 'true' && needs.changes.outputs.reused_run_id == ''
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -309,12 +320,15 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.desktop_matrix_windows) }}
-    env: *electron_env
+    env:
+      FOOM_CI_ELECTRON_BUILD_RECEIPT: ${{ needs.platform-windows.outputs.electron_build_receipt }}
+      FOOM_ELECTRON_SHARD: ${{ matrix.shard }}
+      FOOM_CI_ELECTRON_SUITES: ${{ needs.changes.outputs.electron_suites }}
     steps: *electron_steps
 
   desktop-macos:
     name: Electron (${{ matrix.os }}, ${{ matrix.shard }})
-    needs: [changes, desktop-linux]
+    needs: [changes, desktop-linux, platform-macos]
     if: needs.changes.outputs.desktop_required == 'true' && needs.changes.outputs.reused_run_id == ''
     runs-on: ${{ matrix.os }}
     timeout-minutes: 26
@@ -322,7 +336,10 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.desktop_matrix_macos) }}
-    env: *electron_env
+    env:
+      FOOM_CI_ELECTRON_BUILD_RECEIPT: ${{ needs.platform-macos.outputs.electron_build_receipt }}
+      FOOM_ELECTRON_SHARD: ${{ matrix.shard }}
+      FOOM_CI_ELECTRON_SUITES: ${{ needs.changes.outputs.electron_suites }}
     steps: *electron_steps
 
   remote-host:
@@ -451,7 +468,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        os: [ubuntu-24.04]
+    outputs: &platform_outputs
+      electron_build_receipt: ${{ steps.electron-build.outputs.electron_build_receipt }}
     steps: &platform_steps
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -481,6 +500,19 @@ jobs:
         # Electron 44 can download lazily on require; keep network setup outside
         # the first Playwright launch deadline and the desktop test budget.
         run: node .github/scripts/prepare-electron.mjs packaging
+      - name: Build shared Electron app and fixtures
+        id: electron-build
+        env:
+          FOOM_CI_ELECTRON_BUILD_DIR: ${{ runner.temp }}
+        run: node scripts/test-temp.mjs scripts/electron-tests.mjs --pack-ci-build
+      - name: Upload shared Electron build
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: electron-build-${{ runner.os }}
+          path: ${{ runner.temp }}/electron-build.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
       - name: Prepare Windows PowerShell runtime
         if: runner.os == 'Windows'
         timeout-minutes: 3
@@ -603,6 +635,19 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  platform-windows:
+    name: Native checks and packaging (${{ matrix.os }})
+    needs: [changes, remote-host]
+    if: needs.changes.outputs.desktop_required == 'true' && needs.changes.outputs.reused_run_id == ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025]
+    outputs: *platform_outputs
+    steps: *platform_steps
+
   platform-macos:
     name: Native checks and packaging (${{ matrix.os }})
     needs: [changes, remote-host, desktop-linux]
@@ -613,6 +658,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15]
+    outputs: *platform_outputs
     steps: *platform_steps
 
   quality:
@@ -621,7 +667,7 @@ jobs:
     # Credential-only manual runs also keep their skipped aggregate nonrequired.
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.check_macos_credentials && 'Credential-only gate' || github.event_name == 'pull_request' && github.event.pull_request.draft == true && 'Draft quality gate' || 'Quality gate' }}
     if: always() && !(github.event_name == 'workflow_dispatch' && inputs.check_macos_credentials)
-    needs: [changes, checks, unit, desktop-linux, desktop-windows, desktop-macos, remote-host, platform, platform-macos]
+    needs: [changes, checks, unit, desktop-linux, desktop-windows, desktop-macos, remote-host, platform, platform-windows, platform-macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -635,6 +681,7 @@ jobs:
           DESKTOP_MACOS: ${{ needs.desktop-macos.result }}
           REMOTE_HOST: ${{ needs.remote-host.result }}
           PLATFORM: ${{ needs.platform.result }}
+          PLATFORM_WINDOWS: ${{ needs.platform-windows.result }}
           PLATFORM_MACOS: ${{ needs.platform-macos.result }}
           DESKTOP_REQUIRED: ${{ needs.changes.outputs.desktop_required }}
           REUSED_RUN_ID: ${{ needs.changes.outputs.reused_run_id }}
@@ -655,7 +702,7 @@ jobs:
             expected=skipped
           fi
           for result in "$DESKTOP_LINUX" "$DESKTOP_WINDOWS" "$DESKTOP_MACOS" \
-            "$REMOTE_HOST" "$PLATFORM" "$PLATFORM_MACOS"; do
+            "$REMOTE_HOST" "$PLATFORM" "$PLATFORM_WINDOWS" "$PLATFORM_MACOS"; do
             test "$result" = "$expected"
           done
           if [ -n "$REUSED_RUN_ID" ]; then

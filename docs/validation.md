@@ -62,8 +62,8 @@ entries in the `node_modules` directories along each recorded file's lookup path
 Hand edits inside `node_modules` can go undetected. Run
 `pnpm run test:electron --fresh` after editing installed dependencies by hand.
 `--reuse-build` requires a matching receipt and fails if verification fails.
-CI rebuilds by default. Custom or strict remote-host catalog settings require a
-fresh build. A complete default remote-host catalog is fingerprinted alongside the
+CI shards require the [shared development build](#ci-and-packages).
+Custom or strict remote-host catalog settings require a fresh local build. A complete default remote-host catalog is fingerprinted alongside the
 other inputs. An incomplete default catalog is omitted and allows reuse.
 `ESBUILD_BINARY_PATH`, `NODE_OPTIONS` and `NODE_PATH` each require a fresh build.
 On macOS, `CODESIGN_ALLOCATE` also requires a fresh build.
@@ -210,7 +210,7 @@ for the assignment method and measurement history.
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`, plus scheduled and manual runs:
 
 1. Independent Linux jobs for change detection, static checks (format, documentation integrity, lint, typecheck, full dependency audit and CI policy tests), and unit coverage.
-2. When desktop validation is required, Linux and Windows Electron and all host builds start after change detection. Native checks and Forge installer/ZIP packaging on all three platforms wait for the complete host catalog. macOS Electron and macOS native checks and packaging also wait for every Linux Electron shard to succeed.
+2. When desktop validation is required, host builds start after change detection. Each platform companion waits for the complete host catalog and produces one development build for its Electron shards. The same job runs native checks and Forge installer/ZIP packaging and tests the package. Each Electron shard waits for its platform's companion job to succeed. The macOS shards and companion also wait for every Linux Electron shard to succeed.
 3. **Quality gate** requires current change detection, static checks and coverage to succeed. When desktop validation is required, all Electron, host build and packaging jobs must succeed. An allowed documentation-only skip or verified reuse requires all desktop jobs in the current run to be skipped. Failed, cancelled or skipped required jobs fail the gate. Draft PRs report **Draft quality gate** with the same dependency checks.
 
 Draft PRs select Electron suites using the existing mapping in
@@ -272,6 +272,17 @@ run the full matrix. Branch protection requires **Quality gate** from GitHub
 Actions. Credential-only manual runs keep their own **Credential-only gate**
 name. The CI policy tests cover both gate names and verify reuse and fallback
 against mismatched, partial, failed and cancelled runs.
+
+The companion uploads a tar archive of the development app and its platform's
+Electron fixtures. A separate job output supplies the archive SHA-256, the build
+tree fingerprint, checkout revision, platform, architecture and Node version.
+The shard verifies the receipt identity and archive digest before extraction,
+then verifies the extracted file paths, contents and permissions before test
+workers start. The tar preserves executable modes, and the existing SEA fixture
+checks still run. Missing or mismatched evidence fails the shard with no rebuild.
+Shards log their verification time and GitHub records the download step duration.
+Forge still builds separately with its complete catalog and existing version
+stamp, and packaged smoke and release jobs consume the same tested sources.
 
 Electron and native-check/packaging jobs restore `actions/cache` entries keyed by
 runner OS, architecture and the exact Electron version resolved by the frozen
@@ -353,7 +364,7 @@ so an older same-version gzip/manifest pair is rejected. CI packaged
 and extracted-installer smoke tests decompress and hash all four entries. The
 Quality gate's required-job rules, coverage thresholds, permissions and Release
 configuration are unchanged: a failed host build blocks packaging, which remains
-required. Electron shards still start independently after change detection.
+required. Electron shards inherit that dependency through their platform companion.
 
 The combined Darwin job also uploads credential-free SEA inputs (#851): the bundled
 JavaScript, target Node executable, node-pty addon and spawn helper, plus a
