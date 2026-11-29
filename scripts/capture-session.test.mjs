@@ -6,8 +6,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,7 +43,9 @@ os.symlink(str(os.getpid()), os.path.join(registry, "probe"))
 exec(probe)
 `;
 
-async function stopFixtureProcesses(registry, directory) {
+const fixtureProcesses = ["app", "runner", "probe"];
+
+async function stopFixtureProcesses(registry, directory, env = process.env) {
   // The runner and app each own a one-process group. Use pidfds to signal
   // every registered process, including the probe, and wait for its exit.
   const cleanup = spawn(
@@ -51,8 +55,8 @@ async function stopFixtureProcesses(registry, directory) {
       "-c",
       `import os, select, signal, sys
 
-registry, directory = sys.argv[1:]
-for name in ("app", "runner", "probe"):
+registry, directory, *names = sys.argv[1:]
+for name in names:
     try:
         pid = int(os.readlink(os.path.join(registry, name)))
         descriptor = os.pidfd_open(pid)
@@ -71,14 +75,34 @@ for name in ("app", "runner", "probe"):
 `,
       registry,
       directory,
+      ...fixtureProcesses,
     ],
-    { stdio: ["ignore", "ignore", "pipe"] },
+    { env, stdio: ["ignore", "ignore", "pipe"] },
   );
   let stderr = "";
   cleanup.stderr.on("data", (chunk) => {
     stderr += chunk;
   });
-  assert.deepEqual(await once(cleanup, "close"), [0, null], stderr);
+  try {
+    assert.deepEqual(await once(cleanup, "close"), [0, null], stderr);
+  } catch (error) {
+    killRegisteredProcesses(registry, directory);
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
+function killRegisteredProcesses(registry, directory) {
+  const owner = statSync(directory);
+  for (const name of fixtureProcesses) {
+    try {
+      const pid = Number(readlinkSync(join(registry, name)));
+      assert.ok(Number.isSafeInteger(pid) && pid > 1, `invalid fixture PID for ${name}`);
+      const cwd = statSync(`/proc/${pid}/cwd`);
+      if (cwd.dev === owner.dev && cwd.ino === owner.ino) process.kill(pid, "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ESRCH") throw error;
+    }
+  }
 }
 
 function fixture(context, { normal = false, runnerExits = false } = {}) {
@@ -113,7 +137,7 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
       });
       // Like Playwright's Electron, the app owns a separate process group.
       const app = spawn(process.execPath, ['-e', ${JSON.stringify(app)}],
-        {detached:true,stdio:['ignore','ignore','ignore','ipc']});
+        {detached:true,stdio:['ignore','ignore','ignore','ipc',3]});
       app.once('message', () => ready(app.pid));
       setInterval(()=>{},1000);
     }
@@ -128,7 +152,8 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
     import {runCapture} from ${JSON.stringify(new URL("./capture-session.mjs", import.meta.url).href)};
     process.exitCode = await runCapture({cwd:${JSON.stringify(directory)},
       launch: (_command, _args, options) => {
-        const runner = spawn(process.execPath, [${JSON.stringify(runner)}], options);
+        const runner = spawn(process.execPath, [${JSON.stringify(runner)}],
+          {...options, stdio:['inherit','inherit','inherit',3]});
         if (${runnerExits}) {
           const kill = process.kill.bind(process);
           let recorded = false;
@@ -141,7 +166,7 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
               const result = spawnSync('python3', [
                 '-I', '-c', ${JSON.stringify(registerProbe)},
                 ${JSON.stringify(registry)}, ${JSON.stringify(checkExitOrder)}, String(runner.pid), app,
-              ], {encoding: 'utf8'});
+              ], {encoding: 'utf8', stdio:['ignore','pipe','pipe',3]});
               writeFileSync(${JSON.stringify(exitOrder)}, JSON.stringify({
                 status: result.status,
                 diagnostic: result.error?.message ?? result.stderr,
@@ -157,8 +182,11 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
   const child = spawn(process.execPath, [driver], {
     cwd: directory,
     env: { ...process.env, TMPDIR: directory },
-    stdio: ["ignore", "pipe", "pipe"],
+    // Every fixture inherits this pipe's write end. The driver's close event
+    // waits for them to release it, even if no Python process can start.
+    stdio: ["ignore", "pipe", "pipe", "pipe"],
   });
+  child.stdio[3].resume();
   let stderr = "";
   child.stderr.on("data", (chunk) => {
     stderr += chunk;
@@ -171,8 +199,11 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
       const sealed = join(directory, "pids-closing");
       renameSync(registry, sealed);
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      await stopFixtureProcesses(sealed, directory);
-      await closed;
+      try {
+        await stopFixtureProcesses(sealed, directory);
+      } finally {
+        await closed;
+      }
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -190,7 +221,7 @@ function fixture(context, { normal = false, runnerExits = false } = {}) {
       if (!output.includes("\n")) reject(new Error(stderr));
     });
   });
-  return { child, closed, ready, exitOrder, stderr: () => stderr };
+  return { child, closed, ready, directory, registry, exitOrder, stderr: () => stderr };
 }
 
 function watchFixtureExit(context, pids) {
@@ -275,4 +306,18 @@ test("normal capture exit also removes its entire temporary root", {
   const { root } = await run.ready;
   assert.deepEqual(await run.closed, [0, null], run.stderr());
   assert.equal(existsSync(root), false);
+});
+
+test("fixture teardown exits detached processes when Python cannot start", {
+  skip: process.platform !== "linux",
+  timeout: 10000,
+}, async (context) => {
+  const run = fixture(context);
+  const { pid, app } = await run.ready;
+  const exit = watchFixtureExit(context, [pid, app]);
+  await exit.ready;
+  // Force ENOENT only in the helper. The fixture's normal teardown can still
+  // stop both processes if this regression fails.
+  await stopFixtureProcesses(run.registry, run.directory, { ...process.env, PATH: run.directory });
+  await exit.exited();
 });
