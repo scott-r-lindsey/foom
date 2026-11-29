@@ -259,7 +259,7 @@
         "small tile splits refuse visibly in both menus and keyboard commands": [
           3.714, 11.015, 7.433
         ],
-        "source directory settings place new local agents above repositories": [2.524, 0, 13.441],
+        "code folder places new local agents above repositories": [2.524, 0, 13.441],
         "startup tracing waits for the board document and skips cancelled or failed navigation": [
           0.003, 0.005, 0.007
         ],
@@ -1865,7 +1865,7 @@
         "resizing a drilled-in application menu returns focus to its trigger": [
           2.944, 9.742, 3.372
         ],
-        "source directory settings place new local agents above repositories": [2.524, 0, 13.441],
+        "code folder places new local agents above repositories": [2.524, 0, 13.441],
         "startup honors manual Resume, Restart and Close while remote discovery is pending": [
           9.068, 0, 15.362
         ],
@@ -3427,7 +3427,7 @@
         "sidebar preferences sync between windows without losing independent edits": [
           4.945, 16.43, 12.57
         ],
-        "source directory settings place new local agents above repositories": [2.524, 0, 13.441],
+        "code folder places new local agents above repositories": [2.524, 0, 13.441],
         "stable Codex observers drive execution and retire the notifier after a verified turn": [
           10.814, 0, 15.771
         ],
