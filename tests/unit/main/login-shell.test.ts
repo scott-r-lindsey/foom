@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -19,10 +20,6 @@ afterEach(async () => {
   }
 });
 
-function hasErrorCode(error: unknown, code: string): boolean {
-  return error instanceof Error && "code" in error && error.code === code;
-}
-
 async function fixture() {
   directory = await mkdtemp(join(tmpdir(), "foom-login-shell-"));
   const shell = join(directory, "fixture-shell");
@@ -30,7 +27,7 @@ async function fixture() {
   await writeFile(rc, "# Isolated interactive startup\n");
   await writeFile(
     shell,
-    `#!/bin/sh\nexec /bin/bash --noprofile --norc -ilc '. "$HOME/rc"; eval "$1"' fixture "$2"\n`,
+    `#!/bin/sh\nexec /bin/bash --noprofile --norc -ilc '. "$HOME/rc"; eval "$1"' "$0" "$2"\n`,
     { mode: 0o700 },
   );
   return {
@@ -43,6 +40,74 @@ async function fixture() {
       maxBuffer: 256 * 1024,
     },
   };
+}
+
+async function liveDetachedFixtureProcesses(
+  shell: string,
+  descendant: string,
+  env: NodeJS.ProcessEnv,
+) {
+  const { stdout } = await run("/bin/ps", ["-axww", "-o", "pid=,stat=,command="], { env });
+  return stdout.split("\n").filter((line) => {
+    const processFields = /^\s*\d+\s+(\S+)\s+(.*)$/.exec(line);
+    const state = processFields?.[1];
+    const command = processFields?.[2];
+    return (
+      state !== undefined &&
+      !state.startsWith("Z") &&
+      (command?.includes(` ${shell} `) || command?.endsWith(` ${descendant}`))
+    );
+  });
+}
+
+async function detachedFixture(mode: "timeout" | "stdout" | "stderr" | "exit" | "cleanup") {
+  const { shell, options } = await fixture();
+  const descendant = join(directory, "wait.cjs");
+  const stop = join(directory, "stop");
+  await writeFile(
+    descendant,
+    `const { existsSync } = require("node:fs");
+const { join } = require("node:path");
+process.on("SIGTERM", () => {});
+const stop = join(__dirname, "stop");
+function stopIfRequested() {
+  if (existsSync(stop)) process.exit(0);
+}
+stopIfRequested();
+setInterval(stopIfRequested, 50);
+setTimeout(() => process.exit(0), 30_000);
+`,
+  );
+  // Keep the descendant in the detached read's group and holding the output pipes.
+  const overflow =
+    mode === "stdout" || mode === "stderr"
+      ? `printf '%8192s' '' ${mode === "stderr" ? ">&2" : ""}`
+      : "";
+  const program = `set +m
+trap '' TERM
+echo $$ > "$HOME/parent" || exit 1
+"$FIXTURE_NODE" "$HOME/wait.cjs" &
+echo "$!" > "$HOME/descendant" || exit 1
+${overflow}
+${mode === "exit" ? "exit 0" : "wait"}`;
+  const liveProcesses = () => liveDetachedFixtureProcesses(shell, descendant, options.env);
+  cleanupDetachedRead = async () => {
+    // Only this fixture reads the stop file. Its old numeric PGID may belong to
+    // another session by the time the hook runs.
+    await writeFile(stop, "");
+    await settled;
+    await expect
+      .poll(liveProcesses, { message: "live processes after fixture cleanup" })
+      .toEqual([]);
+  };
+  const result = readLoginShell(shell, ["-ilc", program], {
+    ...options,
+    env: { ...options.env, FIXTURE_NODE: process.execPath },
+    timeout: mode === "timeout" ? 200 : 5000,
+    maxBuffer: 4096,
+  });
+  const settled = result.catch(() => undefined);
+  return { result, liveProcesses };
 }
 
 it.skipIf(process.platform === "win32").each(["login", "probe"])(
@@ -159,77 +224,41 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it.skipIf(process.platform === "win32").each(["timeout", "stdout", "stderr", "exit"])(
+it.skipIf(process.platform === "win32").each(["timeout", "stdout", "stderr", "exit"] as const)(
   "kills the detached shell and descendants on %s",
   async (mode) => {
-    const { shell, options } = await fixture();
-    // Disable job control so the stubborn grandchild stays in the detached read's group.
-    // The bounded sleep inherits ignored TERM and retains the output pipes.
-    const program = `set +m
-trap '' TERM
-echo $$ > "$HOME/parent" || exit 1
-/bin/sleep 30 &
-echo "$!" > "$HOME/descendant" || exit 1
-${mode === "exit" ? "exit 0" : mode === "timeout" ? "wait" : `printf '%8192s' '' ${mode === "stderr" ? ">&2" : ""}; wait`}`;
-    const parentFile = join(directory, "parent");
-    const readParent = () =>
-      readFile(parentFile, "utf8").catch((error: unknown) => {
-        if (hasErrorCode(error, "ENOENT")) return "";
-        throw error;
-      });
-    cleanupDetachedRead = async () => {
-      let parent = await readParent();
-      if (!parent.trim()) {
-        // If teardown raced startup, wait for the child to close and check the marker again.
-        await result.catch(() => undefined);
-        parent = await readParent();
-        if (!parent.trim()) return;
-      }
-      const group = Number(parent);
-      expect(Number.isSafeInteger(group) && group > 1).toBe(true);
-      try {
-        // A group signal covers the shell and its descendant in one operation.
-        process.kill(-group, "SIGKILL");
-      } catch (error) {
-        if (!hasErrorCode(error, "ESRCH")) throw error;
-      }
-      await result.catch(() => undefined);
-      await expect
-        .poll(
-          async () => {
-            const { stdout } = await run("/bin/ps", ["-axo", "pgid=,stat=,pid="], {
-              env: options.env,
-            });
-            return stdout.split("\n").filter((line) => {
-              const [pgid, state] = line.trim().split(/\s+/);
-              return Number(pgid) === group && !state?.startsWith("Z");
-            });
-          },
-          { message: `live fixture processes in group ${String(group)} after cleanup` },
-        )
-        .toEqual([]);
-    };
-    const result = readLoginShell(shell, ["-ilc", program], {
-      ...options,
-      timeout: mode === "timeout" ? 200 : 5000,
-      maxBuffer: 4096,
-    });
+    const { result, liveProcesses } = await detachedFixture(mode);
     if (mode === "exit") await expect(result).resolves.toMatchObject({ stdout: "" });
     else await expect(result).rejects.toThrow(mode === "timeout" ? "timed out" : "output limit");
     for (const name of ["parent", "descendant"]) {
-      const pid = Number(await readFile(join(directory, name), "utf8"));
-      // A dead orphan can briefly remain a zombie until the OS reaps it.
-      const { stdout } = await run("/bin/ps", ["-axo", "pid=,stat="], { env: options.env });
-      expect(
-        stdout
-          .trim()
-          .split("\n")
-          .some((line) => {
-            const [id, state] = line.trim().split(/\s+/);
-            return Number(id) === pid && !state?.startsWith("Z");
-          }),
-      ).toBe(false);
+      expect(await readFile(join(directory, name), "utf8")).toMatch(/^[1-9]\d*\n$/);
     }
+    expect(await liveProcesses()).toEqual([]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "stops the live fixture without signaling a recycled process group",
+  async ({ onTestFinished }) => {
+    const { result, liveProcesses } = await detachedFixture("cleanup");
+    await expect.poll(liveProcesses).toHaveLength(2);
+
+    const unrelated = spawn(
+      process.execPath,
+      ["-e", "process.stdin.resume(); setTimeout(() => process.exit(1), 30_000).unref();"],
+      { detached: true, env: {}, stdio: ["pipe", "ignore", "ignore"] },
+    );
+    const closed = new Promise<void>((resolveClose) => unrelated.once("close", resolveClose));
+    onTestFinished(async () => {
+      // afterEach has already run. EOF lets the independent process exit normally.
+      unrelated.stdin.end();
+      await closed;
+      expect(unrelated.exitCode).toBe(0);
+      await expect(result).resolves.toMatchObject({ stdout: "" });
+    });
+    await once(unrelated, "spawn");
+    // Stand in for a recycled PGID without allocating a specific kernel PID.
+    await writeFile(join(directory, "parent"), `${String(unrelated.pid)}\n`);
   },
 );
 
