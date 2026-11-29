@@ -79,7 +79,7 @@ describe("attention waits", () => {
     h.orchestration.removed(third.id);
     h.orchestration.takeOver(reviewer.id);
     expect(() => {
-      h.orchestration.assertAttentionVisible(h.actor, next);
+      h.orchestration.finishAttention(h.actor, next);
     }).toThrow("not_found");
     const stranger = h.launchParent("other-parent", other);
     await expect(
@@ -239,6 +239,33 @@ describe("attention waits", () => {
     expect((await wait(h, red.cursor)).events).toMatchObject([{ id, kind: "checks_failed" }]);
   });
 
+  it("signals a gap when unread handoff reports rotate out of storage", async () => {
+    const h = harness();
+    const { id } = await h.child("rotation");
+    const initial = await wait(h);
+    const handoff = report(h, id, "rotation");
+    await handoff("report-1", "done");
+    const beforeRotation = await wait(h, initial.cursor);
+    for (let seq = 2; seq <= 21; seq++) {
+      h.advance(10000);
+      await handoff(`report-${String(seq)}`, "done");
+    }
+    const result = await wait(h, initial.cursor);
+    expect(result).toMatchObject({
+      overflow: true,
+      events: Array.from({ length: 20 }, (_, index) => ({ id, kind: "handoff", seq: index + 2 })),
+    });
+    expect(await wait(h, beforeRotation.cursor)).toMatchObject({
+      overflow: false,
+      events: result.events,
+    });
+    expect(h.orchestration.finishAttention(h.actor, beforeRotation)).toMatchObject({
+      overflow: true,
+      events: [],
+    });
+    expect(await h.call("read_handoff", { id, seq: 2 })).toMatchObject({ seq: 2 });
+  });
+
   it("watches more than sixteen retained children without an ID list", async () => {
     const h = harness();
     for (let i = 0; i < 17; i++) {
@@ -274,7 +301,7 @@ it("pages a bounded journal and detects a cursor behind its retained history", a
   const journal = new AttentionEvents();
   const cursor = journal.read(0).cursor;
   for (let seq = 1; seq <= 4097; seq++) {
-    journal.sync([{ row, readHandoff: 0, handoff: { seq, status: "done" } }], 0);
+    journal.sync([{ row, readHandoff: 0, oldestHandoff: 1, handoff: { seq, status: "done" } }], 0);
   }
   const first = journal.read(journal.position(cursor));
   expect(first.overflow).toBe(true);

@@ -13,9 +13,9 @@ const PAGE_LIMIT = 100;
 interface Observation {
   row: WorkspaceTerminal;
   readHandoff: number;
+  oldestHandoff: number;
   handoff?: HandoffMetadata | undefined;
   review?: ReviewState | undefined;
-  checks?: PullRequest | undefined;
   settledChecks?: PullRequest | undefined;
 }
 
@@ -56,11 +56,16 @@ export class AttentionEvents {
   private droppedThrough = 0;
 
   sync(observations: readonly Observation[], now: number): number {
-    const visible = new Map(observations.map((row) => [row.row.id, row.readHandoff]));
+    const visible = new Map(observations.map((observation) => [observation.row.id, observation]));
     for (const id of this.children.keys()) if (!visible.has(id)) this.children.delete(id);
-    this.events = this.events.filter(({ id, details }) => {
-      const read = visible.get(id);
-      return read !== undefined && (details.kind !== "handoff" || details.seq > read);
+    this.events = this.events.filter(({ event, id, details }) => {
+      const observation = visible.get(id);
+      if (!observation) return false;
+      if (details.kind !== "handoff") return true;
+      if (details.seq <= observation.readHandoff) return false;
+      if (details.seq >= observation.oldestHandoff) return true;
+      this.droppedThrough = Math.max(this.droppedThrough, event);
+      return false;
     });
     let due = Infinity;
     for (const observation of observations) due = Math.min(due, this.observe(observation, now));
@@ -93,7 +98,7 @@ export class AttentionEvents {
   }
 
   private observe(
-    { row, handoff, review, checks, settledChecks, readHandoff }: Observation,
+    { row, handoff, review, settledChecks, readHandoff }: Observation,
     now: number,
   ): number {
     const id = row.id;
@@ -104,11 +109,10 @@ export class AttentionEvents {
     }
     const { current, execution, reported } = sessionExecution(row);
     // Output can invalidate a verdict before its replacement arrives. Keep the
-    // observed prompt through that gap so output alone cannot re-arm it.
+    // observed prompt through that gap. A new prompt waits for its classification.
     let input = child.input;
-    if (reported === "needs_input") {
-      if (current) input = row.state?.attentionKind === "permission" ? "permission" : "needs_input";
-      else input ??= "needs_input";
+    if (reported === "needs_input" && current) {
+      input = row.state?.attentionKind === "permission" ? "permission" : "needs_input";
     } else if (
       current ||
       reported === "working" ||
@@ -153,19 +157,21 @@ export class AttentionEvents {
       row.exited ||
       (!input && (execution?.phase === "idle" || (!execution && reported !== "working")));
     const head =
-      checks?.state === "OPEN" ? `${String(checks.number)}:${checks.headSha}` : undefined;
+      settledChecks?.state === "OPEN"
+        ? `${String(settledChecks.number)}:${settledChecks.headSha}`
+        : undefined;
     if (
       head &&
       (child.redHead !== head ||
-        checks?.requiredChecks === "pending" ||
-        checks?.requiredChecks === "success")
+        settledChecks?.requiredChecks === "pending" ||
+        settledChecks?.requiredChecks === "success")
     )
       delete child.redHead;
     if (
       idle &&
       (!review || author) &&
       head &&
-      checks?.requiredChecks === "failure" &&
+      settledChecks?.requiredChecks === "failure" &&
       child.redHead !== head
     ) {
       child.redHead = head;
@@ -207,6 +213,7 @@ export class AttentionEvents {
 
   private emit(id: string, details: EventDetails): void {
     this.events.push({ event: ++this.sequence, id, details });
-    if (this.events.length > HISTORY_LIMIT) this.droppedThrough = this.events.shift()?.event ?? 0;
+    if (this.events.length > HISTORY_LIMIT)
+      this.droppedThrough = Math.max(this.droppedThrough, this.events.shift()?.event ?? 0);
   }
 }

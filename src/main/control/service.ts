@@ -62,7 +62,7 @@ export class ControlService {
         Pick<
           Orchestration,
           | "authorizeBoard"
-          | "assertAttentionVisible"
+          | "finishAttention"
           | "boardAnswered"
           | "boardAnswerRead"
           | "setBoard"
@@ -571,7 +571,7 @@ export class ControlService {
         );
       if (method === "wait_for" && params["mode"] === "attention") {
         this.assertActive(actor);
-        this.orchestration.assertAttentionVisible?.(actor, result);
+        return this.orchestration.finishAttention?.(actor, result) ?? result;
       }
       return result;
     } catch (error) {

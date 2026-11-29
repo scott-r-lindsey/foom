@@ -16,6 +16,8 @@ import { githubManifest } from "../../../../src/main/control/forge-manifests";
 import { SessionMetadata, locationId } from "../../../../src/main/control/metadata";
 import type { WorkspaceTerminal } from "../../../../src/shared/workspace";
 import type { Principal } from "../../../../src/main/control/types";
+import { identifier, object } from "../../../../src/shared/control-validation";
+import { harness as controlHarness } from "./orchestration-helpers";
 let root: string;
 let directory: string;
 const trackers: ForgeTracking[] = [];
@@ -631,6 +633,44 @@ it("does not lose an idle refresh that arrives during an in-flight repository re
   await first;
   await h.tracker.poll();
   expect(h.batch).toHaveBeenCalledTimes(2);
+});
+
+it("attention waits skip a cached red head while an idle child's recheck settles", async () => {
+  const h = harness();
+  const parent = controlHarness();
+  const { id } = await parent.child("review-checks");
+  const row = parent.rows.get(id);
+  if (!row) throw new Error("missing child");
+  const worktree = { ...tree, repository: row.repository, path: row.worktree };
+  parent.host.forge.read.mockImplementation(h.tracker.read.bind(h.tracker));
+  parent.host.forge.readSettled.mockImplementation(h.tracker.readSettled.bind(h.tracker));
+  h.changed.mockImplementation(() => {
+    parent.orchestration.childEvents.publish();
+  });
+  const execution = { terminalId: id, launch: 1, turn: 1, revision: 1, phase: "working" as const };
+  parent.rows.set(id, { ...row, execution });
+  const red: PullRequest = { ...pending, requiredChecks: "failure" };
+  h.result(red);
+  h.tracker.track(worktree);
+  await h.tracker.poll();
+  const initial = object(await parent.call("wait_for", { mode: "attention", timeoutMs: 0 }));
+  const cursor = identifier(initial["cursor"]);
+  expect(initial).toMatchObject({ events: [] });
+
+  const sample = Promise.withResolvers<PullRequest>();
+  h.lookup.mockReturnValueOnce(sample.promise);
+  h.tracker.recheck(worktree.path);
+  parent.rows.set(id, { ...row, execution: { ...execution, phase: "idle", revision: 2 } });
+  expect(h.tracker.read(row.repository, row.worktree)).toEqual(red);
+  expect(h.tracker.readSettled(row.repository, row.worktree)).toBeUndefined();
+  const wait = () => parent.call("wait_for", { mode: "attention", cursor, timeoutMs: 0 });
+  try {
+    expect(await wait()).toMatchObject({ events: [], timedOut: true });
+  } finally {
+    sample.resolve({ ...red, headSha: "b".repeat(40), requiredChecks: "success" });
+    await h.tracker.poll();
+  }
+  expect(await wait()).toMatchObject({ events: [], timedOut: true });
 });
 
 it("notifies for a new failed head even when checks finish between polls", async () => {

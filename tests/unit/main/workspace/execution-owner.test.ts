@@ -14,6 +14,8 @@ import { evaluateRules } from "../../../../src/main/evaluator/evaluator";
 import type { EvaluationInput, VerdictRecord } from "../../../../src/shared/evaluator";
 import type { HookSignal } from "../../../../src/shared/hooks";
 import type { TerminalState } from "../../../../src/shared/workspace";
+import { identifier, object } from "../../../../src/shared/control-validation";
+import { harness } from "../control/orchestration-helpers";
 
 function deferred<T>() {
   return Promise.withResolvers<T>();
@@ -102,6 +104,57 @@ function setup(agent: boolean | string = false) {
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+test("attention waits classify one permission hook once, even with a pending screen read", async () => {
+  const h = harness();
+  const { id } = await h.child("permission-hook");
+  const row = h.rows.get(id);
+  if (!row) throw new Error("missing child");
+  const { owner, deps, hook } = setup(true);
+  const sync = () => {
+    const { execution, inputRevision, outputRevision } = owner.view("t1");
+    h.rows.set(id, {
+      ...row,
+      execution,
+      inputRevision,
+      outputRevision,
+      state: owner.currentState("t1"),
+    });
+    h.orchestration.childEvents.publish();
+  };
+  vi.mocked(deps.refresh).mockImplementation(sync);
+  vi.mocked(deps.publishChildEvents).mockImplementation(sync);
+  await hook("working");
+  const initial = object(await h.call("wait_for", { mode: "attention", timeoutMs: 0 }));
+  const cursor = identifier(initial["cursor"]);
+  const tail = deferred<string[]>();
+  vi.mocked(deps.tail).mockReturnValueOnce(tail.promise);
+  const classification = hook("needs_input");
+  try {
+    expect(await h.call("wait_for", { mode: "attention", cursor, timeoutMs: 0 })).toMatchObject({
+      events: [],
+      timedOut: true,
+    });
+  } finally {
+    tail.resolve([]);
+    await classification;
+  }
+  const result = object(
+    await h.call("wait_for", {
+      mode: "attention",
+      cursor,
+      timeoutMs: 0,
+    }),
+  );
+  expect(result).toMatchObject({ events: [{ id, kind: "permission" }], timedOut: false });
+  expect(
+    await h.call("wait_for", {
+      mode: "attention",
+      cursor: identifier(result["cursor"]),
+      timeoutMs: 0,
+    }),
+  ).toMatchObject({ events: [], timedOut: true });
+});
 
 test("classifies host tails and publishes committed verdicts with revisions and child events", async () => {
   const { owner, deps } = setup();

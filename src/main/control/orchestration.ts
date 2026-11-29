@@ -447,12 +447,23 @@ export class Orchestration extends OrchestrationMutations {
     }
   }
 
-  assertAttentionVisible(actor: Principal, result: unknown): void {
+  finishAttention(actor: Principal, result: unknown): object {
     const parent = this.parent(actor);
-    const events = object(result)["events"];
+    const response = object(result);
+    const events = response["events"];
     if (!Array.isArray(events)) throw new ControlError("unavailable");
-    for (const event of events)
-      if (!this.own(parent, identifier(object(event)["id"]))) throw new ControlError("not_found");
+    // A report can rotate out while the service awaits the audit write.
+    const retained = events.filter((event: unknown) => {
+      const row = object(event);
+      const id = identifier(row["id"]);
+      if (!this.own(parent, id)) throw new ControlError("not_found");
+      return (
+        row["kind"] !== "handoff" || this.handoffs.entries(id).some(({ seq }) => seq === row["seq"])
+      );
+    });
+    return retained.length === events.length
+      ? response
+      : { ...response, events: retained, overflow: true };
   }
 
   private waitForAttention(
