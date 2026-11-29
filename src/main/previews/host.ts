@@ -154,6 +154,28 @@ export class PreviewHost {
     return this.register(root, relativePath, agent);
   }
 
+  decisionEntry(root: CanonicalRoot, relativePath: string): string | undefined {
+    for (const record of this.registry.records.values()) {
+      if (
+        record.worktree !== root.path ||
+        record.relativePath !== relativePath ||
+        record.agentOpened ||
+        record.network
+      )
+        continue;
+      const entry = this.hosted.get(record.id);
+      if (
+        !entry ||
+        this.lifecycle.showsUrl(
+          entry,
+          `foom-preview://${record.id}${documentPathname(relativePath)}`,
+        )
+      )
+        return record.id;
+    }
+    return undefined;
+  }
+
   private async register(
     root: CanonicalRoot,
     relativePath: string,

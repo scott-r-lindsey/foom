@@ -437,7 +437,7 @@ test("decision status and preview roots come from configured forge and registere
   expect(await options.preview(scoped, 1)).toBeNull();
   host.records.clear();
   vi.mocked(host.open).mockResolvedValueOnce(id);
-  const place = async () => {
+  const place = async (placement = "empty") => {
     mock.window.webContents.send.mockClear();
     const opening = options.preview(scoped, 1);
     await vi.waitFor(() => {
@@ -451,15 +451,16 @@ test("decision status and preview roots come from configured forge and registere
     const token: unknown = mock.window.webContents.send.mock.calls.find(
       ([name]) => name === "preview:place",
     )?.[1];
-    await invokeWindow(0, "preview:placed", token, id, "empty");
-    expect(await opening).toBe(id);
+    await invokeWindow(0, "preview:placed", token, id, placement);
+    expect(await opening).toBe(placement === "sidebar" ? null : id);
   };
   await place();
   expect(host.open).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ path: root }),
     "file.html",
   );
-  host.records.set(id, { id, worktree: root, relativePath: "file.html", network: false });
-  await place();
+  vi.mocked(host.decisionEntry).mockReturnValue(id);
+  await place("existing");
+  await place("sidebar");
   expect(host.open).toHaveBeenCalledOnce();
 });

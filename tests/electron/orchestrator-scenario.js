@@ -7,7 +7,7 @@ const path = require("node:path");
 const { mkdtemp, rename } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { waitForFixtureRecord } = require("./fixture-records.js");
-const { pollPreviewContents } = require("./preview-fixture.js");
+const { pollPreviewContents, previewContents } = require("./preview-fixture.js");
 const { deadline, expect } = require("./test-policy.js");
 const {
   FAKE_ORCHESTRATED_CLAUDE,
@@ -591,6 +591,92 @@ process.stdout.write("FOOM_AGENT_READY`,
       await expect(summary).toContainText("1 need you");
       assert.deepEqual(await footerWidths(), baseline);
     };
+    const pill = (count) =>
+      page.getByRole("button", {
+        name: `${count} ${count === 1 ? "decision" : "decisions"} needed from you`,
+        exact: true,
+      });
+    const dialog = page.getByRole("dialog", { name: / · decisions/ });
+    const dense = require("node:crypto").randomBytes(1200 * 607 * 3);
+    await sharp(dense, { raw: { width: 1200, height: 607, channels: 3 } })
+      .png()
+      .toFile(path.join(repo, "dense.png"));
+    await writeFile(path.join(repo, "document.html"), '<a href="/escape.html">Related page</a>');
+    const regressions = await control("board_post", {
+      to: [repositoryId],
+      title: "Preview files",
+      text: "Review both files",
+      kind: "question",
+      idempotencyKey: "decision-preview-files",
+      questions: [
+        { title: "Review the document?", options, preview: { path: "document.html" } },
+        { title: "Review the screenshot?", options, preview: { path: "dense.png" } },
+      ],
+    });
+    assert.equal(regressions.status, "succeeded");
+    const previewThread = regressions.resultId;
+    const previewPost = (await control("board_read", { thread: previewThread })).posts[0].id;
+    const parentTile = page.locator('.terminal-tile[data-kind="agent"]');
+    await parentTile.getByRole("button", { name: "Maximize tile" }).click();
+    await expect(parentTile).toHaveAttribute("data-maximized", "true");
+    const hide = dialog.getByRole("button", { name: "Hide", exact: true });
+    const documentPreview = dialog.getByRole("button", {
+      name: "Open full-size preview of document.html",
+    });
+    await pill(2).click();
+    await documentPreview.click();
+    const documentTiles = page.locator("[data-preview-id]").filter({ hasText: "document.html" });
+    const firstTile = documentTiles.first();
+    await expect(firstTile).toHaveCount(1);
+    await expect(documentPreview).toBeFocused();
+    await expect(parentTile).toHaveAttribute("data-maximized", "false");
+    await hide.click();
+    await expect(firstTile).toHaveAttribute("data-behind", "false");
+    const firstId = await firstTile.getAttribute("data-preview-id");
+    await pollPreviewContents(app, firstId, "location.pathname").toBe("/document.html");
+    await previewContents(app, firstId, "document.querySelector('a').click()");
+    await pollPreviewContents(app, firstId, "location.pathname").toBe("/escape.html");
+
+    await pill(2).click();
+    await documentPreview.click();
+    await expect(documentTiles).toHaveCount(2);
+    await hide.click();
+    await expect(dialog).toBeHidden();
+    const reopenedId = await documentTiles.last().getAttribute("data-preview-id");
+    assert.notEqual(reopenedId, firstId);
+    await pollPreviewContents(app, reopenedId, "location.pathname").toBe("/document.html");
+    await pollPreviewContents(app, firstId, "location.pathname").toBe("/escape.html");
+    await documentTiles.last().getByRole("button", { name: "Close", exact: true }).click();
+    await documentTiles.first().getByRole("button", { name: "Close", exact: true }).click();
+    await expect(documentTiles).toHaveCount(0);
+
+    await pill(2).click();
+    await dialog.getByRole("button", { name: "Skip", exact: true }).click();
+    const densePreview = dialog.getByRole("button", {
+      name: "Open full-size preview of dense.png",
+    });
+    const capture = await densePreview.getByRole("img").evaluate(async (image) => {
+      await image.decode();
+      return { bytes: image.src.length, width: image.naturalWidth };
+    });
+    assert.ok(capture.bytes <= 2 * 1024 * 1024);
+    assert.ok(capture.width > 0);
+    await densePreview.click();
+    const denseTile = page.locator("[data-preview-id]").filter({ hasText: "dense.png" });
+    await expect(denseTile).toHaveCount(1);
+    await hide.click();
+    const denseId = await denseTile.getAttribute("data-preview-id");
+    await pollPreviewContents(app, denseId, 'document.querySelector("img")?.naturalWidth').toBe(
+      1200,
+    );
+    await denseTile.getByRole("button", { name: "Close", exact: true }).click();
+    await control("board_resolve", {
+      thread: previewThread,
+      post: previewPost,
+      idempotencyKey: "preview-regressions-withdraw",
+    });
+    await expect(pill(2)).toHaveCount(0);
+
     const posted = await control("board_post", {
       to: [repositoryId],
       title: "Approvals review",
@@ -626,12 +712,6 @@ process.stdout.write("FOOM_AGENT_READY`,
     await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
     await expect(page.locator(".rail-needs")).toHaveText("1 need you");
     await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
-    const pill = (count) =>
-      page.getByRole("button", {
-        name: `${count} ${count === 1 ? "decision" : "decisions"} needed from you`,
-        exact: true,
-      });
-    const dialog = page.getByRole("dialog", { name: / · decisions/ });
     const screenshot = (name, base) =>
       page.screenshot({ path: evidencePath(`decisions-1297/${name}-${base}.png`) });
     const checkBadgeAlignment = async () => {

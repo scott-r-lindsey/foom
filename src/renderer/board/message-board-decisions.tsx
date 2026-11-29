@@ -283,11 +283,13 @@ export interface DecisionSession {
 export function DecisionsDialog({
   session,
   api,
+  openPreview = api.openPreview,
   subscribe,
   close,
 }: {
   session: DecisionSession;
   api: MessageBoardApi;
+  openPreview?: MessageBoardApi["openPreview"];
   subscribe: (listener: () => void) => () => void;
   close: (draft?: DecisionDraft) => void;
 }) {
@@ -421,7 +423,7 @@ export function DecisionsDialog({
                 setChoices((previous) => ({ ...previous, [key]: next }));
               }}
               preview={api.preview}
-              openPreview={api.openPreview}
+              openPreview={openPreview}
             />
           ) : (
             <>

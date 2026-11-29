@@ -8,6 +8,10 @@ import { ControlError } from "../../shared/control-validation";
 import type { PreviewHost } from "./host";
 import type { PreviewPlacement } from "./placement";
 
+const DECISION_PNG_LIMIT = 2 * 1024 * 1024;
+// Leave room for RGBA pixels, PNG overhead and base64 at high image entropy.
+const DECISION_FALLBACK_PIXELS = 300_000;
+
 /** Main selects the opener's board. Registration stays lazy until its tile reports bounds. */
 export function previewBackend(
   hosts: ReadonlyMap<
@@ -110,7 +114,16 @@ export function decisionPreview() {
         const image = await contents.capturePage();
         if (image.isEmpty()) return null;
         const png = image.toDataURL();
-        return png.length <= 2 * 1024 * 1024 ? png : null;
+        if (png.length <= DECISION_PNG_LIMIT) return png;
+        const { width, height } = image.getSize();
+        const scale = Math.min(1, Math.sqrt(DECISION_FALLBACK_PIXELS / (width * height)));
+        const fallback = image
+          .resize({
+            width: Math.max(1, Math.floor(width * scale)),
+            height: Math.max(1, Math.floor(height * scale)),
+          })
+          .toDataURL();
+        return fallback.length <= DECISION_PNG_LIMIT ? fallback : null;
       } finally {
         clearTimeout(deadline);
         if (window && !window.isDestroyed()) window.destroy();

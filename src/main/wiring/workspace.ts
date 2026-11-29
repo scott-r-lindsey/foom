@@ -296,17 +296,10 @@ export async function initializeWorkspace(
               if (!host || !placement) return null;
               const document = await resolveDecisionDocument(root, preview.path);
               if (!document) return null;
-              const existing = [...host.registry.records.values()].find(
-                (record) =>
-                  record.worktree === document.root.path &&
-                  record.relativePath === document.relative &&
-                  !record.agentOpened &&
-                  !record.network,
-              );
+              const existing = host.decisionEntry(document.root, document.relative);
               if (!existing && host.registry.records.size >= 256) return null;
-              const id = existing?.id ?? (await host.open(document.root, document.relative));
-              await placement.place(id);
-              return id;
+              const id = existing ?? (await host.open(document.root, document.relative));
+              return (await placement.place(id)) === "sidebar" ? null : id;
             },
           },
           wiring.workspace.dispatcherHost,

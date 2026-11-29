@@ -104,6 +104,15 @@ export class PreviewViewLifecycle {
     const { pages, index } = this.state(entry).history;
     return { id, back: index > 0, forward: index < pages.length - 1 };
   }
+  showsUrl(entry: HostedPreview, url: string): boolean {
+    const { history, readingScroll, capturedNavigation } = this.state(entry);
+    return (
+      this.current(entry) &&
+      !readingScroll &&
+      !capturedNavigation &&
+      history.pages[history.index]?.url.split("#", 1)[0] === url
+    );
+  }
   async travel(id: string, direction: "back" | "forward"): Promise<void> {
     const entry = this.hosted.get(id);
     if (!entry) return;

@@ -8,7 +8,14 @@ const capture = vi.hoisted(() => ({
   open: vi.fn<(handler: () => unknown) => void>(),
   on: vi.fn<(event: string, handler: (...args: unknown[]) => void) => void>(),
   load: vi.fn<(url: string) => Promise<void>>(),
-  page: vi.fn<() => Promise<{ isEmpty: () => boolean; toDataURL: () => string }>>(),
+  page: vi.fn<
+    () => Promise<{
+      isEmpty: () => boolean;
+      toDataURL: () => string;
+      getSize?: () => { width: number; height: number };
+      resize?: (size: { width: number; height: number }) => { toDataURL: () => string };
+    }>
+  >(),
   destroy: vi.fn(),
   unhandle: vi.fn(),
   documentUrl: vi.fn(),
@@ -79,13 +86,22 @@ it("captures a contained read-only preview and releases the native window and pr
     expect(await render(root, "preview.html")).toBeNull();
     capture.page.mockResolvedValueOnce({ isEmpty: () => true, toDataURL: () => "" });
     expect(await render(root, "preview.html")).toBeNull();
-    capture.page.mockResolvedValueOnce({
+    const oversized = "x".repeat(2 * 1024 * 1024 + 1);
+    const resize = vi.fn(() => ({ toDataURL: (): string => "data:image/png;base64,AA==" }));
+    const largeImage = {
       isEmpty: () => false,
-      toDataURL: () => "x".repeat(2 * 1024 * 1024 + 1),
-    });
+      toDataURL: () => oversized,
+      getSize: () => ({ width: 1200, height: 607 }),
+      resize,
+    };
+    capture.page.mockResolvedValueOnce(largeImage);
+    expect(await render(root, "preview.html")).toBe("data:image/png;base64,AA==");
+    expect(resize).toHaveBeenCalledExactlyOnceWith({ width: 770, height: 389 });
+    resize.mockReturnValueOnce({ toDataURL: () => oversized });
+    capture.page.mockResolvedValueOnce(largeImage);
     expect(await render(root, "preview.html")).toBeNull();
-    expect(capture.destroy).toHaveBeenCalledTimes(5);
-    expect(capture.unhandle).toHaveBeenCalledTimes(5);
+    expect(capture.destroy).toHaveBeenCalledTimes(6);
+    expect(capture.unhandle).toHaveBeenCalledTimes(6);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

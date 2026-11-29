@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { fake, partition, fixture } from "./host-fixture";
 import { PreviewRegistry } from "../../../../src/main/previews/registry";
+import { canonicalRoot } from "../../../../src/main/previews/contained-files";
 
 test("restores only validated worktrees lazily, closes removed worktrees and preserves registry on quit", async () => {
   const f = await fixture();
@@ -55,6 +56,39 @@ test("standalone picker entries persist and removal closes nested roots by docum
   });
   await f.host.closeWorktree(checkout);
   expect([...f.registry.records.keys()]).toEqual([unrelated]);
+  await f.host.dispose(false);
+});
+test("only reuses a decision entry while it targets the requested document", async () => {
+  const f = await fixture();
+  const root = canonicalRoot(f.root);
+  const agent = f.registry.add(f.root, "a.html");
+  agent.agentOpened = true;
+  const network = f.registry.add(f.root, "a.html");
+  network.network = true;
+  f.registry.add(f.root, "other.html");
+  f.registry.add("/other", "a.html");
+  expect(f.host.decisionEntry(root, "a.html")).toBeUndefined();
+  const dormant = f.registry.add(f.root, "a.html");
+  expect(f.host.decisionEntry(root, "a.html")).toBe(dormant.id);
+  f.registry.records.delete(dormant.id);
+  const { id, view } = await f.open();
+  expect(f.host.decisionEntry(root, "a.html")).toBe(id);
+  const contents = view.webContents;
+  contents.emit("did-start-navigation", {
+    url: `${contents.getURL()}#section`,
+    isMainFrame: true,
+    isSameDocument: true,
+  });
+  expect(f.host.decisionEntry(root, "a.html")).toBe(id);
+  contents.emit("will-frame-navigate", {
+    url: `foom-preview://${id}/other.html`,
+    isMainFrame: true,
+    preventDefault: vi.fn(),
+  });
+  expect(f.host.decisionEntry(root, "a.html")).toBeUndefined();
+  await Promise.resolve();
+  expect(f.host.navigation(id).back).toBe(true);
+  expect(f.host.decisionEntry(root, "a.html")).toBeUndefined();
   await f.host.dispose(false);
 });
 test("invalid files, revoked inventory, failed saves and shutdown during open leave no view", async () => {
