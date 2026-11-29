@@ -1,4 +1,5 @@
 import { LocalLaunchRefusal, validateLaunchProvider } from "../../../shared/launch-failure";
+import { AgentArgumentsError } from "../../../shared/providers/arguments";
 import {
   applyPermissionArguments,
   availablePermissionLevels,
@@ -24,6 +25,7 @@ import {
 import { CHILD_PROMPT, CONFIG_PROMPT, CLI_GUIDANCE } from "./cli-launch";
 import {
   boundedArguments,
+  LaunchArgumentSizeError,
   collectMerge,
   discoveryFacts,
   expandV2,
@@ -115,7 +117,7 @@ export function v2Provider(
     },
     async enrich(installation) {
       if (!model.setup || !installation.path) return installation;
-      await validate();
+      await validateLaunchProvider(validate);
       const probe = probes.get(installation.path);
       const facts = discoveryFacts(model, probe?.version ?? "", probe?.help ?? "", {
         setupState: "unavailable",
@@ -131,7 +133,7 @@ export function v2Provider(
             healthTrusted: false,
           }) ?? {},
       );
-      await validate();
+      await validateLaunchProvider(validate);
       const mcpAvailable = (resume: boolean) => {
         const enrichedFacts = discoveryFacts(model, probe?.version ?? "", probe?.help ?? "", {
           control: true,
@@ -488,14 +490,29 @@ export function v2Provider(
             if (toolsFirst) permissionIndex += permissions.length + 1;
           }
         }
+        const expanded = applyPermissionArguments(
+          model,
+          permissionLevel,
+          finalArgs,
+          permissionIndex,
+          facts,
+        );
+        let launchArgs: string[];
+        try {
+          launchArgs = boundedArguments(expanded);
+        } catch (error) {
+          if (error instanceof LaunchArgumentSizeError && defaults.length)
+            throw new AgentArgumentsError("Default arguments exceed the launch size limit.", {
+              cause: error,
+            });
+          throw error;
+        }
         return {
           environment: environment.map(({ name, value }) => ({
             name,
             value: expandV2(value, values),
           })),
-          args: boundedArguments(
-            applyPermissionArguments(model, permissionLevel, finalArgs, permissionIndex, facts),
-          ),
+          args: launchArgs,
           mcp,
           mcpArguments,
           ...(newId ? { conversationId: newId } : {}),

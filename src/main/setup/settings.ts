@@ -45,13 +45,13 @@ import type { Settings, SettingsPatch } from "../../shared/setup";
 /** Twice the theme folder limit, so renames settle before old entries are removed. */
 const MAX_THEME_DIGESTS = 100;
 const SUPERSEDED_PROFILE_WRITE = new Error("Superseded profile write");
-const hostRegistrationIdentities = new WeakMap<RegisteredHost, symbol>();
+const hostRegistrationIdentities = new WeakMap<RegisteredHost, string>();
 
 /** Identity of a registered destination across display-only profile updates. */
-export function hostRegistrationIdentity(registration: RegisteredHost): symbol {
+export function hostRegistrationIdentity(registration: RegisteredHost): string {
   const current = hostRegistrationIdentities.get(registration);
   if (current) return current;
-  const identity = Symbol();
+  const identity = randomUUID();
   hostRegistrationIdentities.set(registration, identity);
   return identity;
 }

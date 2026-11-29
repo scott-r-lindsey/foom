@@ -96,7 +96,8 @@ async function findExecutable(id: string, path: string): Promise<string | null> 
 
 async function detect(id: AgentId, path: string, probeEnabled = true): Promise<AgentInstallation> {
   const provider = agentProvider(id);
-  await provider.validate?.();
+  const validate = () => validateLaunchProvider(() => provider.validate?.());
+  if (probeEnabled) await validate();
   let executable: string | null = null;
   for (const name of provider.executableNames) {
     executable = await findExecutable(name, path);
@@ -115,7 +116,7 @@ async function detect(id: AgentId, path: string, probeEnabled = true): Promise<A
     };
   const options = { ...probeOptions, cwd: homedir(), env: { ...process.env, PATH: path } };
   const probe = async (flag: "--version" | "--help"): Promise<string> => {
-    await provider.validate?.();
+    await validate();
     if (agentProvider(id) !== provider)
       throw new LocalLaunchRefusal("agent-provider-changed", "Agent plugins changed. Scan again.");
     try {
@@ -131,7 +132,7 @@ async function detect(id: AgentId, path: string, probeEnabled = true): Promise<A
   };
   const version = (await probe("--version")).trim();
   const help = await probe("--help");
-  await provider.validate?.();
+  await validate();
   if (agentProvider(id) !== provider)
     throw new LocalLaunchRefusal("agent-provider-changed", "Agent plugins changed. Scan again.");
   return provider.discover(executable, version, help);

@@ -303,7 +303,9 @@ forwarding, repository control grant or remote agent dependency. Foom never
 interprets the agent's output as setup instructions or observations.
 
 Setup binds Start to the displayed registration and code folder. Main checks
-both before origin lookup and before dispatch. It also revalidates the repository
+both before origin lookup and before dispatch. A committed folder change
+invalidates the earlier selection even if the folder is later restored.
+Main also revalidates the repository
 selection, enabled agent and initial-prompt capability before spawn.
 A local launch can refuse during
 discovery, provider or hook preparation, permission admission, bypass

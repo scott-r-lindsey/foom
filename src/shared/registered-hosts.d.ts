@@ -183,7 +183,7 @@ export type HostKeyTrustFailure =
   | "trust-unavailable";
 
 export interface HostRow extends RegisteredHost {
-  /** Main-process identity for the lifetime of a registration. */
+  /** Main-process identity for this registration's current code folder. */
   registrationId: string;
   setupAgent?: { id: string; name: string };
   checklist?: LiveHostChecklist;
@@ -244,6 +244,8 @@ export type HostSetupFailureReason =
 export interface HostsState {
   /** Returned only to the requesting setup-agent action. */
   setupAgentFailure?: HostSetupFailureReason;
+  /** Hosts publication revision reflected by the returned checklist rows. */
+  viewRevision?: number;
   /** Display-only endpoints of registered local origins. */
   gitOrigins?: readonly (GitOriginEndpoint & { repository: string })[];
   /** Sealed local build capability; independent of host connectivity. */

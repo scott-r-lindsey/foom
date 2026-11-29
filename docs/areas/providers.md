@@ -39,9 +39,10 @@ run as the user, so approval guarded one door among many. Older profiles may sti
 
 Registry revisions invalidate both workspace and agent-service discovery caches.
 Each config provider captures a main-only byte-validation callback. Discovery checks
-it before probing. Launch validates when it starts, after hook preparation and
-again immediately before spawning. A validation failure during launch reports
-that the provider changed and requires another scan.
+it before probing. Disabled providers retain their cards without running this
+validation or probes. Launch validates when it starts, after hook preparation and
+again immediately before spawning. A validation failure during discovery or
+launch reports that the provider changed and requires another scan.
 Worktrees and same-user processes remain outside an isolation guarantee. Running sessions keep their launch-bound
 hook extractors after a file change. Config sessions receive no repository control
 grant. Supported config-session launches receive a separate manual-only MCP

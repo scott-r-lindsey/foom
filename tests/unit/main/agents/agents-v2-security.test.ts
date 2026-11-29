@@ -242,6 +242,67 @@ it("v2 revokes launch on approval races, disposal and failed version/help probes
   ).rejects.toThrow("cannot take");
 });
 
+it("discovery reports changed manifest bytes for enabled agents and skips disabled manifests", async () => {
+  const root = await mkdtemp(join(tmpdir(), "foom-discovery-manifest-"));
+  try {
+    const files = new ConfigFiles({ root });
+    await mkdir(files.path("agents"));
+    const path = files.path(`agents/${externalManifest.id}.json`);
+    await writeFile(path, JSON.stringify(externalManifest));
+    const catalog = new ConfigCatalog(files, new Map(), () => false, {
+      applyPlugins: replaceConfigProviders,
+    });
+    await catalog.scanPlugins();
+    await writeFile(path, JSON.stringify({ ...externalManifest, name: "Edited fixture" }));
+    const service = enabledAgentService({ listWorktrees, launchIdentity }, { create }, prepare);
+    agentFixture.service = service;
+    await expect(service.scan({ [externalManifest.id]: true })).rejects.toMatchObject({
+      reason: "agent-provider-changed",
+    });
+    const report = await service.scan({ codex: true, [externalManifest.id]: false });
+    expect(report.agents.find((agent) => agent.id === "codex")?.version).toBe(versions.codex);
+    expect(report.agents.find((agent) => agent.id === externalManifest.id)?.version).toBeNull();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("v2 identifies saved defaults that exceed the launch argument limit", async () => {
+  const defaults = Array.from({ length: 17 }, () => "x".repeat(4096));
+  await expect(
+    agentFixture.service.launch({ ...request, defaultArguments: defaults }),
+  ).rejects.toMatchObject({ message: "Default arguments exceed the launch size limit." });
+  expect(create).not.toHaveBeenCalled();
+  await expect(agentFixture.service.launch(request)).resolves.toHaveProperty("id", "terminal-id");
+});
+
+it("v2 keeps argument size failures without defaults distinct from oversized defaults", async () => {
+  const { parseAgentManifest } = await import("../../../../src/shared/agent-plugin-parser");
+  const { v2Provider } = await import("../../../../src/main/agents/providers/v2");
+  const { model } = parseAgentManifest(JSON.stringify(externalManifest));
+  replaceConfigProviders([
+    v2Provider(
+      {
+        ...model,
+        launch: {
+          ...model.launch,
+          arguments: {
+            arguments: Array.from({ length: 17 }, () => "x".repeat(4096)),
+            when: undefined,
+          },
+        },
+      },
+      () => Promise.resolve(),
+    ),
+  ]);
+  const service = enabledAgentService({ listWorktrees, launchIdentity }, { create }, prepare);
+  agentFixture.service = service;
+  await expect(service.launch({ ...request, agent: model.id })).rejects.toThrow(
+    "Expanded launch arguments exceed limits",
+  );
+  expect(create).not.toHaveBeenCalled();
+});
+
 it("v2 classifies a config manifest edit during hook preparation as a provider change", async () => {
   const root = await mkdtemp(join(tmpdir(), "foom-launch-manifest-"));
   const manifest = {
