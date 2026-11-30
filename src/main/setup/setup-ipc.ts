@@ -99,10 +99,7 @@ export function attachSetup(
           typeof enabled !== "boolean"
         )
           throw new Error("Invalid agent setting");
-        return serial(async () => {
-          const { settings } = await setup.state();
-          return setup.save({ agents: { ...settings.agents, [id]: enabled } });
-        });
+        return serial(() => setup.editAgent(id, enabled));
       },
     ],
     [

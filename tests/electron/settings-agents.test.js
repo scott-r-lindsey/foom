@@ -22,6 +22,37 @@ const {
   stopSession,
 } = require("./harness.js");
 
+test("a Settings agent toggle preserves another agent's held file change", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const board = await boardPage(app);
+  const settings = await openSettingsScreen(board, "agents");
+  const claude = settings.getByRole("checkbox", { name: "Enable Claude Code", exact: true });
+  const codex = settings.getByRole("checkbox", { name: "Enable Codex", exact: true });
+  await claude.check();
+  await codex.check();
+  const status = () => board.evaluate(() => window.desktop.configStatus());
+  const file = path.join((await status()).folder, "settings.json");
+  const config = JSON.parse(await readFile(file, "utf8"));
+  await writeFile(file, JSON.stringify({ ...config, agents: { ...config.agents, claude: false } }));
+  const held = async () => (await status()).pending?.detail;
+  await expect.poll(held).toContain("agents.claude");
+  await expect(claude).toBeChecked();
+
+  await codex.uncheck();
+  await expect
+    .poll(() =>
+      settings.evaluate(async () => (await window.desktop.setupState()).settings.agents.codex),
+    )
+    .toBe(false);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).agents, {
+    ...config.agents,
+    claude: false,
+    codex: false,
+  });
+  await expect.poll(held).toContain("agents.claude");
+  await expect(claude).toBeChecked();
+});
+
 test("Environment settings reach a launched shell; main refuses reserved names", {
   timeout: deadline(45_000),
 }, async (context) => {
@@ -819,9 +850,17 @@ test("Cancelling app quit clears Stopping after an overlapping installer window 
     .toBe(false);
   await assert.rejects(access(staging), { code: "ENOENT" });
   await expect(stoppingDialog(page)).toHaveCount(0);
+  // A Settings-owned dialog is destroyed when the confirmed close completes.
+  const nativeQuit = await app.browserWindow(dialog);
+  const settingsOwnsQuit = await nativeQuit.evaluate(
+    (window, url) => window.getParentWindow()?.webContents.getURL() === url,
+    page.url(),
+  );
+  await nativeQuit.dispose();
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect.poll(() => page.isClosed()).toBe(true);
-  if (!dialog.isClosed()) await expect(dialog.getByRole("alertdialog")).toHaveCount(0);
+  if (settingsOwnsQuit) await expect.poll(() => dialog.isClosed()).toBe(true);
+  else await expect(dialog.getByRole("alertdialog")).toHaveCount(0);
   const reopened = await openSettingsScreen(board, "agents");
   await expect(stoppingDialog(reopened)).toHaveCount(0);
   const globalTab = reopened.getByRole("tab", { name: "Global", exact: true });
@@ -1505,12 +1544,12 @@ test("agent Settings patches preserve shortcut zoom and unrelated preferences", 
   assert.deepEqual((await page.evaluate(() => window.desktop.setupState())).settings.agents, {});
   await app.evaluate(({ BrowserWindow }, modulePath) => {
     const { createRequire } = process.getBuiltinModule("node:module");
-    const { Setup } = createRequire(modulePath)(modulePath);
-    const originalSave = Setup.prototype.save;
+    const { ConfigService } = createRequire(modulePath)(modulePath);
+    const write = ConfigService.prototype.write;
     global.preferenceTrace = { patches: [], zooms: [] };
-    Setup.prototype.save = function (patch) {
+    ConfigService.prototype.write = function (patch, ...args) {
       global.preferenceTrace.patches.push(patch);
-      return originalSave.call(this, patch);
+      return write.call(this, patch, ...args);
     };
     const contents = BrowserWindow.getAllWindows().find(
       (window) => window.webContents.getURL() === "app://bundle/index.html",
@@ -1520,7 +1559,7 @@ test("agent Settings patches preserve shortcut zoom and unrelated preferences", 
       global.preferenceTrace.zooms.push(scale);
       return originalZoom(scale);
     };
-  }, path.resolve("build/main/setup/setup.js"));
+  }, path.resolve("build/main/config/service.js"));
   const zoom = () =>
     app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()
@@ -1567,9 +1606,9 @@ test("agent Settings patches preserve shortcut zoom and unrelated preferences", 
   assert.deepEqual(trace.patches, [
     { interfaceScale: 110 },
     { interfaceScale: 120 },
-    { agents: { claude: true } },
-    { agents: { claude: true, codex: true } },
-    { agents: { claude: true, codex: true, agy: true } },
+    { agentEnablement: { id: "claude", enabled: true } },
+    { agentEnablement: { id: "codex", enabled: true } },
+    { agentEnablement: { id: "agy", enabled: true } },
   ]);
   assert.ok(trace.zooms.includes(1.2));
   assert.ok(trace.zooms.slice(trace.zooms.indexOf(1.2)).every((scale) => scale === 1.2));

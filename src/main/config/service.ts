@@ -1,6 +1,5 @@
 import { verifyArgumentBaseline } from "../../shared/providers/arguments";
 import type { ArgumentBaseline } from "../../shared/setup";
-import type { SoundUpdate } from "../../shared/sound";
 import { ApplicationError } from "../../shared/application-errors";
 import { ConfigCatalog } from "./catalog";
 import { ConfigFiles, decode, ignore, MAX_CONFIG_FILE_BYTES, settle } from "./files";
@@ -17,7 +16,7 @@ import {
   recoverAgentDefaults,
 } from "../agents/default-arguments";
 import type { DialogContent } from "../../shared/confirmation";
-import type { ConfigSettings } from "../../shared/config";
+import type { ConfigSettings, ConfigWrite } from "../../shared/config";
 import { parseSettingsFile } from "../../shared/config-files";
 import type { ConfigStatus } from "../../shared/foom-config";
 import { SOUND_KINDS } from "../../shared/sounds";
@@ -964,14 +963,13 @@ export class ConfigService {
   }
 
   /** Settings UI writes go through the same file. */
-  write(
-    patch: ConfigSettings | SoundUpdate,
-    themeDigest?: string,
-    baseline?: ArgumentBaseline,
-  ): Promise<void> {
+  write(patch: ConfigWrite, themeDigest?: string, baseline?: ArgumentBaseline): Promise<void> {
     return this.serial(async () => {
       const before = effective(this.deps.defaults, this.applied.values);
-      const requested = typeof patch === "function" ? undefined : patch.interfaceTheme;
+      const requested =
+        typeof patch !== "function" && !("agentEnablement" in patch)
+          ? patch.interfaceTheme
+          : undefined;
       const explicit = requested !== undefined;
       const offered = explicit ? (themeDigest ?? null) : undefined;
       const chosen = explicit
@@ -1007,7 +1005,7 @@ export class ConfigService {
   }
 
   private async writeSettingsLocked(
-    patch: ConfigSettings | SoundUpdate,
+    patch: ConfigWrite,
     proposal: Pending | null,
     selection?: Selection,
     offered?: string | null,
@@ -1022,7 +1020,7 @@ export class ConfigService {
     let next: Applied;
     let approved: Applied;
     try {
-      if (typeof patch !== "function" && patch.agentArguments)
+      if (typeof patch !== "function" && !("agentEnablement" in patch) && patch.agentArguments)
         parseAgentDefaults(patch.agentArguments);
       next = this.settingsFile(this.mergeSettings(proposal.values, patch));
       approved = proposal.weak.length ? this.approvedSettings(proposal, patch) : next;
@@ -1042,26 +1040,32 @@ export class ConfigService {
     }
   }
 
-  private mergeSettings(
-    values: ConfigSettings,
-    patch: ConfigSettings | SoundUpdate,
-  ): ConfigSettings {
+  private mergeSettings(values: ConfigSettings, patch: ConfigWrite): ConfigSettings {
     if (typeof patch === "function")
       return { ...values, sound: patch(values.sound ?? this.deps.defaults.sound) };
+    if ("agentEnablement" in patch) {
+      const { id, enabled } = patch.agentEnablement;
+      return {
+        ...values,
+        agents: { ...(values.agents ?? this.deps.defaults.agents), [id]: enabled },
+      };
+    }
     const merged = { ...values, ...patch };
     if (patch.agentArguments)
       merged.agentArguments = { ...values.agentArguments, ...patch.agentArguments };
     return merged;
   }
 
-  private approvedSettings(proposal: Pending, patch: ConfigSettings | SoundUpdate = {}): Applied {
+  private approvedSettings(proposal: Pending, patch: ConfigWrite = {}): Applied {
     const baseline = this.applied.values;
     const approved = retainApproved(this.deps.defaults, baseline, proposal.values, proposal.weak);
     try {
       return this.settingsFile(this.mergeSettings(approved, patch));
     } catch (error) {
       if (
-        (typeof patch !== "function" && patch.agents !== undefined) ||
+        (typeof patch !== "function" &&
+          !("agentEnablement" in patch) &&
+          patch.agents !== undefined) ||
         !proposal.weak.some(({ field }) => field[0] === "agents")
       )
         throw error;

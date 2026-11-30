@@ -209,7 +209,13 @@ test("Settings uses native reload and zoom shortcuts while preserving the app wi
     expect(mock.window.webContents.reloadIgnoringCache).toHaveBeenCalledOnce();
   });
   shortcut(event, key("Comma", !mac));
-  for (const code of ["Equal", "Minus", "Digit0", "KeyQ"]) shortcut(event, key(code, !mac));
+  for (const code of ["Equal", "Minus", "Digit0"]) shortcut(event, key(code, !mac));
+  const blocked = { ...event, defaultPrevented: true };
+  shortcut(blocked, key("KeyQ", !mac));
+  shortcut(event, key("KeyQ", mac));
+  expect(mock.quit).not.toHaveBeenCalled();
+  shortcut(event, key("KeyQ", !mac));
+  expect(mock.quit).toHaveBeenCalledTimes(mac ? 0 : 1);
   expect(mock.setupIpc.zoom.mock.calls).toEqual([["in"], ["out"], ["reset"]]);
   expect(mock.window.destroy).not.toHaveBeenCalled();
 });

@@ -61,7 +61,7 @@ export interface SetupDependencies {
   themes?: () => ThemeCatalog;
   /** IDs from the validated main-owned catalog, never manifest host declarations. */
   forgeIds?: () => readonly string[];
-  store: Pick<SettingsStore, "get" | "update" | "editSound">;
+  store: Pick<SettingsStore, "get" | "update" | "editSound" | "editAgent">;
   worktreeRoot: string;
   /** Pushes hook and agent settings into the running services. */
   apply(settings: Settings): void;
@@ -301,6 +301,13 @@ export class Setup {
         applySoundEdit(current, edit, masterOnly),
       );
       this.deps.apply(settings);
+      return this.state();
+    });
+  }
+
+  editAgent(id: string, enabled: boolean): Promise<SetupState> {
+    return this.queueSave(async () => {
+      this.deps.apply(await this.deps.store.editAgent(id, enabled));
       return this.state();
     });
   }

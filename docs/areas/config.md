@@ -171,6 +171,8 @@ dialog containing literal before/after lists and known bypass flags, then reacqu
 the lock and rechecks both the settings and palette before applying. Accepted bypass changes persist per-agent
 acknowledgement in the profile. Argument text never enters board status metadata.
 Settings UI edits use the config writer directly and retain their bypass dialog.
+An agent enablement toggle edits one provider in both the working file and the
+approved baseline under the shared lock, so other providers' held edits stay pending.
 Each argument editor submits only its provider's list, which main merges under
 the shared lock. A manifest reservation masks a saved list at runtime while
 preserving the approved bytes for later use.

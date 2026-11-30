@@ -81,7 +81,7 @@ still disposes controllers. Main continues to reject unknown and foreign IDs.
 Settings opens or focuses a separate window through a section-validated
 request from the board. With no board on macOS, the app menu handles ⌘,
 directly. Escape in Settings requests close after any active popup or dialog
-handles it. Settings receives the shared interface-size shortcuts while focused.
+handles it. Settings receives the app Quit and interface-size shortcuts while focused.
 
 About dispatches the validated `about` board action, including from the macOS
 menu; windowless macOS About opens a board first. The app-menu bridge also

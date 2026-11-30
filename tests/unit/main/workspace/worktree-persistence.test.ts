@@ -252,6 +252,7 @@ describe("persistent ownership", () => {
           get: () => DEFAULT_SETTINGS,
           update: () => Promise.resolve(DEFAULT_SETTINGS),
           editSound: vi.fn(),
+          editAgent: vi.fn(),
         },
         worktreeRoot: root,
         apply: () => {},

@@ -22,7 +22,7 @@ import {
   isConfigSetting,
   parseConfigSettings,
 } from "../../shared/config-settings";
-import type { ConfigSettings } from "../../shared/config";
+import type { ConfigSettings, ConfigWrite } from "../../shared/config";
 import type { SoundUpdate } from "../../shared/sound";
 import { DEFAULT_SOUND, migrateSoundSettings } from "../../shared/sounds";
 import { randomUUID } from "node:crypto";
@@ -254,7 +254,7 @@ export function parseSettingsPatch(value: unknown): SettingsPatch {
 
 /** Writes the agent-editable part to `~/.foom/config/settings.json` once attached. */
 export type ConfigWriter = (
-  patch: ConfigSettings | SoundUpdate,
+  patch: ConfigWrite,
   themeDigest?: string,
   baseline?: ArgumentBaseline,
 ) => Promise<void>;
@@ -542,6 +542,16 @@ export class SettingsStore {
     else
       await this.write(() => {
         this.settings = { ...this.settings, sound: update(this.settings.sound) };
+      });
+    return this.committedSettings;
+  }
+
+  async editAgent(id: string, enabled: boolean): Promise<Settings> {
+    if (this.writer) await this.writer({ agentEnablement: { id, enabled } });
+    else
+      await this.write(() => {
+        const agents = { ...this.settings.agents, [id]: enabled };
+        this.settings = { ...this.settings, ...parseConfigSettings({ agents }) };
       });
     return this.committedSettings;
   }

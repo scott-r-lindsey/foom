@@ -100,6 +100,23 @@ test("sound edits in a profile without config apply to the latest queued setting
   });
 });
 
+test("agent toggles in a profile without config preserve other queued agent edits", async () => {
+  const root = await directory();
+  const store = await SettingsStore.open(root);
+  await Promise.all([store.editAgent("claude", true), store.editAgent("codex", false)]);
+  expect((await SettingsStore.open(root)).get().agents).toEqual({ claude: true, codex: false });
+});
+
+test("an attached config writer receives one provider's choice", async () => {
+  const store = await SettingsStore.open(await directory());
+  const writer = vi.fn<ConfigWriter>().mockResolvedValue(undefined);
+  await store.attachConfig(writer, { agents: { claude: true, codex: true } }, null);
+  await store.editAgent("codex", false);
+  expect(writer).toHaveBeenCalledExactlyOnceWith({
+    agentEnablement: { id: "codex", enabled: false },
+  });
+});
+
 test("guarded writes reject mixed patches before applying any settings", async () => {
   const root = await directory();
   const store = await SettingsStore.open(root);
@@ -818,6 +835,8 @@ test.each([1, 2])(
     const reopened = await SettingsStore.open(dir);
     expect(reopened.get().agentArguments).toEqual(recovered);
     const writer = vi.fn<ConfigWriter>((patch) => {
+      if (typeof patch !== "function" && "agentEnablement" in patch)
+        throw new Error("Unexpected agent enablement edit");
       store.setConfig(typeof patch === "function" ? { sound: patch(store.get().sound) } : patch);
       return Promise.resolve();
     });

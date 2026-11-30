@@ -329,6 +329,36 @@ test("closing the last board with Settings open requests quit on Linux and Windo
   await expect(settings.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
 });
 
+test("the app quit shortcut requests confirmation from focused Settings", {
+  skip: process.platform === "darwin",
+}, async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const board = await boardPage(app);
+  const settings = await openSettings(app, board);
+  await expect.poll(() => settingsFocused(app)).toBe(true);
+  await app.evaluate(({ BrowserWindow }, url) => {
+    const settings = BrowserWindow.getAllWindows().find(
+      (window) => window.webContents.getURL() === url,
+    );
+    for (const type of ["keyDown", "keyUp"])
+      settings.webContents.sendInputEvent({ type, keyCode: "Q", modifiers: ["control", "shift"] });
+  }, settingsUrl);
+  const quit = await confirmationPage(app, "Quit with 1 terminal running?");
+  const native = await app.browserWindow(quit);
+  try {
+    assert.equal(
+      await native.evaluate((window) => window.getParentWindow()?.webContents.getURL()),
+      settingsUrl,
+    );
+  } finally {
+    await native.dispose();
+    await quit.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+  await expect(quit.getByRole("alertdialog")).toHaveCount(0);
+  await expect(settings.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
+  await expect(board.locator(".xterm").first()).toBeVisible();
+});
+
 test("Settings finishing its load waits for the quit confirmation", async (context) => {
   const app = await launchApp(context, { fixture: "running-shell" });
   const board = await boardPage(app);

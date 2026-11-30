@@ -42,6 +42,7 @@ const setup = {
     () => ({ settings: { interfaceScale: 100 } }),
   ),
   editArguments: vi.fn(() => "edited"),
+  editAgent: vi.fn(() => Promise.resolve("edited")),
   editSound: vi.fn(() => Promise.resolve("edited")),
   save: vi.fn<(_patch?: unknown) => unknown>(() => "saved"),
   codeSuggestions: vi.fn(() => "suggestions"),
@@ -428,29 +429,16 @@ test.each([false, true])(
   },
 );
 
-test("preflight and Settings agent toggles save only their own key against the current map", async () => {
-  let current = { claude: true, codex: false };
-  setup.state.mockImplementation(() => ({ settings: { interfaceScale: 100, agents: current } }));
-  setup.save.mockImplementation((patch) => {
-    if (
-      patch &&
-      typeof patch === "object" &&
-      "agents" in patch &&
-      patch.agents &&
-      typeof patch.agents === "object" &&
-      "claude" in patch.agents &&
-      "codex" in patch.agents &&
-      typeof patch.agents.claude === "boolean" &&
-      typeof patch.agents.codex === "boolean"
-    )
-      current = { claude: patch.agents.claude, codex: patch.agents.codex };
-    return { settings: { interfaceScale: 100, agents: current } };
-  });
+test("preflight and Settings agent toggles submit only the validated provider and choice", async () => {
   for (const args of [[], ["claude", null], ["bad agent", true], [true]])
     expect(() => invoke("setup:edit-agent", args)).toThrow("Invalid agent setting");
   await Promise.all([
     invoke("setup:edit-agent", ["claude", false]),
     invoke("setup:edit-agent", ["codex", true]),
   ]);
-  expect(current).toEqual({ claude: false, codex: true });
+  expect(setup.editAgent.mock.calls).toEqual([
+    ["claude", false],
+    ["codex", true],
+  ]);
+  expect(setup.save).not.toHaveBeenCalled();
 });

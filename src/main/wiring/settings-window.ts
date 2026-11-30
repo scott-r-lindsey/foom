@@ -429,6 +429,7 @@ export async function buildSettingsWindow(
     }
   });
   contents.on("before-input-event", (event, input) => {
+    if (event.defaultPrevented) return;
     if (
       !app.isPackaged &&
       input.type === "keyDown" &&
@@ -455,7 +456,10 @@ export async function buildSettingsWindow(
       !(process.platform === "darwin" && input.code === "Equal")
     )
       return;
-    if (input.code === "Comma") {
+    if (input.code === "KeyQ" && process.platform !== "darwin") {
+      event.preventDefault();
+      app.quit();
+    } else if (input.code === "Comma") {
       event.preventDefault();
       if (!presentationBlockers().length) window.focus();
     } else {

@@ -60,6 +60,10 @@ beforeEach(() => {
     store: {
       get: () => settings,
       editSound: vi.fn(),
+      editAgent: vi.fn((id: string, enabled: boolean) => {
+        settings = { ...settings, agents: { ...settings.agents, [id]: enabled } };
+        return Promise.resolve(settings);
+      }),
       update: vi.fn((patch: SettingsPatch) => {
         settings = { ...settings, ...patch };
         return Promise.resolve(settings);
@@ -93,6 +97,16 @@ beforeEach(() => {
       now: () => NOW,
     },
   };
+});
+
+test("an agent toggle applies the committed settings and returns the new state", async () => {
+  const setup = new Setup(deps);
+  apply.mockClear();
+  await expect(setup.editAgent("codex", true)).resolves.toMatchObject({
+    settings: { agents: { codex: true } },
+  });
+  expect(deps.store.editAgent).toHaveBeenCalledExactlyOnceWith("codex", true);
+  expect(apply).toHaveBeenCalledExactlyOnceWith(settings);
 });
 
 test("applies stored settings at startup and reports state without key material", async () => {

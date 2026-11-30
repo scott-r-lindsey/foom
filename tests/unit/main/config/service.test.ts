@@ -412,6 +412,29 @@ test("Settings patches apply safe file values and leave weakening bytes held", a
   expect(f.applied.every((values) => values.hooks !== false)).toBe(true);
 });
 
+test.each([{}, { claude: false }])(
+  "a provider toggle preserves a held provider edit in the working file %j",
+  async (held) => {
+    const f = await fixture();
+    await f.service.initialize({ agents: { claude: true, codex: true } });
+    await f.settings({ agents: { ...held, codex: true, agy: true } });
+    await f.service.write({ agentEnablement: { id: "codex", enabled: false } });
+    expect(JSON.parse(await f.read("settings.json"))).toHaveProperty("agents", {
+      ...held,
+      codex: false,
+      agy: true,
+    });
+    expect(f.applied.at(-1)?.agents).toEqual({ claude: true, codex: false, agy: true });
+    expect(f.service.status().pending?.detail).toBe("agents.claude: on → off");
+    await f.decide("keep");
+    expect(JSON.parse(await f.read("settings.json"))).toHaveProperty("agents", {
+      claude: true,
+      codex: false,
+      agy: true,
+    });
+  },
+);
+
 test.each(["partial JSON", "read failure"])(
   "Settings save refuses %s without overwriting external preferences and can retry its patch",
   async (failure) => {
