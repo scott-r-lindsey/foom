@@ -1,4 +1,6 @@
 import type { ReviewSnapshot } from "../../../../src/main/control/review-loops.d";
+import { remoteOrchestratorControl } from "../../../../src/main/control/remote-control";
+import { remotePublicResult } from "../../../../src/shared/remote-agent-protocol";
 import { ControlError } from "../../../../src/shared/control-validation";
 import { describe, expect, it, vi } from "vitest";
 import { AUTHOR_REVIEW_BRIEF } from "../../../../src/main/control/review-loops";
@@ -891,6 +893,7 @@ it.each(["claude", "codex", "agy", "copilot", "opencode", "pi"])(
   async (agent) => {
     const h = fixture();
     try {
+      h.host.blockAgyDelegation.mockReturnValue(false);
       h.host.defaultAgent.mockReturnValue(agent);
       const tree = await h.mutate("create_worktree", { branch: "default-agent" });
       const launched = await h.mutate("launch", { worktreeId: tree.resultId, review: {} });
@@ -943,6 +946,7 @@ it.each(["claude", "codex", "agy", "copilot", "opencode", "pi"])(
     const h = fixture();
     try {
       h.host.defaultAgent.mockReturnValue("not-installed");
+      h.host.blockAgyDelegation.mockReturnValue(false);
       await h.mutate("review", { pullRequest: 7, agent });
       expect(h.host.launch.mock.calls.at(-1)?.[4]).toBe(agent);
     } finally {
@@ -1106,4 +1110,116 @@ it("does not change an author's existing PR binding for shared review", async ()
   );
   expect(h.host.forge.bindPullRequest).toHaveBeenCalledTimes(1);
   h.orchestration.disposeUnreadChildren();
+});
+
+describe.each([undefined, "fixture-host"])("Antigravity delegation (host %s)", (host) => {
+  it.each([true, false, undefined])(
+    "guards both launch selectors (setting %s)",
+    async (setting) => {
+      const reviewAvailable = vi.fn(() => Promise.resolve(true));
+      const h = harness({ worktreeHost: () => host, reviewAvailable });
+      h.host.blockAgyDelegation.mockReturnValue(setting);
+      try {
+        for (const params of [{ agent: "agy" }, { agent: "claude", review: { agent: "agy" } }]) {
+          const tree = await h.mutate("create_worktree", { branch: params.agent, host });
+          const request = { worktreeId: tree.resultId, host, ...params };
+          const result = await h.mutate("launch", request);
+          if (setting === false) {
+            expect(result.status).toBe("succeeded");
+            expect(h.host.launch.mock.calls.at(-1)?.[4]).toBe(params.agent);
+          } else {
+            expect(result).toMatchObject({
+              status: "failed",
+              reason: "agent_delegation_disabled",
+            });
+            expect(result.detail).toContain("Orchestrators may not delegate to agy");
+            expect(h.host.launch).not.toHaveBeenCalled();
+            expect(reviewAvailable).not.toHaveBeenCalled();
+            expect(
+              h.orchestration.ownedWorktrees("parent").every((tree) => tree.state === "unused"),
+            ).toBe(true);
+          }
+        }
+      } finally {
+        h.orchestration.disposeUnreadChildren();
+      }
+    },
+  );
+});
+
+it.each([true, false, undefined])(
+  "guards one-shot review before checkout adoption (setting %s)",
+  async (setting) => {
+    const h = fixture();
+    h.host.defaultAgent.mockReturnValue("agy");
+    h.host.blockAgyDelegation.mockReturnValue(setting);
+    try {
+      const result = await h.mutate("review", { pullRequest: 7 });
+      if (setting === false) {
+        expect(result.status).toBe("succeeded");
+        expect(h.host.adoptWorktree).toHaveBeenCalledOnce();
+      } else {
+        expect(result).toMatchObject({ status: "failed", reason: "agent_delegation_disabled" });
+        expect(h.host.adoptWorktree).not.toHaveBeenCalled();
+        expect(h.host.launch).not.toHaveBeenCalled();
+      }
+    } finally {
+      h.orchestration.disposeUnreadChildren();
+    }
+  },
+);
+
+it("advertises the live policy to remote orchestrators and refuses their launch calls", async () => {
+  const h = harness();
+  const remote = remoteOrchestratorControl(h.service, () => h.actor);
+  const whoami = async () => remotePublicResult(await remote("whoami", { delegationAgents: true }));
+  try {
+    expect(await remote("whoami", {})).toMatchObject({ type: "identity" });
+    expect(await remote("whoami", {})).not.toHaveProperty("delegationAgents");
+    expect(await remote("whoami", { delegationAgents: false })).toEqual({
+      type: "orchestrator-error",
+      error: "invalid_request",
+    });
+    expect(await whoami()).toMatchObject({
+      role: "orchestrator",
+      delegationAgents: ["claude", "codex", "copilot", "opencode", "pi"],
+    });
+    const tree = await h.mutate("create_worktree", { branch: "remote-parent-child" });
+    const result = await remote("launch", {
+      idempotencyKey: "remote-blocked",
+      worktreeId: tree.resultId,
+      agent: "agy",
+    });
+    expect(remotePublicResult(result)).toMatchObject({
+      status: "failed",
+      reason: "agent_delegation_disabled",
+    });
+    expect(h.host.launch).not.toHaveBeenCalled();
+    h.host.blockAgyDelegation.mockReturnValue(false);
+    expect(await whoami()).toMatchObject({
+      delegationAgents: ["claude", "codex", "agy", "copilot", "opencode", "pi"],
+    });
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
+});
+
+it("preserves a refusal when the preference changes before checkout adoption", async () => {
+  const h = fixture();
+  h.host.blockAgyDelegation.mockReturnValue(false);
+  h.host.adoptWorktree.mockImplementationOnce((_repository, _number, _unused, revalidate) => {
+    h.host.blockAgyDelegation.mockReturnValue(true);
+    revalidate();
+    throw new Error("A refused review must not reach checkout creation");
+  });
+  try {
+    expect(await h.mutate("review", { pullRequest: 7, agent: "agy" })).toMatchObject({
+      status: "failed",
+      reason: "agent_delegation_disabled",
+    });
+    expect(h.host.launch).not.toHaveBeenCalled();
+    expect(h.orchestration.ownedWorktrees("parent")).toEqual([]);
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
 });

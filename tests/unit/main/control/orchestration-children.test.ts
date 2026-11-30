@@ -67,6 +67,7 @@ describe("worktrees and children", () => {
       h.mutate("launch", { worktreeId: locationId(repo), agent: "claude" }),
     ).rejects.toThrow("not_found");
     const tree = await h.mutate("create_worktree", { branch: "prompted" });
+    h.host.blockAgyDelegation.mockReturnValue(false);
     await h.mutate("launch", {
       worktreeId: tree.resultId,
       agent: "agy",

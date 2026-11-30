@@ -469,6 +469,10 @@ is accepted; primary selection and other targets are ignored. Malformed or overs
 writes are ignored. Showing a hidden terminal or reconnecting never repeats old
 clipboard writes. This preference is available only in Settings, not config files.
 
+General offers **Orchestrators may not delegate to agy**, on by default. It
+applies immediately to new child or reviewer launches and automatic review-loop
+relaunches, on this computer and on registered hosts.
+
 General **Default agent** starts at None. It supplies omitted orchestration launch,
 one-shot review and review-loop agent parameters; explicit choices override it.
 Unavailable providers refuse without fallback. Config `defaultAgent` accepts a

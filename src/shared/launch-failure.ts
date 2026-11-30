@@ -2,6 +2,8 @@ import type { HostPressure } from "./host-pressure.d";
 /** Fixed diagnostics only: never carry host output or provider text. */
 export const launchReasons = {
   host_busy: "The host is busy. Wait and retry with a new idempotency key, or choose another host.",
+  agent_delegation_disabled:
+    'Settings → General → "Orchestrators may not delegate to agy" blocked this launch.',
   agent_disabled: "This agent is turned off in preflight.",
   agent_unavailable: "The local agent is not installed or discoverable.",
   remote_agent_unsupported: "This agent does not support remote launch attachments.",
@@ -33,6 +35,18 @@ export class LaunchFailure extends Error {
   ) {
     super(launchReasons[reason]);
   }
+}
+
+export function canDelegateAgent(agent: string | undefined, blockAgyDelegation: unknown): boolean {
+  return agent !== "agy" || blockAgyDelegation === false;
+}
+
+export function validateDelegatedAgent(
+  agent: string | undefined,
+  blockAgyDelegation: unknown,
+): void {
+  if (!canDelegateAgent(agent, blockAgyDelegation))
+    throw new LaunchFailure("agent_delegation_disabled");
 }
 
 export type LocalLaunchRefusalReason =

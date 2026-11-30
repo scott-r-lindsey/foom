@@ -18,7 +18,10 @@ export const history = (view: OrchestrationView | undefined) =>
 export const other = join(tmpdir(), "elsewhere");
 
 export function harness(
-  overrides: Pick<OrchestrationHost, "reviewSnapshot" | "unavailable"> = {},
+  overrides: Pick<
+    OrchestrationHost,
+    "reviewSnapshot" | "unavailable" | "worktreeHost" | "reviewAvailable"
+  > = {},
   board?: MessageBoard,
 ) {
   let limit = 4;
@@ -37,6 +40,7 @@ export function harness(
   });
   rows.set("parent", row("parent", repo, "main"));
   const host = {
+    blockAgyDelegation: vi.fn<() => boolean | undefined>(),
     defaultAgent: vi.fn<() => string | null>(() => "claude"),
     forge: {
       track: vi.fn(),

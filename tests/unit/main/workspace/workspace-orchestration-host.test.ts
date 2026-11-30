@@ -28,6 +28,7 @@ function hostFixture() {
     control: undefined,
     createChildWorktree: vi.fn(),
     defaultAgent: null,
+    blockAgyDelegation: true,
     defaultArguments: { claude: [], codex: [], agy: [] },
     input: vi.fn(),
     launchChild: vi.fn(),

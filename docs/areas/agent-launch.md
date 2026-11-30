@@ -36,6 +36,16 @@ stdout-only parsing and requires a successful exit. This enables Antigravity's
 `--prompt-interactive` gate when agy writes help to stderr, including initial child
 prompts and the fixed new-config-session greeting.
 
+### Antigravity delegation (#1407)
+
+Settings → General → **Orchestrators may not delegate to agy** starts on.
+The hub checks the resolved author and review provider for orchestrator launches
+before preparing credentials or terminals, including for registered SSH hosts.
+A one-shot review checks before creating its detached checkout. Automatic review
+steps check the provider they are about to launch. Human launches and an
+Antigravity orchestrator's ability to delegate to other providers are unaffected.
+See [orchestration admission](orchestration.md#antigravity-delegation-1407).
+
 ### Launch environment (#215)
 
 `src/main/setup/environment.ts` owns Environment settings. `environment.json` in user

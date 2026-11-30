@@ -1408,3 +1408,23 @@ test("concurrent permission edits cannot commit a scope the profile parser rejec
     level,
   );
 });
+
+test.each([undefined, "false", null, true, false])(
+  "loads the Antigravity delegation policy fail-closed (stored %j)",
+  async (blockAgyDelegation) => {
+    const root = await directory();
+    const file = path.join(root, "settings.json");
+    await writeFile(
+      file,
+      JSON.stringify({ version: 2, settings: { setupComplete: true, blockAgyDelegation } }),
+    );
+    const store = await SettingsStore.open(root);
+    expect(store.get()).toMatchObject({
+      setupComplete: true,
+      blockAgyDelegation: blockAgyDelegation !== false,
+    });
+    await store.update(parseSettingsPatch({ blockAgyDelegation: false }));
+    expect((await SettingsStore.open(root)).get().blockAgyDelegation).toBe(false);
+    expect(() => parseSettingsPatch({ blockAgyDelegation: "false" })).toThrow();
+  },
+);

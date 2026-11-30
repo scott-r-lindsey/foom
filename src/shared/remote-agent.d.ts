@@ -26,7 +26,13 @@ export interface RemoteAgentSpec {
   reviewSnapshot?: RemoteReviewSnapshot;
 }
 export type RemoteControlResult =
-  | { type: "identity"; alias: string; role: "child" | "orchestrator"; capabilities: string[] }
+  | {
+      type: "identity";
+      alias: string;
+      role: "child" | "orchestrator";
+      capabilities: string[];
+      delegationAgents?: string[];
+    }
   | { type: "orchestrator-result"; payload: string }
   | { type: "orchestrator-error"; error: string }
   | { type: "handoff"; seq: number; status: "done" | "blocked" | "failed"; timestamp: string }

@@ -146,3 +146,16 @@ it("publishes the complete bundled orchestrator playbook through paginated manua
     expect(text).toContain(phrase);
   dom.window.close();
 });
+
+it.each(["orchestration", "orchestrator-playbook"])(
+  "lists the live delegation providers in the control manual's %s section",
+  (section) => {
+    const manual = new Manual([{ id: section, heading: "Title", text: "Section text." }]);
+    expect(manual.read({ section }, ["claude", "codex"])).toMatchObject({
+      text: "Child and reviewer provider IDs for this profile: claude, codex.\n\nSection text.",
+    });
+    expect(manual.read({ section }, ["claude", "codex", "agy"])).toMatchObject({
+      text: "Child and reviewer provider IDs for this profile: claude, codex, agy.\n\nSection text.",
+    });
+  },
+);

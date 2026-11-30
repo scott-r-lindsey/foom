@@ -40,6 +40,10 @@ The [exact server/tool wording](../orchestration.md#pinned-server-and-tool-wordi
 
 ### Agent-neutral orchestrator playbook (#1201)
 
+Orchestrator `whoami` includes `delegationAgents`, the provider IDs allowed by
+the current Antigravity delegation preference. The control manual’s
+orchestration sections use the same list.
+
 Orchestrator discovery points to `manual({section: "orchestrator-playbook"})`;
 follow `nextPage` through the complete section. The bundled guide owns detailed
 launch/wait/CI/cleanup advice. Short server/tool/CLI pointers must not assume

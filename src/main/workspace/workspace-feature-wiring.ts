@@ -668,6 +668,9 @@ export function workspaceFeatureWiring(owner: WorkspaceContext): {
       get createChildWorktree() {
         return owner.createChildWorktree.bind(owner);
       },
+      get blockAgyDelegation() {
+        return owner.blockAgyDelegation;
+      },
       get defaultAgent() {
         return owner.defaultAgent;
       },

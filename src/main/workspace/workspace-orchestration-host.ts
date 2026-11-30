@@ -430,6 +430,7 @@ export function workspaceOrchestrationHost(caps: OrchestrationHostContext): Orch
       );
     },
     defaultAgent: () => caps.defaultAgent,
+    blockAgyDelegation: () => caps.blockAgyDelegation,
     bypassDefaults: (agent) => hasBypassArgument(agent, caps.defaultArguments[agent] ?? []),
     restoreWorktree: async (repository, path) => {
       const saved = remoteTree(path);

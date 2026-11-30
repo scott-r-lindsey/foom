@@ -92,6 +92,7 @@ export function childPostText(text: string): string {
         "checks not green",
         "worktree changed",
         "launch failed",
+        "agent_delegation_disabled",
         "resume unavailable",
         "stopped",
         "restored",

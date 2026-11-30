@@ -896,18 +896,22 @@ test("remote relay concurrency is bounded and duplicate pending call IDs close t
   expect(child.kill).toHaveBeenCalled();
 });
 
-test("final synchronous authority check can revoke a prepared launch before agent-start", async () => {
-  const agent = await remoteAgent();
-  agent.start.mockImplementationOnce(() => {
-    throw new Error("parent replaced");
-  });
-  child.message({ type: "agent-prepared", id: "one" });
-  await vi.advanceTimersByTimeAsync(0);
-  expect(agent.authorize).toHaveBeenCalledOnce();
-  expect(agent.start).toHaveBeenCalledOnce();
-  expect(child.messages).not.toContainEqual({ type: "agent-start", id: "one" });
-  expect(child.kill).toHaveBeenCalled();
-});
+test.each([new Error("parent replaced"), new LaunchFailure("agent_delegation_disabled")])(
+  "final synchronous authority check can revoke a prepared launch before agent-start: %s",
+  async (error) => {
+    const agent = await remoteAgent();
+    agent.start.mockImplementationOnce(() => {
+      throw error;
+    });
+    child.message({ type: "agent-prepared", id: "one" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(agent.authorize).toHaveBeenCalledOnce();
+    expect(agent.start).toHaveBeenCalledOnce();
+    expect(child.messages).not.toContainEqual({ type: "agent-start", id: "one" });
+    expect(child.kill).toHaveBeenCalled();
+    if (error instanceof LaunchFailure) expect(transport.launchFailure).toBe(error);
+  },
+);
 
 test("arbitrary artifact error text cannot select a trusted launch failure", async () => {
   transport.kill();

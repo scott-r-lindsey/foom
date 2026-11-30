@@ -171,7 +171,19 @@ export async function prepareRemoteAgent(
   const found = await hostDiscovery(model, shell, home, cancellation);
   if (bypassEnvironment(model, found.env, false).length)
     throw new Error("Remote child environment bypass is unavailable");
-  const endpoint = new AgentEndpoint(model.id, signal, call, true);
+  const endpoint = new AgentEndpoint(
+    model.id,
+    signal,
+    async (method, params) => {
+      if (method !== "whoami" || !request.orchestratorOrigin) return call(method, params);
+      // Older hubs reject the opt-in. Only the read-only identity request can fall back.
+      const identity = await call(method, { delegationAgents: true });
+      return identity.type === "orchestrator-error" && identity.error === "invalid_request"
+        ? call(method, params)
+        : identity;
+    },
+    true,
+  );
   try {
     await endpoint.listen();
     let setupState = "unavailable";

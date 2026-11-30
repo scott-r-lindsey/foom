@@ -20,7 +20,7 @@ export class ManualSectionError extends ControlError {
 export class Manual {
   constructor(private readonly sections: readonly Section[]) {}
 
-  read(input: unknown) {
+  read(input: unknown, delegationAgents?: readonly string[]) {
     const params = object(input);
     exact(params, ["section", "page"]);
     const id = params["section"];
@@ -42,7 +42,11 @@ export class Manual {
     const section = this.sections.find((entry) => entry.id === id);
     if (!section) throw new ManualSectionError(this.sections.map((entry) => entry.id));
     // Fixed code-point pages preserve non-BMP characters at page boundaries.
-    const characters = Array.from(section.text);
+    const guidance =
+      delegationAgents && (id === "orchestration" || id === "orchestrator-playbook")
+        ? `Child and reviewer provider IDs for this profile: ${delegationAgents.join(", ")}.\n\n`
+        : "";
+    const characters = Array.from(guidance + section.text);
     const start = page * (MANUAL_PAGE_SIZE / 2);
     if (start >= characters.length && page !== 0) throw new ControlError("invalid_request");
     const end = start + MANUAL_PAGE_SIZE / 2;

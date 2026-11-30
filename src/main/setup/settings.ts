@@ -92,6 +92,7 @@ export const DEFAULT_SETTINGS: Settings = freezeSettings({
   restoreSessions: true,
   showNewChildren: true,
   closeFinishedAgents: true,
+  blockAgyDelegation: true,
   wakeOrchestrator: false,
   wakeIntervalMinutes: 3,
   showNestedRepositoryNames: false,
@@ -162,6 +163,7 @@ export function parseSettingsPatch(value: unknown): SettingsPatch {
       (key === "setupComplete" ||
         key === "checkForUpdates" ||
         key === "wakeOrchestrator" ||
+        key === "blockAgyDelegation" ||
         key === "agyPluginOfferAnswered" ||
         key === "autoRemoveMergedWorktrees" ||
         key === "showPullRequests" ||
@@ -338,6 +340,7 @@ export class SettingsStore {
         }
         if (kept["restoreSessions"] !== undefined && typeof kept["restoreSessions"] !== "boolean")
           delete kept["restoreSessions"];
+        if (typeof kept["blockAgyDelegation"] !== "boolean") delete kept["blockAgyDelegation"];
         const autoRemove = kept["autoRemoveMergedWorktrees"];
         const legacyAutoRemove = Array.isArray(autoRemove);
         if (legacyAutoRemove) {

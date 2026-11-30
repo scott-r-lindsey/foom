@@ -700,3 +700,15 @@ it("pressure waiting remains bounded if the parent's child slots fill during the
     vi.useRealTimers();
   }
 });
+
+it("escalates a delegation refusal without retrying the review step", async () => {
+  const h = fixture();
+  vi.mocked(h.host.step).mockRejectedValue(new LaunchFailure("agent_delegation_disabled"));
+  await h.authorDone();
+  expect(h.loop.view("author")).toMatchObject({
+    phase: "escalated",
+    reason: "agent_delegation_disabled",
+  });
+  await h.sync();
+  expect(h.host.step).toHaveBeenCalledOnce();
+});

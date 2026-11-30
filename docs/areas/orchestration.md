@@ -81,6 +81,19 @@ The automatic #690 loop already uses the author's checkout after stopping the
 author; #1232 adds this explicit one-shot placement without altering loop phases.
 A separate #843 checkout remains appropriate while the author keeps working.
 
+## Antigravity delegation (#1407)
+
+Main applies the profile's **Orchestrators may not delegate to agy** preference
+to `launch` and `review`, including the configured default and any inherited
+reviewer. Missing or invalid settings enable the restriction. MCP, CLI and remote
+orchestrator calls share the hub's admission path, including for local and remote
+destinations. A refusal records `agent_delegation_disabled` and names the
+preference. Review effects check before reserving capacity for a new reviewer or
+resuming the author, and a refused step escalates the loop with that reason.
+Launch validation rechecks the live preference before spawning. Orchestrator
+`whoami.delegationAgents` and the control manual list provider IDs allowed by
+the preference. Provider and destination availability are checked at launch.
+
 ## Same-session resume and re-grant (#1081)
 
 A provider pause inside a live process leaves the grant and role intact. Host exit

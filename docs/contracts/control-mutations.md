@@ -172,6 +172,7 @@ logged. Ownership/grant refusals retain their existing control error semantics.
 | Code | Meaning |
 | --- | --- |
 | `host_busy` | Retryable host pressure refusal; wait and retry with a new key or choose another host |
+| `agent_delegation_disabled` | The profile’s **Orchestrators may not delegate to agy** preference blocked the launch. The result names the preference in `detail`. |
 | `agent_disabled` | Local agent disabled in Settings |
 | `agent_unavailable` | Local agent not installed or discoverable |
 | `remote_agent_unsupported` | Agent has no supported remote launch attachments |

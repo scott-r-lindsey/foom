@@ -131,6 +131,7 @@ export class Workspace {
           | "closeFinishedAgents"
           | "restoreSessions"
           | "defaultAgent"
+          | "blockAgyDelegation"
           | "codeFolder"
           | "concurrentChildren"
           | "wakeOrchestrator"

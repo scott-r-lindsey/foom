@@ -1,4 +1,5 @@
 import { agentPermissionLevel } from "./agent-permission-arguments";
+import { validAgentId } from "./providers/catalog";
 import { CHILD_GUIDANCE } from "./control-guidance";
 import { isChildInput } from "./child-input";
 import { ControlError, object as controlObject, exact as controlExact } from "./control-validation";
@@ -210,7 +211,7 @@ export function remoteControlResult(value: unknown): value is RemoteControlResul
   switch (value["type"]) {
     case "identity":
       return (
-        keys(value, ["type", "alias", "role", "capabilities"]) &&
+        keys(value, ["type", "alias", "role", "capabilities", "delegationAgents"]) &&
         typeof value["alias"] === "string" &&
         /^[a-f0-9-]{36}$/u.test(value["alias"]) &&
         Array.isArray(value["capabilities"]) &&
@@ -229,7 +230,12 @@ export function remoteControlResult(value: unknown): value is RemoteControlResul
               (method: unknown) =>
                 typeof method === "string" && REMOTE_ORCHESTRATOR_METHODS.includes(method),
             )) &&
-        new Set(value["capabilities"]).size === value["capabilities"].length
+        new Set(value["capabilities"]).size === value["capabilities"].length &&
+        (value["delegationAgents"] === undefined ||
+          (value["role"] === "orchestrator" &&
+            Array.isArray(value["delegationAgents"]) &&
+            value["delegationAgents"].every(validAgentId) &&
+            new Set(value["delegationAgents"]).size === value["delegationAgents"].length))
       );
     case "orchestrator-result":
       if (!keys(value, ["type", "payload"]) || !text(value["payload"], limit)) return false;
@@ -280,6 +286,7 @@ export function remotePublicResult(result: RemoteControlResult): unknown {
       alias: result.alias,
       role: result.role,
       capabilities: result.capabilities,
+      ...(result.delegationAgents ? { delegationAgents: result.delegationAgents } : {}),
       guidance:
         result.role === "child"
           ? CHILD_GUIDANCE

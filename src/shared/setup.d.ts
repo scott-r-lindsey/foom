@@ -24,6 +24,8 @@ export interface Settings {
   restoreSessions: boolean;
   showNewChildren: boolean;
   closeFinishedAgents: boolean;
+  /** Profile-only restriction on orchestrator launches. */
+  blockAgyDelegation: boolean;
   wakeOrchestrator: boolean;
   wakeIntervalMinutes: number;
   /** Starting, running and stopping children per orchestrator, integer 1–16. */

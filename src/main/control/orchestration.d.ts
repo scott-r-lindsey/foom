@@ -19,6 +19,7 @@ export interface OrchestrationHost {
     intent: () => Promise<void>,
   ): Promise<"sent" | "queued">;
   defaultAgent?(): string | null | undefined;
+  blockAgyDelegation?(): boolean | undefined;
   hosts?(refresh?: boolean): Promise<unknown>;
   remoteCheckout?(path: string, agent: AgentId): Promise<AgentLaunch["remoteCheckout"]>;
   worktreeHost?(path: string): string | undefined;

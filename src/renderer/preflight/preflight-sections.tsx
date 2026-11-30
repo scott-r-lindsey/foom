@@ -372,6 +372,16 @@ export function PreflightSections({
             }}
           />
         </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={state.settings.blockAgyDelegation}
+            onChange={(event) => {
+              save({ blockAgyDelegation: event.target.checked });
+            }}
+          />
+          <span>Orchestrators may not delegate to agy</span>
+        </label>
         <label className="concurrent-children">
           Default agent
           <select

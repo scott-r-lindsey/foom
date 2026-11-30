@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Principal } from "./types";
 import type { ControlService } from "./service";
-import { ControlError } from "../../shared/control-validation";
+import { ControlError, exact, object } from "../../shared/control-validation";
 import {
   remoteControlResult,
   REMOTE_ORCHESTRATOR_METHODS,
@@ -85,16 +85,37 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
       const connecting = method === "mcp_connected";
       if (!connecting && !capabilities.includes(method)) throw new ControlError("forbidden");
       release = service.reserve(principal);
+      let includeDelegationAgents = false;
+      if (method === "whoami") {
+        const identityParams = object(params);
+        exact(identityParams, ["delegationAgents"]);
+        if (
+          identityParams["delegationAgents"] !== undefined &&
+          identityParams["delegationAgents"] !== true
+        )
+          throw new ControlError("invalid_request");
+        includeDelegationAgents = identityParams["delegationAgents"] === true;
+      }
       const value = await service.call(principal, {
         version: 1,
         instanceId: service.instanceId,
         method: connecting ? "whoami" : method,
-        params,
+        params: includeDelegationAgents ? {} : params,
       });
       service.assertActive(principal);
       if (connecting) service.mcpConnected(principal);
-      if (connecting || method === "whoami")
-        return { type: "identity", alias, role: "orchestrator", capabilities };
+      if (connecting || method === "whoami") {
+        const delegationAgents = includeDelegationAgents
+          ? service.delegationAgents(principal)
+          : undefined;
+        return {
+          type: "identity",
+          alias,
+          role: "orchestrator",
+          capabilities,
+          ...(delegationAgents ? { delegationAgents } : {}),
+        };
+      }
       const result = { type: "orchestrator-result", payload: JSON.stringify(value) };
       if (!remoteControlResult(result)) throw new ControlError("capacity");
       return result;

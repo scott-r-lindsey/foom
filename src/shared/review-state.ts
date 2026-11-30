@@ -1,4 +1,5 @@
 import { reviewVerdict } from "./review-validation";
+import { launchReasons } from "./launch-failure";
 import { conversationId } from "./conversation";
 import { validAgentId } from "./providers/catalog";
 import type { ReviewState } from "./review";
@@ -77,6 +78,7 @@ export function isReviewState(value: unknown): value is ReviewState {
           "checks not green",
           "worktree changed",
           "launch failed",
+          "agent_delegation_disabled",
           "resume unavailable",
           "stopped",
           "restored",
@@ -98,6 +100,8 @@ export function reviewLabel(state: ReviewState): string {
     case "clean":
       return "Review clean";
     case "escalated":
+      if (state.reason === "agent_delegation_disabled")
+        return launchReasons.agent_delegation_disabled;
       return `Escalated: ${state.reason ?? "stopped"}`;
   }
 }

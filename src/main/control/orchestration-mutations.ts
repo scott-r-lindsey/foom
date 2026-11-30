@@ -1,14 +1,17 @@
 import { hostAlias, hostBranch } from "../../shared/registered-hosts";
-import { LaunchFailure } from "../../shared/launch-failure";
+import {
+  canDelegateAgent,
+  LaunchFailure,
+  validateDelegatedAgent,
+} from "../../shared/launch-failure";
 import { selectionInput, validateSelection } from "../../node-common/launch-selection";
 import { ApplicationError } from "../../shared/application-errors";
 import { RemovalError } from "../workspace/worktree-outcome";
 import type { RemovalReason } from "../workspace/worktree-outcome";
 import { reviewOptions, orchestrationAgent } from "../../shared/review-validation";
 import { AUTHOR_REVIEW_BRIEF, reviewerBrief } from "./review-loops";
-import { agentProvider } from "../agents/providers/registry";
+import { agentProvider, agentProviders, knownAgentId } from "../agents/providers/registry";
 import { createHash } from "node:crypto";
-import { knownAgentId } from "../agents/providers/registry";
 import { ControlError, exact, identifier } from "../../shared/control-validation";
 import { locationId, metadataName } from "./metadata";
 import { OrchestrationAuthority } from "./orchestration-authority";
@@ -64,10 +67,18 @@ function publicOperation(operation: Operation): Operation {
 
 /** Worktree and child mutations, with shared authority and operation history. */
 export class OrchestrationMutations extends OrchestrationAuthority {
+  delegationAgents(): string[] {
+    const blocked = this.host.blockAgyDelegation?.();
+    return agentProviders()
+      .map(({ id }) => id)
+      .filter((id) => canDelegateAgent(id, blocked));
+  }
+
   protected async createWorktree(
     actor: Principal,
     params: Record<string, unknown>,
     operations: Operations,
+    validateLaunch?: () => void,
   ): Promise<Operation> {
     exact(params, ["idempotencyKey", "branch", "pullRequest", "review", "host"]);
     const host = params["host"];
@@ -105,6 +116,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     parent.creating++;
     this.note(parent, this.entry(operation, label));
     try {
+      validateLaunch?.();
       const unused = [...parent.worktrees.values()].filter((tree) => tree.state === "unused");
       const tree =
         number === undefined
@@ -115,6 +127,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
               unused,
               (path) => {
                 this.parent(actor);
+                validateLaunch?.();
                 if (path === undefined && this.unused(parent) + parent.creating > WORKTREE_LIMIT)
                   throw new ControlError("capacity");
                 if (
@@ -206,7 +219,11 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     if (!operation.created) return publicOperation(operation);
     const label = `PR #${String(number)}`;
     this.note(parent, this.entry(operation, label));
+    const validate = () => {
+      validateDelegatedAgent(agent, this.host.blockAgyDelegation?.());
+    };
     try {
+      validate();
       const author = authorId === undefined ? undefined : this.own(parent, authorId);
       if (authorId !== undefined && !author) throw new ControlError("not_found");
       const tree = author
@@ -219,8 +236,11 @@ export class OrchestrationMutations extends OrchestrationAuthority {
               idempotencyKey: `review-tree-${operation.operationId}`,
             },
             operations,
+            validate,
           );
       this.parent(actor);
+      if ("reason" in tree && tree.reason === "agent_delegation_disabled")
+        throw new LaunchFailure(tree.reason);
       if (tree.status !== "succeeded" || !tree.resultId) throw new ControlError("unavailable");
       const prompt =
         reviewerBrief(number, post).replace(
@@ -246,12 +266,12 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         true,
         authorId,
       );
-      if (launched.reason === "host_busy") {
+      if (launched.reason === "host_busy" || launched.reason === "agent_delegation_disabled") {
         const record = await operations.finish(
           actor,
           operation.operationId,
           "failed",
-          "host_busy",
+          launched.reason,
           null,
           undefined,
           launched.pressure,
@@ -273,6 +293,16 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     } catch (error) {
       if (error instanceof ControlError)
         return this.refuse(actor, parent, operations, operation, label, error.code);
+      if (error instanceof LaunchFailure && error.reason === "agent_delegation_disabled") {
+        const record = await operations.finish(
+          actor,
+          operation.operationId,
+          "failed",
+          error.reason,
+        );
+        this.note(parent, this.entry(record, label));
+        return record;
+      }
       return this.finish(actor, parent, operations, operation, label, "indeterminate");
     }
   }
@@ -325,8 +355,17 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     )
       throw new ControlError("invalid_request");
     if (review) validateSelection(agentProvider(review.agent).model, review);
+    const delegationAllowed = () => {
+      const blocked = this.host.blockAgyDelegation?.();
+      return canDelegateAgent(agent, blocked) && canDelegateAgent(review?.agent, blocked);
+    };
+    const validateDelegation = () => {
+      if (!delegationAllowed()) throw new LaunchFailure("agent_delegation_disabled");
+    };
+    const admitted = delegationAllowed();
     if (
       review &&
+      admitted &&
       this.host.reviewAvailable &&
       !(await this.host.reviewAvailable(
         review.agent,
@@ -358,6 +397,16 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const parent = this.parent(actor);
     const tree = parent.worktrees.get(worktreeId);
     const label = metadataName(tree?.branch ?? worktreeId);
+    if (!admitted || !delegationAllowed()) {
+      const record = await operations.finish(
+        actor,
+        operation.operationId,
+        "failed",
+        "agent_delegation_disabled",
+      );
+      this.note(parent, this.entry(record, label));
+      return record;
+    }
     if (!tree) return this.refuse(actor, parent, operations, operation, label, "not_found");
     if (host !== undefined && this.host.worktreeHost?.(tree.path) !== host)
       return this.refuse(actor, parent, operations, operation, label, "not_found");
@@ -440,6 +489,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         throw new ControlError("pr_binding_unresolved");
       if (authorId !== undefined && snapshot?.clean !== true)
         throw new ControlError("review_worktree_changed");
+      validateDelegation();
       if (review) tree.review = review;
       const id = await this.host.launch(
         actor.terminalId,
@@ -477,6 +527,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
             : {}),
           validate: () => {
             parentCurrent();
+            validateDelegation();
             const current = operations.lookup(actor, { operationId: operation.operationId });
             if (current.status !== "running") throw new ControlError("forbidden");
             this.parent(actor);

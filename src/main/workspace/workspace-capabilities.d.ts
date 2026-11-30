@@ -307,6 +307,7 @@ export interface ExecutionEventsContext {
 export interface OrchestrationHostContext {
   readonly wakeIdle: (id: string) => boolean;
   readonly defaultAgent: string | null;
+  readonly blockAgyDelegation: boolean;
   readonly launchAgent: WorkspaceMethods["launchAgent"];
   readonly busyWorktrees: Set<string>;
   readonly checkoutHolds: CheckoutHolds;

@@ -76,6 +76,7 @@ export class ControlService {
           | "childRead"
           | "childEvents"
           | "dispatcherHandoff"
+          | "delegationAgents"
         >
       >,
     private readonly connectionChanged: (
@@ -273,9 +274,10 @@ export class ControlService {
       }
       case "manual":
         if (actor.role === "cli") throw new ControlError("forbidden");
-        return bundledManual().read(params);
-      case "whoami":
+        return bundledManual().read(params, this.delegationAgents(actor));
+      case "whoami": {
         exact(params, []);
+        const delegationAgents = this.delegationAgents(actor);
         return {
           ...actor,
           guidance: roleGuidance(actor),
@@ -284,6 +286,7 @@ export class ControlService {
           name: metadataName(basename(actor.worktree)),
           removalReasons,
           launchReasons,
+          ...(delegationAgents ? { delegationAgents } : {}),
           capabilities: this.capabilities(actor),
           tools: this.capabilities(actor).map((name) => ({
             name,
@@ -302,6 +305,7 @@ export class ControlService {
               : {}),
           })),
         };
+      }
       case "sessions":
       case "session_state": {
         const result = this.metadata.read(actor, request["method"], params);
@@ -372,6 +376,10 @@ export class ControlService {
     } catch {
       return false;
     }
+  }
+
+  delegationAgents(actor: Principal): string[] | undefined {
+    return actor.role === "orchestrator" ? this.orchestration?.delegationAgents?.() : undefined;
   }
 
   /** Granted methods. Orchestration methods need a main-granted orchestrator principal. */

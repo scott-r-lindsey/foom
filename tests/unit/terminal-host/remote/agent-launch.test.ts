@@ -1,4 +1,5 @@
 import * as snapshots from "../../../../src/terminal-host/remote/review-snapshot";
+import type { RemoteControlResult } from "../../../../src/shared/remote-agent";
 import type { HookSignal } from "../../../../src/shared/hooks";
 import {
   remotePiExtension,
@@ -65,8 +66,20 @@ test.skipIf(process.platform === "win32")(
     const origin = "https://example.test/project.git";
     const prompt = "- Review the fixture.";
     const parent = { ...spec, worktree: spec.repository, orchestratorOrigin: origin, prompt };
+    const identity: RemoteControlResult = {
+      type: "identity",
+      alias: "11111111-1111-4111-8111-111111111111",
+      role: "orchestrator",
+      capabilities: ["whoami", "sessions", "session_state"],
+    };
+    const expanded = { ...identity, delegationAgents: ["claude", "codex"] };
+    const relay = vi
+      .fn<(method: string, params: unknown) => Promise<RemoteControlResult>>()
+      .mockResolvedValueOnce(expanded)
+      .mockResolvedValueOnce({ type: "orchestrator-error", error: "invalid_request" })
+      .mockResolvedValueOnce(identity);
     const prepare = (profile?: string) =>
-      prepareRemoteAgent(parent, "/fixture/shell", home, () => {}, call, undefined, profile);
+      prepareRemoteAgent(parent, "/fixture/shell", home, () => {}, relay, undefined, profile);
     await expect(prepare()).rejects.toMatchObject({ reason: "remote_worktree_unavailable" });
     vi.mocked(hostProbe).mockResolvedValueOnce("https://example.test/foreign.git\n");
     await expect(prepare("fixture")).rejects.toMatchObject({
@@ -82,6 +95,16 @@ test.skipIf(process.platform === "win32")(
         prompt,
     ]);
     expect(prepared.spec.args.join(" ")).toContain("__create_worktree");
+    prepared.endpoint.activate();
+    const whoami = () =>
+      endpointRequest("/call", { method: "whoami", params: {} }, prepared.endpoint.env());
+    await expect(whoami()).resolves.toEqual(expanded);
+    await expect(whoami()).resolves.toEqual(identity);
+    expect(relay.mock.calls).toEqual([
+      ["whoami", { delegationAgents: true }],
+      ["whoami", { delegationAgents: true }],
+      ["whoami", {}],
+    ]);
   },
 );
 test.skipIf(process.platform === "win32")(

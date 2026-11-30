@@ -220,6 +220,10 @@ export class ReviewLoops {
     void this.advance(loop)
       .catch((error: unknown) => {
         if (this.finished(loop)) return;
+        if (error instanceof LaunchFailure && error.reason === "agent_delegation_disabled") {
+          this.finish(loop, error.reason);
+          return;
+        }
         if (error instanceof LaunchFailure && error.reason === "host_busy") {
           loop.pressureSince ??= this.now();
           if (this.now() - loop.pressureSince < 5 * 60_000) {

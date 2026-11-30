@@ -103,6 +103,7 @@ export class WorkspaceContext {
   concurrentChildren = 4;
   showNewChildren = true;
   defaultAgent: string | null = null;
+  blockAgyDelegation = true;
   codeFolder: string | null = null;
   private dispatcher: ControlRuntime["dispatcher"];
   defaultArguments = EMPTY_AGENT_ARGUMENTS;
@@ -603,6 +604,7 @@ export class WorkspaceContext {
           | "closeFinishedAgents"
           | "restoreSessions"
           | "defaultAgent"
+          | "blockAgyDelegation"
           | "codeFolder"
           | "concurrentChildren"
           | "wakeOrchestrator"
@@ -619,6 +621,7 @@ export class WorkspaceContext {
     this.concurrentChildren = settings.concurrentChildren ?? 4;
     this.showNewChildren = settings.showNewChildren ?? true;
     this.defaultAgent = settings.defaultAgent ?? null;
+    this.blockAgyDelegation = settings.blockAgyDelegation !== false;
     this.codeFolder = settings.codeFolder ?? null;
     this.orchestration.configureWake(
       settings.wakeOrchestrator ?? false,

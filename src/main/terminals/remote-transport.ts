@@ -759,7 +759,13 @@ export class RemoteTransport extends EventEmitter {
                     this.send({ type: "agent-start", id: value.id });
                   }
                 })
-                .catch(() => {
+                .catch((error: unknown) => {
+                  if (
+                    connection === this.connection &&
+                    !this.opened &&
+                    error instanceof LaunchFailure
+                  )
+                    this.launchFailure ??= error;
                   this.retireConnection(connection, "failure");
                 });
             } else if (value.type === "agent-ready") {

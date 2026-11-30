@@ -9,6 +9,7 @@ import { automationFixture } from "./automation-helpers";
 function fixture() {
   const h = automationFixture();
   const host = {
+    blockAgyDelegation: vi.fn<() => boolean | undefined>(),
     terminals: vi.fn<OrchestrationHost["terminals"]>(() => [h.row]),
     reviewSnapshot: vi.fn(() => Promise.resolve({ head: "head", digest: "same" })),
     stop: vi.fn(() => Promise.resolve(true)),
@@ -236,5 +237,40 @@ it.each([true, false])(
     );
     expect(h.reservation.release).toHaveBeenCalledOnce();
     expect(h.reservation.attach).not.toHaveBeenCalled();
+  },
+);
+
+it.each([true, false])(
+  "rechecks delegation before allocating a review-loop participant (reviewer %s)",
+  async (reviewer) => {
+    const h = fixture();
+    if (reviewer) h.state.agent = "agy";
+    else h.row.agent = "agy";
+    await expect(h.effects.step("author", reviewer, "continue")).rejects.toMatchObject({
+      reason: "agent_delegation_disabled",
+    });
+    expect(h.authority.reserve).not.toHaveBeenCalled();
+    expect(h.host.launch).not.toHaveBeenCalled();
+
+    h.host.blockAgyDelegation.mockReturnValue(false);
+    h.host.saveHandoffs.mockImplementationOnce(() => {
+      h.host.blockAgyDelegation.mockReturnValue(true);
+      return Promise.resolve();
+    });
+    await expect(h.effects.step("author", reviewer, "continue")).rejects.toMatchObject({
+      reason: "agent_delegation_disabled",
+    });
+    expect(h.host.launch).not.toHaveBeenCalled();
+    expect(h.reservation.release).toHaveBeenCalledOnce();
+    expect(h.owned.note).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: "failed",
+        reason: "agent_delegation_disabled",
+      }),
+    );
+
+    h.host.blockAgyDelegation.mockReturnValue(false);
+    await expect(h.effects.step("author", reviewer, "continue")).resolves.toBe("reviewer");
+    expect(h.host.launch.mock.calls[0]?.[4]).toBe("agy");
   },
 );

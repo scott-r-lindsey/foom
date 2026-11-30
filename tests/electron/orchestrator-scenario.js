@@ -26,6 +26,7 @@ async function runOrchestratorScenario(context, cliOnly, phase) {
   // Match macOS's longer temporary paths and smaller content viewport in the
   // packaged cleanup case, including on Linux, so removal disclosures wrap.
   const compactCleanup = cliOnly && phase === "cleanup";
+  const captureDelegation = phase === "agy-prompt" && process.env.FOOM_UI_SCREENSHOTS === "1";
   const root = await mkdtemp(
     path.join(
       tmpdir(),
@@ -205,7 +206,10 @@ process.stdout.write("FOOM_AGENT_READY`,
           },
         }
       : {}),
-    args: [`--user-data-dir=${path.join(root, "user-data")}`],
+    args: [
+      `--user-data-dir=${path.join(root, "user-data")}`,
+      ...(captureDelegation ? ["--force-device-scale-factor=2"] : []),
+    ],
     env: {
       HOME: home,
       PATH: phase === "decisions" ? [bin, "/usr/bin", "/bin"].join(path.delimiter) : bin,
@@ -936,17 +940,81 @@ process.stdout.write("FOOM_AGENT_READY`,
   }
 
   if (phase === "agy-prompt") {
+    // The parent is agy and was launched by the human with the default restriction enabled.
+    await openSettingsScreen(page);
+    const blockDelegation = page.getByRole("checkbox", {
+      name: "Orchestrators may not delegate to agy",
+    });
+    await expect(blockDelegation).toBeChecked();
+    const identity = async () => (await call(parent.controlToken, "whoami")).body.result;
+    assert.ok(!(await identity()).delegationAgents.includes("agy"));
+    assert.ok((await identity()).delegationAgents.includes("claude"));
+    await assert.rejects(
+      page.evaluate(() => window.desktop.saveSetup({ blockAgyDelegation: "false" })),
+    );
+    await expect(blockDelegation).toBeChecked();
     const tree = await call(parent.controlToken, "create_worktree", {
       idempotencyKey: "agy-help-tree",
       branch: "child-agy-help",
     });
     assert.equal(tree.body.result.status, "succeeded", JSON.stringify(tree.body));
-    const launched = await call(parent.controlToken, "launch", {
-      idempotencyKey: "agy-help-launch",
-      worktreeId: tree.body.result.resultId,
-      agent: "agy",
-      prompt: "Summarize the README",
-    });
+    const launch = (idempotencyKey) =>
+      call(parent.controlToken, "launch", {
+        idempotencyKey,
+        worktreeId: tree.body.result.resultId,
+        agent: "agy",
+        prompt: "Summarize the README",
+      });
+    const refused = await launch("agy-help-refused");
+    assert.equal(refused.body.result.status, "failed");
+    assert.equal(refused.body.result.reason, "agent_delegation_disabled");
+    assert.match(refused.body.result.detail, /Orchestrators may not delegate to agy/);
+    assert.equal(existsSync(`${credentials}.child-agy-help`), false);
+    if (captureDelegation) {
+      for (const name of [
+        "account-service",
+        "browser-extension",
+        "checkout-api",
+        "design-system",
+        "developer-docs",
+        "event-consumer",
+        "integration-tests",
+        "inventory-sync",
+        "mobile-client",
+        "release-tools",
+        "search-index",
+        "web-dashboard",
+      ]) {
+        const directory = path.join(root, name);
+        await mkdir(directory);
+        isolatedGit(["init", "-q", "-b", "main"], { cwd: directory });
+        isolatedGit(["commit", "-q", "--allow-empty", "-m", "Initialize fixture"], {
+          cwd: directory,
+        });
+        await app.evaluate(({ dialog }, directory) => {
+          dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
+        }, directory);
+        await page.evaluate(() => window.desktop.addRepository());
+      }
+      await sizeTileBoard(app, page, 1600, 1000);
+      await page.waitForFunction(() => innerHeight === 1000 && devicePixelRatio === 2);
+      await page.getByRole("button", { name: "Expand web-dashboard" }).waitFor();
+      for (const theme of ["light", "dark"]) {
+        await page.evaluate(
+          (theme) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${theme}` }),
+          theme,
+        );
+        await page.waitForFunction(
+          (theme) => matchMedia(`(prefers-color-scheme: ${theme})`).matches,
+          theme,
+        );
+        await blockDelegation.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: evidencePath(`review-1407/settings-${theme}.png`) });
+      }
+    }
+    await blockDelegation.uncheck();
+    await expect.poll(async () => (await identity()).delegationAgents.includes("agy")).toBe(true);
+    const launched = await launch("agy-help-launch");
     assert.equal(launched.body.result.status, "succeeded", JSON.stringify(launched.body));
     await expect.poll(() => existsSync(`${credentials}.child-agy-help`)).toBe(true);
     const child = await read("child-agy-help");

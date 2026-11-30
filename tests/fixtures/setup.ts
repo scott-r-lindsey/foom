@@ -16,6 +16,7 @@ export function setupState(
       restoreSessions: true,
       showNewChildren: true,
       closeFinishedAgents: true,
+      blockAgyDelegation: true,
       wakeOrchestrator: false,
       wakeIntervalMinutes: 3,
       showNestedRepositoryNames: false,

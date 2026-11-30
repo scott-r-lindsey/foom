@@ -1,4 +1,4 @@
-import { LaunchFailure } from "../../shared/launch-failure";
+import { LaunchFailure, validateDelegatedAgent } from "../../shared/launch-failure";
 import { randomUUID } from "node:crypto";
 import { ControlError } from "../../shared/control-validation";
 import type { Operations } from "./operations";
@@ -21,6 +21,7 @@ export class ReviewEffects {
       | "launch"
       | "terminals"
       | "bypassDefaults"
+      | "blockAgyDelegation"
       | "saveHandoffs"
       | "place"
     >,
@@ -112,12 +113,14 @@ export class ReviewEffects {
     const state = this.reviews().view(authorId);
     const author = this.host.terminals().find((row) => row.id === authorId);
     if (!tree || !author || !state) throw new ControlError("not_found");
-    if (!this.authority.capacity(actor)) return undefined;
     const agent = reviewer ? state.agent : author.agent;
+    validateDelegatedAgent(agent, this.host.blockAgyDelegation?.());
+    if (!this.authority.capacity(actor)) return undefined;
     let operation: Operation | undefined;
     const validate = () => {
       if (operation) operations.lookup(actor, { operationId: operation.operationId });
       owned.validate();
+      validateDelegatedAgent(agent, this.host.blockAgyDelegation?.());
       if (!this.reviews().reviewReady(authorId)) throw new ControlError("conflict");
       const current = this.reviews().view(authorId);
       if (
@@ -189,12 +192,16 @@ export class ReviewEffects {
       return id;
     } catch (error) {
       if (!reviewer) reservation.exited(true);
-      if (operation && error instanceof LaunchFailure && error.reason === "host_busy") {
+      if (
+        operation &&
+        error instanceof LaunchFailure &&
+        (error.reason === "host_busy" || error.reason === "agent_delegation_disabled")
+      ) {
         const record = await operations.finish(
           actor,
           operation.operationId,
           "failed",
-          "host_busy",
+          error.reason,
           null,
           undefined,
           error.pressure,

@@ -5,7 +5,8 @@ import { ControlError, exact, identifier } from "../../shared/control-validation
 import type { Action, Operation, Principal, Reason, Status, StoredOperation } from "./types";
 
 function failureDetail(reason: Reason): { detail?: string } {
-  if (reason === "origin-auth") return { detail: launchReasons[reason] };
+  if (reason === "origin-auth" || reason === "agent_delegation_disabled")
+    return { detail: launchReasons[reason] };
   if (reason === "dispatcher_capacity")
     return { detail: "The dispatcher has reached its limit of 128 retained orchestrators." };
   const entry = Object.entries(removalReasons).find(([code]) => code === reason);

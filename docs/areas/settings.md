@@ -177,6 +177,12 @@ T-0 and Settings → Forges share this service and `ForgeRuntime.hostStatus`.
 No forge probe runs before T-0 during first run. Git alone also guards repository
 selection and setup completion; these guards never probe forge CLIs.
 
+### Antigravity delegation (#1407)
+
+`blockAgyDelegation` is a profile-only boolean that defaults to true, including
+when an existing profile omits it or stores an invalid value. Main only accepts
+boolean updates from Settings → General. Agent-editable config cannot set it.
+
 ### Update preference (#603)
 
 `checkForUpdates` is a profile-only boolean defaulting to true, excluded from
