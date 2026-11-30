@@ -168,6 +168,7 @@ export class SessionOwner {
     return retained.map((entry) => {
       if (!entry.parentId || ids.has(entry.parentId)) return entry;
       const row = { ...entry };
+      if (row.running && !row.remote) row.delegated = true;
       delete row.parentId;
       return row;
     });
@@ -299,6 +300,7 @@ export class SessionOwner {
       if (row.closeState) row.closeState = "failed";
       delete row.sharedReview;
       delete row.running;
+      delete row.delegated;
       delete row.recovered;
       delete row.remoteCheckout;
       delete row.orchestrator;
@@ -350,6 +352,9 @@ export class SessionOwner {
             handoffs: this.deps.orchestration.handoffs.entries(entry.id),
             ...(restoring && saved?.orchestrator ? { orchestrator: saved.orchestrator } : {}),
             ...(parentId ? { parentId } : {}),
+            ...(!parentId && restoring && !entry.remote && (saved?.parentId || saved?.delegated)
+              ? { delegated: true as const }
+              : {}),
             running: restoring || !entry.exited,
             ...(role?.role === "orchestrator" && role.active && identity !== undefined
               ? {

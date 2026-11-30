@@ -375,6 +375,17 @@ export function workspaceOrchestrationHost(caps: OrchestrationHostContext): Orch
             await caps.sessions.save();
           }
           return id;
+        } catch (error) {
+          if (
+            retained &&
+            step?.authorId &&
+            error instanceof LaunchFailure &&
+            error.reason === "agent_delegation_disabled"
+          )
+            retained = !(await caps.checkoutHolds.clearReviewIntent(step.authorId, hold, () =>
+              caps.sessions.save(),
+            ));
+          throw error;
         } finally {
           if (!retained) hold.release();
         }

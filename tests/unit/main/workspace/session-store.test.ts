@@ -151,6 +151,10 @@ test("round trips running state and main-owned roles, discarding invented capabi
 
 test.each([
   { running: "true" },
+  { running: true, delegated: false },
+  { running: false, delegated: true },
+  { running: true, delegated: true, remote: true },
+  { running: true, delegated: true, agent: "shell", conversationId: undefined, branch: null },
   { parentId: "bad/id" },
   { parentId: record.id },
   { agent: "shell", conversationId: undefined, parentId: "parent" },
@@ -570,6 +574,7 @@ test.each(["duplicate worktrees", "an excessive unused budget"])(
       permissionLevel: "workspace",
       bypass: false,
       reviewer: true,
+      delegated: true,
     });
     expect(restored[2]?.orchestrator).toEqual(other.orchestrator);
     expect(restored[3]?.parentId).toBe(other.id);

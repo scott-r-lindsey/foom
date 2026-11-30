@@ -505,6 +505,7 @@ export class WorkspaceContext {
             state: null,
           };
           delete row.running;
+          delete row.delegated;
           delete row.recovered;
           delete row.remoteCheckout;
           delete row.parentId;
@@ -547,11 +548,11 @@ export class WorkspaceContext {
         }
         // A saved child is still an automatic delegation if its parent link could not be restored.
         const validateRestart =
-          entry.parentId === undefined
-            ? undefined
-            : () => {
+          entry.parentId || entry.delegated
+            ? () => {
                 validateDelegatedAgent(entry.agent, this.blockAgyDelegation);
-              };
+              }
+            : undefined;
         validateRestart?.();
         return this.startExisting(
           entry.repository,

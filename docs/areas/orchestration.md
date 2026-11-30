@@ -95,7 +95,9 @@ dispatching Git's checkout creation. Launch validation checks it again before
 spawning, including during automatic restart of a saved local child.
 Orchestrator `whoami.delegationAgents`, MCP launch and review selectors, and the
 control manual list provider IDs allowed by the preference. Provider and
-destination availability are checked at launch.
+destination availability are checked for new launches. Retrying a recorded
+launch with the same input and idempotency key replays its result before
+probing reviewer availability.
 
 ## Same-session resume and re-grant (#1081)
 

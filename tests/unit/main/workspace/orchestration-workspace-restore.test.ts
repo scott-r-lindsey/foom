@@ -130,7 +130,16 @@ it("restores running parents and owned children with new launches and retains hi
   await workspace.dispose();
 });
 
-it.each([undefined, true, false, "before spawn", "unverified parent"] as const)(
+const savedAgyRestoreCases = [
+  undefined,
+  true,
+  false,
+  "before spawn",
+  "unverified parent",
+  "missing parent",
+  "persisted without parent",
+] as const;
+it.each(savedAgyRestoreCases)(
   "applies the current agy policy to automatic child restart (%s)",
   async (setting) => {
     const { readSessions } = await import("../../../../src/main/workspace/session-store");
@@ -157,7 +166,12 @@ it.each([undefined, true, false, "before spawn", "unverified parent"] as const)(
           history: [],
         },
       },
-      { ...savedChild, parentId: "parent" },
+      {
+        ...savedChild,
+        ...(setting === "persisted without parent"
+          ? { delegated: true }
+          : { parentId: setting === "missing parent" ? "absent" : "parent" }),
+      },
       { ...savedChild, id: "human-agy", worktree: repo.path, conversationId: "human-agy" },
     ]);
     deps.sessions = {
@@ -199,6 +213,9 @@ it.each([undefined, true, false, "before spawn", "unverified parent"] as const)(
         exited: true,
         conversationId: "saved-agy",
       });
+      expect(
+        workspace.snapshot().terminals.find(({ id }) => id === "agy-child"),
+      ).not.toHaveProperty("delegated");
     }
   },
 );

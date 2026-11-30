@@ -558,9 +558,10 @@ it.each([false, true])(
   },
 );
 
-it.each(["intent", "lease", "none"])(
-  "durably holds shared review across %s save failures",
+it.each(["intent", "lease", "none", "policy", "policy cleanup failure"])(
+  "settles the shared-review intent for %s",
   async (failure) => {
+    const refusedByPolicy = failure === "policy" || failure === "policy cleanup failure";
     const original = { head: "a".repeat(40), digest: "b".repeat(64), clean: true };
     vi.spyOn(reviewSnapshots, "reviewSnapshot").mockResolvedValue(original);
     const forge = new ForgeTracking(
@@ -592,6 +593,12 @@ it.each(["intent", "lease", "none"])(
       load: vi.fn(() => Promise.resolve([...persisted])),
       save: vi.fn((entries: readonly StoredSession[]) => {
         if (
+          failure === "policy cleanup failure" &&
+          persisted.some((entry) => entry.sharedReview?.intent) &&
+          !entries.some((entry) => entry.sharedReview)
+        )
+          return Promise.reject(new Error("fixture disk failure"));
+        if (
           entries.some(
             (entry) =>
               entry.sharedReview &&
@@ -610,6 +617,12 @@ it.each(["intent", "lease", "none"])(
       forge,
       terminals: { ...deps.terminals, childInput },
     });
+    if (refusedByPolicy)
+      workspace.configure({
+        hooks: false,
+        agents: { claude: true, agy: true },
+        blockAgyDelegation: false,
+      });
     await orchestrate(workspace);
     const operations = new Operations(
       () => Promise.resolve(),
@@ -643,9 +656,47 @@ it.each(["intent", "lease", "none"])(
     if (!launchImplementation) throw new Error("Missing launcher");
     launch.mockImplementation(async (request) => {
       intentSnapshots.push(structuredClone(persisted));
+      if (refusedByPolicy)
+        workspace.configure({
+          hooks: false,
+          agents: { claude: true, agy: true },
+          blockAgyDelegation: true,
+        });
       return launchImplementation(request);
     });
-    const review = call("review", { pullRequest: 7, authorId, agent: "claude" });
+    const review = call("review", {
+      pullRequest: 7,
+      authorId,
+      agent: refusedByPolicy ? "agy" : "claude",
+    });
+    if (refusedByPolicy) {
+      try {
+        expect(await review).toMatchObject({
+          status: "failed",
+          reason: "agent_delegation_disabled",
+        });
+        expect(
+          intentSnapshots[0]?.find((entry) => entry.id === authorId)?.sharedReview,
+        ).toMatchObject({
+          intent: true,
+        });
+        expect(workspace.snapshot().terminals.map(({ id }) => id)).toEqual(["parent", authorId]);
+        const prompt = call("prompt", { id: authorId, text: "resume" });
+        expect(persisted.some((entry) => entry.sharedReview)).toBe(
+          failure === "policy cleanup failure",
+        );
+        if (failure === "policy") {
+          expect(await prompt).toMatchObject({ status: "succeeded" });
+          expect(childInput).toHaveBeenCalledOnce();
+        } else {
+          await expect(prompt).rejects.toThrow("conflict");
+          expect(childInput).not.toHaveBeenCalled();
+        }
+      } finally {
+        await workspace.dispose();
+      }
+      return;
+    }
     if (failure === "none") {
       expect(await review).toMatchObject({ status: "succeeded" });
       expect(persisted.some((entry) => entry.sharedReview && !entry.sharedReview.intent)).toBe(

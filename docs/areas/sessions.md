@@ -59,9 +59,11 @@ reattach existing daemon PTYs through [profile-scoped recovery](hosts.md#persist
 
 The Antigravity delegation preference applies to automatic startup launches of
 saved local children even if their parent link cannot be restored. Main checks
-the preference before launch preparation and again before spawning. A refused
-child remains dormant with its conversation ID for manual Resume. Reattaching
-an existing remote PTY does not launch a new process.
+the preference before launch preparation and again before spawning. A pending
+local restart retains private delegation provenance if a missing or refused
+parent's link is removed. This provenance confers no child authority. A refused
+child remains dormant with its conversation ID for manual Resume. Reattaching an
+existing remote PTY does not launch a new process.
 
 An unavailable child worktree check, such as a Git timeout or unreachable SSH
 host, keeps the saved parent link and any recorded worktree identity for a later

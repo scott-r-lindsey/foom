@@ -362,37 +362,39 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const validateDelegation = () => {
       if (!delegationAllowed()) throw new LaunchFailure("agent_delegation_disabled");
     };
-    const admitted = delegationAllowed();
-    if (
-      review &&
-      admitted &&
-      this.host.reviewAvailable &&
-      !(await this.host.reviewAvailable(
-        review.agent,
-        this.parent(actor).worktrees.get(worktreeId)?.path,
-      ))
-    )
-      throw new ControlError("invalid_request");
     const prompt =
       params["prompt"] === undefined
         ? undefined
         : text(params["prompt"], review ? REVIEW_PROMPT_BYTES : PROMPT_BYTES);
-    const operation = await operations.begin(
-      actor,
-      "launch",
-      key,
-      JSON.stringify([
-        worktreeId,
-        agent,
-        prompt ?? null,
-        params["review"] ?? null,
-        selection,
-        host ?? null,
-        params["pullRequest"] ?? null,
-        authorId ?? null,
-      ]),
+    const input = JSON.stringify([
       worktreeId,
-    );
+      agent,
+      prompt ?? null,
+      params["review"] ?? null,
+      selection,
+      host ?? null,
+      params["pullRequest"] ?? null,
+      authorId ?? null,
+    ]);
+    const replay = operations.replay(actor, "launch", key, input, worktreeId);
+    if (replay) return publicOperation(await replay);
+    const admitted = delegationAllowed();
+    if (review && admitted && this.host.reviewAvailable) {
+      try {
+        if (
+          !(await this.host.reviewAvailable(
+            review.agent,
+            this.parent(actor).worktrees.get(worktreeId)?.path,
+          ))
+        )
+          throw new ControlError("invalid_request");
+      } catch (error) {
+        const concurrent = operations.replay(actor, "launch", key, input, worktreeId);
+        if (concurrent) return publicOperation(await concurrent);
+        if (delegationAllowed()) throw error;
+      }
+    }
+    const operation = await operations.begin(actor, "launch", key, input, worktreeId);
     if (!operation.created) return publicOperation(operation);
     const parent = this.parent(actor);
     const tree = parent.worktrees.get(worktreeId);

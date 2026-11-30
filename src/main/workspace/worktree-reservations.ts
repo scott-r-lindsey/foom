@@ -54,6 +54,25 @@ export class CheckoutHolds {
     this.retainReview(id, hold, baseline);
   }
 
+  /** Clear a refused launch's saved intent before its caller releases the checkout. */
+  async clearReviewIntent(
+    id: string,
+    hold: CheckoutHold,
+    save: () => Promise<void>,
+  ): Promise<boolean> {
+    const review = this.reviews.get(id);
+    if (review?.hold !== hold || !review.baseline.intent) return false;
+    this.reviews.delete(id);
+    try {
+      await save();
+      return true;
+    } catch {
+      this.reviews.set(id, review);
+      console.error("Unable to clear refused shared review intent");
+      return false;
+    }
+  }
+
   releaseReview(id: string): void {
     const review = this.reviews.get(id);
     this.reviews.delete(id);

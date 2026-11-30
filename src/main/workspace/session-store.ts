@@ -81,6 +81,7 @@ function parseSessions(value: unknown, recoverWorktreeClaims = false): StoredSes
       sourceSession,
       config,
       running,
+      delegated,
       orchestrator,
       parentId,
       providerOrigin,
@@ -138,6 +139,8 @@ function parseSessions(value: unknown, recoverWorktreeClaims = false): StoredSes
       (config !== undefined &&
         (config !== true || home !== undefined || repository !== worktree || branch !== null)) ||
       (running !== undefined && typeof running !== "boolean") ||
+      (delegated !== undefined &&
+        (delegated !== true || running !== true || agent === "shell" || remote)) ||
       (parentId !== undefined &&
         (!conversationId(parentId) || parentId === id || agent === "shell")) ||
       !conversationId(id) ||
@@ -218,6 +221,7 @@ function parseSessions(value: unknown, recoverWorktreeClaims = false): StoredSes
       ...(savedRemote(remoteCheckout) ? { remoteCheckout: { ...remoteCheckout } } : {}),
       ...(objectPlacement(placement) ? { placement } : {}),
       ...(running === undefined ? {} : { running }),
+      ...(delegated === true ? { delegated: true as const } : {}),
       ...(role === undefined ? {} : { orchestrator: role }),
       ...(parentId === undefined ? {} : { parentId }),
       ...(home === true ? { home: true } : {}),
@@ -236,8 +240,11 @@ function parseSessions(value: unknown, recoverWorktreeClaims = false): StoredSes
       ...(conversation === undefined ? {} : { conversationId: conversation }),
     };
   });
-  for (const row of sessions)
-    if (row.parentId && refusedParents.has(row.parentId)) delete row.parentId;
+  for (const row of sessions) {
+    if (!row.parentId || !refusedParents.has(row.parentId)) continue;
+    if (row.running && !row.remote) row.delegated = true;
+    delete row.parentId;
+  }
   return sessions;
 }
 
@@ -281,6 +288,7 @@ export class SessionStore {
           review,
           sharedReview,
           running,
+          delegated,
           orchestrator,
           parentId,
         }) => ({
@@ -289,6 +297,7 @@ export class SessionStore {
           review,
           sharedReview,
           running,
+          delegated,
           orchestrator,
           parentId,
           ...(closeState ? { closeState } : {}),

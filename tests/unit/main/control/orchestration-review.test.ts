@@ -1223,3 +1223,69 @@ it("preserves a refusal when the preference changes before checkout adoption", a
     h.orchestration.disposeUnreadChildren();
   }
 });
+
+it("replays a stored policy refusal before checking reviewer availability", async () => {
+  const reviewAvailable = vi.fn(() => Promise.resolve(false));
+  const h = harness({ reviewAvailable });
+  try {
+    const tree = await h.mutate("create_worktree", { branch: "feature" });
+    const request = {
+      worktreeId: tree.resultId,
+      agent: "claude",
+      review: { agent: "agy" },
+      idempotencyKey: "policy-refused",
+    };
+    const refused = await h.call("launch", request);
+    expect(refused).toMatchObject({ status: "failed", reason: "agent_delegation_disabled" });
+    h.host.blockAgyDelegation.mockReturnValue(false);
+    await expect(h.call("launch", request)).resolves.toEqual(refused);
+    await expect(
+      h.call("operation_status", { idempotencyKey: request.idempotencyKey }),
+    ).resolves.toEqual(refused);
+    await expect(h.call("launch", { ...request, prompt: "changed" })).rejects.toThrow("conflict");
+    expect(reviewAvailable).not.toHaveBeenCalled();
+    await expect(h.call("launch", { ...request, idempotencyKey: "new" })).rejects.toThrow(
+      "invalid_request",
+    );
+    expect(reviewAvailable).toHaveBeenCalledOnce();
+    expect(h.host.launch).not.toHaveBeenCalled();
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
+});
+
+it.each(["unavailable", "probe error"])(
+  "replays a policy refusal recorded during a reviewer probe that reports %s",
+  async (outcome) => {
+    const probe = Promise.withResolvers<boolean>();
+    const probing = Promise.withResolvers<boolean>();
+    const h = harness({
+      reviewAvailable: () => {
+        probing.resolve(true);
+        return probe.promise;
+      },
+    });
+    h.host.blockAgyDelegation.mockReturnValue(false);
+    try {
+      const tree = await h.mutate("create_worktree", { branch: "feature" });
+      const request = {
+        worktreeId: tree.resultId,
+        agent: "claude",
+        review: { agent: "agy" },
+        idempotencyKey: "policy-race",
+      };
+      const first = h.call("launch", request);
+      await probing.promise;
+      h.host.blockAgyDelegation.mockReturnValue(true);
+      const refused = await h.call("launch", request);
+      expect(refused).toMatchObject({ status: "failed", reason: "agent_delegation_disabled" });
+      h.host.blockAgyDelegation.mockReturnValue(false);
+      if (outcome === "probe error") probe.reject(new ControlError("unavailable"));
+      else probe.resolve(false);
+      await expect(first).resolves.toEqual(refused);
+      expect(h.host.launch).not.toHaveBeenCalled();
+    } finally {
+      h.orchestration.disposeUnreadChildren();
+    }
+  },
+);

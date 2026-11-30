@@ -322,7 +322,10 @@ checkout. Ignored build output may remain.
 
 The baseline persists as private session metadata. Restart restores the lease
 before session launches and automatically resumes neither participant in that
-checkout. Review does not restart automatically. Close still verifies the saved
+checkout. If the Antigravity delegation preference refuses the reviewer before
+spawn, main clears the saved intent before releasing the checkout. A failed
+intent write or removal preserves the hold for recovery. Review does not restart
+automatically. Close still verifies the saved
 baseline. Worktree identities and snapshots are evidence to recheck, never restored
 process or orchestration authority. These safeguards coordinate Foom operations;
 they do not sandbox another local process or prevent direct human terminal input.

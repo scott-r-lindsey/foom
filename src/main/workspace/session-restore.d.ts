@@ -37,6 +37,8 @@ export interface StoredSession extends WorkspaceTerminal {
   recovered?: true;
   handoffs?: readonly Handoff[];
   running?: boolean;
+  /** Automatic launch provenance for a local child whose parent link was discarded. */
+  delegated?: true;
   orchestrator?: {
     identity: string;
     /** This parent tile's checkout identity, distinct from the repository root. */
