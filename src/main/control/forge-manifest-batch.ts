@@ -1,7 +1,7 @@
 import type { ForgeManifest, ForgeBatchPlan, ForgeCheckResult } from "../../shared/forge-plugin";
 import type { ForgeMatch, ForgeObservation, ForgeRemote, ForgeTransport } from "./forge.d";
 import { expandForgeBatchQuery } from "../../shared/forge-batch-query";
-import { expandForgeArguments, forgeJson } from "./forge-execution";
+import { expandForgeArguments, forgeJson, ForgeOutputLimitError } from "./forge-execution";
 import { requiredContextProgress } from "./forge-required-contexts";
 import { forgeBranch, forgeTitle, forgeWebUrl, pullRequest } from "./forge";
 import {
@@ -282,7 +282,8 @@ export async function manifestForgeBatch(
     const argv = batchArguments(manifest, remote, matches);
     const value = forgeJson(await transport(argv), plan.command);
     return parseManifestBatch(value, manifest, plan, remote, matches, defaultBranch);
-  } catch {
+  } catch (error) {
+    if (error instanceof ForgeOutputLimitError) throw error;
     return undefined;
   }
 }

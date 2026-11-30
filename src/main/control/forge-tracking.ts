@@ -7,6 +7,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { atomicPrivate, privateDirectory, verifyPrivate } from "../../node-common/private-files";
 import { forgeBranch, forgeWebUrl, pullRequest } from "./forge";
+import { ForgeOutputLimitError } from "./forge-execution";
 import type {
   AttentionCheckObservation,
   ForgeInspection,
@@ -32,6 +33,7 @@ interface Entry extends ForgeWorktree {
   decisionSuperseded?: true;
   readonly observationWaiters: Map<symbol, number>;
   followUp?: boolean;
+  batchLimit?: number;
   remote?: string;
   number?: number;
   pr?: PullRequest;
@@ -272,6 +274,7 @@ export class ForgeTracking {
       delete entry.binding;
       delete entry.restored;
       delete entry.followUp;
+      delete entry.batchLimit;
       entry.due = 0;
     }
     this.changed();
@@ -340,6 +343,7 @@ export class ForgeTracking {
       (entry.binding !== undefined && entry.binding !== provider.binding) ||
       (entry.restored && entry.binding === undefined && !provider.acceptLegacyBinding)
     ) {
+      delete entry.batchLimit;
       delete entry.number;
       delete entry.prBranch;
       delete entry.pr;
@@ -725,6 +729,7 @@ export class ForgeTracking {
         continue;
       }
       if (entry.remote !== undefined && entry.remote !== remote) {
+        delete entry.batchLimit;
         delete entry.number;
         delete entry.prBranch;
         delete entry.pr;
@@ -765,15 +770,28 @@ export class ForgeTracking {
       );
     }
     const requests = [...byBranch.values()];
-    const size = provider.batchSize?.(requests) ?? requests.length;
+    const size = Math.min(
+      provider.batchSize?.(requests) ?? requests.length,
+      ...rows.map((entry) => entry.batchLimit ?? requests.length),
+    );
     const matches = requests.slice(0, Math.max(1, size));
     const keys = new Set(matches.map((request) => request.branch));
     const selected = rows.filter((entry) => keys.has(entry.prBranch ?? entry.branch));
     const revisions = new Map(rows.map((entry) => [entry, entry.refresh]));
     const heads = new Map(rows.map((entry) => [entry, entry.inspectedHead]));
     const observation = ++this.observation;
-    const result = await provider.batch?.(matches).catch(() => undefined);
+    const sample = await provider
+      .batch?.(matches)
+      .catch((error: unknown) => (error instanceof ForgeOutputLimitError ? error : undefined));
+    const outputLimited = sample instanceof ForgeOutputLimitError;
+    const result = outputLimited ? undefined : sample;
     if (this.stopped() || generation !== this.generation || this.pauses.size > 0) return;
+    if (outputLimited && matches.length > 1) {
+      // Keep the current due order and try a smaller prefix on the next serial tick.
+      const limit = Math.floor(matches.length / 2);
+      for (const entry of rows) entry.batchLimit = limit;
+      return;
+    }
     const remaining = rows.filter((entry) => !selected.includes(entry) && entry.available);
     const running =
       result &&
@@ -792,11 +810,14 @@ export class ForgeTracking {
               entry.pr.requiredChecks === "unknown"),
         ));
     const hasMatches = result && (result.size > 0 || remaining.some((entry) => entry.pr));
-    // A failed chunk is a failed repository read. Preserve the shared backoff and
-    // hide every stale observation instead of letting a due suffix retry next tick.
-    const failures = result ? 0 : Math.min(Math.max(...rows.map((entry) => entry.failures)) + 1, 5);
-    for (const entry of rows) entry.failures = failures;
-    for (const entry of result ? selected : rows) {
+    // A singleton that cannot fit must not starve other PRs. Other failures
+    // retain repository-wide backoff and hide every stale observation.
+    const affected = outputLimited ? selected : rows;
+    const failures = result
+      ? 0
+      : Math.min(Math.max(...affected.map((entry) => entry.failures)) + 1, 5);
+    for (const entry of affected) entry.failures = failures;
+    for (const entry of result ? selected : affected) {
       if (this.entries.get(entry.path) !== entry || (!this.enabled && !entry.orchestrator))
         continue;
       const previous = entry.available

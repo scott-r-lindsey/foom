@@ -1267,6 +1267,115 @@ it("revalidates the sampled chunk without publishing observations for unselected
   expect(tracker.read(tree.repository, second.path)).toBeUndefined();
 });
 
+it("recovers red required checks across serial chunks when a bound GitHub batch exceeds the output cap", async () => {
+  const trees = Array.from({ length: 8 }, (_, index) => ({
+    ...tree,
+    path: join(root, `child-${String(index)}`),
+    branch: `child-${String(index)}`,
+  }));
+  const required = "Quality gate";
+  const checks = Array.from({ length: 100 }, (_, index) => ({
+    __typename: "CheckRun",
+    isRequired: index === 0,
+    name: index === 0 ? required : `optional-${String(index)}`.padEnd(240, "x"),
+    checkSuite: { app: { databaseId: 42 } },
+    status: "COMPLETED",
+    conclusion: index === 0 ? "FAILURE" : "SUCCESS",
+  }));
+  const sizes: number[] = [];
+  let oversizedNumber = 0;
+  const provider = manifestForgeProvider(
+    githubManifest,
+    { host: "github.com", project: "o/r" },
+    (argv) => {
+      const query = argv.find((arg) => arg.startsWith("query=")) ?? "";
+      const aliases = [...query.matchAll(/(p\d+): pullRequest\(number: (\d+)\)/gu)];
+      sizes.push(aliases.length);
+      const rows = aliases.map(([, alias, number]): [string, object] => [
+        alias ?? "",
+        {
+          number: Number(number),
+          headRefName: trees[Number(number) - 1]?.branch,
+          headRefOid: pending.headSha,
+          state: "OPEN",
+          isCrossRepository: false,
+          headRepository: { nameWithOwner: "o/r" },
+          foomRequiredCheckPolicy: {
+            refUpdateRule: null,
+            branchProtectionRule: {
+              requiresStatusChecks: true,
+              requiredStatusChecks: [{ context: required, app: null }],
+            },
+            rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+          },
+          commits: {
+            nodes: [
+              {
+                commit: {
+                  oid: pending.headSha,
+                  statusCheckRollup: {
+                    contexts: { pageInfo: { hasNextPage: false }, nodes: checks },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ]);
+      const stdout = JSON.stringify({
+        data: { repository: { defaultBranchRef: { name: "main" }, ...Object.fromEntries(rows) } },
+      });
+      const oversized = aliases.some(([, , number]) => Number(number) === oversizedNumber);
+      return Promise.resolve({
+        code: 0,
+        stdout: oversized ? stdout.padEnd(256 * 1024 + 1) : stdout,
+        stderr: "",
+      });
+    },
+  );
+  let now = 100;
+  const tracker = new ForgeTracking(
+    directory,
+    () => Promise.resolve("https://github.com/o/r"),
+    vi.fn(),
+    () => provider,
+    () => now,
+  );
+  trackers.push(tracker);
+  for (const [index, child] of trees.entries()) tracker.track(child, index + 1);
+
+  await tracker.poll();
+  expect(sizes).toEqual([8]);
+  await tracker.poll();
+  expect(sizes).toEqual([8, 4]);
+  await tracker.poll();
+  expect(sizes).toEqual([8, 4, 4]);
+  for (const child of trees) {
+    const checks = tracker.readAttentionChecks(child.repository, child.path);
+    expect(checks?.requiredChecks).toBe("failure");
+    expect(checks?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
+  }
+
+  now += 120000;
+  await tracker.poll();
+  expect(sizes).toEqual([8, 4, 4, 4]);
+
+  oversizedNumber = 5;
+  const oversized = trees[4];
+  const healthy = trees[5];
+  if (!oversized || !healthy) throw new Error("Missing fixture checkouts");
+  await tracker.poll();
+  await tracker.poll();
+  await tracker.poll();
+  expect(sizes.slice(-3)).toEqual([4, 2, 1]);
+  expect(tracker.readAttentionChecks(oversized.repository, oversized.path)).toBeUndefined();
+  await tracker.poll();
+  expect(sizes.slice(-4)).toEqual([4, 2, 1, 1]);
+  expect(tracker.readAttentionChecks(healthy.repository, healthy.path)?.requiredChecks).toBe(
+    "failure",
+  );
+});
+
 it("keeps repository cadence across chunks with active, settled and absent PRs", async () => {
   let capacity = 2;
   const h = batched(20000, () => capacity);

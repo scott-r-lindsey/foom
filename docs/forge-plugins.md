@@ -195,7 +195,7 @@ are inert, and pager values must be `cat` or empty; no executable command values
 Do not permit credential, PATH, endpoint, proxy, loader or Foom capability overrides
 from manifests. Foom retains CLI-owned authentication in the inherited environment,
 scrubs Foom/session capabilities and closes stdin. Neither argv nor logs receive
-tokens. Every process has a 10-second deadline and 256 KiB per-output-stream cap;
+tokens. Every process has a 10-second deadline and 256 KiB combined stdout/stderr cap;
 kill/reap on overflow/timeout. A sample has at most eight processes and 80 seconds,
 including auth/display; no retries inside it. Shutdown/revocation cancels and reaps.
 
@@ -385,9 +385,11 @@ hostile manifest cannot relax Foom's fork, same-repository or advertised
 default-branch refusals. No real forge CLI or network is used.
 
 The scheduler measures exact expanded requests, sends one bounded prefix per
-serial tick and leaves unsampled work due. A failed chunk hides the repository’s
-stale observations and applies shared repository backoff, so its unsampled suffix
-cannot immediately retry the failed read. Minima only slow regular polling;
+serial tick and leaves unsampled work due. A batch that exceeds the output cap
+halves the repository's prefix limit for the next tick. A singleton that still
+exceeds the cap becomes unavailable and backs off individually. Other failed
+chunks hide the repository’s stale observations and apply shared repository
+backoff, including to the unsampled suffix. Minima only slow regular polling;
 discovery binding still follows on the next tick. Single-PR display reads use the
 manifest's optional separate command; identity, head, state and ownership must still
 match. Display command failures, including timeout/auth failure, omit enrichment
@@ -395,7 +397,7 @@ without changing status. Registry, executable or checkout invalidation still ret
 the whole sample. The display command has a separate ten-second deadline after the
 status sample's ten-second execution budget; cancellation still kills and reaps its process tree.
 Board batches keep one query and derive optional title/source/URL from that verified
-response, without per-PR processes or changes to batch sizing/cadence.
+response, without a separate display process for each PR.
 
 ## JSON mapping and check reduction
 

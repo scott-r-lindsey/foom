@@ -9,9 +9,12 @@ Configured copies use the same interpreter. Main owns fork/same-repository and
 default-branch refusals, exact enabled host assignments, auth/executable validation,
 cancellation and publication checks. The batch plan composes GraphQL ASTs with
 branch variables, numeric bindings and separate all/required check reductions.
-Large requests run as bounded prefixes on successive serial ticks. A failed chunk
-hides stale observations and backs off the whole repository, including its
-unsampled suffix. Manifest minima
+Large requests run as bounded prefixes on successive serial ticks. When a chunk
+exceeds the output cap, the tracker halves the prefix for subsequent ticks in
+that repository. A single PR that exceeds the cap becomes unavailable and backs
+off while the tracker continues sampling other PRs. Other failed chunks hide
+stale observations and back off the whole repository, including the unsampled
+suffix. Manifest minima
 only slow regular polls; #516's discovery follow-up, adaptive cadence and budgets
 are preserved. Optional display enrichment cannot change verified status; checks-meaning metadata
 is published and persisted with observations. See [the forge contract](../forge-plugins.md).

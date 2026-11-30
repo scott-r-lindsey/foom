@@ -17,7 +17,7 @@ import type {
   ForgeSelection,
 } from "./forge-lifecycle-types";
 import { manifestForgeProvider } from "./forge-interpreter";
-import { expandForgeArguments } from "./forge-execution";
+import { expandForgeArguments, ForgeOutputLimitError } from "./forge-execution";
 import { executeForge, ForgeExecutionError, resolveForgeExecutable } from "./forge-process";
 
 function authFailure(stdout: string, stderr: string): boolean {
@@ -79,6 +79,7 @@ export class ForgeLifecycle {
       cache: Map<string, { until: number; value: T }>,
       read: (provider: ForgeProvider) => Promise<T>,
       branches?: readonly string[],
+      propagateBatchOverflow = false,
     ): Promise<T | undefined> => {
       const completion: { finish?: () => void } = {};
       const finished = new Promise<void>((resolve) => {
@@ -96,7 +97,11 @@ export class ForgeLifecycle {
       const { plugin, remote, context } = selection;
       let directory: string | undefined;
       let remainingMs = this.timeoutMs;
-      const execution: { expired: boolean; failure?: ForgeExecutionError } = { expired: false };
+      let reading = false;
+      const execution: {
+        expired: boolean;
+        failure?: ForgeExecutionError | ForgeOutputLimitError;
+      } = { expired: false };
       const assertCurrent = () => {
         if (controller.signal.aborted)
           throw new ForgeExecutionError(execution.expired ? "timeout" : "cancelled");
@@ -185,7 +190,9 @@ export class ForgeLifecycle {
           } catch (error) {
             if (optionalDisplay) throw error;
             execution.failure =
-              error instanceof ForgeExecutionError ? error : new ForgeExecutionError("unavailable");
+              error instanceof ForgeExecutionError || error instanceof ForgeOutputLimitError
+                ? error
+                : new ForgeExecutionError("unavailable");
             throw execution.failure;
           } finally {
             if (commandTimeout) clearTimeout(commandTimeout);
@@ -208,6 +215,7 @@ export class ForgeLifecycle {
           if (this.auth.size >= 1000) this.auth.clear();
           this.auth.set(authKey, Date.now() + this.cacheMs);
         }
+        reading = true;
         const value = await read(
           manifestForgeProvider(plugin.manifest, remote, transport, selection.defaultBranch),
         );
@@ -232,6 +240,8 @@ export class ForgeLifecycle {
           : error instanceof ForgeExecutionError
             ? error.state
             : "unavailable";
+        if (propagateBatchOverflow && reading && error instanceof ForgeOutputLimitError)
+          throw error;
         return undefined;
       } finally {
         selection.signal?.removeEventListener("abort", cancel);
@@ -270,6 +280,7 @@ export class ForgeLifecycle {
           this.batches,
           async (p) => p.batch?.(matches),
           matches.map((match) => match.branch),
+          true,
         ),
     };
   }

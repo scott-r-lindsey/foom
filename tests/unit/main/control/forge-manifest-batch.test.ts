@@ -1,3 +1,4 @@
+import { ForgeOutputLimitError } from "../../../../src/main/control/forge-execution";
 import { manifestBatchSize } from "../../../../src/main/control/forge-manifest-batch";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
@@ -416,10 +417,10 @@ it("fails closed on missing rows, partial GraphQL data and invalid or oversized 
   ] satisfies ForgeMatch[][])
     expect(await forge.batch?.(selected)).toBeUndefined();
   expect(run).not.toHaveBeenCalled();
-  for (const stdout of ["{", " ".repeat(256 * 1024 + 1)]) {
-    run.mockResolvedValue({ code: 0, stdout, stderr: "" });
-    expect(await forge.batch?.(matches)).toBeUndefined();
-  }
+  run.mockResolvedValue({ code: 0, stdout: "{", stderr: "" });
+  expect(await forge.batch?.(matches)).toBeUndefined();
+  run.mockResolvedValue({ code: 0, stdout: " ".repeat(256 * 1024), stderr: "x" });
+  await expect(forge.batch?.(matches)).rejects.toBeInstanceOf(ForgeOutputLimitError);
   run.mockRejectedValue(new Error("offline"));
   expect(await forge.batch?.(matches)).toBeUndefined();
   expect(

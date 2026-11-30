@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { ForgeOutputLimitError } from "../../../../src/main/control/forge-execution";
 import { ForgeLifecycle } from "../../../../src/main/control/forge-lifecycle";
 import { parseForgeManifest } from "../../../../src/shared/forge-manifest";
 import github from "../../../../src/shared/bundled-forges/github.json";
@@ -50,7 +51,7 @@ if ((state.hang && args[0] !== 'auth') || (state.displayHang && args.at(-1)?.inc
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {stdio: 'inherit'});
   fs.writeFileSync(process.env.PIDS, JSON.stringify([process.pid, child.pid]));
   setInterval(() => {}, 1000);
-} else if (state.overflow) process.stdout.write('x'.repeat(300000));
+} else if (state.overflow || (state.batchOverflow && args[0] === 'api')) process.stdout.write('x'.repeat(300000));
 else if (args[0] === 'auth') {
   if (state.auth) { process.stderr.write('secret-token ' + state.auth); process.exit(state.authCode ?? 1); }
 } else if (state.forbidden) { process.stderr.write('HTTP 403 Forbidden secret-token'); process.exit(1); }
@@ -210,6 +211,20 @@ posix("rejects malformed/oversized CLI output without publishing it", async () =
   }
   expect(lifecycle.state()).toBe("unavailable");
 });
+
+posix(
+  "reports a batch output limit separately from an oversized authentication response",
+  async () => {
+    const { lifecycle, selection, update } = await fixture();
+    const provider = lifecycle.provider(selection);
+    const matches = [{ branch: "feature", number: 42 }];
+    await update({ overflow: true });
+    expect(await provider.batch?.(matches)).toBeUndefined();
+    await update({ batchOverflow: true });
+    await expect(provider.batch?.(matches)).rejects.toBeInstanceOf(ForgeOutputLimitError);
+    expect(lifecycle.state()).toBe("unavailable");
+  },
+);
 
 posix(
   "revalidates exact bytes before execution, cached reads, and publication after a mid-run edit",
