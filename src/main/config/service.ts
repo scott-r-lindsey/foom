@@ -657,10 +657,17 @@ export class ConfigService {
     parsed: ParsedThemeFile,
   ): Promise<ThemeSnapshot | undefined> {
     const snapshot = await this.serial(async () => {
-      // The library reads before joining this queue. A config scan may already
-      // have reviewed a newer edit, so an old snapshot must not clear its hold
-      // or replace the profile's approval baseline.
-      const bytes = await settle(this.files.read(`${file}/theme.json`), null);
+      // The library reads before joining this queue. Recheck catalog admission
+      // and bytes so a delayed review cannot supersede a newer config scan.
+      const catalog = await settle(this.catalogForTheme(file), null);
+      if (!catalog) return;
+      let bytes: Buffer | null;
+      try {
+        bytes = await this.files.read(`${file}/theme.json`, catalog);
+      } catch (error) {
+        if (error instanceof ThemeFolderError) return;
+        bytes = null;
+      }
       if (bytes && decode(bytes) === text) {
         const candidate = readPalette(text, parsed);
         await this.reviewThemeValue(file, candidate);
@@ -807,11 +814,21 @@ export class ConfigService {
     this.appliedThemes.set(file, candidate);
   }
 
+  private async catalogForTheme(file: string) {
+    const kind = themeKind(file);
+    if (!kind) return null;
+    const folder = THEME_FOLDERS[kind];
+    const { identity, entries } = await readThemeCatalog(this.files.path(folder));
+    const name = file.slice(folder.length + 1);
+    const entry = entries.find((entry) => entry.name === name);
+    if (!entry) return null;
+    if (!entry.isDirectory()) throw new ThemeValidationError("$", "unsafe-file");
+    return identity;
+  }
+
   private async readCatalogTheme(file: string): Promise<Buffer | null> {
-    const { entries } = await readThemeCatalog(this.files.path("themes"));
-    const name = file.slice("themes/".length);
-    if (!entries.some((entry) => entry.name === name)) return null;
-    return this.files.read(`${file}/theme.json`);
+    const catalog = await this.catalogForTheme(file);
+    return catalog ? this.files.read(`${file}/theme.json`, catalog) : null;
   }
 
   private async readSelection(

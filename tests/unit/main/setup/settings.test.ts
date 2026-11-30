@@ -1408,3 +1408,28 @@ test("concurrent permission edits cannot commit a scope the profile parser rejec
     level,
   );
 });
+
+test("legacy flat approvals leave room for folder approvals when a profile reopens", async () => {
+  const dir = await directory();
+  const themeDigests = Object.fromEntries(
+    Array.from({ length: 100 }, (_, index) => [`themes/old-${String(index)}.json`, "a".repeat(64)]),
+  );
+  const existing = { paletteDigest: "b".repeat(64) };
+  await writeFile(
+    path.join(dir, "settings.json"),
+    JSON.stringify({
+      version: 2,
+      settings: {},
+      themeDigests: { ...themeDigests, "themes/existing": existing },
+    }),
+  );
+  const store = await SettingsStore.open(dir);
+  const approved = { paletteDigest: "c".repeat(64) };
+  const config = JSON.stringify({ kind: "settings", interfaceTheme: "user:sky" });
+  await store.setConfigBaseline("d".repeat(64), config, { file: "themes/sky", digest: approved });
+  const reopened = await SettingsStore.open(dir);
+  expect(reopened.configText()).toBe(config);
+  expect(reopened.themeDigest("themes/sky")).toEqual(approved);
+  expect(reopened.themeDigest("themes/existing")).toEqual(existing);
+  expect(reopened.themeDigest("themes/old-0.json")).toBeNull();
+});

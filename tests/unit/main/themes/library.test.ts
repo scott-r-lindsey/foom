@@ -133,7 +133,7 @@ test("refuses flat themes, nested directories and over-budget folders whole", as
 });
 
 test.skipIf(process.platform === "win32")(
-  "confines symlinks and retains a previously valid replaced file",
+  "rejects outside symlinks and accepts an in-folder manifest alias",
   async () => {
     const { library, folder, root } = await fixture();
     const file = join(folder, "good/theme.json");
@@ -143,12 +143,19 @@ test.skipIf(process.platform === "win32")(
     await rm(file);
     await symlink(join(root, "outside.json"), file);
     await library.reload();
-    expect(library.snapshot().interface).toHaveLength(1);
+    expect(library.snapshot().interface).toHaveLength(0);
     expect(library.snapshot().errors[0]?.reason).toBe("unsafe-file");
+    await rm(file);
+    await symlink(join(folder, "good", "missing.json"), file);
+    await library.reload();
+    expect(library.snapshot()).toMatchObject({
+      interface: [],
+      errors: [{ file: "good/theme.json", reason: "unsafe-file" }],
+    });
     await put(join(folder, "link", "inside.json"), JSON.stringify(valid()));
     await symlink(join(folder, "link", "inside.json"), join(folder, "link", "theme.json"));
     await library.reload();
-    expect(library.snapshot().interface).toHaveLength(2);
+    expect(library.snapshot().interface).toHaveLength(1);
   },
 );
 test("watches additions and atomic replacements, stops notifications on disposal", async () => {
@@ -443,4 +450,20 @@ test("closes the theme descriptor before waiting for config approval", async () 
   } finally {
     opened.mockClear();
   }
+});
+
+test("refuses a theme whose direct entries include a linked directory", async () => {
+  const { root, folder, library } = await fixture();
+  const theme = join(folder, "linked");
+  const outside = join(root, "outside");
+  await put(join(theme, "theme.json"), JSON.stringify(valid()));
+  await library.reload();
+  expect(library.snapshot().interface).toHaveLength(1);
+  await mkdir(outside);
+  await symlink(outside, join(theme, "nested"), process.platform === "win32" ? "junction" : "dir");
+  await library.reload();
+  expect(library.snapshot()).toMatchObject({
+    interface: [],
+    errors: [{ file: "linked/nested", reason: "unsafe-file" }],
+  });
 });

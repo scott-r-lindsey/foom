@@ -455,6 +455,8 @@ export async function validateConfig(
           parentName === "themes" ? "theme" : "terminal-theme",
           parent,
         );
+      } else if (kind === "theme" || kind === "terminal-theme") {
+        await folder(absolute, name, kind);
       } else if (
         await lstat(join(absolute, "theme.json")).then(
           () => true,
@@ -462,8 +464,7 @@ export async function validateConfig(
         )
       ) {
         await themeFolder(absolute, name, "theme-folder");
-      } else
-        await folder(absolute, name === "themes" || name === "terminal-themes" ? name : "", kind);
+      } else await folder(absolute, "", kind);
     } else {
       const parentName = basename(dirname(absolute));
       if (

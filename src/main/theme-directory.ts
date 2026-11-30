@@ -90,8 +90,20 @@ export async function inspectThemeFolder(identity: ThemeDirectoryIdentity): Prom
       throw new ThemeFolderError("theme.json", "too-many-files");
     throw error;
   });
-  const nested = entries.find((entry) => !entry.isFile() && !entry.isSymbolicLink());
-  if (nested) throw new ThemeFolderError(nested.name, "unsafe-file");
+  for (const entry of entries) {
+    if (entry.isFile()) continue;
+    if (entry.isSymbolicLink()) {
+      try {
+        const target = await realpath(join(identity.canonical, entry.name));
+        // Only direct regular-file targets can be considered by the named-file reader.
+        if (dirname(target) === identity.canonical && (await lstat(target)).isFile()) continue;
+      } catch {
+        // Report a fixed diagnostic for a broken or unreadable link.
+      }
+    }
+    throw new ThemeFolderError(entry.name, "unsafe-file");
+  }
+  await checkThemeDirectory(identity);
 }
 
 /** Read a bounded direct child and recheck the opened file and its directory chain. */

@@ -43,8 +43,9 @@ Exceeding a limit refuses the corresponding folder or catalog whole. Subfolders
 inside a theme and linked or redirected directories are refused. JSON files are
 limited to 64 KiB. Main reads through open descriptors, checks regular-file type
 and size, and rechecks file and directory identities. The theme library can read
-a manifest symlink when its resolved target is directly inside that theme folder.
-Hard links are refused.
+a manifest symlink when its resolved target is a regular file directly inside that
+theme folder. A dangling symlink or one that points outside the folder or to a
+directory causes Foom to refuse the whole theme. Hard links are refused.
 The config scanner and [offline validator](console.md) refuse file links they
 encounter. Artwork has its own stricter link rules below.
 The read descriptor closes before parsing or waiting for the config approval queue,
@@ -130,9 +131,11 @@ separation from readable ink as well as failure, accent, highlight and done.
 The profile keys approval per folder by a digest of the normalized colors the
 attention check uses. This includes global colors, effective area overrides,
 gradient stop colors and area scrollbar colors. Artwork, placement and version
-changes preserve approval across restarts. Older digest formats can be read when the loaded theme verifies against the
-recorded digest for the same folder. Legacy flat-file approvals do not carry over. Active selections display the
-accepted palette from the first window, including while artwork decodes. A held
+changes preserve approval across restarts. Foom can read older digest formats when
+the loaded theme verifies against the recorded digest for the same folder. Foom
+discards legacy flat-file approvals before applying the folder approval limit.
+Active selections display the accepted palette from the first window, including
+while artwork decodes. A held
 palette edit leaves the approved colors in use and applies the new artwork as it
 becomes available. Allow verifies the proposal digest and current bytes before
 recording approval. Keep it on restores the approved base and colors (including

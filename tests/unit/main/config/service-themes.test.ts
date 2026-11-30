@@ -1153,3 +1153,42 @@ test("configuration rejects invalid theme directories and catalogs over the them
   expect(f.service.activePalette()?.theme).toBeUndefined();
   expect(await f.read("settings.json")).toContain('"user:personal"');
 });
+
+test("a delayed library review cannot republish a theme from an over-limit catalog", async () => {
+  const f = await fixture();
+  await f.service.initialize();
+  const file = "themes/personal";
+  const original = theme("Personal");
+  await f.write(file, original);
+  await f.selectTheme("personal");
+  const entered = Promise.withResolvers<undefined>();
+  const resume = Promise.withResolvers<undefined>();
+  const library = new ThemeLibrary(
+    f.folder,
+    undefined,
+    async (file, text, parsed) => {
+      entered.resolve(undefined);
+      await resume.promise;
+      return f.service.reviewTheme(file, text, parsed);
+    },
+    () => f.service.activePalette(),
+  );
+  const reload = library.reload();
+  try {
+    await entered.promise;
+    for (let index = 0; index < 50; index++)
+      await mkdir(path.join(f.folder, "themes", `overflow-${String(index)}`));
+    expect((await f.service.refresh()).rejected).toEqual([
+      { file: "themes", reason: "$: too-many-themes" },
+    ]);
+    expect(f.service.activePalette()?.theme).toBeUndefined();
+    resume.resolve(undefined);
+    await reload;
+    expect(f.service.activePalette()?.theme).toBeUndefined();
+    expect(library.snapshot().interface).toEqual([]);
+  } finally {
+    resume.resolve(undefined);
+    library.dispose();
+    await reload;
+  }
+});

@@ -18,6 +18,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { ApplicationError } from "../../shared/application-errors";
 import { ThemeValidationError } from "../../shared/theme-validation";
 import { inspectThemeFolder, readThemeFile, themeDirectoryIdentity } from "../theme-directory";
+import type { ThemeDirectoryIdentity } from "../theme-directory";
 import type { ConfigServiceDependencies } from "./service";
 
 export const MAX_CONFIG_FILE_BYTES = 65536;
@@ -117,19 +118,20 @@ export class ConfigFiles {
     }
   }
 
-  private async themeFolder(relative: string) {
+  private async themeFolder(relative: string, admittedCatalog?: ThemeDirectoryIdentity) {
     const path = this.path(dirname(relative));
-    const config = await themeDirectoryIdentity(this.deps.root);
-    const catalog = await themeDirectoryIdentity(dirname(path), config);
+    const catalog =
+      admittedCatalog ??
+      (await themeDirectoryIdentity(dirname(path), await themeDirectoryIdentity(this.deps.root)));
     const folder = await themeDirectoryIdentity(path, catalog);
     await inspectThemeFolder(folder);
     return folder;
   }
 
-  async read(relative: string): Promise<Buffer | null> {
+  async read(relative: string, admittedCatalog?: ThemeDirectoryIdentity): Promise<Buffer | null> {
     if (isThemeManifest(relative)) {
       try {
-        const folder = await this.themeFolder(relative);
+        const folder = await this.themeFolder(relative, admittedCatalog);
         return await readThemeFile(folder, "theme.json", MAX_CONFIG_FILE_BYTES, false);
       } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;

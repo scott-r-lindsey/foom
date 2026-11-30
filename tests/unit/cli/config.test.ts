@@ -592,3 +592,18 @@ test("the validator refuses a nested theme directory and requires a direct manif
     problems: [{ file: "main/nested", reason: "unsafe-file" }],
   });
 });
+
+test("a flat theme.json in either catalog is refused even when validating the catalog directly", async () => {
+  const root = await fixture();
+  const text = JSON.stringify({ ...interfaceThemes["eclipse-dark"], version: 2 });
+  for (const catalog of ["themes", "terminal-themes"]) {
+    await put(root, `${catalog}/theme.json`, text);
+    const expected = {
+      code: 1,
+      problems: [{ file: `${catalog}/theme.json`, reason: "theme-folder-required" }],
+    };
+    expect(await validateConfig(root)).toMatchObject(expected);
+    expect(await validateConfig(join(root, catalog))).toMatchObject(expected);
+    await rm(join(root, catalog), { recursive: true });
+  }
+});
