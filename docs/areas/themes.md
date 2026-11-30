@@ -43,7 +43,8 @@ Exceeding a limit refuses the corresponding folder or catalog whole. Subfolders
 inside a theme and linked or redirected directories are refused. JSON files are
 limited to 64 KiB. Main reads through open descriptors, checks regular-file type
 and size, and rechecks file and directory identities. Config rechecks catalog
-admission after reading manifests and before applying them. The theme library can read
+admission before applying manifests, and the theme library rechecks admission
+before publishing the results of a reload. The theme library can read
 a manifest symlink when its resolved target is a regular file directly inside that
 theme folder. A dangling symlink or one that points outside the folder or to a
 directory causes Foom to refuse the whole theme. Hard links are refused.

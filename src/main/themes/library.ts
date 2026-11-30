@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type {
   ParsedThemeFile,
   ThemeCatalog,
@@ -35,6 +35,11 @@ const kinds = ["theme", "terminal-theme"] as const;
 // how many themes can each contribute warning details.
 const warningLimit = 100;
 type CatalogDiagnostic = ThemeCatalog["errors"][number];
+function catalogError(kind: ThemeKind, error: unknown): CatalogDiagnostic {
+  const reason = error instanceof ThemeValidationError ? error.reason : "unreadable";
+  return { kind, file: "(folder)", path: "$", reason, folder: true };
+}
+
 function diagnosticFile(folder: string, file = ""): string {
   return `${folder}/${displayThemeFilename(file || "theme.json")}`;
 }
@@ -197,6 +202,7 @@ export class ThemeLibrary {
         refusedInterfaceFolders: [],
       };
       const retained = new Map<string, ThemeSnapshot>();
+      const admitted = new Map<ThemeKind, ThemeDirectoryIdentity>();
       for (const kind of kinds) {
         let catalog: Awaited<ReturnType<typeof readThemeCatalog>>;
         try {
@@ -206,10 +212,10 @@ export class ThemeLibrary {
           observe(directory);
           catalog = await readThemeCatalog(directory.path, directory);
         } catch (error) {
-          const reason = error instanceof ThemeValidationError ? error.reason : "unreadable";
-          next.errors.push({ kind, file: "(folder)", path: "$", reason, folder: true });
+          next.errors.push(catalogError(kind, error));
           continue;
         }
+        admitted.set(kind, catalog.identity);
 
         const entries = catalog.entries.sort((a, b) => a.name.localeCompare(b.name));
         if (kind === "theme") next.interfaceFiles = entries.map(({ name }) => name);
@@ -285,6 +291,28 @@ export class ThemeLibrary {
               name: theme.name + (collision ? " (custom)" : ""),
               theme: theme.theme,
             });
+          }
+        }
+      }
+      // Reviews can wait on the config queue while the catalog changes on disk.
+      // Recheck admission before publishing any of the results from that scan.
+      for (const [kind, identity] of admitted) {
+        try {
+          await readThemeCatalog(identity.path, identity);
+        } catch (error) {
+          if (kind === "theme") {
+            next.interface = [];
+            next.interfaceFiles = [];
+            next.refusedInterfaceFolders = [];
+            next.imageErrors = [];
+          } else next.terminal = [];
+          next.errors = next.errors.filter((entry) => entry.kind !== kind);
+          next.errors.push(catalogError(kind, error));
+          for (const key of retained.keys()) {
+            if (key.startsWith(`${kind}/`)) retained.delete(key);
+          }
+          for (const directory of watched) {
+            if (dirname(directory) === identity.path) watched.delete(directory);
           }
         }
       }

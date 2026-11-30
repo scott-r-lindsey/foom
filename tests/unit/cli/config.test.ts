@@ -593,7 +593,7 @@ test("the validator refuses a nested theme directory and requires a direct manif
   });
 });
 
-test("a flat theme.json in either catalog is refused even when validating the catalog directly", async () => {
+test("a flat theme.json in either catalog is refused when validating the config root", async () => {
   const root = await fixture();
   const text = JSON.stringify({ ...interfaceThemes["eclipse-dark"], version: 2 });
   for (const catalog of ["themes", "terminal-themes"]) {
@@ -603,10 +603,34 @@ test("a flat theme.json in either catalog is refused even when validating the ca
       problems: [{ file: `${catalog}/theme.json`, reason: "theme-folder-required" }],
     };
     expect(await validateConfig(root)).toMatchObject(expected);
-    expect(await validateConfig(join(root, catalog))).toMatchObject(expected);
     await rm(join(root, catalog), { recursive: true });
   }
 });
+
+test.each([
+  ["themes", { ...interfaceThemes["eclipse-dark"], version: 2 }],
+  [
+    "terminal-themes",
+    {
+      kind: "terminal-theme",
+      name: "Standalone terminal",
+      background: "#000000",
+      foreground: "#ffffff",
+      cursor: "#ffffff",
+      ansi: Array.from({ length: 16 }, () => "#808080"),
+    },
+  ],
+])(
+  "offline validation accepts a standalone theme and a catalog both named %s",
+  async (name, theme) => {
+    const root = await fixture();
+    const text = JSON.stringify(theme);
+    await put(root, `export/${name}/theme.json`, text);
+    await put(root, `${name}/example/theme.json`, text);
+    expect(await validateConfig(join(root, name))).toEqual({ problems: [], code: 0 });
+    expect(await validateConfig(join(root, "export", name))).toEqual({ problems: [], code: 0 });
+  },
+);
 
 test.each(["night.json", ".night"])(
   "a standalone theme folder refuses the reserved name %s",

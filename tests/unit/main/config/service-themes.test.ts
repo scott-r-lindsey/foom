@@ -1253,6 +1253,57 @@ test("a delayed library review cannot republish a theme from an over-limit catal
   }
 });
 
+test.each(["themes", "terminal-themes"] as const)(
+  "a library reload refuses %s if the catalog overflows after the first review",
+  async (catalog) => {
+    const f = await fixture();
+    await f.service.initialize();
+    const kind = catalog === "themes" ? "theme" : "terminal-theme";
+    for (const name of ["first", "second", "third", "fourth"]) {
+      const text =
+        kind === "theme"
+          ? theme(name)
+          : JSON.stringify({
+              kind,
+              name,
+              background: "#000000",
+              foreground: "#ffffff",
+              cursor: "#ffffff",
+              ansi: Array.from({ length: 16 }, () => "#808080"),
+            });
+      await f.write(`${catalog}/${name}`, text);
+    }
+    const reviewed = Promise.withResolvers<boolean>();
+    const resume = Promise.withResolvers<undefined>();
+    const library = new ThemeLibrary(f.folder, undefined, async (file, text, parsed) => {
+      const snapshot = await f.service.reviewTheme(file, text, parsed);
+      reviewed.resolve(snapshot !== undefined);
+      await resume.promise;
+      return snapshot;
+    });
+    const reload = library.reload();
+    try {
+      expect(await reviewed.promise).toBe(true);
+      for (let index = 0; index < 47; index++)
+        await mkdir(path.join(f.folder, catalog, `overflow-${String(index)}`));
+      expect((await f.service.refresh()).rejected).toEqual([
+        { file: catalog, reason: "$: too-many-themes" },
+      ]);
+      resume.resolve(undefined);
+      await reload;
+      expect(library.snapshot()).toEqual({
+        interface: [],
+        terminal: [],
+        errors: [{ kind, file: "(folder)", path: "$", reason: "too-many-themes", folder: true }],
+      });
+    } finally {
+      resume.resolve(undefined);
+      library.dispose();
+      await reload;
+    }
+  },
+);
+
 test("a config refresh refuses a catalog that exceeds the theme limit during manifest reads", async () => {
   const onActiveThemeChanged = vi.fn();
   const f = await fixture({ onActiveThemeChanged });

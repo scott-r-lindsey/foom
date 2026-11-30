@@ -31,6 +31,10 @@ folder. Use `foom config validate themes/<folder>` to check a whole theme,
 including the files named by its artwork slots. Theme catalogs expect
 `themes/<folder>/theme.json` and `terminal-themes/<folder>/theme.json`.
 Standalone theme folders follow the same naming rules as folders inside a catalog.
+When a path directly names a directory outside a theme catalog, a direct
+`theme.json` identifies a standalone theme even if the directory is named
+`themes` or `terminal-themes`. Validate the enclosing config root to check either
+named directory as a catalog when it contains a stray manifest.
 Flat theme JSON files report `theme-folder-required` with a fixed message.
 Other JSON files select their parser with `kind`; folder validation checks
 placement and matches agent and forge filenames with their validated IDs.

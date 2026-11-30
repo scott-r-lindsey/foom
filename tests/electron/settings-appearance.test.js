@@ -491,6 +491,31 @@ test("custom theme files appear live, update selected colors and retain rejected
     await page.evaluate(async () => (await window.desktop.setupState()).settings.interfaceTheme),
     "user:custom",
   );
+  const themeCatalog = path.dirname(path.dirname(file));
+  const overflow = Array.from({ length: 50 }, (_, index) =>
+    path.join(themeCatalog, `overflow-${index}`),
+  );
+  await Promise.all(overflow.map((folder) => mkdir(folder)));
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const themes = await window.desktop.listThemes();
+        const config = await window.desktop.configStatus();
+        return { interface: themes.interface, errors: themes.errors, rejected: config.rejected };
+      }),
+    )
+    .toEqual({
+      interface: [],
+      errors: [
+        { kind: "theme", file: "(folder)", path: "$", reason: "too-many-themes", folder: true },
+      ],
+      rejected: [{ file: "themes", reason: "$: too-many-themes" }],
+    });
+  await Promise.all(overflow.map((folder) => rm(folder, { recursive: true })));
+  await writeFile(file, JSON.stringify(theme));
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--bg")))
+    .toBe(theme.colors.bg);
   await page.getByRole("button", { name: "Appearance", exact: true }).click();
   await page.getByRole("button", { name: "Terminal", exact: true }).click();
   const terminal = terminalThemes.dracula;
