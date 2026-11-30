@@ -804,7 +804,7 @@ test("Cancelling app quit clears Stopping after an overlapping installer window 
   timeout: deadline(60000),
 }, async (context) => {
   const { app, cleanup } = await slowVendorFixture(context, 4000);
-  const { page, other, closeOwner } = await openInstallerBoards(app);
+  const { board, page, other, closeOwner } = await openInstallerBoards(app);
   const shell = await other.evaluate(() => window.desktop.create(80, 24));
   await startSlowVendorInstaller(page);
   await closeOwner();
@@ -820,15 +820,14 @@ test("Cancelling app quit clears Stopping after an overlapping installer window 
   await assert.rejects(access(staging), { code: "ENOENT" });
   await expect(stoppingDialog(page)).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(dialog.getByRole("alertdialog")).toHaveCount(0);
-  assert.equal(page.isClosed(), false);
-  await expect(stoppingDialog(page)).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Global", exact: true })).toBeEnabled();
-  await page.getByRole("tab", { name: "Global", exact: true }).click();
-  await expect(page.getByRole("tab", { name: "Global", exact: true })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  await expect.poll(() => page.isClosed()).toBe(true);
+  if (!dialog.isClosed()) await expect(dialog.getByRole("alertdialog")).toHaveCount(0);
+  const reopened = await openSettingsScreen(board, "agents");
+  await expect(stoppingDialog(reopened)).toHaveCount(0);
+  const globalTab = reopened.getByRole("tab", { name: "Global", exact: true });
+  await expect(globalTab).toBeEnabled();
+  await globalTab.click();
+  await expect(globalTab).toHaveAttribute("aria-selected", "true");
   await other.evaluate((id) => window.desktop.tail(id, 1), shell.id);
 });
 

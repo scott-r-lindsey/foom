@@ -13,8 +13,10 @@ const {
   boardCommand,
   boardPage,
   captureConfirmationDesktop,
+  closeSettingsScreen,
   confirmationPage,
   launchApp,
+  openSettingsAndRefocusBoard,
   removeAfterApps,
   stopSession,
   tabTo,
@@ -170,6 +172,7 @@ test("the branch field creates a worktree by keyboard without launching; dirty r
   await stopSession(page, terminal.id);
   const dirty = path.join(terminal.worktree, "unsaved.txt");
   await writeFile(dirty, "preserve unless confirmed");
+  const settings = await openSettingsAndRefocusBoard(app, page);
   await page.getByRole("button", { name: "Actions for feature/ui", exact: true }).click();
   await page.getByRole("menuitem", { name: "Delete worktree…" }).click();
   const confirmation = await confirmationPage(app);
@@ -193,8 +196,7 @@ test("the branch field creates a worktree by keyboard without launching; dirty r
   await confirmation.getByRole("button", { name: "Cancel", exact: true }).focus();
   await expect(page.locator(".board-confirmation-scrim")).toBeVisible();
   for (const colorMode of ["light", "dark"]) {
-    await evaluateSettings(
-      page,
+    await settings.evaluate(
       (colorMode) =>
         window.desktop.saveSetup({
           interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -223,6 +225,7 @@ test("the branch field creates a worktree by keyboard without launching; dirty r
   await confirmation.keyboard.press("Enter");
   await expect(page.locator(".board-confirmation-scrim")).toHaveCount(0);
   await expect(confirmation.getByRole("alertdialog")).toHaveCount(0);
+  await closeSettingsScreen(settings);
   assert.equal(await readFile(dirty, "utf8"), "preserve unless confirmed");
   await expect(row).toBeVisible();
   await page.getByRole("button", { name: "Actions for feature/ui", exact: true }).click();

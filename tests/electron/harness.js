@@ -1208,6 +1208,21 @@ async function openSettingsScreen(board, section) {
   return waitForSettingsScreen(board);
 }
 
+async function openSettingsAndRefocusBoard(app, board) {
+  const settings = await openSettingsScreen(board);
+  const native = await app.browserWindow(board);
+  try {
+    await native.evaluate((window) => {
+      window.focus();
+      window.webContents.focus();
+    });
+    await expect.poll(() => native.evaluate((window) => window.isFocused())).toBe(true);
+  } finally {
+    await native.dispose();
+  }
+  return settings;
+}
+
 async function waitForSettingsScreen(board) {
   let settings;
   await expect
@@ -1282,6 +1297,7 @@ module.exports = {
   tabTo,
   FAKE_ORCHESTRATED_CLAUDE,
   openSettingsScreen,
+  openSettingsAndRefocusBoard,
   waitForSettingsScreen,
   currentSettingsPage,
   closeSettingsScreen,

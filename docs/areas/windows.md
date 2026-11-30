@@ -85,7 +85,8 @@ and receives native and web focus. Otherwise Foom restores the board and its
 invoking control or terminal.
 Opening or refocusing Settings waits for pending trusted decisions, including
 when one starts during the Settings load. If quit closes the app, Settings
-stays hidden.
+stays hidden. Worktree and link confirmations on a board leave edits in an
+already-open Settings window available. Theme edits update the decision live.
 Settings creates its own trusted child when it first needs a decision.
 
 Settings starts at 760 × 710 at 100% on the opener's display. Its geometry is

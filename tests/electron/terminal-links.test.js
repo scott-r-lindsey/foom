@@ -11,6 +11,7 @@ const {
   launchApp,
   removeAfterApps,
   openSettingsScreen,
+  openSettingsAndRefocusBoard,
   closeSettingsScreen,
 } = require("./harness.js");
 const { evidencePath } = require("../helpers/evidence.js");
@@ -71,7 +72,7 @@ test("terminal links open and copy complete targets with trusted confirmation, w
   await page.keyboard.type(command);
   await page.keyboard.press("Enter");
   await expect(page.locator(".xterm-rows")).toContainText("LINK_FIXTURE_READY");
-  await closeSettingsScreen(await openSettingsScreen(page));
+  const settings = await openSettingsAndRefocusBoard(app, page);
   await page.locator(".board-row[data-kind='shell']").click();
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   await writeFile(
@@ -148,11 +149,14 @@ test("terminal links open and copy complete targets with trusted confirmation, w
   await expect(dialog.locator(".subject")).toHaveText("actual.example.test");
   for (const theme of ["light", "dark"]) {
     // Theme publications also update an already visible trusted window.
-    await evaluateSettings(
-      page,
+    await settings.evaluate(
       (theme) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${theme}` }),
       theme,
     );
+    const saved = await settings.evaluate(
+      async () => (await window.desktop.setupState()).settings.interfaceTheme,
+    );
+    assert.equal(saved, `eclipse-${theme}`);
     await expect
       .poll(() =>
         dialog.locator("html").evaluate((element) => getComputedStyle(element).colorScheme),
@@ -169,6 +173,8 @@ test("terminal links open and copy complete targets with trusted confirmation, w
     });
   }
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(heading).toHaveCount(0);
+  await closeSettingsScreen(settings);
   assert.deepEqual(await opened(), []);
   await click(target, "right");
   await menu.getByRole("menuitem", { name: "Open link", exact: true }).click();
