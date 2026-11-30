@@ -68,8 +68,9 @@ export function attachSetup(
     const factor = scale / 100;
     if (contents.getZoomFactor() !== factor) contents.setZoomFactor(factor);
   };
-  const zoom = (direction: ZoomDirection) =>
-    serial(async () => {
+  const zoom = (direction: ZoomDirection) => {
+    if (options && !options.allowed("setup:zoom", [])) return Promise.resolve();
+    return serial(async () => {
       const { settings } = await setup.state();
       // Adopt a native factor only in response to an explicit user zoom command.
       const current = scaleFromZoomFactor(contents.getZoomFactor());
@@ -79,6 +80,7 @@ export function attachSetup(
       ensureZoom(state.settings.interfaceScale);
       send("setup:changed", state);
     });
+  };
   const nativeZoom = (_event: Electron.Event, direction: "in" | "out") => {
     void zoom(direction).catch(() => {
       console.warn("Unable to change interface size");

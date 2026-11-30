@@ -117,32 +117,73 @@ test("Settings retains its bounds, declines navigation and restores its opener a
   expect(board.webContents.send).toHaveBeenCalledWith("settings:closed");
 });
 
-test.each([false, true])(
-  "closing Settings returns focus to a presented confirmation (covered=%s)",
-  async (covered) => {
-    await start();
-    const boardListeners = mock.window.once.mock.calls.length;
-    const uncover = vi.fn();
-    if (covered) mock.coverWithSettings.mockReturnValueOnce(uncover);
-    await invokeWindow(0, "settings:open");
-    const board = mock.instances[0];
-    if (!board) throw new Error("Missing board");
-    board.focus.mockClear();
-    board.webContents.focus.mockClear();
-    mock.restorePresentedFocus.mockReturnValueOnce(true);
-    for (const [name, close] of mock.window.once.mock.calls.slice(boardListeners))
-      if (name === "closed") close();
-    if (covered) {
-      expect(mock.restorePresentedFocus).not.toHaveBeenCalled();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(uncover).toHaveBeenCalledBefore(mock.restorePresentedFocus);
-    }
-    expect(mock.restorePresentedFocus).toHaveBeenCalledOnce();
-    expect(board.focus).not.toHaveBeenCalled();
-    expect(board.webContents.focus).not.toHaveBeenCalled();
-    expect(board.webContents.send).not.toHaveBeenCalledWith("settings:closed");
-  },
-);
+test("Settings waits for a pending decision before showing its restored maximized window", async () => {
+  await start();
+  mock.window.show.mockClear();
+  mock.window.focus.mockClear();
+  mock.loadPlacements.mockResolvedValueOnce([
+    {
+      id: "settings",
+      display: 1,
+      bounds: { x: 20, y: 80, width: 880, height: 750 },
+      maximized: true,
+    },
+  ]);
+  const decision = Promise.withResolvers<undefined>();
+  mock.pendingDecision.mockReturnValueOnce(decision.promise);
+  const opening = invokeWindow(0, "settings:open");
+  await vi.waitFor(() => {
+    expect(mock.pendingDecision).toHaveBeenCalled();
+  });
+  const settings = mock.instances[1];
+  expect(settings?.maximize).not.toHaveBeenCalled();
+  expect(settings?.show).not.toHaveBeenCalled();
+  expect(settings?.focus).not.toHaveBeenCalled();
+  decision.resolve(undefined);
+  await opening;
+  expect(settings?.maximize).toHaveBeenCalledOnce();
+  expect(settings?.show).toHaveBeenCalledOnce();
+  expect(settings?.focus).toHaveBeenCalledOnce();
+});
+
+test("confirmed quit preserves hidden Settings geometry and discards the pending open", async () => {
+  await start();
+  mock.window.show.mockClear();
+  mock.terminals.runningCount = 1;
+  const loaded = Promise.withResolvers<undefined>();
+  mock.window.loadURL.mockReturnValueOnce(loaded.promise);
+  const opening = invokeWindow(0, "settings:open");
+  await vi.waitFor(() => {
+    expect(mock.window.loadURL).toHaveBeenLastCalledWith(settingsUrl);
+  });
+  const answer = Promise.withResolvers<{ response: number }>();
+  mock.message.mockReturnValueOnce(answer.promise);
+  mock.savePlacements.mockClear();
+  quitting();
+  loaded.resolve(undefined);
+  answer.resolve({ response: 1 });
+  await opening;
+  expect(mock.quit).toHaveBeenCalledOnce();
+  expect(mock.instances[1]?.show).not.toHaveBeenCalled();
+  expect(mock.savePlacements).toHaveBeenCalledOnce();
+});
+
+test("closing Settings returns focus to a presented confirmation", async () => {
+  await start();
+  const boardListeners = mock.window.once.mock.calls.length;
+  await invokeWindow(0, "settings:open");
+  const board = mock.instances[0];
+  if (!board) throw new Error("Missing board");
+  board.focus.mockClear();
+  board.webContents.focus.mockClear();
+  mock.restorePresentedFocus.mockReturnValueOnce(true);
+  for (const [name, close] of mock.window.once.mock.calls.slice(boardListeners))
+    if (name === "closed") close();
+  expect(mock.restorePresentedFocus).toHaveBeenCalledOnce();
+  expect(board.focus).not.toHaveBeenCalled();
+  expect(board.webContents.focus).not.toHaveBeenCalled();
+  expect(board.webContents.send).not.toHaveBeenCalledWith("settings:closed");
+});
 
 test("Settings uses native reload and zoom shortcuts while preserving the app window", async () => {
   await start();

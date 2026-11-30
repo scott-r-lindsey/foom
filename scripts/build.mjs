@@ -2,24 +2,15 @@ import { recordBuildDirectory } from "./build-inputs.mjs";
 import { bundleBuild } from "./bundle-build.mjs";
 import { JSDOM } from "jsdom";
 import { execFileSync } from "node:child_process";
-import { chmod, copyFile, cp, glob, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, cp, glob, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkoutRevision, prepareBuildRemoteHosts } from "./remote-host-artifacts.mjs";
 import { writeIcons } from "./icon/foom-icon.mjs";
+import { normalizePtyHelpers } from "./pty-build-helpers.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-// node-pty 1.1.0 publishes macOS spawn helpers without executable permission.
-// Normalize the prebuilds before development launches and before Forge copies them.
-// https://github.com/microsoft/node-pty/issues/850
-if (process.platform === "darwin") {
-  recordBuildDirectory(join(root, "node_modules/node-pty/prebuilds"));
-  for await (const helper of glob("node_modules/node-pty/prebuilds/darwin-*/spawn-helper", {
-    cwd: root,
-  })) {
-    await chmod(join(root, helper), 0o755);
-  }
-}
+await normalizePtyHelpers();
 const compiler = fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url));
 await rm(new URL("../build/", import.meta.url), { recursive: true, force: true });
 for (const config of ["tsconfig.main.json", "tsconfig.renderer.json"]) {

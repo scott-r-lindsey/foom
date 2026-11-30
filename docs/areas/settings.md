@@ -32,6 +32,8 @@ still owns background approvals.
 
 Settings owns the Add host form, enrollment and recipe terminals. Running recipes
 use Stop / Keep open. A failed stop leaves Settings open for retry.
+When a quit prompt is queued behind Stop, cancelling quit resumes the confirmed
+Settings close. A successful quit stops the recipe as part of app shutdown.
 Section changes retain recipe ownership. A confirmed app quit drains recipes
 and already submitted writes. Draft inputs live in renderer memory. Closing or
 reloading discards remaining drafts. A cancelled close keeps them.
@@ -43,6 +45,7 @@ enrollment and repository scans. The live Settings renderer can submit queued
 Sound edits until it acknowledges the flush or the flush times out. Main then
 drains accepted writes before saving geometry or stopping recipes. Sound edits
 can also settle while a recipe stop or quit confirmation is open.
+Native zoom uses the same write guard as the on-screen controls.
 Direct section links run the same entry behavior as sidebar navigation,
 including scanning the saved code folder on Repositories.
 

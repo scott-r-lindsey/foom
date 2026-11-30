@@ -3250,6 +3250,28 @@ async function closeNativeSettings(app) {
   return confirmationPage(app, "Stop the install?");
 }
 
+test("confirmed Settings Stop completes after cancelling a queued quit", {
+  skip: process.platform === "win32",
+  timeout: deadline(60000),
+}, async (context) => {
+  const { app, board, page, card, calls, updateScenario } = await hostsFixture(context);
+  await startInteractiveGitInstall(card, updateScenario);
+  const id = await page.evaluate(
+    async () => (await window.desktop.workspace()).terminals.at(-1).id,
+  );
+  const stop = await closeNativeSettings(app);
+  const stopButton = stop.getByRole("button", { name: "Stop", exact: true });
+  await expect(stopButton).toBeEnabled();
+  await app.evaluate(({ app }) => app.quit());
+  await stopButton.click();
+  const quit = await confirmationPage(app, "Quit with 1 terminal running?");
+  await quit.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.poll(() => page.isClosed()).toBe(true);
+  assert.equal(board.isClosed(), false);
+  const recipeCalls = (await readFile(calls, "utf8")).trim().split("\n").map(JSON.parse);
+  assert.ok(recipeCalls.some((entry) => entry.closed === id));
+});
+
 async function queueAlertVolumeEdit({ app, board, page, navigation }) {
   await navigation.getByRole("button", { name: "Sound", exact: true }).click();
   await app.evaluate(({ ipcMain }) => {

@@ -314,6 +314,36 @@ test("native zoom failure is contained and the listener is disposed", async () =
   expect(contents.removeListener).toHaveBeenCalledWith("zoom-changed", native);
 });
 
+test("native zoom and shortcuts honor the write guard before joining the save queue", async () => {
+  const allowed = vi.fn(() => false);
+  const admitted = vi.fn();
+  const serialize = <T>(work: () => Promise<T>) => {
+    admitted();
+    return work();
+  };
+  const owner = attachSetup(window, setup as unknown as Setup, undefined, undefined, {
+    url: frame.url,
+    board: false,
+    allowed,
+    serialize,
+    track: serialize,
+  });
+  const native = contents.on.mock.calls.findLast(([name]) => name === "zoom-changed")?.[1];
+  await owner.zoom("in");
+  native?.({}, "out");
+  expect(allowed.mock.calls).toEqual([
+    ["setup:zoom", []],
+    ["setup:zoom", []],
+  ]);
+  expect(admitted).not.toHaveBeenCalled();
+  expect(setup.save).not.toHaveBeenCalled();
+
+  allowed.mockReturnValue(true);
+  await owner.zoom("in");
+  expect(admitted).toHaveBeenCalledOnce();
+  expect(setup.save).toHaveBeenCalledWith({ interfaceScale: 110 });
+});
+
 test("Settings uses the registered role URL and serializes scoped edits", async () => {
   mock.handle.mockClear();
   const event = trusted;

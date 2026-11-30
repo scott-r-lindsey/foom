@@ -649,6 +649,9 @@ export function runApplication() {
     get quitPending() {
       return quitPending;
     },
+    get pendingQuit() {
+      return quitRequest;
+    },
     get quitCommitted() {
       return quitCommitted;
     },

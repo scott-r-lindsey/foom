@@ -83,9 +83,9 @@ Closing Settings returns to the latest surviving opener, with a live-board
 fallback. A presented trusted decision for that board retains input ownership
 and receives native and web focus. Otherwise Foom restores the board and its
 invoking control or terminal.
-On macOS, a presented decision can stay pending while Settings covers it.
-Main treats visibility changes during that overlap as occlusion, blocks
-positive answers while covered, and returns focus after native close unwinds.
+Opening or refocusing Settings waits for pending trusted decisions, including
+when one starts during the Settings load. If quit closes the app, Settings
+stays hidden.
 Settings creates its own trusted child when it first needs a decision.
 
 Settings starts at 760 × 710 at 100% on the opener's display. Its geometry is

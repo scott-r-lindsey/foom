@@ -965,29 +965,25 @@ test("restoring an already presented confirmation raises and focuses it without 
   dialog.dispose();
 });
 
-test("Settings occlusion preserves a presented macOS decision until its owner can refocus it", async () => {
-  const dialog = setup("darwin");
-  const pending = dialog.request(content);
-  const id = await shown();
-  const uncover = dialog.coverWithSettings();
-  if (!uncover) throw new Error("Missing Settings cover");
-
-  window().isFocused.mockReturnValue(false);
-  window().isVisible.mockReturnValue(false);
-  parent.isVisible.mockReturnValue(false);
-  window().emit("blur");
-  parent.emit("hide");
-  expect(window().hide).not.toHaveBeenCalled();
-  expect(window().moveTop).toHaveBeenCalledOnce();
-
-  uncover();
-  parent.isVisible.mockReturnValue(true);
-  window().isVisible.mockReturnValue(true);
-  expect(dialog.restorePresentedFocus()).toBe(true);
-  expect(window().moveTop).toHaveBeenCalledTimes(2);
-  window().isFocused.mockReturnValue(true);
-  answer(id, true);
-  await expect(pending).resolves.toBe(true);
+test("waiting for a pending decision also waits for a queued confirmation", async () => {
+  const dialog = setup();
+  expect(dialog.pendingDecision).toBeUndefined();
+  const first = dialog.request(content);
+  const firstDecision = dialog.pendingDecision;
+  expect(firstDecision).toBeDefined();
+  const second = dialog.request(content);
+  const queuedDecision = dialog.pendingDecision;
+  expect(queuedDecision).not.toBe(firstDecision);
+  answer(await shown(), false);
+  await expect(first).resolves.toBe(false);
+  expect(dialog.pendingDecision).toBe(queuedDecision);
+  await vi.waitFor(() => {
+    expect(window().show).toHaveBeenCalledTimes(2);
+  });
+  answer(await shown(), true);
+  await expect(queuedDecision).resolves.toBe(true);
+  await expect(second).resolves.toBe(true);
+  expect(dialog.pendingDecision).toBeUndefined();
   dialog.dispose();
 });
 
@@ -1006,19 +1002,6 @@ test("an on-demand owner creates its trusted child on the first request", async 
   expect(mock.construct).toHaveBeenCalledOnce();
   answer(id, false);
   await expect(pending).resolves.toBe(false);
-  dialog.dispose();
-});
-
-test("a confirmation covered by Settings cannot approve even if Cocoa still reports key focus", async () => {
-  const dialog = setup("darwin");
-  const pending = dialog.request(content);
-  const id = await shown();
-  const uncover = dialog.coverWithSettings();
-  if (!uncover) throw new Error("Missing Settings cover");
-  answer(id, true);
-  await expect(pending).resolves.toBe(false);
-  uncover();
-  expect(dialog.restorePresentedFocus()).toBe(false);
   dialog.dispose();
 });
 

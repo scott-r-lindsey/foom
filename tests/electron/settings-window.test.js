@@ -9,6 +9,7 @@ const {
   confirmationPage,
   launchApp,
   escapeSettingsScreen,
+  quitAndWait,
   removeAfterApps,
 } = require("./harness.js");
 const { expect } = require("./test-policy.js");
@@ -326,6 +327,124 @@ test("closing the last board with Settings open requests quit on Linux and Windo
   await expect(dialog.getByRole("alertdialog")).toHaveCount(0);
   await expect(board.locator(".xterm").first()).toBeVisible();
   await expect(settings.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
+});
+
+test("Settings finishing its load waits for the quit confirmation", async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const board = await boardPage(app);
+  await app.evaluate(({ BrowserWindow }, url) => {
+    const loadURL = BrowserWindow.prototype.loadURL;
+    const gate = Promise.withResolvers();
+    globalThis.releaseSettingsLoad = gate.resolve;
+    BrowserWindow.prototype.loadURL = async function (target, ...options) {
+      if (target !== url) return loadURL.call(this, target, ...options);
+      BrowserWindow.prototype.loadURL = loadURL;
+      await loadURL.call(this, target, ...options);
+      await gate.promise;
+      setImmediate(() => {
+        globalThis.settingsLoadReleased = true;
+      });
+    };
+  }, settingsUrl);
+  const opening = board.evaluate(() => window.desktop.settingsWindow.open("appearance"));
+  void opening.catch(() => undefined);
+  const settings = await settingsPage(app);
+  await app.evaluate(({ app, BrowserWindow }) => {
+    if (process.platform === "darwin") app.quit();
+    else
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+        .close();
+  });
+  const quit = await confirmationPage(app, "Quit with 1 terminal running?");
+  try {
+    await expect(quit.getByRole("button", { name: "Stop all and quit" })).toBeEnabled();
+    await app.evaluate(() => globalThis.releaseSettingsLoad());
+    await expect.poll(() => app.evaluate(() => globalThis.settingsLoadReleased)).toBe(true);
+    const state = await app.evaluate(
+      ({ BrowserWindow }, url) => ({
+        visible: BrowserWindow.getAllWindows()
+          .find((window) => window.webContents.getURL() === url)
+          .isVisible(),
+        focused: BrowserWindow.getFocusedWindow()?.webContents.getURL(),
+      }),
+      settingsUrl,
+    );
+    assert.deepEqual(state, { visible: false, focused: quit.url() });
+  } finally {
+    await app.evaluate(() => globalThis.releaseSettingsLoad());
+    await quit.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+  await opening;
+  await expect.poll(() => settingsFocused(app)).toBe(true);
+  await expect(settings.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+});
+
+test("confirmed quit refuses native Settings zoom after draining writes", async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const board = await boardPage(app);
+  const settings = await openSettings(app, board);
+  await app.evaluate(({ app }) => {
+    const load = process
+      .getBuiltinModule("node:module")
+      .createRequire(app.getAppPath() + "/package.json");
+    const placement = load("./build/main/window/window-placement.js");
+    const savePlacements = placement.savePlacements;
+    const { Setup } = load("./build/main/setup/setup.js");
+    const save = Setup.prototype.save;
+    const geometry = Promise.withResolvers();
+    const zoom = Promise.withResolvers();
+    globalThis.releaseQuitGeometry = geometry.resolve;
+    globalThis.releaseQuitZoom = zoom.resolve;
+    placement.savePlacements = async (...args) => {
+      if (args[2] === "settings-window.json") {
+        globalThis.quitGeometryStarted = true;
+        await geometry.promise;
+      }
+      return savePlacements(...args);
+    };
+    Setup.prototype.save = function (patch, ...args) {
+      if (patch?.interfaceScale === undefined) return save.call(this, patch, ...args);
+      globalThis.quitZoomStarted = true;
+      return zoom.promise.then(() => save.call(this, patch, ...args));
+    };
+  });
+  let zoomStarted;
+  await quitAndWait(app, async () => {
+    await app.evaluate(({ app }) => app.quit());
+    const quit = await confirmationPage(app, "Quit with 1 terminal running?");
+    await quit.getByRole("button", { name: "Stop all and quit" }).click();
+    try {
+      await expect.poll(() => app.evaluate(() => globalThis.quitGeometryStarted)).toBe(true);
+      zoomStarted = await app.evaluate(({ BrowserWindow }, url) => {
+        const contents = BrowserWindow.getAllWindows().find(
+          (window) => window.webContents.getURL() === url,
+        ).webContents;
+        const mac = process.platform === "darwin";
+        return new Promise((resolve) => {
+          const observe = (_event, input) => {
+            if (input.type !== "keyDown" || input.code !== "Equal") return;
+            contents.removeListener("before-input-event", observe);
+            setImmediate(() => resolve(globalThis.quitZoomStarted === true));
+          };
+          contents.on("before-input-event", observe);
+          for (const type of ["keyDown", "keyUp"])
+            contents.sendInputEvent({
+              type,
+              keyCode: "=",
+              modifiers: mac ? ["meta"] : ["control", "shift"],
+            });
+        });
+      }, settingsUrl);
+    } finally {
+      await app.evaluate(() => {
+        globalThis.releaseQuitZoom();
+        globalThis.releaseQuitGeometry();
+      });
+    }
+  });
+  assert.equal(zoomStarted, false);
+  assert.equal(settings.isClosed(), true);
 });
 
 test("Settings reopens after its renderer crashes during a cancelled quit", {

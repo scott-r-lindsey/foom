@@ -57,6 +57,7 @@ export function attachWindowSetup(
     switch (channel) {
       case "setup:state":
       case "setup:edit-sound":
+      case "setup:zoom":
         return true;
       case "setup:save": {
         const patch = args[0];

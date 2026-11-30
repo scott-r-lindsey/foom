@@ -161,7 +161,7 @@ export async function buildSettingsWindow(
     baseContentSize,
   );
   windowScale.apply(scale, baseContentSize !== undefined);
-  if (maximized) window.maximize();
+  let shown = false;
   let appliedScale = scale;
   const applySettings = (next: Settings) => {
     updateBackground();
@@ -194,7 +194,6 @@ export async function buildSettingsWindow(
   const openers = opener ? [opener] : [];
   const returnBoard = () =>
     openers.find((board) => !board.isDestroyed()) ?? [...wiring.windows.values()].at(-1)?.window;
-  const releaseCoveredDecisions: (() => void)[] = [];
   const placeHostSetupAgent = (id: string, background?: boolean) => {
     void (async () => {
       const board = returnBoard() ?? (await wiring.createWindow());
@@ -272,6 +271,7 @@ export async function buildSettingsWindow(
   let placementTimer: ReturnType<typeof setTimeout> | undefined;
   const saveGeometry = () => {
     clearTimeout(placementTimer);
+    if (!shown) return placementWrite;
     const bounds = window.getNormalBounds();
     const placement = {
       id: "settings",
@@ -303,6 +303,11 @@ export async function buildSettingsWindow(
     clearTimeout(placementTimer);
   });
   const available = () => !window.isDestroyed() && !wiring.quitPending && !wiring.quitting;
+  const presentationBlockers = () =>
+    [
+      wiring.pendingQuit,
+      ...wiring.windowEntries().map((entry) => entry.confirmations.pendingDecision),
+    ].filter((blocker) => blocker !== undefined);
   const prepareToClose = () => leaveWrites ?? owner.prepareToClose(flushSound);
   const leave = (reload?: "normal" | "force") => {
     if (transition || !available()) return transition;
@@ -321,6 +326,7 @@ export async function buildSettingsWindow(
     window.once("closed", finish);
     confirmations.cancelOwnerActions();
     const proceed = async () => {
+      if (wiring.pendingQuit) await wiring.pendingQuit;
       if (!available()) return;
       if (rendererAvailable() && reload === "normal") contents.reload();
       else if (rendererAvailable() && reload === "force") contents.reloadIgnoringCache();
@@ -328,6 +334,7 @@ export async function buildSettingsWindow(
         await saveGeometry().catch(() => {
           console.warn("Unable to save Settings window position");
         });
+        if (wiring.pendingQuit) await wiring.pendingQuit;
         if (available()) window.destroy();
       }
     };
@@ -346,6 +353,9 @@ export async function buildSettingsWindow(
           return;
         }
       }
+      // Quit can be queued behind Stop on this same dialog. Leave that decision
+      // intact. If quit leaves Settings alive, resume the confirmed owner close.
+      if (wiring.pendingQuit) await wiring.pendingQuit;
       if (!available()) {
         finish();
         return;
@@ -380,21 +390,15 @@ export async function buildSettingsWindow(
     confirmations.dispose();
     for (const channel of channels) ipc.removeHandler(channel);
     wiring.views.close(window.id);
-    const restoreOpener = () => {
-      for (const release of releaseCoveredDecisions) release();
-      if (wiring.quitting || wiring.quitPending) return;
-      const board = returnBoard();
-      if (!board) return;
-      if (board.isMinimized()) board.restore();
-      // A pending trusted decision owns input and can make its board nonfocusable.
-      if (wiring.windows.get(board.id)?.confirmations.restorePresentedFocus()) return;
-      board.focus();
-      board.webContents.focus();
-      board.webContents.send("settings:closed");
-    };
-    // Let Cocoa finish closing the covering window before asking it for key focus.
-    if (releaseCoveredDecisions.length) setImmediate(restoreOpener);
-    else restoreOpener();
+    if (wiring.quitting || wiring.quitPending) return;
+    const board = returnBoard();
+    if (!board) return;
+    if (board.isMinimized()) board.restore();
+    // A pending trusted decision owns input and can make its board nonfocusable.
+    if (wiring.windows.get(board.id)?.confirmations.restorePresentedFocus()) return;
+    board.focus();
+    board.webContents.focus();
+    board.webContents.send("settings:closed");
   });
   window.on("page-title-updated", (event) => {
     event.preventDefault();
@@ -453,7 +457,7 @@ export async function buildSettingsWindow(
       return;
     if (input.code === "Comma") {
       event.preventDefault();
-      window.focus();
+      if (!presentationBlockers().length) window.focus();
     } else {
       const direction =
         input.code === "Equal"
@@ -499,12 +503,20 @@ export async function buildSettingsWindow(
       }
       if (target) section = target;
       await loaded;
-      if (window.isDestroyed()) return;
+      // A decision can have started while Settings was loading, or while waiting
+      // for an earlier decision. Keep the window hidden until all have settled.
+      for (
+        let blockers = presentationBlockers();
+        blockers.length;
+        blockers = presentationBlockers()
+      )
+        await Promise.allSettled(blockers);
+      if (!available()) return;
       if (rendererLost) throw new Error("Settings renderer unavailable");
       if (target) contents.send("settings:section", target);
-      const board = returnBoard();
-      const release = board && wiring.windows.get(board.id)?.confirmations.coverWithSettings();
-      if (release) releaseCoveredDecisions.push(release);
+      // Native maximize can make a hidden window visible.
+      if (!shown && maximized) window.maximize();
+      shown = true;
       if (window.isMinimized()) window.restore();
       window.show();
       window.focus();
