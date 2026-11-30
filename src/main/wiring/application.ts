@@ -764,6 +764,9 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
     wiring.themesChanged,
     (file, text, theme) => wiring.config.reviewTheme(file, text, theme),
     () => wiring.config.activePalette(),
+    () => {
+      wiring.config.themeFilesChanged();
+    },
   );
   wiring.disposeThemes = () => {
     wiring.themes.dispose();

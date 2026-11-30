@@ -1,4 +1,13 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test, vi } from "vitest";
@@ -351,12 +360,16 @@ test("concurrent Settings writes apply in order", async () => {
   });
 });
 
-test("a replaced theme folder gets a new watcher", async () => {
+test("a replaced theme catalog gets a new watcher", async () => {
   const f = await fixture();
   await f.service.initialize();
   const before = f.listeners.length;
+  await rename(path.join(f.folder, "themes"), path.join(f.folder, "old-themes"));
+  await mkdir(path.join(f.folder, "themes"));
   f.listeners[0]?.("themes");
-  expect(f.listeners.length).toBe(before + 1);
+  await vi.waitFor(() => {
+    expect(f.listeners.length).toBe(before + 1);
+  });
   await f.write("themes/again", theme("Again", { ...palette.colors, bg: "nope" }));
   f.listeners.at(-1)?.("again.json");
   await vi.waitFor(() => {

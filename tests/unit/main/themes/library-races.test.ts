@@ -13,7 +13,7 @@ const fsMock = vi.hoisted(() => ({
   notifications: [] as {
     directory: string;
     closed: boolean;
-    deliver: () => void;
+    deliver: (name?: string) => void;
   }[],
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -39,8 +39,8 @@ vi.mock("node:fs", async (importOriginal) => {
         const notification = {
           directory: String(args[0]),
           closed: false,
-          deliver: () => {
-            listener("change", "race/theme.json");
+          deliver: (name = "theme.json") => {
+            listener("rename", name);
           },
         };
         fsMock.notifications.push(notification);
@@ -147,6 +147,7 @@ test("an edit after the palette read survives publication and watcher reconcilia
   const root = await mkdtemp(join(tmpdir(), "foom-theme-publication-"));
   roots.push(root);
   fsMock.controlled = true;
+  const onFilesChanged = vi.fn();
   let editAfterRead = false;
   let pending: (typeof fsMock.notifications)[number] | undefined;
   const light = { ...interfaceThemes["eclipse-light"], name: "Light edit" };
@@ -167,9 +168,12 @@ test("an edit after the palette read survives publication and watcher reconcilia
       }
       return Promise.resolve({ parsed, digest: digest(text) });
     },
+    undefined,
+    onFilesChanged,
   );
   libraries.push(library);
   await library.initialize();
+  const original = fsMock.notifications.find((entry) => entry.directory === dirname(file));
   await writeFile(file, theme);
   editAfterRead = true;
   await library.reload();
@@ -177,8 +181,10 @@ test("an edit after the palette read survives publication and watcher reconcilia
   // A closed native watcher cannot deliver its queued callback. A replacement
   // watcher did not observe this edit and need not replay the old event.
   expect(pending).toBeDefined();
+  expect(pending).toBe(original);
   if (pending && !pending.closed) pending.deliver();
   await vi.waitFor(() => {
     expect(library.snapshot().interface[0]?.theme).toEqual(light);
   });
+  expect(onFilesChanged).toHaveBeenCalledOnce();
 });

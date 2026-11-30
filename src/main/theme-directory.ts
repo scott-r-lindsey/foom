@@ -1,4 +1,4 @@
-import { constants } from "node:fs";
+import { constants, watch } from "node:fs";
 import type { Dirent, Stats } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -17,6 +17,84 @@ export interface ThemeDirectoryIdentity {
   canonical: string;
   stats: Stats;
   parent?: ThemeDirectoryIdentity;
+}
+
+export type WatchDirectory = (
+  path: string,
+  changed: (name: string | null) => void,
+  failed?: () => void,
+) => { close(): void };
+
+export const watchDirectory: WatchDirectory = (path, changed, failed) => {
+  const watcher = watch(path, (_event, name) => {
+    changed(typeof name === "string" ? name : null);
+  });
+  watcher.on("error", () => {
+    if (failed) failed();
+    else watcher.close();
+  });
+  return watcher;
+};
+
+/** Watch only admitted, direct directories. Keep pending native events across scans. */
+export class ThemeDirectoryWatchers {
+  private readonly active = new Map<
+    string,
+    { identity: ThemeDirectoryIdentity; watcher: ReturnType<WatchDirectory> }
+  >();
+  private closed = false;
+
+  constructor(
+    private readonly changed: (directory: string) => void,
+    private readonly watch: WatchDirectory = watchDirectory,
+  ) {}
+
+  ensure(identity: ThemeDirectoryIdentity): void {
+    if (this.closed) return;
+    const { path, canonical, stats } = identity;
+    const current = this.active.get(path)?.identity;
+    if (
+      current?.canonical === canonical &&
+      current.stats.dev === stats.dev &&
+      current.stats.ino === stats.ino
+    )
+      return;
+    this.remove(path);
+    try {
+      const isCurrent = () => this.active.get(path)?.identity === identity;
+      const watcher = this.watch(
+        path,
+        () => {
+          if (isCurrent()) this.changed(path);
+        },
+        () => {
+          if (!isCurrent()) return;
+          this.remove(path);
+          this.changed(path);
+        },
+      );
+      this.active.set(path, { identity, watcher });
+    } catch {
+      // A concurrent removal can prevent registration. The parent watch retries on replacement.
+    }
+  }
+
+  retain(directories: ReadonlySet<string>): void {
+    for (const path of this.active.keys()) {
+      if (!directories.has(path)) this.remove(path);
+    }
+  }
+
+  private remove(path: string): void {
+    const entry = this.active.get(path);
+    this.active.delete(path);
+    entry?.watcher.close();
+  }
+
+  dispose(): void {
+    this.closed = true;
+    for (const path of this.active.keys()) this.remove(path);
+  }
 }
 
 export async function checkThemeDirectory(identity: ThemeDirectoryIdentity): Promise<void> {

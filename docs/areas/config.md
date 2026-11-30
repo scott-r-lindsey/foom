@@ -133,10 +133,12 @@ file, and retains the existing file, applied values and pending approval.
 **Live reload.** Main watches `settings.json`, `themes/`, `terminal-themes/` and their direct
 theme folders,
 waits 250 ms after the last event and scans serially. The initial Settings
-review reads a snapshot before attaching the writer. Live Settings reviews
-use the shared lock. If a live scan times out waiting for that lock, the watcher
-retries it in the background. When `themes` or
-`terminal-themes` is replaced, the root watcher resubscribes to it. The config
+review reads a snapshot before attaching the writer. Live Settings reviews use
+the shared lock when the file differs from the applied settings or a proposal
+is pending. If a live scan times out waiting for that lock, the watcher retries
+it in the background. Parent notifications reconcile direct theme folder
+and catalog subscriptions; watches on unchanged directories stay attached across
+scans. The config
 scanner (`config/files.ts`) refuses file links, nonregular files and files over
 64 KiB; [offline validation](console.md) also rejects in-folder links. The separate
 [theme library](themes.md#custom-theme-files-205) resolves named entries and accepts

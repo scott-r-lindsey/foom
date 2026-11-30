@@ -6,6 +6,7 @@ import { ApplicationError } from "../../../../src/shared/application-errors";
 import { configPart } from "../../../../src/main/config/approval";
 import { SettingsStore } from "../../../../src/main/setup/settings";
 import { ConfigService } from "../../../../src/main/config/service";
+import type { ConfigServiceDependencies } from "../../../../src/main/config/service";
 import { digest } from "../../../../src/main/config/layout";
 import {
   ThemeBitmaps,
@@ -728,7 +729,7 @@ const artFile = "themes/art";
 const artTheme = "user:art";
 const art = { empty: { files: ["first.png", "second.png"] }, sidebar: { file: "sidebar.png" } };
 
-async function artFixture(deferThemeDecoding = false) {
+async function artFixture(deferThemeDecoding = false, watch?: ConfigServiceDependencies["watch"]) {
   const normalize = vi.fn((png: Uint8Array, _signal: AbortSignal) =>
     Promise.resolve({ png, colors: [palette.colors.attention] }),
   );
@@ -739,11 +740,70 @@ async function artFixture(deferThemeDecoding = false) {
     verifyArtworkWarnings: (folder, sources) => bitmaps.verifyWarnings(folder, sources),
     deferThemeDecoding,
     onActiveThemeChanged: changed,
+    ...(watch && { watch }),
   });
   const directory = path.join(f.folder, "themes");
   const bitmaps = new ThemeBitmaps(directory, normalize);
   return { ...f, load, normalize, changed, bitmaps, directory };
 }
+
+test("theme watchers keep artwork unlink coverage across scans and rebind replaced folders", async () => {
+  const watchers = new Map<string, { notify: (file: string | null) => void; close: () => void }>();
+  const f = await artFixture(false, (directory, notify) => {
+    const watcher = { notify, close: vi.fn() };
+    watchers.set(directory, watcher);
+    return watcher;
+  });
+  try {
+    await f.service.initialize();
+    const folder = path.join(f.directory, "art");
+    const image = path.join(folder, "board.png");
+    await f.write(artFile, illustrated({ empty: { file: "board.png" } }));
+    await f.write("themes/art/board.png", "example artwork");
+    await f.service.refresh();
+    const childWatcher = watchers.get(folder);
+    const catalogWatcher = watchers.get(f.directory);
+    if (!childWatcher || !catalogWatcher) throw new Error("Missing direct theme watch");
+    await f.selectTheme("art");
+    await vi.waitFor(() => {
+      expect(f.service.activePalette()?.bitmaps?.empty).toHaveLength(1);
+    });
+
+    await f.service.refresh();
+    expect(watchers.get(folder)).toBe(childWatcher);
+    expect(childWatcher.close).not.toHaveBeenCalled();
+    const files = new ConfigFiles({ root: f.folder });
+    await files.withSettingsLock(async () => {
+      await rm(image);
+      childWatcher.notify(null);
+      await vi.waitFor(() => {
+        expect(f.service.activePalette()?.imageErrors).toEqual([
+          expect.objectContaining({ file: "board.png", reason: "image-unavailable" }),
+        ]);
+      });
+    });
+
+    await rename(folder, path.join(f.folder, "old-art"));
+    await f.write(artFile, illustrated({ empty: { file: "board.png" } }));
+    await f.write("themes/art/board.png", "new artwork");
+    catalogWatcher.notify("art");
+    await vi.waitFor(() => {
+      expect(watchers.get(folder)).not.toBe(childWatcher);
+      expect(childWatcher.close).toHaveBeenCalledOnce();
+      expect(f.service.activePalette()?.bitmaps?.empty).toHaveLength(1);
+    });
+
+    const replacement = watchers.get(folder);
+    await rm(folder, { recursive: true });
+    catalogWatcher.notify(null);
+    await vi.waitFor(() => {
+      expect(replacement?.close).toHaveBeenCalledOnce();
+      expect(f.service.activePalette()?.theme).toBeUndefined();
+    });
+  } finally {
+    f.bitmaps.dispose();
+  }
+});
 
 test("artwork selection, placement and byte changes apply automatically and revoke removed IDs", async () => {
   const f = await artFixture();

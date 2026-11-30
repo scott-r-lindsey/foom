@@ -1,6 +1,4 @@
 import { createHash } from "node:crypto";
-import { watch } from "node:fs";
-import type { FSWatcher } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type {
@@ -25,6 +23,7 @@ import {
   inspectThemeFolder,
   readThemeCatalog,
   readThemeFile,
+  ThemeDirectoryWatchers,
   ThemeFolderError,
   themeDirectoryIdentity,
 } from "../theme-directory";
@@ -80,7 +79,10 @@ export class ThemeLibrary {
   };
   private good = new Map<string, ThemeSnapshot>();
   private queue: Promise<void> = Promise.resolve();
-  private watchers: FSWatcher[] = [];
+  private readonly watchers = new ThemeDirectoryWatchers((directory) => {
+    if (directory !== this.root) this.onFilesChanged?.();
+    this.schedule();
+  });
   private timer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
   constructor(
@@ -101,6 +103,7 @@ export class ThemeLibrary {
           theme: ThemeCatalog["interface"][number]["theme"] | undefined;
         }
       | undefined,
+    private readonly onFilesChanged?: () => void,
   ) {}
   folder(kind: ThemeKind): string {
     return join(this.root, kind === "theme" ? "themes" : "terminal-themes");
@@ -160,29 +163,6 @@ export class ThemeLibrary {
     }
     await this.reload();
   }
-  private startWatching(): void {
-    if (this.isDisposed()) return;
-    for (const watcher of this.watchers) watcher.close();
-    this.watchers = [];
-    this.watchDirectory(this.root);
-  }
-
-  private watchDirectory(directory: string): void {
-    if (this.isDisposed()) return;
-    try {
-      const watcher = watch(directory, () => {
-        this.schedule();
-      });
-      watcher.on("error", () => {
-        watcher.close();
-        this.schedule();
-      });
-      this.watchers.push(watcher);
-    } catch {
-      /* A later parent event or list request retries subscriptions. */
-    }
-  }
-
   private isDisposed(): boolean {
     return this.disposed;
   }
@@ -196,9 +176,11 @@ export class ThemeLibrary {
   reload(): Promise<void> {
     this.queue = this.queue.then(async () => {
       if (this.isDisposed()) return;
-      // Reconnect before reading: closing a watcher after the read can discard
-      // an edit's queued notification and leave the published palette stale.
-      this.startWatching();
+      const watched = new Set<string>();
+      const observe = (identity: ThemeDirectoryIdentity) => {
+        watched.add(identity.path);
+        this.watchers.ensure(identity);
+      };
       const next: {
         interface: ThemeCatalog["interface"][number][];
         terminal: ThemeCatalog["terminal"][number][];
@@ -219,8 +201,9 @@ export class ThemeLibrary {
         let catalog: Awaited<ReturnType<typeof readThemeCatalog>>;
         try {
           const config = await themeDirectoryIdentity(this.root);
+          observe(config);
           const directory = await themeDirectoryIdentity(this.folder(kind), config);
-          this.watchDirectory(directory.path);
+          observe(directory);
           catalog = await readThemeCatalog(directory.path, directory);
         } catch (error) {
           const reason = error instanceof ThemeValidationError ? error.reason : "unreadable";
@@ -256,7 +239,7 @@ export class ThemeLibrary {
           let inspected = false;
           try {
             const identity = await themeDirectoryIdentity(path, catalog.identity);
-            this.watchDirectory(identity.path);
+            observe(identity);
             await inspectThemeFolder(identity);
             inspected = true;
             snapshot = await this.read(kind, name, identity);
@@ -306,6 +289,7 @@ export class ThemeLibrary {
         }
       }
       if (this.isDisposed()) return;
+      this.watchers.retain(watched);
       const changed = JSON.stringify(next) !== JSON.stringify(this.catalog);
       this.catalog = next;
       this.good = retained;
@@ -336,7 +320,6 @@ export class ThemeLibrary {
   dispose(): void {
     this.disposed = true;
     clearTimeout(this.timer);
-    for (const watcher of this.watchers) watcher.close();
-    this.watchers = [];
+    this.watchers.dispose();
   }
 }

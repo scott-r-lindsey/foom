@@ -51,11 +51,13 @@ The config scanner and [offline validator](console.md) refuse file links they
 encounter. Artwork has its own stricter link rules below.
 The read descriptor closes before parsing or waiting for the config approval queue,
 so a queued restore never waits behind a reader holding its rename target open.
-The folder watcher covers the config root, both catalogs and their direct theme
-folders. It debounces for 250 ms, reloads serially and closes on shutdown.
-Reloads reconnect watchers before reading the catalog. An intervening edit may
-still have a pending notification on
-the old watcher, and a replacement watcher need not replay it (#1215).
+Non-recursive watchers cover the config root, both catalogs and each admitted
+direct theme folder. Scans retain subscriptions to unchanged directory identities
+so pending notifications survive reloads (#1215). Parent notifications discover
+added folders, rebind replaced directories and close watches on removed folders.
+Theme file notifications, including artwork removal, schedule the config scan
+and catalog reload. Both debounce for 250 ms, reload serially and close their
+watchers on shutdown.
 Diagnostics name the theme folder and file, JSON path and fixed reason code.
 Parsed palettes and bounded diagnostics contain no absolute paths or raw file contents.
 They never echo parser exception messages or arbitrary unknown property names.

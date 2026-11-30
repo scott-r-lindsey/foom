@@ -1,4 +1,4 @@
-import { readThemeCatalog } from "../theme-directory";
+import { readThemeCatalog, themeDirectoryIdentity } from "../theme-directory";
 import type { ThemeDirectoryIdentity } from "../theme-directory";
 import { readdir } from "node:fs/promises";
 import { parsePluginManifest } from "../../shared/plugin-parser";
@@ -33,16 +33,23 @@ export class ConfigCatalog {
     private readonly deps: Pick<ConfigServiceDependencies, "applyForges" | "applyPlugins">,
   ) {}
 
-  async themePaths(previous?: ReadonlyMap<string, ThemeDirectoryIdentity>) {
+  async themePaths(
+    previous?: ReadonlyMap<string, ThemeDirectoryIdentity>,
+    observe?: (identity: ThemeDirectoryIdentity) => void,
+  ) {
     const paths: string[] = [];
     const problems = new Map<string, string>();
     const catalogs = new Map<string, ThemeDirectoryIdentity>();
     for (const folder of Object.values(THEME_FOLDERS)) {
       try {
-        const { entries, identity } = await readThemeCatalog(
-          this.files.path(folder),
-          previous?.get(folder),
-        );
+        const identity =
+          previous?.get(folder) ??
+          (await themeDirectoryIdentity(
+            this.files.path(folder),
+            await themeDirectoryIdentity(this.files.path("")),
+          ));
+        observe?.(identity);
+        const { entries } = await readThemeCatalog(identity.path, identity);
         catalogs.set(folder, identity);
         for (const entry of entries) {
           const name = displayThemeFilename(entry.name);

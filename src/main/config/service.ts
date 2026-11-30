@@ -4,9 +4,14 @@ import { ConfigFiles, decode, ignore, MAX_CONFIG_FILE_BYTES, settle } from "./fi
 import { bundledForgeManifests } from "../control/forge-manifests";
 import type { LoadedForgeManifest } from "./plugins";
 import type { AgentProvider } from "../agents/providers/registry";
-import { watch } from "node:fs";
-import { readThemeCatalog, ThemeFolderError } from "../theme-directory";
-import type { ThemeDirectoryIdentity } from "../theme-directory";
+import {
+  readThemeCatalog,
+  ThemeDirectoryWatchers,
+  ThemeFolderError,
+  themeDirectoryIdentity,
+  watchDirectory,
+} from "../theme-directory";
+import type { ThemeDirectoryIdentity, WatchDirectory } from "../theme-directory";
 import { isDeepStrictEqual } from "node:util";
 import type { rename } from "node:fs/promises";
 import { lstat, mkdir } from "node:fs/promises";
@@ -94,7 +99,7 @@ export interface ConfigServiceDependencies {
   ): Promise<ThemeDiagnostic[]>;
   onArtworkWarningsChanged?(): void;
   deferThemeDecoding?: boolean;
-  watch?: (directory: string, listener: (file: string | null) => void) => { close(): void };
+  watch?: WatchDirectory;
   delay?: number;
   platform?: NodeJS.Platform;
   rename?: typeof rename;
@@ -189,16 +194,6 @@ const attentionWeakening = {
   detail: "attention-distinctness",
 };
 
-const watchFolder = (directory: string, listener: (file: string | null) => void) => {
-  const watcher = watch(directory, (_event, file) => {
-    listener(typeof file === "string" ? file : null);
-  });
-  watcher.on("error", () => {
-    watcher.close();
-  });
-  return watcher;
-};
-
 function invalid(error: unknown): string {
   return error instanceof ThemeValidationError
     ? `${error.path}: ${error.reason}${error.detail ? `: ${error.detail}` : ""}`
@@ -262,10 +257,14 @@ export class ConfigService {
 
   private readonly files: ConfigFiles;
   private readonly plugins: ConfigCatalog;
+  private readonly themeWatchers: ThemeDirectoryWatchers;
   constructor(private readonly deps: ConfigServiceDependencies) {
     this.deferThemeDecoding = deps.deferThemeDecoding ?? false;
     this.files = new ConfigFiles(deps);
     this.plugins = new ConfigCatalog(this.files, this.rejected, () => this.closed, deps);
+    this.themeWatchers = new ThemeDirectoryWatchers(() => {
+      this.themeFilesChanged();
+    }, deps.watch);
   }
 
   get folder(): string {
@@ -360,8 +359,8 @@ export class ConfigService {
     if (migrated && this.applied === migrated) await this.recordBaseline(migrated.text);
     this.applyLive(this.applied.values);
     // Startup reviews a read-only snapshot before attaching the config writer.
-    await this.scan(false);
     this.startWatching();
+    await this.scan(false);
     this.started = true;
     return this.liveValues ?? this.applied.values;
   }
@@ -399,15 +398,17 @@ export class ConfigService {
 
   private startWatching(): void {
     this.watchFolder("", (file) => {
-      const replaced = [...Object.values(THEME_FOLDERS), "agents", "forges"].find(
-        (folder) => folder === file,
+      const replacedPlugin = file === "agents" || file === "forges";
+      if (replacedPlugin) this.watchFolder(file);
+      return (
+        file === null ||
+        file === SETTINGS_FILE ||
+        replacedPlugin ||
+        file === THEME_FOLDERS.theme ||
+        file === THEME_FOLDERS["terminal-theme"]
       );
-      // A theme folder that was removed and recreated needs a new subscription.
-      if (replaced) this.watchFolder(replaced);
-      return file === null || file === SETTINGS_FILE || replaced !== undefined;
     });
-    for (const folder of [...Object.values(THEME_FOLDERS), "agents", "forges"])
-      this.watchFolder(folder);
+    for (const folder of ["agents", "forges"]) this.watchFolder(folder);
   }
 
   private watchFolder(folder: string, relevant: (file: string | null) => boolean = () => true) {
@@ -417,13 +418,18 @@ export class ConfigService {
     try {
       this.watchers.set(
         folder,
-        (this.deps.watch ?? watchFolder)(this.files.path(folder), (file) => {
+        (this.deps.watch ?? watchDirectory)(this.files.path(folder), (file) => {
           if (relevant(file)) this.schedule();
         }),
       );
     } catch {
       // A missing folder is reported by the next scan; the root watcher retries it.
     }
+  }
+
+  /** The independent catalog watcher may also observe an artwork-only edit. */
+  themeFilesChanged(): void {
+    this.schedule();
   }
 
   /** About 250 ms after the last change, validate and apply what changed. */
@@ -460,16 +466,17 @@ export class ConfigService {
     if (this.closed) return;
     await this.scanSettings(lockSettings);
     await this.scanPlugins();
-    const initial = await this.plugins.themePaths();
+    const watched = new Set<string>();
+    const observe = (identity: ThemeDirectoryIdentity) => {
+      watched.add(identity.path);
+      this.themeWatchers.ensure(identity);
+    };
+    const initial = await this.plugins.themePaths(undefined, observe);
     const candidates = new Map<string, ThemeRead>();
-    for (const path of this.watchers.keys()) {
-      if (!themeKind(path)) continue;
-      this.watchers.get(path)?.close();
-      this.watchers.delete(path);
-    }
     for (const path of initial.paths) {
-      if (await this.files.contained(path)) this.watchFolder(path);
       const catalog = initial.catalogs.get(path.slice(0, path.indexOf("/")));
+      const directory = await settle(themeDirectoryIdentity(this.files.path(path), catalog), null);
+      if (directory) observe(directory);
       candidates.set(
         path,
         await this.files.read(`${path}/theme.json`, catalog).catch((error: unknown) => ({ error })),
@@ -480,6 +487,10 @@ export class ConfigService {
     const { paths, problems } = await this.plugins.themePaths(initial.catalogs);
     this.themeProblems = problems;
     const eligible = new Set(paths);
+    for (const path of initial.paths) {
+      if (!eligible.has(path)) watched.delete(this.files.path(path));
+    }
+    this.themeWatchers.retain(watched);
     for (const path of paths.sort()) {
       const candidate = candidates.get(path);
       if (candidate === undefined) this.schedule();
@@ -569,6 +580,9 @@ export class ConfigService {
   private async scanSettings(lock = true): Promise<void> {
     const current = await this.readSettings();
     if (!current) return;
+    // Theme file events can arrive while another writer holds the Settings lock.
+    // An unchanged Settings file with no pending proposal needs no transaction.
+    if (current.text === this.applied.text && this.pending === null) return;
     const proposal =
       current.text === this.applied.text ? undefined : await this.inspectSettings(current);
     const apply = async () => {
@@ -1371,6 +1385,7 @@ export class ConfigService {
     this.closed = true;
     this.clearArtwork();
     clearTimeout(this.timer);
+    this.themeWatchers.dispose();
     for (const watcher of this.watchers.values()) watcher.close();
     this.watchers.clear();
     await this.queue.catch(ignore);
