@@ -62,7 +62,6 @@ export class ControlService {
         Pick<
           Orchestration,
           | "authorizeBoard"
-          | "finishAttention"
           | "boardAnswered"
           | "boardAnswerRead"
           | "setBoard"
@@ -551,6 +550,7 @@ export class ControlService {
           if (!this.dispatcher?.canReport(actor)) throw new ControlError("no_parent");
         });
       }
+      const attention = method === "wait_for" && params["mode"] === "attention";
       const result = await this.orchestration.call(
         actor,
         method,
@@ -560,19 +560,16 @@ export class ControlService {
           this.assertActive(actor);
         },
         signal,
+        attention ? () => this.refused(actor, method, "succeeded", null) : undefined,
       );
       this.assertActive(actor);
-      if (method === "tail" || method === "wait_for")
+      if (method === "tail" || (method === "wait_for" && !attention))
         await this.refused(
           actor,
           method,
           "succeeded",
           typeof params["id"] === "string" ? params["id"] : null,
         );
-      if (method === "wait_for" && params["mode"] === "attention") {
-        this.assertActive(actor);
-        return this.orchestration.finishAttention?.(actor, result) ?? result;
-      }
       return result;
     } catch (error) {
       await this.refused(actor, method, "refused", null);

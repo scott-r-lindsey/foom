@@ -119,12 +119,13 @@ export function harness(
     () => now,
     () => limit,
   );
+  const audit = vi.fn(() => Promise.resolve());
   const service = new ControlService(
     operations,
     host.terminals,
     orchestration,
     undefined,
-    undefined,
+    audit,
     undefined,
     board,
   );
@@ -159,6 +160,7 @@ export function harness(
     host,
     rows,
     service,
+    audit,
     operations,
     orchestration,
     persist,

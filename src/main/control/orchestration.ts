@@ -9,7 +9,6 @@ import {
   ControlError,
   exact,
   identifier,
-  object,
 } from "../../shared/control-validation";
 import type { Operations } from "./operations";
 import type { Principal } from "./types";
@@ -126,6 +125,7 @@ export class Orchestration extends OrchestrationMutations {
     operations: Operations,
     active: () => void = () => {},
     signal?: AbortSignal,
+    auditAttention?: () => Promise<void>,
   ): Promise<unknown> {
     if (method === "handoff") {
       return this.handoffs.record(
@@ -341,7 +341,9 @@ export class Orchestration extends OrchestrationMutations {
       case "tail":
         return this.tail(actor, params);
       case "wait_for":
-        return this.waitFor(actor, params, active, signal);
+        return params["mode"] === "attention"
+          ? this.waitForAttention(actor, params, active, signal, auditAttention)
+          : this.waitFor(actor, params, active, signal);
       default:
         throw new ControlError("forbidden");
     }
@@ -387,7 +389,6 @@ export class Orchestration extends OrchestrationMutations {
     active: () => void,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    if (params["mode"] === "attention") return this.waitForAttention(actor, params, active, signal);
     exact(params, ["ids", "after", "timeoutMs", "untilEvent", "boardAfter"]);
     const boardAfter =
       params["boardAfter"] === undefined ? undefined : identifier(params["boardAfter"]);
@@ -447,30 +448,12 @@ export class Orchestration extends OrchestrationMutations {
     }
   }
 
-  finishAttention(actor: Principal, result: unknown): object {
-    const parent = this.parent(actor);
-    const response = object(result);
-    const events = response["events"];
-    if (!Array.isArray(events)) throw new ControlError("unavailable");
-    // A report can rotate out while the service awaits the audit write.
-    const retained = events.filter((event: unknown) => {
-      const row = object(event);
-      const id = identifier(row["id"]);
-      if (!this.own(parent, id)) throw new ControlError("not_found");
-      return (
-        row["kind"] !== "handoff" || this.handoffs.entries(id).some(({ seq }) => seq === row["seq"])
-      );
-    });
-    return retained.length === events.length
-      ? response
-      : { ...response, events: retained, overflow: true };
-  }
-
-  private waitForAttention(
+  private async waitForAttention(
     actor: Principal,
     params: Record<string, unknown>,
     active: () => void,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    audit?: () => Promise<void>,
   ): Promise<unknown> {
     exact(params, ["mode", "cursor", "timeoutMs", "boardAfter"]);
     const timeout =
@@ -487,8 +470,9 @@ export class Orchestration extends OrchestrationMutations {
     const initialBoard =
       params["boardAfter"] === undefined ? boardEvent() : identifier(params["boardAfter"]);
     const deadline = Date.now() + timeout;
-    return this.awaitChildEvent(deadline, signal, () => {
+    const read = () => {
       active();
+      if (signal?.aborted) throw new ControlError("unavailable");
       this.parent(actor);
       const result = events.read(after);
       const board = boardEvent();
@@ -501,7 +485,21 @@ export class Orchestration extends OrchestrationMutations {
           timedOut: !attention,
         };
       return undefined;
-    });
+    };
+    let candidate = await this.awaitChildEvent(deadline, signal, read);
+    await audit?.();
+    for (;;) {
+      // Reads and rotation can invalidate a candidate while its audit is pending.
+      // Rebuild from the original cursor and keep the original deadline.
+      active();
+      const current = this.parent(actor);
+      if (candidate.events.some(({ id }) => !this.own(current, id)))
+        throw new ControlError("not_found");
+      this.syncAttention();
+      const result = read();
+      if (result) return result;
+      candidate = await this.awaitChildEvent(deadline, signal, read);
+    }
   }
 
   private waitUntilEvent(
@@ -560,11 +558,11 @@ export class Orchestration extends OrchestrationMutations {
     });
   }
 
-  private awaitChildEvent(
+  private awaitChildEvent<T extends object>(
     deadline: number | undefined,
     signal: AbortSignal | undefined,
-    read: () => object | undefined,
-  ): Promise<unknown> {
+    read: () => T | undefined,
+  ): Promise<T> {
     return new Promise((resolve, reject) => {
       const cleanup = () => {
         unsubscribe();

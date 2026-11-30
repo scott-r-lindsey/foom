@@ -13,8 +13,7 @@ const PAGE_LIMIT = 100;
 interface Observation {
   row: WorkspaceTerminal;
   readHandoff: number;
-  oldestHandoff: number;
-  handoff?: HandoffMetadata | undefined;
+  handoffs: readonly HandoffMetadata[];
   review?: ReviewState | undefined;
   settledChecks?: PullRequest | undefined;
 }
@@ -63,7 +62,7 @@ export class AttentionEvents {
       if (!observation) return false;
       if (details.kind !== "handoff") return true;
       if (details.seq <= observation.readHandoff) return false;
-      if (details.seq >= observation.oldestHandoff) return true;
+      if (details.seq >= (observation.handoffs[0]?.seq ?? Infinity)) return true;
       this.droppedThrough = Math.max(this.droppedThrough, event);
       return false;
     });
@@ -98,7 +97,7 @@ export class AttentionEvents {
   }
 
   private observe(
-    { row, handoff, review, settledChecks, readHandoff }: Observation,
+    { row, handoffs, review, settledChecks, readHandoff }: Observation,
     now: number,
   ): number {
     const id = row.id;
@@ -106,6 +105,8 @@ export class AttentionEvents {
     if (!child) {
       child = { input: undefined, report: 0, review: undefined };
       this.children.set(id, child);
+      const oldest = handoffs[0];
+      if (oldest && oldest.seq > readHandoff + 1) this.droppedThrough = ++this.sequence;
     }
     const { current, execution, reported } = sessionExecution(row);
     // Output can invalidate a verdict before its replacement arrives. Keep the
@@ -135,11 +136,14 @@ export class AttentionEvents {
       phase === "reviewing" ||
       phase === "fixing" ||
       phase === "waiting-on-parent";
-    if (handoff && handoff.seq > child.report) {
-      child.report = handoff.seq;
-      if (!active && handoff.seq > readHandoff)
+    const handoff = handoffs.at(-1);
+    if (!active) {
+      for (const handoff of handoffs) {
+        if (handoff.seq <= Math.max(child.report, readHandoff)) continue;
         this.emit(id, { kind: "handoff", reason: handoff.status, seq: handoff.seq });
+      }
     }
+    if (handoff) child.report = handoff.seq;
     const author = review?.authorId === id;
     if (author && phase !== child.review) {
       if (phase === "waiting-on-parent")

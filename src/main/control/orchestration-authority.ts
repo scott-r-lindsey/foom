@@ -257,15 +257,12 @@ export class OrchestrationAuthority {
       const observations = [...parent.children].flatMap(([id, child]) => {
         const row = rows.get(id);
         if (!row || child.takenOver || row.repository !== parent.repository) return [];
-        const reports = this.handoffs.entries(id);
-        const latest = reports.at(-1);
         const forge = this.host.forge;
         return [
           {
             row,
             readHandoff: child.readHandoff ?? 0,
-            oldestHandoff: reports[0]?.seq ?? Infinity,
-            handoff: latest && { seq: latest.seq, status: latest.status },
+            handoffs: this.handoffs.entries(id),
             review: this.reviewMetadata(row),
             settledChecks: forge?.readSettled
               ? forge.readSettled(row.repository, row.worktree)

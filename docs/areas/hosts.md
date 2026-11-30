@@ -1169,7 +1169,9 @@ dispatcher guidance, including prompts that start with a Markdown bullet.
 The SSH stdio relay exposes only
 the current repository orchestrator's control calls through a per-launch
 private endpoint. Bounded `wait_for` calls can wait up to 30 seconds, with spare
-time for the relay and private socket to return the result. Worktree creation,
+time for the relay and private socket to return the result. When the hub
+advertises wait cancellation, a private socket disconnect cancels that wait
+by its call ID and frees the hub subscription and request slot. Worktree creation,
 launch and review calls have deadlines that cover bounded checkout preparation
 and launch phases. Each connection remembers up to 64 timed-out calls for ten
 minutes and discards their late replies.

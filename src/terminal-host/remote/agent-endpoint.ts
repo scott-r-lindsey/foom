@@ -35,7 +35,7 @@ export class AgentEndpoint {
   constructor(
     agent: string,
     signal: (signal: HookSignal) => void,
-    call: (method: string, params: unknown) => Promise<RemoteControlResult>,
+    call: (method: string, params: unknown, signal: AbortSignal) => Promise<RemoteControlResult>,
     waitForActivation = false,
   ) {
     privateDirectory(this.directory);
@@ -89,7 +89,11 @@ export class AgentEndpoint {
             this.calls--;
           }
         };
-        res.once("close", release);
+        const disconnected = new AbortController();
+        res.once("close", () => {
+          release();
+          if (!res.writableFinished) disconnected.abort();
+        });
         let size = 0;
         const chunks: Buffer[] = [];
         req.on("error", release);
@@ -142,13 +146,15 @@ export class AgentEndpoint {
                 )
                   throw new Error("Invalid control request");
                 await this.activation;
+                if (res.destroyed) return;
                 if (!this.live()) {
                   end(401);
                   return;
                 }
                 const params = remoteControlParams(value["method"], value["params"]);
                 req.socket.setTimeout(remoteControlDeadline(value["method"], params) + 1000);
-                const result = await call(value["method"], params);
+                const result = await call(value["method"], params, disconnected.signal);
+                if (disconnected.signal.aborted) return;
                 if (!this.live()) {
                   end(401);
                   return;
@@ -157,7 +163,8 @@ export class AgentEndpoint {
                 end(200, result);
               }
             } catch {
-              end(400, { type: "error", error: "invalid_request" });
+              if (!disconnected.signal.aborted)
+                end(400, { type: "error", error: "invalid_request" });
             } finally {
               release();
             }

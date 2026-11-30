@@ -313,9 +313,14 @@ retention limit, the response omits the unavailable report and signals
 `overflow: true`. Inspect your current children before continuing.
 Events for a child leave the journal when it leaves
 the caller's ownership or is closed. Successful `read_handoff` removes handoff
-notifications through the read sequence. Journal and handoff read state survive
-MCP and CLI reconnects to the same grant. A new grant or app restart starts fresh
-and rejects an old attention cursor. See [handoff read lifetime](control-handoffs.md#child-handoffs-514).
+notifications through the read sequence, including reads that complete while a
+wait is preparing its response. If the read clears the only event, the wait
+continues until another event arrives or its original deadline expires.
+Journal and handoff read state survive MCP and CLI reconnects to the same grant.
+A new grant or app restart rejects an old attention cursor and replays retained
+unread reports for each restored child outside an active review loop, oldest
+sequence first. A gap before the oldest retained report sets `overflow: true`.
+See [handoff read lifetime](control-handoffs.md#child-handoffs-514).
 
 Addressed board posts use the existing separate `board.event` / `boardAfter`
 cursor. A board wake contains no post text. Use one bounded wait at a time.

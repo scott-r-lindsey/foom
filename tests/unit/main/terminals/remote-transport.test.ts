@@ -743,7 +743,7 @@ async function remoteAgent(
     start: vi.fn(),
     ready: vi.fn(),
     hook: vi.fn(() => Promise.resolve()),
-    call: vi.fn(() =>
+    call: vi.fn((_method: string, _params: unknown, _signal?: AbortSignal) =>
       Promise.resolve({ type: "error" as const, error: "phase_2_restricted" as const }),
     ),
   };
@@ -834,7 +834,7 @@ test("remote agent preparation requires fresh main authorization and relays type
   expect(JSON.stringify(child.messages)).not.toContain("NEVER SENT");
   child.message({ type: "agent-call", id: "one", call: 1, method: "sessions", params: {} });
   await vi.advanceTimersByTimeAsync(0);
-  expect(agent.call).toHaveBeenCalledWith("sessions", {});
+  expect(agent.call).toHaveBeenCalledWith("sessions", {}, expect.any(AbortSignal));
   expect(child.messages).toContainEqual({
     type: "agent-reply",
     id: "one",
@@ -893,6 +893,46 @@ test("remote relay concurrency is bounded and duplicate pending call IDs close t
   for (let call = 1; call <= 5; call++)
     child.message({ type: "agent-call", id: "one", call, method: "manual", params: {} });
   expect(next.call).toHaveBeenCalledTimes(4);
+  expect(child.kill).toHaveBeenCalled();
+});
+
+test("remote wait cancellation frees a relay slot and suppresses the abandoned reply", async () => {
+  const agent = await remoteStarted();
+  expect(child.messages).toContainEqual(
+    expect.objectContaining({ type: "hello", agentWaitCancel: 1 }),
+  );
+  const wait = Promise.withResolvers<{ type: "error"; error: "phase_2_restricted" }>();
+  agent.call.mockImplementationOnce(() => wait.promise);
+  agent.call.mockImplementationOnce(() => new Promise(() => {}));
+  agent.call.mockImplementationOnce(() => new Promise(() => {}));
+  agent.call.mockImplementationOnce(() => new Promise(() => {}));
+  const sendWait = (call: number) => {
+    child.message({ type: "agent-call", id: "one", call, method: "wait_for", params: {} });
+  };
+  for (let call = 1; call <= 4; call++) sendWait(call);
+  const signal = agent.call.mock.calls[0]?.[2];
+  expect(signal?.aborted).toBe(false);
+  child.message({ type: "agent-wait-cancel", id: "one", call: 1 });
+  expect(signal?.aborted).toBe(true);
+  sendWait(5);
+  expect(agent.call).toHaveBeenCalledTimes(5);
+  wait.resolve({ type: "error", error: "phase_2_restricted" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(child.messages).not.toContainEqual(
+    expect.objectContaining({ type: "agent-reply", call: 1 }),
+  );
+  expect(child.messages).toContainEqual(expect.objectContaining({ type: "agent-reply", call: 5 }));
+  child.message({ type: "agent-wait-cancel", id: "one", call: 5 });
+  expect(child.kill).not.toHaveBeenCalled();
+  transport.kill();
+  expect(agent.call.mock.calls[1]?.[2]?.aborted).toBe(true);
+});
+
+test("remote wait cancellation cannot cancel a relayed mutation", async () => {
+  const agent = await remoteStarted();
+  agent.call.mockImplementation(() => new Promise(() => {}));
+  child.message({ type: "agent-call", id: "one", call: 1, method: "launch", params: {} });
+  child.message({ type: "agent-wait-cancel", id: "one", call: 1 });
   expect(child.kill).toHaveBeenCalled();
 });
 

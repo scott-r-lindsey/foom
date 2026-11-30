@@ -1,8 +1,13 @@
 import { join } from "node:path";
+import { request } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import { ATTENTION_STALL_MS, AttentionEvents } from "../../../../src/main/control/attention-events";
 import type { ReviewState } from "../../../../src/shared/review";
 import type { WorkspaceTerminal } from "../../../../src/shared/workspace";
+import {
+  AgentEndpoint,
+  endpointRequest,
+} from "../../../../src/terminal-host/remote/agent-endpoint";
 import { harness, other, repo } from "./orchestration-helpers";
 
 type Harness = ReturnType<typeof harness>;
@@ -17,12 +22,27 @@ function review(authorId: string, phase: ReviewState["phase"], round = 1): Revie
   return { authorId, phase, round, rounds: 3, agent: "claude", postFindings: false };
 }
 
-function wait(h: Harness, cursor?: string, timeoutMs = 0) {
+function wait(h: Pick<Harness, "call">, cursor?: string, timeoutMs = 0) {
   return h.call("wait_for", {
     mode: "attention",
     timeoutMs,
     ...(cursor ? { cursor } : {}),
   }) as Promise<{ events: { kind: string; id: string }[]; cursor: string; timedOut: boolean }>;
+}
+
+function pauseWaitAudit(h: Harness) {
+  const entered = Promise.withResolvers<undefined>();
+  const audit = Promise.withResolvers<undefined>();
+  h.audit.mockImplementationOnce(() => {
+    entered.resolve(undefined);
+    return audit.promise;
+  });
+  return {
+    entered: entered.promise,
+    resume: () => {
+      audit.resolve(undefined);
+    },
+  };
 }
 
 function report(h: Harness, id: string, branch: string) {
@@ -78,9 +98,6 @@ describe("attention waits", () => {
     await Promise.resolve();
     h.orchestration.removed(third.id);
     h.orchestration.takeOver(reviewer.id);
-    expect(() => {
-      h.orchestration.finishAttention(h.actor, next);
-    }).toThrow("not_found");
     const stranger = h.launchParent("other-parent", other);
     await expect(
       stranger.call("wait_for", { mode: "attention", cursor: initial.cursor }),
@@ -246,6 +263,9 @@ describe("attention waits", () => {
     const handoff = report(h, id, "rotation");
     await handoff("report-1", "done");
     const beforeRotation = await wait(h, initial.cursor);
+    const audit = pauseWaitAudit(h);
+    const pending = wait(h, initial.cursor);
+    await audit.entered;
     for (let seq = 2; seq <= 21; seq++) {
       h.advance(10000);
       await handoff(`report-${String(seq)}`, "done");
@@ -259,11 +279,73 @@ describe("attention waits", () => {
       overflow: false,
       events: result.events,
     });
-    expect(h.orchestration.finishAttention(h.actor, beforeRotation)).toMatchObject({
-      overflow: true,
-      events: [],
-    });
+    audit.resume();
+    expect(await pending).toEqual(result);
     expect(await h.call("read_handoff", { id, seq: 2 })).toMatchObject({ seq: 2 });
+    h.exit("parent");
+    h.grant.dispose();
+    expect(await wait(h.launchParent("parent"))).toMatchObject({
+      overflow: true,
+      events: result.events,
+    });
+  });
+
+  it("replays every retained unread report in sequence after a fresh grant", async () => {
+    const h = harness();
+    const { id } = await h.child("resume");
+    const handoff = report(h, id, "resume");
+    await handoff("first", "blocked");
+    h.advance(10000);
+    await handoff("second", "done");
+    const previous = await wait(h);
+    h.exit("parent");
+    h.grant.dispose();
+    const resumed = h.launchParent("parent");
+    await expect(wait(resumed, previous.cursor)).rejects.toThrow("invalid_request");
+    expect(await wait(resumed)).toMatchObject({
+      timedOut: false,
+      overflow: false,
+      events: [
+        { id, kind: "handoff", seq: 1, reason: "blocked" },
+        { id, kind: "handoff", seq: 2, reason: "done" },
+      ],
+    });
+  });
+
+  it("keeps waiting when another request reads the selected report during audit", async () => {
+    const h = harness();
+    const { id } = await h.child("read-during-audit");
+    const baseline = await wait(h);
+    const handoff = report(h, id, "read-during-audit");
+    await handoff("first", "blocked");
+    const audit = pauseWaitAudit(h);
+    const subscribed = vi.spyOn(h.orchestration.childEvents, "subscribe");
+    const pending = wait(h, baseline.cursor, 5000);
+    await audit.entered;
+    await expect(h.call("read_handoff", { id, seq: 1 })).resolves.toMatchObject({ seq: 1 });
+    audit.resume();
+    await vi.waitFor(() => {
+      expect(subscribed).toHaveBeenCalledTimes(2);
+    });
+    h.advance(10000);
+    await handoff("second", "done");
+    expect(await pending).toMatchObject({
+      events: [{ id, kind: "handoff", seq: 2 }],
+      overflow: false,
+      timedOut: false,
+    });
+  });
+
+  it("refuses a selected event if the child is taken over during audit", async () => {
+    const h = harness();
+    const { id } = await h.child("taken-during-audit");
+    update(h, id, { state: input(id, "question") });
+    const audit = pauseWaitAudit(h);
+    const pending = wait(h);
+    await audit.entered;
+    h.orchestration.takeOver(id);
+    audit.resume();
+    await expect(pending).rejects.toThrow("not_found");
   });
 
   it("watches more than sixteen retained children without an ID list", async () => {
@@ -293,6 +375,73 @@ describe("attention waits", () => {
   });
 });
 
+it.skipIf(process.platform === "win32")(
+  "releases hub subscriptions and capacity when remote Unix-socket wait clients disconnect",
+  async () => {
+    const h = harness();
+    const relay = h.grant.remoteCall;
+    if (!relay) throw new Error("Missing remote relay");
+    const releases = vi.fn();
+    const subscribe = h.orchestration.childEvents.subscribe.bind(h.orchestration.childEvents);
+    const subscriptions = vi
+      .spyOn(h.orchestration.childEvents, "subscribe")
+      .mockImplementation((...args) => {
+        const unsubscribe = subscribe(...args);
+        return () => {
+          unsubscribe();
+          releases();
+        };
+      });
+    const endpoint = new AgentEndpoint("claude", () => {}, relay);
+    const clients = new AbortController();
+    try {
+      await endpoint.listen();
+      const body = JSON.stringify({ method: "wait_for", params: { mode: "attention" } });
+      const outstanding = Array.from({ length: 4 }, () => {
+        const req = request({
+          socketPath: endpoint.socket,
+          path: "/call",
+          method: "POST",
+          signal: clients.signal,
+          headers: {
+            Host: "localhost",
+            Authorization: endpoint.token,
+            "Content-Type": "application/json",
+            "Content-Length": Buffer.byteLength(body),
+          },
+        });
+        const closed = new Promise<void>((resolve) => req.once("close", resolve));
+        req.on("error", () => {});
+        req.end(body);
+        return closed;
+      });
+      await vi.waitFor(() => {
+        expect(subscriptions).toHaveBeenCalledTimes(4);
+      });
+      await expect(relay("whoami", {})).resolves.toMatchObject({ error: "capacity" });
+      clients.abort();
+      await Promise.all(outstanding);
+      await vi.waitFor(() => {
+        expect(releases).toHaveBeenCalledTimes(4);
+      });
+      await expect(
+        endpointRequest("/call", { method: "whoami", params: {} }, endpoint.env()),
+      ).resolves.toMatchObject({ type: "identity", role: "orchestrator" });
+      await expect(relay("wait_for", { mode: "attention" }, clients.signal)).resolves.toMatchObject(
+        {
+          error: "unavailable",
+        },
+      );
+      expect(subscriptions).toHaveBeenCalledTimes(4);
+    } finally {
+      clients.abort();
+      endpoint.dispose();
+      h.service.close();
+      h.orchestration.disposeUnreadChildren();
+    }
+  },
+);
+
 it("pages a bounded journal and detects a cursor behind its retained history", async () => {
   const h = harness();
   const { id } = await h.child("journal");
@@ -301,7 +450,9 @@ it("pages a bounded journal and detects a cursor behind its retained history", a
   const journal = new AttentionEvents();
   const cursor = journal.read(0).cursor;
   for (let seq = 1; seq <= 4097; seq++) {
-    journal.sync([{ row, readHandoff: 0, oldestHandoff: 1, handoff: { seq, status: "done" } }], 0);
+    const first = { seq: 1, status: "done" as const };
+    const handoffs = seq === 1 ? [first] : [first, { seq, status: "done" as const }];
+    journal.sync([{ row, readHandoff: 0, handoffs }], 0);
   }
   const first = journal.read(journal.position(cursor));
   expect(first.overflow).toBe(true);

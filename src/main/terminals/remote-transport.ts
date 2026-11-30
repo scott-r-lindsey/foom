@@ -89,6 +89,7 @@ function bootstrapSshLog() {
 
 type Connection = {
   child: ChildProcess;
+  agentCalls: Map<number, { method: string; abort: AbortController }>;
   dead: boolean;
   exited: boolean;
   closed: boolean;
@@ -339,6 +340,8 @@ export class RemoteTransport extends EventEmitter {
     // Detach synchronously, before signalling or notifying callers. Neither a
     // buffered response nor a reentrant/late process event can revive this stream.
     connection.dead = true;
+    for (const { abort } of connection.agentCalls.values()) abort.abort();
+    connection.agentCalls.clear();
     connection.disposeDiagnostic?.();
     this.imageOwner = undefined;
     this.imageAbort?.abort();
@@ -420,6 +423,7 @@ export class RemoteTransport extends EventEmitter {
     }
     const connection: Connection = {
       child,
+      agentCalls: new Map(),
       dead: false,
       exited: false,
       closed: false,
@@ -453,7 +457,7 @@ export class RemoteTransport extends EventEmitter {
     let uploading = false;
     const frames = new RemoteFrames();
     const responses = new RemoteMessages();
-    const agentCalls = new Set<number>();
+    const { agentCalls } = connection;
     let hookEvents = 0;
     let agentReady = false;
     let agentPrepared = false;
@@ -498,6 +502,7 @@ export class RemoteTransport extends EventEmitter {
               type: "hello",
               build: artifact.sha256,
               inventoryPermissions: 1,
+              agentWaitCancel: 1,
             });
             bytes = header;
             header = Buffer.alloc(0);
@@ -743,7 +748,8 @@ export class RemoteTransport extends EventEmitter {
             value.type === "agent-prepared" ||
             value.type === "agent-ready" ||
             value.type === "agent-hook" ||
-            value.type === "agent-call"
+            value.type === "agent-call" ||
+            value.type === "agent-wait-cancel"
           ) {
             const agent = this.target.agent;
             if (!agent) throw new Error("Unexpected remote agent event");
@@ -779,22 +785,32 @@ export class RemoteTransport extends EventEmitter {
                 .finally(() => {
                   hookEvents--;
                 });
+            } else if (value.type === "agent-wait-cancel") {
+              if (!agentReady) throw new Error("Unexpected remote wait cancellation");
+              const pending = agentCalls.get(value.call);
+              // A completed reply can cross its cancellation on the wire.
+              if (pending) {
+                if (pending.method !== "wait_for") throw new Error("Unexpected call cancellation");
+                agentCalls.delete(value.call);
+                pending.abort.abort();
+              }
             } else {
               if (!agentReady || agentCalls.size >= 4 || agentCalls.has(value.call))
                 throw new Error("Remote relay backlog exceeded");
-              agentCalls.add(value.call);
+              const abort = new AbortController();
+              agentCalls.set(value.call, { method: value.method, abort });
               void agent
-                .call(value.method, value.params)
+                .call(value.method, value.params, abort.signal)
                 .then((result) => {
-                  if (connection.dead || this.closed || this.connection !== connection) return;
+                  if (abort.signal.aborted || this.closed || this.connection !== connection) return;
                   if (!remoteControlResult(result)) throw new Error("Invalid relay result");
                   this.send({ type: "agent-reply", id: value.id, call: value.call, result });
                 })
                 .catch(() => {
-                  this.retireConnection(connection, "failure");
+                  if (!abort.signal.aborted) this.retireConnection(connection, "failure");
                 })
                 .finally(() => {
-                  agentCalls.delete(value.call);
+                  if (!abort.signal.aborted) agentCalls.delete(value.call);
                 });
             }
             return;

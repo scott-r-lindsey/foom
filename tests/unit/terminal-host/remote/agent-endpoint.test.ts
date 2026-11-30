@@ -111,7 +111,7 @@ test.skipIf(process.platform === "win32")(
     expect(await endpointRequest("/call", { method: "whoami", params: {} }, f.env)).toEqual(
       identity,
     );
-    expect(call).toHaveBeenCalledWith("whoami", {});
+    expect(call).toHaveBeenCalledWith("whoami", {}, expect.any(AbortSignal));
     const value = {
       channel: "lifecycle",
       payload: {
