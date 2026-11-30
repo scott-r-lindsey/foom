@@ -12,6 +12,7 @@ const EMPTY_BOUNDS: PreviewBounds = { x: 0, y: 0, width: 0, height: 0, visible: 
 /** Native generation creation, loading, replacement, scroll and watch lifetime. */
 interface LifecycleState {
   cleanup: () => void;
+  readonly documentUrl: string;
   navigated: boolean;
   previouslyLoaded: boolean;
   replacementTimer?: ReturnType<typeof setTimeout>;
@@ -105,11 +106,12 @@ export class PreviewViewLifecycle {
     return { id, back: index > 0, forward: index < pages.length - 1 };
   }
   showsUrl(entry: HostedPreview, url: string): boolean {
-    const { history, readingScroll, capturedNavigation } = this.state(entry);
+    const { documentUrl, history, readingScroll, capturedNavigation } = this.state(entry);
     return (
       this.current(entry) &&
       !readingScroll &&
       !capturedNavigation &&
+      documentUrl.split("#", 1)[0] === url &&
       history.pages[history.index]?.url.split("#", 1)[0] === url
     );
   }
@@ -184,6 +186,7 @@ export class PreviewViewLifecycle {
       cleanup: () => {
         for (const remove of listeners.splice(0)) remove();
       },
+      documentUrl: url,
       navigated: false,
       previouslyLoaded: false,
       nextReplacementAt,

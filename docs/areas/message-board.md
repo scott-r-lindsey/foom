@@ -172,9 +172,12 @@ window. Activating it by click or keyboard opens a sandboxed preview tile in
 the requesting board. Main accepts only the decision's post and question index
 from the registered board frame and runs the same checkout and document
 validation used for the capture. The preview opens with network access off.
-An existing tile can be reused while it still shows the requested document and
-its partition is bound to the same checkout directory identity. A preview's
+An existing tile can be reused while its native view loaded the requested
+document, still shows that address and is bound to the same checkout directory.
+Same-document history changes cannot establish the loaded document's identity. A preview's
 external link requests cannot open a confirmation over the stepper.
 Opening a decision preview restores the board from a maximized tile so the
-preview is reachable. The stepper keeps focus, its current question and the
-draft. Hide reveals the board without submitting the draft.
+preview is reachable. Placement uses the current pane size even when the Message
+Board covers the tiles. The stepper keeps focus, its current question and the
+draft, and the window refuses incoming tile moves while the stepper is open.
+Hide reveals the board without submitting the draft.

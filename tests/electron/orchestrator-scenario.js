@@ -7,7 +7,7 @@ const path = require("node:path");
 const { mkdtemp, rename } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { waitForFixtureRecord } = require("./fixture-records.js");
-const { pollPreviewContents, previewContents } = require("./preview-fixture.js");
+const { movePreviewTile, pollPreviewContents, previewContents } = require("./preview-fixture.js");
 const { deadline, expect } = require("./test-policy.js");
 const {
   FAKE_ORCHESTRATED_CLAUDE,
@@ -662,6 +662,12 @@ process.stdout.write("FOOM_AGENT_READY`,
     await expect(page.locator(".board-confirmation-scrim:popover-open")).toHaveCount(0);
     await previewContents(app, firstId, "document.querySelector('a').click()");
     await pollPreviewContents(app, firstId, "location.pathname").toBe("/escape.html");
+    await previewContents(app, firstId, 'history.replaceState(null, "", "/document.html")');
+    await pollPreviewContents(
+      app,
+      firstId,
+      "[location.pathname, document.body.textContent.trim()]",
+    ).toEqual(["/document.html", "Navigated"]);
 
     await pill(2).click();
     await documentPreview.click();
@@ -676,13 +682,17 @@ process.stdout.write("FOOM_AGENT_READY`,
     await hide.click();
     await expect(dialog).toBeHidden();
     await pollPreviewContents(app, reopenedId, "location.pathname").toBe("/document.html");
-    await pollPreviewContents(app, firstId, "location.pathname").toBe("/escape.html");
+    await pollPreviewContents(app, firstId, "document.body.textContent.trim()").toBe("Navigated");
     await documentTiles.last().getByRole("button", { name: "Close", exact: true }).click();
 
-    await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
-    await resize([1264, shortSize[1]]);
+    const previousFontSize = await page.evaluate(
+      async () => (await window.desktop.setupState()).settings.terminalFontSize,
+    );
+    await page.evaluate(() => window.desktop.saveSetup({ terminalFontSize: 32 }));
+    await expect(parentTile.locator(".xterm-rows")).toHaveCSS("font-size", "32px");
+    await resize([900, shortSize[1]]);
     const tileArea = page.locator(".tile-area");
-    await expect.poll(() => tileArea.evaluate((area) => area.clientWidth)).toBe(1199);
+    await expect.poll(() => tileArea.evaluate((area) => area.clientWidth)).toBe(599);
     const tidy = async () => {
       await page.evaluate(() => window.desktop.appMenu.execute("tidy-tiles"));
       await expect(tileArea.locator('[data-empty="true"]')).toHaveCount(0);
@@ -699,8 +709,9 @@ process.stdout.write("FOOM_AGENT_READY`,
     const skip = dialog.getByRole("button", { name: "Skip", exact: true });
     await boardButton(2).click();
     const messageBoard = page.getByRole("region", { name: "Message board" });
-    await messageBoard.getByRole("button", { name: / · 2 decisions$/ }).click();
     await expect(tileArea).toBeHidden();
+    await resize([1264, shortSize[1]]);
+    await messageBoard.getByRole("button", { name: / · 2 decisions$/ }).click();
     await skip.click();
     const capture = await densePreview.getByRole("img").evaluate(async (image) => {
       await image.decode();
@@ -713,6 +724,7 @@ process.stdout.write("FOOM_AGENT_READY`,
     await expect(originalDocument).toHaveCount(1);
     await hide.click();
     await messageBoard.getByRole("button", { name: "Close board" }).click();
+    await expect.poll(() => tileArea.evaluate((area) => area.clientWidth)).toBe(963);
     await expect(originalDocument).toBeVisible();
     const tileColumns = () =>
       Promise.all(
@@ -725,7 +737,20 @@ process.stdout.write("FOOM_AGENT_READY`,
     await pollPreviewContents(app, denseId, 'document.querySelector("img")?.naturalWidth').toBe(
       1200,
     );
-    await denseTile.getByRole("button", { name: "Close", exact: true }).click();
+    await movePreviewTile(app, page, denseId, async (source) => {
+      const [destination] = await source.evaluate(() => window.desktop.windows.moves.list());
+      await pill(2).click();
+      await expect(dialog).toBeVisible();
+      await assert.rejects(
+        source.evaluate(
+          ({ id, target }) => window.desktop.windows.moves.move({ kind: "preview", id }, target),
+          { id: denseId, target: destination.id },
+        ),
+      );
+      await expect(source.locator(`[data-preview-id="${denseId}"]`)).toBeVisible();
+      await expect(denseTile).toHaveCount(0);
+      await hide.click();
+    });
     await tidy();
 
     await pill(2).click();
@@ -737,7 +762,10 @@ process.stdout.write("FOOM_AGENT_READY`,
     await denseTile.getByRole("button", { name: "Close", exact: true }).click();
     await originalDocument.getByRole("button", { name: "Close", exact: true }).click();
     await expect(documentTiles).toHaveCount(0);
-    await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
+    await page.evaluate(
+      (terminalFontSize) => window.desktop.saveSetup({ terminalFontSize }),
+      previousFontSize,
+    );
     await resize(shortSize);
 
     await control("board_resolve", {

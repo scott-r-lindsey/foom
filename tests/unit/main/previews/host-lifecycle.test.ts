@@ -89,6 +89,14 @@ test("only reuses a decision entry while it targets the requested document", asy
   await Promise.resolve();
   expect(f.host.navigation(id).back).toBe(true);
   expect(f.host.decisionEntry(root, "a.html")).toBeUndefined();
+  const replacement = fake.views.at(-1)?.webContents;
+  expect(replacement?.getURL()).toBe(`foom-preview://${id}/other.html`);
+  replacement?.emit("did-start-navigation", {
+    url: `foom-preview://${id}/a.html`,
+    isMainFrame: true,
+    isSameDocument: true,
+  });
+  expect(f.host.decisionEntry(root, "a.html")).toBeUndefined();
   await f.host.dispose(false);
 });
 test("invalid files, revoked inventory, failed saves and shutdown during open leave no view", async () => {
