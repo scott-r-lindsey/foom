@@ -104,17 +104,19 @@ export async function buildSettingsWindow(
   });
   const contents = window.webContents;
   let transition: Promise<void> | undefined;
+  let leaveCommitted = false;
   let rendererLost = false;
   const rendererAvailable = () => !rendererLost;
   let soundRendererReady = false;
   let soundFlushSequence = 0;
   let soundFlush: { token: number; promise: Promise<void>; finish(): void } | undefined;
   const acceptsActions = (channel?: string) => {
-    // An open quit prompt can still be cancelled. Let the ongoing sound
-    // queue settle until shutdown actually owns the settings writes.
+    // Let the sound queue settle during either prompt and during an explicit flush.
     if (channel === "setup:edit-sound")
-      return soundFlush !== undefined || (!transition && !wiring.quitCommitted && !wiring.quitting);
-    return !transition && !wiring.quitPending && !wiring.quitting;
+      return (
+        soundFlush !== undefined || (!leaveCommitted && !wiring.quitCommitted && !wiring.quitting)
+      );
+    return !leaveCommitted && !wiring.quitPending && !wiring.quitting;
   };
   const flushSound = () => {
     if (soundFlush) return soundFlush.promise;
@@ -312,13 +314,12 @@ export async function buildSettingsWindow(
       if (transition !== promise) return;
       window.removeListener("closed", finish);
       transition = undefined;
+      leaveCommitted = false;
       resolve();
     };
     window.once("closed", finish);
     confirmations.cancelOwnerActions();
     const proceed = async () => {
-      owner.setup.cancelHostTrust();
-      owner.setup.cancelCodeScan();
       await flushSound();
       await wiring.drainSettings();
       if (!available()) return;
@@ -346,6 +347,9 @@ export async function buildSettingsWindow(
           return;
         }
       }
+      leaveCommitted = true;
+      owner.setup.cancelHostTrust();
+      owner.setup.cancelCodeScan();
       const stopping = owner.stopRecipes(afterStop, finish);
       if (!stopping) afterStop();
     })().catch(finish);

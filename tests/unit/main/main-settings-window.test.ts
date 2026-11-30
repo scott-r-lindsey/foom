@@ -173,7 +173,32 @@ test("Settings uses native reload and zoom shortcuts while preserving the app wi
   expect(mock.window.destroy).not.toHaveBeenCalled();
 });
 
-test("declining a recipe stop keeps Settings open and retry waits for host exit", async () => {
+test("a pending recipe stop decision lets Settings writes continue", async () => {
+  await start();
+  await invokeWindow(0, "settings:open", "sound");
+  mock.workspace.startHostRecipe.mockResolvedValueOnce("t1");
+  await mock.setup.deps?.launchHostRecipe?.({
+    host: "worker",
+    human: true,
+    trustOrigin: "git@forge.test:team/project.git",
+  });
+  const dispatcher = mock.attachSetup.mock.calls[1]?.[4];
+  if (!dispatcher) throw new Error("Missing Settings permissions");
+  const decision = Promise.withResolvers<{ response: number }>();
+  mock.message.mockReturnValueOnce(decision.promise);
+  ownerEvent("close")({ preventDefault: vi.fn() });
+  await vi.waitFor(() => {
+    expect(mock.message).toHaveBeenCalledOnce();
+  });
+  expect(dispatcher.allowed("setup:edit-sound", [{ alertVolume: 0.02 }])).toBe(true);
+  expect(dispatcher.allowed("setup:save", [{ terminalFontSize: 18 }])).toBe(true);
+  decision.resolve({ response: 0 });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(dispatcher.allowed("setup:edit-sound", [{ alertVolume: 0.02 }])).toBe(true);
+  expect(mock.terminals.stop).not.toHaveBeenCalled();
+});
+
+test("declining a recipe stop keeps Settings open and confirmation cancels enrollment before host exit", async () => {
   await start();
   await invokeWindow(0, "settings:open", "hosts");
   mock.workspace.startHostRecipe.mockResolvedValueOnce("t1");
@@ -184,6 +209,11 @@ test("declining a recipe stop keeps Settings open and retry waits for host exit"
   });
   const close = ownerEvent("close");
   const event = { preventDefault: vi.fn() };
+  const setup = mock.attachSetup.mock.calls[1]?.[1];
+  const dispatcher = mock.attachSetup.mock.calls[1]?.[4];
+  if (!setup || !dispatcher) throw new Error("Missing Settings owner");
+  const cancelHostTrust = vi.spyOn(setup, "cancelHostTrust");
+  const cancelCodeScan = vi.spyOn(setup, "cancelCodeScan");
   close(event);
   await vi.waitFor(() => {
     expect(mock.message).toHaveBeenCalledExactlyOnceWith({
@@ -194,6 +224,7 @@ test("declining a recipe stop keeps Settings open and retry waits for host exit"
   });
   expect(mock.terminals.stop).not.toHaveBeenCalled();
   expect(mock.window.destroy).not.toHaveBeenCalled();
+  expect(cancelHostTrust).not.toHaveBeenCalled();
   await new Promise<void>((resolve) => setImmediate(resolve));
   const stopping = Promise.withResolvers<boolean>();
   mock.terminals.stop.mockReturnValueOnce(stopping.promise);
@@ -205,6 +236,11 @@ test("declining a recipe stop keeps Settings open and retry waits for host exit"
     expect(mock.terminals.stop).toHaveBeenCalledExactlyOnceWith("t1");
   });
   expect(mock.window.destroy).not.toHaveBeenCalled();
+  expect(dispatcher.allowed("setup:edit-sound", [{ alertVolume: 0.02 }])).toBe(false);
+  expect(dispatcher.allowed("setup:save", [{ terminalFontSize: 18 }])).toBe(false);
+  expect(cancelHostTrust).toHaveBeenCalledOnce();
+  expect(cancelHostTrust).toHaveBeenCalledBefore(mock.terminals.stop);
+  expect(cancelCodeScan).toHaveBeenCalledOnce();
   stopping.resolve(true);
   await vi.waitFor(() => {
     expect(mock.window.destroy).toHaveBeenCalledOnce();

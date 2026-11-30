@@ -3233,6 +3233,131 @@ test("Hosts confirms stopping a running install before Settings closes and close
   await expect.poll(() => dialog.isClosed()).toBe(true);
 });
 
+async function startInteractiveGitInstall(card, updateScenario) {
+  await updateScenario({ recipeInteractive: true });
+  await card.getByRole("button", { name: "Install git", exact: true }).click();
+  await expect(
+    card.getByRole("region", { name: "Install terminal" }).locator(".xterm-screen"),
+  ).toContainText("[sudo] password:");
+}
+
+async function closeNativeSettings(app) {
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
+      .close();
+  });
+  return confirmationPage(app, "Stop the install?");
+}
+
+test("keeping Settings open during an install preserves a queued sound edit", {
+  skip: process.platform === "win32",
+  timeout: deadline(60000),
+}, async (context) => {
+  const { app, board, page, card, navigation, updateScenario } = await hostsFixture(context);
+  await startInteractiveGitInstall(card, updateScenario);
+  await navigation.getByRole("button", { name: "Sound", exact: true }).click();
+  await app.evaluate(({ ipcMain }) => {
+    const channel = "setup:edit-sound";
+    const save = ipcMain._invokeHandlers.get(channel);
+    const gate = Promise.withResolvers();
+    globalThis.releaseSettingsSoundSave = gate.resolve;
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, ...args) => {
+      const result = await save(event, ...args);
+      if (args[0]?.alertVolume === 0) await gate.promise;
+      return result;
+    });
+  });
+  const alert = page.getByRole("slider", { name: "Alert volume", exact: true });
+  await alert.press("Home");
+  await expect(alert).toHaveValue("0");
+  await alert.press("ArrowRight");
+  await alert.press("ArrowRight");
+  await expect(alert).toHaveValue("2");
+  const savedAlertVolume = () =>
+    board.evaluate(async () => (await window.desktop.setupState()).settings.sound.alertVolume);
+  await expect.poll(savedAlertVolume).toBe(0);
+  const dialog = await closeNativeSettings(app);
+  try {
+    await app.evaluate(() => globalThis.releaseSettingsSoundSave());
+    await expect.poll(savedAlertVolume).toBe(0.02);
+  } finally {
+    await dialog.getByRole("button", { name: "Keep open", exact: true }).click();
+  }
+  await expect(dialog.getByRole("alertdialog")).toHaveCount(0);
+  await expect(alert).toHaveValue("2");
+});
+
+test("confirming Settings close cancels uncommitted host enrollment before the install exits", {
+  skip: process.platform === "win32",
+  timeout: deadline(60000),
+}, async (context) => {
+  const { app, board, page, card, calls, updateScenario } = await hostsFixture(context);
+  await startInteractiveGitInstall(card, updateScenario);
+  await app.evaluate(({ app, ipcMain }) => {
+    const load = process
+      .getBuiltinModule("node:module")
+      .createRequire(app.getAppPath() + "/package.json");
+    const { TerminalHostClient } = load("./build/main/terminals/terminal-host-client.js");
+    const stop = TerminalHostClient.prototype.stop;
+    const gate = Promise.withResolvers();
+    globalThis.releaseSettingsRecipeStop = gate.resolve;
+    TerminalHostClient.prototype.stop = async function (id) {
+      TerminalHostClient.prototype.stop = stop;
+      globalThis.settingsRecipeStopping = true;
+      await gate.promise;
+      return stop.call(this, id);
+    };
+
+    const channel = "setup:hosts";
+    const hosts = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, input) => {
+      try {
+        return await hosts(event, input);
+      } finally {
+        if (input?.action === "add" && input.host === "other-cloud")
+          globalThis.settingsEnrollmentFinished = true;
+      }
+    });
+  });
+  try {
+    await updateScenario({ recipeInteractive: true, hold: "inspect", holdHost: "other-cloud" });
+    await page.getByRole("button", { name: "Add host", exact: true }).click();
+    const add = page.locator(".host-add");
+    await add.getByLabel("SSH host", { exact: true }).fill("other-cloud");
+    await add.getByRole("button", { name: "Add host", exact: true }).click();
+    await expect
+      .poll(async () =>
+        (await readFile(calls, "utf8"))
+          .trim()
+          .split("\n")
+          .some((line) => {
+            const call = JSON.parse(line);
+            return call.host === "other-cloud" && call.phase === "held";
+          }),
+      )
+      .toBe(true);
+    const dialog = await closeNativeSettings(app);
+    await dialog.getByRole("button", { name: "Stop", exact: true }).click();
+    await expect.poll(() => app.evaluate(() => globalThis.settingsRecipeStopping)).toBe(true);
+    await updateScenario({ recipeInteractive: true });
+    await expect.poll(() => app.evaluate(() => globalThis.settingsEnrollmentFinished)).toBe(true);
+    assert.equal(page.isClosed(), false);
+    assert.deepEqual(
+      await board.evaluate(async () =>
+        (await window.desktop.setupState()).settings.registeredHosts.map(({ host }) => host),
+      ),
+      ["fixture-cloud"],
+    );
+  } finally {
+    await updateScenario({ recipeInteractive: true });
+    await app.evaluate(() => globalThis.releaseSettingsRecipeStop());
+  }
+  await expect.poll(() => page.isClosed()).toBe(true);
+});
+
 test("Hosts reports recipes that exit in the creation frame and refreshes their tool", {
   skip: process.platform === "win32",
   timeout: deadline(60000),
