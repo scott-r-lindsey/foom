@@ -6,6 +6,7 @@ import type { LoadedForgeManifest } from "./plugins";
 import type { AgentProvider } from "../agents/providers/registry";
 import { watch } from "node:fs";
 import { readThemeCatalog, ThemeFolderError } from "../theme-directory";
+import type { ThemeDirectoryIdentity } from "../theme-directory";
 import { isDeepStrictEqual } from "node:util";
 import type { rename } from "node:fs/promises";
 import { lstat, mkdir } from "node:fs/promises";
@@ -115,6 +116,8 @@ interface Palette {
   parsed: ParsedThemeFile;
   digest: string;
 }
+
+type ThemeRead = Buffer | null | { error: unknown };
 
 type ParsedInterfaceTheme = Extract<ParsedThemeFile, { kind: "theme" }>;
 
@@ -457,17 +460,30 @@ export class ConfigService {
     if (this.closed) return;
     await this.scanSettings(lockSettings);
     await this.scanPlugins();
-    const { paths, problems } = await this.plugins.themePaths();
-    this.themeProblems = problems;
-    const eligible = new Set(paths);
+    const initial = await this.plugins.themePaths();
+    const candidates = new Map<string, ThemeRead>();
     for (const path of this.watchers.keys()) {
       if (!themeKind(path)) continue;
       this.watchers.get(path)?.close();
       this.watchers.delete(path);
     }
-    for (const path of paths.sort()) {
+    for (const path of initial.paths) {
       if (await this.files.contained(path)) this.watchFolder(path);
-      await this.scanTheme(path);
+      const catalog = initial.catalogs.get(path.slice(0, path.indexOf("/")));
+      candidates.set(
+        path,
+        await this.files.read(`${path}/theme.json`, catalog).catch((error: unknown) => ({ error })),
+      );
+    }
+    // The catalog can grow during the bounded manifest reads. Recheck admission
+    // before applying a candidate, recording an approval or requesting artwork.
+    const { paths, problems } = await this.plugins.themePaths(initial.catalogs);
+    this.themeProblems = problems;
+    const eligible = new Set(paths);
+    for (const path of paths.sort()) {
+      const candidate = candidates.get(path);
+      if (candidate === undefined) this.schedule();
+      else await this.scanTheme(path, candidate);
     }
     for (const path of new Set([
       ...this.appliedThemes.keys(),
@@ -679,6 +695,7 @@ export class ConfigService {
         if (error instanceof ThemeFolderError) return;
         bytes = null;
       }
+      if (!(await settle(this.catalogForTheme(file, catalog), null))) return;
       if (bytes && decode(bytes) === text) {
         const candidate = readPalette(text, parsed);
         await this.reviewThemeValue(file, candidate);
@@ -861,11 +878,11 @@ export class ConfigService {
     this.appliedThemes.set(file, candidate);
   }
 
-  private async catalogForTheme(file: string) {
+  private async catalogForTheme(file: string, previous?: ThemeDirectoryIdentity) {
     const kind = themeKind(file);
     if (!kind) return null;
     const folder = THEME_FOLDERS[kind];
-    const { identity, entries } = await readThemeCatalog(this.files.path(folder));
+    const { identity, entries } = await readThemeCatalog(this.files.path(folder), previous);
     const name = file.slice(folder.length + 1);
     const entry = entries.find((entry) => entry.name === name);
     if (!entry) return null;
@@ -875,7 +892,9 @@ export class ConfigService {
 
   private async readCatalogTheme(file: string): Promise<Buffer | null> {
     const catalog = await this.catalogForTheme(file);
-    return catalog ? this.files.read(`${file}/theme.json`, catalog) : null;
+    if (!catalog) return null;
+    const bytes = await this.files.read(`${file}/theme.json`, catalog);
+    return (await this.catalogForTheme(file, catalog)) ? bytes : null;
   }
 
   private async readSelection(
@@ -936,13 +955,11 @@ export class ConfigService {
       this.artworkSwitch.palette = undefined;
   }
 
-  private async scanTheme(relative: string): Promise<void> {
+  private async scanTheme(relative: string, read: ThemeRead): Promise<void> {
     const kind = themeKind(relative);
     if (!kind) return;
-    let bytes: Buffer | null;
-    try {
-      bytes = await this.files.read(`${relative}/theme.json`);
-    } catch (error) {
+    if (read && "error" in read) {
+      const { error } = read;
       this.heldThemes.delete(relative);
       if (error instanceof ThemeFolderError) this.forgetTheme(relative);
       else this.refreshLastGoodArt(relative);
@@ -953,6 +970,7 @@ export class ConfigService {
       this.reject(relative, invalid(error), invalid(error), label);
       return;
     }
+    const bytes = read;
     if (bytes === null) {
       this.forgetTheme(relative);
       if (kind === "theme") await settle(this.deps.themeBaseline.set(relative, null), undefined);

@@ -1,4 +1,5 @@
 import { readThemeCatalog } from "../theme-directory";
+import type { ThemeDirectoryIdentity } from "../theme-directory";
 import { readdir } from "node:fs/promises";
 import { parsePluginManifest } from "../../shared/plugin-parser";
 import { AgentManifestError } from "../../shared/agent-manifest";
@@ -32,12 +33,17 @@ export class ConfigCatalog {
     private readonly deps: Pick<ConfigServiceDependencies, "applyForges" | "applyPlugins">,
   ) {}
 
-  async themePaths(): Promise<{ paths: string[]; problems: Map<string, string> }> {
+  async themePaths(previous?: ReadonlyMap<string, ThemeDirectoryIdentity>) {
     const paths: string[] = [];
     const problems = new Map<string, string>();
+    const catalogs = new Map<string, ThemeDirectoryIdentity>();
     for (const folder of Object.values(THEME_FOLDERS)) {
       try {
-        const { entries } = await readThemeCatalog(this.files.path(folder));
+        const { entries, identity } = await readThemeCatalog(
+          this.files.path(folder),
+          previous?.get(folder),
+        );
+        catalogs.set(folder, identity);
         for (const entry of entries) {
           const name = displayThemeFilename(entry.name);
           const path = `${folder}/${name}`;
@@ -54,7 +60,7 @@ export class ConfigCatalog {
         );
       }
     }
-    return { paths, problems };
+    return { paths, problems, catalogs };
   }
 
   private async pluginPaths(): Promise<string[]> {

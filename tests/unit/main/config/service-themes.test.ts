@@ -1193,6 +1193,45 @@ test("a delayed library review cannot republish a theme from an over-limit catal
   }
 });
 
+test("a config refresh refuses a catalog that exceeds the theme limit during manifest reads", async () => {
+  const onActiveThemeChanged = vi.fn();
+  const f = await fixture({ onActiveThemeChanged });
+  await f.service.initialize();
+  const file = "themes/personal";
+  await f.write(file, theme("Personal"));
+  await f.selectTheme("personal");
+  expect(f.service.activePalette()?.theme?.name).toBe("Personal");
+  const approval = f.themeBaselines.get(file);
+  for (let index = 0; index < 49; index++)
+    await mkdir(path.join(f.folder, "themes", `other-${String(index)}`));
+  await f.write(file, theme("Edited", { ...palette.colors, attention: "#ffbb55" }));
+  onActiveThemeChanged.mockClear();
+
+  const files = new ConfigFiles({ root: f.folder });
+  const read = files.read.bind(files);
+  let inserted = false;
+  const spy = vi
+    .spyOn(ConfigFiles.prototype, "read")
+    .mockImplementation(async (relative, catalog) => {
+      if (!inserted && relative === `${file}/theme.json`) {
+        inserted = true;
+        await mkdir(path.join(f.folder, "themes", "overflow"));
+      }
+      return read(relative, catalog);
+    });
+  try {
+    const status = await f.service.refresh();
+    expect(inserted).toBe(true);
+    expect(status.rejected).toEqual([{ file: "themes", reason: "$: too-many-themes" }]);
+    expect(status.pending).toBeNull();
+    expect(f.service.activePalette()?.theme).toBeUndefined();
+    expect(onActiveThemeChanged).toHaveBeenCalledTimes(1);
+    expect(f.themeBaselines.get(file)).toEqual(approval);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 test.each(["decoded", "refused", "failed", "removed"] as const)(
   "switches the displayed palette and artwork together when the decode is %s",
   async (outcome) => {

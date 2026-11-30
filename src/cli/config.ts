@@ -294,18 +294,27 @@ export async function validateConfig(
     parent?: ConfigDirectory,
   ) => {
     try {
+      if (!validThemeFolder(basename(directory))) fail("unsafe-file");
       const identity = await directoryIdentity(directory, parent);
       const entries = await boundedEntries(identity, themeFileLimit);
-      const invalid = entries.filter(
-        (entry) =>
-          !entry.isFile() ||
-          (entry.name !== "theme.json" &&
-            !validThemeBitmapFile(entry.name) &&
-            !CONFIG_TEMPORARY.test(entry.name)),
-      );
-      for (const { name } of invalid)
-        report(`${label}/${name}`, new ThemeValidationError("$", "unsafe-file"));
-      if (invalid.length) return;
+      let invalid = false;
+      for (const { name } of entries) {
+        await checkDirectory(identity);
+        try {
+          const info = await lstat(join(directory, name));
+          if (
+            !info.isFile() ||
+            info.nlink !== 1 ||
+            (name !== "theme.json" && !validThemeBitmapFile(name) && !CONFIG_TEMPORARY.test(name))
+          )
+            fail("unsafe-file");
+        } catch (error) {
+          invalid = true;
+          report(`${label}/${name}`, error);
+        }
+      }
+      await checkDirectory(identity);
+      if (invalid) return;
       const name = `${label}/theme.json`;
       if (entries.some((entry) => entry.name === "theme.json"))
         await visitFile(join(directory, "theme.json"), name, identity, kind);
@@ -448,7 +457,6 @@ export async function validateConfig(
       const parentName = basename(dirname(absolute));
       if (parentName === "themes" || parentName === "terminal-themes") {
         const parent = await directoryIdentity(dirname(absolute));
-        if (!validThemeFolder(name)) fail("unsafe-file");
         await themeFolder(
           absolute,
           name,

@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { mkdtemp, mkdir, writeFile, rm, symlink, copyFile } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, symlink, copyFile, link } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { validateConfig } from "../../../src/cli/config";
@@ -606,4 +606,36 @@ test("a flat theme.json in either catalog is refused even when validating the ca
     expect(await validateConfig(join(root, catalog))).toMatchObject(expected);
     await rm(join(root, catalog), { recursive: true });
   }
+});
+
+test.each(["night.json", ".night"])(
+  "a standalone theme folder refuses the reserved name %s",
+  async (name) => {
+    const root = await fixture();
+    const text = JSON.stringify({ ...interfaceThemes["eclipse-dark"], version: 2 });
+    await put(root, `${name}/theme.json`, text);
+    await put(root, `themes/${name}/theme.json`, text);
+    const expected = {
+      code: 1,
+      problems: [{ file: name, path: "$", reason: "unsafe-file" }],
+    };
+    expect(await validateConfig(join(root, name))).toEqual(expected);
+    expect(await validateConfig(join(root, "themes", name))).toEqual(expected);
+  },
+);
+
+test("offline theme validation refuses hard links even when the manifest does not reference them", async () => {
+  const root = await fixture();
+  const theme = join(root, "gallery");
+  await put(
+    theme,
+    "theme.json",
+    JSON.stringify({ ...interfaceThemes["eclipse-dark"], version: 2 }),
+  );
+  const outside = await put(root, "outside.png", "");
+  await link(outside, join(theme, "unused.png"));
+  expect(await validateConfig(theme)).toEqual({
+    code: 1,
+    problems: [{ file: "gallery/unused.png", path: "$", reason: "unsafe-file" }],
+  });
 });

@@ -30,6 +30,7 @@ The path names one non-theme config file, a config root, one theme folder,
 folder. Use `foom config validate themes/<folder>` to check a whole theme,
 including the files named by its artwork slots. Theme catalogs expect
 `themes/<folder>/theme.json` and `terminal-themes/<folder>/theme.json`.
+Standalone theme folders follow the same naming rules as folders inside a catalog.
 Flat theme JSON files report `theme-folder-required` with a fixed message.
 Other JSON files select their parser with `kind`; folder validation checks
 placement and matches agent and forge filenames with their validated IDs.
@@ -48,7 +49,8 @@ Each theme folder admits up to 50 entries, including the manifest and bitmaps.
 Exceeding a theme limit refuses the whole theme folder or catalog. Sound-kind
 folders allow 100 entries, with 8 MiB Working files and 2 MiB other files.
 Invalid entries still count toward these limits. Theme validation checks each
-declared bitmap for direct placement, file link refusal, a 4 MiB limit, and a
+theme folder entry for file links, including unreferenced hard links. It checks
+each declared bitmap for direct placement, file link refusal, a 4 MiB limit, and a
 PNG, JPEG or WebP signature. Foom checks decoding, pixel bounds and dominant
 colors when loading the artwork.
 
