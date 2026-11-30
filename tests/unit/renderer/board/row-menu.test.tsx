@@ -4,6 +4,57 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import type { ArmedConfirmation } from "../../../../src/shared/confirmation";
 import { RowMenu } from "../../../../src/renderer/board/row-menu";
 afterEach(cleanup);
+test.each([
+  { row: [320, 80], columnWidth: 248, left: 560, top: 80, maxWidth: 476 },
+  { row: [700, 740], columnWidth: 248, left: 450, top: 660, maxWidth: 682 },
+  { row: [105, 80], columnWidth: 610, left: 730, top: 73, maxWidth: 306 },
+])("places a panel submenu using the available space at $row", (scenario) => {
+  const viewportWidth = vi.spyOn(window, "innerWidth", "get").mockReturnValue(1044);
+  const viewportHeight = vi.spyOn(window, "innerHeight", "get").mockReturnValue(768);
+  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(240);
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(100);
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("row-submenu")) return new DOMRect(0, 0, 240, 100);
+      if (this.getAttribute("role") === "dialog") return new DOMRect(100, 30, 620, 200);
+      if (this.textContent === "Move")
+        return new DOMRect(scenario.row[0], scenario.row[1], 230, 34);
+      return new DOMRect();
+    });
+  const run = vi.fn();
+  const view = render(
+    <RowMenu
+      anchor={document.createElement("button")}
+      close={run}
+      actions={[{ label: "Move", run, submenuAtRow: true, submenu: [{ label: "Lovelace", run }] }]}
+      panel={{ title: "Tile", kind: "Tile", mark: "1", facts: () => <dl />, pinned: true }}
+    />,
+  );
+  const column = view.getByRole("menu", { name: "Commands" });
+  const body = column.parentElement;
+  if (!body) throw new Error("Missing panel body");
+  const columnWidth = vi.spyOn(column, "offsetWidth", "get").mockReturnValue(scenario.columnWidth);
+  const bodyWidth = vi.spyOn(body, "clientWidth", "get").mockReturnValue(610);
+  try {
+    fireEvent.click(view.getByRole("menuitem", { name: "Move" }));
+    const flyout = view.getByRole("menu", { name: "Move" });
+    expect(flyout.style.left).toBe(`${String(scenario.left)}px`);
+    expect(flyout.style.top).toBe(`${String(scenario.top)}px`);
+    expect(flyout.style.getPropertyValue("--submenu-max-width")).toBe(
+      `${String(scenario.maxWidth)}px`,
+    );
+  } finally {
+    columnWidth.mockRestore();
+    bodyWidth.mockRestore();
+    rect.mockRestore();
+    width.mockRestore();
+    height.mockRestore();
+    viewportWidth.mockRestore();
+    viewportHeight.mockRestore();
+  }
+});
+
 test("menu uses untransformed dimensions to fit the viewport, navigates and restores focus on Escape", () => {
   const anchor = document.createElement("button");
   document.body.append(anchor);

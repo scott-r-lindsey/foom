@@ -5,7 +5,13 @@ const { mkdir, writeFile } = require("node:fs/promises");
 const { deadline, expect } = require("./test-policy.js");
 const { evidencePath } = require("../helpers/evidence.js");
 const { git } = require("../helpers/git.js");
-const { assertAccessible, boardPage, confirmationPage, launchApp } = require("./harness.js");
+const {
+  assertAccessible,
+  boardPage,
+  confirmationPage,
+  launchApp,
+  launchCheckoutShell,
+} = require("./harness.js");
 const { pollPreviewContents, previewViewState } = require("./preview-fixture.js");
 const { sizeTileBoard } = require("./tile-fixture.js");
 
@@ -382,10 +388,24 @@ test("replacing a tile clears its previous occupant's window picker", {
 test("long repository hints leave the window move trigger clickable", {
   timeout: deadline(60000),
 }, async (context) => {
-  const app = await launchApp(context, { fixture: "running-shell" });
+  const capture = process.env.FOOM_SCREENSHOTS === "1";
+  const app = await launchApp(context, {
+    fixture: capture ? "empty-board" : "running-shell",
+    args: capture ? ["--force-device-scale-factor=2"] : [],
+  });
   const source = await boardPage(app);
+  if (capture) {
+    // The native 2× scale shrinks the default Xvfb work area. Expand the board
+    // before fixture setup needs the full sidebar's Add repository control.
+    await sizeTileBoard(app, source, 1600, 1000);
+    await launchCheckoutShell(app, source);
+  }
   const destination = await newBoard(app, source);
-  const name = "W".repeat(120);
+  if (capture) await sizeTileBoard(app, destination, 900, 700);
+  await newBoard(app, source);
+  await newBoard(app, source);
+  const name =
+    "payments-platform-event-reconciliation-and-ledger-migration-integration-tests-for-cross-border-settlement";
   const profile = await app.evaluate(({ app }) => app.getPath("userData"));
   const repository = path.join(profile, name);
   await git(["init", "-q", repository]);
@@ -403,32 +423,85 @@ test("long repository hints leave the window move trigger clickable", {
   await expect(destination.locator(occupied)).toHaveCount(1);
   await expect
     .poll(() => source.evaluate(() => window.desktop.windows.moves.list()))
-    .toMatchObject([{ label: "Lovelace", repositories: [name] }]);
+    .toMatchObject([
+      { label: "Lovelace", repositories: [name] },
+      { label: "Shannon" },
+      { label: "Hopper" },
+    ]);
 
-  await sizeTileBoard(app, source, 900, 700);
+  await source.emulateMedia({ reducedMotion: "reduce" });
+  if (capture) {
+    await expect.poll(() => source.evaluate(() => devicePixelRatio)).toBe(2);
+    await prepareMenuCapture(source);
+  } else {
+    await sizeTileBoard(app, source, 1600, 1000);
+  }
   await waitForMenuFrame(source);
-  await source.getByRole("button", { name: "Tile 1 menu", exact: true }).click();
+  const tileTitle = source.locator(".tile-title");
+  const panel = source.getByRole("dialog", { name: "Tile 1 menu" });
   const trigger = source.getByRole("menuitem", { name: "Move to window", exact: true });
   const picker = source.getByRole("menu", { name: "Move to window", exact: true });
   const choice = picker.getByRole("menuitem", { name: `Lovelace · ${name}`, exact: true });
-  await expect(trigger).toBeVisible();
-  const bounds = await trigger.boundingBox();
-  assert.ok(bounds);
-  const x = bounds.x + bounds.width / 2;
-  const y = bounds.y + bounds.height / 2;
-  await source.mouse.move(x, y);
-  await expect(trigger).toHaveAttribute("aria-expanded", "false");
-  await expect(picker).toHaveCount(0);
-  // Click at the existing pointer position to catch changes to the hit target.
-  await source.mouse.down();
-  await source.mouse.up();
-  await expect(trigger).toHaveAttribute("aria-expanded", "true");
-  await expect(choice).toBeVisible();
-  const panel = await source.getByRole("dialog", { name: "Tile 1 menu" }).boundingBox();
-  const flyout = await picker.boundingBox();
-  assert.ok(panel && flyout);
-  assert.ok(flyout.x + flyout.width <= panel.x || panel.x + panel.width <= flyout.x);
-  await expect(choice).toBeFocused();
+  for (const theme of capture ? ["dark", "light"] : ["dark"]) {
+    await source.evaluate(
+      (theme) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${theme}` }),
+      theme,
+    );
+    await expect(source.locator("html")).toHaveCSS("color-scheme", theme);
+    for (const placement of ["middle", "right-edge"]) {
+      const header = await tileTitle.boundingBox();
+      assert.ok(header);
+      const x = placement === "middle" ? 550 : header.x + header.width - 20;
+      await source.mouse.click(x, header.y + header.height / 2, { button: "right" });
+      await trigger.hover();
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      await expect(picker).toHaveCount(0);
+      // Click without moving the pointer to catch a changed hit target after hover.
+      await source.mouse.down();
+      await source.mouse.up();
+      await expect(choice).toBeFocused();
+      await waitForMenuFrame(source);
+      const row = await trigger.boundingBox();
+      const flyout = await picker.boundingBox();
+      const facts = await panel.locator(".panel-facts").boundingBox();
+      assert.ok(row && flyout && facts);
+      const gap =
+        placement === "middle" ? flyout.x - (row.x + row.width) : row.x - (flyout.x + flyout.width);
+      assert.ok(Math.abs(gap - 10) <= 1, `Expected a 10px gap at ${placement}, got ${gap}px`);
+      assert.ok(Math.abs(flyout.y - row.y) <= 1);
+      if (placement === "middle") {
+        assert.ok(flyout.x < facts.x + facts.width && facts.x < flyout.x + flyout.width);
+      }
+      if (capture) {
+        await source.screenshot({
+          path: evidencePath(`screenshots-1400/${theme}-${placement}.png`),
+        });
+      }
+      await source.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+      await source.keyboard.press("Escape");
+      await expect(panel).toHaveCount(0);
+    }
+  }
+
+  await source.getByRole("button", { name: "Foom menu", exact: true }).press("Enter");
+  const wordmark = source.getByRole("menu", { name: "Foom", exact: true });
+  const view = wordmark.getByRole("menuitem", { name: "View", exact: true });
+  await view.press("ArrowRight");
+  const viewMenu = source.getByRole("menu", { name: "View", exact: true });
+  await expect(viewMenu).toBeVisible();
+  const menuBounds = await wordmark.boundingBox();
+  const viewRow = await view.boundingBox();
+  const viewFlyout = await viewMenu.boundingBox();
+  assert.ok(menuBounds && viewRow && viewFlyout);
+  const rowInset = menuBounds.x + menuBounds.width - (viewRow.x + viewRow.width);
+  assert.ok(rowInset > 1);
+  assert.ok(Math.abs(viewFlyout.x - (viewRow.x + viewRow.width) - rowInset - 10) <= 1);
+  await source.keyboard.press("Escape");
+  await source.keyboard.press("Escape");
+
+  await source.getByRole("button", { name: "Tile 1 menu", exact: true }).press("Enter");
+  await trigger.click();
   await expect(source.locator(occupied)).toHaveCount(1);
   await expect(destination.locator(occupied)).toHaveCount(1);
   await choice.click();
