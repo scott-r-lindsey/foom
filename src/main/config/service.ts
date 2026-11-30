@@ -287,6 +287,11 @@ export class ConfigService {
       try {
         return await this.setUp(legacy);
       } catch (error) {
+        // A malformed catalog can prevent Settings setup while the config root
+        // remains usable. Keep the root subscribed so repairs can be discovered.
+        if (!this.watchers.has("") && (await settle(themeDirectoryIdentity(this.deps.root), null)))
+          this.watchConfigRoot();
+        if (this.watchers.has("")) this.schedule();
         this.available = false;
         this.error = "The Foom config folder is unavailable.";
         this.publish();
@@ -360,7 +365,8 @@ export class ConfigService {
     if (migrated && this.applied === migrated) await this.recordBaseline(migrated.text);
     this.applyLive(this.applied.values);
     // Startup reviews a read-only snapshot before attaching the config writer.
-    this.startWatching();
+    this.watchConfigRoot();
+    for (const folder of ["agents", "forges"]) this.watchFolder(folder);
     await this.scan(false);
     this.started = true;
     return this.liveValues ?? this.applied.values;
@@ -397,21 +403,20 @@ export class ConfigService {
     return undefined;
   }
 
-  private startWatching(): void {
+  private watchConfigRoot(): void {
     this.watchFolder("", (file) => {
-      const replacedPlugin = file === "agents" || file === "forges";
-      if (replacedPlugin) this.watchFolder(file);
-      if (file === null || file === THEME_FOLDERS.theme || file === THEME_FOLDERS["terminal-theme"])
-        this.deps.onThemeFilesChanged?.();
-      return (
+      if (
         file === null ||
-        file === SETTINGS_FILE ||
-        replacedPlugin ||
         file === THEME_FOLDERS.theme ||
         file === THEME_FOLDERS["terminal-theme"]
-      );
+      ) {
+        this.themeFilesChanged();
+        return false;
+      }
+      const replacedPlugin = file === "agents" || file === "forges";
+      if (replacedPlugin) this.watchFolder(file);
+      return file === SETTINGS_FILE || replacedPlugin;
     });
-    for (const folder of ["agents", "forges"]) this.watchFolder(folder);
   }
 
   private watchFolder(folder: string, relevant: (file: string | null) => boolean = () => true) {
@@ -440,7 +445,7 @@ export class ConfigService {
     if (this.closed) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      void this.serial(() => this.scanLive()).catch(ignore);
+      void this.serial(() => (this.started ? this.scanLive() : this.scanThemes())).catch(ignore);
     }, this.deps.delay ?? 250);
   }
 
@@ -469,21 +474,30 @@ export class ConfigService {
     if (this.closed) return;
     await this.scanSettings(lockSettings);
     await this.scanPlugins();
+    await this.scanThemes();
+  }
+
+  private async scanThemes(): Promise<void> {
+    if (this.closed) return;
     const watched = new Set<string>();
     const observe = (identity: ThemeDirectoryIdentity) => {
       watched.add(identity.path);
       this.themeWatchers.ensure(identity);
     };
     const initial = await this.plugins.themePaths(undefined, observe);
-    const candidates = new Map<string, ThemeRead>();
+    const candidates = new Map<
+      string,
+      { folder: ThemeDirectoryIdentity | null; read: ThemeRead }
+    >();
     for (const path of initial.paths) {
       const catalog = initial.catalogs.get(path.slice(0, path.indexOf("/")));
-      const directory = await settle(themeDirectoryIdentity(this.files.path(path), catalog), null);
-      if (directory) observe(directory);
-      candidates.set(
-        path,
-        await this.files.read(`${path}/theme.json`, catalog).catch((error: unknown) => ({ error })),
-      );
+      const manifest = `${path}/theme.json`;
+      const folder = await settle(this.files.themeFolder(manifest, catalog), null);
+      if (folder) observe(folder);
+      const read = folder
+        ? await this.files.read(manifest, folder).catch((error: unknown) => ({ error }))
+        : { error: new ThemeFolderError("theme.json", "unsafe-file") };
+      candidates.set(path, { folder, read });
     }
     // The catalog can grow during the bounded manifest reads. Recheck admission
     // before applying a candidate, recording an approval or requesting artwork.
@@ -496,8 +510,19 @@ export class ConfigService {
     this.themeWatchers.retain(watched);
     for (const path of paths.sort()) {
       const candidate = candidates.get(path);
-      if (candidate === undefined) this.schedule();
-      else await this.scanTheme(path, candidate);
+      if (!candidate) {
+        this.schedule();
+        continue;
+      }
+      const { folder, read } = candidate;
+      const checked =
+        folder && (read === null || Buffer.isBuffer(read))
+          ? await this.files.recheckThemeRead(folder, read).then(
+              () => read,
+              (error: unknown) => ({ error }),
+            )
+          : read;
+      await this.scanTheme(path, checked);
     }
     for (const path of new Set([
       ...this.appliedThemes.keys(),
@@ -705,15 +730,25 @@ export class ConfigService {
       // and bytes so a delayed review cannot supersede a newer config scan.
       const catalog = await settle(this.catalogForTheme(file), null);
       if (!catalog) return;
+      const manifest = `${file}/theme.json`;
+      const folder = await settle(this.files.themeFolder(manifest, catalog), null);
+      if (!folder) return;
       let bytes: Buffer | null;
       try {
-        bytes = await this.files.read(`${file}/theme.json`, catalog);
+        bytes = await this.files.read(manifest, folder);
       } catch (error) {
         if (error instanceof ThemeFolderError) return;
         bytes = null;
       }
       if (!(await settle(this.catalogForTheme(file, catalog), null))) return;
       if (bytes && decode(bytes) === text) {
+        if (
+          !(await settle(
+            this.files.recheckThemeRead(folder, bytes).then(() => true),
+            false,
+          ))
+        )
+          return;
         const candidate = readPalette(text, parsed);
         await this.reviewThemeValue(file, candidate);
         this.refreshActiveArt(file, parsed);
@@ -910,8 +945,12 @@ export class ConfigService {
   private async readCatalogTheme(file: string): Promise<Buffer | null> {
     const catalog = await this.catalogForTheme(file);
     if (!catalog) return null;
-    const bytes = await this.files.read(`${file}/theme.json`, catalog);
-    return (await this.catalogForTheme(file, catalog)) ? bytes : null;
+    const manifest = `${file}/theme.json`;
+    const folder = await this.files.themeFolder(manifest, catalog);
+    const bytes = await this.files.read(manifest, folder);
+    if (!(await this.catalogForTheme(file, catalog))) return null;
+    await this.files.recheckThemeRead(folder, bytes);
+    return bytes;
   }
 
   private async readSelection(

@@ -22,6 +22,7 @@ import {
   inspectThemeFolder,
   readThemeFile,
   readThemeManifest,
+  ThemeFolderError,
   themeDirectoryIdentity,
 } from "../theme-directory";
 import type { ThemeDirectoryIdentity } from "../theme-directory";
@@ -124,7 +125,7 @@ export class ConfigFiles {
     }
   }
 
-  private async themeFolder(relative: string, admittedCatalog?: ThemeDirectoryIdentity) {
+  async themeFolder(relative: string, admittedCatalog?: ThemeDirectoryIdentity) {
     const path = this.path(dirname(relative));
     const catalog =
       admittedCatalog ??
@@ -132,10 +133,19 @@ export class ConfigFiles {
     return themeDirectoryIdentity(path, catalog);
   }
 
-  async read(relative: string, admittedCatalog?: ThemeDirectoryIdentity): Promise<Buffer | null> {
+  async recheckThemeRead(folder: ThemeDirectoryIdentity, bytes: Buffer | null): Promise<void> {
+    const entries = await inspectThemeFolder(folder).catch((error: unknown) => {
+      if (error instanceof ThemeFolderError) throw error;
+      throw new ThemeFolderError(THEME_MANIFEST, "unsafe-file");
+    });
+    if (hasThemeManifest(entries) !== (bytes !== null))
+      throw new ThemeFolderError(THEME_MANIFEST, "unsafe-file");
+  }
+
+  async read(relative: string, admittedFolder?: ThemeDirectoryIdentity): Promise<Buffer | null> {
     if (isThemeManifest(relative)) {
       try {
-        const folder = await this.themeFolder(relative, admittedCatalog);
+        const folder = admittedFolder ?? (await this.themeFolder(relative));
         const entries = await inspectThemeFolder(folder);
         if (!hasThemeManifest(entries)) return null;
         return await readThemeManifest(folder, entries, MAX_CONFIG_FILE_BYTES, false);

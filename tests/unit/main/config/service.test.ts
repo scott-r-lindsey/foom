@@ -377,6 +377,25 @@ test("a replaced theme catalog gets a new watcher", async () => {
   });
 });
 
+test("failed Settings setup still watches a repaired theme catalog", async () => {
+  const onThemeFilesChanged = vi.fn();
+  const f = await fixture({ onThemeFilesChanged });
+  const catalog = path.join(f.folder, "themes");
+  await mkdir(f.folder);
+  await writeFile(catalog, "Invalid catalog");
+  await expect(f.service.initialize()).rejects.toThrow();
+  expect(f.listeners).toHaveLength(1);
+
+  await rm(catalog);
+  await f.write("themes/recovered", theme("Recovered"));
+  f.listeners[0]?.("themes");
+  await vi.waitFor(() => {
+    expect(f.listeners).toHaveLength(3);
+  });
+  expect(onThemeFilesChanged).toHaveBeenCalledOnce();
+  expect(f.service.ready).toBe(false);
+});
+
 test("child placement file changes apply live without approval and Settings writes the same key", async () => {
   const f = await fixture();
   await f.service.initialize({});

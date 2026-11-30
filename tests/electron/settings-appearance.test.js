@@ -457,7 +457,7 @@ test("a live theme disappears while its folder contains an unused hard link", as
   const { interfaceThemes } = require("../../build/shared/interface-themes.js");
   const manifest = await themeManifest(path.join(home, ".foom/config/themes"), "gallery");
   await writeFile(manifest, JSON.stringify({ kind: "theme", ...interfaceThemes["eclipse-dark"] }));
-  const catalog = () => page.evaluate(() => window.desktop.listThemes());
+  const catalog = () => page.evaluate(async () => (await window.desktop.setupState()).themes);
   const visible = async () => (await catalog()).interface.some(({ id }) => id === "user:gallery");
   await expect.poll(visible).toBe(true);
 
@@ -472,6 +472,29 @@ test("a live theme disappears while its folder contains an unused hard link", as
 
   await rm(unused);
   await expect.poll(visible).toBe(true);
+});
+
+test("the theme catalog recovers live after a startup config error", async (context) => {
+  const home = await mkdtemp(path.join(tmpdir(), "foom-theme-repair-"));
+  removeAfterApps(context, home);
+  const config = path.join(home, ".foom/config");
+  const themes = path.join(config, "themes");
+  await mkdir(config, { recursive: true });
+  await writeFile(themes, "Invalid catalog");
+  const app = await launchApp(context, { fixture: "empty-board", home });
+  const page = await boardPage(app);
+  const catalog = () => page.evaluate(async () => (await window.desktop.setupState()).themes);
+  expect((await catalog()).errors).toMatchObject([{ kind: "theme", folder: true }]);
+
+  const { interfaceThemes } = require("../../build/shared/interface-themes.js");
+  await rm(themes);
+  const manifest = await themeManifest(themes, "recovered");
+  await writeFile(manifest, JSON.stringify({ kind: "theme", ...interfaceThemes["eclipse-dark"] }));
+  await expect
+    .poll(async () => (await catalog()).interface.map(({ id }) => id))
+    .toEqual(["user:recovered"]);
+  await rm(manifest);
+  await expect.poll(async () => (await catalog()).interface).toEqual([]);
 });
 
 test("custom theme files appear live, update selected colors and retain rejected edits", {

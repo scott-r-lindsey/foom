@@ -1343,6 +1343,55 @@ test("a config refresh refuses a catalog that exceeds the theme limit during man
   }
 });
 
+test("a same-name replacement after the manifest read cannot overwrite the approved palette", async () => {
+  const f = await fixture();
+  await f.service.initialize();
+  const file = "themes/personal";
+  const original = theme("Approved", { ...palette.colors, attention: palette.colors.ink });
+  await f.write(file, theme("Safe"));
+  await f.selectTheme("personal");
+  await f.write(file, original);
+  await f.service.refresh();
+  await f.decide("allow");
+  const approval = f.themeBaselines.get(file);
+  expect(approval).toBeDefined();
+  await f.write(file, theme("Edit from retired folder"));
+
+  const folder = path.join(f.folder, file);
+  const retired = path.join(f.root, "retired");
+  const files = new ConfigFiles({ root: f.folder });
+  const read = files.read.bind(files);
+  let replaced = false;
+  const spy = vi
+    .spyOn(ConfigFiles.prototype, "read")
+    .mockImplementation(async (relative, admitted) => {
+      const bytes = await read(relative, admitted);
+      if (!replaced && relative === `${file}/theme.json`) {
+        replaced = true;
+        await rename(folder, retired);
+        await mkdir(path.join(folder, "nested"), { recursive: true });
+      }
+      return bytes;
+    });
+  try {
+    await f.service.refresh();
+  } finally {
+    spy.mockRestore();
+  }
+  expect(replaced).toBe(true);
+  expect(f.service.activePalette()?.theme).toBeUndefined();
+  expect(f.themeBaselines.get(file)).toEqual(approval);
+  expect((await f.service.refresh()).rejected).toEqual([
+    { file: `${file}/nested`, reason: "$: unsafe-file" },
+  ]);
+  expect(f.themeBaselines.get(file)).toEqual(approval);
+  await rm(folder, { recursive: true });
+  await rename(retired, folder);
+  await f.write(file, original);
+  expect((await f.service.refresh()).pending).toBeNull();
+  expect(f.service.activePalette()?.theme?.name).toBe("Approved");
+});
+
 test.each(["decoded", "refused", "failed", "removed"] as const)(
   "switches the displayed palette and artwork together when the decode is %s",
   async (outcome) => {
