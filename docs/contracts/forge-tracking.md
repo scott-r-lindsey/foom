@@ -129,14 +129,18 @@ polling or requests. Missing, unavailable or pending evidence refuses auto-close
 
 Attention waits also use settled checkout observations. For bound open GitHub
 PRs, the same batch reads the target branch's protection and active ruleset
-status-check requirements. The board adds unpublished required contexts to its
-pending count. Attention waits for each required context to finish and ignores
-optional checks. Missing or incomplete policy evidence cannot settle attention.
-A single-PR lookup or a manifest without policy evidence can still report the
-observed check conclusion for ordinary session metadata. GitLab uses its
-verified head pipeline. Terminal conclusion identities stay in main and can
-invalidate attention waits even when the public conclusion and board totals
-stay the same.
+status-check requirements. A required context that has yet to publish counts as
+pending on the board and in the conclusion used by review automation. The
+required-only conclusion and attention can settle even if an optional row has
+no usable board count. A legacy commit status that GitHub marks required can
+satisfy a context with one pinned app. When multiple pins share a name,
+app-specific check runs are needed to resolve the pins. Incomplete reported
+policy evidence yields an unknown conclusion. A single-PR lookup or a manifest
+without policy evidence can still report the observed check conclusion for
+ordinary session metadata. GitLab uses its verified head pipeline. Raw terminal
+pipeline states and required check conclusion identities stay in main and can
+wake attention waits even when the public conclusion and board totals stay the
+same.
 
 Each exit records the tracker's main-only request clock. Close evidence must come
 from a request started after that marker as well as settling the latest recheck.

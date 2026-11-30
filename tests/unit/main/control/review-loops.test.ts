@@ -10,6 +10,78 @@ import type { WorkspaceTerminal } from "../../../../src/shared/workspace";
 import type { Handoff } from "../../../../src/shared/handoff";
 import type { PullRequest } from "../../../../src/main/control/forge.d";
 
+import { manifestForgeProvider } from "../../../../src/main/control/forge-interpreter";
+import { githubManifest } from "../../../../src/main/control/forge-manifests";
+
+it("keeps a done author running while a configured required check is unpublished", async () => {
+  const h = fixture();
+  const head = "a".repeat(40);
+  const provider = manifestForgeProvider(
+    githubManifest,
+    { host: "github.com", project: "o/r" },
+    () =>
+      Promise.resolve({
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              defaultBranchRef: { name: "main" },
+              p0: {
+                number: 7,
+                headRefName: "child",
+                headRefOid: head,
+                state: "OPEN",
+                isCrossRepository: false,
+                headRepository: { nameWithOwner: "o/r" },
+                foomRequiredCheckPolicy: {
+                  refUpdateRule: null,
+                  branchProtectionRule: {
+                    requiresStatusChecks: true,
+                    requiredStatusChecks: ["build", "verify"].map((context) => ({
+                      context,
+                      app: null,
+                    })),
+                  },
+                  rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+                },
+                commits: {
+                  nodes: [
+                    {
+                      commit: {
+                        oid: head,
+                        statusCheckRollup: {
+                          contexts: {
+                            pageInfo: { hasNextPage: false },
+                            nodes: [
+                              {
+                                __typename: "StatusContext",
+                                context: "build",
+                                isRequired: true,
+                                state: "SUCCESS",
+                              },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+      }),
+  );
+  const pr = (await provider.batch?.([{ branch: "child", number: 7 }]))?.get("child");
+  h.setChecks(pr);
+  vi.mocked(h.host.snapshot).mockResolvedValue({ head, digest: "initial" });
+  h.handoff("author");
+  await h.sync();
+  expect(h.host.stop).not.toHaveBeenCalled();
+  expect(pr).toMatchObject({ requiredChecks: "pending", board: { requiredChecks: "pending" } });
+});
+
 const findings = {
   verdict: "findings" as const,
   findings: [

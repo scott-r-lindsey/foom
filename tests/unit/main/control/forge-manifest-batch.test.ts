@@ -146,7 +146,14 @@ it("counts missing required contexts using the base policy and the configured ap
     board: { checks: { failed: 1, pending: 1 } },
     attentionChecks: { requiredChecks: "pending" },
   });
-  const optional = { ...context, context: "optional", isRequired: false, state: "PENDING" };
+  expect(await sample(baseRef, [{ ...context, context: "build", state: "FAILURE" }])).toMatchObject(
+    {
+      requiredChecks: "failure",
+      board: { checks: { failed: 1, pending: 0 } },
+      attentionChecks: { requiredChecks: "failure" },
+    },
+  );
+  const optional = { ...context, context: "optional", isRequired: false, state: "EXPECTED" };
   const red = await sample(baseRef, [build, optional]);
   expect(red).toMatchObject({
     board: { checks: { failed: 1, pending: 1 } },
@@ -156,8 +163,27 @@ it("counts missing required contexts using the base policy and the configured ap
   expect(
     await sample(baseRef, [build, { ...context, context: "build", state: "PENDING" }]),
   ).toMatchObject({ attentionChecks: { requiredChecks: "pending" } });
-  expect(await sample(baseRef, [{ ...context, context: "build" }])).toMatchObject({
-    attentionChecks: { requiredChecks: "pending" },
+  expect(
+    await sample(baseRef, [{ ...context, context: "build", isRequired: false }]),
+  ).toMatchObject({ requiredChecks: "pending", board: { checks: { pending: 1 } } });
+  const ambiguous = {
+    ...baseRef,
+    branchProtectionRule: {
+      requiresStatusChecks: true,
+      requiredStatusChecks: [42, 43].map((databaseId) => ({
+        context: "build",
+        app: { databaseId },
+      })),
+    },
+  };
+  expect(await sample(ambiguous, [{ ...context, context: "build" }])).toMatchObject({
+    requiredChecks: "pending",
+    board: { checks: { pending: 2 } },
+  });
+  expect(await sample(baseRef, [build, { ...optional, state: "UNMAPPED" }])).toMatchObject({
+    requiredChecks: "failure",
+    board: { checks: null },
+    attentionChecks: { requiredChecks: "failure" },
   });
   expect(await sample(baseRef, [{ ...build, conclusion: "SUCCESS" }])).toMatchObject({
     attentionChecks: { requiredChecks: "success" },

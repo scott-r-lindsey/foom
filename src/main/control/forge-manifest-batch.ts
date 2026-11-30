@@ -4,7 +4,13 @@ import { expandForgeBatchQuery } from "../../shared/forge-batch-query";
 import { expandForgeArguments, forgeJson } from "./forge-execution";
 import { requiredContextProgress } from "./forge-required-contexts";
 import { forgeBranch, forgeTitle, forgeWebUrl, pullRequest } from "./forge";
-import { forgeMergeCommits, forgeProject, forgeValue, reduceForgeChecks } from "./forge-mapping";
+import {
+  forgeCheckVariant,
+  forgeMergeCommits,
+  forgeProject,
+  forgeValue,
+  reduceForgeChecks,
+} from "./forge-mapping";
 
 function checkCounts(value: unknown, result: ForgeCheckResult, head: string, number: number) {
   const all = { ...result, required: undefined };
@@ -133,23 +139,38 @@ function parseManifestBatch(
     } catch {
       // An oversized display template cannot suppress verified checks.
     }
-    const requiredChecks =
+    const observedChecks =
       match.number === undefined
         ? "unknown"
         : reduceForgeChecks(row, plan.checks, pr.headSha, pr.number);
     let counts = checkCounts(row, plan.checks, pr.headSha, pr.number);
     const policy =
       pr.state === "OPEN" && match.number !== undefined && manifest.checks.meaning === "required";
+    const policyReported = policy && forgeValue(row, ["foomRequiredCheckPolicy"]) !== undefined;
     const progress =
-      policy && requiredChecks !== "unknown" && counts
+      policyReported && observedChecks !== "unknown"
         ? requiredContextProgress(row, plan.checks, pr.headSha, pr.number)
         : undefined;
+    const requiredChecks =
+      progress?.checks.requiredChecks ?? (policyReported ? "unknown" : observedChecks);
     if (counts && progress) counts.pending += progress.missing;
-    else if (policy && forgeValue(row, ["foomRequiredCheckPolicy"]) !== undefined) counts = null;
+    else if (policyReported && !progress) counts = null;
+
+    let attentionChecks = progress?.checks;
+    if (
+      manifest.checks.meaning === "head-pipeline" &&
+      plan.checks.shape === "object" &&
+      requiredChecks === "failure"
+    ) {
+      const pipeline = forgeValue(row, plan.checks.rows);
+      const variant = forgeCheckVariant(pipeline, plan.checks);
+      const status = variant && forgeValue(pipeline, variant.value);
+      if (typeof status === "string") attentionChecks = { requiredChecks, conclusionSet: status };
+    }
     observations.set(match.branch, {
       ...pr,
       requiredChecks,
-      ...(progress ? { attentionChecks: progress.checks } : {}),
+      ...(attentionChecks ? { attentionChecks } : {}),
       ...(manifest.requestLabel ? { requestLabel: manifest.requestLabel } : {}),
       ...(manifest.numberPrefix ? { numberPrefix: manifest.numberPrefix } : {}),
       checksMeaning: manifest.checks.meaning,

@@ -12,7 +12,7 @@ import type {
 } from "../../../../src/main/control/forge.d";
 import { manifestForgeProvider } from "../../../../src/main/control/forge-interpreter";
 import { MessageBoard } from "../../../../src/main/control/message-board";
-import { githubManifest } from "../../../../src/main/control/forge-manifests";
+import { githubManifest, gitlabManifest } from "../../../../src/main/control/forge-manifests";
 import { SessionMetadata, locationId } from "../../../../src/main/control/metadata";
 import type { WorkspaceTerminal } from "../../../../src/shared/workspace";
 import type { Principal } from "../../../../src/main/control/types";
@@ -794,7 +794,7 @@ it("attention waits for required GitHub checks to finish after an early failure"
     failed: 1,
     pending: 1,
   });
-  expect(tracker.read(row.repository, row.worktree)?.requiredChecks).toBe("failure");
+  expect(tracker.read(row.repository, row.worktree)?.requiredChecks).toBe("pending");
   expect(tracker.read(row.repository, row.worktree)).not.toHaveProperty("attentionChecks");
   expect(await wait(identifier(first["cursor"]))).toMatchObject({ events: [], timedOut: true });
 
@@ -837,6 +837,80 @@ it("attention waits for required GitHub checks to finish after an early failure"
   tracker.recheck(worktree.path);
   await tracker.poll();
   expect(await wait(identifier(changed["cursor"]))).toMatchObject({ events: [], timedOut: true });
+});
+
+it("reports different terminal GitLab pipeline statuses on the same head", async () => {
+  const parent = controlHarness();
+  const { id } = await parent.child("pipeline");
+  const row = parent.rows.get(id);
+  if (!row) throw new Error("missing child");
+  const project = "gid://gitlab/Project/100";
+  let status = "FAILED";
+  const provider = manifestForgeProvider(
+    gitlabManifest,
+    { host: "gitlab.com", project: "group/repo" },
+    () =>
+      Promise.resolve({
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          data: {
+            project: {
+              id: project,
+              repository: { rootRef: "main" },
+              p0: {
+                iid: String(pending.number),
+                sourceBranch: "pipeline",
+                diffHeadSha: pending.headSha,
+                state: "opened",
+                sourceProject: { id: project },
+                targetProject: { id: project },
+                headPipeline: { sha: pending.headSha, status },
+              },
+            },
+          },
+        }),
+      }),
+  );
+  const tracker = new ForgeTracking(
+    directory,
+    () => Promise.resolve("https://gitlab.com/group/repo"),
+    () => {
+      parent.orchestration.childEvents.publish();
+    },
+    () => provider,
+    () => 100,
+  );
+  trackers.push(tracker);
+  tracker.setEnabled(true);
+  tracker.track(
+    { ...tree, branch: "pipeline", repository: row.repository, path: row.worktree },
+    pending.number,
+  );
+  parent.host.forge.readAttentionChecks.mockImplementation(
+    tracker.readAttentionChecks.bind(tracker),
+  );
+  const wait = async (cursor?: string) =>
+    object(
+      await parent.call("wait_for", {
+        mode: "attention",
+        timeoutMs: 0,
+        ...(cursor ? { cursor } : {}),
+      }),
+    );
+  await tracker.poll();
+  const red = await wait();
+  expect(red).toMatchObject({ events: [{ id, kind: "checks_failed" }] });
+  let cursor = identifier(red["cursor"]);
+  for (const sample of ["RUNNING", "CANCELED", "FAILED"]) {
+    status = sample;
+    tracker.recheck(row.worktree);
+    await tracker.poll();
+    const wake = await wait(cursor);
+    const expected = sample === "CANCELED" ? [{ id, kind: "checks_failed" }] : [];
+    expect(wake).toMatchObject({ events: expected });
+    cursor = identifier(wake["cursor"]);
+  }
 });
 
 it("keeps attention unsettled when a single-checkout lookup cannot enumerate configured checks", async () => {

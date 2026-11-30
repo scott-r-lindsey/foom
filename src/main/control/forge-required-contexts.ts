@@ -103,21 +103,24 @@ export function requiredContextProgress(
     const app = integrationId(forgeValue(item, ["checkSuite", "app", "databaseId"]));
     return [{ item, name, app, legacy: !checkRun }];
   });
+  const pinsByName = new Map<string, number>();
+  for (const { name, app } of contexts.values()) {
+    if (app !== null) pinsByName.set(name, (pinsByName.get(name) ?? 0) + 1);
+  }
   const accounted = new Set<unknown>();
   let missing = 0;
   let pending = false;
   let failed = false;
   const outcomes = new Set<string>();
   for (const [context, { name, app }] of contexts) {
-    const matching = observed.filter(
-      (check) => check.name === name && (app === null || app === check.app),
-    );
-    if (matching.length === 0) missing++;
+    const matching = observed.filter((check) => check.name === name);
     // GitHub can require both a check run and a legacy status of the same name.
-    // A legacy status has no integration ID and cannot satisfy a pinned app on its own.
-    const legacy =
-      app === null ? [] : observed.filter((check) => check.name === name && check.legacy);
-    for (const { item } of [...matching, ...legacy]) {
+    // A required legacy status can satisfy a unique pin. If multiple apps share
+    // the name, that status alone does not identify which app fulfilled a pin.
+    const eligible = matching.filter((check) => app === null || check.app === app || check.legacy);
+    if (!eligible.some((check) => app === null || check.app === app || pinsByName.get(name) === 1))
+      missing++;
+    for (const { item } of eligible) {
       accounted.add(item);
       const conclusion = reduceForgeChecks([item], itemResult, head, number);
       if (conclusion === "unknown" || conclusion === "none") return undefined;

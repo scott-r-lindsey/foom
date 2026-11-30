@@ -25,6 +25,7 @@ interface ChildAttention {
     revision: number | undefined;
   };
   report: number;
+  lastFailure?: string;
   review: ReviewState["phase"] | undefined;
   stall?: { key: string; due: number; reported: boolean };
 }
@@ -54,18 +55,21 @@ export class AttentionEvents {
   private readonly epoch = randomUUID();
   private readonly children = new Map<string, ChildAttention>();
   private events: AttentionEvent[] = [];
-  private readonly reportedFailures = new Map<string, Set<string>>();
-  private reportedFailureCount = 0;
+  private readonly reportedFailures = new Map<string, string>();
   private sequence = 0;
   private droppedThrough = 0;
 
   sync(observations: readonly Observation[], now: number): number {
     const visible = new Map(observations.map((observation) => [observation.row.id, observation]));
+    let ownershipChanged = false;
     for (const id of this.children.keys()) {
       if (visible.has(id)) continue;
       this.children.delete(id);
-      this.reportedFailureCount -= this.reportedFailures.get(id)?.size ?? 0;
-      this.reportedFailures.delete(id);
+      ownershipChanged = true;
+    }
+    if (ownershipChanged) {
+      for (const [key, id] of this.reportedFailures)
+        if (!visible.has(id)) this.reportedFailures.delete(key);
     }
     this.events = this.events.filter(({ event, id, details }) => {
       const observation = visible.get(id);
@@ -182,23 +186,24 @@ export class AttentionEvents {
       settledChecks.requiredChecks === "failure"
     ) {
       const key = JSON.stringify([
+        id,
         settledChecks.number,
         settledChecks.headSha,
         settledChecks.conclusionSet,
       ]);
-      let reported = this.reportedFailures.get(id);
-      if (!reported?.has(key) && this.reportedFailureCount < HISTORY_LIMIT) {
-        if (!reported) {
-          reported = new Set();
-          this.reportedFailures.set(id, reported);
-        }
-        reported.add(key);
-        this.reportedFailureCount++;
+      if (child.lastFailure !== key && !this.reportedFailures.has(key)) {
+        this.reportedFailures.set(key, id);
         this.emit(id, {
           kind: "checks_failed",
           reason: "PR required checks finished red while the child was idle",
         });
+        if (this.reportedFailures.size > HISTORY_LIMIT) {
+          const oldest = this.reportedFailures.keys().next().value;
+          if (oldest !== undefined) this.reportedFailures.delete(oldest);
+          this.droppedThrough = this.sequence;
+        }
       }
+      child.lastFailure = key;
     }
     if (!author || !idle || review.waiting || (phase !== "building" && phase !== "fixing")) {
       delete child.stall;

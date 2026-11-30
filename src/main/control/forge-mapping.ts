@@ -109,6 +109,13 @@ function guardsPass(
     return Array.isArray(field) && field.length === guard.length;
   });
 }
+export function forgeCheckVariant(row: unknown, result: ForgeCheckResult) {
+  const variants = result.variants.filter(
+    (variant) => !variant.when || forgeValue(row, variant.when.path) === variant.when.equals,
+  );
+  return variants.length === 1 ? variants[0] : undefined;
+}
+
 /** Validate every included row before combining; unknown always prevents green. */
 export function reduceForgeChecks(
   value: unknown,
@@ -137,11 +144,7 @@ export function reduceForgeChecks(
       if (!required) continue;
     }
     if (!guardsPass(row, result.rowGuards, headSha, number)) return "unknown";
-    const variants = result.variants.filter(
-      (variant) => !variant.when || forgeValue(row, variant.when.path) === variant.when.equals,
-    );
-    if (variants.length !== 1) return "unknown";
-    const variant = variants[0];
+    const variant = forgeCheckVariant(row, result);
     if (!variant) return "unknown";
     if (variant.status) {
       const status = forgeValue(row, variant.status);

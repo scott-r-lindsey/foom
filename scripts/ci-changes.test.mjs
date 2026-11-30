@@ -313,14 +313,16 @@ test("macOS desktop jobs wait for Linux Electron while Linux and Windows packagi
       .match(/^ {4}needs: \[([^\]]+)\]$/m)[1]
       .split(", ");
   assert.doesNotMatch(workflow, /labeled|full-ci/);
-  assert.deepEqual(needs("desktop-linux"), ["changes"]);
-  assert.deepEqual(needs("desktop-windows"), ["changes"]);
+  assert.deepEqual(needs("desktop-linux"), ["changes", "platform"]);
+  assert.deepEqual(needs("desktop-windows"), ["changes", "platform-windows"]);
   assert.deepEqual(needs("remote-host"), ["changes"]);
-  assert.deepEqual(needs("desktop-macos"), ["changes", "desktop-linux"]);
+  assert.deepEqual(needs("desktop-macos"), ["changes", "desktop-linux", "platform-macos"]);
   // All packages still need the complete same-run host catalog.
   assert.deepEqual(needs("platform"), ["changes", "remote-host"]);
   assert.deepEqual(needs("platform-macos"), ["changes", "remote-host", "desktop-linux"]);
-  assert.match(job("platform"), /os: \[ubuntu-24.04, windows-2025\]/);
+  assert.match(job("platform"), /os: \[ubuntu-24.04\]/);
+  assert.deepEqual(needs("platform-windows"), ["changes", "remote-host"]);
+  assert.match(job("platform-windows"), /os: \[windows-2025\]/);
   assert.match(job("platform-macos"), /os: \[macos-15\]/);
 
   for (const os of ["linux", "windows", "macos"]) {
@@ -330,20 +332,41 @@ test("macOS desktop jobs wait for Linux Electron while Linux and Windows packagi
     assert.ok(desktop.includes(`include: \${{ fromJSON(needs.changes.outputs.${output}) }}`));
     assert.match(desktop, /fail-fast: false/);
     if (os !== "linux") {
-      assert.match(desktop, /^ {4}env: \*electron_env$/m);
       assert.match(desktop, /^ {4}steps: \*electron_steps$/m);
     }
   }
-  assert.match(job("desktop-linux"), /^ {4}env: &electron_env$/m);
   assert.match(job("desktop-linux"), /^ {4}steps: &electron_steps$/m);
   assert.match(job("platform"), /^ {4}steps: &platform_steps$/m);
-  assert.match(job("platform-macos"), /^ {4}steps: \*platform_steps$/m);
+  for (const [os, producer] of [
+    ["linux", "platform"],
+    ["windows", "platform-windows"],
+    ["macos", "platform-macos"],
+  ]) {
+    assert.ok(
+      job(`desktop-${os}`).includes(
+        `FOOM_CI_ELECTRON_BUILD_RECEIPT: \${{ needs.${producer}.outputs.electron_build_receipt }}`,
+      ),
+    );
+    if (os !== "linux") {
+      assert.match(job(producer), /^ {4}steps: \*platform_steps$/m);
+      assert.match(job(producer), /^ {4}outputs: \*platform_outputs$/m);
+    }
+  }
+  assert.match(
+    job("desktop-linux"),
+    /name: Download shared Electron build\n {8}timeout-minutes: 3/,
+  );
+  assert.match(
+    job("platform"),
+    /run: node scripts\/test-temp.mjs scripts\/electron-tests.mjs --pack-ci-build/,
+  );
   for (const name of [
     "desktop-linux",
     "desktop-windows",
     "desktop-macos",
     "remote-host",
     "platform",
+    "platform-windows",
     "platform-macos",
   ]) {
     // With no status override, GitHub skips these jobs after any unmet dependency.
@@ -373,6 +396,10 @@ test("Electron step and job timeouts retain their platform-specific budgets", as
         `      - name: Test Electron on ${os}\n` +
           `        timeout-minutes: ${stepMinutes}\n` +
           `        if: runner.os == '${os}'\n` +
+          (os === "Linux"
+            ? "        env: &shared_build_env\n" +
+              "          FOOM_CI_ELECTRON_BUILD_DIR: ${{ runner.temp }}/electron-build\n"
+            : "        env: *shared_build_env\n") +
           `        run: ${prefix}pnpm run test:electron:affected --ci\n`,
       ),
       os,
@@ -579,7 +606,17 @@ test("Electron shards and native packaging keep separate steps and diagnostics",
     assert.ok(platform.includes(`      - name: ${name}\n`), name);
     assert.ok(!desktop.includes(`      - name: ${name}\n`), name);
   }
-  assert.match(platform, /os: \[ubuntu-24.04, windows-2025\]/);
+  const phases = [
+    "Build shared Electron app and fixtures",
+    "Upload shared Electron build",
+    "Test hooks and control storage with native OS tools",
+    "Stamp nightly package version",
+    "Package desktop application",
+  ];
+  const offsets = phases.map((name) => platform.indexOf(`      - name: ${name}\n`));
+  assert.ok(
+    offsets.every((offset, index) => offset >= 0 && (index === 0 || offset > offsets[index - 1])),
+  );
   assert.doesNotMatch(platform, /matrix\.shard|FOOM_ELECTRON_SHARD/);
   assert.match(
     step(platform, "Test hooks and control storage with native OS tools"),
@@ -664,6 +701,7 @@ test("the shared gate rejects any required job that fails, is cancelled or is sk
     DESKTOP_MACOS: "desktop-macos",
     REMOTE_HOST: "remote-host",
     PLATFORM: "platform",
+    PLATFORM_WINDOWS: "platform-windows",
     PLATFORM_MACOS: "platform-macos",
   };
   assert.match(quality, /if: always\(\)/);

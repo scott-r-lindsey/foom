@@ -449,7 +449,30 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
   git("commit", "-q", "--allow-empty", "-m", "init");
   git("remote", "add", "origin", "https://github.com/fixture/offline.git");
   const forgeState = path.join(root, "forge.json");
-  await writeFile(forgeState, JSON.stringify({ checks: [{ bucket: "pending" }], exitCode: 8 }));
+  const completed = (name) => ({
+    __typename: "CheckRun",
+    name,
+    isRequired: true,
+    status: "COMPLETED",
+    conclusion: "SUCCESS",
+  });
+  const foomRequiredCheckPolicy = {
+    refUpdateRule: null,
+    branchProtectionRule: {
+      requiresStatusChecks: true,
+      requiredStatusChecks: ["build", "verify"].map((context) => ({ context, app: null })),
+    },
+    rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+  };
+  const publishChecks = (names) =>
+    writeFile(
+      forgeState,
+      JSON.stringify({
+        pr: { foomRequiredCheckPolicy },
+        contexts: names.map(completed),
+      }),
+    );
+  await publishChecks(["build"]);
   const credentials = path.join(root, "credentials.json");
   const { app, page, parent } = await launchTrustedParent(context, {
     repo,
@@ -508,7 +531,7 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
   const before = await call("session_state", { id: childId });
   let cursor = before.revision;
   let changed;
-  await writeFile(forgeState, JSON.stringify({ checks: [{ bucket: "pass" }] }));
+  await publishChecks(["build", "verify"]);
   // Settled verdict revisions may precede the forge sample. Advance only the
   // Foom API cursor; the orchestrator makes no forge calls or terminal writes.
   await expect

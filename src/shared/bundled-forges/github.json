@@ -345,7 +345,8 @@
               "STARTUP_FAILURE": "failure",
               "STALE": "failure",
               "CANCELLED": "failure",
-              "PENDING": "pending"
+              "PENDING": "pending",
+              "EXPECTED": "pending"
             }
           }
         ]
@@ -598,7 +599,8 @@
               "STARTUP_FAILURE": "failure",
               "STALE": "failure",
               "CANCELLED": "failure",
-              "PENDING": "pending"
+              "PENDING": "pending",
+              "EXPECTED": "pending"
             }
           }
         ]

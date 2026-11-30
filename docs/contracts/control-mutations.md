@@ -301,7 +301,7 @@ in the result.
 | `review_escalated`, `review_clean` | The author's loop escalates or approves changes |
 | `waiting_on_parent` | The author's loop requests its parent's help |
 | `stall` | An author stays idle or exited in building or fixing for five minutes without advancing its phase, turn, invocation or handoff. An author waiting for an available slot does not qualify. For a done author, missing, unsettled, unknown or `none` checks get a specific reason (#1395). |
-| `checks_failed` | A settled forge observation shows a failure after all required checks on an idle or exited child's open PR have finished. Each head and terminal conclusion set is reported at most once per child and grant. Within an automatic loop this is attributed to the author. |
+| `checks_failed` | A settled forge observation shows a failure after all required checks on an idle or exited child's open PR have finished. The grant deduplicates by child, head and terminal conclusion set while that identity is retained. Within an automatic loop this is attributed to the author. |
 
 Every result supplies a `cursor`. Start without a cursor and pass each returned
 cursor into the next call, including after a timeout. If a response is lost,
@@ -310,7 +310,11 @@ between waits and replays unacknowledged events in order, up to 100 per response
 It keeps up to 4096 events per grant. If the cursor is older than the retained
 window or an unread handoff notification loses its report to the 20-report
 retention limit, the response omits the unavailable report and signals
-`overflow: true`. Inspect your current children before continuing.
+`overflow: true`. The grant retains up to 4096 failure identities and continues
+delivering new failures when older identities expire. Expiring a failure
+identity also signals `overflow: true`; an older failure can be reported again
+if it returns after its identity expires. Inspect your current children before
+continuing.
 Events for a child leave the journal when it leaves the caller's ownership or is
 closed. An armed wait continues to follow the remaining children. Successful `read_handoff` removes handoff
 notifications through the read sequence, including reads that complete while a

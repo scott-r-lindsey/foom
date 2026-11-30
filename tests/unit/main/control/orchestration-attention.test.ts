@@ -473,3 +473,38 @@ it("pages a bounded journal and detects a cursor behind its retained history", a
   expect(() => journal.position(`${cursor}0`)).toThrow("invalid_request");
   expect(() => journal.position(`${cursor.slice(0, -1)}5000`)).toThrow("invalid_request");
 });
+
+it("continues delivering failures when the deduplication history fills", async () => {
+  const h = harness();
+  const first = await h.child("stable-failure");
+  const newest = await h.child("changing-failure");
+  const row = h.rows.get(first.id);
+  const changing = h.rows.get(newest.id);
+  if (!row || !changing) throw new Error("missing child");
+  const journal = new AttentionEvents();
+  let cursor = journal.read(0).cursor;
+  const sync = (head: number) =>
+    journal.sync(
+      [row, changing].map((child) => ({
+        row: child,
+        readHandoff: 0,
+        handoffs: [],
+        settledChecks: {
+          number: 7,
+          state: "OPEN" as const,
+          requiredChecks: "failure" as const,
+          headSha: (child === row ? "a" : head.toString(16)).padStart(40, "0"),
+        },
+      })),
+      0,
+    );
+  for (let head = 1; head < 4096; head++) {
+    sync(head);
+    cursor = journal.read(journal.position(cursor)).cursor;
+  }
+  sync(4096);
+  const red = journal.read(journal.position(cursor));
+  expect(red).toMatchObject({ events: [{ id: newest.id, kind: "checks_failed" }], overflow: true });
+  sync(4096);
+  expect(journal.read(journal.position(red.cursor))).toMatchObject({ events: [], overflow: false });
+});
