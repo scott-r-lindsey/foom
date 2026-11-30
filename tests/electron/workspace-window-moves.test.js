@@ -5,7 +5,13 @@ const { mkdir, writeFile } = require("node:fs/promises");
 const { deadline, expect } = require("./test-policy.js");
 const { evidencePath } = require("../helpers/evidence.js");
 const { git } = require("../helpers/git.js");
-const { assertAccessible, boardPage, confirmationPage, launchApp } = require("./harness.js");
+const {
+  assertAccessible,
+  boardPage,
+  confirmationPage,
+  launchApp,
+  launchCheckoutShell,
+} = require("./harness.js");
 const { pollPreviewContents, previewViewState } = require("./preview-fixture.js");
 const { sizeTileBoard } = require("./tile-fixture.js");
 
@@ -384,11 +390,18 @@ test("long repository hints leave the window move trigger clickable", {
 }, async (context) => {
   const capture = process.env.FOOM_SCREENSHOTS === "1";
   const app = await launchApp(context, {
-    fixture: "running-shell",
+    fixture: capture ? "empty-board" : "running-shell",
     args: capture ? ["--force-device-scale-factor=2"] : [],
   });
   const source = await boardPage(app);
+  if (capture) {
+    // The native 2× scale shrinks the default Xvfb work area. Expand the board
+    // before fixture setup needs the full sidebar's Add repository control.
+    await sizeTileBoard(app, source, 1600, 1000);
+    await launchCheckoutShell(app, source);
+  }
   const destination = await newBoard(app, source);
+  if (capture) await sizeTileBoard(app, destination, 900, 700);
   await newBoard(app, source);
   await newBoard(app, source);
   const name =
@@ -417,10 +430,11 @@ test("long repository hints leave the window move trigger clickable", {
     ]);
 
   await source.emulateMedia({ reducedMotion: "reduce" });
-  await sizeTileBoard(app, source, 1600, 1000);
   if (capture) {
     await expect.poll(() => source.evaluate(() => devicePixelRatio)).toBe(2);
     await prepareMenuCapture(source);
+  } else {
+    await sizeTileBoard(app, source, 1600, 1000);
   }
   await waitForMenuFrame(source);
   const tileTitle = source.locator(".tile-title");
@@ -446,6 +460,7 @@ test("long repository hints leave the window move trigger clickable", {
       await source.mouse.down();
       await source.mouse.up();
       await expect(choice).toBeFocused();
+      await waitForMenuFrame(source);
       const row = await trigger.boundingBox();
       const flyout = await picker.boundingBox();
       const facts = await panel.locator(".panel-facts").boundingBox();
@@ -458,7 +473,6 @@ test("long repository hints leave the window move trigger clickable", {
         assert.ok(flyout.x < facts.x + facts.width && facts.x < flyout.x + flyout.width);
       }
       if (capture) {
-        await waitForMenuFrame(source);
         await source.screenshot({
           path: evidencePath(`screenshots-1400/${theme}-${placement}.png`),
         });
