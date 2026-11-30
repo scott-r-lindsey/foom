@@ -913,8 +913,10 @@ Closing a board window drains its Settings terminal views, waits for each PTY to
 exit through the terminal stop path, then disposes its session. The window
 shows **Stopping…** while it waits. On Unix, the terminal host gives Settings
 recipes five seconds to finish after SIGHUP before escalating to SIGKILL. This
-lets responding helpers remove their private staging files. The exit
-notification completes the recipe and releases any installer reservation.
+lets responding helpers remove their private staging files. The embedded
+**Stop** action waits for a local recipe's exit before disposing its terminal.
+The exit notification releases the installer reservation for Launch and later
+installs.
 A failed stop keeps the session and owning window available for retry. When a
 quit prompt is open, the owner-close error waits for the decision. Cancelling
 quit shows the error on the owning window. Confirming quit lets app shutdown

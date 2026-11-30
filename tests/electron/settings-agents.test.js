@@ -491,10 +491,7 @@ async function openInstallerBoards(app) {
   return { board, page, other, closeOwner };
 }
 
-test("preflight Launch waits for a running local installer", {
-  timeout: deadline(45_000),
-  skip: process.platform === "win32",
-}, async (context) => {
+async function preflightInstaller(context, stopInstaller) {
   const root = await mkdtemp(path.join(tmpdir(), "foom-preflight-install-"));
   removeAfterApps(context, root);
   const bin = path.join(root, "bin");
@@ -559,8 +556,19 @@ test("preflight Launch waits for a running local installer", {
       );
       await window.desktop.input(id, "finish\r");
     });
-  await finish(board);
-  await expect(install(board).getByText("Done", { exact: true })).toBeVisible();
+  if (stopInstaller) {
+    await install(board).getByRole("button", { name: "Stop", exact: true }).click();
+    await expect
+      .poll(() =>
+        board.evaluate(async () =>
+          (await window.desktop.workspace()).terminals.some((row) => row.recipe),
+        ),
+      )
+      .toBe(false);
+  } else {
+    await finish(board);
+    await expect(install(board).getByText("Done", { exact: true })).toBeVisible();
+  }
   await claude.click();
   await expect(claude).toBeChecked();
   await steps.getByRole("button", { name: /Go \/ no-go/ }).click();
@@ -575,7 +583,20 @@ test("preflight Launch waits for a running local installer", {
   await expect(install(settings).locator(".xterm-screen")).toContainText("Fixture installer ready");
   await finish(settings);
   await expect(install(settings).getByText("Done", { exact: true })).toBeVisible();
-});
+}
+
+for (const stopInstaller of [false, true]) {
+  test(
+    stopInstaller
+      ? "preflight Launch succeeds after stopping a local installer"
+      : "preflight Launch waits for a running local installer",
+    {
+      timeout: deadline(45_000),
+      skip: process.platform === "win32",
+    },
+    (context) => preflightInstaller(context, stopInstaller),
+  );
+}
 
 async function recipeTail(app, id) {
   return app.evaluate(({ BrowserWindow, ipcMain }, id) => {
