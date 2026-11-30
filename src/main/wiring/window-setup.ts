@@ -39,8 +39,12 @@ export function attachWindowSetup(
 ) {
   const preflight = () => !wiring.settings.get().setupComplete;
   const allowSetup = (channel: string, args: unknown[]) => {
+    const acceptsSetup =
+      role === "settings"
+        ? acceptsActions(channel)
+        : !wiring.quitCommitted && !wiring.quitting && !settingsStop;
+    if (channel !== "setup:state" && !acceptsSetup) return false;
     if (role === "settings") {
-      if (channel !== "setup:state" && !acceptsActions(channel)) return false;
       if (channel === "setup:apply-repositories") return false;
       const patch = args[0];
       return (
@@ -415,6 +419,13 @@ export function attachWindowSetup(
     wiring.workspace
       .snapshot()
       .terminals.some((row) => wiring.views.ownsSettings(row.id, window.id) && !row.exited);
+  const prepareToClose = (flushWrites = () => Promise.resolve()) => {
+    // Revoke authority before yielding to a late inspection or scan result.
+    setup.cancelHostTrust();
+    setup.cancelCodeScan();
+    confirmations.cancelOwnerActions();
+    return flushWrites();
+  };
   const stopRecipes = (proceed: () => void, onFailure?: () => void) => {
     if (settingsStop) {
       return true;
@@ -470,6 +481,7 @@ export function attachWindowSetup(
   return {
     setup,
     setupIpc,
+    prepareToClose,
     beginSettingsStopping,
     stopRecipes,
     runningRecipes,

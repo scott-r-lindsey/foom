@@ -92,11 +92,17 @@ Diagnostics include the branch operation's result and elapsed time.
 The macOS failure in run 43828707590 reported both rows Removed while still in the
 remove phase, then timed out waiting for native window visibility to become false.
 That phase includes branch cleanup; the observation does not establish a lost
-final update. The `not-created-by-foom` message is also emitted during ordinary
-removal when an external checkout cannot acquire retry provenance. It does not
-mean that ordinary Git removal failed or a retry ran. No provenance or deletion
-guard changes are needed for this test synchronization. Unit fixtures cover a
-symlinked temporary parent and retain refusal of user-created directories.
+final update.
+
+The ignored-build cleanup case (#1402) waits for `CleanupRun.settled()` before
+checking the completed checklist, checkout directory and Git inventory. The
+whole-test deadline bounds fetch, revalidation and native deletion. The Windows
+job for run 46323688673 logged `not-created-by-foom` during initial removal of
+the fixture's Git-created checkout, before invoking `git worktree remove`.
+Initial removal now leaves that diagnostic to actual retry requests. Unit
+fixtures verify that an owned checkout's pending record reaches disk before Git
+can remove its marker and survives creation-history invalidation and restart.
+Retry continues to refuse user-created directories.
 
 ## Hosts navigation request window (#1199)
 
@@ -577,25 +583,30 @@ asserts that native drag-start selected the shell and reports a bounded input-ev
 trace only on failure, so CI can distinguish a different native drag defect.
 No product hit testing, animation duration or test deadline changes.
 
-## Agent-preview capacity reload ordering (#1135)
+## Agent-preview capacity reload ordering (#1135, #1349)
 
 The protected-capacity case replaces the workspace snapshot with 65 dormant
 fixture sessions. Writing their layout into localStorage in the live document
-races that document's pending workspace publications: its in-memory layout still
-contains the original sessions. A publication removes those now-unknown assignments
-and saves that old layout, overwriting the seed before reload.
+races that document's pending workspace publications. A publication that prunes
+the original assignments can save the old layout and overwrite the seed before
+reload, as reproduced for #1135 on Linux.
 
-The regression deliberately sends `workspace:changed` after the old-style seed
-and observes zero occupied leaves in storage **before** reloading. With the old
-reload setup this deterministically reproduces the zero-of-65 DOM failure on
-Linux; it does not require renderer starvation, restore rejection or pruning in
-the replacement document. The fixed fixture stages a one-shot layout in
-sessionStorage and consumes it in the replacement document's init script before
-app code reads localStorage. The same late-publication regression then restores
-65 occupied leaves at depth 64. The later free-space reload uses the same staging.
-The normal preview placement, refusal, tree-preservation and explicit-reopen
-assertions remain unchanged, as do deadlines, native input, sandboxing, fixture
-CLIs and process auditing. No product behavior changes.
+The added old-document overwrite assertion introduced a second ordering
+dependency. An earlier publication can prune and save the old layout before the
+test writes its 65-occupied seed. The forced publication then sees no assignments
+to prune and has no layout change to save. On Linux, delivering a delayed
+publication and waiting for the old board to empty before the seed write
+reproduced the 10-second failure with 65 occupied leaves still in storage.
+The macOS failures at this assertion likewise happened before the capacity check.
+
+The fixture stages the protected layout only in sessionStorage. A one-shot init
+script copies it into localStorage in the replacement document before app code
+reads it. The test checks that all 65 protected leaves at depth 64 survive a
+sidebar-only open. To release capacity it publishes the removal of the synthetic
+sessions to the live board, observes the vacant tiles, and verifies that an
+explicit reopen attaches the same sidebar preview. This also removes the second
+navigation, where a separate macOS failure timed out waiting for the empty tile
+after a successful protected restore. The deadlines and product code are unchanged.
 
 Original macOS evidence from
 [run 42552709991](https://github.com/scott-r-lindsey/foom/actions/runs/42552709991):
@@ -606,10 +617,9 @@ Original macOS evidence from
 | 2 | 13649560206 | Passed / 10.628 |
 
 Both original ZIPs were compared. Neither records the retiring document's storage
-or publication order, so the controlled reproduction establishes the fixture race
-without claiming to identify the particular event in the historical macOS run.
-JUnit diagnostics now record the forced pre-reload overwrite and the replacement
-document's successful restore as separate facts.
+or publication order. The controlled reproduction establishes the fixture race,
+and the current diagnostics record when the replacement document has restored
+the full layout.
 
 ## Quit acknowledgement ordering (#1056)
 

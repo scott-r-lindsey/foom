@@ -336,6 +336,7 @@ export async function buildWindow(
     confirmations,
     workspaceIpc,
     setup,
+    prepareToClose: setupWindow.prepareToClose,
     beginSettingsStopping: setupWindow.beginSettingsStopping,
     get settingsStop() {
       return setupWindow.settingsStop;
@@ -457,6 +458,7 @@ export async function buildWindow(
       void wiring.requestQuit(window);
       return;
     }
+    void setupWindow.prepareToClose();
     if (
       setupWindow.stopRecipes(() => {
         window.close();

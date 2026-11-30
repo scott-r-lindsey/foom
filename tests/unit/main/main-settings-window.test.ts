@@ -226,10 +226,20 @@ test("declining a recipe stop keeps Settings open and confirmation cancels enrol
   expect(mock.window.destroy).not.toHaveBeenCalled();
   expect(cancelHostTrust).not.toHaveBeenCalled();
   await new Promise<void>((resolve) => setImmediate(resolve));
+  await invokeWindow(1, "settings:route");
   const stopping = Promise.withResolvers<boolean>();
   mock.terminals.stop.mockReturnValueOnce(stopping.promise);
   mock.message.mockResolvedValueOnce({ response: 1 });
   close(event);
+  await vi.waitFor(() => {
+    expect(mock.window.webContents.send).toHaveBeenCalledWith("settings:flush-sound", 1);
+  });
+  expect(cancelHostTrust).toHaveBeenCalledOnce();
+  expect(cancelCodeScan).toHaveBeenCalledOnce();
+  expect(mock.terminals.stop).not.toHaveBeenCalled();
+  expect(dispatcher.allowed("setup:edit-sound", [{ alertVolume: 0.02 }])).toBe(true);
+  expect(dispatcher.allowed("setup:hosts", [{ action: "add", host: "worker" }])).toBe(false);
+  await invokeWindow(1, "settings:sound-flushed", 1);
   await vi.waitFor(() => {
     expect(mock.errorBox).not.toHaveBeenCalled();
     expect(mock.terminals.suspendViews).toHaveBeenCalled();
@@ -238,15 +248,63 @@ test("declining a recipe stop keeps Settings open and confirmation cancels enrol
   expect(mock.window.destroy).not.toHaveBeenCalled();
   expect(dispatcher.allowed("setup:edit-sound", [{ alertVolume: 0.02 }])).toBe(false);
   expect(dispatcher.allowed("setup:save", [{ terminalFontSize: 18 }])).toBe(false);
-  expect(cancelHostTrust).toHaveBeenCalledOnce();
   expect(cancelHostTrust).toHaveBeenCalledBefore(mock.terminals.stop);
-  expect(cancelCodeScan).toHaveBeenCalledOnce();
   stopping.resolve(true);
   await vi.waitFor(() => {
     expect(mock.window.destroy).toHaveBeenCalledOnce();
   });
   expect(mock.terminals.kill).toHaveBeenCalledExactlyOnceWith("t1");
 });
+
+test.each(["last board close", "app quit"])(
+  "%s cancels pending setup and drains Settings Sound before saving geometry",
+  async (action) => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    mock.terminals.runningCount = 1;
+    await start();
+    const closeBoard = ownerEvent("close");
+    await invokeWindow(0, "settings:open", "sound");
+    await invokeWindow(1, "settings:route");
+    const setup = mock.attachSetup.mock.calls[1]?.[1];
+    const dispatcher = mock.attachSetup.mock.calls[1]?.[4];
+    if (!setup || !dispatcher) throw new Error("Missing Settings owner");
+    const cancelHostTrust = vi.spyOn(setup, "cancelHostTrust");
+    const cancelCodeScan = vi.spyOn(setup, "cancelCodeScan");
+    const confirmation = Promise.withResolvers<{ response: number }>();
+    mock.message.mockReturnValueOnce(confirmation.promise);
+    const geometry = Promise.withResolvers<undefined>();
+    mock.savePlacements.mockClear().mockReturnValueOnce(geometry.promise);
+    const alertEdit = { alertVolume: 0.02 };
+
+    if (action === "last board close") closeBoard({ preventDefault: vi.fn() });
+    else quitting();
+    expect(mock.message).toHaveBeenCalledWith(
+      expect.objectContaining({ accept: "Stop all and quit" }),
+    );
+    expect(cancelHostTrust).not.toHaveBeenCalled();
+    expect(cancelCodeScan).not.toHaveBeenCalled();
+    expect(dispatcher.allowed("setup:edit-sound", [alertEdit])).toBe(true);
+    confirmation.resolve({ response: 1 });
+    await vi.waitFor(() => {
+      expect(mock.window.webContents.send).toHaveBeenCalledWith("settings:flush-sound", 1);
+    });
+    expect(cancelHostTrust).toHaveBeenCalledOnce();
+    expect(cancelCodeScan).toHaveBeenCalledOnce();
+    expect(dispatcher.allowed("setup:edit-sound", [alertEdit])).toBe(true);
+    expect(dispatcher.allowed("setup:hosts", [{ action: "add", host: "worker" }])).toBe(false);
+    expect(mock.savePlacements).not.toHaveBeenCalled();
+    await invokeWindow(1, "settings:sound-flushed", 1);
+    await vi.waitFor(() => {
+      expect(mock.savePlacements).toHaveBeenCalledOnce();
+    });
+    expect(dispatcher.allowed("setup:edit-sound", [alertEdit])).toBe(false);
+    expect(mock.terminals.shutdown).not.toHaveBeenCalled();
+    geometry.resolve(undefined);
+    await vi.waitFor(() => {
+      expect(mock.quit).toHaveBeenCalledOnce();
+    });
+  },
+);
 
 test("failed Settings navigation can be retried with a fresh window", async () => {
   await start();

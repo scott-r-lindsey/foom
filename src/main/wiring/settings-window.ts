@@ -104,7 +104,7 @@ export async function buildSettingsWindow(
   });
   const contents = window.webContents;
   let transition: Promise<void> | undefined;
-  let leaveCommitted = false;
+  let leaveWrites: Promise<void> | undefined;
   let rendererLost = false;
   const rendererAvailable = () => !rendererLost;
   let soundRendererReady = false;
@@ -114,9 +114,9 @@ export async function buildSettingsWindow(
     // Let the sound queue settle during either prompt and during an explicit flush.
     if (channel === "setup:edit-sound")
       return (
-        soundFlush !== undefined || (!leaveCommitted && !wiring.quitCommitted && !wiring.quitting)
+        soundFlush !== undefined || (!leaveWrites && !wiring.quitCommitted && !wiring.quitting)
       );
-    return !leaveCommitted && !wiring.quitPending && !wiring.quitting;
+    return !leaveWrites && !wiring.quitPending && !wiring.quitting;
   };
   const flushSound = () => {
     if (soundFlush) return soundFlush.promise;
@@ -303,6 +303,7 @@ export async function buildSettingsWindow(
     clearTimeout(placementTimer);
   });
   const available = () => !window.isDestroyed() && !wiring.quitPending && !wiring.quitting;
+  const prepareToClose = () => leaveWrites ?? owner.prepareToClose(flushSound);
   const leave = (reload?: "normal" | "force") => {
     if (transition || !available()) return transition;
     let resolve = () => {};
@@ -314,14 +315,12 @@ export async function buildSettingsWindow(
       if (transition !== promise) return;
       window.removeListener("closed", finish);
       transition = undefined;
-      leaveCommitted = false;
+      leaveWrites = undefined;
       resolve();
     };
     window.once("closed", finish);
     confirmations.cancelOwnerActions();
     const proceed = async () => {
-      await flushSound();
-      await wiring.drainSettings();
       if (!available()) return;
       if (rendererAvailable() && reload === "normal") contents.reload();
       else if (rendererAvailable() && reload === "force") contents.reloadIgnoringCache();
@@ -347,9 +346,13 @@ export async function buildSettingsWindow(
           return;
         }
       }
-      leaveCommitted = true;
-      owner.setup.cancelHostTrust();
-      owner.setup.cancelCodeScan();
+      if (!available()) {
+        finish();
+        return;
+      }
+      leaveWrites = prepareToClose();
+      await leaveWrites;
+      await wiring.drainSettings();
       const stopping = owner.stopRecipes(afterStop, finish);
       if (!stopping) afterStop();
     })().catch(finish);
@@ -482,7 +485,7 @@ export async function buildSettingsWindow(
     applySettings,
     updateBackground,
     saveGeometry,
-    flushSound,
+    prepareToClose,
     async closeCrashedWindow() {
       if (!rendererLost) return;
       await leave();

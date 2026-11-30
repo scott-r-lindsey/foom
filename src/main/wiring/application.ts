@@ -195,6 +195,7 @@ export function runApplication() {
       confirmations: TrustedDialog;
       workspaceIpc: ReturnType<typeof attachWorkspace>;
       setup: Setup;
+      prepareToClose(): Promise<void>;
       beginSettingsStopping(): () => void;
       readonly settingsStop: Promise<void> | undefined;
       updateBackground(): void;
@@ -511,17 +512,13 @@ export function runApplication() {
         if (!accepted) return;
       }
       quitCommitted = true;
-      for (const current of windowEntries()) current.setup.cancelCodeScan();
+      // Every owner cancels pending operations before any close work can yield.
+      await Promise.all(windowEntries().map((current) => current.prepareToClose()));
+      await drainSettings();
       if (windows.size)
         await saveWindows().catch((error: unknown) => {
           console.error("Unable to save windows:", error);
         });
-      for (const current of windowEntries()) {
-        current.confirmations.cancelOwnerActions();
-        current.setup.cancelHostTrust();
-      }
-      await settingsEntry?.flushSound();
-      await drainSettings();
       await settingsEntry?.saveGeometry().catch(() => {
         console.warn("Unable to save Settings window position");
       });

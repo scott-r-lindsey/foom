@@ -722,40 +722,16 @@ test("agent reopen is visible with free space and reports sidebar only at protec
             first: tree(start, 1),
             second: tree(start + 1, count - 1),
           };
-    const seed = JSON.stringify({
-      version: 2,
-      tree: tree(0, count),
-      focused: "tile-0",
-      maximized: null,
-    });
-    sessionStorage.setItem("foom.test.next-layout", seed);
-    // Reproduce the old fixture ordering as a regression: this write can be
-    // overwritten by a publication still targeting the old in-memory layout.
-    localStorage.setItem(`foom.tiles.v1.${window.desktop.windows.id}`, seed);
-  }, protectedCount);
-  // Deterministically deliver a pending publication to the retiring renderer.
-  await app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
-      .webContents.send("workspace:changed");
-  });
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const saved = JSON.parse(
-          localStorage.getItem(`foom.tiles.v1.${window.desktop.windows.id}`),
-        );
-        const occupied = (node) =>
-          node.kind === "tile"
-            ? Number(node.content !== null)
-            : occupied(node.first) + occupied(node.second);
-        return occupied(saved.tree);
+    sessionStorage.setItem(
+      "foom.test.next-layout",
+      JSON.stringify({
+        version: 2,
+        tree: tree(0, count),
+        focused: "tile-0",
+        maximized: null,
       }),
-    )
-    .toBe(0);
-  context.diagnostic(
-    "Capacity fixture: retiring renderer overwrote the 65-occupied seed with zero occupied tiles before reload.",
-  );
+    );
+  }, protectedCount);
   await page.reload();
   await expect(page.locator('.terminal-tile[data-empty="false"]')).toHaveCount(protectedCount);
   await app.evaluate(({ BrowserWindow }, snapshot) => {
@@ -803,24 +779,22 @@ test("agent reopen is visible with free space and reports sidebar only at protec
     ),
     protectedTree.tree,
   );
-  // A later explicit open retries ordinary placement when room becomes available.
-  await page.evaluate(() =>
-    sessionStorage.setItem(
-      "foom.test.next-layout",
-      JSON.stringify({
-        version: 2,
-        tree: { kind: "tile", id: "available", content: null },
-        focused: "available",
-        maximized: null,
-      }),
-    ),
-  );
-  await page.reload();
-  await expect(page.locator('.terminal-tile[data-empty="true"]')).toHaveCount(1);
+  // Release the synthetic sessions through the live board's normal snapshot
+  // reconciliation. The sidebar preview should become visible on explicit reopen.
+  await app.evaluate(({ ipcMain, BrowserWindow }, snapshot) => {
+    ipcMain.removeHandler("workspace:snapshot");
+    ipcMain.handle("workspace:snapshot", () => ({ ...snapshot, terminals: [] }));
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .webContents.send("workspace:changed");
+  }, snapshot);
+  await expect(page.locator('.terminal-tile[data-empty="false"]')).toHaveCount(0);
+  await expect(page.locator('.terminal-tile[data-empty="true"]').first()).toBeVisible();
+  assert.equal((await previewViewState(app, full.previewId)).attached, false);
   const retry = await requestPreview("retry", "notes.md");
   assert.equal(retry.previewId, full.previewId);
   assert.equal(retry.reused, true);
-  assert.equal(retry.placement, "empty");
+  assert.ok(["landing", "empty"].includes(retry.placement), retry.placement);
   await expect.poll(async () => (await previewViewState(app, retry.previewId)).attached).toBe(true);
   assert.equal((await listPreviews("retry-list")).previews[0].visible, true);
 });

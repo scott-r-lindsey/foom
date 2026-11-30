@@ -90,6 +90,57 @@ test("an old nonregular lock fails closed", async () => {
   );
 });
 
+test("a Settings lock that cannot be opened fails closed", async () => {
+  const f = await setup();
+  const record = owner();
+  await writeFile(f.lock, record);
+  const open = fs.open;
+  vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+    if (args[0] === f.lock) throw Object.assign(new Error("denied"), { code: "EACCES" });
+    return open(...args);
+  });
+  const work = vi.fn(async () => {});
+  await expect(f.files.withSettingsLock(work)).rejects.toThrow("foom-error:settings-lock-corrupt");
+  expect(work).not.toHaveBeenCalled();
+  expect(await readFile(f.lock, "utf8")).toBe(record);
+});
+
+test.each(["released", "replaced"])(
+  "the config scan reaches theme validation when a live Settings lock is %s before open",
+  async (turnover) => {
+    const f = await setup();
+    await f.write("themes/barrier.json", "{}");
+    await writeFile(f.lock, owner());
+    const replacement = join(f.folder, "replacement.lock");
+    await writeFile(replacement, owner({ token: "another-owner" }));
+    const open = fs.open;
+    const pause = vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      if (args[0] !== f.lock) return open(...args);
+      pause.mockRestore();
+      if (turnover === "released") {
+        await rm(f.lock);
+        return open(...args);
+      }
+      await fs.rename(replacement, f.lock);
+      const file = await open(...args);
+      const close = file.close.bind(file);
+      vi.spyOn(file, "close").mockImplementationOnce(async () => {
+        await close();
+        await rm(f.lock);
+      });
+      return file;
+    });
+    try {
+      const status = await f.service.refresh();
+      expect(status.rejected).toEqual([
+        { file: "themes/barrier.json", reason: "$.version: missing-key" },
+      ]);
+    } finally {
+      pause.mockRestore();
+    }
+  },
+);
+
 test("a writer paused before its record write cannot enter beside an owner after a 24-hour clock jump", async () => {
   const f = await setup();
   const opened = Promise.withResolvers<undefined>();

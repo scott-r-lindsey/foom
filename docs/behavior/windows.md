@@ -11,8 +11,10 @@ pioneer names, followed by their repositories in order of tile count (for exampl
 **Lovelace · foom, tools**). Click the item or press Enter, Space or Right to
 open it and fetch the current destinations. The picker stays open as the pointer
 crosses other menu items. Activate the item again, press Escape or Left, choose a
-destination, or activate another command to close it. The picker opens beside
-the tile menu when there is room and uses a Back row within the menu otherwise.
+destination, or activate another command to close it. In the two-column tile
+menu, the picker opens beside the Move to window row and can overlap the facts.
+It opens to the right when it fits, or flips left when more room is available
+there. When neither side has room, it opens within the menu with a Back row.
 Closing the tile menu or replacing its content also closes the picker.
 An empty board displays just its name. Each board keeps its name until it closes,
 when that name becomes available again. Choosing one moves the item using ordinary
