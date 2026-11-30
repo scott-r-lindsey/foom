@@ -18,6 +18,7 @@ export type ApplicationErrorCode =
   | "agent-permission-unavailable"
   | "theme-selection-changed"
   | "settings-busy"
+  | "preflight-installer-running"
   | "settings-lock-corrupt"
   | "settings-lock-unsupported"
   | "session-busy"

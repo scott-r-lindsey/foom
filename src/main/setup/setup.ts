@@ -56,6 +56,7 @@ export interface SetupDependencies {
   confirmRemoteSessions?: (content: DialogContent, signal?: AbortSignal) => Promise<boolean>;
   updates?: () => UpdateState;
   restartToUpdate?: () => Promise<void>;
+  completePreflight?: (save: () => Promise<SetupState>) => Promise<SetupState>;
   gitReadiness?: () => Promise<ReadinessReport>;
   readiness?: () => Promise<ReadinessReport>;
   themes?: () => ThemeCatalog;
@@ -334,7 +335,9 @@ export class Setup {
       )
         throw new Error("Choose one agent permission level in Settings.");
     }
-    return this.queueSave(() => this.savePatch(patch, themeDigest, baseline));
+    const save = () => this.savePatch(patch, themeDigest, baseline);
+    const complete = patch.setupComplete === true ? this.deps.completePreflight : undefined;
+    return this.queueSave(() => (complete ? complete(save) : save()));
   }
 
   private queueSave<T>(work: () => Promise<T>): Promise<T> {

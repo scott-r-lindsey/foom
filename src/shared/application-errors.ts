@@ -16,6 +16,7 @@ const messages = {
   "agent-permission-unavailable": "This agent version does not support Foom’s permission level.",
   "theme-selection-changed": "The theme changed. Choose it again after the theme list refreshes.",
   "settings-busy": "Settings are busy; try again.",
+  "preflight-installer-running": "Finish or stop the installer in Agents before launching.",
   "settings-lock-corrupt":
     "Quit other Foom windows, then remove .foom-settings.lock and its recovery locks.",
   "settings-lock-unsupported": "The config filesystem does not support hard links.",

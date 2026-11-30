@@ -511,11 +511,11 @@ export async function buildSettingsWindow(
       // for an earlier decision. Keep the window hidden until all have settled.
       for (
         let blockers = presentationBlockers();
-        blockers.length;
+        !window.isDestroyed() && blockers.length;
         blockers = presentationBlockers()
       )
         await Promise.allSettled(blockers);
-      if (!available()) return;
+      if (!available()) throw new Error("Unable to open Settings");
       if (rendererLost) throw new Error("Settings renderer unavailable");
       if (target) contents.send("settings:section", target);
       // Native maximize can make a hidden window visible.

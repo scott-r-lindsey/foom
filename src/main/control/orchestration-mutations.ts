@@ -821,6 +821,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
                       "agent-permission-acknowledgement": "git_failed",
                       "agent-permission-unavailable": "git_failed",
                       "settings-busy": "git_failed",
+                      "preflight-installer-running": "git_failed",
                       "settings-edit-conflict": "git_failed",
                       "settings-lock-corrupt": "git_failed",
                       "settings-lock-unsupported": "git_failed",

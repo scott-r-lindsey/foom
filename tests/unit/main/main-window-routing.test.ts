@@ -670,6 +670,39 @@ test("local install clicks enforce bundled enablement, serialize launch and refr
   expect((await install("codex")).recipeSession).toBe("local-install");
 });
 
+test.skipIf(process.platform === "win32")(
+  "local installation and preflight completion exclude each other for their full lifetime",
+  async () => {
+    await start();
+    const install = mock.setup.deps?.localAgentInstall;
+    const complete = mock.setup.deps?.completePreflight;
+    if (!install || !complete) throw new Error("Missing setup capabilities");
+
+    const launch = Promise.withResolvers<string>();
+    mock.workspace.startLocalAgentInstall.mockReturnValueOnce(launch.promise);
+    const installing = install("claude");
+    const state = setupState({ setupComplete: true });
+    const save = vi.fn(() => Promise.resolve(state));
+    await expect(complete(save)).rejects.toThrow("foom-error:preflight-installer-running");
+    launch.resolve("local-install");
+    await installing;
+    await expect(complete(save)).rejects.toThrow("foom-error:preflight-installer-running");
+    expect(save).not.toHaveBeenCalled();
+    const listener = mock.terminals.onExit.mock.calls.at(-1)?.[0];
+    listener?.("local-install", 0);
+
+    const write = Promise.withResolvers<typeof state>();
+    const completing = complete(() => write.promise);
+    await expect(complete(save)).rejects.toThrow("foom-error:settings-busy");
+    await expect(install("codex")).rejects.toThrow("foom-error:settings-busy");
+    const failed = expect(completing).rejects.toThrow("Save failed");
+    write.reject(new Error("Save failed"));
+    await failed;
+    await expect(complete(save)).resolves.toEqual(state);
+    await expect(install("codex")).resolves.toMatchObject({ recipeSession: "local-install" });
+  },
+);
+
 test("gh sign-in stays in its Settings window and binds output, clipboard and fixed browser effects", async () => {
   await start();
   const { shell, clipboard } = await import("electron");

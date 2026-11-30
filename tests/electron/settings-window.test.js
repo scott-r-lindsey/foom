@@ -177,6 +177,70 @@ test("Closing Settings declines its pending trusted confirmation", async (contex
   assert.equal(after.settings.agentArguments.codex, undefined);
 });
 
+test("Settings opens a fresh window after closing during a deferred open", async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const board = await boardPage(app);
+  await board.evaluate(() => window.desktop.appMenu.execute("new-window"));
+  await expect
+    .poll(() => app.windows().filter((page) => page.url() === "app://bundle/index.html").length)
+    .toBe(2);
+  const other = app
+    .windows()
+    .find((page) => page !== board && page.url() === "app://bundle/index.html");
+  assert.ok(other);
+  const settings = await openSettings(app, board);
+  const link = board.evaluate(async () => {
+    const { id } = (await window.desktop.workspace()).terminals[0];
+    await window.desktop.openTerminalLink(id, "https://example.test/settings-confirmation");
+  });
+  const confirmation = await confirmationPage(app, "Open this link?");
+  await app.evaluate(({ ipcMain }) => {
+    const channel = "settings:open";
+    const open = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    globalThis.settingsOpenRequests = [];
+    ipcMain.handle(channel, (event, section) => {
+      globalThis.settingsOpenRequests.push(section);
+      return open(event, section);
+    });
+  });
+  const requests = () => app.evaluate(() => globalThis.settingsOpenRequests);
+  const opening = (section) =>
+    other.evaluate(
+      (route) =>
+        window.desktop.settingsWindow.open(route).then(
+          () => "shown",
+          () => "rejected",
+        ),
+      section,
+    );
+  const first = opening("appearance");
+  await expect.poll(requests).toEqual(["appearance"]);
+  await app.evaluate(({ BrowserWindow }, url) => {
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL() === url)
+      .close();
+  }, settingsUrl);
+  await expect.poll(() => settings.isClosed()).toBe(true);
+  const second = opening("terminal");
+  await expect.poll(requests).toEqual(["appearance", "terminal"]);
+  await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+  await link;
+  assert.deepEqual(await Promise.all([first, second]), ["rejected", "shown"]);
+  const reopened = await settingsPage(app);
+  await expect(reopened.getByRole("heading", { name: "Terminal", exact: true })).toBeVisible();
+  assert.equal(
+    await app.evaluate(
+      ({ BrowserWindow }, url) =>
+        BrowserWindow.getAllWindows().filter(
+          (window) => window.isVisible() && window.webContents.getURL() === url,
+        ).length,
+      settingsUrl,
+    ),
+    1,
+  );
+});
+
 test("Settings can open from the macOS menu with no board", {
   skip: process.platform !== "darwin",
 }, async (context) => {

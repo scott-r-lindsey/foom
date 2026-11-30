@@ -146,13 +146,15 @@ test("Settings waits for a pending decision before showing its restored maximize
   expect(settings?.focus).toHaveBeenCalledOnce();
 });
 
-test("confirmed quit preserves hidden Settings geometry and discards the pending open", async () => {
+test("confirmed quit preserves hidden Settings geometry and rejects the pending open", async () => {
   await start();
   mock.window.show.mockClear();
   mock.terminals.runningCount = 1;
   const loaded = Promise.withResolvers<undefined>();
   mock.window.loadURL.mockReturnValueOnce(loaded.promise);
-  const opening = invokeWindow(0, "settings:open");
+  const opening = expect(invokeWindow(0, "settings:open")).rejects.toThrow(
+    "foom-error:operation-failed",
+  );
   await vi.waitFor(() => {
     expect(mock.window.loadURL).toHaveBeenLastCalledWith(settingsUrl);
   });

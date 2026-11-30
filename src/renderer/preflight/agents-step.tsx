@@ -226,6 +226,8 @@ export function AgentsStep({
             const blocked = Boolean(plugin);
             const missing = !installed && !blocked;
             const enabled = !blocked && state.settings.agents[id] === true;
+            const canInstall = enabled && installable.includes(id);
+            const hasInstaller = source?.installs?.sessions().has(`local:${id}`);
             const policy = builtinAgent(id);
             const sourceFile = plugin?.file ?? agent?.source;
             const capabilities = [
@@ -309,18 +311,14 @@ export function AgentsStep({
                   </div>
                   <code className="agent-path">{agent?.path ?? command}</code>
                 </div>
-                {source &&
-                  installable.includes(id) &&
-                  !blocked &&
-                  state.settings.agents[id] === true &&
-                  (missing || source.installs?.sessions().has(`local:${id}`)) && (
-                    <LocalInstall
-                      id={id}
-                      source={source}
-                      scan={scan}
-                      disabled={actionsDisabled || scanning}
-                    />
-                  )}
+                {source && (hasInstaller || (canInstall && missing)) && (
+                  <LocalInstall
+                    id={id}
+                    source={source}
+                    scan={scan}
+                    disabled={!canInstall || actionsDisabled || scanning}
+                  />
+                )}
                 {machine && !blocked && permissionControl?.(id, name)}
                 {machine && installed && (
                   <div className="agent-setting">

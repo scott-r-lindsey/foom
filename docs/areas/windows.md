@@ -84,8 +84,10 @@ fallback. A presented trusted decision for that board retains input ownership
 and receives native and web focus. Otherwise Foom restores the board and its
 invoking control or terminal.
 Opening or refocusing Settings waits for pending trusted decisions, including
-when one starts during the Settings load. If quit closes the app, Settings
-stays hidden. Worktree and link confirmations on a board leave edits in an
+when one starts during the Settings load. Each request succeeds after its
+window is shown. If the window closes while a request is waiting, that request
+fails and a later request can create a fresh window. If quit closes the app,
+Settings stays hidden. Worktree and link confirmations on a board leave edits in an
 already-open Settings window available. Theme edits update the decision live.
 Settings creates its own trusted child when it first needs a decision.
 

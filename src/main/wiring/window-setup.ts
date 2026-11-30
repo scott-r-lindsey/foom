@@ -1,6 +1,7 @@
 import type { BrowserWindow } from "electron";
 import { app, clipboard, dialog, screen, shell } from "electron";
 import type { Settings } from "../../shared/setup";
+import { ApplicationError } from "../../shared/application-errors";
 import type { TrustedDialog } from "../confirmations/trusted-dialog";
 import type { WindowIpc } from "../window/window-ipc";
 import type { WindowScale } from "../window/window-scale";
@@ -21,7 +22,7 @@ import { attachSetup } from "../setup/setup-ipc";
 import type { SoundLibrary } from "../sounds/library";
 import type { ApplicationWiring } from "./application-wiring";
 
-const localHostMutations = new WeakSet<object>();
+const localHostMutations = new WeakMap<object, "install" | "preflight">();
 
 export function attachWindowSetup(
   wiring: ApplicationWiring,
@@ -204,6 +205,17 @@ export function attachWindowSetup(
     return launch;
   };
   const setup = new Setup({
+    completePreflight: async (save) => {
+      const active = localHostMutations.get(wiring.settings);
+      if (active === "install") throw new ApplicationError("preflight-installer-running");
+      if (active === "preflight") throw new ApplicationError("settings-busy");
+      localHostMutations.set(wiring.settings, "preflight");
+      try {
+        return await save();
+      } finally {
+        localHostMutations.delete(wiring.settings);
+      }
+    },
     hostSessions: () => wiring.workspace.snapshot().terminals,
     hostsChanged: () => {
       wiring.workspace.refresh();
@@ -221,8 +233,10 @@ export function attachWindowSetup(
       if (id === undefined) return { available };
       if (typeof id !== "string" || !available.includes(id))
         throw new Error("Installer unavailable");
-      if (localHostMutations.has(wiring.settings)) throw new Error("Installer already running");
-      localHostMutations.add(wiring.settings);
+      const active = localHostMutations.get(wiring.settings);
+      if (active === "install") throw new Error("Installer already running");
+      if (active === "preflight") throw new ApplicationError("settings-busy");
+      localHostMutations.set(wiring.settings, "install");
       try {
         const recipeSession = await launchRecipe({ localAgent: id }, () => {
           localHostMutations.delete(wiring.settings);

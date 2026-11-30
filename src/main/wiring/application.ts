@@ -234,19 +234,20 @@ export function runApplication() {
       if (!canOpenSettings()) throw new Error("Unable to open Settings");
       if (settingsEntry) return settingsEntry;
       const entry = await buildSettingsWindow(wiring, opener, route ?? "general");
-      settingsEntry = entry;
-      entry.window.once("closed", () => {
-        if (settingsEntry === entry) settingsEntry = undefined;
-      });
+      if (!entry.window.isDestroyed()) {
+        settingsEntry = entry;
+        entry.window.once("closed", () => {
+          if (settingsEntry === entry) settingsEntry = undefined;
+        });
+      }
       return entry;
-    })();
-    const opening = openingSettings;
-    try {
-      const entry = await opening;
-      await entry.open(opener, route);
-    } finally {
-      if (openingSettings === opening) openingSettings = undefined;
-    }
+    })().finally(() => {
+      // Share owner lookup and creation only. Showing the owner can wait on
+      // a decision after that owner has closed.
+      openingSettings = undefined;
+    });
+    const entry = await openingSettings;
+    await entry.open(opener, route);
   }
   const publishViews = () => {
     const snapshot = views.snapshot();

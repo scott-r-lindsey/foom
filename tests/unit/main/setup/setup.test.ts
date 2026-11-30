@@ -637,6 +637,19 @@ test("git guards repository selection and completion without forge probes", asyn
   expect(() => setup.readiness()).toThrow("Readiness unavailable");
 });
 
+test("only preflight completion takes the installation reservation", async () => {
+  const completePreflight = vi.fn<NonNullable<SetupDependencies["completePreflight"]>>((save) =>
+    save(),
+  );
+  const setup = new Setup({ ...deps, completePreflight });
+  await setup.save({ hooks: false });
+  expect(completePreflight).not.toHaveBeenCalled();
+  await expect(setup.save({ setupComplete: true })).resolves.toMatchObject({
+    settings: { setupComplete: true, hooks: false },
+  });
+  expect(completePreflight).toHaveBeenCalledOnce();
+});
+
 test("Setup projects update facts and delegates restart only to the main-owned quit capability", async () => {
   const restart = vi.fn(async () => {});
   const setup = new Setup({

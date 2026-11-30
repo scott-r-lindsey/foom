@@ -491,6 +491,92 @@ async function openInstallerBoards(app) {
   return { board, page, other, closeOwner };
 }
 
+test("preflight Launch waits for a running local installer", {
+  timeout: deadline(45_000),
+  skip: process.platform === "win32",
+}, async (context) => {
+  const root = await mkdtemp(path.join(tmpdir(), "foom-preflight-install-"));
+  removeAfterApps(context, root);
+  const bin = path.join(root, "bin");
+  const code = path.join(root, "code");
+  const repo = path.join(code, "project");
+  await mkdir(bin);
+  await mkdir(repo, { recursive: true });
+  isolatedGit(["init", "-q", "-b", "main", repo]);
+  await writeFile(
+    path.join(bin, "codex"),
+    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli 0.155.1"; fi\n',
+    { mode: 0o755 },
+  );
+  await writeFile(
+    path.join(root, "foom"),
+    "#!/bin/sh\necho Fixture installer ready\nread answer\n",
+    {
+      mode: 0o755,
+    },
+  );
+  const app = await launchApp(context, { fixture: "first-run", env: { PATH: bin } });
+  await useLocalInstallerFixture(app, root);
+  await app.evaluate(({ dialog }, directory) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
+  }, code);
+  const board = await boardPage(app);
+  await board.emulateMedia({ reducedMotion: "reduce" });
+  await board.getByRole("button", { name: "Start preflight" }).click();
+  for (const id of ["codex", "claude"]) {
+    const toggle = board.locator(`#agent-card-${id}`).getByRole("switch");
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+  }
+  const install = (page) => page.locator("#agent-card-claude");
+  const start = (page) => install(page).getByRole("button", { name: "Install", exact: true });
+  await start(board).click();
+  await expect(install(board).locator(".xterm-screen")).toContainText("Fixture installer ready");
+  const next = board.getByRole("button", { name: "Continue", exact: true });
+  await next.click();
+  await board.getByRole("button", { name: "Choose folder…" }).click();
+  await expect(board.getByRole("checkbox", { name: "project" })).toBeChecked();
+  await next.click();
+  const launch = board.getByRole("button", { name: "Launch", exact: true });
+  await launch.click();
+  const blocked = board.getByRole("dialog", { name: "Action failed" });
+  await expect(blocked).toContainText("Finish or stop the installer in Agents before launching.");
+  assert.equal(
+    (await board.evaluate(() => window.desktop.setupState())).settings.setupComplete,
+    false,
+  );
+  await blocked.getByRole("button", { name: "Dismiss" }).click();
+  const steps = board.getByRole("navigation", { name: "Preflight steps" });
+  await steps.getByRole("button", { name: /Agents/ }).click();
+  const claude = install(board).getByRole("switch");
+  await claude.click();
+  await expect(claude).not.toBeChecked();
+  await expect(install(board).locator(".xterm-screen")).toContainText("Fixture installer ready");
+  const finish = (page) =>
+    page.evaluate(async () => {
+      const { id } = (await window.desktop.workspace()).terminals.find(
+        (row) => row.recipe && !row.exited,
+      );
+      await window.desktop.input(id, "finish\r");
+    });
+  await finish(board);
+  await expect(install(board).getByText("Done", { exact: true })).toBeVisible();
+  await claude.click();
+  await expect(claude).toBeChecked();
+  await steps.getByRole("button", { name: /Go \/ no-go/ }).click();
+  await launch.click();
+  await board.getByText("Click or press Esc to continue").waitFor();
+  await board.keyboard.press("Escape");
+  await expect(board.locator(".board-home")).toBeVisible();
+
+  const settings = await openSettingsScreen(board, "agents");
+  await settings.getByRole("tab", { name: "Machines", exact: true }).click();
+  await start(settings).click();
+  await expect(install(settings).locator(".xterm-screen")).toContainText("Fixture installer ready");
+  await finish(settings);
+  await expect(install(settings).getByText("Done", { exact: true })).toBeVisible();
+});
+
 async function recipeTail(app, id) {
   return app.evaluate(({ BrowserWindow, ipcMain }, id) => {
     const sender = BrowserWindow.getAllWindows().find(

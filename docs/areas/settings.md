@@ -22,6 +22,9 @@ saved value for review. Environment row revisions are ephemeral
 and disclose no saved secret values.
 First-run preflight stays in the board and shares appearance, local agents,
 repository and readiness controls. Main gates preflight writes on active setup.
+Completing preflight and starting a local installer share a profile-wide
+reservation. Launch requires the user to finish or stop the installer in
+preflight, where its terminal remains available.
 
 User-started Settings confirmations belong to its trusted child. This includes
 host removal, host-key trust, plugin setup and permission and launch-default
