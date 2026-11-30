@@ -308,9 +308,13 @@ still-visible child is consumed rather than reaching the board underneath; no pa
 control can activate. At the deadline main hides the child even if capture/decode
 failed, prioritizing usable board controls. This exceptional failure can leave the
 preview without pixels. Normal covers use the already-painted cache and have no
-fallback input window. Uncover shows loaded visible children without granting focus
-and retains the cache. Overlapping overlay reasons keep the cover active until all
-finish; tile drag coverage begins before a drop target exists. Closing cancels
+fallback input window. While the decision stepper covers the board, only an
+already-visible native child can use the fallback window. New and hidden views
+stay hidden until the stepper's cover lifts.
+
+Uncover shows loaded visible children without granting focus and retains the
+cache. Overlapping overlay reasons keep the cover active until all finish; tile
+drag coverage begins before a drop target exists. Closing cancels
 capture/deadline timers; late results cannot resurrect released views. Renderer
 subscriptions, observers and animation work are disposed on unmount. Composition
 ignores terminal/xterm repaint mutations and detached nodes; remaining board

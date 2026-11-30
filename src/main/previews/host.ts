@@ -273,7 +273,10 @@ export class PreviewHost {
     };
     entry.view.setBounds(bounds);
     entry.view.webContents.setZoomFactor(zoom);
-    const obscured = this.snapshots.obscured(entry);
+    // The decision stepper grants snapshot grace only to a live native child.
+    const obscured =
+      (this.decisionsCovered && (!entry.attached || !entry.view.getVisible())) ||
+      this.snapshots.obscured(entry);
     const visible = !obscured && entry.bounds.visible && bounds.width > 0 && bounds.height > 0;
     entry.view.setVisible(visible);
     if (!visible) {

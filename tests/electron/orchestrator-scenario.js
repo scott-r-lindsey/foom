@@ -7,7 +7,12 @@ const path = require("node:path");
 const { mkdtemp, rename } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { waitForFixtureRecord } = require("./fixture-records.js");
-const { movePreviewTile, pollPreviewContents, previewContents } = require("./preview-fixture.js");
+const {
+  movePreviewTile,
+  pollPreviewContents,
+  previewContents,
+  previewViewState,
+} = require("./preview-fixture.js");
 const { deadline, expect } = require("./test-policy.js");
 const {
   FAKE_ORCHESTRATED_CLAUDE,
@@ -698,6 +703,26 @@ process.stdout.write("FOOM_AGENT_READY`,
     ).toEqual(["/document.html", "Navigated"]);
 
     await pill(2).click();
+    await expect(dialog).toBeVisible();
+    // Record native attachment synchronously so a snapshot arriving between
+    // Playwright calls cannot hide a brief live view above the stepper.
+    await app.evaluate(({ BrowserWindow }) => {
+      const { contentView } = BrowserWindow.getAllWindows().find(
+        (window) => window.webContents.getURL() === "app://bundle/index.html",
+      );
+      const addChildView = contentView.addChildView;
+      const visibleAttachments = [];
+      contentView.addChildView = function (view, ...args) {
+        const result = addChildView.call(this, view, ...args);
+        if (view.getVisible()) visibleAttachments.push(view.webContents?.getURL());
+        return result;
+      };
+      globalThis.finishDecisionPreviewTrace = () => {
+        contentView.addChildView = addChildView;
+        delete globalThis.finishDecisionPreviewTrace;
+        return visibleAttachments;
+      };
+    });
     await documentPreview.click();
     await expect(documentTiles).toHaveCount(2);
     const reopenedId = await documentTiles.last().getAttribute("data-preview-id");
@@ -706,9 +731,16 @@ process.stdout.write("FOOM_AGENT_READY`,
     await pollPreviewContents(app, reopenedId, "window.attemptedPopup", {
       requireAttached: false,
     }).toBe(true);
+    const visibleAttachments = await app.evaluate(() => globalThis.finishDecisionPreviewTrace());
+    assert.ok(
+      !visibleAttachments.includes(`foom-preview://${reopenedId}/document.html`),
+      "The new native preview must never attach visibly while the stepper is open",
+    );
+    assert.notEqual((await previewViewState(app, reopenedId)).visible, true);
     await expect(documentPreview).toBeFocused();
     await hide.click();
     await expect(dialog).toBeHidden();
+    await expect.poll(async () => (await previewViewState(app, reopenedId)).visible).toBe(true);
     await pollPreviewContents(app, reopenedId, "location.pathname").toBe("/document.html");
     await pollPreviewContents(app, firstId, "document.body.textContent.trim()").toBe("Navigated");
     await documentTiles.last().getByRole("button", { name: "Close", exact: true }).click();
