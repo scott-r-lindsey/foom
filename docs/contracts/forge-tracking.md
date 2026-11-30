@@ -127,11 +127,16 @@ not settle a newer request; only the latest successful sample can authorize clos
 Completion invalidates child metadata even if PR fields are unchanged, without new
 polling or requests. Missing, unavailable or pending evidence refuses auto-close.
 
-Attention waits also use settled checkout observations. Forge samples keep
-main-only evidence of any unfinished required checks alongside a known failure.
-The attention journal waits for those checks to finish and ignores unfinished
-optional checks. Changes in this evidence invalidate attention waits even when
-the public conclusion and the board totals stay the same.
+Attention waits also use settled checkout observations. For bound open GitHub
+PRs, the same batch reads the target branch's protection and active ruleset
+status-check requirements. The board adds unpublished required contexts to its
+pending count. Attention waits for each required context to finish and ignores
+optional checks. Missing or incomplete policy evidence cannot settle attention.
+A single-PR lookup or a manifest without policy evidence can still report the
+observed check conclusion for ordinary session metadata. GitLab uses its
+verified head pipeline. Terminal conclusion identities stay in main and can
+invalidate attention waits even when the public conclusion and board totals
+stay the same.
 
 Each exit records the tracker's main-only request clock. Close evidence must come
 from a request started after that marker as well as settling the latest recheck.

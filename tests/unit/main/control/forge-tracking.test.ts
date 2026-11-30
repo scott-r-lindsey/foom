@@ -686,18 +686,21 @@ it("attention waits for required GitHub checks to finish after an early failure"
   };
   const failed = {
     __typename: "CheckRun",
+    name: "A",
     isRequired: true,
     status: "COMPLETED",
     conclusion: "FAILURE",
   };
   const running = {
     __typename: "CheckRun",
+    name: "B",
     isRequired: true,
     status: "IN_PROGRESS",
     conclusion: null,
   };
   const passed = { ...running, status: "COMPLETED", conclusion: "SUCCESS" };
-  let checks = [failed, running];
+  let checks: (typeof failed | typeof running)[] = [failed];
+  let hasNextPage = true;
   const provider = manifestForgeProvider(
     githubManifest,
     { host: "github.com", project: "o/r" },
@@ -716,6 +719,24 @@ it("attention waits for required GitHub checks to finish after an early failure"
                 state: "OPEN",
                 isCrossRepository: false,
                 headRepository: { nameWithOwner: "o/r" },
+                foomRequiredCheckPolicy: {
+                  refUpdateRule: null,
+                  branchProtectionRule: {
+                    requiresStatusChecks: true,
+                    requiredStatusChecks: [{ context: "A", app: null }],
+                  },
+                  rules: {
+                    pageInfo: { hasNextPage },
+                    nodes: [
+                      {
+                        type: "REQUIRED_STATUS_CHECKS",
+                        parameters: {
+                          requiredStatusChecks: [{ context: "B", integrationId: null }],
+                        },
+                      },
+                    ],
+                  },
+                },
                 commits: {
                   nodes: [
                     {
@@ -762,15 +783,25 @@ it("attention waits for required GitHub checks to finish after an early failure"
       }),
     );
   await tracker.poll();
+  const first = await wait();
+  expect(first).toMatchObject({ events: [], timedOut: true });
+
+  hasNextPage = false;
+  now += 20000;
+  await tracker.poll();
   expect(tracker.readBoard(row.repository, row.worktree)?.checks).toEqual({
     passed: 0,
     failed: 1,
     pending: 1,
   });
   expect(tracker.read(row.repository, row.worktree)?.requiredChecks).toBe("failure");
-  expect(tracker.read(row.repository, row.worktree)).not.toHaveProperty("pendingRequiredChecks");
-  const first = await wait();
-  expect(first).toMatchObject({ events: [], timedOut: true });
+  expect(tracker.read(row.repository, row.worktree)).not.toHaveProperty("attentionChecks");
+  expect(await wait(identifier(first["cursor"]))).toMatchObject({ events: [], timedOut: true });
+
+  checks = [failed, running];
+  now += 20000;
+  await tracker.poll();
+  expect(await wait(identifier(first["cursor"]))).toMatchObject({ events: [], timedOut: true });
 
   checks = [failed, passed];
   now += 20000;
@@ -785,21 +816,30 @@ it("attention waits for required GitHub checks to finish after an early failure"
   const cursor = identifier(settled["cursor"]);
   expect(await wait(cursor)).toMatchObject({ events: [], timedOut: true });
 
-  // A same-head rerun re-arms attention even if a past failure is still visible.
+  // Reordering and a transient incomplete rollup cannot re-emit the same conclusions.
   checks = [failed, running];
   now += 120000;
   await tracker.poll();
   expect(await wait(cursor)).toMatchObject({ events: [], timedOut: true });
-  const next = parent.call("wait_for", { mode: "attention", timeoutMs: 5000, cursor });
-  checks = [failed, { ...running, isRequired: false }];
+  checks = [passed, failed];
   now += 20000;
   await tracker.poll();
-  // The public summary and all-check counts are unchanged. Only the required set settled.
-  expect(tracker.readBoard(row.repository, row.worktree)?.checks?.pending).toBe(1);
-  expect(await next).toMatchObject({ events: [{ id, kind: "checks_failed" }], timedOut: false });
+  expect(await wait(cursor)).toMatchObject({ events: [], timedOut: true });
+
+  // Distinct terminal conclusions wake a pending waiter even with unchanged totals.
+  const next = parent.call("wait_for", { mode: "attention", timeoutMs: 5000, cursor });
+  checks = [{ ...failed, conclusion: "CANCELLED" }, passed];
+  now += 120000;
+  await tracker.poll();
+  const changed = object(await next);
+  expect(changed).toMatchObject({ events: [{ id, kind: "checks_failed" }], timedOut: false });
+  checks = [failed, passed];
+  tracker.recheck(worktree.path);
+  await tracker.poll();
+  expect(await wait(identifier(changed["cursor"]))).toMatchObject({ events: [], timedOut: true });
 });
 
-it("settles attention evidence from a single-checkout lookup", async () => {
+it("keeps attention unsettled when a single-checkout lookup cannot enumerate configured checks", async () => {
   let buckets = [{ bucket: "fail" }, { bucket: "pending" }];
   const provider = manifestForgeProvider(
     githubManifest,
@@ -836,12 +876,12 @@ it("settles attention evidence from a single-checkout lookup", async () => {
   tracker.track(tree, pending.number);
   await tracker.poll();
   expect(tracker.readSettled(tree.repository, tree.path)?.requiredChecks).toBe("failure");
-  expect(tracker.readAttentionChecks(tree.repository, tree.path)?.requiredChecks).toBe("pending");
+  expect(tracker.readAttentionChecks(tree.repository, tree.path)?.requiredChecks).toBe("unknown");
   buckets = [{ bucket: "fail" }, { bucket: "pass" }];
   now += 30000;
   await tracker.poll();
-  expect(tracker.readAttentionChecks(tree.repository, tree.path)?.requiredChecks).toBe("failure");
-  expect(changed).toHaveBeenCalledTimes(2);
+  expect(tracker.readAttentionChecks(tree.repository, tree.path)?.requiredChecks).toBe("unknown");
+  expect(changed).toHaveBeenCalledTimes(1);
 });
 
 it("notifies for a new failed head even when checks finish between polls", async () => {

@@ -1,7 +1,6 @@
 import type { ForgeCommand, ForgeManifest, ForgePlan } from "../../shared/forge-plugin";
 import type {
   ForgeBindings,
-  ForgeCheckObservation,
   ForgeProvider,
   ForgeRemote,
   ForgeTransport,
@@ -13,7 +12,7 @@ import {
   forgeIdentity,
   forgeMergeCommits,
   forgeValue,
-  summarizeForgeChecks,
+  reduceForgeChecks,
 } from "./forge-mapping";
 import { manifestBatchSize, manifestForgeBatch } from "./forge-manifest-batch";
 import { expandForgeArguments, forgeJson } from "./forge-execution";
@@ -51,13 +50,13 @@ export function manifestForgeProvider(
         nodeId = bound;
       }
     }
-    return summarizeForgeChecks(value, plan.result, candidate.headSha, candidate.number);
+    return reduceForgeChecks(value, plan.result, candidate.headSha, candidate.number);
   }
   async function lookup(
     branch: string | undefined,
     number: number | undefined,
     state: "open" | "all",
-  ): Promise<ForgeCheckObservation | undefined> {
+  ) {
     if (
       (branch !== undefined && (!forgeBranch(branch) || branch === defaultBranch)) ||
       (branch === undefined && number === undefined) ||
@@ -94,13 +93,13 @@ export function manifestForgeProvider(
         requiredChecks: "unknown",
       });
       if (!candidate) return undefined;
-      let observedChecks: Awaited<ReturnType<typeof checks>> | undefined;
+      let requiredChecks: PullRequest["requiredChecks"] = "unknown";
       try {
-        observedChecks = await checks(manifest.checks.primary, candidate);
+        requiredChecks = await checks(manifest.checks.primary, candidate);
       } catch {
         if (manifest.checks.fallback) {
           try {
-            observedChecks = await checks(manifest.checks.fallback, candidate);
+            requiredChecks = await checks(manifest.checks.fallback, candidate);
           } catch {
             /* Unknown checks preserve PR identity. */
           }
@@ -149,10 +148,7 @@ export function manifestForgeProvider(
         ...candidate,
         ...(manifest.requestLabel ? { requestLabel: manifest.requestLabel } : {}),
         ...(manifest.numberPrefix ? { numberPrefix: manifest.numberPrefix } : {}),
-        requiredChecks: observedChecks?.conclusion ?? "unknown",
-        ...(observedChecks?.conclusion === "failure" && observedChecks.pending
-          ? { pendingRequiredChecks: true }
-          : {}),
+        requiredChecks,
         checksMeaning: manifest.checks.meaning,
         ...display,
       };

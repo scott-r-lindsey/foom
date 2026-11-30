@@ -8,6 +8,7 @@ import { isAbsolute, join } from "node:path";
 import { atomicPrivate, privateDirectory, verifyPrivate } from "../../node-common/private-files";
 import { forgeBranch, forgeWebUrl, pullRequest } from "./forge";
 import type {
+  AttentionCheckObservation,
   ForgeInspection,
   ForgeMatch,
   ForgeProvider,
@@ -34,7 +35,7 @@ interface Entry extends ForgeWorktree {
   remote?: string;
   number?: number;
   pr?: PullRequest;
-  pendingRequiredChecks?: true;
+  attentionChecks?: AttentionCheckObservation;
   available: boolean;
   failures: number;
   due: number;
@@ -544,11 +545,15 @@ export class ForgeTracking {
   }
 
   /** Attention reports a red result after the required checks have finished. */
-  readAttentionChecks(repository: string, path: string): PullRequest | undefined {
+  readAttentionChecks(
+    repository: string,
+    path: string,
+  ): (PullRequest & AttentionCheckObservation) | undefined {
     const pr = this.readSettled(repository, path);
-    return pr && this.entries.get(path)?.pendingRequiredChecks
-      ? { ...pr, requiredChecks: "pending" }
-      : pr;
+    if (!pr) return undefined;
+    const checks = this.entries.get(path)?.attentionChecks;
+    if (checks) return { ...pr, ...checks };
+    return pr.checksMeaning === "head-pipeline" ? pr : { ...pr, requiredChecks: "unknown" };
   }
 
   /** Register local interest only; never schedules a read. Cancellation is idempotent. */
@@ -594,9 +599,7 @@ export class ForgeTracking {
         const remote = await this.inspect(entry, entry.orchestrator).catch(() => undefined);
         if (this.stopped() || this.pauses.size > 0 || this.entries.get(entry.path) !== entry)
           return;
-        const previous = entry.available
-          ? JSON.stringify([entry.pr, entry.pendingRequiredChecks])
-          : undefined;
+        const previous = entry.available ? JSON.stringify(entry.pr) : undefined;
         let refreshed = false;
         if (remote === undefined) {
           if (entry.remoteCheckout) {
@@ -659,8 +662,7 @@ export class ForgeTracking {
             );
             delete entry.decisionSuperseded;
             entry.pr = pr;
-            if (result?.pendingRequiredChecks) entry.pendingRequiredChecks = true;
-            else delete entry.pendingRequiredChecks;
+            delete entry.attentionChecks;
             entry.observation = observation;
             entry.remote = remote;
             entry.failures = 0;
@@ -680,10 +682,7 @@ export class ForgeTracking {
         if (
           settled ||
           refreshed ||
-          previous !==
-            (current === undefined
-              ? undefined
-              : JSON.stringify([current, entry.pendingRequiredChecks]))
+          previous !== (current === undefined ? undefined : JSON.stringify(current))
         )
           this.changed();
         await this.save();
@@ -800,7 +799,7 @@ export class ForgeTracking {
       if (this.entries.get(entry.path) !== entry || (!this.enabled && !entry.orchestrator))
         continue;
       const previous = entry.available
-        ? JSON.stringify([entry.pr, entry.board, entry.pendingRequiredChecks])
+        ? JSON.stringify([entry.pr, entry.board, entry.attentionChecks])
         : undefined;
       const valid =
         !entry.remoteCheckout ||
@@ -827,10 +826,10 @@ export class ForgeTracking {
           observation,
         );
         delete entry.decisionSuperseded;
-        const { board, pendingRequiredChecks, ...metadata } = pr;
+        const { board, attentionChecks, ...metadata } = pr;
         entry.pr = metadata;
-        if (pendingRequiredChecks) entry.pendingRequiredChecks = pendingRequiredChecks;
-        else delete entry.pendingRequiredChecks;
+        if (attentionChecks) entry.attentionChecks = attentionChecks;
+        else delete entry.attentionChecks;
         entry.observation = observation;
         entry.board = board;
         if (provider.routedHost === undefined) delete entry.routedHost;
@@ -863,7 +862,7 @@ export class ForgeTracking {
       )
         this.onCompleted?.(entry, pr.board);
       const current = entry.available
-        ? JSON.stringify([entry.pr, entry.board, entry.pendingRequiredChecks])
+        ? JSON.stringify([entry.pr, entry.board, entry.attentionChecks])
         : undefined;
       const settled = this.settleWaiters(entry);
       if (settled || refreshed || previous !== current || decisionWatched || (superseded && pr))

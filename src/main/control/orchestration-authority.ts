@@ -252,7 +252,6 @@ export class OrchestrationAuthority {
   protected syncAttention(): void {
     const rows = new Map(this.host.terminals().map((row) => [row.id, row]));
     const forge = this.host.forge;
-    const readChecks = forge?.readAttentionChecks ?? forge?.readSettled;
     let due = Infinity;
     for (const parent of this.parents.values()) {
       if (!parent.active) continue;
@@ -265,9 +264,7 @@ export class OrchestrationAuthority {
             readHandoff: child.readHandoff ?? 0,
             handoffs: this.handoffs.entries(id),
             review: this.reviewMetadata(row),
-            settledChecks: readChecks
-              ? readChecks.call(forge, row.repository, row.worktree)
-              : this.pullRequest(row),
+            settledChecks: forge?.readAttentionChecks?.(row.repository, row.worktree),
           },
         ];
       });

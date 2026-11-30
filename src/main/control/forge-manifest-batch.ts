@@ -2,14 +2,9 @@ import type { ForgeManifest, ForgeBatchPlan, ForgeCheckResult } from "../../shar
 import type { ForgeMatch, ForgeObservation, ForgeRemote, ForgeTransport } from "./forge.d";
 import { expandForgeBatchQuery } from "../../shared/forge-batch-query";
 import { expandForgeArguments, forgeJson } from "./forge-execution";
+import { requiredContextProgress } from "./forge-required-contexts";
 import { forgeBranch, forgeTitle, forgeWebUrl, pullRequest } from "./forge";
-import {
-  forgeMergeCommits,
-  forgeProject,
-  forgeValue,
-  reduceForgeChecks,
-  summarizeForgeChecks,
-} from "./forge-mapping";
+import { forgeMergeCommits, forgeProject, forgeValue, reduceForgeChecks } from "./forge-mapping";
 
 function checkCounts(value: unknown, result: ForgeCheckResult, head: string, number: number) {
   const all = { ...result, required: undefined };
@@ -138,15 +133,23 @@ function parseManifestBatch(
     } catch {
       // An oversized display template cannot suppress verified checks.
     }
-    const checks =
+    const requiredChecks =
       match.number === undefined
-        ? undefined
-        : summarizeForgeChecks(row, plan.checks, pr.headSha, pr.number);
-    const requiredChecks = checks?.conclusion ?? "unknown";
+        ? "unknown"
+        : reduceForgeChecks(row, plan.checks, pr.headSha, pr.number);
+    let counts = checkCounts(row, plan.checks, pr.headSha, pr.number);
+    const policy =
+      pr.state === "OPEN" && match.number !== undefined && manifest.checks.meaning === "required";
+    const progress =
+      policy && requiredChecks !== "unknown" && counts
+        ? requiredContextProgress(row, plan.checks, pr.headSha, pr.number)
+        : undefined;
+    if (counts && progress) counts.pending += progress.missing;
+    else if (policy && forgeValue(row, ["foomRequiredCheckPolicy"]) !== undefined) counts = null;
     observations.set(match.branch, {
       ...pr,
       requiredChecks,
-      ...(requiredChecks === "failure" && checks?.pending ? { pendingRequiredChecks: true } : {}),
+      ...(progress ? { attentionChecks: progress.checks } : {}),
       ...(manifest.requestLabel ? { requestLabel: manifest.requestLabel } : {}),
       ...(manifest.numberPrefix ? { numberPrefix: manifest.numberPrefix } : {}),
       checksMeaning: manifest.checks.meaning,
@@ -162,7 +165,7 @@ function parseManifestBatch(
         checksMeaning: manifest.checks.meaning,
         requiredChecks,
         state: pr.state,
-        checks: checkCounts(row, plan.checks, pr.headSha, pr.number),
+        checks: counts,
       },
     });
   }

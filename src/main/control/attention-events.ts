@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { WorkspaceTerminal } from "../../shared/workspace";
 import type { ReviewState } from "../../shared/review";
 import type { HandoffMetadata } from "../../shared/handoff";
-import type { PullRequest } from "./forge.d";
+import type { AttentionCheckObservation, PullRequest } from "./forge.d";
 import { sessionExecution } from "./metadata";
 import { ControlError } from "../../shared/control-validation";
 
@@ -15,7 +15,7 @@ interface Observation {
   readHandoff: number;
   handoffs: readonly HandoffMetadata[];
   review?: ReviewState | undefined;
-  settledChecks?: PullRequest | undefined;
+  settledChecks?: (PullRequest & AttentionCheckObservation) | undefined;
 }
 
 interface ChildAttention {
@@ -26,7 +26,6 @@ interface ChildAttention {
   };
   report: number;
   review: ReviewState["phase"] | undefined;
-  redHead?: string;
   stall?: { key: string; due: number; reported: boolean };
 }
 
@@ -55,12 +54,19 @@ export class AttentionEvents {
   private readonly epoch = randomUUID();
   private readonly children = new Map<string, ChildAttention>();
   private events: AttentionEvent[] = [];
+  private readonly reportedFailures = new Map<string, Set<string>>();
+  private reportedFailureCount = 0;
   private sequence = 0;
   private droppedThrough = 0;
 
   sync(observations: readonly Observation[], now: number): number {
     const visible = new Map(observations.map((observation) => [observation.row.id, observation]));
-    for (const id of this.children.keys()) if (!visible.has(id)) this.children.delete(id);
+    for (const id of this.children.keys()) {
+      if (visible.has(id)) continue;
+      this.children.delete(id);
+      this.reportedFailureCount -= this.reportedFailures.get(id)?.size ?? 0;
+      this.reportedFailures.delete(id);
+    }
     this.events = this.events.filter(({ event, id, details }) => {
       const observation = visible.get(id);
       if (!observation) return false;
@@ -169,29 +175,30 @@ export class AttentionEvents {
     const idle =
       row.exited ||
       (!child.input && (execution?.phase === "idle" || (!execution && reported !== "working")));
-    const head =
-      settledChecks?.state === "OPEN"
-        ? `${String(settledChecks.number)}:${settledChecks.headSha}`
-        : undefined;
-    if (
-      head &&
-      (child.redHead !== head ||
-        settledChecks?.requiredChecks === "pending" ||
-        settledChecks?.requiredChecks === "success")
-    )
-      delete child.redHead;
     if (
       idle &&
       (!review || author) &&
-      head &&
-      settledChecks?.requiredChecks === "failure" &&
-      child.redHead !== head
+      settledChecks?.state === "OPEN" &&
+      settledChecks.requiredChecks === "failure"
     ) {
-      child.redHead = head;
-      this.emit(id, {
-        kind: "checks_failed",
-        reason: "PR required checks finished red while the child was idle",
-      });
+      const key = JSON.stringify([
+        settledChecks.number,
+        settledChecks.headSha,
+        settledChecks.conclusionSet,
+      ]);
+      let reported = this.reportedFailures.get(id);
+      if (!reported?.has(key) && this.reportedFailureCount < HISTORY_LIMIT) {
+        if (!reported) {
+          reported = new Set();
+          this.reportedFailures.set(id, reported);
+        }
+        reported.add(key);
+        this.reportedFailureCount++;
+        this.emit(id, {
+          kind: "checks_failed",
+          reason: "PR required checks finished red while the child was idle",
+        });
+      }
     }
     if (!author || !idle || review.waiting || (phase !== "building" && phase !== "fixing")) {
       delete child.stall;

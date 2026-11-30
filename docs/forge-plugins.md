@@ -294,6 +294,11 @@ nested paths, string IIDs and project IDs. It declares:
   a required-flag path are mandatory. Main reduces required rows for orchestration,
   then all rows for board counts, checking the same head/commit guards in both.
   Missing, partial or unknown check data never produces green or partial counts.
+  The bundled GitHub bound query also selects `foomRequiredCheckPolicy: baseRef`,
+  including classic branch protection, the non-admin context list and active
+  branch rules. Main pairs that evidence with the required context names and
+  check-run app IDs. This allows the board and attention waits to account for
+  required checks before they are reported.
 
 The engine composes parsed GraphQL ASTs, assigning `pN` aliases and `$bN` branch
 variables. Only positive safe integer PR bindings become numeric AST nodes, including

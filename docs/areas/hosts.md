@@ -1175,7 +1175,8 @@ by its call ID and frees the hub subscription and request slot. Worktree creatio
 launch and review calls have deadlines that cover bounded checkout preparation
 and launch phases. Each connection remembers up to 64 timed-out calls for ten
 minutes and discards their late replies.
-`foom call METHOD --params JSON` provides a fallback on that host.
+`foom wait-for --attention` uses the same wait arguments and live grant on the
+remote orchestrator. `foom call METHOD --params JSON` provides a generic fallback.
 After the orchestrator exits, **Resume conversation** and **New conversation
 here** start a human-owned agent in the same repository on that host. The
 relaunched agent has no orchestrator grant.

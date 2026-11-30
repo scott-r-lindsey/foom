@@ -67,7 +67,7 @@ redaction, the 40-line/16 KiB cap and one request per child per second; `wait-fo
 accepts one to the configured child limit of distinct IDs and waits at most 30 seconds. The console gives
 that wait a 35-second transport deadline.
 
-For orchestrator attention, use `foom wait-for --attention --json`. It calls
+Local and registered-host orchestrators can use `foom wait-for --attention --json`. It calls
 `wait_for` with `mode: "attention"` and dynamically follows all owned children
 and reviewers. Pass back `cursor` as `--cursor` and `board.event` as
 `--board-after`. `--timeout` accepts 0–30 seconds, or use `--timeout-ms`

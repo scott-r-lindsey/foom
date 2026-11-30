@@ -23,12 +23,13 @@ export interface ForgeMatch {
   branch: string;
   number?: number;
 }
-export interface ForgeCheckObservation extends PullRequest {
-  /** A required check is still running alongside a known failure. Main only. */
-  pendingRequiredChecks?: true;
+export interface AttentionCheckObservation extends Pick<PullRequest, "requiredChecks"> {
+  /** Opaque identity of the terminal conclusions. Main only. */
+  conclusionSet?: string;
 }
-export interface ForgeObservation extends ForgeCheckObservation {
+export interface ForgeObservation extends PullRequest {
   board: BoardPullRequest;
+  attentionChecks?: AttentionCheckObservation;
 }
 export interface ForgeProvider {
   /** Main-owned host selected by routing, never derived from display output. */
@@ -46,13 +47,9 @@ export interface ForgeProvider {
   ): Promise<ReadonlyMap<string, ForgeObservation> | undefined>;
   resolve?(number: number): Promise<AdoptionHead | undefined>;
   /** Explicit subject lookup, including same-repository PRs from the default branch. */
-  lookupNumber?(number: number): Promise<ForgeCheckObservation | undefined>;
+  lookupNumber?(number: number): Promise<PullRequest | undefined>;
   /** Branch lookup is also reusable by PR-aware worktree creation (#337). */
-  lookup(
-    branch: string,
-    number?: number,
-    state?: "open" | "all",
-  ): Promise<ForgeCheckObservation | undefined>;
+  lookup(branch: string, number?: number, state?: "open" | "all"): Promise<PullRequest | undefined>;
 }
 export interface RemoteForgeCheckout {
   host: string;

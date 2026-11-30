@@ -1,6 +1,11 @@
 import { CHILD_GUIDANCE } from "../../shared/control-guidance";
 import type { Readable } from "node:stream";
 import { negotiateMcpVersion } from "../../shared/mcp-protocol";
+import {
+  attentionWaitFlags,
+  ControlError,
+  isAttentionWaitCommand,
+} from "../../shared/control-validation";
 import { mcpTools } from "../../shared/control-tools";
 import { bundledAgentData } from "../../shared/bundled-agent-data";
 import { mkdirSync, readFileSync, rmdirSync, writeFileSync, constants } from "node:fs";
@@ -89,6 +94,20 @@ export async function observeRemote(
     /* Observe only: transport never changes provider approval or exit status. */
   }
 }
+async function orchestratorCall(method: string, input: () => unknown): Promise<unknown> {
+  const identity = await endpointRequest("/call", { method: "whoami", params: {} });
+  if (
+    identity?.type !== "identity" ||
+    identity.role !== "orchestrator" ||
+    !identity.capabilities.includes(method)
+  )
+    return { error: "forbidden" };
+  const params = input();
+  if (!record(params)) return { error: "invalid_request" };
+  const result = await endpointRequest("/call", { method, params });
+  return result ? remotePublicResult(result) : { error: "unavailable" };
+}
+
 export async function remoteCli(
   args: readonly string[],
   input: NodeJS.ReadableStream = process.stdin,
@@ -98,13 +117,14 @@ export async function remoteCli(
     args[0] === "help" ||
     (args.length === 2 &&
       args[1] === "--help" &&
-      ["whoami", "manual", "handoff"].includes(args[0] ?? ""))
+      ["whoami", "manual", "handoff", "wait-for"].includes(args[0] ?? ""))
   )
     return {
       usage: [
         "foom whoami --json",
         "foom manual [--section ID] [--page N] --json",
         "foom handoff --status done|blocked|failed --summary-file FILE|- [--link HTTPS_URL] --idempotency-key KEY [--review JSON] --json",
+        "foom wait-for --attention [--cursor CURSOR] [--board-after EVENT] [--timeout SECONDS] --json (remote orchestrators)",
       ],
       restriction: REMOTE_PHASE_2_REASON,
     };
@@ -112,6 +132,14 @@ export async function remoteCli(
   if (method === "whoami" && args.slice(1).every((arg) => arg === "--json")) {
     const result = await endpointRequest("/call", { method, params: {} });
     return result ? remotePublicResult(result) : { error: "unavailable" };
+  }
+  if (isAttentionWaitCommand(args)) {
+    const words = args.slice(1).filter((arg) => arg !== "--json");
+    if (args.length > 32 || args.length - words.length > 2)
+      throw new ControlError("invalid_request");
+    const params = attentionWaitFlags(words);
+    const reply = await orchestratorCall("wait_for", () => params);
+    return record(reply) && "error" in reply ? reply : { result: reply };
   }
   if (method === "call") {
     const words = args.filter((arg) => arg !== "--json");
@@ -125,17 +153,7 @@ export async function remoteCli(
       Buffer.byteLength(input) > 60000
     )
       return { error: "invalid_request" };
-    const identity = await endpointRequest("/call", { method: "whoami", params: {} });
-    if (
-      identity?.type !== "identity" ||
-      identity.role !== "orchestrator" ||
-      !identity.capabilities.includes(target)
-    )
-      return { error: "forbidden" };
-    const params: unknown = JSON.parse(input);
-    if (!record(params)) return { error: "invalid_request" };
-    const result = await endpointRequest("/call", { method: target, params });
-    return result ? remotePublicResult(result) : { error: "unavailable" };
+    return orchestratorCall(target, () => JSON.parse(input));
   }
   if (method !== "handoff" && method !== "manual")
     return { error: "phase_2_restricted", reason: REMOTE_PHASE_2_REASON };

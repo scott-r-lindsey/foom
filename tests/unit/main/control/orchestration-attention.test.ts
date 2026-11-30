@@ -226,7 +226,7 @@ describe("attention waits", () => {
     }
   });
 
-  it("alerts on finished red checks only when idle and re-arms on a rerun", async () => {
+  it("alerts on finished red checks only when idle and once per head", async () => {
     const h = harness();
     const { id } = await h.child("checks");
     const execution = {
@@ -253,6 +253,8 @@ describe("attention waits", () => {
     h.host.forge.read.mockReturnValue({ ...pr, requiredChecks: "pending" });
     expect((await wait(h, red.cursor)).events).toEqual([]);
     h.host.forge.read.mockReturnValue(pr);
+    expect((await wait(h, red.cursor)).events).toEqual([]);
+    h.host.forge.read.mockReturnValue({ ...pr, headSha: "b".repeat(40) });
     expect((await wait(h, red.cursor)).events).toMatchObject([{ id, kind: "checks_failed" }]);
   });
 

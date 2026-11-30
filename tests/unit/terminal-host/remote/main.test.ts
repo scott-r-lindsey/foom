@@ -1,3 +1,4 @@
+import { ControlError } from "../../../../src/shared/control-validation";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -223,6 +224,31 @@ test("unsafe sockets and failed detached starts fail closed", async () => {
   socket.emit("error", { code: "ENOENT" });
   child.emit("error", new Error("spawn"));
   expect(process.exitCode).toBe(1);
+});
+
+test("remote attention keeps the desktop console result envelope and wait exit codes", async () => {
+  const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  const errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const args = ["host", "entry", "--cli", "wait-for", "--attention", "--json"];
+  for (const timedOut of [true, false]) {
+    const value = { result: { cursor: "cursor", timedOut } };
+    mock.cli.mockResolvedValueOnce(value);
+    await runHost(args);
+    expect(output).toHaveBeenLastCalledWith(`${JSON.stringify(value)}\n`);
+    expect(process.exitCode).toBe(timedOut ? 5 : 0);
+  }
+  mock.cli.mockRejectedValueOnce(new ControlError("invalid_request"));
+  await runHost(args);
+  expect(errors).toHaveBeenLastCalledWith('{"error":"invalid_request"}\n');
+  expect(process.exitCode).toBe(2);
+  mock.cli.mockResolvedValueOnce({ error: "forbidden" });
+  await runHost(args);
+  expect(errors).toHaveBeenLastCalledWith('{"error":"forbidden"}\n');
+  expect(process.exitCode).toBe(3);
+  mock.cli.mockRejectedValueOnce(new Error("private failure"));
+  await runHost(args);
+  expect(errors).toHaveBeenLastCalledWith('{"error":"unavailable"}\n');
+  expect(process.exitCode).toBe(4);
 });
 
 test("remote helpers never connect to the terminal daemon and emit only fixed diagnostics on failure", async () => {

@@ -1,7 +1,7 @@
 import { manifestBatchSize } from "../../../../src/main/control/forge-manifest-batch";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
-import { parse, print } from "graphql/language";
+import { parse, print, visit } from "graphql/language";
 import { batchForge } from "../../../helpers/legacy-forge-batch";
 import { manifestForgeProvider } from "../../../../src/main/control/forge-interpreter";
 import { githubManifest } from "../../../../src/main/control/forge-manifests";
@@ -93,17 +93,116 @@ it("composes the same dynamic query/argv for mixed discovery and bound PRs", asy
   expect(
     actual && new Map([...actual].map(([branch, pr]) => [branch, legacyObservation(pr)])),
   ).toEqual(await batchForge("o/r", selected, old));
-  // The lifecycle stage adds mergeCommit; the legacy batch has no merge field.
+  // The legacy batch predates merge evidence and configured required contexts.
   const canonical = (argv: readonly string[]) =>
     argv.map((arg) =>
       arg.startsWith("query=")
-        ? `query=${print(parse(arg.slice(6).replace(/mergeCommit\s*\{\s*oid\s*\}/gu, "")))}`
+        ? `query=${print(
+            visit(parse(arg.slice(6)), {
+              Field: (node) =>
+                ["mergeCommit", "baseRef", "checkSuite", "context", "name"].includes(
+                  node.name.value,
+                )
+                  ? null
+                  : undefined,
+            }),
+          )}`
         : arg,
     );
   expect(canonical(run.mock.calls[0]?.[0] ?? [])).toEqual(canonical(old.mock.calls[0]?.[0] ?? []));
   expect(run).toHaveBeenCalledTimes(1);
   expect((await forge.batch?.(selected))?.get("feature")?.requiredChecks).toBe("unknown");
   expect((await forge.batch?.(selected))?.get("other")?.requiredChecks).toBe("success");
+});
+
+it("counts missing required contexts using the base policy and the configured app", async () => {
+  const baseRef = {
+    refUpdateRule: { requiredStatusCheckContexts: ["build"] },
+    branchProtectionRule: {
+      requiresStatusChecks: true,
+      requiredStatusChecks: [{ context: "build", app: { databaseId: 42 } }],
+    },
+    rules: { pageInfo: { hasNextPage: false }, nodes: [{ type: "PULL_REQUEST" }] },
+  };
+  const build = {
+    __typename: "CheckRun",
+    name: "build",
+    isRequired: true,
+    checkSuite: { app: { databaseId: 42 } },
+    status: "COMPLETED",
+    conclusion: "FAILURE",
+  };
+  async function sample(base: unknown, nodes: unknown[]) {
+    const { forge } = provider(
+      response(row({ foomRequiredCheckPolicy: base, commits: commits(nodes) })),
+    );
+    return (await forge.batch?.(matches))?.get("feature");
+  }
+  expect(
+    await sample(baseRef, [
+      { ...build, isRequired: false, checkSuite: { app: { databaseId: 43 } } },
+    ]),
+  ).toMatchObject({
+    board: { checks: { failed: 1, pending: 1 } },
+    attentionChecks: { requiredChecks: "pending" },
+  });
+  const optional = { ...context, context: "optional", isRequired: false, state: "PENDING" };
+  const red = await sample(baseRef, [build, optional]);
+  expect(red).toMatchObject({
+    board: { checks: { failed: 1, pending: 1 } },
+    attentionChecks: { requiredChecks: "failure" },
+  });
+  expect(red?.attentionChecks?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
+  expect(
+    await sample(baseRef, [build, { ...context, context: "build", state: "PENDING" }]),
+  ).toMatchObject({ attentionChecks: { requiredChecks: "pending" } });
+  expect(await sample(baseRef, [{ ...context, context: "build" }])).toMatchObject({
+    attentionChecks: { requiredChecks: "pending" },
+  });
+  expect(await sample(baseRef, [{ ...build, conclusion: "SUCCESS" }])).toMatchObject({
+    attentionChecks: { requiredChecks: "success" },
+  });
+  expect(
+    await sample({ ...baseRef, refUpdateRule: null, branchProtectionRule: null }, []),
+  ).toMatchObject({
+    attentionChecks: { requiredChecks: "none" },
+  });
+  expect(
+    await sample(
+      { ...baseRef, refUpdateRule: null, branchProtectionRule: { requiresStatusChecks: false } },
+      [],
+    ),
+  ).toMatchObject({ attentionChecks: { requiredChecks: "none" } });
+  for (const base of [
+    null,
+    { ...baseRef, branchProtectionRule: {} },
+    { ...baseRef, refUpdateRule: { requiredStatusCheckContexts: ["unlisted"] } },
+    { ...baseRef, refUpdateRule: {} },
+    { ...baseRef, branchProtectionRule: { requiresStatusChecks: true } },
+    {
+      ...baseRef,
+      branchProtectionRule: {
+        requiresStatusChecks: true,
+        requiredStatusChecks: [{ context: "build", app: { databaseId: "42" } }],
+      },
+    },
+    {
+      ...baseRef,
+      branchProtectionRule: {
+        requiresStatusChecks: true,
+        requiredStatusChecks: [{ context: "", app: null }],
+      },
+    },
+    { ...baseRef, rules: { ...baseRef.rules, nodes: [{ type: "WORKFLOWS" }] } },
+    { ...baseRef, rules: { ...baseRef.rules, nodes: [{ type: "REQUIRED_STATUS_CHECKS" }] } },
+  ]) {
+    const pr = await sample(base, [build]);
+    expect(pr?.board.checks).toBeNull();
+    expect(pr?.attentionChecks).toBeUndefined();
+  }
+  expect(await sample(baseRef, [build, { ...context, context: "unlisted" }])).toMatchObject({
+    board: { checks: null },
+  });
 });
 
 it("preserves board counts, required-only reduction and all legacy malformed-check cases", async () => {

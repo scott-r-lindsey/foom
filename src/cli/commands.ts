@@ -5,7 +5,13 @@ import { reviewInput } from "../shared/review-validation";
 import { isChildInput } from "../shared/child-input";
 import { readHandoffRequest } from "../shared/handoff-validation";
 import { validAgentId } from "../shared/providers/catalog";
-import { ControlError, identifier, object } from "../shared/control-validation";
+import {
+  attentionWaitFlags,
+  ControlError,
+  identifier,
+  isAttentionWaitCommand,
+  object,
+} from "../shared/control-validation";
 import type { Command } from "./types";
 
 export function command(args: readonly string[]): Command {
@@ -85,6 +91,8 @@ export function command(args: readonly string[]): Command {
     }
     return { method: "sessions", params };
   }
+  if (isAttentionWaitCommand(args))
+    return { method: "wait_for", params: attentionWaitFlags(words) };
   return orchestration(name, words);
 }
 
@@ -126,12 +134,6 @@ function orchestration(name: string | undefined, words: string[]): Command {
       throw new ControlError("invalid_request");
     words.splice(words.indexOf("--until-event"), 1);
     params["untilEvent"] = true;
-  }
-  if (name === "wait-for" && words.includes("--attention")) {
-    if (params["untilEvent"] || words.filter((word) => word === "--attention").length !== 1)
-      throw new ControlError("invalid_request");
-    words.splice(words.indexOf("--attention"), 1);
-    params["mode"] = "attention";
   }
   if (name === "create-worktree" && words.includes("--review")) {
     if (words.filter((word) => word === "--review").length !== 1)
@@ -298,17 +300,6 @@ function orchestration(name: string | undefined, words: string[]): Command {
       break;
     }
     case "wait-for": {
-      if (params["mode"] === "attention") {
-        if (positional.length || (flags.has("--timeout") && flags.has("--timeout-ms")))
-          throw new ControlError("invalid_request");
-        const cursor = take("--cursor");
-        if (cursor !== undefined) params["cursor"] = identifier(cursor);
-        const boardAfter = take("--board-after");
-        if (boardAfter !== undefined) params["boardAfter"] = identifier(boardAfter);
-        if (flags.has("--timeout")) params["timeoutMs"] = integer(take("--timeout"), 30) * 1000;
-        if (flags.has("--timeout-ms")) params["timeoutMs"] = integer(take("--timeout-ms"), 30000);
-        break;
-      }
       const ids = positional.map(identifier);
       if (
         (ids.length < 1 && !params["untilEvent"] && !flags.has("--board-after")) ||

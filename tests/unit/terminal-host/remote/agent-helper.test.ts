@@ -168,7 +168,7 @@ test("CLI handoff reads bounded stdin or regular files and exposes only supporte
     params: { section: "intro", page: 1 },
   });
   expect(await remoteCli(["sessions"])).toMatchObject({ error: "phase_2_restricted" });
-  for (const args of [["--help"], ["help"], ["handoff", "--help"]])
+  for (const args of [["--help"], ["help"], ["handoff", "--help"], ["wait-for", "--help"]])
     expect(await remoteCli(args)).toHaveProperty("usage");
   for (const args of [
     ["handoff"],
@@ -188,6 +188,55 @@ test("CLI handoff reads bounded stdin or regular files and exposes only supporte
   expect(await remoteCli(["whoami"])).toEqual({ error: "unavailable" });
   expect(await remoteCli(["manual"])).toEqual({ error: "unavailable" });
 });
+test("CLI attention forwards the bounded wait only for a remote orchestrator", async () => {
+  const args = [
+    "wait-for",
+    "--attention",
+    "--cursor",
+    "next_1",
+    "--board-after",
+    "board_1",
+    "--timeout",
+    "30",
+    "--json",
+  ];
+  vi.mocked(endpointRequest).mockResolvedValueOnce({
+    ...identity,
+    role: "orchestrator",
+    capabilities: ["wait_for"],
+  });
+  vi.mocked(endpointRequest).mockResolvedValueOnce({
+    type: "orchestrator-result",
+    payload: '{"events":[],"timedOut":true}',
+  });
+  expect(await remoteCli(args)).toEqual({ result: { events: [], timedOut: true } });
+  expect(endpointRequest).toHaveBeenLastCalledWith("/call", {
+    method: "wait_for",
+    params: { mode: "attention", cursor: "next_1", boardAfter: "board_1", timeoutMs: 30000 },
+  });
+
+  vi.mocked(endpointRequest).mockClear();
+  expect(await remoteCli(args)).toEqual({ error: "forbidden" });
+  expect(endpointRequest).toHaveBeenCalledExactlyOnceWith("/call", {
+    method: "whoami",
+    params: {},
+  });
+  vi.mocked(endpointRequest).mockClear();
+  for (const args of [
+    ["wait-for", "--attention", "--timeout", "31"],
+    ["wait-for", "--attention", "--timeout-ms", "30001"],
+    ["wait-for", "--attention", "--timeout", "1", "--timeout-ms", "1"],
+    ["wait-for", "--attention", "--cursor", "invalid cursor"],
+    ["wait-for", "--attention", "--attention"],
+    ["wait-for", "child", "--attention"],
+    ["wait-for", "--attention", "--until-event"],
+    ["wait-for", "--attention", "--json", "--json"],
+  ])
+    await expect(remoteCli(args)).rejects.toThrow("invalid_request");
+  expect(await remoteCli(["wait-for", "child"])).toMatchObject({ error: "phase_2_restricted" });
+  expect(endpointRequest).not.toHaveBeenCalled();
+});
+
 test("stdio MCP terminates locally, exposes three tools and forwards only typed calls", async () => {
   const out = output();
   const lines = [
