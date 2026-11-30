@@ -645,24 +645,36 @@ process.stdout.write("FOOM_AGENT_READY`,
     await expect(documentPreview).toBeFocused();
     await expect(parentTile).toHaveAttribute("data-maximized", "false");
     await hide.click();
+    await expect(dialog).toBeHidden();
     await expect(firstTile).toHaveAttribute("data-behind", "false");
     await pollPreviewContents(app, firstId, "location.pathname").toBe("/document.html");
+    // Let the composition frame send its uncover IPC before scripting a link click.
+    await page.evaluate(async (id) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await window.desktop.previews.describe(id);
+    }, firstId);
     await previewContents(app, firstId, "document.querySelector('#external').click()");
     const popup = await confirmationPage(app, /^Open this link/);
     await expect(
       popup.getByText("https://example.invalid/decision-link", { exact: true }),
     ).toBeVisible();
     await popup.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(page.locator(".board-confirmation-scrim:popover-open")).toHaveCount(0);
     await previewContents(app, firstId, "document.querySelector('a').click()");
     await pollPreviewContents(app, firstId, "location.pathname").toBe("/escape.html");
 
     await pill(2).click();
     await documentPreview.click();
     await expect(documentTiles).toHaveCount(2);
-    await hide.click();
-    await expect(dialog).toBeHidden();
     const reopenedId = await documentTiles.last().getAttribute("data-preview-id");
     assert.notEqual(reopenedId, firstId);
+    // The tile can appear before its document attempts the startup popup.
+    await pollPreviewContents(app, reopenedId, "window.attemptedPopup", {
+      requireAttached: false,
+    }).toBe(true);
+    await expect(documentPreview).toBeFocused();
+    await hide.click();
+    await expect(dialog).toBeHidden();
     await pollPreviewContents(app, reopenedId, "location.pathname").toBe("/document.html");
     await pollPreviewContents(app, firstId, "location.pathname").toBe("/escape.html");
     await documentTiles.last().getByRole("button", { name: "Close", exact: true }).click();
