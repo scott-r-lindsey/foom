@@ -29,6 +29,8 @@ import {
 } from "./validation-fingerprint.mjs";
 import { suiteFiles } from "../tests/electron/test-suites.js";
 import { guardWorktreeWrites } from "../tests/helpers/worktree-writes.js";
+import { packElectronBuild, unpackElectronBuild } from "./electron-ci-build.mjs";
+import { normalizePtyHelpers } from "./pty-build-helpers.mjs";
 import { selectSuiteFiles } from "./electron-selection.mjs";
 const checkWorktreeWrites = guardWorktreeWrites();
 const args = process.argv.slice(2);
@@ -47,12 +49,17 @@ undetected. Use --fresh after editing installed dependencies by hand.`);
 const packaged = args.includes("--packaged");
 const requireReuse = args.includes("--reuse-build");
 const fresh = args.includes("--fresh");
+const packBuild = args.includes("--pack-ci-build");
+const sharedBuild = args.includes("--shared-ci-build");
 const patterns = [];
 const selectedSuites = [];
 const inventory = suiteFiles();
 for (let index = 0; index < args.length; index++) {
   const arg = args[index];
-  if (arg === "--packaged" || arg === "--reuse-build" || arg === "--fresh") continue;
+  if (
+    ["--packaged", "--reuse-build", "--fresh", "--pack-ci-build", "--shared-ci-build"].includes(arg)
+  )
+    continue;
   if (arg.startsWith("--suite=")) {
     const name = arg.slice("--suite=".length);
     const suite = inventory.find((file) => file.endsWith(`/${name}`) || file.endsWith(`\\${name}`));
@@ -76,6 +83,11 @@ if (packaged && requireReuse)
   throw new Error("--reuse-build is only for development Electron tests");
 if (fresh && (packaged || requireReuse))
   throw new Error("--fresh cannot be combined with --packaged or --reuse-build");
+if (
+  (packBuild && (sharedBuild || selectedSuites.length || patterns.length)) ||
+  ((packBuild || sharedBuild) && (packaged || requireReuse || fresh))
+)
+  throw new Error("Conflicting CI Electron build options");
 mkdirSync("test-results", { recursive: true });
 const receipt = "test-results/electron-build.json";
 
@@ -195,6 +207,7 @@ function runBuild(script, args, env) {
   return result;
 }
 
+const preparationStarted = performance.now();
 if (!packaged) {
   const revision = checkoutRevision(process.cwd());
   // An override can load executable code with inputs outside the fingerprint.
@@ -207,15 +220,16 @@ if (!packaged) {
   if (override && requireReuse)
     throw new Error(`${override} requires a fresh build. Run without --reuse-build.`);
   const catalog = defaultCatalogFingerprint();
-  const trackBuild = !override && catalog !== undefined && !isCI();
+  const trackBuild = !override && catalog !== undefined && !packBuild && !sharedBuild && !isCI();
   // Electron may install its binary on first require.
   if (trackBuild && !requireReuse) createRequire(import.meta.url)("electron");
   const environment = trackBuild || requireReuse ? buildEnvironment() : undefined;
   const reuse =
-    !fresh &&
-    environment !== undefined &&
-    catalog !== undefined &&
-    matchesReceipt(environment, catalog, revision);
+    sharedBuild ||
+    (!fresh &&
+      environment !== undefined &&
+      catalog !== undefined &&
+      matchesReceipt(environment, catalog, revision));
   if (requireReuse && !reuse)
     throw new Error("No current verified build. Run pnpm run test:electron without --reuse-build.");
   const env = { ...process.env };
@@ -228,7 +242,11 @@ if (!packaged) {
   }
   const processes = [];
   try {
-    if (reuse) {
+    if (sharedBuild) {
+      unpackElectronBuild(revision);
+      // The archive carries build/ only. Normalize the shard's fresh pnpm install too.
+      await normalizePtyHelpers();
+    } else if (reuse) {
       console.info("Reusing verified current Electron build.");
     } else {
       if (!lstatSync(receipt, { throwIfNoEntry: false })?.isDirectory())
@@ -281,10 +299,22 @@ if (!packaged) {
     )
       throw new BuildInputChanged("Build inputs changed during Electron preparation; run again.");
     if (staging) recordBuild(staging, environment, catalog, revision, processes);
+    if (packBuild) packElectronBuild(revision);
   } finally {
     if (staging) rmSync(staging, { recursive: true, force: true });
   }
 }
+if (packBuild) {
+  checkWorktreeWrites();
+  console.info(
+    `Produced shared Electron build in ${Math.round(performance.now() - preparationStarted)} ms.`,
+  );
+  process.exit(0);
+}
+if (sharedBuild)
+  console.info(
+    `Prepared verified shared Electron build in ${Math.round(performance.now() - preparationStarted)} ms.`,
+  );
 const summaryPath = `test-results/${packaged ? "packaged" : "electron"}-summary.json`;
 rmSync(summaryPath, { force: true });
 const explicitFiles = packaged

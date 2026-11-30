@@ -64,6 +64,7 @@ export function useBoardTiles({
     }
   });
   const boardRef = useRef<HTMLDivElement>(null);
+  const lastVisibleTileArea = useRef<DOMRectReadOnly>(undefined);
   const fontSizeRef = useRef(14);
   const fontFamilyRef = useRef(TERMINAL_FONT_FALLBACK);
   const fontSettingsSourceRef = useRef<typeof soundSetup>(undefined);
@@ -120,7 +121,10 @@ export function useBoardTiles({
     [source],
   );
   const measureTiles = useCallback(() => {
-    const area = boardRef.current?.querySelector(".tile-area")?.getBoundingClientRect();
+    const measured = boardRef.current?.querySelector(".tile-area")?.getBoundingClientRect();
+    // The Message Board hides the tile pane while it can still open decision previews.
+    if (measured?.width) lastVisibleTileArea.current = measured;
+    const area = lastVisibleTileArea.current;
     const probe = document.createElement("span");
     probe.style.cssText = `position:absolute;visibility:hidden;font:${String(fontSizeRef.current)}px ${fontFamilyRef.current}`;
     probe.textContent = "M";

@@ -24,6 +24,8 @@ export interface RowAction {
   submenu?: MenuActions | (() => Promise<MenuActions>);
   /** Require activation and keep the submenu open while the pointer crosses other items. */
   submenuOnHover?: boolean;
+  /** Anchor to this row when its panel has a separate facts column. */
+  submenuAtRow?: boolean;
   /** One stop holding a live value between two step buttons; stepping keeps the menu open. */
   stepper?: { value: string; decrease: RowAction; increase: RowAction };
   run: () => void | Promise<void>;
@@ -33,6 +35,7 @@ type MenuActions = readonly (RowAction | null)[];
 /** A submenu's link to the menu that opened it. */
 interface Nested {
   parent: HTMLElement;
+  atRow: boolean;
   inline: boolean;
   loading: boolean;
   /** Move focus into the submenu when it opens; hovering opens it without focus. */
@@ -46,8 +49,7 @@ interface Nested {
 const submenuGap = 10;
 const viewportMargin = 8;
 const minSubmenuWidth = 120;
-function sideSpace(parent: HTMLElement) {
-  const { left, right } = parent.getBoundingClientRect();
+function sideSpace({ left, right }: DOMRect) {
   return {
     left,
     right,
@@ -132,12 +134,14 @@ export function RowMenu({
   const isNested = Boolean(nested);
   const inline = Boolean(nested?.inline);
   const parent = nested?.parent;
+  const atRow = nested?.atRow;
   const loading = !inline && nested?.loading;
   const stepperId = useId();
   const focusOnOpen = nested ? nested.focus : !panel || panel.pinned;
   const [sub, setSub] = useState<{
     index: number;
     parent: HTMLElement;
+    atRow: boolean;
     anchor: HTMLButtonElement;
     focus: boolean;
     inline: boolean;
@@ -213,7 +217,9 @@ export function RowMenu({
     const position = () => {
       const button = anchor.getBoundingClientRect();
       if (parent) {
-        const { left, right, leftSpace, rightSpace } = sideSpace(parent);
+        const { left, right, leftSpace, rightSpace } = sideSpace(
+          atRow ? button : parent.getBoundingClientRect(),
+        );
         const fits = Math.max(leftSpace, rightSpace) >= minSubmenuWidth;
         menu.style.visibility = fits ? "" : "hidden";
         if (!fits) return;
@@ -223,7 +229,8 @@ export function RowMenu({
         menu.style.setProperty("--submenu-max-width", `${String(width)}px`);
         const actualWidth = menu.getBoundingClientRect().width;
         menu.style.left = `${String(opensRight ? right + submenuGap : left - actualWidth - submenuGap)}px`;
-        menu.style.top = `${String(Math.max(8, Math.min(button.top - 7, window.innerHeight - menu.offsetHeight - 8)))}px`;
+        const top = atRow ? button.top : button.top - 7;
+        menu.style.top = `${String(Math.max(8, Math.min(top, window.innerHeight - menu.offsetHeight - 8)))}px`;
         return;
       }
       const right = isPanel
@@ -280,7 +287,7 @@ export function RowMenu({
       parent?.removeEventListener("scroll", position, true);
       window.removeEventListener("resize", resize);
     };
-  }, [anchor, placement, isPanel, point, keepOnResize, parent, inline, bottomAligned]);
+  }, [anchor, placement, isPanel, point, keepOnResize, parent, atRow, inline, bottomAligned]);
   useLayoutEffect(() => {
     // Pinning changes focus policy, not placement. Pointer pinning leaves focus
     // to the pressed launcher so it cannot scroll away before mouse-up.
@@ -398,7 +405,13 @@ export function RowMenu({
   ) => {
     const parent = ref.current;
     if (!parent) return;
-    const { leftSpace, rightSpace } = sideSpace(parent);
+    const column = item.parentElement;
+    const body = column?.parentElement;
+    // In narrow panels the actions and facts stack in a single column.
+    const atRow = Boolean(
+      actions[index]?.submenuAtRow && column && body && column.offsetWidth < body.clientWidth,
+    );
+    const { leftSpace, rightSpace } = sideSpace((atRow ? item : parent).getBoundingClientRect());
     const inline = Math.max(leftSpace, rightSpace) < minSubmenuWidth;
     // Swapping the body on hover would put a different row under the pointer
     // before the click arrives. Drill in only on activation.
@@ -411,6 +424,7 @@ export function RowMenu({
         : {
             index,
             parent,
+            atRow,
             anchor: item,
             focus,
             inline,
@@ -437,6 +451,7 @@ export function RowMenu({
       {...(onAction ? { onAction } : {})}
       nested={{
         parent: sub.parent,
+        atRow: sub.atRow,
         inline: sub.inline,
         loading: typeof submenu === "function" && !sub.loaded,
         focus: sub.focus,

@@ -30,6 +30,8 @@ function fixture(context, { timeout } = {}) {
   }
   for (const name of [
     "electron-tests.mjs",
+    "electron-ci-build.mjs",
+    "pty-build-helpers.mjs",
     "electron-selection.mjs",
     "electron-registration.mjs",
     "electron-registration-worker.cjs",
@@ -913,6 +915,53 @@ for (const kind of ["symlink", "FIFO"]) {
     assert.equal(readFileSync(join(root, "test-results/app-builds"), "utf8"), "build\nbuild\n");
   });
 }
+
+test("CI shards run the transferred build and reject a tampered archive or mismatched receipt", (context) => {
+  const { root, run } = fixture(context);
+  const output = join(root, "test-results");
+  const archive = join(output, "electron-build.tar.gz");
+  const build = join(root, "build");
+  const githubOutput = join(output, "github-output");
+  const env = { CI: "true", FOOM_CI_ELECTRON_BUILD_DIR: output };
+  const producer = run(["--pack-ci-build"], { ...env, GITHUB_OUTPUT: githubOutput });
+  assert.equal(producer.status, 0, producer.output);
+  assert.doesNotMatch(producer.output, /SELECTED_BODY/);
+  const receipt = JSON.parse(readFileSync(githubOutput, "utf8").trim().split("=")[1]);
+  const runShard = (receipt) => {
+    rmSync(build, { recursive: true, force: true });
+    return run(["--shared-ci-build", "--test-name-pattern=^selected case$"], {
+      ...env,
+      FOOM_CI_ELECTRON_BUILD_RECEIPT: JSON.stringify(receipt),
+    });
+  };
+  const valid = runShard(receipt);
+  assert.equal(valid.status, 0, valid.output);
+  assert.match(valid.output, /Prepared verified shared Electron build/);
+  assert.match(valid.output, /SELECTED_BODY/);
+
+  for (const [mismatch, message] of [
+    [null, /Missing or mismatched shared Electron build receipt/],
+    [
+      { ...receipt, identity: ["a".repeat(40), ...receipt.identity.slice(1)] },
+      /Missing or mismatched/,
+    ],
+    [{ ...receipt, output: "b".repeat(64) }, /output fingerprint mismatch/],
+  ]) {
+    const rejected = runShard(mismatch);
+    assert.equal(rejected.status, 1, rejected.output);
+    assert.match(rejected.output, message);
+    assert.doesNotMatch(rejected.output, /SELECTED_BODY/);
+  }
+  appendFileSync(archive, "corrupted transport");
+  const tampered = runShard(receipt);
+  assert.equal(tampered.status, 1, tampered.output);
+  assert.match(tampered.output, /archive digest mismatch/);
+  assert.doesNotMatch(tampered.output, /SELECTED_BODY/);
+  assert.throws(() => readFileSync(join(build, "app.js")), { code: "ENOENT" });
+  assert.equal(readFileSync(join(output, "app-builds"), "utf8"), "build\n");
+  if (process.platform !== "win32")
+    assert.equal(readFileSync(join(output, "host-builds"), "utf8"), "build\n");
+});
 
 test("CI and custom catalog runs rebuild even when a local receipt matches", (context) => {
   const { root, run } = fixture(context);

@@ -678,14 +678,30 @@ process.stdout.write("FOOM_AGENT_READY`,
     await pollPreviewContents(app, reopenedId, "location.pathname").toBe("/document.html");
     await pollPreviewContents(app, firstId, "location.pathname").toBe("/escape.html");
     await documentTiles.last().getByRole("button", { name: "Close", exact: true }).click();
-    await documentTiles.first().getByRole("button", { name: "Close", exact: true }).click();
-    await expect(documentTiles).toHaveCount(0);
 
-    await pill(2).click();
-    await dialog.getByRole("button", { name: "Skip", exact: true }).click();
+    await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+    await resize([1264, shortSize[1]]);
+    const tileArea = page.locator(".tile-area");
+    await expect.poll(() => tileArea.evaluate((area) => area.clientWidth)).toBe(1199);
+    const tidy = async () => {
+      await page.evaluate(() => window.desktop.appMenu.execute("tidy-tiles"));
+      await expect(tileArea.locator('[data-empty="true"]')).toHaveCount(0);
+    };
+    await tidy();
+    const originalDocument = page.locator(`[data-preview-id="${firstId}"]`);
+    await expect(tileArea.locator("[data-tile]")).toHaveCount(2);
+    await expect(parentTile).toBeVisible();
+    await expect(originalDocument).toBeVisible();
     const densePreview = dialog.getByRole("button", {
       name: "Open full-size preview of dense.png",
     });
+    const denseTile = page.locator("[data-preview-id]").filter({ hasText: "dense.png" });
+    const skip = dialog.getByRole("button", { name: "Skip", exact: true });
+    await boardButton(2).click();
+    const messageBoard = page.getByRole("region", { name: "Message board" });
+    await messageBoard.getByRole("button", { name: / · 2 decisions$/ }).click();
+    await expect(tileArea).toBeHidden();
+    await skip.click();
     const capture = await densePreview.getByRole("img").evaluate(async (image) => {
       await image.decode();
       return { bytes: image.src.length, width: image.naturalWidth };
@@ -693,14 +709,37 @@ process.stdout.write("FOOM_AGENT_READY`,
     assert.ok(capture.bytes <= 2 * 1024 * 1024);
     assert.ok(capture.width > 0);
     await densePreview.click();
-    const denseTile = page.locator("[data-preview-id]").filter({ hasText: "dense.png" });
     await expect(denseTile).toHaveCount(1);
+    await expect(originalDocument).toHaveCount(1);
     await hide.click();
+    await messageBoard.getByRole("button", { name: "Close board" }).click();
+    await expect(originalDocument).toBeVisible();
+    const tileColumns = () =>
+      Promise.all(
+        [parentTile, originalDocument, denseTile].map((tile) =>
+          tile.evaluate((element) => [element.style.left, element.style.width]),
+        ),
+      );
+    const boardColumns = await tileColumns();
     const denseId = await denseTile.getAttribute("data-preview-id");
     await pollPreviewContents(app, denseId, 'document.querySelector("img")?.naturalWidth').toBe(
       1200,
     );
     await denseTile.getByRole("button", { name: "Close", exact: true }).click();
+    await tidy();
+
+    await pill(2).click();
+    await densePreview.click();
+    await expect(denseTile).toHaveCount(1);
+    await hide.click();
+    await expect(originalDocument).toBeVisible();
+    await expect.poll(tileColumns).toEqual(boardColumns);
+    await denseTile.getByRole("button", { name: "Close", exact: true }).click();
+    await originalDocument.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(documentTiles).toHaveCount(0);
+    await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
+    await resize(shortSize);
+
     await control("board_resolve", {
       thread: previewThread,
       post: previewPost,
