@@ -16,7 +16,7 @@ export function bundledForge(data: unknown, id: string, digest: string) {
 export const githubManifest = bundledForge(
   github,
   "github",
-  "1cf376741e73247a973b2d6faa221a20b4379ed0ee0ccc902deaf9a99f0c8b00",
+  "7682ef5b52e1959bc5768d4dc6897cfd543a25ebebf3a561a1d27d89acca436e",
 );
 
 export const gitlabManifest = bundledForge(
@@ -28,7 +28,7 @@ export const bundledForgeManifests = [githubManifest, gitlabManifest];
 export const bundledForgeEntries = [
   {
     manifest: githubManifest,
-    digest: "1cf376741e73247a973b2d6faa221a20b4379ed0ee0ccc902deaf9a99f0c8b00",
+    digest: "7682ef5b52e1959bc5768d4dc6897cfd543a25ebebf3a561a1d27d89acca436e",
   },
   {
     manifest: gitlabManifest,

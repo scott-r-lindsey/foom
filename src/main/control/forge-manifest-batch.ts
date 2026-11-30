@@ -152,11 +152,11 @@ function parseManifestBatch(
         ? requiredContextProgress(row, plan.checks, pr.headSha, pr.number)
         : undefined;
     const requiredChecks =
-      progress?.checks.requiredChecks ?? (policyReported ? "unknown" : observedChecks);
+      progress?.requiredChecks ?? (policyReported ? "unknown" : observedChecks);
     if (counts && progress) counts.pending += progress.missing;
     else if (policyReported && !progress) counts = null;
 
-    let attentionChecks = progress?.checks;
+    let conclusionSet = progress?.conclusionSet;
     if (
       manifest.checks.meaning === "head-pipeline" &&
       plan.checks.shape === "object" &&
@@ -165,12 +165,12 @@ function parseManifestBatch(
       const pipeline = forgeValue(row, plan.checks.rows);
       const variant = forgeCheckVariant(pipeline, plan.checks);
       const status = variant && forgeValue(pipeline, variant.value);
-      if (typeof status === "string") attentionChecks = { requiredChecks, conclusionSet: status };
+      if (typeof status === "string") conclusionSet = status;
     }
     observations.set(match.branch, {
       ...pr,
       requiredChecks,
-      ...(attentionChecks ? { attentionChecks } : {}),
+      ...(conclusionSet === undefined ? {} : { conclusionSet }),
       ...(manifest.requestLabel ? { requestLabel: manifest.requestLabel } : {}),
       ...(manifest.numberPrefix ? { numberPrefix: manifest.numberPrefix } : {}),
       checksMeaning: manifest.checks.meaning,

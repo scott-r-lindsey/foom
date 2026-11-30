@@ -132,10 +132,12 @@ PRs, the same batch reads the target branch's protection and active ruleset
 status-check requirements. A required context that has yet to publish counts as
 pending on the board and in the conclusion used by review automation. The
 required-only conclusion and attention can settle even if an optional row has
-no usable board count. A legacy commit status that GitHub marks required can
-satisfy a context with one pinned app. When multiple pins share a name,
-app-specific check runs are needed to resolve the pins. Incomplete reported
-policy evidence yields an unknown conclusion. A single-PR lookup or a manifest
+no usable board count. For a legacy commit status with an identified bot, Foom
+matches the creator login to the configured GitHub App slug when the policy
+provides one. When either side lacks a comparable app identity, Foom accepts
+a published status with the configured context name that GitHub marks required,
+including when several pins share that name. Incomplete reported policy evidence
+yields an unknown conclusion. A single-PR lookup or a manifest
 without policy evidence can still report the observed check conclusion for
 ordinary session metadata. GitLab uses its verified head pipeline. Raw terminal
 pipeline states and required check conclusion identities stay in main and can

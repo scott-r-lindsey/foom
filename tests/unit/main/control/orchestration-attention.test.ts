@@ -507,4 +507,17 @@ it("continues delivering failures when the deduplication history fills", async (
   expect(red).toMatchObject({ events: [{ id: newest.id, kind: "checks_failed" }], overflow: true });
   sync(4096);
   expect(journal.read(journal.position(red.cursor))).toMatchObject({ events: [], overflow: false });
+  sync(1);
+  expect(journal.read(journal.position(red.cursor))).toMatchObject({ events: [], overflow: false });
+  sync(4097);
+  const latest = journal.read(journal.position(red.cursor));
+  expect(latest).toMatchObject({
+    events: [{ id: newest.id, kind: "checks_failed" }],
+    overflow: true,
+  });
+  sync(1);
+  expect(journal.read(journal.position(latest.cursor))).toMatchObject({
+    events: [{ id: newest.id, kind: "checks_failed" }],
+    overflow: true,
+  });
 });

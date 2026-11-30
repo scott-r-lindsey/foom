@@ -16,6 +16,7 @@ import { githubManifest } from "../../../../src/main/control/forge-manifests";
 it("keeps a done author running while a configured required check is unpublished", async () => {
   const h = fixture();
   const head = "a".repeat(40);
+  let published = ["build"];
   const provider = manifestForgeProvider(
     githubManifest,
     { host: "github.com", project: "o/r" },
@@ -53,14 +54,12 @@ it("keeps a done author running while a configured required check is unpublished
                         statusCheckRollup: {
                           contexts: {
                             pageInfo: { hasNextPage: false },
-                            nodes: [
-                              {
-                                __typename: "StatusContext",
-                                context: "build",
-                                isRequired: true,
-                                state: "SUCCESS",
-                              },
-                            ],
+                            nodes: published.map((context) => ({
+                              __typename: "StatusContext",
+                              context,
+                              isRequired: true,
+                              state: "SUCCESS",
+                            })),
                           },
                         },
                       },
@@ -79,7 +78,28 @@ it("keeps a done author running while a configured required check is unpublished
   h.handoff("author");
   await h.sync();
   expect(h.host.stop).not.toHaveBeenCalled();
-  expect(pr).toMatchObject({ requiredChecks: "pending", board: { requiredChecks: "pending" } });
+  expect(h.loop.view("author")).toMatchObject({ phase: "escalated", reason: "checks not green" });
+  expect(pr).toMatchObject({
+    requiredChecks: "pending",
+    board: { requiredChecks: "pending", checks: { passed: 1, pending: 1 } },
+  });
+
+  const recheck = fixture();
+  published = ["build", "verify"];
+  const green = (await provider.batch?.([{ branch: "child", number: 7 }]))?.get("child");
+  const snapshot = { head, digest: "initial" };
+  recheck.setChecks(green);
+  vi.mocked(recheck.host.snapshot).mockResolvedValue(snapshot);
+  vi.mocked(recheck.host.stop).mockImplementation((_id, validate) => {
+    expect(validate(snapshot)).toBe(true);
+    recheck.setChecks(pr);
+    expect(validate(snapshot)).toBe(false);
+    return Promise.resolve("changed");
+  });
+  recheck.handoff("author");
+  await recheck.sync();
+  expect(recheck.host.stop).toHaveBeenCalledOnce();
+  expect(recheck.host.step).not.toHaveBeenCalled();
 });
 
 const findings = {

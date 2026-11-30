@@ -35,7 +35,7 @@ interface Entry extends ForgeWorktree {
   remote?: string;
   number?: number;
   pr?: PullRequest;
-  attentionChecks?: AttentionCheckObservation;
+  conclusionSet?: string;
   available: boolean;
   failures: number;
   due: number;
@@ -551,9 +551,10 @@ export class ForgeTracking {
   ): (PullRequest & AttentionCheckObservation) | undefined {
     const pr = this.readSettled(repository, path);
     if (!pr) return undefined;
-    const checks = this.entries.get(path)?.attentionChecks;
-    if (checks) return { ...pr, ...checks };
-    return pr.checksMeaning === "head-pipeline" ? pr : { ...pr, requiredChecks: "unknown" };
+    const conclusionSet = this.entries.get(path)?.conclusionSet;
+    if (conclusionSet !== undefined) return { ...pr, conclusionSet };
+    // An observed failure alone cannot establish that all required checks finished.
+    return pr.requiredChecks === "failure" ? { ...pr, requiredChecks: "unknown" } : pr;
   }
 
   /** Register local interest only; never schedules a read. Cancellation is idempotent. */
@@ -662,7 +663,7 @@ export class ForgeTracking {
             );
             delete entry.decisionSuperseded;
             entry.pr = pr;
-            delete entry.attentionChecks;
+            delete entry.conclusionSet;
             entry.observation = observation;
             entry.remote = remote;
             entry.failures = 0;
@@ -799,7 +800,7 @@ export class ForgeTracking {
       if (this.entries.get(entry.path) !== entry || (!this.enabled && !entry.orchestrator))
         continue;
       const previous = entry.available
-        ? JSON.stringify([entry.pr, entry.board, entry.attentionChecks])
+        ? JSON.stringify([entry.pr, entry.board, entry.conclusionSet])
         : undefined;
       const valid =
         !entry.remoteCheckout ||
@@ -826,10 +827,10 @@ export class ForgeTracking {
           observation,
         );
         delete entry.decisionSuperseded;
-        const { board, attentionChecks, ...metadata } = pr;
+        const { board, conclusionSet, ...metadata } = pr;
         entry.pr = metadata;
-        if (attentionChecks) entry.attentionChecks = attentionChecks;
-        else delete entry.attentionChecks;
+        if (conclusionSet !== undefined) entry.conclusionSet = conclusionSet;
+        else delete entry.conclusionSet;
         entry.observation = observation;
         entry.board = board;
         if (provider.routedHost === undefined) delete entry.routedHost;
@@ -862,7 +863,7 @@ export class ForgeTracking {
       )
         this.onCompleted?.(entry, pr.board);
       const current = entry.available
-        ? JSON.stringify([entry.pr, entry.board, entry.attentionChecks])
+        ? JSON.stringify([entry.pr, entry.board, entry.conclusionSet])
         : undefined;
       const settled = this.settleWaiters(entry);
       if (settled || refreshed || previous !== current || decisionWatched || (superseded && pr))

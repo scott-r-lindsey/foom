@@ -1,11 +1,17 @@
 import { createHash } from "node:crypto";
 import type { ForgeCheckResult } from "../../shared/forge-plugin";
-import type { AttentionCheckObservation } from "./forge.d";
+import type { AttentionCheckObservation, PullRequest } from "./forge.d";
 import { forgeValue, reduceForgeChecks } from "./forge-mapping";
 
 function integrationId(value: unknown): number | null | undefined {
   if (value === null) return null;
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function appSlug(value: unknown): string | undefined {
+  return typeof value === "string" && /^[a-z0-9-]{1,100}$/iu.test(value)
+    ? value.toLowerCase()
+    : undefined;
 }
 
 /** Read configured contexts from both sources on the PR's actual base ref. */
@@ -19,6 +25,7 @@ function requiredContexts(base: unknown) {
     return undefined;
 
   const contexts = new Map<string, { name: string; app: number | null }>();
+  const appSlugs = new Map<number, string>();
   const add = (checks: unknown, classic: boolean) => {
     if (!Array.isArray(checks) || checks.length > 100) return false;
     for (const check of checks) {
@@ -33,6 +40,8 @@ function requiredContexts(base: unknown) {
       );
       if (typeof name !== "string" || !name || name.length > 1024 || app === undefined)
         return false;
+      const slug = appSlug(forgeValue(appValue, ["slug"]));
+      if (app !== null && slug) appSlugs.set(app, slug);
       contexts.set(JSON.stringify([name, app]), { name, app });
       if (contexts.size > 100) return false;
     }
@@ -73,19 +82,22 @@ function requiredContexts(base: unknown) {
     )
       return undefined;
   }
-  return contexts;
+  return { contexts, appSlugs };
 }
 
-/** The board and attention consume the same count of required contexts absent from the head. */
+/** Settle only required checks, including configured contexts absent from the head. */
 export function requiredContextProgress(
   row: unknown,
   result: ForgeCheckResult,
   head: string,
   number: number,
-): { missing: number; checks: AttentionCheckObservation } | undefined {
-  const contexts = requiredContexts(forgeValue(row, ["foomRequiredCheckPolicy"]));
+):
+  | ({ missing: number } & Pick<PullRequest, "requiredChecks"> & AttentionCheckObservation)
+  | undefined {
+  const policy = requiredContexts(forgeValue(row, ["foomRequiredCheckPolicy"]));
   const required = result.required;
-  if (!contexts || !required) return undefined;
+  if (!policy || !required) return undefined;
+  const { contexts, appSlugs } = policy;
   const rows = forgeValue(row, result.rows);
   const items = result.nullAt && forgeValue(row, result.nullAt) === null ? [] : rows;
   if (!Array.isArray(items)) return undefined;
@@ -100,26 +112,33 @@ export function requiredContextProgress(
     if (forgeValue(item, required) !== true) return [];
     const checkRun = forgeValue(item, ["__typename"]) === "CheckRun";
     const name = forgeValue(item, [checkRun ? "name" : "context"]);
-    const app = integrationId(forgeValue(item, ["checkSuite", "app", "databaseId"]));
-    return [{ item, name, app, legacy: !checkRun }];
+    const app = checkRun
+      ? integrationId(forgeValue(item, ["checkSuite", "app", "databaseId"]))
+      : undefined;
+    const creator = forgeValue(item, ["creator"]);
+    const login = forgeValue(creator, ["login"]);
+    const slug =
+      !checkRun && forgeValue(creator, ["__typename"]) === "Bot" && typeof login === "string"
+        ? appSlug(login.toLowerCase().replace(/\[bot\]$/u, ""))
+        : undefined;
+    return [{ item, name, app, slug, legacy: !checkRun }];
   });
-  const pinsByName = new Map<string, number>();
-  for (const { name, app } of contexts.values()) {
-    if (app !== null) pinsByName.set(name, (pinsByName.get(name) ?? 0) + 1);
-  }
   const accounted = new Set<unknown>();
   let missing = 0;
   let pending = false;
   let failed = false;
   const outcomes = new Set<string>();
   for (const [context, { name, app }] of contexts) {
-    const matching = observed.filter((check) => check.name === name);
-    // GitHub can require both a check run and a legacy status of the same name.
-    // A required legacy status can satisfy a unique pin. If multiple apps share
-    // the name, that status alone does not identify which app fulfilled a pin.
-    const eligible = matching.filter((check) => app === null || check.app === app || check.legacy);
-    if (!eligible.some((check) => app === null || check.app === app || pinsByName.get(name) === 1))
-      missing++;
+    const slug = app === null ? undefined : appSlugs.get(app);
+    const eligible = observed.filter(
+      (check) =>
+        check.name === name &&
+        (app === null ||
+          check.app === app ||
+          // GitHub marks the status required, but may omit a comparable app identity.
+          (check.legacy && (!slug || !check.slug || check.slug === slug))),
+    );
+    if (eligible.length === 0) missing++;
     for (const { item } of eligible) {
       accounted.add(item);
       const conclusion = reduceForgeChecks([item], itemResult, head, number);
@@ -137,12 +156,12 @@ export function requiredContextProgress(
   }
   // A required row absent from the configured set means the policy is incomplete.
   if (accounted.size !== observed.length) return undefined;
-  if (missing || pending) return { missing, checks: { requiredChecks: "pending" } };
+  if (missing || pending) return { missing, requiredChecks: "pending" };
   if (failed) {
     const conclusionSet = createHash("sha256")
       .update(JSON.stringify([...outcomes].sort()))
       .digest("hex");
-    return { missing, checks: { requiredChecks: "failure", conclusionSet } };
+    return { missing, requiredChecks: "failure", conclusionSet };
   }
-  return { missing, checks: { requiredChecks: contexts.size === 0 ? "none" : "success" } };
+  return { missing, requiredChecks: contexts.size === 0 ? "none" : "success" };
 }

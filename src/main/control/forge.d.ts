@@ -23,13 +23,12 @@ export interface ForgeMatch {
   branch: string;
   number?: number;
 }
-export interface AttentionCheckObservation extends Pick<PullRequest, "requiredChecks"> {
+export interface AttentionCheckObservation {
   /** Opaque identity of the terminal conclusions. Main only. */
   conclusionSet?: string;
 }
-export interface ForgeObservation extends PullRequest {
+export interface ForgeObservation extends PullRequest, AttentionCheckObservation {
   board: BoardPullRequest;
-  attentionChecks?: AttentionCheckObservation;
 }
 export interface ForgeProvider {
   /** Main-owned host selected by routing, never derived from display output. */

@@ -460,19 +460,40 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
     refUpdateRule: null,
     branchProtectionRule: {
       requiresStatusChecks: true,
-      requiredStatusChecks: ["build", "verify"].map((context) => ({ context, app: null })),
+      requiredStatusChecks: [
+        { context: "build", app: null },
+        { context: "verify", app: { databaseId: 42, slug: "fixture-ci" } },
+        { context: "verify", app: { databaseId: 43, slug: "other-ci" } },
+      ],
     },
     rules: { pageInfo: { hasNextPage: false }, nodes: [] },
   };
-  const publishChecks = (names) =>
+  const publishChecks = (verified) =>
     writeFile(
       forgeState,
       JSON.stringify({
         pr: { foomRequiredCheckPolicy },
-        contexts: names.map(completed),
+        contexts: [
+          completed("build"),
+          {
+            __typename: "StatusContext",
+            context: "optional",
+            isRequired: false,
+            state: "EXPECTED",
+          },
+          ...(verified
+            ? ["fixture-ci", "other-ci"].map((login) => ({
+                __typename: "StatusContext",
+                context: "verify",
+                isRequired: true,
+                state: "SUCCESS",
+                creator: { __typename: "Bot", login },
+              }))
+            : []),
+        ],
       }),
     );
-  await publishChecks(["build"]);
+  await publishChecks(false);
   const credentials = path.join(root, "credentials.json");
   const { app, page, parent } = await launchTrustedParent(context, {
     repo,
@@ -531,7 +552,7 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
   const before = await call("session_state", { id: childId });
   let cursor = before.revision;
   let changed;
-  await publishChecks(["build", "verify"]);
+  await publishChecks(true);
   // Settled verdict revisions may precede the forge sample. Advance only the
   // Foom API cursor; the orchestrator makes no forge calls or terminal writes.
   await expect

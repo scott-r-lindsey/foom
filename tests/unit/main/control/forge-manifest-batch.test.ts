@@ -100,7 +100,7 @@ it("composes the same dynamic query/argv for mixed discovery and bound PRs", asy
         ? `query=${print(
             visit(parse(arg.slice(6)), {
               Field: (node) =>
-                ["mergeCommit", "baseRef", "checkSuite", "context", "name"].includes(
+                ["mergeCommit", "baseRef", "checkSuite", "context", "name", "creator"].includes(
                   node.name.value,
                 )
                   ? null
@@ -144,25 +144,24 @@ it("counts missing required contexts using the base policy and the configured ap
     ]),
   ).toMatchObject({
     board: { checks: { failed: 1, pending: 1 } },
-    attentionChecks: { requiredChecks: "pending" },
+    requiredChecks: "pending",
   });
   expect(await sample(baseRef, [{ ...context, context: "build", state: "FAILURE" }])).toMatchObject(
     {
       requiredChecks: "failure",
       board: { checks: { failed: 1, pending: 0 } },
-      attentionChecks: { requiredChecks: "failure" },
     },
   );
   const optional = { ...context, context: "optional", isRequired: false, state: "EXPECTED" };
   const red = await sample(baseRef, [build, optional]);
   expect(red).toMatchObject({
     board: { checks: { failed: 1, pending: 1 } },
-    attentionChecks: { requiredChecks: "failure" },
+    requiredChecks: "failure",
   });
-  expect(red?.attentionChecks?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
+  expect(red?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
   expect(
     await sample(baseRef, [build, { ...context, context: "build", state: "PENDING" }]),
-  ).toMatchObject({ attentionChecks: { requiredChecks: "pending" } });
+  ).toMatchObject({ requiredChecks: "pending" });
   expect(
     await sample(baseRef, [{ ...context, context: "build", isRequired: false }]),
   ).toMatchObject({ requiredChecks: "pending", board: { checks: { pending: 1 } } });
@@ -170,35 +169,53 @@ it("counts missing required contexts using the base policy and the configured ap
     ...baseRef,
     branchProtectionRule: {
       requiresStatusChecks: true,
-      requiredStatusChecks: [42, 43].map((databaseId) => ({
-        context: "build",
-        app: { databaseId },
-      })),
+      requiredStatusChecks: [
+        { context: "build", app: { databaseId: 42, slug: "build-app" } },
+        { context: "build", app: { databaseId: 43, slug: "other-app" } },
+      ],
     },
   };
-  expect(await sample(ambiguous, [{ ...context, context: "build" }])).toMatchObject({
+  const legacy = { ...context, context: "build" };
+  expect(
+    await sample(ambiguous, [{ ...legacy, creator: { __typename: "Bot", login: "build-app" } }]),
+  ).toMatchObject({
     requiredChecks: "pending",
-    board: { checks: { pending: 2 } },
+    board: { requiredChecks: "pending", checks: { passed: 1, pending: 1 } },
+  });
+  expect(
+    await sample(ambiguous, [
+      { ...legacy, creator: { __typename: "Bot", login: "other-app[bot]" } },
+      {
+        ...build,
+        conclusion: "SUCCESS",
+      },
+    ]),
+  ).toMatchObject({
+    requiredChecks: "success",
+    board: { requiredChecks: "success", checks: { passed: 2, pending: 0 } },
+  });
+  expect(await sample(ambiguous, [legacy])).toMatchObject({
+    requiredChecks: "success",
+    board: { requiredChecks: "success", checks: { passed: 1, pending: 0 } },
   });
   expect(await sample(baseRef, [build, { ...optional, state: "UNMAPPED" }])).toMatchObject({
     requiredChecks: "failure",
     board: { checks: null },
-    attentionChecks: { requiredChecks: "failure" },
   });
   expect(await sample(baseRef, [{ ...build, conclusion: "SUCCESS" }])).toMatchObject({
-    attentionChecks: { requiredChecks: "success" },
+    requiredChecks: "success",
   });
   expect(
     await sample({ ...baseRef, refUpdateRule: null, branchProtectionRule: null }, []),
   ).toMatchObject({
-    attentionChecks: { requiredChecks: "none" },
+    requiredChecks: "none",
   });
   expect(
     await sample(
       { ...baseRef, refUpdateRule: null, branchProtectionRule: { requiresStatusChecks: false } },
       [],
     ),
-  ).toMatchObject({ attentionChecks: { requiredChecks: "none" } });
+  ).toMatchObject({ requiredChecks: "none" });
   for (const base of [
     null,
     { ...baseRef, branchProtectionRule: {} },
@@ -224,7 +241,7 @@ it("counts missing required contexts using the base policy and the configured ap
   ]) {
     const pr = await sample(base, [build]);
     expect(pr?.board.checks).toBeNull();
-    expect(pr?.attentionChecks).toBeUndefined();
+    expect(pr?.conclusionSet).toBeUndefined();
   }
   expect(await sample(baseRef, [build, { ...context, context: "unlisted" }])).toMatchObject({
     board: { checks: null },

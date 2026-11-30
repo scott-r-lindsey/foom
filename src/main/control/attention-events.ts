@@ -192,16 +192,18 @@ export class AttentionEvents {
         settledChecks.conclusionSet,
       ]);
       if (child.lastFailure !== key && !this.reportedFailures.has(key)) {
+        // Keep delivering new failures as the bounded identity history rolls over.
+        const atCapacity = this.reportedFailures.size === HISTORY_LIMIT;
+        if (atCapacity) {
+          const oldest = this.reportedFailures.keys().next().value;
+          if (oldest !== undefined) this.reportedFailures.delete(oldest);
+        }
         this.reportedFailures.set(key, id);
         this.emit(id, {
           kind: "checks_failed",
           reason: "PR required checks finished red while the child was idle",
         });
-        if (this.reportedFailures.size > HISTORY_LIMIT) {
-          const oldest = this.reportedFailures.keys().next().value;
-          if (oldest !== undefined) this.reportedFailures.delete(oldest);
-          this.droppedThrough = this.sequence;
-        }
+        if (atCapacity) this.droppedThrough = this.sequence;
       }
       child.lastFailure = key;
     }

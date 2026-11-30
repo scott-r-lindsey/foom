@@ -699,7 +699,13 @@ it("attention waits for required GitHub checks to finish after an early failure"
     conclusion: null,
   };
   const passed = { ...running, status: "COMPLETED", conclusion: "SUCCESS" };
-  let checks: (typeof failed | typeof running)[] = [failed];
+  const optional = {
+    __typename: "StatusContext",
+    context: "optional",
+    isRequired: false,
+    state: "EXPECTED",
+  };
+  let checks: (typeof failed | typeof running | typeof optional)[] = [failed];
   let hasNextPage = true;
   const provider = manifestForgeProvider(
     githubManifest,
@@ -795,7 +801,9 @@ it("attention waits for required GitHub checks to finish after an early failure"
     pending: 1,
   });
   expect(tracker.read(row.repository, row.worktree)?.requiredChecks).toBe("pending");
-  expect(tracker.read(row.repository, row.worktree)).not.toHaveProperty("attentionChecks");
+  expect(tracker.readSettled(row.repository, row.worktree)?.requiredChecks).toBe("pending");
+  expect(tracker.readAttentionChecks(row.repository, row.worktree)?.requiredChecks).toBe("pending");
+  expect(tracker.read(row.repository, row.worktree)).not.toHaveProperty("conclusionSet");
   expect(await wait(identifier(first["cursor"]))).toMatchObject({ events: [], timedOut: true });
 
   checks = [failed, running];
@@ -803,14 +811,14 @@ it("attention waits for required GitHub checks to finish after an early failure"
   await tracker.poll();
   expect(await wait(identifier(first["cursor"]))).toMatchObject({ events: [], timedOut: true });
 
-  checks = [failed, passed];
+  checks = [failed, passed, optional];
   now += 20000;
   await tracker.poll();
-  expect(tracker.readBoard(row.repository, row.worktree)?.checks).toEqual({
-    passed: 1,
-    failed: 1,
-    pending: 0,
+  expect(tracker.readBoard(row.repository, row.worktree)).toMatchObject({
+    requiredChecks: "failure",
+    checks: { passed: 1, failed: 1, pending: 1 },
   });
+  expect(tracker.readSettled(row.repository, row.worktree)?.requiredChecks).toBe("failure");
   const settled = await wait(identifier(first["cursor"]));
   expect(settled).toMatchObject({ events: [{ id, kind: "checks_failed" }], timedOut: false });
   const cursor = identifier(settled["cursor"]);
@@ -818,7 +826,7 @@ it("attention waits for required GitHub checks to finish after an early failure"
 
   // Reordering and a transient incomplete rollup cannot re-emit the same conclusions.
   checks = [failed, running];
-  now += 120000;
+  now += 20000;
   await tracker.poll();
   expect(await wait(cursor)).toMatchObject({ events: [], timedOut: true });
   checks = [passed, failed];
@@ -901,6 +909,11 @@ it("reports different terminal GitLab pipeline statuses on the same head", async
   await tracker.poll();
   const red = await wait();
   expect(red).toMatchObject({ events: [{ id, kind: "checks_failed" }] });
+  expect(tracker.readAttentionChecks(row.repository, row.worktree)).toMatchObject({
+    requiredChecks: "failure",
+    conclusionSet: "FAILED",
+  });
+  expect(tracker.readSettled(row.repository, row.worktree)).not.toHaveProperty("conclusionSet");
   let cursor = identifier(red["cursor"]);
   for (const sample of ["RUNNING", "CANCELED", "FAILED"]) {
     status = sample;
@@ -908,6 +921,12 @@ it("reports different terminal GitLab pipeline statuses on the same head", async
     await tracker.poll();
     const wake = await wait(cursor);
     const expected = sample === "CANCELED" ? [{ id, kind: "checks_failed" }] : [];
+    const requiredChecks = sample === "RUNNING" ? "pending" : "failure";
+    expect(tracker.readSettled(row.repository, row.worktree)?.requiredChecks).toBe(requiredChecks);
+    expect(tracker.readAttentionChecks(row.repository, row.worktree)).toMatchObject({
+      requiredChecks,
+      ...(requiredChecks === "failure" ? { conclusionSet: sample } : {}),
+    });
     expect(wake).toMatchObject({ events: expected });
     cursor = identifier(wake["cursor"]);
   }
