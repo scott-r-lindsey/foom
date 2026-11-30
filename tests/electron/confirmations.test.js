@@ -4,7 +4,7 @@ const { gitSync: isolatedGit } = require("../helpers/git.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { mkdir, mkdtemp, readFile, writeFile } = require("node:fs/promises");
+const { lstat, mkdir, mkdtemp, readFile, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
@@ -1526,6 +1526,7 @@ for (const queued of [false, true]) {
           ],
           createWorktree: async (_repo, branch) => {
             const tree = await owner.deps.worktrees.createWorktree(repository, branch);
+            globalThis.settledCheckouts[branch] = tree.path;
             return {
               ...tree,
               identity: await owner.deps.worktrees.launchIdentity(repository, tree.path),
@@ -1542,7 +1543,23 @@ for (const queued of [false, true]) {
             });
             revalidate();
             void review;
-            return owner.cleanup.removeOwnedTree(repository, tree, identity, confirm, revalidate);
+            try {
+              return await owner.cleanup.removeOwnedTree(
+                repository,
+                tree,
+                identity,
+                confirm,
+                revalidate,
+              );
+            } catch (error) {
+              globalThis.settledFailures[tree] = {
+                message: error.message,
+                code: error.code,
+                killed: error.killed,
+                signal: error.signal,
+              };
+              throw error;
+            }
           },
         };
         const orchestration = new Orchestration(host);
@@ -1560,6 +1577,8 @@ for (const queued of [false, true]) {
         globalThis.settledCall = (method, params) =>
           service.call(actor, { version: 1, instanceId: service.instanceId, method, params });
         globalThis.settledReleases = {};
+        globalThis.settledCheckouts = {};
+        globalThis.settledFailures = {};
         globalThis.settledCleanup = () => {
           dialog.dispose();
           grant.dispose();
@@ -1607,20 +1626,21 @@ for (const queued of [false, true]) {
         for (const release of Object.values(globalThis.settledReleases)) release();
       });
       for (const worktreeId of trees) {
-        let diagnosed = false;
+        let operation;
         await expect
           .poll(async () => {
-            const operation = await app.evaluate(
+            operation = await app.evaluate(
               (_, idempotencyKey) => globalThis.settledCall("operation_status", { idempotencyKey }),
               worktreeId,
             );
-            if (operation.status === "failed" && !diagnosed) {
-              diagnosed = true;
-              context.diagnostic(`Settled removal refusal: ${JSON.stringify(operation)}`);
-            }
-            return operation;
+            return operation.status !== "pending_confirmation" && operation.status !== "running";
           })
-          .toMatchObject({ status: "succeeded" });
+          .toBe(true);
+        if (operation.status !== "succeeded") {
+          const failures = await app.evaluate(() => globalThis.settledFailures);
+          context.diagnostic(`Settled removal refusal: ${JSON.stringify({ operation, failures })}`);
+        }
+        assert.equal(operation.status, "succeeded");
       }
       assert.equal(
         git("worktree", "list", "--porcelain")
@@ -1628,8 +1648,14 @@ for (const queued of [false, true]) {
           .match(/^worktree /gm)?.length,
         1,
       );
-      for (const branch of ["merged-one", "merged-two"])
+      for (const branch of ["merged-one", "merged-two"]) {
+        const checkout = await app.evaluate(
+          (_, branch) => globalThis.settledCheckouts[branch],
+          branch,
+        );
         git("show-ref", "--verify", `refs/heads/${branch}`);
+        await assert.rejects(lstat(checkout), { code: "ENOENT" });
+      }
       if (queued) await page.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(page.getByRole("alertdialog")).toHaveCount(0);
       await expect(board.locator(".board-confirmation-scrim")).toHaveCount(0);

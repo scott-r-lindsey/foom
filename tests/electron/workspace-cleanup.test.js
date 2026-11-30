@@ -578,7 +578,7 @@ test("group cleanup reviews untracked files and removes detached checkouts insid
 // Human actions retain their shared serial presentation slot. Background owners
 // instead expose independent rows in one queue. Both use real cleanup/removal
 // owners and fixture Git; every target still needs its own trusted decision.
-for (const { front, queued, sameBoard, checking, background } of [
+for (const { front, queued, sameBoard, checking, background, removeError } of [
   ...[
     ["cleanup", "orchestrator"],
     ["orchestrator", "cleanup"],
@@ -593,12 +593,20 @@ for (const { front, queued, sameBoard, checking, background } of [
       ...(front === "cleanup" ? [{ front, queued, sameBoard: false, checking: true }] : []),
     ])
     .map((scenario) => ({ ...scenario, background: false })),
+  {
+    front: "cleanup",
+    queued: "orchestrator",
+    sameBoard: true,
+    checking: false,
+    background: false,
+    removeError: true,
+  },
   ...[true, false].flatMap((sameBoard) => [
     { front: "orchestrator", queued: "review", sameBoard, checking: false, background: true },
     { front: "review", queued: "orchestrator", sameBoard, checking: false, background: true },
   ]),
 ]) {
-  test(`${background ? "background removal rows stay independent" : "removal reviews serialize"} ${front} before ${queued} ${sameBoard ? "on one board" : "across boards"}${checking ? " while checking" : ""}`, {
+  test(`${background ? "background removal rows stay independent" : "removal reviews serialize"} ${front} before ${queued} ${sameBoard ? "on one board" : "across boards"}${checking ? " while checking" : ""}${removeError ? " after a removal error" : ""}`, {
     timeout: deadline(60_000),
   }, async (context) => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), "foom-removal-overlap-")));
@@ -637,33 +645,93 @@ for (const { front, queued, sameBoard, checking, background } of [
       );
     const app = await launchApp(context, { fixture: "empty-board", home });
     fixtureCleanup(context).apps.unshift(async () => {
-      await app
+      const evidence = await app
         .evaluate(() => {
+          const cleanup = globalThis.overlapCleanup?.current();
+          const stages = globalThis.overlapStages;
           globalThis.overlapFetchRelease?.();
           for (const abort of Object.values(globalThis.overlapAborts ?? {})) abort.abort();
           for (const off of globalThis.overlapOff ?? []) off();
           for (const dialog of globalThis.overlapDialogs ?? []) dialog.dispose();
+          return { cleanup, stages };
         })
         .catch(() => {});
+      if (evidence) context.diagnostic(`Overlap teardown: ${JSON.stringify(evidence)}`);
     });
     const first = await boardPage(app);
     await app.evaluate(
-      ({ app, dialog }, { repo, checking }) => {
+      ({ app, dialog }, { repo, checking, failedCheckout }) => {
         const load = process
           .getBuiltinModule("node:module")
           .createRequire(app.getAppPath() + "/package.json");
         const { basename } = load("node:path");
+        const { AsyncLocalStorage } = load("node:async_hooks");
+        const { CleanupOwner } = load("./build/main/workspace/cleanup-owner.js");
+        const { WorktreeService } = load("./build/main/workspace/worktrees.js");
+        const { WorktreeFetchState } = load("./build/main/workspace/worktree-fetch-state.js");
+        const operations = load("./build/main/workspace/worktree-operations.js");
+        const cleanupFetch = new AsyncLocalStorage();
+        globalThis.overlapStages = [];
+        const mark = (stage, target) => {
+          globalThis.overlapStages.push({ at: new Date().toISOString(), stage, target });
+        };
+        const timed = async (stage, target, operation) => {
+          mark(`${stage} start`, target);
+          try {
+            return await operation();
+          } finally {
+            mark(`${stage} end`, target);
+          }
+        };
+        let gate;
         if (checking) {
-          const { WorktreeService } = load("./build/main/workspace/worktrees.js");
-          const fetch = WorktreeService.prototype.mergedDefault;
-          const gate = new Promise((resolve) => {
+          gate = new Promise((resolve) => {
             globalThis.overlapFetchRelease = resolve;
           });
-          WorktreeService.prototype.mergedDefault = async function (...args) {
-            await gate;
-            return fetch.apply(this, args);
-          };
         }
+        const mergedDefault = WorktreeService.prototype.mergedDefault;
+        WorktreeService.prototype.mergedDefault = async function (...args) {
+          if (gate) await gate;
+          if (cleanupFetch.getStore()) mark("eligibility drain end");
+          return timed("fetch request", undefined, () => mergedDefault.apply(this, args));
+        };
+        const fetchDefault = WorktreeFetchState.prototype.fetchDefault;
+        WorktreeFetchState.prototype.fetchDefault = function (...args) {
+          // A fetch request can wait for a previous request before entering here.
+          return timed("serialized fetch", undefined, () => fetchDefault.apply(this, args));
+        };
+        const removeReservedTree = CleanupOwner.prototype.removeReservedTree;
+        CleanupOwner.prototype.removeReservedTree = function (
+          repository,
+          worktree,
+          branch,
+          confirm,
+          revalidate,
+          autoApprove,
+          readSnapshot,
+        ) {
+          const target = basename(worktree);
+          return removeReservedTree.call(
+            this,
+            repository,
+            worktree,
+            branch,
+            confirm,
+            revalidate && (() => timed("revalidation", target, revalidate)),
+            autoApprove && (() => timed("automatic eligibility", target, autoApprove)),
+            readSnapshot && (() => timed("snapshot revalidation", target, readSnapshot)),
+          );
+        };
+        const git = operations.git;
+        operations.git = function (cwd, args, ...options) {
+          if (cwd !== repo || args[0] !== "worktree" || args[1] !== "remove")
+            return git(cwd, args, ...options);
+          const checkout = args.at(-1);
+          return timed("Git removal", basename(checkout), () => {
+            if (checkout === failedCheckout) throw new Error("Fixture Git removal failed");
+            return git(cwd, args, ...options);
+          });
+        };
         const { Workspace } = load("./build/main/workspace/workspace.js");
         const { TrustedDialog } = load("./build/main/confirmations/trusted-dialog.js");
         const snapshot = Workspace.prototype.snapshot;
@@ -674,7 +742,7 @@ for (const { front, queued, sameBoard, checking, background } of [
         globalThis.overlapDialogs = new Set();
         globalThis.overlapOff = new Set();
         globalThis.overlapRequests = new Set();
-        globalThis.overlapAnswers = {};
+        globalThis.overlapRemovals = {};
         globalThis.overlapAborts = {};
         const request = TrustedDialog.prototype.request;
         TrustedDialog.prototype.request = function (content, ...args) {
@@ -691,7 +759,16 @@ for (const { front, queued, sameBoard, checking, background } of [
             globalThis.overlapOff.add(content.approvalFeed.subscribe(record));
             record();
           }
-          if (content.feed) globalThis.overlapRequests.add("cleanup");
+          if (content.feed) {
+            globalThis.overlapCleanup = content.feed;
+            globalThis.overlapRequests.add("cleanup");
+            const fetch = content.feed.deps.fetch;
+            content.feed.deps.fetch = () =>
+              cleanupFetch.run(true, () => {
+                mark("eligibility drain start");
+                return fetch();
+              });
+          }
           if (content.removal)
             globalThis.overlapRequests.add(
               content.removal.group.startsWith("review-close-") ? "review" : "orchestrator",
@@ -700,7 +777,7 @@ for (const { front, queued, sameBoard, checking, background } of [
         };
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [repo] });
       },
-      { repo, checking },
+      { repo, checking, failedCheckout: removeError ? path.join(root, "merged") : undefined },
     );
     await first.evaluate(() => window.desktop.addRepository());
     await first.evaluate(() => window.desktop.workspace());
@@ -738,23 +815,67 @@ for (const { front, queued, sameBoard, checking, background } of [
         if (window.webContents.getURL() === "app://confirmation/confirmation.html")
           globalThis.overlapTrackVisible(window);
     });
-    const pending = [];
+    let cleanupRequest = { state: "pending" };
+    const waitForOverlap = async (label, read, isDone) => {
+      let state;
+      try {
+        await expect
+          .poll(
+            async () => {
+              state = await read();
+              return isDone(state);
+            },
+            { timeout: deadline(10_000), message: label },
+          )
+          .toBe(true);
+      } catch (error) {
+        throw new Error(`${label}: last observed state ${JSON.stringify(state)}`, { cause: error });
+      }
+      return state;
+    };
+    const waitForRemoval = async (source, removed) => {
+      const result = await waitForOverlap(
+        `Wait for ${source} removal to settle`,
+        () => app.evaluate((_, source) => globalThis.overlapRemovals[source], source),
+        ({ state }) => state !== "pending",
+      );
+      assert.deepEqual(result, { state: "resolved", removed }, JSON.stringify(result));
+    };
+    const readCleanup = async () => ({
+      checklist: await app.evaluate(() => globalThis.overlapCleanup?.current()),
+      request: cleanupRequest,
+    });
+    const waitForCleanupRequest = async () => {
+      const { request } = await waitForOverlap(
+        "Wait for cleanup sidebar request to settle",
+        readCleanup,
+        ({ request }) => request.state !== "pending",
+      );
+      assert.deepEqual(request, { state: "resolved" }, JSON.stringify(request));
+    };
     const start = async (source, board) => {
       const native = await app.browserWindow(board);
       await native.evaluate((window) => window.focus());
       await native.dispose();
       if (source === "cleanup") {
-        const result = board.evaluate(
-          (repo) =>
-            window.desktop.sidebarCommand({
-              kind: "delete-merged-worktrees",
-              repository: repo,
-              startNew: true,
-            }),
-          repo,
-        );
-        void result.catch(() => {});
-        pending.push(result);
+        void board
+          .evaluate(
+            (repo) =>
+              window.desktop.sidebarCommand({
+                kind: "delete-merged-worktrees",
+                repository: repo,
+                startNew: true,
+              }),
+            repo,
+          )
+          .then(
+            () => {
+              cleanupRequest = { state: "resolved" };
+            },
+            (error) => {
+              cleanupRequest = { state: "rejected", reason: error.message };
+            },
+          );
       } else {
         await app.evaluate(
           (_, { worktree, repo, source, background }) => {
@@ -762,7 +883,7 @@ for (const { front, queued, sameBoard, checking, background } of [
             const path = worktree;
             const abort = new AbortController();
             globalThis.overlapAborts[source] = abort;
-            void (async () => {
+            const removal = (async () => {
               const identity = await owner.deps.worktrees.launchIdentity(repo, path);
               return owner.cleanup.removeOwnedTree(
                 repo,
@@ -789,12 +910,14 @@ for (const { front, queued, sameBoard, checking, background } of [
                   ),
                 () => {},
               );
-            })().then(
-              (answer) => {
-                globalThis.overlapAnswers[source] = answer;
+            })();
+            globalThis.overlapRemovals[source] = { state: "pending" };
+            void removal.then(
+              (removed) => {
+                globalThis.overlapRemovals[source] = { state: "resolved", removed };
               },
-              () => {
-                globalThis.overlapAnswers[source] = "failed";
+              (error) => {
+                globalThis.overlapRemovals[source] = { state: "rejected", reason: error.message };
               },
             );
           },
@@ -897,27 +1020,63 @@ for (const { front, queued, sameBoard, checking, background } of [
       const approve = nextPage.getByRole("button", { name: "Remove worktree", exact: true });
       await expect(approve).toBeEnabled();
       await approve.click();
-      await expect
-        .poll(() => app.evaluate((_, source) => globalThis.overlapAnswers[source], queued))
-        .toBe(true);
-      assert.ok(await realpath(path.join(root, "merged")));
+      await waitForRemoval(queued, true);
       await app.evaluate(() => globalThis.overlapFetchRelease());
-      await Promise.all(pending);
+      await waitForCleanupRequest();
+      await assert.rejects(realpath(path.join(root, queued)), { code: "ENOENT" });
+      assert.ok(await realpath(path.join(root, "merged")));
       assert.equal(await app.evaluate(() => globalThis.overlapVisibleMax), 1);
       return;
     }
+    const approvedItem =
+      front === "cleanup"
+        ? await app.evaluate(() =>
+            globalThis.overlapCleanup
+              .current()
+              .progress.items.find(({ branch }) => branch === "merged"),
+          )
+        : undefined;
+    if (front === "cleanup") assert.equal(approvedItem?.state, "queued");
     if (background) await clickApproval(frontPage, frontButton);
     else await frontButton.click();
-    await expect
-      .poll(async () => {
-        try {
-          await realpath(path.join(root, front === "cleanup" ? "merged" : front));
-          return false;
-        } catch {
-          return true;
-        }
-      })
-      .toBe(true);
+    if (front === "cleanup") {
+      const itemFor = (checklist) =>
+        checklist?.progress.items.find(({ id }) => id === approvedItem.id);
+      const { checklist, request } = await waitForOverlap(
+        "Wait for approved cleanup",
+        readCleanup,
+        ({ checklist, request }) => {
+          const item = itemFor(checklist);
+          return (
+            request.state === "rejected" ||
+            Boolean(checklist?.error) ||
+            item?.state === "kept" ||
+            item?.state === "error" ||
+            (checklist?.progress.phase === "finished" &&
+              (item?.state !== "removed" || request.state === "resolved"))
+          );
+        },
+      );
+      assert.notEqual(request.state, "rejected", request.reason);
+      assert.equal(checklist.error, undefined, checklist.error);
+      const merged = itemFor(checklist);
+      if (removeError) {
+        assert.equal(merged?.state, "error", JSON.stringify(checklist));
+        assert.equal(merged.reason, "removal failed");
+        assert.ok(await realpath(path.join(root, "merged")));
+        await frontPage.getByRole("button", { name: "Done", exact: true }).click();
+      } else {
+        assert.equal(merged?.state, "removed", JSON.stringify(merged ?? checklist));
+        assert.equal(checklist.stage, "run");
+        assert.equal(checklist.progress.phase, "finished");
+      }
+    } else {
+      await waitForRemoval(front, true);
+    }
+    if (!removeError)
+      await assert.rejects(realpath(path.join(root, front === "cleanup" ? "merged" : front)), {
+        code: "ENOENT",
+      });
     const queuedPage = await dialogFor(queued);
     if (background) {
       await expect(queuedPage.locator(".approval-row")).toHaveCount(1);
@@ -940,11 +1099,8 @@ for (const { front, queued, sameBoard, checking, background } of [
       // Declining the next human review preserves its checkout and unlisted trees.
       await queuedPage.getByRole("button", { name: "Cancel", exact: true }).click();
     }
-    if (queued !== "cleanup")
-      await expect
-        .poll(() => app.evaluate((_, source) => globalThis.overlapAnswers[source], queued))
-        .toBe(false);
-    await Promise.all(pending);
+    if (queued !== "cleanup") await waitForRemoval(queued, false);
+    if (hasCleanup) await waitForCleanupRequest();
     assert.ok(await realpath(path.join(root, queued === "cleanup" ? "merged" : queued)));
     assert.equal(
       await app.evaluate(() => globalThis.overlapVisibleMax),
