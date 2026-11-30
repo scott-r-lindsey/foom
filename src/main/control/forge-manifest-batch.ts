@@ -3,7 +3,13 @@ import type { ForgeMatch, ForgeObservation, ForgeRemote, ForgeTransport } from "
 import { expandForgeBatchQuery } from "../../shared/forge-batch-query";
 import { expandForgeArguments, forgeJson } from "./forge-execution";
 import { forgeBranch, forgeTitle, forgeWebUrl, pullRequest } from "./forge";
-import { forgeMergeCommits, forgeProject, forgeValue, reduceForgeChecks } from "./forge-mapping";
+import {
+  forgeMergeCommits,
+  forgeProject,
+  forgeValue,
+  reduceForgeChecks,
+  summarizeForgeChecks,
+} from "./forge-mapping";
 
 function checkCounts(value: unknown, result: ForgeCheckResult, head: string, number: number) {
   const all = { ...result, required: undefined };
@@ -132,13 +138,15 @@ function parseManifestBatch(
     } catch {
       // An oversized display template cannot suppress verified checks.
     }
-    const requiredChecks =
+    const checks =
       match.number === undefined
-        ? "unknown"
-        : reduceForgeChecks(row, plan.checks, pr.headSha, pr.number);
+        ? undefined
+        : summarizeForgeChecks(row, plan.checks, pr.headSha, pr.number);
+    const requiredChecks = checks?.conclusion ?? "unknown";
     observations.set(match.branch, {
       ...pr,
       requiredChecks,
+      ...(requiredChecks === "failure" && checks?.pending ? { pendingRequiredChecks: true } : {}),
       ...(manifest.requestLabel ? { requestLabel: manifest.requestLabel } : {}),
       ...(manifest.numberPrefix ? { numberPrefix: manifest.numberPrefix } : {}),
       checksMeaning: manifest.checks.meaning,

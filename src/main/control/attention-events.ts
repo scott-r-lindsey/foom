@@ -19,7 +19,11 @@ interface Observation {
 }
 
 interface ChildAttention {
-  input: "needs_input" | "permission" | undefined;
+  input?: {
+    kind: "needs_input" | "permission";
+    launch: number | undefined;
+    revision: number | undefined;
+  };
   report: number;
   review: ReviewState["phase"] | undefined;
   redHead?: string;
@@ -103,7 +107,7 @@ export class AttentionEvents {
     const id = row.id;
     let child = this.children.get(id);
     if (!child) {
-      child = { input: undefined, report: 0, review: undefined };
+      child = { report: 0, review: undefined };
       this.children.set(id, child);
       const oldest = handoffs[0];
       if (oldest && oldest.seq > readHandoff + 1) this.droppedThrough = ++this.sequence;
@@ -111,25 +115,30 @@ export class AttentionEvents {
     const { current, execution, reported } = sessionExecution(row);
     // Output can invalidate a verdict before its replacement arrives. Keep the
     // observed prompt through that gap. A new prompt waits for its classification.
-    let input = child.input;
     if (reported === "needs_input" && current) {
-      input = row.state?.attentionKind === "permission" ? "permission" : "needs_input";
+      const kind = row.state?.attentionKind === "permission" ? "permission" : "needs_input";
+      const launch = execution?.launch;
+      const revision = execution?.revision;
+      // A coalesced working-to-blocked transition can leave the prompt kind unchanged.
+      if (
+        child.input?.kind !== kind ||
+        child.input.launch !== launch ||
+        child.input.revision !== revision
+      ) {
+        this.emit(id, {
+          kind,
+          reason: kind === "permission" ? "Child needs a permission decision" : "Child needs input",
+        });
+        child.input = { kind, launch, revision };
+      }
     } else if (
       current ||
       reported === "working" ||
       reported === "exited" ||
       execution?.phase === "starting"
     ) {
-      input = undefined;
+      delete child.input;
     }
-    if (input && input !== child.input)
-      this.emit(
-        id,
-        input === "permission"
-          ? { kind: input, reason: "Child needs a permission decision" }
-          : { kind: input, reason: "Child needs input" },
-      );
-    child.input = input;
     const phase = review?.phase;
     const active =
       phase === "building" ||
@@ -159,7 +168,7 @@ export class AttentionEvents {
     child.review = phase;
     const idle =
       row.exited ||
-      (!input && (execution?.phase === "idle" || (!execution && reported !== "working")));
+      (!child.input && (execution?.phase === "idle" || (!execution && reported !== "working")));
     const head =
       settledChecks?.state === "OPEN"
         ? `${String(settledChecks.number)}:${settledChecks.headSha}`

@@ -49,6 +49,9 @@ export function harness(
         (repository: string, path: string, _after?: number): PullRequest | undefined =>
           host.forge.read(repository, path),
       ),
+      readAttentionChecks: vi.fn((repository: string, path: string): PullRequest | undefined =>
+        host.forge.readSettled(repository, path),
+      ),
       read: vi.fn((_repository: string, _path: string): PullRequest | undefined => undefined),
     },
     terminals: () => [...rows.values()],

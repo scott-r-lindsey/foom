@@ -109,57 +109,70 @@ function guardsPass(
     return Array.isArray(field) && field.length === guard.length;
   });
 }
-/** Validate every included row before combining; unknown always prevents green. */
 export function reduceForgeChecks(
   value: unknown,
   result: ForgeCheckResult,
   headSha: string,
   number: number,
 ): CheckConclusion {
-  if (!guardsPass(value, result.guards, headSha, number)) return "unknown";
-  if (result.nullAt && forgeValue(value, result.nullAt) === null) return "none";
+  return summarizeForgeChecks(value, result, headSha, number).conclusion;
+}
+
+const unknownChecks = { conclusion: "unknown", pending: false } as const;
+const noChecks = { conclusion: "none", pending: false } as const;
+
+/** Validate every included row before combining; unknown always prevents green. */
+export function summarizeForgeChecks(
+  value: unknown,
+  result: ForgeCheckResult,
+  headSha: string,
+  number: number,
+): { conclusion: CheckConclusion; pending: boolean } {
+  if (!guardsPass(value, result.guards, headSha, number)) return unknownChecks;
+  if (result.nullAt && forgeValue(value, result.nullAt) === null) return noChecks;
   const rows = forgeValue(value, result.rows);
-  if (result.pageComplete && forgeValue(value, result.pageComplete) !== false) return "unknown";
+  if (result.pageComplete && forgeValue(value, result.pageComplete) !== false) return unknownChecks;
   let items: unknown[];
   if (result.shape === "object") {
-    if (typeof rows !== "object" || rows === null || Array.isArray(rows)) return "unknown";
+    if (typeof rows !== "object" || rows === null || Array.isArray(rows)) return unknownChecks;
     items = [rows];
   } else {
-    if (!Array.isArray(rows) || rows.length > result.limit) return "unknown";
+    if (!Array.isArray(rows) || rows.length > result.limit) return unknownChecks;
     items = rows;
   }
   const conclusions: CheckConclusion[] = [];
   for (const row of items) {
-    if (typeof row !== "object" || row === null || Array.isArray(row)) return "unknown";
+    if (typeof row !== "object" || row === null || Array.isArray(row)) return unknownChecks;
     if (result.required) {
       const required = forgeValue(row, result.required);
-      if (typeof required !== "boolean") return "unknown";
+      if (typeof required !== "boolean") return unknownChecks;
       if (!required) continue;
     }
-    if (!guardsPass(row, result.rowGuards, headSha, number)) return "unknown";
+    if (!guardsPass(row, result.rowGuards, headSha, number)) return unknownChecks;
     const variants = result.variants.filter(
       (variant) => !variant.when || forgeValue(row, variant.when.path) === variant.when.equals,
     );
-    if (variants.length !== 1) return "unknown";
+    if (variants.length !== 1) return unknownChecks;
     const variant = variants[0];
-    if (!variant) return "unknown";
+    if (!variant) return unknownChecks;
     if (variant.status) {
       const status = forgeValue(row, variant.status);
       if (typeof status === "string" && variant.unfinished.includes(status)) {
         conclusions.push("pending");
         continue;
       }
-      if (status !== variant.completed) return "unknown";
+      if (status !== variant.completed) return unknownChecks;
     }
     const raw = forgeValue(row, variant.value);
     const mapped =
       typeof raw === "string" && Object.hasOwn(variant.table, raw) ? variant.table[raw] : undefined;
-    if (mapped === undefined || mapped === "unknown") return "unknown";
+    if (mapped === undefined || mapped === "unknown") return unknownChecks;
     conclusions.push(mapped);
   }
-  if (conclusions.includes("failure")) return "failure";
-  if (conclusions.includes("pending")) return "pending";
-  return conclusions.includes("success") ? "success" : "none";
+  const pending = conclusions.includes("pending");
+  if (conclusions.includes("failure")) return { conclusion: "failure", pending };
+  if (pending) return { conclusion: "pending", pending };
+  return { conclusion: conclusions.includes("success") ? "success" : "none", pending };
 }
 
 /** Optional fields never participate in identity or check reduction. */

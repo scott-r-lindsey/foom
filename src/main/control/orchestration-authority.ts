@@ -251,21 +251,22 @@ export class OrchestrationAuthority {
 
   protected syncAttention(): void {
     const rows = new Map(this.host.terminals().map((row) => [row.id, row]));
+    const forge = this.host.forge;
+    const readChecks = forge?.readAttentionChecks ?? forge?.readSettled;
     let due = Infinity;
     for (const parent of this.parents.values()) {
       if (!parent.active) continue;
       const observations = [...parent.children].flatMap(([id, child]) => {
         const row = rows.get(id);
         if (!row || child.takenOver || row.repository !== parent.repository) return [];
-        const forge = this.host.forge;
         return [
           {
             row,
             readHandoff: child.readHandoff ?? 0,
             handoffs: this.handoffs.entries(id),
             review: this.reviewMetadata(row),
-            settledChecks: forge?.readSettled
-              ? forge.readSettled(row.repository, row.worktree)
+            settledChecks: readChecks
+              ? readChecks.call(forge, row.repository, row.worktree)
               : this.pullRequest(row),
           },
         ];

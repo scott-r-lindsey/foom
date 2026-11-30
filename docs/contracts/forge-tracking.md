@@ -127,6 +127,12 @@ not settle a newer request; only the latest successful sample can authorize clos
 Completion invalidates child metadata even if PR fields are unchanged, without new
 polling or requests. Missing, unavailable or pending evidence refuses auto-close.
 
+Attention waits also use settled checkout observations. Forge samples keep
+main-only evidence of any unfinished required checks alongside a known failure.
+The attention journal waits for those checks to finish and ignores unfinished
+optional checks. Changes in this evidence invalidate attention waits even when
+the public conclusion and the board totals stay the same.
+
 Each exit records the tracker's main-only request clock. Close evidence must come
 from a request started after that marker as well as settling the latest recheck.
 This also refuses cached data when exit publication precedes the queued refresh

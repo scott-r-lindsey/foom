@@ -486,19 +486,16 @@ export class Orchestration extends OrchestrationMutations {
         };
       return undefined;
     };
-    let candidate = await this.awaitChildEvent(deadline, signal, read);
+    await this.awaitChildEvent(deadline, signal, read);
     await audit?.();
     for (;;) {
-      // Reads and rotation can invalidate a candidate while its audit is pending.
+      // Ownership changes, reads and rotation can invalidate a candidate during the audit.
       // Rebuild from the original cursor and keep the original deadline.
       active();
-      const current = this.parent(actor);
-      if (candidate.events.some(({ id }) => !this.own(current, id)))
-        throw new ControlError("not_found");
       this.syncAttention();
       const result = read();
       if (result) return result;
-      candidate = await this.awaitChildEvent(deadline, signal, read);
+      await this.awaitChildEvent(deadline, signal, read);
     }
   }
 

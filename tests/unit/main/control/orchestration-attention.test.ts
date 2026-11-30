@@ -336,16 +336,22 @@ describe("attention waits", () => {
     });
   });
 
-  it("refuses a selected event if the child is taken over during audit", async () => {
+  it("keeps the wait armed for owned children after a selected child is taken over during audit", async () => {
     const h = harness();
-    const { id } = await h.child("taken-during-audit");
-    update(h, id, { state: input(id, "question") });
+    const taken = await h.child("taken-during-audit");
+    const owned = await h.child("still-owned");
+    update(h, taken.id, { state: input(taken.id, "question") });
     const audit = pauseWaitAudit(h);
     const pending = wait(h);
     await audit.entered;
-    h.orchestration.takeOver(id);
+    h.orchestration.takeOver(taken.id);
+    update(h, owned.id, { state: input(owned.id, "permission") });
     audit.resume();
-    await expect(pending).rejects.toThrow("not_found");
+    await expect(pending).resolves.toMatchObject({
+      events: [{ id: owned.id, kind: "permission" }],
+      overflow: false,
+      timedOut: false,
+    });
   });
 
   it("watches more than sixteen retained children without an ID list", async () => {

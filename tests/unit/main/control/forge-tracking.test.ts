@@ -673,6 +673,177 @@ it("attention waits skip a cached red head while an idle child's recheck settles
   expect(await wait()).toMatchObject({ events: [], timedOut: true });
 });
 
+it("attention waits for required GitHub checks to finish after an early failure", async () => {
+  const parent = controlHarness();
+  const { id } = await parent.child("required-checks");
+  const row = parent.rows.get(id);
+  if (!row) throw new Error("missing child");
+  const worktree = {
+    ...tree,
+    branch: "required-checks",
+    repository: row.repository,
+    path: row.worktree,
+  };
+  const failed = {
+    __typename: "CheckRun",
+    isRequired: true,
+    status: "COMPLETED",
+    conclusion: "FAILURE",
+  };
+  const running = {
+    __typename: "CheckRun",
+    isRequired: true,
+    status: "IN_PROGRESS",
+    conclusion: null,
+  };
+  const passed = { ...running, status: "COMPLETED", conclusion: "SUCCESS" };
+  let checks = [failed, running];
+  const provider = manifestForgeProvider(
+    githubManifest,
+    { host: "github.com", project: "o/r" },
+    () =>
+      Promise.resolve({
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              defaultBranchRef: { name: "main" },
+              p0: {
+                number: pending.number,
+                headRefName: worktree.branch,
+                headRefOid: pending.headSha,
+                state: "OPEN",
+                isCrossRepository: false,
+                headRepository: { nameWithOwner: "o/r" },
+                commits: {
+                  nodes: [
+                    {
+                      commit: {
+                        oid: pending.headSha,
+                        statusCheckRollup: {
+                          contexts: { nodes: checks, pageInfo: { hasNextPage: false } },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+      }),
+    "main",
+  );
+  let now = 100;
+  const tracker = new ForgeTracking(
+    directory,
+    () => Promise.resolve("https://github.com/o/r"),
+    () => {
+      parent.orchestration.childEvents.publish();
+    },
+    () => provider,
+    () => now,
+  );
+  trackers.push(tracker);
+  tracker.setEnabled(true);
+  tracker.track(worktree, pending.number);
+  parent.host.forge.read.mockImplementation(tracker.read.bind(tracker));
+  parent.host.forge.readSettled.mockImplementation(tracker.readSettled.bind(tracker));
+  parent.host.forge.readAttentionChecks.mockImplementation(
+    tracker.readAttentionChecks.bind(tracker),
+  );
+  const wait = async (cursor?: string) =>
+    object(
+      await parent.call("wait_for", {
+        mode: "attention",
+        timeoutMs: 0,
+        ...(cursor === undefined ? {} : { cursor }),
+      }),
+    );
+  await tracker.poll();
+  expect(tracker.readBoard(row.repository, row.worktree)?.checks).toEqual({
+    passed: 0,
+    failed: 1,
+    pending: 1,
+  });
+  expect(tracker.read(row.repository, row.worktree)?.requiredChecks).toBe("failure");
+  expect(tracker.read(row.repository, row.worktree)).not.toHaveProperty("pendingRequiredChecks");
+  const first = await wait();
+  expect(first).toMatchObject({ events: [], timedOut: true });
+
+  checks = [failed, passed];
+  now += 20000;
+  await tracker.poll();
+  expect(tracker.readBoard(row.repository, row.worktree)?.checks).toEqual({
+    passed: 1,
+    failed: 1,
+    pending: 0,
+  });
+  const settled = await wait(identifier(first["cursor"]));
+  expect(settled).toMatchObject({ events: [{ id, kind: "checks_failed" }], timedOut: false });
+  const cursor = identifier(settled["cursor"]);
+  expect(await wait(cursor)).toMatchObject({ events: [], timedOut: true });
+
+  // A same-head rerun re-arms attention even if a past failure is still visible.
+  checks = [failed, running];
+  now += 120000;
+  await tracker.poll();
+  expect(await wait(cursor)).toMatchObject({ events: [], timedOut: true });
+  const next = parent.call("wait_for", { mode: "attention", timeoutMs: 5000, cursor });
+  checks = [failed, { ...running, isRequired: false }];
+  now += 20000;
+  await tracker.poll();
+  // The public summary and all-check counts are unchanged. Only the required set settled.
+  expect(tracker.readBoard(row.repository, row.worktree)?.checks?.pending).toBe(1);
+  expect(await next).toMatchObject({ events: [{ id, kind: "checks_failed" }], timedOut: false });
+});
+
+it("settles attention evidence from a single-checkout lookup", async () => {
+  let buckets = [{ bucket: "fail" }, { bucket: "pending" }];
+  const provider = manifestForgeProvider(
+    githubManifest,
+    { host: "github.com", project: "o/r" },
+    (argv) =>
+      Promise.resolve({
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify(
+          argv[1] === "checks"
+            ? buckets
+            : {
+                number: pending.number,
+                headRefName: tree.branch,
+                headRefOid: pending.headSha,
+                state: "OPEN",
+                isCrossRepository: false,
+                headRepositoryOwner: { login: "o" },
+              },
+        ),
+      }),
+    "main",
+  );
+  const changed = vi.fn();
+  let now = 100;
+  const tracker = new ForgeTracking(
+    directory,
+    () => Promise.resolve("https://github.com/o/r"),
+    changed,
+    () => ({ lookup: provider.lookup.bind(provider) }),
+    () => now,
+  );
+  trackers.push(tracker);
+  tracker.track(tree, pending.number);
+  await tracker.poll();
+  expect(tracker.readSettled(tree.repository, tree.path)?.requiredChecks).toBe("failure");
+  expect(tracker.readAttentionChecks(tree.repository, tree.path)?.requiredChecks).toBe("pending");
+  buckets = [{ bucket: "fail" }, { bucket: "pass" }];
+  now += 30000;
+  await tracker.poll();
+  expect(tracker.readAttentionChecks(tree.repository, tree.path)?.requiredChecks).toBe("failure");
+  expect(changed).toHaveBeenCalledTimes(2);
+});
+
 it("notifies for a new failed head even when checks finish between polls", async () => {
   const h = batched();
   const completed = vi.fn();

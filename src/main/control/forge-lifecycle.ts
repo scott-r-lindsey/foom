@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { LoadedForgeManifest } from "../config/plugins";
 import type {
   AdoptionHead,
-  PullRequest,
+  ForgeCheckObservation,
   ForgeObservation,
   ForgeProvider,
   ForgeTransport,
@@ -32,7 +32,10 @@ export class ForgeLifecycle {
   private generation = 0;
   private readonly pending = new Set<Promise<void>>();
   private readonly running = new Set<AbortController>();
-  private readonly lookups = new Map<string, { until: number; value: PullRequest | undefined }>();
+  private readonly lookups = new Map<
+    string,
+    { until: number; value: ForgeCheckObservation | undefined }
+  >();
   private readonly resolutions = new Map<
     string,
     { until: number; value: AdoptionHead | undefined }

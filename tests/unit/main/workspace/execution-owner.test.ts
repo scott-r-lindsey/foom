@@ -105,7 +105,7 @@ function setup(agent: boolean | string = false) {
 
 afterEach(() => vi.restoreAllMocks());
 
-test("attention waits classify one permission hook once, even with a pending screen read", async () => {
+test("attention waits report each classified permission episode even when execution updates coalesce", async () => {
   const h = harness();
   const { id } = await h.child("permission-hook");
   const row = h.rows.get(id);
@@ -151,6 +151,32 @@ test("attention waits classify one permission hook once, even with a pending scr
     await h.call("wait_for", {
       mode: "attention",
       cursor: identifier(result["cursor"]),
+      timeoutMs: 0,
+    }),
+  ).toMatchObject({ events: [], timedOut: true });
+
+  owner.input("t1");
+  const prior = owner.view("t1").execution;
+  const working = hook("working");
+  const nextPermission = hook("needs_input");
+  const blocked = owner.view("t1").execution;
+  expect(prior).toBeDefined();
+  expect(blocked).toMatchObject({ phase: "blocked", revision: (prior?.revision ?? 0) + 2 });
+  await Promise.all([working, nextPermission]);
+  const next = object(
+    await h.call("wait_for", {
+      mode: "attention",
+      cursor: identifier(result["cursor"]),
+      timeoutMs: 0,
+    }),
+  );
+  expect(next).toMatchObject({ events: [{ id, kind: "permission" }], timedOut: false });
+  owner.output("t1");
+  await owner.quiet("t1");
+  expect(
+    await h.call("wait_for", {
+      mode: "attention",
+      cursor: identifier(next["cursor"]),
       timeoutMs: 0,
     }),
   ).toMatchObject({ events: [], timedOut: true });
