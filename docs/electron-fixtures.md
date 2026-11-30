@@ -104,6 +104,20 @@ fixtures verify that an owned checkout's pending record reaches disk before Git
 can remove its marker and survives creation-history invalidation and restart.
 Retry continues to refuse user-created directories.
 
+The overlap cases (#1405) await the sidebar cleanup command and inspect its
+main-owned checklist, or await the owned removal result directly.
+They then require the approved checkout to be absent and verify that the queued
+review can be declined without deleting its checkout. The macOS jobs in runs
+46358821156 and 46323688673 timed out polling directory absence before recording
+any removal outcome. Those logs cannot distinguish late removal from refusal.
+The fixture records the final checklist or, if still pending at teardown, its
+last phase. The existing whole-test deadline bounds the operation.
+
+The automatic-removal confirmation cases stop polling once control reports a
+terminal outcome. On failure they also report the error caught at the fixture
+host boundary. Run 46360724602 recorded only the public `git_failed` reason,
+which can represent errors from Git, filesystem checks or persistence.
+
 ## Hosts navigation request window (#1199)
 
 Host enrollment publishes sidebar refreshes independently of the completed Hosts

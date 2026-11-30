@@ -631,14 +631,18 @@ for (const { front, queued, sameBoard, checking, background } of [
       );
     const app = await launchApp(context, { fixture: "empty-board", home });
     fixtureCleanup(context).apps.unshift(async () => {
-      await app
+      const unfinished = await app
         .evaluate(() => {
+          const cleanup = globalThis.overlapCleanup?.current();
           globalThis.overlapFetchRelease?.();
           for (const abort of Object.values(globalThis.overlapAborts ?? {})) abort.abort();
           for (const off of globalThis.overlapOff ?? []) off();
           for (const dialog of globalThis.overlapDialogs ?? []) dialog.dispose();
+          if (cleanup?.progress.phase !== "finished") return cleanup;
         })
         .catch(() => {});
+      if (front === "cleanup" && !checking && unfinished)
+        context.diagnostic(`Unfinished overlap cleanup: ${JSON.stringify(unfinished)}`);
     });
     const first = await boardPage(app);
     await app.evaluate(
@@ -668,7 +672,7 @@ for (const { front, queued, sameBoard, checking, background } of [
         globalThis.overlapDialogs = new Set();
         globalThis.overlapOff = new Set();
         globalThis.overlapRequests = new Set();
-        globalThis.overlapAnswers = {};
+        globalThis.overlapRemovals = {};
         globalThis.overlapAborts = {};
         const request = TrustedDialog.prototype.request;
         TrustedDialog.prototype.request = function (content, ...args) {
@@ -685,7 +689,10 @@ for (const { front, queued, sameBoard, checking, background } of [
             globalThis.overlapOff.add(content.approvalFeed.subscribe(record));
             record();
           }
-          if (content.feed) globalThis.overlapRequests.add("cleanup");
+          if (content.feed) {
+            globalThis.overlapCleanup = content.feed;
+            globalThis.overlapRequests.add("cleanup");
+          }
           if (content.removal)
             globalThis.overlapRequests.add(
               content.removal.group.startsWith("review-close-") ? "review" : "orchestrator",
@@ -732,13 +739,13 @@ for (const { front, queued, sameBoard, checking, background } of [
         if (window.webContents.getURL() === "app://confirmation/confirmation.html")
           globalThis.overlapTrackVisible(window);
     });
-    const pending = [];
+    let cleanupRequest;
     const start = async (source, board) => {
       const native = await app.browserWindow(board);
       await native.evaluate((window) => window.focus());
       await native.dispose();
       if (source === "cleanup") {
-        const result = board.evaluate(
+        cleanupRequest = board.evaluate(
           (repo) =>
             window.desktop.sidebarCommand({
               kind: "delete-merged-worktrees",
@@ -747,8 +754,7 @@ for (const { front, queued, sameBoard, checking, background } of [
             }),
           repo,
         );
-        void result.catch(() => {});
-        pending.push(result);
+        void cleanupRequest.catch(() => {});
       } else {
         await app.evaluate(
           (_, { worktree, repo, source, background }) => {
@@ -756,7 +762,7 @@ for (const { front, queued, sameBoard, checking, background } of [
             const path = worktree;
             const abort = new AbortController();
             globalThis.overlapAborts[source] = abort;
-            void (async () => {
+            const removal = (async () => {
               const identity = await owner.deps.worktrees.launchIdentity(repo, path);
               return owner.cleanup.removeOwnedTree(
                 repo,
@@ -783,14 +789,9 @@ for (const { front, queued, sameBoard, checking, background } of [
                   ),
                 () => {},
               );
-            })().then(
-              (answer) => {
-                globalThis.overlapAnswers[source] = answer;
-              },
-              () => {
-                globalThis.overlapAnswers[source] = "failed";
-              },
-            );
+            })();
+            globalThis.overlapRemovals[source] = removal;
+            void removal.catch(() => {});
           },
           { worktree: path.join(root, source), repo, source, background },
         );
@@ -891,27 +892,39 @@ for (const { front, queued, sameBoard, checking, background } of [
       const approve = nextPage.getByRole("button", { name: "Remove worktree", exact: true });
       await expect(approve).toBeEnabled();
       await approve.click();
-      await expect
-        .poll(() => app.evaluate((_, source) => globalThis.overlapAnswers[source], queued))
-        .toBe(true);
+      assert.equal(
+        await app.evaluate((_, source) => globalThis.overlapRemovals[source], queued),
+        true,
+      );
       assert.ok(await realpath(path.join(root, "merged")));
       await app.evaluate(() => globalThis.overlapFetchRelease());
-      await Promise.all(pending);
+      await cleanupRequest;
       assert.equal(await app.evaluate(() => globalThis.overlapVisibleMax), 1);
       return;
     }
     if (background) await clickApproval(frontPage, frontButton);
     else await frontButton.click();
-    await expect
-      .poll(async () => {
-        try {
-          await realpath(path.join(root, front === "cleanup" ? "merged" : front));
-          return false;
-        } catch {
-          return true;
-        }
-      })
-      .toBe(true);
+    // Wait for the approved operation before checking its filesystem effect.
+    if (front === "cleanup") {
+      // The sidebar command awaits CleanupRun.settled() even if its dialog hides.
+      await cleanupRequest;
+      const result = await app.evaluate(() => globalThis.overlapCleanup.current());
+      context.diagnostic(`Overlap cleanup: ${JSON.stringify(result)}`);
+      assert.equal(result.stage, "run");
+      assert.equal(result.progress.phase, "finished");
+      assert.deepEqual(
+        result.progress.items.filter((item) => item.state === "removed").map((item) => item.branch),
+        ["merged"],
+      );
+    } else {
+      assert.equal(
+        await app.evaluate((_, source) => globalThis.overlapRemovals[source], front),
+        true,
+      );
+    }
+    await assert.rejects(realpath(path.join(root, front === "cleanup" ? "merged" : front)), {
+      code: "ENOENT",
+    });
     const queuedPage = await dialogFor(queued);
     if (background) {
       await expect(queuedPage.locator(".approval-row")).toHaveCount(1);
@@ -935,10 +948,11 @@ for (const { front, queued, sameBoard, checking, background } of [
       await queuedPage.getByRole("button", { name: "Cancel", exact: true }).click();
     }
     if (queued !== "cleanup")
-      await expect
-        .poll(() => app.evaluate((_, source) => globalThis.overlapAnswers[source], queued))
-        .toBe(false);
-    await Promise.all(pending);
+      assert.equal(
+        await app.evaluate((_, source) => globalThis.overlapRemovals[source], queued),
+        false,
+      );
+    await cleanupRequest;
     assert.ok(await realpath(path.join(root, queued === "cleanup" ? "merged" : queued)));
     assert.equal(
       await app.evaluate(() => globalThis.overlapVisibleMax),

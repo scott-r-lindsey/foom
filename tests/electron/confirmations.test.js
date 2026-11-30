@@ -1535,7 +1535,23 @@ for (const queued of [false, true]) {
             });
             revalidate();
             void review;
-            return owner.cleanup.removeOwnedTree(repository, tree, identity, confirm, revalidate);
+            try {
+              return await owner.cleanup.removeOwnedTree(
+                repository,
+                tree,
+                identity,
+                confirm,
+                revalidate,
+              );
+            } catch (error) {
+              globalThis.settledFailures[tree] = {
+                message: error.message,
+                code: error.code,
+                killed: error.killed,
+                signal: error.signal,
+              };
+              throw error;
+            }
           },
         };
         const orchestration = new Orchestration(host);
@@ -1553,6 +1569,7 @@ for (const queued of [false, true]) {
         globalThis.settledCall = (method, params) =>
           service.call(actor, { version: 1, instanceId: service.instanceId, method, params });
         globalThis.settledReleases = {};
+        globalThis.settledFailures = {};
         globalThis.settledCleanup = () => {
           dialog.dispose();
           grant.dispose();
@@ -1600,20 +1617,21 @@ for (const queued of [false, true]) {
         for (const release of Object.values(globalThis.settledReleases)) release();
       });
       for (const worktreeId of trees) {
-        let diagnosed = false;
+        let operation;
         await expect
           .poll(async () => {
-            const operation = await app.evaluate(
+            operation = await app.evaluate(
               (_, idempotencyKey) => globalThis.settledCall("operation_status", { idempotencyKey }),
               worktreeId,
             );
-            if (operation.status === "failed" && !diagnosed) {
-              diagnosed = true;
-              context.diagnostic(`Settled removal refusal: ${JSON.stringify(operation)}`);
-            }
-            return operation;
+            return operation.status !== "pending_confirmation" && operation.status !== "running";
           })
-          .toMatchObject({ status: "succeeded" });
+          .toBe(true);
+        if (operation.status !== "succeeded") {
+          const failures = await app.evaluate(() => globalThis.settledFailures);
+          context.diagnostic(`Settled removal refusal: ${JSON.stringify({ operation, failures })}`);
+        }
+        assert.equal(operation.status, "succeeded");
       }
       assert.equal(
         git("worktree", "list", "--porcelain")
