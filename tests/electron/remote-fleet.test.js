@@ -478,12 +478,13 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
   if (attentionCase) await installSoundSink(page);
   const parentId = (await call("whoami")).terminalId;
   await page.evaluate(
-    (attentionCase) =>
+    ({ attentionCase, delegatesToAgy }) =>
       window.desktop.saveSetup({
         closeFinishedAgents: false,
         ...(attentionCase ? { showNewChildren: false } : {}),
+        ...(delegatesToAgy ? { blockAgyDelegation: false } : {}),
       }),
-    attentionCase,
+    { attentionCase, delegatesToAgy: agents.includes("agy") },
   );
   let persistent;
   const elevate = page.evaluate(

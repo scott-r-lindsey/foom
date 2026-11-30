@@ -642,6 +642,8 @@ test("Antigravity plugin MCP inherits an owned child's read-only role", {
     expect(response.status).toBe(200);
     return (await response.json()).result;
   };
+  // This test exercises the plugin MCP of a permitted delegated child.
+  await page.evaluate(() => window.desktop.saveSetup({ blockAgyDelegation: false }));
   await openSettingsScreen(page);
   await page.getByRole("button", { name: "Agents", exact: true }).click();
   await page.getByRole("tab", { name: "Machines", exact: true }).click();
