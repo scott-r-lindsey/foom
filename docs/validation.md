@@ -280,11 +280,15 @@ name. The CI policy tests cover both gate names and verify reuse and fallback
 against mismatched, partial, failed and cancelled runs.
 
 The companion uploads a tar archive of the development app and its platform's
-Electron fixtures. A separate job output supplies the archive SHA-256, the build
-tree fingerprint, checkout revision, platform, architecture and Node version.
-The shard verifies the receipt identity and archive digest before extraction,
-then verifies the extracted file paths, contents and permissions before test
-workers start. The tar preserves executable modes, and the existing SEA fixture
+Electron fixtures as `electron-build-<runner OS>-attempt-<run attempt>`. It
+exports the upload's artifact ID alongside the receipt, which contains the
+archive SHA-256, build tree fingerprint, checkout revision, platform,
+architecture and Node version. Each shard uses both outputs from the same
+companion execution, including when only the shard reruns. The download fails
+if the ID is missing or unavailable. The shard verifies the receipt identity
+and archive digest before extraction, then verifies the extracted file paths,
+contents and permissions before test workers start. The tar preserves
+executable modes, and the existing SEA fixture
 checks still run. Missing or mismatched evidence fails the shard with no rebuild.
 Shards log their verification time and GitHub records the download step duration.
 Forge still builds separately with its complete catalog and existing version

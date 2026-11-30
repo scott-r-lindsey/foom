@@ -337,6 +337,13 @@ test("macOS desktop jobs wait for Linux Electron while Linux and Windows packagi
   }
   assert.match(job("desktop-linux"), /^ {4}steps: &electron_steps$/m);
   assert.match(job("platform"), /^ {4}steps: &platform_steps$/m);
+  assert.match(job("platform"), /^ {4}outputs: &platform_outputs$/m);
+  assert.ok(
+    job("platform").includes(
+      "      electron_build_artifact_id: ${{ steps.upload-electron-build.outputs.artifact-id }}\n" +
+        "      electron_build_receipt: ${{ steps.electron-build.outputs.electron_build_receipt }}\n",
+    ),
+  );
   for (const [os, producer] of [
     ["linux", "platform"],
     ["windows", "platform-windows"],
@@ -344,7 +351,8 @@ test("macOS desktop jobs wait for Linux Electron while Linux and Windows packagi
   ]) {
     assert.ok(
       job(`desktop-${os}`).includes(
-        `FOOM_CI_ELECTRON_BUILD_RECEIPT: \${{ needs.${producer}.outputs.electron_build_receipt }}`,
+        `      FOOM_CI_ELECTRON_BUILD_ARTIFACT_ID: \${{ needs.${producer}.outputs.electron_build_artifact_id }}\n` +
+          `      FOOM_CI_ELECTRON_BUILD_RECEIPT: \${{ needs.${producer}.outputs.electron_build_receipt }}\n`,
       ),
     );
     if (os !== "linux") {
@@ -354,11 +362,22 @@ test("macOS desktop jobs wait for Linux Electron while Linux and Windows packagi
   }
   assert.match(
     job("desktop-linux"),
-    /name: Download shared Electron build\n {8}timeout-minutes: 3/,
+    /name: Download shared Electron build\n {8}timeout-minutes: 3\n {8}uses: actions\/download-artifact@[^\n]+\n {8}with:\n(?: {10}#[^\n]+\n)? {10}artifact-ids: \$\{\{ env\.FOOM_CI_ELECTRON_BUILD_ARTIFACT_ID \|\| 'missing' \}\}\n {10}path: \$\{\{ runner\.temp \}\}\/electron-build\n/,
+  );
+  assert.ok(
+    job("platform").includes(
+      "      - name: Build shared Electron app and fixtures\n" +
+        "        id: electron-build\n" +
+        "        env:\n" +
+        "          FOOM_CI_ELECTRON_BUILD_DIR: ${{ runner.temp }}\n" +
+        "        run: node scripts/test-temp.mjs scripts/electron-tests.mjs --pack-ci-build\n" +
+        "      - name: Upload shared Electron build\n" +
+        "        id: upload-electron-build\n",
+    ),
   );
   assert.match(
     job("platform"),
-    /run: node scripts\/test-temp.mjs scripts\/electron-tests.mjs --pack-ci-build/,
+    /id: upload-electron-build\n {8}uses: actions\/upload-artifact@[^\n]+\n {8}with:\n {10}name: electron-build-\$\{\{ runner\.os \}\}-attempt-\$\{\{ github\.run_attempt \}\}\n {10}path: \$\{\{ runner\.temp \}\}\/electron-build\.tar\.gz\n/,
   );
   for (const name of [
     "desktop-linux",
