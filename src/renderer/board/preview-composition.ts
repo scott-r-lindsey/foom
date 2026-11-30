@@ -116,15 +116,6 @@ export function attachPreviewComposition(api: PreviewApi): () => void {
   };
   const update = () => {
     if (disposed) return;
-    setCover(
-      document.querySelector(decisionsCover)
-        ? "decisions"
-        : Boolean(
-            document.querySelector(
-              '.row-menu, .wordmark-menu[aria-expanded="true"], .board-confirmation-scrim, dialog[open], .board-home[data-dragging="true"], .board-home[data-preview-covered="true"]',
-            ),
-          ),
-    );
     // getAnimations flushes style/layout. Do not disturb unrelated panel input
     // on boards without previews (including native views represented by rows).
     const hasPreviews =
@@ -141,6 +132,15 @@ export function attachPreviewComposition(api: PreviewApi): () => void {
             animation.playState !== "finished" &&
             animation.playState !== "idle",
         );
+    setCover(
+      document.querySelector(decisionsCover)
+        ? "decisions"
+        : Boolean(
+            document.querySelector(
+              '.row-menu, .wordmark-menu[aria-expanded="true"], .board-confirmation-scrim, dialog[open], .board-home[data-dragging="true"], .board-home[data-preview-covered="true"]',
+            ),
+          ),
+    );
     position();
     // Follow real animation completion, including cancellation/reduced motion.
     if (moving) schedule();

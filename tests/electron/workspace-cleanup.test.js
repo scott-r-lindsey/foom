@@ -1001,7 +1001,20 @@ test("merged cleanup skips Git-ignored build folders and hides the action at zer
   await writeFile(path.join(dirty.path, "untracked.txt"), "keep untracked changes\n");
   // Register only after Git setup: an early background scan would cache a missing
   // remote or pre-merge default for a minute, hiding the behavior under test.
-  await app.evaluate(({ dialog }, repository) => {
+  await app.evaluate(({ app, dialog }, repository) => {
+    const load = process
+      .getBuiltinModule("node:module")
+      .createRequire(app.getAppPath() + "/package.json");
+    const { CleanupRun } = load("./build/main/workspace/cleanup-run.js");
+    const act = CleanupRun.prototype.act;
+    const result = Promise.withResolvers();
+    globalThis.ignoredBuildCleanupResult = result.promise;
+    CleanupRun.prototype.act = function () {
+      act.call(this);
+      if (!this.active) return;
+      CleanupRun.prototype.act = act;
+      result.resolve(this.settled().then(() => this.current()));
+    };
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [repository] });
   }, repository);
   await page.getByRole("button", { name: "Add repository", exact: true }).click();
@@ -1039,13 +1052,24 @@ test("merged cleanup skips Git-ignored build folders and hides the action at zer
     confirmation.getByRole("button", { name: "Cancel" }),
   );
   await confirmation.getByRole("button", { name: "Force delete 1", exact: true }).click();
-  await expect
-    .poll(async () =>
-      (await page.evaluate((repository) => window.desktop.worktrees(repository), repository)).some(
-        (tree) => tree.path === merged.path,
-      ),
-    )
-    .toBe(false);
+  // Fetch, final revalidation and native Git deletion can still be running after
+  // the click. Start presentation checks after the main-owned run settles.
+  const result = await app.evaluate(() => globalThis.ignoredBuildCleanupResult);
+  context.diagnostic(`Ignored build cleanup: ${JSON.stringify(result)}`);
+  assert.equal(result.progress.phase, "finished");
+  assert.deepEqual(
+    result.progress.items.filter((item) => item.state === "removed").map((item) => item.branch),
+    ["merged-build"],
+  );
+  await assert.rejects(realpath(merged.path), { code: "ENOENT" });
+  const remaining = await page.evaluate(
+    (repository) => window.desktop.worktrees(repository),
+    repository,
+  );
+  assert.equal(
+    remaining.some((tree) => tree.path === merged.path),
+    false,
+  );
   await expect
     .poll(() =>
       app.evaluate(({ BrowserWindow }) =>

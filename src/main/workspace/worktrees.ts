@@ -1123,8 +1123,6 @@ export class WorktreeService {
         directoryIdentity: creation.directoryIdentity,
       });
       await this.save();
-    } else {
-      console.error("Worktree removal retry refused: not-created-by-foom", resolved);
     }
     // Persistence awaits must precede the final identity and approved-snapshot checks.
     await this.checkRemovalIdentity(repositoryPath, resolved, expected);

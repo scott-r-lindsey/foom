@@ -189,6 +189,50 @@ test(
 );
 
 test(
+  "records pending removal before Git can invalidate the creation marker",
+  fixture.usingFixture(async () => {
+    const { temporary, repo, root } = await fixture.create();
+    const profile = join(temporary, "profile");
+    const service = await WorktreeService.open(profile, root);
+    await service.addRepository(repo);
+    const { path } = await service.createWorktree(repo, "retry-order");
+    const store = new WorktreeStore(join(profile, "worktrees.json"));
+    await writeFile(join(path, "retained"), "retained data");
+    const removal = vi.spyOn(operations, "git").mockImplementation(async (cwd, args) => {
+      if (args[0] === "worktree" && args[1] === "remove") {
+        expect((await store.read())?.pendingRemovals).toEqual([
+          {
+            path,
+            repository: repo,
+            root,
+            directoryIdentity: await operations.parentIdentity(path),
+          },
+        ]);
+        await rm(join(path, ".git"));
+        // An inventory read can invalidate creation history before Git unregisters
+        // the checkout. The separately persisted pending record must survive it.
+        expect(await service.listWorktrees(repo)).toContainEqual(
+          expect.objectContaining({ path, managed: false }),
+        );
+        expect((await store.read())?.managed).toEqual([]);
+        await git(["worktree", "prune", "--expire", "now"], { cwd });
+        return "";
+      }
+      return (await git(args, { cwd })).stdout;
+    });
+
+    await expect(service.removeWorktree(repo, path, true)).rejects.toThrow(
+      "worktree-removal-incomplete",
+    );
+    removal.mockRestore();
+    const restored = await WorktreeService.open(profile, root);
+    await restored.retryRemoval(repo, path);
+    await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await store.read())?.pendingRemovals).toEqual([]);
+  }),
+);
+
+test(
   "startup revalidates and retries a persisted incomplete removal once",
   fixture.usingFixture(async () => {
     const { repo, path, profile, root } = await pendingFixture();

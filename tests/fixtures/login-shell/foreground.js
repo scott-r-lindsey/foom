@@ -23,6 +23,7 @@ Promise.all(
     }),
   ),
 )
+  .finally(() => clearInterval(release))
   .then(
     async (results) => {
       if (results.some(({ stdout }) => stdout !== "fixture-value")) process.exitCode = 1;
@@ -30,7 +31,6 @@ Promise.all(
       console.log("COMPLETE");
     },
     (error) => {
-      clearInterval(release);
       console.error(error);
       process.exitCode = 1;
     },
