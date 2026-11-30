@@ -116,12 +116,72 @@ it("composes the same dynamic query/argv for mixed discovery and bound PRs", asy
   expect((await forge.batch?.(selected))?.get("other")?.requiredChecks).toBe("success");
 });
 
+it("preserves observations when classic protection or the entire policy is hidden", async () => {
+  const nodes = Array.from({ length: 53 }, (_, index) => ({
+    ...context,
+    context: `check-${String(index)}`,
+  }));
+  const hiddenClassic = {
+    refUpdateRule: { requiredStatusCheckContexts: nodes.map((node) => node.context) },
+    branchProtectionRule: null,
+    rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+  };
+  for (const policy of [hiddenClassic, null]) {
+    const sampled = await parity(
+      response(row({ foomRequiredCheckPolicy: policy, commits: commits(nodes) })),
+    );
+    expect(sampled?.get("feature")).toMatchObject({
+      requiredChecks: "success",
+      board: { checks: { passed: 53, failed: 0, pending: 0 } },
+    });
+  }
+
+  const { forge } = provider(
+    response(row({ foomRequiredCheckPolicy: hiddenClassic, commits: commits(nodes.slice(1)) })),
+  );
+  expect((await forge.batch?.(matches))?.get("feature")).toMatchObject({
+    requiredChecks: "pending",
+    board: { checks: { passed: 52, failed: 0, pending: 1 } },
+  });
+});
+
+it("keeps an unidentified ruleset app pin pending when a legacy status matches another app", async () => {
+  const policy = {
+    refUpdateRule: { requiredStatusCheckContexts: ["build"] },
+    branchProtectionRule: {
+      requiresStatusChecks: true,
+      requiredStatusChecks: [{ context: "build", app: { databaseId: 42, slug: "build-app" } }],
+    },
+    rules: {
+      pageInfo: { hasNextPage: false },
+      nodes: [
+        {
+          type: "REQUIRED_STATUS_CHECKS",
+          parameters: { requiredStatusChecks: [{ context: "build", integrationId: 43 }] },
+        },
+      ],
+    },
+  };
+  const legacy = {
+    ...context,
+    context: "build",
+    creator: { __typename: "Bot", login: "build-app[bot]" },
+  };
+  const { forge } = provider(
+    response(row({ foomRequiredCheckPolicy: policy, commits: commits([legacy]) })),
+  );
+  expect((await forge.batch?.(matches))?.get("feature")).toMatchObject({
+    requiredChecks: "pending",
+    board: { checks: { passed: 1, failed: 0, pending: 1 } },
+  });
+});
+
 it("counts missing required contexts using the base policy and the configured app", async () => {
   const baseRef = {
     refUpdateRule: { requiredStatusCheckContexts: ["build"] },
     branchProtectionRule: {
       requiresStatusChecks: true,
-      requiredStatusChecks: [{ context: "build", app: { databaseId: 42 } }],
+      requiredStatusChecks: [{ context: "build", app: { databaseId: 42, slug: "build-app" } }],
     },
     rules: { pageInfo: { hasNextPage: false }, nodes: [{ type: "PULL_REQUEST" }] },
   };
@@ -147,12 +207,15 @@ it("counts missing required contexts using the base policy and the configured ap
     board: { checks: { failed: 1, pending: 1 } },
     requiredChecks: "pending",
   });
-  expect(await sample(baseRef, [{ ...context, context: "build", state: "FAILURE" }])).toMatchObject(
-    {
-      requiredChecks: "failure",
-      board: { checks: { failed: 1, pending: 0 } },
-    },
-  );
+  const buildStatus = {
+    ...context,
+    context: "build",
+    creator: { __typename: "Bot", login: "build-app[bot]" },
+  };
+  expect(await sample(baseRef, [{ ...buildStatus, state: "FAILURE" }])).toMatchObject({
+    requiredChecks: "failure",
+    board: { checks: { failed: 1, pending: 0 } },
+  });
   const optional = { ...context, context: "optional", isRequired: false, state: "EXPECTED" };
   const red = await sample(baseRef, [build, optional]);
   expect(red).toMatchObject({
@@ -160,9 +223,9 @@ it("counts missing required contexts using the base policy and the configured ap
     requiredChecks: "failure",
   });
   expect(red?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
-  expect(
-    await sample(baseRef, [build, { ...context, context: "build", state: "PENDING" }]),
-  ).toMatchObject({ requiredChecks: "pending" });
+  expect(await sample(baseRef, [build, { ...buildStatus, state: "PENDING" }])).toMatchObject({
+    requiredChecks: "pending",
+  });
   expect(
     await sample(baseRef, [{ ...context, context: "build", isRequired: false }]),
   ).toMatchObject({ requiredChecks: "pending", board: { checks: { pending: 1 } } });
@@ -196,8 +259,8 @@ it("counts missing required contexts using the base policy and the configured ap
     board: { requiredChecks: "success", checks: { passed: 2, pending: 0 } },
   });
   expect(await sample(ambiguous, [legacy])).toMatchObject({
-    requiredChecks: "success",
-    board: { requiredChecks: "success", checks: { passed: 1, pending: 0 } },
+    requiredChecks: "pending",
+    board: { requiredChecks: "pending", checks: { passed: 1, pending: 2 } },
   });
   expect(await sample(baseRef, [build, { ...optional, state: "UNMAPPED" }])).toMatchObject({
     requiredChecks: "failure",
@@ -241,11 +304,15 @@ it("counts missing required contexts using the base policy and the configured ap
     { ...baseRef, rules: { ...baseRef.rules, nodes: [{ type: "REQUIRED_STATUS_CHECKS" }] } },
   ]) {
     const pr = await sample(base, [build]);
-    expect(pr?.board.checks).toBeNull();
+    expect(pr).toMatchObject({
+      requiredChecks: "failure",
+      board: { checks: { passed: 0, failed: 1, pending: 0 } },
+    });
     expect(pr?.conclusionSet).toBeUndefined();
   }
   expect(await sample(baseRef, [build, { ...context, context: "unlisted" }])).toMatchObject({
-    board: { checks: null },
+    requiredChecks: "failure",
+    board: { checks: { passed: 1, failed: 1, pending: 0 } },
   });
 });
 

@@ -793,7 +793,7 @@ it("attention waits for required GitHub checks to finish after an early failure"
   expect(first).toMatchObject({ events: [], timedOut: true });
 
   hasNextPage = false;
-  now += 20000;
+  tracker.recheck(worktree.path);
   await tracker.poll();
   expect(tracker.readBoard(row.repository, row.worktree)?.checks).toEqual({
     passed: 0,
@@ -1283,6 +1283,7 @@ it("recovers red required checks across serial chunks when a bound GitHub batch 
     conclusion: index === 0 ? "FAILURE" : "SUCCESS",
   }));
   const sizes: number[] = [];
+  const attempts: number[][] = [];
   let oversizedNumber = 0;
   const provider = manifestForgeProvider(
     githubManifest,
@@ -1291,6 +1292,7 @@ it("recovers red required checks across serial chunks when a bound GitHub batch 
       const query = argv.find((arg) => arg.startsWith("query=")) ?? "";
       const aliases = [...query.matchAll(/(p\d+): pullRequest\(number: (\d+)\)/gu)];
       sizes.push(aliases.length);
+      attempts.push(aliases.map(([, , number]) => Number(number)));
       const rows = aliases.map(([, alias, number]): [string, object] => [
         alias ?? "",
         {
@@ -1374,6 +1376,37 @@ it("recovers red required checks across serial chunks when a bound GitHub batch 
   expect(tracker.readAttentionChecks(healthy.repository, healthy.path)?.requiredChecks).toBe(
     "failure",
   );
+
+  // Drain the remaining healthy work. A healthy sample may share the same
+  // repository, but it must leave PR 5's retry time and failure count intact.
+  await tracker.poll();
+  await tracker.poll();
+  expect(attempts.slice(-3)).toEqual([[6], [7], [8]]);
+  now += 60000;
+  await tracker.poll();
+  expect(attempts.at(-1)).toEqual([5]);
+  now += 60000;
+  const beforeHealthyPolls = attempts.length;
+  for (let index = 0; index < 7; index++) await tracker.poll();
+  expect(attempts.slice(beforeHealthyPolls).flat().sort()).toEqual([1, 2, 3, 4, 6, 7, 8]);
+  now += 59999;
+  await tracker.poll();
+  expect(attempts.at(-1)).not.toEqual([5]);
+  now++;
+  oversizedNumber = 0;
+  await tracker.poll();
+  expect(attempts.at(-1)).toEqual([5]);
+  expect(tracker.readAttentionChecks(oversized.repository, oversized.path)?.requiredChecks).toBe(
+    "failure",
+  );
+  now += 120000;
+  oversizedNumber = 5;
+  const beforeNewFailure = attempts.length;
+  for (let index = 0; index < 8; index++) await tracker.poll();
+  expect(attempts.slice(beforeNewFailure).filter((attempt) => attempt.includes(5))).toEqual([[5]]);
+  now += 60000;
+  await tracker.poll();
+  expect(attempts.at(-1)).toEqual([5]);
 });
 
 it("keeps repository cadence across chunks with active, settled and absent PRs", async () => {

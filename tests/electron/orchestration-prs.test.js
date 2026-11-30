@@ -463,10 +463,17 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
       requiredStatusChecks: [
         { context: "build", app: null },
         { context: "verify", app: { databaseId: 42, slug: "fixture-ci" } },
-        { context: "verify", app: { databaseId: 43, slug: "other-ci" } },
       ],
     },
-    rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+    rules: {
+      pageInfo: { hasNextPage: false },
+      nodes: [
+        {
+          type: "REQUIRED_STATUS_CHECKS",
+          parameters: { requiredStatusChecks: [{ context: "verify", integrationId: 43 }] },
+        },
+      ],
+    },
   };
   const publishChecks = (verified) =>
     writeFile(
@@ -481,14 +488,15 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
             isRequired: false,
             state: "EXPECTED",
           },
+          {
+            __typename: "StatusContext",
+            context: "verify",
+            isRequired: true,
+            state: "SUCCESS",
+            creator: { __typename: "Bot", login: "fixture-ci[bot]" },
+          },
           ...(verified
-            ? ["fixture-ci", "other-ci"].map((login) => ({
-                __typename: "StatusContext",
-                context: "verify",
-                isRequired: true,
-                state: "SUCCESS",
-                creator: { __typename: "Bot", login },
-              }))
+            ? [{ ...completed("verify"), checkSuite: { app: { databaseId: 43 } } }]
             : []),
         ],
       }),
@@ -643,13 +651,13 @@ test("board pull requests show running failed and passed checks through fixture 
   await expect
     .poll(() => app.evaluate(() => globalThis.forgeOpened))
     .toEqual(["https://github.com/fixture/offline/pull/340"]);
-  const transition = async (bucket) => {
+  const transition = async (fixture) => {
     await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: false }));
     await expect(page.locator(".pull-request")).toHaveCount(0);
-    await writeFile(state, JSON.stringify({ checks: [{ bucket }] }));
+    await writeFile(state, JSON.stringify(fixture));
     await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: true }));
   };
-  await transition("fail");
+  await transition({ checks: [{ bucket: "fail" }] });
   await expect(
     page.getByRole("button", { name: "Pull request #340 · failed", exact: true }),
   ).toBeVisible();
@@ -658,7 +666,22 @@ test("board pull requests show running failed and passed checks through fixture 
     .toEqual([{ title: "Pull request #340", body: "1 checks failed" }]);
   await app.evaluate(() => globalThis.lastForgeNotice.emit("click"));
   await expect(page.locator(".worktree-row .tree-name:focus")).toContainText("child-one");
-  await transition("pass");
+  const contexts = Array.from({ length: 53 }, (_, index) => ({
+    __typename: "StatusContext",
+    context: `check-${index}`,
+    isRequired: true,
+    state: "SUCCESS",
+  }));
+  await transition({
+    contexts,
+    pr: {
+      foomRequiredCheckPolicy: {
+        refUpdateRule: { requiredStatusCheckContexts: contexts.map((check) => check.context) },
+        branchProtectionRule: null,
+        rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+      },
+    },
+  });
   await expect(
     page.getByRole("button", { name: "Pull request #340 · passed", exact: true }),
   ).toBeVisible();
@@ -668,7 +691,7 @@ test("board pull requests show running failed and passed checks through fixture 
     .getByRole("button", { name: /^Actions for/ })
     .click();
   await expect(page.getByText("#340 · Fixture pull request", { exact: true })).toBeVisible();
-  await expect(page.getByText("1 passed · 0 failed · 0 running", { exact: true })).toBeVisible();
+  await expect(page.getByText("53 passed · 0 failed · 0 running", { exact: true })).toBeVisible();
   await expect(page.getByText("Required checks", { exact: true })).toBeVisible();
   await expect(page.getByText("success", { exact: true })).toBeVisible();
   if (process.env.FOOM_FORGE_SCREENSHOTS) {

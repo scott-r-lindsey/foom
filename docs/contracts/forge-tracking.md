@@ -99,10 +99,12 @@ and its compatibility fallback remain available for adoption.
 
 Polls run every 20 seconds while checks run or are unknown, every two minutes when
 settled, and every ten minutes when no PR matches. Failed repository reads retain
-60, 120, 240, 480 and 600-second backoff. Polling is serial, with one repository
-per scheduler tick and no overlapping processes. Sleep and screen lock pause it;
-both must clear before resuming. Agent idle and exit transitions request an immediate
-read. Main validates checkout identity and branch before polling; removal or
+60, 120, 240, 480 and 600-second backoff. An oversized batch retries a smaller
+prefix on the next tick. If a single PR exceeds the output cap, its retry follows
+that backoff independently of healthy PRs. Only a successful sample of that PR
+resets its failure count. Polling is serial, with one repository per scheduler
+tick and no overlapping processes. Sleep and screen lock pause polling until
+both clear. Agent idle and exit transitions request an immediate read. Main validates checkout identity and branch before polling; removal or
 replacement retires observations. Shutdown stops polling. Tracking remains bounded
 to 1,000 checkouts and command output to 256 KiB.
 
@@ -135,17 +137,15 @@ PRs, the same batch reads the target branch's protection and active ruleset
 status-check requirements. A required context that has yet to publish counts as
 pending on the board and in the conclusion used by review automation. The
 required-only conclusion and attention can settle even if an optional row has
-no usable board count. For a legacy commit status with an identified bot, Foom
-matches the creator login to the configured GitHub App slug when the policy
-provides one. When either side lacks a comparable app identity, Foom accepts
-a published status with the configured context name that GitHub marks required,
-including when several pins share that name. Incomplete reported policy evidence
-yields an unknown conclusion. A single-PR lookup or a manifest
-without policy evidence can still report the observed check conclusion for
-ordinary session metadata. GitLab uses its verified head pipeline. Raw terminal
-pipeline states and required check conclusion identities stay in main and can
-wake attention waits even when the public conclusion and board totals stay the
-same.
+no usable board count. Foom uses the names from the base ref's update rule
+when classic protection is hidden. A legacy commit status satisfies a pinned
+context when GitHub marks it required and its bot login matches the configured
+GitHub App slug. A pin without a confirmed app match stays pending. If the
+configured policy cannot be determined, Foom uses the verified rollup's required
+flags for the conclusion and counts all observed checks for the board. GitLab
+uses its verified head pipeline. Raw terminal pipeline states and required check
+conclusion identities stay in main and can wake attention waits even when the
+public conclusion and board totals stay the same.
 
 Each exit records the tracker's main-only request clock. Close evidence must come
 from a request started after that marker as well as settling the latest recheck.

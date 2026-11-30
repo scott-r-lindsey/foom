@@ -143,18 +143,15 @@ function parseManifestBatch(
       match.number === undefined
         ? "unknown"
         : reduceForgeChecks(row, plan.checks, pr.headSha, pr.number);
-    let counts = checkCounts(row, plan.checks, pr.headSha, pr.number);
+    const counts = checkCounts(row, plan.checks, pr.headSha, pr.number);
     const policy =
       pr.state === "OPEN" && match.number !== undefined && manifest.checks.meaning === "required";
-    const policyReported = policy && forgeValue(row, ["foomRequiredCheckPolicy"]) !== undefined;
     const progress =
-      policyReported && observedChecks !== "unknown"
+      policy && observedChecks !== "unknown"
         ? requiredContextProgress(row, plan.checks, pr.headSha, pr.number)
         : undefined;
-    const requiredChecks =
-      progress?.requiredChecks ?? (policyReported ? "unknown" : observedChecks);
+    const requiredChecks = progress?.requiredChecks ?? observedChecks;
     if (counts && progress) counts.pending += progress.missing;
-    else if (policyReported && !progress) counts = null;
 
     let conclusionSet = progress?.conclusionSet;
     if (

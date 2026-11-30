@@ -34,6 +34,7 @@ interface Entry extends ForgeWorktree {
   readonly observationWaiters: Map<symbol, number>;
   followUp?: boolean;
   batchLimit?: number;
+  batchOutputLimited?: true;
   remote?: string;
   number?: number;
   pr?: PullRequest;
@@ -244,11 +245,13 @@ export class ForgeTracking {
         pr,
         remote,
         available: true,
+        failures: 0,
         refresh: entry.refresh + 1,
         due: 0,
       };
       delete bound.board;
       delete bound.routedHost;
+      delete bound.batchOutputLimited;
       this.entries.set(path, bound);
       this.changed();
       await this.save();
@@ -275,6 +278,8 @@ export class ForgeTracking {
       delete entry.restored;
       delete entry.followUp;
       delete entry.batchLimit;
+      delete entry.batchOutputLimited;
+      entry.failures = 0;
       entry.due = 0;
     }
     this.changed();
@@ -344,6 +349,8 @@ export class ForgeTracking {
       (entry.restored && entry.binding === undefined && !provider.acceptLegacyBinding)
     ) {
       delete entry.batchLimit;
+      delete entry.batchOutputLimited;
+      entry.failures = 0;
       delete entry.number;
       delete entry.prBranch;
       delete entry.pr;
@@ -712,7 +719,8 @@ export class ForgeTracking {
         this.entries.get(entry.path) === entry &&
         entry.repository === repository &&
         (entry.orchestrator || this.enabled) &&
-        !this.remoteRetryDeferred(entry),
+        !this.remoteRetryDeferred(entry) &&
+        (!entry.batchOutputLimited || entry.due <= this.now()),
     );
     const rows: Entry[] = [];
     for (const entry of candidates) {
@@ -730,6 +738,8 @@ export class ForgeTracking {
       }
       if (entry.remote !== undefined && entry.remote !== remote) {
         delete entry.batchLimit;
+        delete entry.batchOutputLimited;
+        entry.failures = 0;
         delete entry.number;
         delete entry.prBranch;
         delete entry.pr;
@@ -813,10 +823,6 @@ export class ForgeTracking {
     // A singleton that cannot fit must not starve other PRs. Other failures
     // retain repository-wide backoff and hide every stale observation.
     const affected = outputLimited ? selected : rows;
-    const failures = result
-      ? 0
-      : Math.min(Math.max(...affected.map((entry) => entry.failures)) + 1, 5);
-    for (const entry of affected) entry.failures = failures;
     for (const entry of result ? selected : affected) {
       if (this.entries.get(entry.path) !== entry || (!this.enabled && !entry.orchestrator))
         continue;
@@ -833,6 +839,13 @@ export class ForgeTracking {
         this.entries.get(entry.path) !== entry
       )
         continue;
+      if (result && valid) {
+        entry.failures = 0;
+        delete entry.batchOutputLimited;
+      } else if (!result) {
+        entry.failures = Math.min(entry.failures + 1, 5);
+        if (outputLimited) entry.batchOutputLimited = true;
+      }
       const pr = valid ? result?.get(entry.prBranch ?? entry.branch) : undefined;
       const old = entry.board;
       const oldHead = entry.pr?.headSha;

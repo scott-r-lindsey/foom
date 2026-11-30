@@ -68,21 +68,24 @@ function requiredContexts(base: unknown) {
     )
       return undefined;
   }
-  // The non-admin view can reveal contexts hidden from the full protection rule.
-  // It cannot attest the app, so disagreement leaves settlement unknown.
+  // Use names exposed by the non-admin view when classic protection is hidden.
+  // Keep any stronger app pins already supplied by the ruleset.
+  const names = new Set([...contexts.values()].map(({ name }) => name));
   const updateRule = forgeValue(base, ["refUpdateRule"]);
   if (updateRule !== null) {
-    const names = forgeValue(updateRule, ["requiredStatusCheckContexts"]);
-    const configured = new Set([...contexts.values()].map(({ name }) => name));
-    if (
-      names !== null &&
-      (!Array.isArray(names) ||
-        names.length > 100 ||
-        names.some((name: unknown) => typeof name !== "string" || !configured.has(name)))
-    )
-      return undefined;
+    const reported = forgeValue(updateRule, ["requiredStatusCheckContexts"]);
+    if (reported !== null) {
+      if (!Array.isArray(reported) || reported.length > 100) return undefined;
+      for (const name of reported) {
+        if (typeof name !== "string" || !name || name.length > 1024) return undefined;
+        if (names.has(name)) continue;
+        if (protection !== null || contexts.size >= 100) return undefined;
+        contexts.set(JSON.stringify([name, null]), { name, app: null });
+        names.add(name);
+      }
+    }
   }
-  return { contexts, appSlugs };
+  return { contexts, appSlugs, names };
 }
 
 /** Settle only required checks, including configured contexts absent from the head. */
@@ -97,7 +100,7 @@ export function requiredContextProgress(
   const policy = requiredContexts(forgeValue(row, ["foomRequiredCheckPolicy"]));
   const required = result.required;
   if (!policy || !required) return undefined;
-  const { contexts, appSlugs } = policy;
+  const { contexts, appSlugs, names } = policy;
   const rows = forgeValue(row, result.rows);
   const items = result.nullAt && forgeValue(row, result.nullAt) === null ? [] : rows;
   if (!Array.isArray(items)) return undefined;
@@ -121,9 +124,11 @@ export function requiredContextProgress(
       !checkRun && forgeValue(creator, ["__typename"]) === "Bot" && typeof login === "string"
         ? appSlug(login.toLowerCase().replace(/\[bot\]$/u, ""))
         : undefined;
-    return [{ item, name, app, slug, legacy: !checkRun }];
+    return [{ item, name, app, slug }];
   });
-  const accounted = new Set<unknown>();
+  // An unexpected required name makes the policy incomplete. A known name
+  // with an unverified app can still leave its configured pin pending.
+  if (observed.some(({ name }) => typeof name !== "string" || !names.has(name))) return undefined;
   let missing = 0;
   let pending = false;
   let failed = false;
@@ -133,14 +138,10 @@ export function requiredContextProgress(
     const eligible = observed.filter(
       (check) =>
         check.name === name &&
-        (app === null ||
-          check.app === app ||
-          // GitHub marks the status required, but may omit a comparable app identity.
-          (check.legacy && (!slug || !check.slug || check.slug === slug))),
+        (app === null || check.app === app || (slug !== undefined && check.slug === slug)),
     );
     if (eligible.length === 0) missing++;
     for (const { item } of eligible) {
-      accounted.add(item);
       const conclusion = reduceForgeChecks([item], itemResult, head, number);
       if (conclusion === "unknown" || conclusion === "none") return undefined;
       pending ||= conclusion === "pending";
@@ -154,8 +155,6 @@ export function requiredContextProgress(
       );
     }
   }
-  // A required row absent from the configured set means the policy is incomplete.
-  if (accounted.size !== observed.length) return undefined;
   if (missing || pending) return { missing, requiredChecks: "pending" };
   if (failed) {
     const conclusionSet = createHash("sha256")
