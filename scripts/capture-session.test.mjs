@@ -72,8 +72,28 @@ def intercept(pid, sig):
             raise RuntimeError(result.stderr)
     kill(pid, sig)
 
+def assert_reaped():
+    # Check inside the subreaper before exiting would reparent its children.
+    # Reap any leftover zombies so a failing test does not leave them behind.
+    unreaped = []
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            break
+        if pid == 0:
+            raise RuntimeError("capture supervisor left a live child")
+        unreaped.append(pid)
+    if unreaped:
+        raise RuntimeError(f"capture supervisor left unreaped children: {unreaped}")
+
 os.kill = intercept
-runpy.run_path(supervisor, run_name="__main__")
+try:
+    runpy.run_path(supervisor, run_name="__main__")
+except SystemExit as result:
+    if result.code == 0:
+        assert_reaped()
+    raise
 `;
 
 async function stopFixtureProcesses(registry, directory, env = process.env, signal) {
