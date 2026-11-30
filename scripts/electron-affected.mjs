@@ -137,7 +137,11 @@ export function runCI({ env = process.env, run = spawnSync } = {}) {
     throw new Error("Invalid FOOM_CI_ELECTRON_SUITES: expected a JSON array of suite filenames");
   if (suites.length > 0 && env.FOOM_ELECTRON_SHARD !== "1/1")
     throw new Error("Affected CI runs require shard 1/1");
-  const args = ["scripts/electron-tests.mjs", ...suites.map((suite) => `--suite=${suite}`)];
+  const args = [
+    "scripts/electron-tests.mjs",
+    "--shared-ci-build",
+    ...suites.map((suite) => `--suite=${suite}`),
+  ];
   console.info(`CI Electron: ${suites.length > 0 ? suites.join(", ") : "full suite"}.`);
   const result = run(process.execPath, args, { stdio: "inherit", env });
   if (result.error) throw result.error;

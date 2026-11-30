@@ -242,6 +242,7 @@ test("CI runner forwards exact suites and shard environment, and fails closed on
           assert.equal(command, process.execPath);
           assert.deepEqual(args, [
             "scripts/electron-tests.mjs",
+            "--shared-ci-build",
             ...suites.map((suite) => `--suite=${suite}`),
           ]);
           assert.equal(options.env, env);
@@ -297,6 +298,8 @@ test("workflow Electron env reaches the real CI entry through the package script
       args: process.argv.slice(2),
       shard: process.env.FOOM_ELECTRON_SHARD,
       suites: process.env.FOOM_CI_ELECTRON_SUITES,
+      receipt: process.env.FOOM_CI_ELECTRON_BUILD_RECEIPT,
+      buildDirectory: process.env.FOOM_CI_ELECTRON_BUILD_DIR,
       session: process.env.FOOM_CONTROL_TOKEN,
     }));
   `,
@@ -305,11 +308,14 @@ test("workflow Electron env reaches the real CI entry through the package script
   const desktop = workflow.split("\n  desktop-linux:\n")[1].split("\n  desktop-windows:\n")[0];
   const bindings = [
     ...desktop
-      .split("    env: &electron_env\n")[1]
+      .split("    env:\n")[1]
       .split("    steps: &electron_steps\n")[0]
       .matchAll(/ {6}(FOOM_[A-Z_]+): \$\{\{ (.*?) \}\}/g),
   ];
-  assert.equal(bindings.length, 2);
+  assert.equal(bindings.length, 3);
+  const [, buildDirectory] = desktop.match(
+    /FOOM_CI_ELECTRON_BUILD_DIR: (\$\{\{ runner\.temp \}\}\/electron-build)/,
+  );
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const [node, ...scripts] = manifest.scripts["test:electron:affected"].split(" ");
   assert.equal(node, "node");
@@ -333,16 +339,22 @@ test("workflow Electron env reaches the real CI entry through the package script
     for (const [, name, expression] of bindings) {
       env[name] = runInNewContext(expression, {
         matrix: { shard },
-        needs: { changes: { outputs: { electron_suites: JSON.stringify(suites) } } },
+        needs: {
+          changes: { outputs: { electron_suites: JSON.stringify(suites) } },
+          platform: { outputs: { electron_build_receipt: "fixture-receipt" } },
+        },
       });
     }
+    env.FOOM_CI_ELECTRON_BUILD_DIR = buildDirectory.replace("${{ runner.temp }}", root);
     env.FOOM_CONTROL_TOKEN = "fixture-session-must-be-stripped";
     const result = run(env);
     assert.equal(result.status, 0, result.output);
     assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), {
-      args: suites.map((suite) => `--suite=${suite}`),
+      args: ["--shared-ci-build", ...suites.map((suite) => `--suite=${suite}`)],
       shard,
       suites: JSON.stringify(suites),
+      receipt: "fixture-receipt",
+      buildDirectory: `${root}/electron-build`,
     });
     for (const invalid of [undefined, "", "broken", "null", "{}", "[1]", '["../a.test.js"]']) {
       const invalidEnv = { ...env };

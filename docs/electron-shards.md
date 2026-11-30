@@ -7,11 +7,11 @@ runs the full matrix unless CI verifies a completed full run for the same head S
 base and workflow file. `tests/electron/shard-plan.json`
 stores assignments keyed by shard count and the CI count for each platform; `test-shard.js` hashes new or renamed tests,
 and all tests at unplanned shard counts. With no shard setting the full suite runs.
-Native checks, packaging and packaged smoke run sequentially in one independent
-companion job per platform after all host builds succeed. Linux and Windows
-Electron and all host builds can start as soon as change detection finishes.
-macOS Electron and macOS native checks and packaging wait for all Linux
-Electron shards to succeed.
+Host builds start after change detection. Each platform's companion job waits
+for all host builds, produces one shared development build, then runs native
+checks, packaging and packaged smoke in sequence. The Electron shards wait for
+their platform's companion and verify its build before starting. macOS Electron
+and the macOS companion also wait for all Linux Electron shards to succeed.
 The Quality gate requires all nineteen Electron jobs, host builds and all three
 packaging jobs. Draft quality gate requires the selected Electron jobs and the
 same host build and packaging jobs.
