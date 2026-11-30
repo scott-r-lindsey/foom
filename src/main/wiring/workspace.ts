@@ -12,6 +12,7 @@ import { ControlRuntime } from "../control/runtime";
 import { VerdictLog } from "../evaluator/verdict-log";
 import {
   decisionPreview,
+  decisionPreviewPlacement,
   previewBackend,
   resolveDecisionDocument,
 } from "../previews/control-backend";
@@ -105,6 +106,10 @@ export async function initializeWorkspace(
     }
     let controlRuntime: ControlRuntime | undefined;
     const renderDecisionPreview = decisionPreview();
+    const placeDecisionPreview = decisionPreviewPlacement(
+      wiring.previewHosts,
+      wiring.previewPlacements,
+    );
     const forge = await ForgeTracking.open(
       app.getPath("userData"),
       async (tree, orchestrator) => {
@@ -291,15 +296,9 @@ export async function initializeWorkspace(
                     )?.path;
               if (!root) return null;
               if (windowId === undefined) return renderDecisionPreview(root, preview.path);
-              const host = wiring.previewHosts.get(windowId);
-              const placement = wiring.previewPlacements.get(windowId);
-              if (!host || !placement) return null;
               const document = await resolveDecisionDocument(root, preview.path);
               if (!document) return null;
-              const existing = host.decisionEntry(document.root, document.relative);
-              if (!existing && host.registry.records.size >= 256) return null;
-              const id = existing ?? (await host.open(document.root, document.relative));
-              return (await placement.place(id)) === "sidebar" ? null : id;
+              return placeDecisionPreview(windowId, document.root, document.relative);
             },
           },
           wiring.workspace.dispatcherHost,

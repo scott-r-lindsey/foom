@@ -644,17 +644,34 @@ process.stdout.write("FOOM_AGENT_READY`,
       name: "Open full-size preview of document.html",
     });
     await pill(2).click();
-    await documentPreview.click();
     const documentTiles = page.locator("[data-preview-id]").filter({ hasText: "document.html" });
+    await expect(documentTiles).toHaveCount(0);
+    const concurrentOpens = await page.evaluate(
+      (post) =>
+        Promise.all([
+          window.desktop.messageBoard.openPreview({ post, index: 0 }),
+          window.desktop.messageBoard.openPreview({ post, index: 0 }),
+        ]),
+      previewPost,
+    );
+    assert.deepEqual(concurrentOpens, [true, true]);
+    await expect(documentTiles).toHaveCount(1);
     const firstTile = documentTiles.first();
-    await expect(firstTile).toHaveCount(1);
     const firstId = await firstTile.getAttribute("data-preview-id");
+    const registeredIds = await page.evaluate(async () =>
+      (await window.desktop.sidebarInventory()).previews
+        .filter((preview) => preview.relativePath === "document.html")
+        .map((preview) => preview.id),
+    );
+    assert.deepEqual(registeredIds, [firstId]);
     await pollPreviewContents(app, firstId, "window.attemptedPopup", {
       requireAttached: false,
     }).toBe(true);
+    await documentPreview.click();
     assert.equal(await page.evaluate(() => document.hasFocus()), true);
     await expect(documentPreview).toBeFocused();
     await expect(parentTile).toHaveAttribute("data-maximized", "false");
+    await expect(documentTiles).toHaveCount(1);
     await hide.click();
     await expect(dialog).toBeHidden();
     await expect(firstTile).toHaveAttribute("data-behind", "false");

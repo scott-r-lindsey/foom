@@ -1,7 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { BrowserWindow } from "electron";
-import { canonicalRoot, documentPathname, resolveDocument } from "./contained-files";
+import {
+  canonicalRoot,
+  documentPathname,
+  resolveDocument,
+  type CanonicalRoot,
+} from "./contained-files";
 import { createPartition, previewPreferences } from "./partition";
 import type { PreviewBackend } from "../control/previews";
 import { ControlError } from "../../shared/control-validation";
@@ -63,6 +68,38 @@ export async function resolveDecisionDocument(root: string, path: string) {
     document.root.ino === expected.ino
     ? document
     : null;
+}
+
+/** Share registration and placement while the same decision document is opening. */
+export function decisionPreviewPlacement(
+  hosts: ReadonlyMap<number, Pick<PreviewHost, "decisionEntry" | "open" | "registry">>,
+  placements: ReadonlyMap<number, Pick<PreviewPlacement, "place">>,
+) {
+  const pending = new Map<string, Promise<string | null>>();
+  return (windowId: number, root: CanonicalRoot, relativePath: string): Promise<string | null> => {
+    const host = hosts.get(windowId);
+    const placement = placements.get(windowId);
+    if (!host || !placement) return Promise.resolve(null);
+    const key = JSON.stringify([
+      windowId,
+      root.path,
+      String(root.dev),
+      String(root.ino),
+      relativePath,
+    ]);
+    const opening = pending.get(key);
+    if (opening) return opening;
+    const result = (async () => {
+      const existing = host.decisionEntry(root, relativePath);
+      if (!existing && host.registry.records.size >= 256) return null;
+      const id = existing ?? (await host.open(root, relativePath));
+      return (await placement.place(id)) === "sidebar" ? null : id;
+    })().finally(() => {
+      pending.delete(key);
+    });
+    pending.set(key, result);
+    return result;
+  };
 }
 
 /** Only this raster leaves the preview partition. The board never embeds active content. */

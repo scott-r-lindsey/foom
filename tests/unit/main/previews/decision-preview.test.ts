@@ -2,6 +2,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import type { PreviewHost } from "../../../../src/main/previews/host";
+import type { PreviewPlacement } from "../../../../src/main/previews/placement";
+import { PreviewRegistry } from "../../../../src/main/previews/registry";
 
 const capture = vi.hoisted(() => ({
   options: vi.fn<(options: unknown) => void>(),
@@ -43,7 +46,87 @@ vi.mock("../../../../src/main/previews/partition", () => ({
   previewPreferences: () => ({ sandbox: true, contextIsolation: true }),
 }));
 
-import { decisionPreview } from "../../../../src/main/previews/control-backend";
+import {
+  decisionPreview,
+  decisionPreviewPlacement,
+} from "../../../../src/main/previews/control-backend";
+
+it("shares an open and its placement within one board and checkout identity", async () => {
+  const root = { path: "/checkout", dev: 1n, ino: 2n };
+  const registration = Promise.withResolvers<string>();
+  const placement = Promise.withResolvers<"column">();
+  const host = {
+    decisionEntry: vi.fn<() => string | undefined>(),
+    registry: new PreviewRegistry("unused"),
+    open: vi
+      .fn<PreviewHost["open"]>()
+      .mockReturnValueOnce(registration.promise)
+      .mockResolvedValue("replaced-root"),
+  };
+  const place = vi
+    .fn<PreviewPlacement["place"]>()
+    .mockReturnValueOnce(placement.promise)
+    .mockResolvedValue("existing");
+  const secondHost = {
+    ...host,
+    open: vi.fn<PreviewHost["open"]>().mockResolvedValue("other-board"),
+  };
+  const open = decisionPreviewPlacement(
+    new Map([
+      [1, host],
+      [2, secondHost],
+    ]),
+    new Map([
+      [1, { place }],
+      [2, { place: vi.fn<PreviewPlacement["place"]>().mockResolvedValue("column") }],
+    ]),
+  );
+
+  const opening = open(1, root, "preview.html");
+  expect(open(1, { ...root }, "preview.html")).toBe(opening);
+  expect(host.open).toHaveBeenCalledExactlyOnceWith(root, "preview.html");
+  registration.resolve("original");
+  await Promise.resolve();
+  expect(place).toHaveBeenCalledExactlyOnceWith("original");
+  expect(open(1, root, "preview.html")).toBe(opening);
+  await expect(open(1, { ...root, ino: 3n }, "preview.html")).resolves.toBe("replaced-root");
+  await expect(open(2, root, "preview.html")).resolves.toBe("other-board");
+  placement.resolve("column");
+  await expect(opening).resolves.toBe("original");
+
+  host.decisionEntry.mockReturnValue("original");
+  await expect(open(1, root, "preview.html")).resolves.toBe("original");
+  expect(place).toHaveBeenLastCalledWith("original");
+  expect(host.open).toHaveBeenCalledTimes(2);
+});
+
+it("releases a refused decision opening so a later request can retry", async () => {
+  const root = { path: "/checkout", dev: 1n, ino: 2n };
+  const registry = new PreviewRegistry("unused");
+  const host = {
+    decisionEntry: vi.fn<() => string | undefined>(),
+    registry,
+    open: vi
+      .fn<PreviewHost["open"]>()
+      .mockRejectedValueOnce(new Error("save failed"))
+      .mockResolvedValue("ready"),
+  };
+  const place = vi
+    .fn<PreviewPlacement["place"]>()
+    .mockResolvedValueOnce("sidebar")
+    .mockResolvedValue("existing");
+  const open = decisionPreviewPlacement(new Map([[1, host]]), new Map([[1, { place }]]));
+
+  await expect(open(2, root, "preview.html")).resolves.toBeNull();
+  await expect(open(1, root, "preview.html")).rejects.toThrow("save failed");
+  expect(place).not.toHaveBeenCalled();
+  await expect(open(1, root, "preview.html")).resolves.toBeNull();
+  for (let index = 0; index < 256; index++) registry.add(root.path, "preview.html");
+  await expect(open(1, root, "preview.html")).resolves.toBeNull();
+  host.decisionEntry.mockReturnValue("ready");
+  await expect(open(1, root, "preview.html")).resolves.toBe("ready");
+  expect(host.open).toHaveBeenCalledTimes(2);
+});
 
 it("captures a contained read-only preview and releases the native window and protocol", async () => {
   const root = await mkdtemp(join(tmpdir(), "foom-decision-preview-"));
