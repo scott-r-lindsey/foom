@@ -15,6 +15,7 @@ const {
   boardPage,
   approvalPage,
   clickApproval,
+  confirmationPage,
   launchApp,
   openSettingsScreen,
   removeAfterApps,
@@ -601,7 +602,15 @@ process.stdout.write("FOOM_AGENT_READY`,
     await sharp(dense, { raw: { width: 1200, height: 607, channels: 3 } })
       .png()
       .toFile(path.join(repo, "dense.png"));
-    await writeFile(path.join(repo, "document.html"), '<a href="/escape.html">Related page</a>');
+    await writeFile(
+      path.join(repo, "document.html"),
+      `<a href="/escape.html">Related page</a>
+      <a id="external" href="https://example.invalid/decision-link">External page</a>
+      <script>
+        window.open("https://example.invalid/decision-startup");
+        window.attemptedPopup = true;
+      </script>`,
+    );
     const regressions = await control("board_post", {
       to: [repositoryId],
       title: "Preview files",
@@ -628,12 +637,22 @@ process.stdout.write("FOOM_AGENT_READY`,
     const documentTiles = page.locator("[data-preview-id]").filter({ hasText: "document.html" });
     const firstTile = documentTiles.first();
     await expect(firstTile).toHaveCount(1);
+    const firstId = await firstTile.getAttribute("data-preview-id");
+    await pollPreviewContents(app, firstId, "window.attemptedPopup", {
+      requireAttached: false,
+    }).toBe(true);
+    assert.equal(await page.evaluate(() => document.hasFocus()), true);
     await expect(documentPreview).toBeFocused();
     await expect(parentTile).toHaveAttribute("data-maximized", "false");
     await hide.click();
     await expect(firstTile).toHaveAttribute("data-behind", "false");
-    const firstId = await firstTile.getAttribute("data-preview-id");
     await pollPreviewContents(app, firstId, "location.pathname").toBe("/document.html");
+    await previewContents(app, firstId, "document.querySelector('#external').click()");
+    const popup = await confirmationPage(app, /^Open this link/);
+    await expect(
+      popup.getByText("https://example.invalid/decision-link", { exact: true }),
+    ).toBeVisible();
+    await popup.getByRole("button", { name: "Cancel", exact: true }).click();
     await previewContents(app, firstId, "document.querySelector('a').click()");
     await pollPreviewContents(app, firstId, "location.pathname").toBe("/escape.html");
 

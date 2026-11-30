@@ -69,7 +69,7 @@ test("only reuses a decision entry while it targets the requested document", asy
   f.registry.add("/other", "a.html");
   expect(f.host.decisionEntry(root, "a.html")).toBeUndefined();
   const dormant = f.registry.add(f.root, "a.html");
-  expect(f.host.decisionEntry(root, "a.html")).toBe(dormant.id);
+  expect(f.host.decisionEntry(root, "a.html")).toBeUndefined();
   f.registry.records.delete(dormant.id);
   const { id, view } = await f.open();
   expect(f.host.decisionEntry(root, "a.html")).toBe(id);

@@ -1,4 +1,6 @@
-import type { PreviewApi, PreviewSnapshot } from "../../shared/previews";
+import type { PreviewApi, PreviewCover, PreviewSnapshot } from "../../shared/previews";
+
+const decisionsCover = '.board-home[data-preview-covered="decisions"]';
 
 /** Native views cannot participate in DOM stacking. Freeze them while board UI
  * covers the tiles, including the entire drag (before a drop target exists). */
@@ -8,7 +10,7 @@ export function attachPreviewComposition(api: PreviewApi): () => void {
   const painted = new WeakMap<HTMLCanvasElement, number>();
   let disposed = false;
   // A replacement renderer must reset any cover state left by its predecessor.
-  let covered: boolean | undefined;
+  let covered: PreviewCover | undefined;
   let frame = 0;
   const acknowledge = (canvas: HTMLCanvasElement, snapshot: PreviewSnapshot) => {
     requestAnimationFrame(() =>
@@ -106,8 +108,23 @@ export function attachPreviewComposition(api: PreviewApi): () => void {
       });
     }
   };
+  const setCover = (next: PreviewCover) => {
+    if (next !== covered) {
+      covered = next;
+      void api.cover(next).catch(() => {});
+    }
+  };
   const update = () => {
     if (disposed) return;
+    setCover(
+      document.querySelector(decisionsCover)
+        ? "decisions"
+        : Boolean(
+            document.querySelector(
+              '.row-menu, .wordmark-menu[aria-expanded="true"], .board-confirmation-scrim, dialog[open], .board-home[data-dragging="true"], .board-home[data-preview-covered="true"]',
+            ),
+          ),
+    );
     // getAnimations flushes style/layout. Do not disturb unrelated panel input
     // on boards without previews (including native views represented by rows).
     const hasPreviews =
@@ -124,15 +141,6 @@ export function attachPreviewComposition(api: PreviewApi): () => void {
             animation.playState !== "finished" &&
             animation.playState !== "idle",
         );
-    const next = Boolean(
-      document.querySelector(
-        '.row-menu, .wordmark-menu[aria-expanded="true"], .board-confirmation-scrim, dialog[open], .board-home[data-dragging="true"], .board-home[data-preview-covered="true"]',
-      ),
-    );
-    if (next !== covered) {
-      covered = next;
-      void api.cover(next).catch(() => {});
-    }
     position();
     // Follow real animation completion, including cancellation/reduced motion.
     if (moving) schedule();
@@ -145,6 +153,17 @@ export function attachPreviewComposition(api: PreviewApi): () => void {
     });
   };
   const observer = new MutationObserver((records) => {
+    // Publish an explicit board cover before a modal action can start a native view.
+    if (
+      records.some(
+        ({ attributeName, target }) =>
+          attributeName === "data-preview-covered" &&
+          target instanceof Element &&
+          target.isConnected &&
+          target.matches(decisionsCover),
+      )
+    )
+      setCover("decisions");
     // Terminal paints and our own canvas styles cannot change board stacking.
     // Only inspect ancestry here: selectors/layout scans belong in the frame.
     if (

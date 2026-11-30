@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import { MARKDOWN_CSP } from "../../../../src/main/previews/policy";
-import { symlink, unlink, writeFile } from "node:fs/promises";
+import { mkdir, rename, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DialogContent } from "../../../../src/shared/confirmation";
 import { expect, test, vi } from "vitest";
 import { fake, partition, fixture } from "./host-fixture";
 import { PreviewRegistry } from "../../../../src/main/previews/registry";
 import { navigationAllowed, requestAllowed } from "../../../../src/main/previews/partition";
+import { canonicalRoot } from "../../../../src/main/previews/contained-files";
 
 test("requests and navigation admit only own origin, with data/blob only for assets", () => {
   const origin = `foom-preview://${"a".repeat(32)}`;
@@ -126,6 +127,38 @@ test("protocol requests retain the root identity captured when the preview opene
   expect(read).not.toHaveBeenCalled();
   await f.host.dispose(false);
 });
+test("decision reuse checks the root identity pinned by the existing partition", async () => {
+  const f = await fixture();
+  const checkout = join(f.root, "checkout");
+  const document = join(checkout, "review.html");
+  await mkdir(checkout);
+  await writeFile(document, "<h1>Original</h1>");
+  const original = await f.host.open(checkout, "review.html");
+  const oldServe = partition.protocol.handle.mock.lastCall?.[1];
+  if (!oldServe) throw new Error("Missing original protocol");
+
+  await rename(checkout, join(f.root, "old-checkout"));
+  await mkdir(checkout);
+  await writeFile(document, "<h1>Replacement</h1>");
+  const root = canonicalRoot(checkout);
+  const reused = f.host.decisionEntry(root, "review.html");
+  const replacement = await f.host.open(root, "review.html");
+  const newServe = partition.protocol.handle.mock.lastCall?.[1];
+  if (!newServe) throw new Error("Missing replacement protocol");
+
+  try {
+    const oldResponse = await oldServe({ url: `foom-preview://${original}/review.html` });
+    const newResponse = await newServe({ url: `foom-preview://${replacement}/review.html` });
+    expect(oldResponse.status).toBe(403);
+    expect(newResponse.status).toBe(200);
+    expect(await newResponse.text()).toContain("<h1>Replacement</h1>");
+    expect(reused).toBeUndefined();
+    expect(f.host.decisionEntry(root, "review.html")).toBe(replacement);
+  } finally {
+    await f.host.dispose(false);
+  }
+});
+
 test("external requests always confirm, drop overlapping requests and revoke on close", async () => {
   let answer: (value: boolean) => void = () => {};
   const confirm = vi.fn(
@@ -138,6 +171,10 @@ test("external requests always confirm, drop overlapping requests and revoke on 
   const { id, view } = await f.open();
   const popup = view.webContents.setWindowOpenHandler.mock.calls[0]?.[0];
   const url = "https://example.com/full?secret=visible#fragment";
+  await f.host.cover("decisions");
+  expect(popup?.({ url })).toEqual({ action: "deny" });
+  expect(confirm).not.toHaveBeenCalled();
+  await f.host.cover(false);
   expect(popup?.({ url })).toEqual({ action: "deny" });
   popup?.({ url: "http://example.com/dropped" });
   view.webContents.emit("will-frame-navigate", {

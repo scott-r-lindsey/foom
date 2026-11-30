@@ -118,7 +118,7 @@ export function createPartition(
       headers: { ...responseHeaders("text/markdown"), "content-type": "text/html; charset=utf-8" },
     });
   });
-  return { partition, setDocumentUrl };
+  return { partition, root, setDocumentUrl };
 }
 
 export function previewPreferences(partition: Electron.Session): WebPreferences {

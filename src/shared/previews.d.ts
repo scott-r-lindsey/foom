@@ -29,6 +29,8 @@ export interface PreviewNavigation {
   back: boolean;
   forward: boolean;
 }
+export type PreviewCover = boolean | "decisions";
+
 export interface PreviewApi {
   navigation?(id: string): Promise<PreviewNavigation>;
   travel?(id: string, direction: "back" | "forward"): Promise<void>;
@@ -43,7 +45,7 @@ export interface PreviewApi {
   close(id: string): Promise<void>;
   bounds(id: string, bounds: PreviewBounds): Promise<void>;
   painted(id: string, version: number): Promise<void>;
-  cover(covered: boolean): Promise<void>;
+  cover(covered: PreviewCover): Promise<void>;
   onSnapshots(callback: (snapshots: readonly PreviewSnapshot[]) => void): () => void;
 }
 

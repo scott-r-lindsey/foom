@@ -174,6 +174,7 @@ export class PreviewViewLifecycle {
       id: record.id,
       view,
       partition,
+      root: session.root,
       bounds,
       loaded: false,
       attached: false,

@@ -7,7 +7,7 @@ import type { HostedPreview } from "./hosted-preview";
 import { join } from "node:path";
 import { shell } from "electron";
 import type { BrowserWindow, WebContents } from "electron";
-import type { PreviewBounds, PreviewRecord } from "../../shared/previews";
+import type { PreviewBounds, PreviewCover, PreviewRecord } from "../../shared/previews";
 import {
   canonicalRoot,
   documentWithin,
@@ -37,6 +37,7 @@ export class PreviewHost {
   private readonly focus: PreviewFocus;
   private readonly snapshots: PreviewSnapshots;
   private readonly board: WebContents;
+  private decisionsCovered = false;
   private disposed = false;
   constructor(
     private readonly window: BrowserWindow,
@@ -165,7 +166,10 @@ export class PreviewHost {
         continue;
       const entry = this.hosted.get(record.id);
       if (
-        !entry ||
+        entry &&
+        entry.root.path === root.path &&
+        entry.root.dev === root.dev &&
+        entry.root.ino === root.ino &&
         this.lifecycle.showsUrl(
           entry,
           `foom-preview://${record.id}${documentPathname(relativePath)}`,
@@ -330,8 +334,9 @@ export class PreviewHost {
   painted(id: string, version: number): void {
     this.snapshots.painted(id, version);
   }
-  cover(covered: boolean): Promise<void> {
-    return this.snapshots.cover(covered);
+  cover(covered: PreviewCover): Promise<void> {
+    this.decisionsCovered = covered === "decisions";
+    return this.snapshots.cover(Boolean(covered));
   }
   private async review(record: PreviewRecord, content: DialogContent): Promise<boolean> {
     if (this.disposed || !this.registry.records.has(record.id) || this.confirmations.has(record.id))
@@ -352,7 +357,7 @@ export class PreviewHost {
     }
   }
   private async openExternal(record: PreviewRecord, url: string): Promise<void> {
-    if (!externalLink(url)) return;
+    if (this.decisionsCovered || !externalLink(url)) return;
     if (
       (await this.review(record, {
         title: "Open this link?",

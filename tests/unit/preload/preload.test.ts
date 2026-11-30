@@ -817,6 +817,8 @@ test("preview cover and snapshots expose only validated image pixels and geometr
   mock.invoke.mockResolvedValue(undefined);
   await api.cover(true);
   expect(mock.invoke).toHaveBeenCalledWith("preview:cover", true);
+  await api.cover("decisions");
+  expect(mock.invoke).toHaveBeenCalledWith("preview:cover", "decisions");
   const callback = vi.fn();
   const off = api.onSnapshots(callback);
   const listener = mock.on.mock.calls.find(([channel]) => channel === "preview:snapshots")?.[1];

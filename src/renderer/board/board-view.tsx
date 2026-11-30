@@ -844,7 +844,7 @@ function BoardContents({
         if (!paneInactive) boardFocusRef.current = event.target;
       }}
       data-dragging={Boolean(drag || incomingDrag)}
-      data-preview-covered={paneInactive || Boolean(decisionSession)}
+      data-preview-covered={decisionSession ? "decisions" : paneInactive}
       ref={boardRef}
       aria-label="Board"
       hidden={inactive}
