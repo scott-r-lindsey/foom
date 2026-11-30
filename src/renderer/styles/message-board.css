@@ -232,10 +232,12 @@
 }
 
 .decisions-dialog {
+  --decisions-top-margin: min(72px, 5dvh);
+  --decisions-bottom-margin: 8px;
   width: min(1200px, calc(100vw - 32px));
   max-width: none;
-  max-height: calc(100dvh - 40px);
-  margin: min(72px, 5vh) auto auto;
+  max-height: calc(100dvh - var(--decisions-top-margin) - var(--decisions-bottom-margin));
+  margin: var(--decisions-top-margin) auto var(--decisions-bottom-margin);
   padding: 0;
   background: var(--surface);
   color: var(--ink);
@@ -248,10 +250,14 @@
   background: color-mix(in srgb, var(--hole) 68%, transparent);
 }
 
+.decisions-dialog[open] {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+}
+
 .decisions-content {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 42px);
 }
 
 .decisions-content :is(header, footer) {

@@ -619,7 +619,18 @@ process.stdout.write("FOOM_AGENT_READY`,
       idempotencyKey: "decision-preview-files",
       questions: [
         { title: "Review the document?", options, preview: { path: "document.html" } },
-        { title: "Review the screenshot?", options, preview: { path: "dense.png" } },
+        {
+          title: "Review the screenshot?",
+          detail:
+            "Compare the preview with the approved layout. Check that the labels remain readable, " +
+            "the selected state is clear, and the navigation controls are visible. ".repeat(9),
+          options: [
+            ...options,
+            { id: "defer", label: "Review later" },
+            { id: "replace", label: "Use another screenshot" },
+          ],
+          preview: { path: "dense.png" },
+        },
       ],
     });
     assert.equal(regressions.status, "succeeded");
@@ -719,6 +730,41 @@ process.stdout.write("FOOM_AGENT_READY`,
     });
     assert.ok(capture.bytes <= 2 * 1024 * 1024);
     assert.ok(capture.width > 0);
+    // Use exact renderer sizes even when the native display clamps the board window.
+    const metrics = await page.context().newCDPSession(page);
+    const decisionFooter = dialog.locator("footer");
+    try {
+      for (const height of [1200, 1000, 800]) {
+        await metrics.send("Emulation.setDeviceMetricsOverride", {
+          width: 1620,
+          height,
+          deviceScaleFactor: 0,
+          mobile: false,
+        });
+        await expect
+          .poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight]))
+          .toEqual([1620, height]);
+        const bottom = await decisionFooter.evaluate(
+          (element) => element.getBoundingClientRect().bottom,
+        );
+        assert.ok(
+          bottom <= height,
+          `Decision footer ends at ${bottom}px in a ${height}px viewport`,
+        );
+        for (const button of await decisionFooter.getByRole("button").all()) {
+          await expect(button).toBeInViewport({ ratio: 1 });
+        }
+      }
+      assert.ok(
+        await dialog
+          .locator(".decisions-body")
+          .evaluate((body) => body.scrollHeight > body.clientHeight),
+        "The decision body can scroll at 800px",
+      );
+    } finally {
+      await metrics.send("Emulation.clearDeviceMetricsOverride");
+      await metrics.detach();
+    }
     await densePreview.click();
     await expect(denseTile).toHaveCount(1);
     await expect(originalDocument).toHaveCount(1);
