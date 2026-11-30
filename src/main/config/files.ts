@@ -31,8 +31,11 @@ export async function settle<T, F>(promise: Promise<T>, fallback: F): Promise<T 
   }
 }
 
-/** Reads a direct regular file without following links; null when it does not exist. */
-async function readConfigFile(path: string): Promise<Buffer | null> {
+/** Reads a direct regular file without following links. Lock reads also allow owner turnover. */
+async function readConfigFile(
+  path: string,
+  context: "config" | "lock" = "config",
+): Promise<Buffer | null> {
   const before = await lstat(path).catch((error: unknown) => {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
     throw new ThemeValidationError("$", "unreadable");
@@ -40,13 +43,26 @@ async function readConfigFile(path: string): Promise<Buffer | null> {
   if (!before) return null;
   if (!before.isFile()) throw new ThemeValidationError("$", "unsafe-file");
   if (before.size > MAX_CONFIG_FILE_BYTES) throw new ThemeValidationError("$", "too-large");
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => {
-    throw new ThemeValidationError("$", "unsafe-file");
-  });
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(
+    (error: unknown) => {
+      if (
+        context === "lock" &&
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "ENOENT"
+      )
+        return null;
+      throw new ThemeValidationError("$", "unsafe-file");
+    },
+  );
+  if (!file) return null;
   try {
     const info = await file.stat();
-    if (!info.isFile() || info.ino !== before.ino || info.dev !== before.dev)
+    if (!info.isFile()) throw new ThemeValidationError("$", "unsafe-file");
+    if (info.ino !== before.ino || info.dev !== before.dev) {
+      if (context === "lock") return null;
       throw new ThemeValidationError("$", "unsafe-file");
+    }
     const bytes = Buffer.alloc(MAX_CONFIG_FILE_BYTES + 1);
     let count = 0;
     while (count < bytes.length) {
@@ -194,7 +210,8 @@ function parseLockRecord(text: string): unknown {
 }
 
 async function staleLock(path: string): Promise<string | null> {
-  const bytes = await readConfigFile(path).catch(() => {
+  // A live owner may release the lock after our exclusive publication fails.
+  const bytes = await readConfigFile(path, "lock").catch(() => {
     throw new ApplicationError("settings-lock-corrupt");
   });
   if (!bytes) return null;

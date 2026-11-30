@@ -1,25 +1,67 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { getEventListeners, once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { build } from "esbuild";
 import { afterEach, expect, it } from "vitest";
 import { readLoginShell } from "../../../src/main/login-shell";
 
 const run = promisify(execFile);
+const nodeGuard = resolve("tests/fixtures/login-shell/guard.cjs");
+const holdNode = `require(${JSON.stringify(nodeGuard)}).holdFixture();`;
+// Share the same directory lifetime across Bash startup, metadata, and PTY input waits.
+const bashGuard = `fixture_deadline=$((SECONDS + 30))
+fixture_alive() {
+  [ -d "$HOME" ] && [ "$SECONDS" -lt "$fixture_deadline" ]
+}
+fixture_wait_for_file() {
+  until [ -f "$1" ]; do
+    fixture_alive || exit 0
+    /bin/sleep 0.01
+  done
+}
+fixture_read() {
+  local started
+  while fixture_alive; do
+    started=$SECONDS
+    # Bash 3.2 requires a whole-second timeout.
+    if IFS= read -r -t 1 unused; then return 0; fi
+    if [ "$SECONDS" -eq "$started" ]; then return 1; fi
+  done
+}
+`;
+
+function nodeArgs(...args: string[]) {
+  return ["--require", nodeGuard, ...args];
+}
+
 let directory = "";
+let cleanupDetachedRead: (() => Promise<void>) | undefined;
 afterEach(async () => {
-  if (directory) await rm(directory, { recursive: true, force: true });
+  // A timed-out hook can finish after the next test starts.
+  const fixtureDirectory = directory;
+  const cleanup = cleanupDetachedRead;
+  directory = "";
+  cleanupDetachedRead = undefined;
+  try {
+    await cleanup?.();
+  } finally {
+    if (fixtureDirectory) await rm(fixtureDirectory, { recursive: true, force: true });
+  }
 });
-async function fixture() {
-  directory = await mkdtemp(join(tmpdir(), "foom-login-shell-"));
+
+async function fixtureAt(directory: string) {
   const shell = join(directory, "fixture-shell");
   const rc = join(directory, "rc");
+  await writeFile(join(directory, "guard.sh"), bashGuard);
   await writeFile(rc, "# Isolated interactive startup\n");
   await writeFile(
     shell,
-    `#!/bin/sh\nexec /bin/bash --noprofile --norc -ilc '. "$HOME/rc"; eval "$1"' fixture "$2"\n`,
+    `#!/bin/sh\nexec /bin/bash --noprofile --norc -ilc '. "$HOME/guard.sh" && . "$HOME/rc" && eval "$1"' fixture "$2" "$3"\n`,
     { mode: 0o700 },
   );
   return {
@@ -34,13 +76,117 @@ async function fixture() {
   };
 }
 
+async function fixture() {
+  directory = await mkdtemp(join(tmpdir(), "foom-login-shell-"));
+  return fixtureAt(directory);
+}
+
+async function liveDetachedFixtureProcesses(marker: string, env: NodeJS.ProcessEnv) {
+  const ps = spawn("/bin/ps", ["-axww", "-o", "pid=,stat=,command="], {
+    env,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const live: string[] = [];
+  // Stream the process table and retain only matching PIDs.
+  const lines = createInterface({ input: ps.stdout });
+  lines.on("line", (line) => {
+    if (!line.trimEnd().endsWith(` ${marker}`)) return;
+    const [, pid, state] = /^\s*(\d+)\s+(\S+)\s/.exec(line) ?? [];
+    if (pid && state && !state.startsWith("Z")) live.push(pid);
+  });
+  const code = await new Promise<number | null>((resolveClose, rejectClose) => {
+    ps.once("close", resolveClose);
+    ps.once("error", rejectClose);
+  });
+  expect(code, "ps exit status").toBe(0);
+  return live;
+}
+
+type DetachedFixtureMode = "timeout" | "stdout" | "stderr" | "exit" | "cleanup";
+
+async function prepareDetachedProgram(directory: string, mode: DetachedFixtureMode) {
+  const descendant = join(directory, "wait.cjs");
+  await writeFile(
+    descendant,
+    `const { writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+process.on("SIGTERM", () => {});
+require(${JSON.stringify(nodeGuard)}).holdFixture(join(__dirname, "stop"));
+writeFileSync(join(__dirname, "descendant"), process.pid + "\\n");
+`,
+  );
+  // Keep the descendant in the detached read's group and holding the output pipes.
+  const overflow =
+    mode === "stdout" || mode === "stderr"
+      ? `printf '%8192s' '' ${mode === "stderr" ? ">&2" : ""}`
+      : "";
+  const waitForDescendant =
+    mode === "timeout" || mode === "cleanup"
+      ? ""
+      : `until [ -s "$HOME/descendant" ]; do
+  fixture_alive || exit 0
+  kill -0 "$!" 2>/dev/null || exit 1
+  /bin/sleep 0.01
+done`;
+  return `set +m
+trap '' TERM
+echo $$ > "$HOME/parent" || exit 1
+"$FIXTURE_NODE" --require "$FIXTURE_NODE_GUARD" "$HOME/wait.cjs" "$2" &
+${waitForDescendant}
+${overflow}
+${mode === "exit" ? "exit 0" : "wait"}`;
+}
+
+async function detachedFixture(mode: DetachedFixtureMode) {
+  const lifetime: { closed: boolean; cleanupRead?: () => Promise<void> } = { closed: false };
+  cleanupDetachedRead = async () => {
+    lifetime.closed = true;
+    await lifetime.cleanupRead?.();
+  };
+  const directory = await mkdtemp(join(tmpdir(), "foom-login-shell-café-"));
+  try {
+    const { shell, options } = await fixtureAt(directory);
+    const program = await prepareDetachedProgram(directory, mode);
+    // A timed-out test can resume setup after afterEach has run.
+    if (lifetime.closed) throw new Error("Detached fixture closed before spawn");
+
+    // ps can replace non-ASCII path characters in its command output.
+    const marker = randomUUID();
+    const liveProcesses = () => liveDetachedFixtureProcesses(marker, options.env);
+    const result = readLoginShell(shell, ["-ilc", program, marker], {
+      ...options,
+      env: { ...options.env, FIXTURE_NODE: process.execPath, FIXTURE_NODE_GUARD: nodeGuard },
+      timeout: mode === "timeout" ? 200 : 5000,
+      maxBuffer: 4096,
+    });
+    const settled = result.catch(() => undefined);
+    lifetime.cleanupRead = async () => {
+      try {
+        // Only this fixture reads the stop file. Its old numeric PGID may belong to
+        // another session by the time the hook runs.
+        await writeFile(join(directory, "stop"), "");
+        await settled;
+        await expect
+          .poll(liveProcesses, { message: "live processes after fixture cleanup" })
+          .toEqual([]);
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    };
+    return { directory, result, liveProcesses };
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 it.skipIf(process.platform === "win32").each(["login", "probe"])(
   "%s concurrent interactive reads never stop the foreground PTY process group",
   async (mode) => {
     const { shell, options } = await fixture();
     await writeFile(
       join(directory, "rc"),
-      'printf "%s\\n" "$$" >> "$HOME/ready"\nwhile [ ! -f "$HOME/release" ]; do /bin/sleep 0.01; done\n',
+      'printf "%s\\n" "$$" >> "$HOME/ready" || exit 1\nfixture_wait_for_file "$HOME/release"\n',
     );
     const bundled = join(directory, "reader.cjs");
     await build({
@@ -59,12 +205,13 @@ it.skipIf(process.platform === "win32").each(["login", "probe"])(
       );
       await writeFile(
         join(directory, "copilot"),
-        `#!/bin/sh
+        `#!/bin/bash
 if [ "$1" = "--version" ] || [ "$1" = "--help" ]; then
-  exec /bin/bash --noprofile --norc -ic 'echo $$ >> "$HOME/metadata-ready"; while [ ! -f "$HOME/metadata-release" ]; do /bin/sleep 0.01; done; echo "GitHub Copilot CLI 1.0.95. --interactive"'
+  exec /bin/bash --noprofile --norc -ic '. "$HOME/guard.sh" || exit 1; echo $$ >> "$HOME/metadata-ready" || exit 1; fixture_wait_for_file "$HOME/metadata-release"; echo "GitHub Copilot CLI 1.0.95. --interactive"'
 fi
+. "$HOME/guard.sh" || exit 1
 printf 'FIXTURE_CLI_SCREEN\\r\\n'
-read -r unused
+fixture_read
 `,
         { mode: 0o700 },
       );
@@ -76,15 +223,20 @@ read -r unused
         "--noprofile",
         "--norc",
         "-ic",
-        '"$1" "$2" "$3" "$4" "$5"; result=$?; if [ "$result" -eq 0 ]; then exit 0; fi; read -r unused',
+        '. "$HOME/guard.sh" || exit 1; "$@"; result=$?; if [ "$result" -eq 0 ]; then exit 0; fi; fixture_read',
         "supervisor",
         process.execPath,
-        resolve("tests/fixtures/login-shell/foreground.js"),
-        bundled,
-        shell,
-        mode === "probe" ? resolve("tests/fixtures/login-shell/probe.js") : "",
+        ...nodeArgs(
+          resolve("tests/fixtures/login-shell/foreground.js"),
+          bundled,
+          shell,
+          mode === "probe" ? resolve("tests/fixtures/login-shell/probe.js") : "",
+        ),
       ],
-      { cwd: directory, env: { ...options.env, FIXTURE_PTY: resolve("node_modules/node-pty") } },
+      {
+        cwd: directory,
+        env: { ...options.env, TMPDIR: directory, FIXTURE_PTY: resolve("node_modules/node-pty") },
+      },
     );
     let output = "";
     const state = { exited: false };
@@ -148,33 +300,47 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it.skipIf(process.platform === "win32").each(["timeout", "stdout", "stderr", "exit"])(
+it.skipIf(process.platform === "win32").each(["timeout", "stdout", "stderr", "exit"] as const)(
   "kills the detached shell and descendants on %s",
   async (mode) => {
-    const { shell, options } = await fixture();
-    // Disable job control so the stubborn grandchild stays in the detached read's group.
-    const program = `set +m; trap '' TERM; /bin/sh -c 'trap "" TERM; echo $$ > "$HOME/descendant"; while :; do :; done' & echo $$ > "$HOME/parent"; while [ ! -f "$HOME/descendant" ]; do /bin/sleep 0.01; done; ${mode === "exit" ? "exit 0" : mode === "timeout" ? "wait" : `while :; do printf 'too much output\\n' ${mode === "stderr" ? ">&2" : ""}; done`}`;
-    const result = readLoginShell(shell, ["-ilc", program], {
-      ...options,
-      timeout: mode === "timeout" ? 200 : 5000,
-      maxBuffer: 4096,
-    });
-    if (mode === "exit") await expect(result).resolves.toMatchObject({ stdout: "" });
-    else await expect(result).rejects.toThrow(mode === "timeout" ? "timed out" : "output limit");
-    for (const name of ["parent", "descendant"]) {
-      const pid = Number(await readFile(join(directory, name), "utf8"));
-      // A dead orphan can briefly remain a zombie until the OS reaps it.
-      const { stdout } = await run("/bin/ps", ["-axo", "pid=,stat="], { env: options.env });
-      expect(
-        stdout
-          .trim()
-          .split("\n")
-          .some((line) => {
-            const [id, state] = line.trim().split(/\s+/);
-            return Number(id) === pid && !state?.startsWith("Z");
-          }),
-      ).toBe(false);
+    const { directory, result, liveProcesses } = await detachedFixture(mode);
+    if (mode === "timeout") {
+      // The deadline can expire before either startup PID file is written.
+      await expect(result).rejects.toThrow("timed out");
+    } else {
+      if (mode === "exit") await expect(result).resolves.toMatchObject({ stdout: "" });
+      else await expect(result).rejects.toThrow("output limit");
+      for (const name of ["parent", "descendant"]) {
+        expect(await readFile(join(directory, name), "utf8")).toMatch(/^[1-9]\d*\n$/);
+      }
     }
+    expect(await liveProcesses()).toEqual([]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "stops the live fixture without signaling a recycled process group",
+  async ({ onTestFinished }) => {
+    const { directory, result, liveProcesses } = await detachedFixture("cleanup");
+    await expect.poll(liveProcesses).toHaveLength(2);
+
+    const unrelated = spawn(
+      process.execPath,
+      nodeArgs("-e", "process.stdin.resume();"),
+      // The enclosing run directory outlives detached fixture cleanup.
+      { cwd: dirname(directory), detached: true, env: {}, stdio: ["pipe", "ignore", "ignore"] },
+    );
+    const closed = new Promise<void>((resolveClose) => unrelated.once("close", resolveClose));
+    onTestFinished(async () => {
+      // afterEach has already run. EOF lets the independent process exit normally.
+      unrelated.stdin.end();
+      await closed;
+      expect(unrelated.exitCode).toBe(0);
+      await expect(result).resolves.toMatchObject({ stdout: "" });
+    });
+    await once(unrelated, "spawn");
+    // Stand in for a recycled PGID without allocating a specific kernel PID.
+    await writeFile(join(directory, "parent"), `${String(unrelated.pid)}\n`);
   },
 );
 
@@ -184,16 +350,16 @@ it("bounds reads and reports output, exit and spawn errors on every platform", a
   expect(
     await readLoginShell(
       process.execPath,
-      ["-e", "process.stdout.write('out'); process.stderr.write('err')"],
+      nodeArgs("-e", "process.stdout.write('out'); process.stderr.write('err')"),
       options,
     ),
   ).toEqual({ stdout: "out", stderr: "err" });
   await expect(
-    readLoginShell(process.execPath, ["-e", "process.exit(2)"], options),
+    readLoginShell(process.execPath, nodeArgs("-e", "process.exit(2)"), options),
   ).rejects.toThrow("failed");
   await expect(readLoginShell(join(directory, "missing"), [], options)).rejects.toThrow();
   await expect(
-    readLoginShell(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    readLoginShell(process.execPath, nodeArgs("-e", holdNode), {
       ...options,
       timeout: 100,
     }),
@@ -202,7 +368,7 @@ it("bounds reads and reports output, exit and spawn errors on every platform", a
     await expect(
       readLoginShell(
         process.execPath,
-        ["-e", `process.${stream}.write('x'.repeat(8192))`],
+        nodeArgs("-e", `process.${stream}.write('x'.repeat(8192))`),
         options,
       ),
     ).rejects.toThrow("output limit");
@@ -217,18 +383,22 @@ it.skipIf(process.platform === "win32")(
     const script = join(directory, "fixture-read.js");
     await writeFile(
       script,
-      "require('node:fs').writeFileSync(process.argv[2], 'ready'); setInterval(() => {}, 1000);",
+      `${holdNode} require('node:fs').writeFileSync(process.argv[2], 'ready');`,
     );
     const ready = join(directory, "ready");
-    const work = readLoginShell(process.execPath, [script, ready], {
+    const work = readLoginShell(process.execPath, nodeArgs(script, ready), {
       ...options,
       signal: abort.signal,
     });
     await expect.poll(() => readFile(ready, "utf8").catch(() => "")).toBe("ready");
     abort.abort();
     await expect(work).rejects.toThrow("cancelled");
+    expect(getEventListeners(abort.signal, "abort")).toEqual([]);
     await expect(
-      readLoginShell(process.execPath, [script, ready], { ...options, signal: abort.signal }),
+      readLoginShell(process.execPath, nodeArgs(script, ready), {
+        ...options,
+        signal: abort.signal,
+      }),
     ).rejects.toThrow("cancelled");
   },
 );
@@ -245,15 +415,15 @@ it("accepts nonzero help exits without accepting timeout, overflow or signal ter
   expect(
     await readLoginShell(
       process.execPath,
-      [
+      nodeArgs(
         "-e",
         "process.stdout.write('usage'); process.stderr.write('--prompt-interactive'); process.exitCode = 2",
-      ],
+      ),
       options,
     ),
   ).toEqual({ stdout: "usage", stderr: "--prompt-interactive" });
   await expect(
-    readLoginShell(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    readLoginShell(process.execPath, nodeArgs("-e", holdNode), {
       ...options,
       timeout: 100,
     }),
@@ -262,14 +432,18 @@ it("accepts nonzero help exits without accepting timeout, overflow or signal ter
     await expect(
       readLoginShell(
         process.execPath,
-        ["-e", `process.${stream}.write('x'.repeat(8192))`],
+        nodeArgs("-e", `process.${stream}.write('x'.repeat(8192))`),
         options,
       ),
     ).rejects.toThrow("output limit");
   }
   if (process.platform !== "win32") {
     await expect(
-      readLoginShell(process.execPath, ["-e", "process.kill(process.pid, 'SIGKILL')"], options),
+      readLoginShell(
+        process.execPath,
+        nodeArgs("-e", "process.kill(process.pid, 'SIGKILL')"),
+        options,
+      ),
     ).rejects.toThrow("failed");
   }
 });
@@ -279,10 +453,10 @@ it.each(["stdout", "stderr"])(
   async (stream) => {
     directory = await mkdtemp(join(tmpdir(), "foom-invalid-help-"));
     const options = { encoding: "utf8" as const, cwd: directory, timeout: 5000, maxBuffer: 4096 };
-    const args = [
+    const args = nodeArgs(
       "-e",
       `process.${stream}.write(Buffer.from([255])); process.stderr.write(' --prompt-interactive'); process.exitCode = 2`,
-    ];
+    );
     await expect(
       readLoginShell(process.execPath, args, {
         ...options,
@@ -292,7 +466,7 @@ it.each(["stdout", "stderr"])(
     ).rejects.toThrow("Invalid login shell output");
     const legacy = await readLoginShell(
       process.execPath,
-      ["-e", `process.${stream}.write(Buffer.from([255]))`],
+      nodeArgs("-e", `process.${stream}.write(Buffer.from([255]))`),
       options,
     );
     expect(legacy[stream === "stdout" ? "stdout" : "stderr"]).toBe("\ufffd");
