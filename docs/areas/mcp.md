@@ -19,7 +19,10 @@ at dispatch. Ordinary agents can call `whoami`, `sessions`, `session_state`, `ma
 Because clients fetch tools once (#303), MCP lists the orchestration tools to every
 agent; calls without the role are refused with a message naming `whoami`, here and
 by direct invocation. This includes `read_handoff` (#1202): its catalog entry
-survives a later human role grant; every call still checks current authority.
+survives a later human role grant. Author and reviewer selectors use the live
+delegation preference on each discovery request, including for agents before
+elevation. Remote orchestrator stdio uses the provider IDs in the hub’s current
+identity response when available. Every call still checks current authority.
 
 The service reads a main-owned workspace snapshot, never a terminal tail. Sessions
 are repository-scoped, paginated by the preceding terminal ID and limited to 100

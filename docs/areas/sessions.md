@@ -57,6 +57,12 @@ Git identity before granting worktree ownership or relaunching. Credentials and 
 malformed IDs, paths, agents and duplicate terminal IDs. Unregistered repositories keep exited rows without launch authority. With restore enabled, eligible running records launch after all saved windows are shown, at most three at a time, with parents first and shared checkouts serialized. Local launches use the manual resume path and fresh credentials; remote sessions
 reattach existing daemon PTYs through [profile-scoped recovery](hosts.md#persistent-remote-sessions-757-pr-2); views attach only once the new host exists. Orchestrator re-grants additionally require the saved repository-root and parent-checkout identities to match their respective paths, supported per-launch MCP and provider restore capability (bundled Claude Code/Codex, or a valid v2 config provider declaring it); see [provider loading](providers.md#agent-provider-registry-and-manifest-approval-407) and [orchestration](../contracts/control-identity.md#identity-and-capability-model). Restoring a parent validates every owned checkout against the live Git inventory: it must still be a Foom-managed linked worktree in the parent's repository, with matching checkout identity; main, missing, foreign and replaced checkouts grant no ownership. Restored children, including already exited children, recover owned worktrees as used; legacy records without an ownership list use the child path and the host's current branch and identity. Unused owned worktrees remain launchable after restart, within the four-worktree unused budget; used worktrees cannot be launched into again. In-flight launches are saved as used to prevent reuse after an ambiguous shutdown. Restored running children still count against the configured child limit. Shutdown freezes the running records before terminating PTYs, so shutdown exits cannot overwrite the saved state.
 
+The Antigravity delegation preference applies to automatic startup launches of
+saved local children even if their parent link cannot be restored. Main checks
+the preference before launch preparation and again before spawning. A refused
+child remains dormant with its conversation ID for manual Resume. Reattaching
+an existing remote PTY does not launch a new process.
+
 An unavailable child worktree check, such as a Git timeout or unreachable SSH
 host, keeps the saved parent link and any recorded worktree identity for a later
 startup. This metadata stays private and confers no child authority while the

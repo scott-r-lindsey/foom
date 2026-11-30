@@ -271,9 +271,18 @@ export async function adoptWorktree(
           repositoryPath,
           `review-${String(number)}-${randomUUID()}`,
           { location, detachedHead: head, reviewBranch: branch },
+          () => {
+            try {
+              revalidate(undefined);
+            } catch (error) {
+              attemptedCreation = false;
+              throw error;
+            }
+          },
         );
         return { path, branch, identity: await service.launchIdentity(repositoryPath, path) };
-      } catch {
+      } catch (error) {
+        if (!attemptedCreation) throw error;
         // Creation/persistence may have succeeded before a later validation failed.
         throw new UncertainEffect();
       }
@@ -446,6 +455,7 @@ export async function createWorktree(
   repositoryPath: string,
   branch: string,
   options: CreateWorktreeOptions = {},
+  beforeAdd?: () => void,
 ): Promise<CreatedWorktree> {
   const repository = context.repository(repositoryPath);
   await context.validateBranch(repositoryPath, branch);
@@ -495,6 +505,7 @@ export async function createWorktree(
   if (options.trackOrigin && !onRemote) throw new Error("PR branch unavailable");
   if (options.trackOrigin && exists)
     await git(repository.path, ["branch", "--set-upstream-to", tracked, "--", branch]);
+  beforeAdd?.();
   const created = await prepareParent(root, path);
   // The repository namespace is retained; only slash-branch parents are candidates.
   if (location === "root") {
@@ -505,6 +516,8 @@ export async function createWorktree(
     }
   }
   try {
+    // Git is dispatched in the same turn as the final admission check.
+    beforeAdd?.();
     // The full remote ref avoids ambiguity with a local branch named like `origin/x`.
     await git(repository.path, [
       ...(options.detachedHead ? ["-c", "core.logAllRefUpdates=true"] : []),

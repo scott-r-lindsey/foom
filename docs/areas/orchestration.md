@@ -90,9 +90,12 @@ orchestrator calls share the hub's admission path, including for local and remot
 destinations. A refusal records `agent_delegation_disabled` and names the
 preference. Review effects check before reserving capacity for a new reviewer or
 resuming the author, and a refused step escalates the loop with that reason.
-Launch validation rechecks the live preference before spawning. Orchestrator
-`whoami.delegationAgents` and the control manual list provider IDs allowed by
-the preference. Provider and destination availability are checked at launch.
+A detached one-shot review rechecks the live preference immediately before
+dispatching Git's checkout creation. Launch validation checks it again before
+spawning, including during automatic restart of a saved local child.
+Orchestrator `whoami.delegationAgents`, MCP launch and review selectors, and the
+control manual list provider IDs allowed by the preference. Provider and
+destination availability are checked at launch.
 
 ## Same-session resume and re-grant (#1081)
 

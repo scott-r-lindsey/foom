@@ -19,12 +19,15 @@ let tokens: { orchestrator: string; agent: string };
 let orchestration: Orchestration;
 const rows: WorkspaceTerminal[] = [];
 let childLimit = 4;
+let blockAgyDelegation = true;
 
 beforeEach(async () => {
   rows.length = 0;
   childLimit = 4;
+  blockAgyDelegation = true;
   const host = {
     terminals: () => rows,
+    blockAgyDelegation: () => blockAgyDelegation,
     createWorktree: (_repository: string, branch: string) =>
       Promise.resolve({ path: join(repo, branch), branch, identity: branch }),
     launch: (_parent: string, _repository: string, worktree: string) => {
@@ -118,6 +121,31 @@ function client(token: string) {
     },
   };
 }
+
+it("lists the live delegation choices for the author and both reviewer selectors", async () => {
+  const parent = client(tokens.orchestrator);
+  await parent.init();
+  for (const blocked of [true, false]) {
+    blockAgyDelegation = blocked;
+    const allowed = (await parent.tool("whoami", {})).structuredContent?.["delegationAgents"];
+    const tools = object((await parent.send("tools/list"))?.result)["tools"];
+    if (!Array.isArray(tools)) throw new Error("Missing tools");
+    const properties = (name: string) =>
+      object(
+        object(
+          tools.map((tool: unknown) => object(tool)).find((tool) => tool["name"] === name)?.[
+            "inputSchema"
+          ],
+        )["properties"],
+      );
+    const launch = properties("launch");
+    expect(object(launch["agent"])["enum"]).toEqual(allowed);
+    expect(object(object(object(launch["review"])["properties"])["agent"])["enum"]).toEqual(
+      allowed,
+    );
+    expect(object(properties("review")["agent"])["enum"]).toEqual(allowed);
+  }
+});
 
 it("lists orchestration tools to agents but runs them only for the orchestrator", async () => {
   const orchestrator = client(tokens.orchestrator);

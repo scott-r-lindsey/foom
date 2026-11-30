@@ -390,7 +390,8 @@ test("remote orchestrator CLI and MCP expose only the capabilities returned by t
     .mockResolvedValueOnce(orchestratorIdentity)
     .mockResolvedValueOnce({
       ...orchestratorIdentity,
-      capabilities: ["whoami", "sessions", "handoff"],
+      capabilities: ["whoami", "sessions", "handoff", "launch", "review"],
+      delegationAgents: ["codex"],
     });
   const out = output();
   await remoteMcp(
@@ -425,6 +426,19 @@ test("remote orchestrator CLI and MCP expose only the capabilities returned by t
         expect.objectContaining({ name: "whoami" }),
         expect.objectContaining({ name: "sessions" }),
         expect.objectContaining({ name: "handoff" }),
+        {
+          name: "review",
+          inputSchema: { properties: { agent: { enum: ["codex"] } } },
+        },
+        {
+          name: "launch",
+          inputSchema: {
+            properties: {
+              agent: { enum: ["codex"] },
+              review: { properties: { agent: { enum: ["codex"] } } },
+            },
+          },
+        },
       ],
     },
   });

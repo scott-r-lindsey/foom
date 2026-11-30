@@ -105,9 +105,7 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
       service.assertActive(principal);
       if (connecting) service.mcpConnected(principal);
       if (connecting || method === "whoami") {
-        const delegationAgents = includeDelegationAgents
-          ? service.delegationAgents(principal)
-          : undefined;
+        const delegationAgents = includeDelegationAgents ? service.delegationAgents() : undefined;
         return {
           type: "identity",
           alias,

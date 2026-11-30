@@ -1,12 +1,13 @@
+import { LaunchFailure } from "../../../../src/shared/launch-failure";
 import { createWorktreeFixture } from "./worktree-git-fixture";
 import { CheckoutHolds } from "../../../../src/main/workspace/worktree-reservations";
 import { reviewExclusions } from "../../../../src/main/workspace/review-worktrees";
-import { writeFileSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { UncertainEffect } from "../../../../src/main/workspace/worktree-outcome";
 import { CleanupOwner } from "../../../../src/main/workspace/cleanup-owner";
 import type { CleanupOwnerDependencies } from "../../../../src/main/workspace/cleanup-owner";
 import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WorktreeService } from "../../../../src/main/workspace/worktrees";
 import { git, gitSync } from "../../../helpers/git.js";
@@ -340,6 +341,57 @@ it(
     );
     expect(await service.listWorktrees(repo)).toEqual(before);
     expect(await run(repo, "for-each-ref", "refs/foom-review-fetch")).toBe("");
+  }),
+);
+
+it(
+  "refuses a detached checkout when policy changes during generated branch validation",
+  fixtures.usingFixture(async () => {
+    const before = await service.listWorktrees(repo);
+    const validate = service.validateBranch.bind(service);
+    let blocked = false;
+    vi.spyOn(service, "validateBranch").mockImplementation(async (repository, branch) => {
+      await validate(repository, branch);
+      if (branch.startsWith("review-843-")) blocked = true;
+    });
+    await expect(
+      service.adoptWorktree(
+        repo,
+        843,
+        [],
+        () => {
+          if (blocked) throw new LaunchFailure("agent_delegation_disabled");
+        },
+        "root",
+        true,
+      ),
+    ).rejects.toMatchObject({ reason: "agent_delegation_disabled" });
+    expect(await service.listWorktrees(repo)).toEqual(before);
+    expect(await run(repo, "for-each-ref", "refs/foom-review-fetch")).toBe("");
+  }),
+);
+
+it(
+  "removes the empty review directory when the final pre-Git admission check refuses",
+  fixtures.usingFixture(async () => {
+    const before = await service.listWorktrees(repo);
+    const directory = dirname(path);
+    const names = readdirSync(directory).sort();
+    await expect(
+      service.adoptWorktree(
+        repo,
+        843,
+        [],
+        () => {
+          if (readdirSync(directory).length > names.length)
+            throw new LaunchFailure("agent_delegation_disabled");
+        },
+        "root",
+        true,
+      ),
+    ).rejects.toMatchObject({ reason: "agent_delegation_disabled" });
+    expect(readdirSync(directory).sort()).toEqual(names);
+    expect(await service.listWorktrees(repo)).toEqual(before);
   }),
 );
 

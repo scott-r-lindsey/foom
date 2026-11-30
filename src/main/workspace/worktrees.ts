@@ -1049,6 +1049,7 @@ export class WorktreeService {
     repositoryPath: string,
     branch: string,
     options: CreateWorktreeOptions = {},
+    beforeAdd?: () => void,
   ): Promise<CreatedWorktree> {
     const refs = options.detachedHead ? await reviewRefs(repositoryPath) : undefined;
     const result = await createWorktree(
@@ -1064,6 +1065,7 @@ export class WorktreeService {
       repositoryPath,
       branch,
       options,
+      beforeAdd,
     );
     if (options.detachedHead && refs !== undefined) {
       const record = this.managed.get(result.path);

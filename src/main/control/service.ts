@@ -274,10 +274,14 @@ export class ControlService {
       }
       case "manual":
         if (actor.role === "cli") throw new ControlError("forbidden");
-        return bundledManual().read(params, this.delegationAgents(actor));
+        return bundledManual().read(
+          params,
+          actor.role === "orchestrator" ? this.delegationAgents() : undefined,
+        );
       case "whoami": {
         exact(params, []);
-        const delegationAgents = this.delegationAgents(actor);
+        const delegationAgents =
+          actor.role === "orchestrator" ? this.delegationAgents() : undefined;
         return {
           ...actor,
           guidance: roleGuidance(actor),
@@ -378,8 +382,8 @@ export class ControlService {
     }
   }
 
-  delegationAgents(actor: Principal): string[] | undefined {
-    return actor.role === "orchestrator" ? this.orchestration?.delegationAgents?.() : undefined;
+  delegationAgents(): string[] | undefined {
+    return this.orchestration?.delegationAgents?.();
   }
 
   /** Granted methods. Orchestration methods need a main-granted orchestrator principal. */

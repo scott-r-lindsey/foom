@@ -130,6 +130,79 @@ it("restores running parents and owned children with new launches and retains hi
   await workspace.dispose();
 });
 
+it.each([undefined, true, false, "before spawn", "unverified parent"] as const)(
+  "applies the current agy policy to automatic child restart (%s)",
+  async (setting) => {
+    const { readSessions } = await import("../../../../src/main/workspace/session-store");
+    const savedChild = {
+      id: "agy-child",
+      agent: "agy",
+      repository: repo.path,
+      worktree: child.path,
+      branch: child.branch,
+      conversationId: "saved-agy",
+      running: true,
+    };
+    const entries = readSessions([
+      {
+        id: "parent",
+        agent: "claude",
+        repository: repo.path,
+        worktree: repo.path,
+        branch: "main",
+        conversationId: "saved-parent",
+        running: true,
+        orchestrator: {
+          identity: setting === "unverified parent" ? "old" : "identity",
+          history: [],
+        },
+      },
+      { ...savedChild, parentId: "parent" },
+      { ...savedChild, id: "human-agy", worktree: repo.path, conversationId: "human-agy" },
+    ]);
+    deps.sessions = {
+      load: () => Promise.resolve(entries),
+      save: async () => {},
+      flush: async () => {},
+    };
+    const workspace = createWorkspace(deps);
+    const settings = {
+      hooks: false,
+      agents: { claude: true, agy: true },
+      ...(setting === undefined
+        ? {}
+        : { blockAgyDelegation: setting !== false && setting !== "before spawn" }),
+    };
+    workspace.configure(settings);
+    const spawned: (string | undefined)[] = [];
+    launch.mockImplementation((request) =>
+      Promise.resolve().then(() => {
+        if (request.terminalId === "agy-child" && setting === "before spawn")
+          workspace.configure({ ...settings, blockAgyDelegation: true });
+        request.beforeSpawn?.();
+        spawned.push(request.terminalId);
+        return { id: request.terminalId ?? "new", attention: "evaluator" };
+      }),
+    );
+    await workspace.restore();
+    await workspace.restartSaved();
+    expect(spawned).toContain("human-agy");
+    if (setting === false) {
+      expect(spawned).toContain("agy-child");
+      expect(
+        launch.mock.calls.find(([request]) => request.terminalId === "agy-child")?.[0],
+      ).toMatchObject({ control: { parentId: "parent" }, prompt: "Resume your previous task." });
+    } else {
+      expect(spawned).not.toContain("agy-child");
+      expect(workspace.snapshot().terminals.find(({ id }) => id === "agy-child")).toMatchObject({
+        dormant: true,
+        exited: true,
+        conversationId: "saved-agy",
+      });
+    }
+  },
+);
+
 it("restores a child as exited instead of spawning it with bypass defaults", async () => {
   const { readSessions } = await import("../../../../src/main/workspace/session-store");
   deps.sessions = {

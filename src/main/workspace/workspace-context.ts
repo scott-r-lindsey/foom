@@ -10,6 +10,7 @@ import {
 } from "./remote-session-restore";
 import type { OrchestrationHost } from "../control/orchestration.d";
 import { RemovalError } from "./worktree-outcome";
+import { validateDelegatedAgent } from "../../shared/launch-failure";
 import { ApplicationError } from "../../shared/application-errors";
 import { workspaceFeatureWiring } from "./workspace-feature-wiring";
 import { workspaceOrchestrationHost } from "./workspace-orchestration-host";
@@ -544,6 +545,14 @@ export class WorkspaceContext {
           await this.startConfig(entry.agent, replacement);
           return undefined;
         }
+        // A saved child is still an automatic delegation if its parent link could not be restored.
+        const validateRestart =
+          entry.parentId === undefined
+            ? undefined
+            : () => {
+                validateDelegatedAgent(entry.agent, this.blockAgyDelegation);
+              };
+        validateRestart?.();
         return this.startExisting(
           entry.repository,
           entry.worktree,
@@ -553,6 +562,8 @@ export class WorkspaceContext {
           control,
           true,
           identity,
+          undefined,
+          validateRestart,
         );
       },
       onChange: (localOnly) => deps.onChange?.(localOnly),

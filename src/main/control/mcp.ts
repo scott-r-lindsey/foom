@@ -143,10 +143,13 @@ export class ControlMcp {
       return result({});
     }
     if (!session.ready) throw new ControlError("invalid_request");
+    const dispatcher = actor.role === "dispatcher";
+    // Use the same catalog before and after orchestrator elevation.
+    const delegationAgents = dispatcher ? undefined : this.service.delegationAgents();
     const registry = mcpTools(
       this.service.childLimit(),
-      agentProviders().map((provider) => provider.id),
-      actor.role === "dispatcher",
+      delegationAgents ?? agentProviders().map((provider) => provider.id),
+      dispatcher,
     );
     const available = this.service
       .listed(actor)

@@ -283,20 +283,19 @@ export async function remoteMcp(
         respond({ jsonrpc: "2.0", id, result: {} });
       else if (ready && value["method"] === "tools/list") {
         let listed = capabilities;
+        let agents: readonly string[] = [];
         if (orchestrator) {
           const identity = await endpointRequest("/call", { method: "whoami", params: {} });
           if (identity?.type !== "identity" || identity.role !== "orchestrator")
             throw new Error("Remote grant unavailable");
           listed = identity.capabilities;
+          agents = identity.delegationAgents ?? bundledAgentData.map(({ id }) => id);
         }
         respond({
           jsonrpc: "2.0",
           id,
           result: {
-            tools: mcpTools(
-              orchestrator ? 16 : 1,
-              orchestrator ? bundledAgentData.map(({ id }) => id) : [],
-            )
+            tools: mcpTools(orchestrator ? 16 : 1, agents)
               .filter((tool) => listed.includes(tool.name))
               .map((tool) =>
                 tool.name === "whoami" && !orchestrator
