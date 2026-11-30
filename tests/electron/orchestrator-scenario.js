@@ -1378,13 +1378,11 @@ process.stdout.write("FOOM_AGENT_READY`,
         await expect(parentTile).toBeVisible();
         await page.getByRole("button", { name: "Dismiss", exact: true }).click();
       }
-      const openParentMenu = () =>
-        parentRow
-          .locator(":scope > .board-row")
-          .getByRole("button", { name: /^Actions for/ })
-          .click();
+      const parentActions = parentRow
+        .locator(":scope > .board-row")
+        .getByRole("button", { name: /^Actions for/ });
       if (phase === "resume-revoked") {
-        await openParentMenu();
+        await parentActions.click();
         await expect(page.getByRole("menuitem", { name: "Revoke orchestrator" })).toBeVisible();
         await page.screenshot({
           path: evidencePath("1081-exited-revoke.png"),
@@ -1399,8 +1397,10 @@ process.stdout.write("FOOM_AGENT_READY`,
               )?.orchestration?.restoreOnResume,
           )
           .toBeUndefined();
+        // Revocation can publish before the action finishes and closes the pinned menu.
+        await expect(parentActions).toHaveAttribute("aria-expanded", "false");
       }
-      await openParentMenu();
+      await parentActions.click();
       if (phase === "resume-revoked")
         await expect(page.getByRole("menuitem", { name: "Revoke orchestrator" })).toHaveCount(0);
       await page.getByRole("menuitem", { name: /^Resume conversation/ }).click();
