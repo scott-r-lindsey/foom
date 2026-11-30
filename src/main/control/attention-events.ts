@@ -207,7 +207,9 @@ export class AttentionEvents {
       }
       child.lastFailure = key;
     }
-    if (!author || !idle || review.waiting || (phase !== "building" && phase !== "fixing")) {
+    const authorStalled = author && (phase === "building" || phase === "fixing");
+    const reviewerStalled = !author && phase === "reviewing" && !row.exited && !handoff;
+    if (!review || !idle || review.waiting || (!authorStalled && !reviewerStalled)) {
       delete child.stall;
       return Infinity;
     }
@@ -231,9 +233,11 @@ export class AttentionEvents {
         settledChecks.requiredChecks === "none");
     this.emit(id, {
       kind: "stall",
-      reason: unknown
-        ? "Done author is idle and required checks are unknown or stale"
-        : "Author has been idle in the review phase for five minutes",
+      reason: reviewerStalled
+        ? "Reviewer has been idle without a verdict for five minutes"
+        : unknown
+          ? "Done author is idle and required checks are unknown or stale"
+          : "Author has been idle in the review phase for five minutes",
     });
     return Infinity;
   }

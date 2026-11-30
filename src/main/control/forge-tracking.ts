@@ -242,7 +242,10 @@ export class ForgeTracking {
         ...entry,
         prBranch: resolved.branch,
         number,
-        pr,
+        pr:
+          provider?.batch && pr.checksMeaning === "required"
+            ? { ...pr, requiredChecks: "unknown" }
+            : pr,
         remote,
         available: true,
         failures: 0,
@@ -823,6 +826,14 @@ export class ForgeTracking {
     // A singleton that cannot fit must not starve other PRs. Other failures
     // retain repository-wide backoff and hide every stale observation.
     const affected = outputLimited ? selected : rows;
+    const batchRetryAt =
+      !result && !outputLimited
+        ? this.now() +
+          Math.max(
+            provider.minimumIntervalMs ?? 0,
+            ...rows.map((row) => forgeDelay(row.failures + 1)),
+          )
+        : undefined;
     for (const entry of result ? selected : affected) {
       if (this.entries.get(entry.path) !== entry || (!this.enabled && !entry.orchestrator))
         continue;
@@ -872,13 +883,20 @@ export class ForgeTracking {
       }
       entry.remote = remote;
       entry.due =
+        batchRetryAt ??
         this.now() +
-        (discovered
-          ? 1000
-          : Math.max(
-              provider.minimumIntervalMs ?? 0,
-              !result ? forgeDelay(entry.failures) : running ? 20000 : hasMatches ? 120000 : 600000,
-            ));
+          (discovered
+            ? 1000
+            : Math.max(
+                provider.minimumIntervalMs ?? 0,
+                !result
+                  ? forgeDelay(entry.failures)
+                  : running
+                    ? 20000
+                    : hasMatches
+                      ? 120000
+                      : 600000,
+              ));
       const refresh = revisions.get(entry) ?? -1;
       const refreshed = entry.sampledRefresh !== refresh && refresh === entry.refresh;
       entry.sampledRefresh = refresh;

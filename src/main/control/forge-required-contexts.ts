@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ForgeCheckResult } from "../../shared/forge-plugin";
-import type { AttentionCheckObservation, PullRequest } from "./forge.d";
+import type { AttentionCheckObservation, ForgeTransport, PullRequest } from "./forge.d";
+import { forgeJson } from "./forge-execution";
 import { forgeValue, reduceForgeChecks } from "./forge-mapping";
 
 function integrationId(value: unknown): number | null | undefined {
@@ -9,7 +10,7 @@ function integrationId(value: unknown): number | null | undefined {
 }
 
 function appSlug(value: unknown): string | undefined {
-  return typeof value === "string" && /^[a-z0-9-]{1,100}$/iu.test(value)
+  return typeof value === "string" && /^[A-Za-z0-9-]{1,100}$/u.test(value)
     ? value.toLowerCase()
     : undefined;
 }
@@ -24,8 +25,9 @@ function requiredContexts(base: unknown) {
   )
     return undefined;
 
-  const contexts = new Map<string, { name: string; app: number | null }>();
-  const appSlugs = new Map<number, string>();
+  const contexts = new Map<string, { name: string; app: number | null | "hidden" }>();
+  const appIds = new Map<string, number>();
+  const pins = new Map<string, Set<number | null>>();
   const add = (checks: unknown, classic: boolean) => {
     if (!Array.isArray(checks) || checks.length > 100) return false;
     for (const check of checks) {
@@ -41,7 +43,10 @@ function requiredContexts(base: unknown) {
       if (typeof name !== "string" || !name || name.length > 1024 || app === undefined)
         return false;
       const slug = appSlug(forgeValue(appValue, ["slug"]));
-      if (app !== null && slug) appSlugs.set(app, slug);
+      if (app !== null && slug) appIds.set(slug, app);
+      const apps = pins.get(name) ?? new Set<number | null>();
+      apps.add(app);
+      pins.set(name, apps);
       contexts.set(JSON.stringify([name, app]), { name, app });
       if (contexts.size > 100) return false;
     }
@@ -68,8 +73,8 @@ function requiredContexts(base: unknown) {
     )
       return undefined;
   }
-  // Use names exposed by the non-admin view when classic protection is hidden.
-  // Keep any stronger app pins already supplied by the ruleset.
+  // The non-admin view exposes classic context names without their App pins.
+  // Keep that requirement separate even when a ruleset supplies the same name.
   const names = new Set([...contexts.values()].map(({ name }) => name));
   const updateRule = forgeValue(base, ["refUpdateRule"]);
   if (updateRule !== null) {
@@ -78,29 +83,60 @@ function requiredContexts(base: unknown) {
       if (!Array.isArray(reported) || reported.length > 100) return undefined;
       for (const name of reported) {
         if (typeof name !== "string" || !name || name.length > 1024) return undefined;
-        if (names.has(name)) continue;
-        if (protection !== null || contexts.size >= 100) return undefined;
-        contexts.set(JSON.stringify([name, null]), { name, app: null });
+        if (protection !== null) {
+          if (!names.has(name)) return undefined;
+          continue;
+        }
+        contexts.set(JSON.stringify([name, "hidden"]), { name, app: "hidden" });
+        if (contexts.size > 100) return undefined;
         names.add(name);
       }
     }
   }
-  return { contexts, appSlugs, names };
+  return { contexts, appIds, names, pins };
+}
+
+/** Resolve a bounded set of bot slugs across all PRs in a single GitHub batch. */
+export function githubStatusApps(transport: ForgeTransport, host: string) {
+  const apps = new Map<string, number | undefined>();
+  return async (slug: string): Promise<number | undefined> => {
+    if (apps.has(slug)) return apps.get(slug);
+    if (apps.size >= 4) return undefined;
+    let app: number | undefined;
+    try {
+      // A Bot database ID belongs to the account. Use the actual GitHub App record.
+      const argv = ["api", `/apps/${slug}`, "--hostname", host, "--method", "GET"];
+      const value = forgeJson(await transport(argv, "check-identity"), {
+        argv,
+        jsonExitCodes: [0],
+        bindNodeId: undefined,
+        emptyDiagnostics: [],
+      });
+      if (appSlug(forgeValue(value, ["slug"])) === slug)
+        app = integrationId(forgeValue(value, ["id"])) ?? undefined;
+    } catch {
+      // Unavailable identity leaves its pin pending.
+    }
+    apps.set(slug, app);
+    return app;
+  };
 }
 
 /** Settle only required checks, including configured contexts absent from the head. */
-export function requiredContextProgress(
+export async function requiredContextProgress(
   row: unknown,
   result: ForgeCheckResult,
   head: string,
   number: number,
-):
+  lookupApp: ((slug: string) => Promise<number | undefined>) | undefined,
+): Promise<
   | ({ missing: number } & Pick<PullRequest, "requiredChecks"> & AttentionCheckObservation)
-  | undefined {
+  | undefined
+> {
   const policy = requiredContexts(forgeValue(row, ["foomRequiredCheckPolicy"]));
   const required = result.required;
   if (!policy || !required) return undefined;
-  const { contexts, appSlugs, names } = policy;
+  const { contexts, appIds, names, pins } = policy;
   const rows = forgeValue(row, result.rows);
   const items = result.nullAt && forgeValue(row, result.nullAt) === null ? [] : rows;
   if (!Array.isArray(items)) return undefined;
@@ -111,35 +147,40 @@ export function requiredContextProgress(
     pageComplete: undefined,
     rows: [],
   };
-  const observed = items.flatMap((item: unknown) => {
-    if (forgeValue(item, required) !== true) return [];
+  const observed = [];
+  const checkItems: readonly unknown[] = items;
+  for (const item of checkItems) {
+    if (forgeValue(item, required) !== true) continue;
     const checkRun = forgeValue(item, ["__typename"]) === "CheckRun";
     const name = forgeValue(item, [checkRun ? "name" : "context"]);
-    const app = checkRun
-      ? integrationId(forgeValue(item, ["checkSuite", "app", "databaseId"]))
-      : undefined;
+    if (typeof name !== "string" || !names.has(name)) return undefined;
     const creator = forgeValue(item, ["creator"]);
     const login = forgeValue(creator, ["login"]);
     const slug =
       !checkRun && forgeValue(creator, ["__typename"]) === "Bot" && typeof login === "string"
-        ? appSlug(login.toLowerCase().replace(/\[bot\]$/u, ""))
+        ? appSlug(login.replace(/\[bot\]$/iu, ""))
         : undefined;
-    return [{ item, name, app, slug }];
-  });
-  // An unexpected required name makes the policy incomplete. A known name
-  // with an unverified app can still leave its configured pin pending.
-  if (observed.some(({ name }) => typeof name !== "string" || !names.has(name))) return undefined;
+    let app: number | null | undefined;
+    if (checkRun) app = integrationId(forgeValue(item, ["checkSuite", "app", "databaseId"]));
+    else if (slug) {
+      const apps = pins.get(name);
+      const pinned = apps && apps.size > Number(apps.has(null));
+      app = appIds.get(slug) ?? (pinned ? await lookupApp?.(slug) : undefined);
+    }
+    observed.push({ item, name, app });
+  }
   let missing = 0;
   let pending = false;
   let failed = false;
   const outcomes = new Set<string>();
   for (const [context, { name, app }] of contexts) {
-    const slug = app === null ? undefined : appSlugs.get(app);
-    const eligible = observed.filter(
-      (check) =>
-        check.name === name &&
-        (app === null || check.app === app || (slug !== undefined && check.slug === slug)),
-    );
+    const eligible = observed.filter(({ name: actualName, app: actualApp }) => {
+      if (actualName !== name) return false;
+      // GitHub can mark every row of the same name required. A ruleset pin and
+      // the name-only classic view cannot establish which App classic requires.
+      if (app === "hidden") return !pins.has(name);
+      return app === null || actualApp === app;
+    });
     if (eligible.length === 0) missing++;
     for (const { item } of eligible) {
       const conclusion = reduceForgeChecks([item], itemResult, head, number);

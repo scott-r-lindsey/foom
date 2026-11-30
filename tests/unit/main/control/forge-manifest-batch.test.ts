@@ -8,7 +8,11 @@ import { manifestForgeProvider } from "../../../../src/main/control/forge-interp
 import { githubManifest } from "../../../../src/main/control/forge-manifests";
 import { forgeValue } from "../../../../src/main/control/forge-mapping";
 import { parseForgeManifest } from "../../../../src/shared/forge-manifest";
-import type { ForgeMatch, ForgeObservation } from "../../../../src/main/control/forge.d";
+import type {
+  ForgeMatch,
+  ForgeObservation,
+  ForgeTransport,
+} from "../../../../src/main/control/forge.d";
 import github from "../../../../src/shared/bundled-forges/github.json";
 
 const remote = { host: "github.com", project: "o/r" };
@@ -42,7 +46,7 @@ const response = (pr: unknown = row(), bound = true, defaultBranch: unknown = "m
   },
 });
 function provider(value: unknown, manifest = githubManifest, selectedRemote = remote) {
-  const run = vi.fn((_argv: readonly string[]) =>
+  const run = vi.fn<ForgeTransport>(() =>
     Promise.resolve({
       code: 0,
       stdout: JSON.stringify(value),
@@ -57,7 +61,7 @@ function legacyObservation(pr: ForgeObservation) {
     number: pr.number,
     headSha: pr.headSha,
     state: pr.state,
-    requiredChecks: pr.requiredChecks,
+    requiredChecks: pr.board.requiredChecks,
     board: {
       number: pr.board.number,
       title: pr.board.title,
@@ -113,7 +117,7 @@ it("composes the same dynamic query/argv for mixed discovery and bound PRs", asy
   expect(canonical(run.mock.calls[0]?.[0] ?? [])).toEqual(canonical(old.mock.calls[0]?.[0] ?? []));
   expect(run).toHaveBeenCalledTimes(1);
   expect((await forge.batch?.(selected))?.get("feature")?.requiredChecks).toBe("unknown");
-  expect((await forge.batch?.(selected))?.get("other")?.requiredChecks).toBe("success");
+  expect((await forge.batch?.(selected))?.get("other")?.requiredChecks).toBe("unknown");
 });
 
 it("preserves observations when classic protection or the entire policy is hidden", async () => {
@@ -131,8 +135,8 @@ it("preserves observations when classic protection or the entire policy is hidde
       response(row({ foomRequiredCheckPolicy: policy, commits: commits(nodes) })),
     );
     expect(sampled?.get("feature")).toMatchObject({
-      requiredChecks: "success",
-      board: { checks: { passed: 53, failed: 0, pending: 0 } },
+      requiredChecks: policy === null ? "unknown" : "success",
+      board: { requiredChecks: "success", checks: { passed: 53, failed: 0, pending: 0 } },
     });
   }
 
@@ -143,6 +147,128 @@ it("preserves observations when classic protection or the entire policy is hidde
     requiredChecks: "pending",
     board: { checks: { passed: 52, failed: 0, pending: 1 } },
   });
+});
+
+const rulesetPolicy = {
+  refUpdateRule: null,
+  branchProtectionRule: null,
+  rules: {
+    pageInfo: { hasNextPage: false },
+    nodes: [
+      {
+        type: "REQUIRED_STATUS_CHECKS",
+        parameters: { requiredStatusChecks: [{ context: "verify", integrationId: 43 }] },
+      },
+    ],
+  },
+};
+
+it("keeps the hidden classic context separate from a same-named ruleset App pin", async () => {
+  const policy = {
+    ...rulesetPolicy,
+    refUpdateRule: { requiredStatusCheckContexts: ["verify"] },
+  };
+  const check = (databaseId: number) => ({
+    __typename: "CheckRun",
+    name: "verify",
+    isRequired: true,
+    checkSuite: { app: { databaseId } },
+    status: "COMPLETED",
+    conclusion: "SUCCESS",
+  });
+  const sample = async (nodes: unknown[], protection: unknown = null) => {
+    const { forge } = provider(
+      response(
+        row({
+          foomRequiredCheckPolicy: { ...policy, branchProtectionRule: protection },
+          commits: commits(nodes),
+        }),
+      ),
+    );
+    return (await forge.batch?.(matches))?.get("feature");
+  };
+  expect(await sample([check(43)])).toMatchObject({
+    requiredChecks: "pending",
+    board: { checks: { passed: 1, failed: 0, pending: 1 } },
+  });
+  expect(await sample([check(44), check(43)])).toMatchObject({
+    requiredChecks: "pending",
+    board: { checks: { passed: 2, failed: 0, pending: 1 } },
+  });
+  expect(
+    await sample([check(42), check(43)], {
+      requiresStatusChecks: true,
+      requiredStatusChecks: [{ context: "verify", app: { databaseId: 42, slug: "classic-app" } }],
+    }),
+  ).toMatchObject({
+    requiredChecks: "success",
+    board: { checks: { passed: 2, failed: 0, pending: 0 } },
+  });
+});
+
+it.each([
+  ["SUCCESS", "Bot", "ruleset-app[bot]", { id: 43, slug: "ruleset-app" }, "success"],
+  ["FAILURE", "Bot", "ruleset-app[bot]", { id: 43, slug: "ruleset-app" }, "failure"],
+  ["FAILURE", "Bot", "ruleset-app[bot]", { id: 42, slug: "ruleset-app" }, "pending"],
+  ["SUCCESS", "Bot", "ruleset-app[bot]", { id: 43, slug: "other-app" }, "pending"],
+  ["SUCCESS", "User", "ruleset-app", { id: 43, slug: "ruleset-app" }, "pending"],
+  ["SUCCESS", "Bot", "../ruleset-app[bot]", { id: 43, slug: "ruleset-app" }, "pending"],
+  ["SUCCESS", "Bot", "ruleset-app[bot]", undefined, "pending"],
+])(
+  "resolves a ruleset-only legacy status (%s, %s, %s, %j)",
+  async (state, type, login, app, expected) => {
+    const legacy = {
+      ...context,
+      state,
+      context: "verify",
+      creator: { __typename: type, login, databaseId: 43 },
+    };
+    const { forge, run } = provider(undefined);
+    run.mockResolvedValueOnce({
+      code: 0,
+      stdout: JSON.stringify(
+        response(row({ foomRequiredCheckPolicy: rulesetPolicy, commits: commits([legacy]) })),
+      ),
+      stderr: "",
+    });
+    if (app) run.mockResolvedValueOnce({ code: 0, stdout: JSON.stringify(app), stderr: "" });
+    else run.mockRejectedValueOnce(new Error("App metadata unavailable"));
+    const result = (await forge.batch?.(matches))?.get("feature");
+    expect(result?.requiredChecks).toBe(expected);
+    if (expected === "failure") expect(result?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
+    else expect(result?.conclusionSet).toBeUndefined();
+    if (type === "Bot" && login === "ruleset-app[bot]")
+      expect(run).toHaveBeenLastCalledWith(
+        ["api", "/apps/ruleset-app", "--hostname", "github.com", "--method", "GET"],
+        "check-identity",
+      );
+    else expect(run).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("deduplicates and caps App identity lookups in each batch", async () => {
+  const nodes = ["one", "one", "two", "three", "four", "five"].map((slug) => ({
+    ...context,
+    context: "verify",
+    creator: { __typename: "Bot", login: `${slug}[bot]` },
+  }));
+  const value = response(row({ foomRequiredCheckPolicy: rulesetPolicy, commits: commits(nodes) }));
+  const { forge, run } = provider(undefined);
+  run.mockResolvedValueOnce({ code: 0, stdout: JSON.stringify(value), stderr: "" });
+  run.mockImplementation((argv) =>
+    Promise.resolve({
+      code: 0,
+      stdout: JSON.stringify({ id: null, slug: argv[1]?.slice("/apps/".length) }),
+      stderr: "",
+    }),
+  );
+  expect((await forge.batch?.(matches))?.get("feature")?.requiredChecks).toBe("pending");
+  expect(run.mock.calls.slice(1).map(([argv]) => argv[1])).toEqual([
+    "/apps/one",
+    "/apps/two",
+    "/apps/three",
+    "/apps/four",
+  ]);
 });
 
 it("keeps an unidentified ruleset app pin pending when a legacy status matches another app", async () => {
@@ -363,8 +489,8 @@ it("preserves board counts, required-only reduction and all legacy malformed-che
       )
     )?.get("feature"),
   ).toMatchObject({
-    requiredChecks: "success",
-    board: { checks: { passed: 1, failed: 1, pending: 0 } },
+    requiredChecks: "unknown",
+    board: { requiredChecks: "success", checks: { passed: 1, failed: 1, pending: 0 } },
   });
 });
 
@@ -519,7 +645,10 @@ it("rejects unsafe display URLs and preserves unknown counts for unmappable chec
     );
     expect(
       (await provider(response(), manifest).forge.batch?.(matches))?.get("feature"),
-    ).toMatchObject({ requiredChecks: "success", board: { checks: { passed: 1 } } });
+    ).toMatchObject({
+      requiredChecks: "unknown",
+      board: { requiredChecks: "success", checks: { passed: 1 } },
+    });
     expect(
       (await provider(response(), manifest).forge.batch?.(matches))?.get("feature")?.board.url,
     ).toBeUndefined();
@@ -545,8 +674,8 @@ it("rejects unsafe display URLs and preserves unknown counts for unmappable chec
     }),
   );
   expect((await provider(response(), none).forge.batch?.(matches))?.get("feature")).toMatchObject({
-    requiredChecks: "none",
-    board: { checks: null },
+    requiredChecks: "unknown",
+    board: { requiredChecks: "none", checks: null },
   });
 });
 
@@ -617,7 +746,11 @@ it("sanitizes optional batch titles without losing status or other candidates", 
     const actual = (await provider(response(row({ title }))).forge.batch?.(matches))?.get(
       "feature",
     );
-    expect(actual).toMatchObject({ requiredChecks: "success", checksMeaning: "required" });
+    expect(actual).toMatchObject({
+      requiredChecks: "unknown",
+      checksMeaning: "required",
+      board: { requiredChecks: "success" },
+    });
     expect(actual?.board.title).toBe(expected);
   }
 });

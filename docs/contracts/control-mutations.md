@@ -300,7 +300,7 @@ in the result.
 | `handoff` | A new unread handoff arrives outside an active review loop |
 | `review_escalated`, `review_clean` | The author's loop escalates or approves changes |
 | `waiting_on_parent` | The author's loop requests its parent's help |
-| `stall` | An author stays idle or exited in building or fixing for five minutes without advancing its phase, turn, invocation or handoff. An author waiting for an available slot does not qualify. For a done author, missing, unsettled, unknown or `none` checks get a specific reason (#1395). |
+| `stall` | An author stays idle or exited in building or fixing for five minutes without advancing its phase, turn, invocation or handoff. A live reviewer who stays idle in reviewing for five minutes without a handoff also qualifies. A participant waiting for an available slot does not qualify. For a done author, missing, unsettled, unknown or `none` checks get a specific reason (#1395). |
 | `checks_failed` | A settled forge observation shows a failure after all required checks on an idle or exited child's open PR have finished. The grant deduplicates by child, head and terminal conclusion set while that identity is retained. Within an automatic loop this is attributed to the author. |
 
 Every result supplies a `cursor`. Start without a cursor and pass each returned

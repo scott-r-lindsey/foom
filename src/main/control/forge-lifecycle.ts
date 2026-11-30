@@ -147,17 +147,19 @@ export class ForgeLifecycle {
         }
         directory = await mkdtemp(join(tmpdir(), "foom-forge-"));
         const cwd = directory;
-        const transport: ForgeTransport = async (argv, optionalDisplay = false) => {
+        const transport: ForgeTransport = async (argv, optional = false) => {
           if (execution.failure) throw execution.failure;
-          const displayController = new AbortController();
-          const cancelDisplay = () => {
-            displayController.abort();
+          const optionalDisplay = optional === true;
+          if (!optionalDisplay && remainingMs <= 0) throw new ForgeExecutionError("unavailable");
+          const commandController = new AbortController();
+          const cancelCommand = () => {
+            commandController.abort();
           };
           let commandTimeout: ReturnType<typeof setTimeout> | undefined;
           let startedAt: number | undefined;
-          if (optionalDisplay) {
-            // Display has its own bounded deadline; losing it cannot erase status.
-            controller.signal.addEventListener("abort", cancelDisplay, { once: true });
+          if (optional) {
+            // Losing optional identity or display data cannot erase the primary read.
+            controller.signal.addEventListener("abort", cancelCommand, { once: true });
           }
           try {
             // Remote checkout validation has its own bounded SSH/Git reads. It
@@ -165,8 +167,8 @@ export class ForgeLifecycle {
             await revalidate();
             startedAt = performance.now();
             commandTimeout = setTimeout(
-              optionalDisplay
-                ? cancelDisplay
+              optional
+                ? cancelCommand
                 : () => {
                     execution.expired = true;
                     controller.abort();
@@ -182,13 +184,13 @@ export class ForgeLifecycle {
                 PATH: this.options.path,
                 ...plugin.manifest.environment,
               },
-              optionalDisplay ? displayController.signal : controller.signal,
+              optional ? commandController.signal : controller.signal,
             );
             if (authFailure(response.code === 0 ? "" : response.stdout, response.stderr))
               throw new ForgeExecutionError("unauthenticated");
             return response;
           } catch (error) {
-            if (optionalDisplay) throw error;
+            if (optional) throw error;
             execution.failure =
               error instanceof ForgeExecutionError || error instanceof ForgeOutputLimitError
                 ? error
@@ -198,7 +200,7 @@ export class ForgeLifecycle {
             if (commandTimeout) clearTimeout(commandTimeout);
             if (startedAt !== undefined && !optionalDisplay)
               remainingMs = Math.max(0, remainingMs - (performance.now() - startedAt));
-            controller.signal.removeEventListener("abort", cancelDisplay);
+            controller.signal.removeEventListener("abort", cancelCommand);
           }
         };
         const authKey = JSON.stringify([plugin.digest, remote.host, resolved.identity]);

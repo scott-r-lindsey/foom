@@ -208,23 +208,42 @@ describe("attention waits", () => {
     },
   );
 
-  it("wakes an already armed wait when the stall deadline expires without new terminal events", async () => {
-    const h = harness();
-    const { id } = await h.child("stall-timer");
-    vi.useFakeTimers();
-    try {
-      update(h, id, { review: review(id, "building") });
-      const initial = await wait(h);
-      h.advance(ATTENTION_STALL_MS - 1);
-      const pending = wait(h, initial.cursor, 1000);
-      h.advance(1);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(await pending).toMatchObject({ events: [{ id, kind: "stall" }], timedOut: false });
-    } finally {
-      h.orchestration.disposeUnreadChildren();
-      vi.useRealTimers();
-    }
-  });
+  it.each(["author", "reviewer"] as const)(
+    "wakes an armed wait on an idle %s's stall deadline",
+    async (role) => {
+      const h = harness();
+      const { id: authorId } = await h.child("author");
+      const { id } = role === "author" ? { id: authorId } : await h.child("reviewer");
+      vi.useFakeTimers();
+      try {
+        update(h, id, { review: review(authorId, role === "author" ? "building" : "reviewing") });
+        const initial = await wait(h);
+        h.advance(ATTENTION_STALL_MS - 1);
+        expect(await wait(h, initial.cursor)).toMatchObject({ events: [], timedOut: true });
+        const pending = wait(h, initial.cursor, 1000);
+        h.advance(1);
+        await vi.advanceTimersByTimeAsync(1);
+        const stalled = await pending;
+        expect(stalled).toMatchObject({
+          events: [
+            {
+              id,
+              kind: "stall",
+              reason:
+                role === "author"
+                  ? "Author has been idle in the review phase for five minutes"
+                  : "Reviewer has been idle without a verdict for five minutes",
+            },
+          ],
+          timedOut: false,
+        });
+        expect(await wait(h, stalled.cursor)).toMatchObject({ events: [], timedOut: true });
+      } finally {
+        h.orchestration.disposeUnreadChildren();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("alerts on finished red checks only when idle and once per head", async () => {
     const h = harness();

@@ -77,7 +77,7 @@ export interface ForgeResponse {
 /** Main supplies bounded execFile-style execution; the interpreter never spawns. */
 export type ForgeTransport = (
   argv: readonly string[],
-  optionalDisplay?: boolean,
+  optional?: boolean | "check-identity",
 ) => Promise<ForgeResponse>;
 export interface ForgeRemote {
   host: string;

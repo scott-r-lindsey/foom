@@ -11,13 +11,22 @@ if (args[0] === "api" && (args[5]?.startsWith("query=query($owner:") || args[5]?
   const owner = args.find((arg) => arg.startsWith("owner="))?.slice(6);
   const name = args.find((arg) => arg.startsWith("name="))?.slice(5);
   const headSha = fixture.pr?.headRefOid ?? "a".repeat(40);
-  const contexts = fixture.contexts ?? (fixture.checks ?? [{ bucket: "pending" }]).map(({ bucket }) => ({
-    __typename: "CheckRun", isRequired: true,
+  const checks = (fixture.checks ?? [{ bucket: "pending" }]).map(({ bucket }, index) => ({
+    __typename: "CheckRun", name: "fixture-check-" + index, isRequired: true,
     status: bucket === "pending" ? "IN_PROGRESS" : "COMPLETED",
     conclusion: ({pass: "SUCCESS", fail: "FAILURE", cancel: "CANCELLED", skipping: "SKIPPED"})[bucket] ?? null,
   }));
+  const contexts = fixture.contexts ?? checks;
+  const foomRequiredCheckPolicy = fixture.contexts === undefined ? {
+    refUpdateRule: null,
+    branchProtectionRule: {
+      requiresStatusChecks: checks.length > 0,
+      requiredStatusChecks: checks.map(({ name }) => ({ context: name, app: null })),
+    },
+    rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+  } : undefined;
   const pr = { number: 340, title: "Fixture pull request", headRefOid: headSha, headRefName: "child-one", state: "OPEN",
-    headRepository: { nameWithOwner: owner + "/" + name }, isCrossRepository: false,
+    foomRequiredCheckPolicy, headRepository: { nameWithOwner: owner + "/" + name }, isCrossRepository: false,
     commits: { nodes: [{ commit: { oid: headSha, statusCheckRollup: { contexts: { pageInfo: { hasNextPage: false }, nodes: contexts } } } }] }, ...fixture.pr };
   const repository = { defaultBranchRef: { name: "main" } };
   for (const selection of args[5].matchAll(/p([0-9]+): pullRequest/g)) {
@@ -27,6 +36,13 @@ if (args[0] === "api" && (args[5]?.startsWith("query=query($owner:") || args[5]?
     repository["p" + index] = bound ? pr : { pageInfo: { hasNextPage: false }, nodes: fixture.absent || branch !== pr.headRefName ? [] : [pr] };
   }
   process.stdout.write(JSON.stringify({ data: { repository } }));
+  process.exit(0);
+}
+if (args[0] === "api" && args[1]?.startsWith("/apps/")) {
+  if (args.length !== 6 || args.slice(2).join(" ") !== "--hostname github.com --method GET") process.exit(2);
+  const app = fixture.apps?.[args[1].slice("/apps/".length)];
+  if (!app) process.exit(2);
+  process.stdout.write(JSON.stringify(app));
   process.exit(0);
 }
 if (args[0] === "api") {

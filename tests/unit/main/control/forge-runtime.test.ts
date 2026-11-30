@@ -288,7 +288,7 @@ it.each(["legacy", "manifest"])("matches recorded tracking fixtures through %s",
     number,
     headSha: head,
     state: "OPEN",
-    requiredChecks: "none",
+    requiredChecks: mode === "manifest" ? "unknown" : "none",
     ...(mode === "manifest"
       ? {
           checksMeaning: "required",

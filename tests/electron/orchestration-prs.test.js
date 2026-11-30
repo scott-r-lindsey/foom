@@ -480,6 +480,7 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
       forgeState,
       JSON.stringify({
         pr: { foomRequiredCheckPolicy },
+        apps: { "ruleset-ci": { id: 43, slug: "ruleset-ci" } },
         contexts: [
           completed("build"),
           {
@@ -496,7 +497,15 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
             creator: { __typename: "Bot", login: "fixture-ci[bot]" },
           },
           ...(verified
-            ? [{ ...completed("verify"), checkSuite: { app: { databaseId: 43 } } }]
+            ? [
+                {
+                  __typename: "StatusContext",
+                  context: "verify",
+                  isRequired: true,
+                  state: "SUCCESS",
+                  creator: { __typename: "Bot", login: "ruleset-ci[bot]" },
+                },
+              ]
             : []),
         ],
       }),
@@ -678,7 +687,7 @@ test("board pull requests show running failed and passed checks through fixture 
       foomRequiredCheckPolicy: {
         refUpdateRule: { requiredStatusCheckContexts: contexts.map((check) => check.context) },
         branchProtectionRule: null,
-        rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+        rules: { pageInfo: { hasNextPage: false }, nodes: [{ type: "WORKFLOWS" }] },
       },
     },
   });

@@ -374,7 +374,7 @@ function batched(minimumIntervalMs = 0, batchSize?: (matches: readonly ForgeMatc
   let result: ReadonlyMap<string, typeof observation> | undefined = new Map([
     [tree.branch, observation],
   ]);
-  const batch = vi.fn(() => Promise.resolve(result));
+  const batch = vi.fn((_matches: readonly ForgeMatch[]) => Promise.resolve(result));
   const inspect = vi.fn(() => Promise.resolve("https://github.com/o/r"));
   const changed = vi.fn();
   const tracker = new ForgeTracking(
@@ -503,6 +503,31 @@ it("backs off failed repository reads, retires removed identities, and resumes o
   h.inspect.mockResolvedValueOnce("https://github.com/o/r").mockResolvedValueOnce("changed");
   await h.tracker.poll();
   expect(h.tracker.read(tree.repository, tree.path)).toBeUndefined();
+});
+
+it("uses the strongest repository backoff when batch members have different failure counts", async () => {
+  const h = batched();
+  h.tracker.setEnabled(true);
+  h.tracker.sync(tree.repository, [tree]);
+  h.result(undefined);
+  await h.tracker.poll();
+
+  const second = { ...tree, path: `${tree.path}-second`, branch: "child-two" };
+  h.tracker.sync(tree.repository, [tree, second]);
+  await h.tracker.poll();
+  expect(h.batch).toHaveBeenCalledTimes(2);
+  expect(h.batch.mock.lastCall?.[0]).toEqual(
+    expect.arrayContaining([{ branch: tree.branch }, { branch: second.branch }]),
+  );
+  h.advance(60000);
+  await h.tracker.poll();
+  h.advance(59999);
+  await h.tracker.poll();
+  expect(h.batch).toHaveBeenCalledTimes(2);
+  h.advance(1);
+  await h.tracker.poll();
+  expect(h.batch).toHaveBeenCalledTimes(3);
+  expect(h.batch.mock.lastCall?.[0]).toHaveLength(2);
 });
 
 it("handles rejected batch reads and revalidation failures without leaking observations", async () => {
@@ -1958,6 +1983,38 @@ it("refuses stale remote HEAD and revoked bindings after a query, retaining retr
   tracker.recheck(remoteTree.path);
   await tracker.poll();
   expect(tracker.read(tree.repository, remoteTree.path)).toBeUndefined();
+});
+
+it("waits for the policy-aware batch before publishing green for an explicit binding", async () => {
+  const green = { ...pending, requiredChecks: "success", checksMeaning: "required" } as const;
+  const batch = vi.fn(() =>
+    Promise.resolve(
+      new Map([
+        [
+          tree.branch,
+          { ...green, board: { number: green.number, state: green.state, checks: null } },
+        ],
+      ]),
+    ),
+  );
+  const tracker = new ForgeTracking(
+    directory,
+    () => Promise.resolve({ remote: "https://github.com/o/r", head: green.headSha }),
+    vi.fn(),
+    () => ({
+      resolve: () =>
+        Promise.resolve({ branch: tree.branch, state: green.state, sameRepository: true }),
+      lookup: () => Promise.resolve(green),
+      batch,
+    }),
+  );
+  trackers.push(tracker);
+  tracker.track(tree);
+  await tracker.bindPullRequest(tree.repository, tree.path, green.number);
+  expect(tracker.read(tree.repository, tree.path)?.requiredChecks).toBe("unknown");
+  expect(batch).not.toHaveBeenCalled();
+  await tracker.poll();
+  expect(tracker.read(tree.repository, tree.path)?.requiredChecks).toBe("success");
 });
 
 it.each(["missing-head", "different-head", "moving-head"])(

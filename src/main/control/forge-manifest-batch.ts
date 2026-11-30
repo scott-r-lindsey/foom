@@ -2,7 +2,7 @@ import type { ForgeManifest, ForgeBatchPlan, ForgeCheckResult } from "../../shar
 import type { ForgeMatch, ForgeObservation, ForgeRemote, ForgeTransport } from "./forge.d";
 import { expandForgeBatchQuery } from "../../shared/forge-batch-query";
 import { expandForgeArguments, forgeJson, ForgeOutputLimitError } from "./forge-execution";
-import { requiredContextProgress } from "./forge-required-contexts";
+import { githubStatusApps, requiredContextProgress } from "./forge-required-contexts";
 import { forgeBranch, forgeTitle, forgeWebUrl, pullRequest } from "./forge";
 import {
   forgeCheckVariant,
@@ -44,13 +44,14 @@ function checkCounts(value: unknown, result: ForgeCheckResult, head: string, num
   return counts;
 }
 
-function parseManifestBatch(
+async function parseManifestBatch(
   value: unknown,
   manifest: ForgeManifest,
   plan: ForgeBatchPlan,
   remote: ForgeRemote,
   matches: readonly ForgeMatch[],
   defaultBranch: string | undefined,
+  transport: ForgeTransport,
 ) {
   if (forgeValue(value, ["errors"]) !== undefined) return undefined;
   const repository = forgeValue(value, plan.repository);
@@ -71,6 +72,10 @@ function parseManifestBatch(
       : undefined;
   };
   const observations = new Map<string, ForgeObservation>();
+  const lookupApp =
+    manifest.executables.length === 1 && manifest.executables[0] === "gh"
+      ? githubStatusApps(transport, remote.host)
+      : undefined;
   for (const [index, match] of matches.entries()) {
     // Both trusted Git discovery and the sampled remote default exclude adoption/tracking.
     if (match.branch === defaultBranch || match.branch === reportedDefault) continue;
@@ -148,9 +153,13 @@ function parseManifestBatch(
       pr.state === "OPEN" && match.number !== undefined && manifest.checks.meaning === "required";
     const progress =
       policy && observedChecks !== "unknown"
-        ? requiredContextProgress(row, plan.checks, pr.headSha, pr.number)
+        ? await requiredContextProgress(row, plan.checks, pr.headSha, pr.number, lookupApp)
         : undefined;
-    const requiredChecks = progress?.requiredChecks ?? observedChecks;
+    const displayChecks = progress?.requiredChecks ?? observedChecks;
+    const requiredChecks =
+      policy && !progress && (displayChecks === "success" || displayChecks === "none")
+        ? "unknown"
+        : displayChecks;
     if (counts && progress) counts.pending += progress.missing;
 
     let conclusionSet = progress?.conclusionSet;
@@ -181,7 +190,7 @@ function parseManifestBatch(
         ...(manifest.requestLabel ? { requestLabel: manifest.requestLabel } : {}),
         ...(manifest.numberPrefix ? { numberPrefix: manifest.numberPrefix } : {}),
         checksMeaning: manifest.checks.meaning,
-        requiredChecks,
+        requiredChecks: displayChecks,
         state: pr.state,
         checks: counts,
       },
@@ -278,7 +287,15 @@ export async function manifestForgeBatch(
   try {
     const argv = batchArguments(manifest, remote, matches);
     const value = forgeJson(await transport(argv), plan.command);
-    return parseManifestBatch(value, manifest, plan, remote, matches, defaultBranch);
+    return await parseManifestBatch(
+      value,
+      manifest,
+      plan,
+      remote,
+      matches,
+      defaultBranch,
+      transport,
+    );
   } catch (error) {
     if (error instanceof ForgeOutputLimitError) throw error;
     return undefined;

@@ -13,8 +13,8 @@ Large requests run as bounded prefixes on successive serial ticks. When a chunk
 exceeds the output cap, the tracker halves the prefix for subsequent ticks in
 that repository. A single PR that exceeds the cap becomes unavailable and backs
 off while the tracker continues sampling other PRs. Other failed chunks hide
-stale observations and back off the whole repository, including the unsampled
-suffix. Manifest minima
+stale observations and back off the whole repository at the strongest delay
+among affected checkouts, including the unsampled suffix. Manifest minima
 only slow regular polls; #516's discovery follow-up, adaptive cadence and budgets
 are preserved. Optional display enrichment cannot change verified status; checks-meaning metadata
 is published and persisted with observations. See [the forge contract](../forge-plugins.md).
@@ -133,17 +133,22 @@ Completion invalidates child metadata even if PR fields are unchanged, without n
 polling or requests. Missing, unavailable or pending evidence refuses auto-close.
 
 Attention waits also use settled checkout observations. For bound open GitHub
-PRs, the same batch reads the target branch's protection and active ruleset
-status-check requirements. A required context that has yet to publish counts as
+PRs, the batch's GraphQL query reads the target branch's protection and active
+ruleset status-check requirements. A required context that has yet to publish counts as
 pending on the board and in the conclusion used by review automation. The
 required-only conclusion and attention can settle even if an optional row has
 no usable board count. Foom uses the names from the base ref's update rule
-when classic protection is hidden. A legacy commit status satisfies a pinned
-context when GitHub marks it required and its bot login matches the configured
-GitHub App slug. A pin without a confirmed app match stays pending. If the
-configured policy cannot be determined, Foom uses the verified rollup's required
-flags for the conclusion and counts all observed checks for the board. GitLab
-uses its verified head pipeline. Raw terminal pipeline states and required check
+when classic protection is hidden. If a ruleset requires the same name, the
+classic requirement stays pending until its policy is visible. The rollup's
+required flag cannot identify which App classic protection expects.
+A legacy commit status satisfies a pinned context when GitHub marks it required
+and the status creator is the pinned App's bot. If the policy provides only the
+App ID, Foom resolves the bot slug with a read-only `gh api /apps/<slug>` request.
+At most four distinct slugs per batch share the existing forge execution budget.
+A pin without a confirmed App match stays pending. With an indeterminate policy,
+the board still displays the verified rollup and counts. An apparently successful
+or empty required set then remains unknown to review automation and child metadata.
+GitLab uses its verified head pipeline. Raw terminal pipeline states and required check
 conclusion identities stay in main and can wake attention waits even when the
 public conclusion and board totals stay the same.
 

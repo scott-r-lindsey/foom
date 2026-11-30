@@ -133,7 +133,7 @@ its meaning (for example, GitHub required checks or a GitLab head pipeline).
 Use `wait_for` with `mode: "attention"` or `foom wait-for --attention`
 to wait for actionable events across current children and reviewers. The wait
 follows child launches and closes, ignores routine review transitions, and
-detects idle author stalls and idle children with red checks. Continue with the
+detects stalls from idle authors and reviewers, and idle children with red checks. Continue with the
 returned attention and board cursors. The bundled manual's
 `orchestrator-playbook` covers waiting, CI observation and cleanup.
 See [attention waits](../contracts/control-mutations.md#attention-waits-1396).

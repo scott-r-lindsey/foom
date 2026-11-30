@@ -13,10 +13,11 @@ import type { PullRequest } from "../../../../src/main/control/forge.d";
 import { manifestForgeProvider } from "../../../../src/main/control/forge-interpreter";
 import { githubManifest } from "../../../../src/main/control/forge-manifests";
 
-it("keeps a done author running while a configured required check is unpublished", async () => {
+it("requires a complete green check policy to stop an author or accept a review", async () => {
   const h = fixture();
   const head = "a".repeat(40);
   let published = ["build"];
+  let rules: { type: string }[] = [];
   const provider = manifestForgeProvider(
     githubManifest,
     { host: "github.com", project: "o/r" },
@@ -44,7 +45,7 @@ it("keeps a done author running while a configured required check is unpublished
                       app: null,
                     })),
                   },
-                  rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+                  rules: { pageInfo: { hasNextPage: false }, nodes: rules },
                 },
                 commits: {
                   nodes: [
@@ -100,6 +101,36 @@ it("keeps a done author running while a configured required check is unpublished
   await recheck.sync();
   expect(recheck.host.stop).toHaveBeenCalledOnce();
   expect(recheck.host.step).not.toHaveBeenCalled();
+
+  rules = [{ type: "WORKFLOWS" }];
+  const uncertain = (await provider.batch?.([{ branch: "child", number: 7 }]))?.get("child");
+  expect(uncertain).toMatchObject({
+    requiredChecks: "unknown",
+    board: { requiredChecks: "success", checks: { passed: 2, pending: 0 } },
+  });
+
+  const author = fixture();
+  author.setChecks(uncertain);
+  vi.mocked(author.host.snapshot).mockResolvedValue(snapshot);
+  author.handoff("author");
+  await author.sync();
+  expect(author.host.stop).not.toHaveBeenCalled();
+  expect(author.loop.view("author")).toMatchObject({
+    phase: "escalated",
+    reason: "checks not green",
+  });
+
+  const reviewer = fixture();
+  reviewer.setChecks(green);
+  vi.mocked(reviewer.host.snapshot).mockResolvedValue(snapshot);
+  await reviewer.authorDone();
+  expect(reviewer.loop.view("author")).toMatchObject({ phase: "reviewing" });
+  reviewer.setChecks(uncertain);
+  await reviewer.reviewed({ verdict: "clean" });
+  expect(reviewer.loop.view("author")).toMatchObject({
+    phase: "escalated",
+    reason: "checks not green",
+  });
 });
 
 const findings = {
