@@ -92,11 +92,17 @@ Diagnostics include the branch operation's result and elapsed time.
 The macOS failure in run 43828707590 reported both rows Removed while still in the
 remove phase, then timed out waiting for native window visibility to become false.
 That phase includes branch cleanup; the observation does not establish a lost
-final update. The `not-created-by-foom` message is also emitted during ordinary
-removal when an external checkout cannot acquire retry provenance. It does not
-mean that ordinary Git removal failed or a retry ran. No provenance or deletion
-guard changes are needed for this test synchronization. Unit fixtures cover a
-symlinked temporary parent and retain refusal of user-created directories.
+final update.
+
+The ignored-build cleanup case (#1402) waits for `CleanupRun.settled()` before
+checking the completed checklist, checkout directory and Git inventory. The
+whole-test deadline bounds fetch, revalidation and native deletion. The Windows
+job for run 46323688673 logged `not-created-by-foom` during initial removal of
+the fixture's Git-created checkout, before invoking `git worktree remove`.
+Initial removal now leaves that diagnostic to actual retry requests. Unit
+fixtures verify that an owned checkout's pending record reaches disk before Git
+can remove its marker and survives creation-history invalidation and restart.
+Retry continues to refuse user-created directories.
 
 ## Hosts navigation request window (#1199)
 

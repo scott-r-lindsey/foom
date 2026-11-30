@@ -109,6 +109,7 @@ export function TileMenu({
                 glyph: "popout" as const,
                 run: () => {},
                 submenuOnHover: false,
+                submenuAtRow: true,
                 submenu: async (): Promise<RowAction[]> => {
                   const windows = await moves.list();
                   if (!windows.length)
