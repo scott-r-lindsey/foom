@@ -2,6 +2,7 @@ import { constants, watch } from "node:fs";
 import type { Dirent, Stats } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { hasThemeManifest, isSingleLinkFile, THEME_MANIFEST } from "../node-common/theme-folder";
 import {
   ThemeValidationError,
   themeCountLimit,
@@ -45,7 +46,7 @@ export class ThemeDirectoryWatchers {
   private closed = false;
 
   constructor(
-    private readonly changed: (directory: string) => void,
+    private readonly changed: () => void,
     private readonly watch: WatchDirectory = watchDirectory,
   ) {}
 
@@ -65,12 +66,12 @@ export class ThemeDirectoryWatchers {
       const watcher = this.watch(
         path,
         () => {
-          if (isCurrent()) this.changed(path);
+          if (isCurrent()) this.changed();
         },
         () => {
           if (!isCurrent()) return;
           this.remove(path);
-          this.changed(path);
+          this.changed();
         },
       );
       this.active.set(path, { identity, watcher });
@@ -156,25 +157,27 @@ export async function readThemeCatalog(path: string, existing?: ThemeDirectoryId
 export class ThemeFolderError extends ThemeValidationError {
   constructor(
     readonly file: string,
-    reason: "unsafe-file" | "too-many-files",
+    reason: "missing-key" | "unsafe-file" | "too-many-files",
   ) {
     super("$", reason);
   }
 }
 
-export async function inspectThemeFolder(identity: ThemeDirectoryIdentity): Promise<void> {
+export async function inspectThemeFolder(identity: ThemeDirectoryIdentity): Promise<Dirent[]> {
   const entries = await readThemeDirectory(identity, themeFileLimit).catch((error: unknown) => {
     if (error instanceof ThemeValidationError && error.reason === "too-many-files")
-      throw new ThemeFolderError("theme.json", "too-many-files");
+      throw new ThemeFolderError(THEME_MANIFEST, "too-many-files");
     throw error;
   });
   for (const entry of entries) {
-    if (entry.isFile()) continue;
+    const path = join(identity.canonical, entry.name);
+    if (entry.isFile() && isSingleLinkFile(await lstat(path))) continue;
     if (entry.isSymbolicLink()) {
       try {
-        const target = await realpath(join(identity.canonical, entry.name));
+        const target = await realpath(path);
         // Only direct regular-file targets can be considered by the named-file reader.
-        if (dirname(target) === identity.canonical && (await lstat(target)).isFile()) continue;
+        if (dirname(target) === identity.canonical && isSingleLinkFile(await lstat(target)))
+          continue;
       } catch {
         // Report a fixed diagnostic for a broken or unreadable link.
       }
@@ -182,6 +185,25 @@ export async function inspectThemeFolder(identity: ThemeDirectoryIdentity): Prom
     throw new ThemeFolderError(entry.name, "unsafe-file");
   }
   await checkThemeDirectory(identity);
+  return entries;
+}
+
+export async function readThemeManifest(
+  folder: ThemeDirectoryIdentity,
+  before: readonly Dirent[],
+  max: number,
+  allowLinks: boolean,
+): Promise<Buffer> {
+  if (!hasThemeManifest(before)) throw new ThemeFolderError(THEME_MANIFEST, "missing-key");
+  const bytes = await readThemeFile(folder, THEME_MANIFEST, max, allowLinks);
+  const after = await inspectThemeFolder(folder);
+  const names = new Map(before.map((entry) => [entry.name, entry.isSymbolicLink()]));
+  if (
+    after.length !== names.size ||
+    after.some((entry) => names.get(entry.name) !== entry.isSymbolicLink())
+  )
+    throw new ThemeFolderError(THEME_MANIFEST, "unsafe-file");
+  return bytes;
 }
 
 /** Read a bounded direct child and recheck the opened file and its directory chain. */
@@ -198,7 +220,7 @@ export async function readThemeFile(
   if (dirname(target) !== directory.canonical) throw unsafe();
   const checked = allowLinks ? target : named;
   const before = await lstat(checked);
-  if (!before.isFile() || before.nlink !== 1) throw unsafe();
+  if (!isSingleLinkFile(before)) throw unsafe();
   const handle = await open(
     target,
     constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
@@ -220,8 +242,7 @@ export async function readThemeFile(
     await checkThemeDirectory(directory);
     if (
       (await realpath(named)) !== target ||
-      !current.isFile() ||
-      current.nlink !== 1 ||
+      !isSingleLinkFile(current) ||
       current.ino !== info.ino ||
       current.dev !== info.dev ||
       size !== info.size ||

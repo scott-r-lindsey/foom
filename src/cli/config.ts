@@ -2,6 +2,7 @@ import { IMAGE_BYTES, rasterImageFormat } from "../shared/image-paste";
 import { themeBitmapSlots, validThemeBitmapFile } from "../shared/theme-bitmaps";
 import { parseThemeFile } from "../shared/theme-files";
 import { testCaptureRules } from "../node-common/probe-captures";
+import { hasThemeManifest, isSingleLinkFile, THEME_MANIFEST } from "../node-common/theme-folder";
 import { bundledAgentData } from "../shared/bundled-agent-data";
 import { parseAgentManifest } from "../shared/agent-plugin-parser";
 import { agentCapabilities } from "../shared/agent-capabilities";
@@ -303,9 +304,8 @@ export async function validateConfig(
         try {
           const info = await lstat(join(directory, name));
           if (
-            !info.isFile() ||
-            info.nlink !== 1 ||
-            (name !== "theme.json" && !validThemeBitmapFile(name) && !CONFIG_TEMPORARY.test(name))
+            !isSingleLinkFile(info) ||
+            (name !== THEME_MANIFEST && !validThemeBitmapFile(name) && !CONFIG_TEMPORARY.test(name))
           )
             fail("unsafe-file");
         } catch (error) {
@@ -315,9 +315,9 @@ export async function validateConfig(
       }
       await checkDirectory(identity);
       if (invalid) return;
-      const name = `${label}/theme.json`;
-      if (entries.some((entry) => entry.name === "theme.json"))
-        await visitFile(join(directory, "theme.json"), name, identity, kind);
+      const name = `${label}/${THEME_MANIFEST}`;
+      if (hasThemeManifest(entries))
+        await visitFile(join(directory, THEME_MANIFEST), name, identity, kind);
       else report(name, new ThemeValidationError("$", "missing-key"));
     } catch (error) {
       report(label, error);
@@ -464,9 +464,8 @@ export async function validateConfig(
           parent,
         );
       } else if (
-        await lstat(join(absolute, "theme.json")).then(
-          () => true,
-          () => false,
+        hasThemeManifest(
+          await boundedEntries(await directoryIdentity(absolute), themeDirectoryEntryLimit),
         )
       ) {
         await themeFolder(absolute, name, "theme-folder");

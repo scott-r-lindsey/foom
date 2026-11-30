@@ -16,8 +16,14 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ApplicationError } from "../../shared/application-errors";
+import { hasThemeManifest, THEME_MANIFEST } from "../../node-common/theme-folder";
 import { ThemeValidationError } from "../../shared/theme-validation";
-import { inspectThemeFolder, readThemeFile, themeDirectoryIdentity } from "../theme-directory";
+import {
+  inspectThemeFolder,
+  readThemeFile,
+  readThemeManifest,
+  themeDirectoryIdentity,
+} from "../theme-directory";
 import type { ThemeDirectoryIdentity } from "../theme-directory";
 import type { ConfigServiceDependencies } from "./service";
 
@@ -123,16 +129,16 @@ export class ConfigFiles {
     const catalog =
       admittedCatalog ??
       (await themeDirectoryIdentity(dirname(path), await themeDirectoryIdentity(this.deps.root)));
-    const folder = await themeDirectoryIdentity(path, catalog);
-    await inspectThemeFolder(folder);
-    return folder;
+    return themeDirectoryIdentity(path, catalog);
   }
 
   async read(relative: string, admittedCatalog?: ThemeDirectoryIdentity): Promise<Buffer | null> {
     if (isThemeManifest(relative)) {
       try {
         const folder = await this.themeFolder(relative, admittedCatalog);
-        return await readThemeFile(folder, "theme.json", MAX_CONFIG_FILE_BYTES, false);
+        const entries = await inspectThemeFolder(folder);
+        if (!hasThemeManifest(entries)) return null;
+        return await readThemeManifest(folder, entries, MAX_CONFIG_FILE_BYTES, false);
       } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
         throw error;
@@ -178,6 +184,7 @@ export class ConfigFiles {
     const target = this.path(relative);
     // Inspect the theme folder before staging this writer's temporary entry.
     const folder = isThemeManifest(relative) ? await this.themeFolder(relative) : undefined;
+    if (folder && !hasThemeManifest(await inspectThemeFolder(folder)) && expected) return false;
     if (!folder) await mkdir(dirname(target), { recursive: true });
     if (!(await this.contained(dirname(relative).replace(/^\.$/, ""))))
       throw new Error("A Foom config folder is redirected outside the config folder");
@@ -189,7 +196,7 @@ export class ConfigFiles {
       for (let attempt = 0; ; attempt++) {
         if (expected) {
           const current = folder
-            ? readThemeFile(folder, "theme.json", MAX_CONFIG_FILE_BYTES, false)
+            ? readThemeFile(folder, THEME_MANIFEST, MAX_CONFIG_FILE_BYTES, false)
             : this.read(relative);
           if (!(await settle(current, null))?.equals(expected)) return false;
         }

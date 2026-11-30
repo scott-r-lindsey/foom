@@ -449,6 +449,31 @@ test("Appearance refuses a custom palette changed after it was offered", async (
   assert.notEqual(settings.interfaceTheme, "user:review");
 });
 
+test("a live theme disappears while its folder contains an unused hard link", async (context) => {
+  const home = await mkdtemp(path.join(tmpdir(), "foom-theme-links-"));
+  removeAfterApps(context, home);
+  const app = await launchApp(context, { fixture: "empty-board", home });
+  const page = await boardPage(app);
+  const { interfaceThemes } = require("../../build/shared/interface-themes.js");
+  const manifest = await themeManifest(path.join(home, ".foom/config/themes"), "gallery");
+  await writeFile(manifest, JSON.stringify({ kind: "theme", ...interfaceThemes["eclipse-dark"] }));
+  const catalog = () => page.evaluate(() => window.desktop.listThemes());
+  const visible = async () => (await catalog()).interface.some(({ id }) => id === "user:gallery");
+  await expect.poll(visible).toBe(true);
+
+  const source = path.join(home, "outside.png");
+  const unused = path.join(path.dirname(manifest), "unused.png");
+  await writeFile(source, "");
+  await link(source, unused);
+  await expect
+    .poll(async () => (await catalog()).errors)
+    .toMatchObject([{ file: "gallery/unused.png", path: "$", reason: "unsafe-file" }]);
+  assert.equal(await visible(), false);
+
+  await rm(unused);
+  await expect.poll(visible).toBe(true);
+});
+
 test("custom theme files appear live, update selected colors and retain rejected edits", {
   timeout: deadline(45000),
 }, async (context) => {

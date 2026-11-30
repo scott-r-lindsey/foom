@@ -22,7 +22,7 @@ import type { ActiveThemeBitmaps } from "../../shared/theme-bitmap";
 import {
   inspectThemeFolder,
   readThemeCatalog,
-  readThemeFile,
+  readThemeManifest,
   ThemeDirectoryWatchers,
   ThemeFolderError,
   themeDirectoryIdentity,
@@ -84,10 +84,7 @@ export class ThemeLibrary {
   };
   private good = new Map<string, ThemeSnapshot>();
   private queue: Promise<void> = Promise.resolve();
-  private readonly watchers = new ThemeDirectoryWatchers((directory) => {
-    if (directory !== this.root) this.onFilesChanged?.();
-    this.schedule();
-  });
+  private readonly watchers?: ThemeDirectoryWatchers;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
   constructor(
@@ -108,8 +105,13 @@ export class ThemeLibrary {
           theme: ThemeCatalog["interface"][number]["theme"] | undefined;
         }
       | undefined,
-    private readonly onFilesChanged?: () => void,
-  ) {}
+    { watchFiles = true }: { watchFiles?: boolean } = {},
+  ) {
+    if (watchFiles)
+      this.watchers = new ThemeDirectoryWatchers(() => {
+        this.filesChanged();
+      });
+  }
   folder(kind: ThemeKind): string {
     return join(this.root, kind === "theme" ? "themes" : "terminal-themes");
   }
@@ -171,7 +173,7 @@ export class ThemeLibrary {
   private isDisposed(): boolean {
     return this.disposed;
   }
-  private schedule(): void {
+  filesChanged(): void {
     if (this.isDisposed()) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
@@ -184,7 +186,7 @@ export class ThemeLibrary {
       const watched = new Set<string>();
       const observe = (identity: ThemeDirectoryIdentity) => {
         watched.add(identity.path);
-        this.watchers.ensure(identity);
+        this.watchers?.ensure(identity);
       };
       const next: {
         interface: ThemeCatalog["interface"][number][];
@@ -246,9 +248,10 @@ export class ThemeLibrary {
           try {
             const identity = await themeDirectoryIdentity(path, catalog.identity);
             observe(identity);
-            await inspectThemeFolder(identity);
+            const entries = await inspectThemeFolder(identity);
             inspected = true;
-            snapshot = await this.read(kind, name, identity);
+            const bytes = await readThemeManifest(identity, entries, 65536, true);
+            snapshot = await this.read(kind, name, bytes);
           } catch (error) {
             const reason = error instanceof ThemeValidationError ? error.reason : "unreadable";
             const location = error instanceof ThemeValidationError ? error.path : "$";
@@ -262,9 +265,9 @@ export class ThemeLibrary {
             });
             rejected = true;
             const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
-            if (kind === "theme" && (!inspected || missing))
-              next.refusedInterfaceFolders.push(name);
-            if (inspected && !missing) snapshot = this.good.get(key);
+            const refused = !inspected || missing || error instanceof ThemeFolderError;
+            if (kind === "theme" && refused) next.refusedInterfaceFolders.push(name);
+            if (!refused) snapshot = this.good.get(key);
           }
           if (!snapshot) continue;
           retained.set(key, snapshot);
@@ -317,7 +320,7 @@ export class ThemeLibrary {
         }
       }
       if (this.isDisposed()) return;
-      this.watchers.retain(watched);
+      this.watchers?.retain(watched);
       const changed = JSON.stringify(next) !== JSON.stringify(this.catalog);
       this.catalog = next;
       this.good = retained;
@@ -328,9 +331,8 @@ export class ThemeLibrary {
   private async read(
     kind: ThemeKind,
     name: string,
-    folder: ThemeDirectoryIdentity,
+    bytes: Buffer,
   ): Promise<ThemeSnapshot | undefined> {
-    const bytes = await readThemeFile(folder, "theme.json", 65536, true);
     let text: string;
     try {
       text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -348,6 +350,6 @@ export class ThemeLibrary {
   dispose(): void {
     this.disposed = true;
     clearTimeout(this.timer);
-    this.watchers.dispose();
+    this.watchers?.dispose();
   }
 }

@@ -86,6 +86,7 @@ export interface ConfigServiceDependencies {
   acknowledgeBypass?(agents: readonly string[]): Promise<void>;
   onStatus?(status: ConfigStatus): void;
   onThemeDecision?(): void;
+  onThemeFilesChanged?(): void;
   onActiveThemeChanged?(): void;
   loadThemeBitmaps?(
     folder: string,
@@ -400,6 +401,8 @@ export class ConfigService {
     this.watchFolder("", (file) => {
       const replacedPlugin = file === "agents" || file === "forges";
       if (replacedPlugin) this.watchFolder(file);
+      if (file === null || file === THEME_FOLDERS.theme || file === THEME_FOLDERS["terminal-theme"])
+        this.deps.onThemeFilesChanged?.();
       return (
         file === null ||
         file === SETTINGS_FILE ||
@@ -427,9 +430,9 @@ export class ConfigService {
     }
   }
 
-  /** The independent catalog watcher may also observe an artwork-only edit. */
-  themeFilesChanged(): void {
+  private themeFilesChanged(): void {
     this.schedule();
+    this.deps.onThemeFilesChanged?.();
   }
 
   /** About 250 ms after the last change, validate and apply what changed. */
@@ -691,7 +694,7 @@ export class ConfigService {
       .catch(ignore);
   }
 
-  /** Both watchers pass through this serialized gate before a palette reaches any window. */
+  /** Catalog reloads pass through this serialized gate before a palette reaches any window. */
   async reviewTheme(
     file: string,
     text: string,

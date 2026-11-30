@@ -25,7 +25,8 @@ or hyphens, with at least one nonspace character. Unknown keys, including `id`,
 reject the whole file; files cannot choose or replace a built-in ID.
 
 Each theme lives in one direct subfolder of its catalog, with a required
-`theme.json` and any artwork alongside it. For example, use
+`theme.json` and any artwork alongside it. The manifest name must match exactly,
+including on case-insensitive filesystems. For example, use
 `themes/night-sky/theme.json` or `terminal-themes/night-shell/theme.json`.
 Copy the whole folder to share it. Image names can repeat across different folders.
 Folder names are at most 100 characters, start with a letter, digit, underscore or
@@ -42,12 +43,15 @@ entries plus an overflow check. Each theme folder has a 50-entry limit including
 Exceeding a limit refuses the corresponding folder or catalog whole. Subfolders
 inside a theme and linked or redirected directories are refused. JSON files are
 limited to 64 KiB. Main reads through open descriptors, checks regular-file type
-and size, and rechecks file and directory identities. Config rechecks catalog
+and size, and rechecks file and directory identities. Main also inspects the
+theme folder again after each manifest read and refuses changes to its structure.
+Config rechecks catalog
 admission before applying manifests, and the theme library rechecks admission
 before publishing the results of a reload. The theme library can read
 a manifest symlink when its resolved target is a regular file directly inside that
 theme folder. A dangling symlink or one that points outside the folder or to a
-directory causes Foom to refuse the whole theme. Hard links are refused.
+directory causes Foom to refuse the whole theme. Both runtime and offline
+validation refuse hard links anywhere in the theme folder.
 The config scanner and [offline validator](console.md) refuse file links they
 encounter. Artwork has its own stricter link rules below.
 The read descriptor closes before parsing or waiting for the config approval queue,
@@ -56,9 +60,9 @@ Non-recursive watchers cover the config root, both catalogs and each admitted
 direct theme folder. Scans retain subscriptions to unchanged directory identities
 so pending notifications survive reloads (#1215). Parent notifications discover
 added folders, rebind replaced directories and close watches on removed folders.
-Theme file notifications, including artwork removal, schedule the config scan
-and catalog reload. Both debounce for 250 ms, reload serially and close their
-watchers on shutdown.
+Config owns the subscriptions and forwards theme notifications, including artwork
+removal, to the theme library. Both debounce for 250 ms and reload serially.
+Config closes all subscriptions on shutdown.
 Diagnostics name the theme folder and file, JSON path and fixed reason code.
 Parsed palettes and bounded diagnostics contain no absolute paths or raw file contents.
 They never echo parser exception messages or arbitrary unknown property names.

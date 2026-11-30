@@ -747,6 +747,9 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
       });
     },
     onStatus: wiring.configStatusChanged,
+    onThemeFilesChanged: () => {
+      wiring.themes.filesChanged();
+    },
     onActiveThemeChanged: wiring.themesChanged,
     loadThemeBitmaps: (folder, parsed, previous, signal) =>
       bitmaps.load(folder, parsed, previous, signal),
@@ -764,9 +767,7 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
     wiring.themesChanged,
     (file, text, theme) => wiring.config.reviewTheme(file, text, theme),
     () => wiring.config.activePalette(),
-    () => {
-      wiring.config.themeFilesChanged();
-    },
+    { watchFiles: false },
   );
   wiring.disposeThemes = () => {
     wiring.themes.dispose();

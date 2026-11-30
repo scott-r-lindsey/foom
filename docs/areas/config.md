@@ -146,8 +146,8 @@ a file link only when its target is directly in the same theme folder. Both reje
 linked or redirected theme folders; reads, writes and removals cannot escape them.
 `settings.json` is compared with the text Foom last applied. Settings use the #206 parser and theme files the #205 parser; an invalid
 file is rejected whole with a filename, JSON path and fixed reason, and the last
-good version stays in effect. A valid settings change applies live; the theme
-library applies theme additions, edits and removals through its own watcher.
+good version stays in effect. A valid settings change applies live. Config forwards
+theme folder notifications to the library, which reloads the catalog.
 Sound catalogs still refresh when Settings → Sound opens.
 
 **Approval.** A change is held instead of applied when, compared with the effective
