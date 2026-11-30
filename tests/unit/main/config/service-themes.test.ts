@@ -1192,3 +1192,68 @@ test("a delayed library review cannot republish a theme from an over-limit catal
     await reload;
   }
 });
+
+test.each(["decoded", "refused", "failed", "removed"] as const)(
+  "switches the displayed palette and artwork together when the decode is %s",
+  async (outcome) => {
+    const f = await artFixture();
+    const started = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    try {
+      await f.service.initialize();
+      await f.write(artFile, illustrated({ empty: { file: "first.png" } }));
+      await f.write("themes/art/first.png", "first artwork");
+      await f.selectTheme("art");
+      await vi.waitFor(() => {
+        expect(f.service.activePalette()?.bitmaps?.empty).toHaveLength(1);
+      });
+      const before = f.service.activePalette();
+      const oldImage = before?.bitmaps?.empty?.[0]?.id;
+      if (!oldImage) throw new Error("Missing first artwork");
+
+      await f.write("themes/next", illustrated({ empty: { file: "second.png", opacity: 0.6 } }));
+      await f.write("themes/next/second.png", "second artwork");
+      if (outcome === "failed") {
+        f.load.mockImplementationOnce(async () => {
+          started.resolve(undefined);
+          await release.promise;
+          throw new Error("Artwork loader failed");
+        });
+      } else {
+        f.normalize.mockImplementationOnce(async (png) => {
+          started.resolve(undefined);
+          await release.promise;
+          if (outcome === "refused") throw new Error("Image decode failed");
+          return { png, colors: [] };
+        });
+      }
+      await f.selectTheme("next");
+      await started.promise;
+      expect(await f.read("settings.json")).toContain('"user:next"');
+      await f.service.write({ interfaceScale: 120 });
+      expect(f.applied.at(-1)).toMatchObject({ interfaceTheme: artTheme, interfaceScale: 120 });
+      expect(f.service.activePalette()).toEqual(before);
+      expect(f.service.activeThemeImage(oldImage)).toBeDefined();
+
+      if (outcome === "removed") {
+        await rm(path.join(f.folder, "themes", "next"), { recursive: true });
+        await f.service.refresh();
+        expect(f.service.activePalette()?.theme).toBeUndefined();
+      } else release.resolve(undefined);
+      await vi.waitFor(() => {
+        const active = f.service.activePalette();
+        expect(f.applied.at(-1)?.interfaceTheme).toBe("user:next");
+        expect(active?.id).toBe("user:next");
+        if (outcome === "decoded") expect(active?.bitmaps?.empty).toMatchObject([{ opacity: 0.6 }]);
+        else expect(active?.bitmaps).toBeUndefined();
+        if (outcome === "refused")
+          expect(active?.imageErrors).toMatchObject([{ reason: "image-format" }]);
+        expect(f.service.activeThemeImage(oldImage)).toBeUndefined();
+      });
+    } finally {
+      release.resolve(undefined);
+      await f.service.dispose();
+      f.bitmaps.dispose();
+    }
+  },
+);

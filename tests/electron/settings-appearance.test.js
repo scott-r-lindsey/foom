@@ -1988,8 +1988,25 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
       .poll(() => page.evaluate(() => document.documentElement.style.colorScheme))
       .toBe(base);
   };
-  const slots = () =>
-    page.evaluate(async () => (await window.desktop.setupState()).themes.activeBitmaps.slots);
+  const slots = async (base) => {
+    let ready;
+    const theme = `user:bitmap-${base}`;
+    await expect
+      .poll(async () => {
+        const state = await page.evaluate(() => window.desktop.setupState());
+        const art = state.themes?.activeBitmaps;
+        ready = art?.slots;
+        return {
+          selection: state.settings.interfaceTheme,
+          artwork: art?.theme,
+          empty: ready?.empty?.length,
+          sidebar: ready?.sidebar?.length,
+          header: ready?.["tile-header"]?.length,
+        };
+      })
+      .toEqual({ selection: theme, artwork: theme, empty: 2, sidebar: 1, header: 1 });
+    return ready;
+  };
   const capture = async (target, label) =>
     target.screenshot({
       path: evidencePath(`screenshots-1367/${label}.png`),
@@ -2011,7 +2028,7 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
     }, url);
 
   await select("light");
-  const oldBoard = source((await slots()).empty[0]);
+  const oldBoard = source((await slots("light")).empty[0]);
   const policyPage = await confirmationPage(app);
   const csp = (target) =>
     target.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute("content");
@@ -2075,7 +2092,7 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
   assert.equal(normalized.format, "png");
   assert.equal(normalized.exif, undefined);
   assert.equal(normalized.hasAlpha, true);
-  assert.doesNotMatch(JSON.stringify(await slots()), /\.png|Private source metadata/u);
+  assert.doesNotMatch(JSON.stringify(await slots("light")), /\.png|Private source metadata/u);
 
   const spaces = page.locator('.terminal-tile[data-empty="true"]');
   const emptyArt = spaces.locator('[data-theme-art="empty"]');
@@ -2112,7 +2129,7 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
 
   for (const base of ["light", "dark"]) {
     if (base === "dark") await select(base);
-    const images = await slots();
+    const images = await slots(base);
     assert.equal(images.empty.length, 2);
     for (const piece of [...images.empty, ...images.sidebar, ...images["tile-header"]])
       assert.equal(await paintsImage(source(piece)), true);

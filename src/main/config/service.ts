@@ -223,6 +223,9 @@ export class ConfigService {
   private publishedTheme: string | undefined;
   private appliedThemes = new Map<string, Palette>();
   private artwork: { file: string; snapshot: ThemeBitmapSnapshot } | undefined;
+  private artworkSwitch:
+    | { previous: ConfigSettings["interfaceTheme"]; palette: Palette | undefined }
+    | undefined;
   private readonly artworkWarnings = new Map<
     string,
     {
@@ -487,9 +490,13 @@ export class ConfigService {
   }
 
   private applyLive(values: ConfigSettings): void {
-    const live = values.agentArguments
-      ? { ...values, agentArguments: recoverAgentDefaults(values.agentArguments) }
-      : values;
+    const { interfaceTheme, ...rest } = values;
+    const choice = this.artworkSwitch ? this.artworkSwitch.previous : interfaceTheme;
+    const live = {
+      ...rest,
+      ...(choice !== undefined && { interfaceTheme: choice }),
+      ...(values.agentArguments && { agentArguments: recoverAgentDefaults(values.agentArguments) }),
+    };
     if (isDeepStrictEqual(this.liveValues, live)) return;
     this.liveValues = live;
     this.deps.apply(live);
@@ -575,6 +582,10 @@ export class ConfigService {
     return selection.source === digest(bytes);
   }
 
+  private displayedTheme(): EffectiveConfig["interfaceTheme"] {
+    return this.liveValues?.interfaceTheme ?? this.deps.defaults.interfaceTheme;
+  }
+
   /** The active palette comes from the same snapshot as the applied selection. */
   activePalette():
     | {
@@ -586,10 +597,10 @@ export class ConfigService {
         imageErrors?: readonly ThemeDiagnostic[];
       }
     | undefined {
-    const id = effective(this.deps.defaults, this.applied.values).interfaceTheme;
+    const id = this.displayedTheme();
     if (!isUserThemeId(id)) return undefined;
     const file = `themes/${id.slice(5)}`;
-    const palette = this.appliedThemes.get(file);
+    const palette = this.artworkSwitch ? this.artworkSwitch.palette : this.appliedThemes.get(file);
     const bitmaps: ActiveThemeBitmaps["slots"] = {};
     const artwork = this.artwork?.file === file ? this.artwork.snapshot : undefined;
     for (const slot of themeBitmapSlots) {
@@ -612,7 +623,7 @@ export class ConfigService {
   }
 
   activeThemeImage(id: string): Uint8Array | undefined {
-    const theme = effective(this.deps.defaults, this.applied.values).interfaceTheme;
+    const theme = this.displayedTheme();
     if (!isUserThemeId(theme) || this.artwork?.file !== `themes/${theme.slice(5)}`)
       return undefined;
     const assets = this.artwork.snapshot.slots;
@@ -629,13 +640,13 @@ export class ConfigService {
       else this.appliedThemes.delete(selection.file);
       this.heldThemes.delete(selection.file);
     }
-    const previous = this.activePalette();
+    const previous = effective(this.deps.defaults, this.applied.values).interfaceTheme;
     const next = effective(this.deps.defaults, applied.values).interfaceTheme;
-    if (previous && previous.id !== next) {
-      this.heldThemes.delete(`themes/${previous.id.slice(5)}`);
-      this.clearArtwork();
-    }
     this.applied = applied;
+    if (previous !== next) {
+      if (isUserThemeId(previous)) this.heldThemes.delete(`themes/${previous.slice(5)}`);
+      this.switchArtwork(next);
+    }
     this.pending = null;
     this.notice = undefined;
     this.applyLive(applied.values);
@@ -729,6 +740,30 @@ export class ConfigService {
       await settle(this.deps.themeBaseline.set(file, approval), undefined);
   }
 
+  /** Keep the displayed selection and its asset snapshot paired until the new decode settles. */
+  private switchArtwork(next: EffectiveConfig["interfaceTheme"]): void {
+    const displayed = this.displayedTheme();
+    const palette = this.artworkSwitch
+      ? this.artworkSwitch.palette
+      : isUserThemeId(displayed)
+        ? this.appliedThemes.get(`themes/${displayed.slice(5)}`)
+        : undefined;
+    this.cancelArtworkRequest();
+    const file = isUserThemeId(next) ? `themes/${next.slice(5)}` : undefined;
+    const parsed = file ? this.appliedThemes.get(file)?.parsed : undefined;
+    this.artworkSwitch =
+      this.started &&
+      !this.deferThemeDecoding &&
+      this.deps.loadThemeBitmaps &&
+      next !== displayed &&
+      parsed?.kind === "theme" &&
+      parsed.images
+        ? { previous: this.liveValues?.interfaceTheme, palette }
+        : undefined;
+    if (!this.artworkSwitch && next !== displayed) this.artwork = undefined;
+    if (file) this.refreshActiveArt(file, parsed);
+  }
+
   private refreshActiveArt(
     file: string,
     parsed = (this.heldThemes.get(file)?.proposal ?? this.appliedThemes.get(file))?.parsed,
@@ -759,15 +794,21 @@ export class ConfigService {
     this.artworkJob = { request, controller };
     try {
       const previous = this.artwork?.file === file ? this.artwork.snapshot : undefined;
-      const snapshot = await this.deps.loadThemeBitmaps(
-        file.slice(7),
-        parsed,
-        previous,
-        controller.signal,
-      );
+      let snapshot: ThemeBitmapSnapshot | undefined;
+      try {
+        snapshot = await this.deps.loadThemeBitmaps(
+          file.slice(7),
+          parsed,
+          previous,
+          controller.signal,
+        );
+      } catch (error) {
+        if (!this.artworkSwitch || this.artworkRequest !== request) throw error;
+      }
       if (this.artworkRequest === request) {
-        this.artwork = { file, snapshot };
-        this.rememberArtworkWarnings(file, parsed, snapshot.warningSources);
+        this.artwork = snapshot && { file, snapshot };
+        this.finishArtworkSwitch();
+        if (snapshot) this.rememberArtworkWarnings(file, parsed, snapshot.warningSources);
         this.publishTheme();
       }
     } finally {
@@ -796,15 +837,21 @@ export class ConfigService {
     this.deps.onArtworkWarningsChanged?.();
   }
 
-  private clearArtwork(): void {
+  private cancelArtworkRequest(): void {
     this.artworkRequest = undefined;
-    this.artwork = undefined;
     this.artworkJob?.controller.abort();
   }
 
-  private refreshSelectedArt(before: EffectiveConfig["interfaceTheme"]): void {
-    const active = this.activePalette();
-    if (active && active.id !== before) this.refreshActiveArt(`themes/${active.id.slice(5)}`);
+  private clearArtwork(): void {
+    this.cancelArtworkRequest();
+    this.artwork = undefined;
+    this.finishArtworkSwitch();
+  }
+
+  private finishArtworkSwitch(): void {
+    if (!this.artworkSwitch) return;
+    this.artworkSwitch = undefined;
+    if (!this.closed) this.applyLive(this.applied.values);
   }
 
   private acceptTheme(file: string, candidate: Palette): void {
@@ -879,7 +926,14 @@ export class ConfigService {
     this.appliedThemes.delete(file);
     this.artworkWarnings.delete(file);
     this.heldThemes.delete(file);
-    if (this.isActiveTheme(file)) this.clearArtwork();
+    if (this.isActiveTheme(file)) {
+      this.clearArtwork();
+      return;
+    }
+    if (this.artwork?.file === file) this.artwork = undefined;
+    const displayed = this.displayedTheme();
+    if (this.artworkSwitch && isUserThemeId(displayed) && file === `themes/${displayed.slice(5)}`)
+      this.artworkSwitch.palette = undefined;
   }
 
   private async scanTheme(relative: string): Promise<void> {
@@ -1054,7 +1108,6 @@ export class ConfigService {
         });
         if (committed) {
           await this.reconcileSettings();
-          this.refreshSelectedArt(before.interfaceTheme);
           this.publish();
           return;
         }
@@ -1224,10 +1277,7 @@ export class ConfigService {
       return true;
     });
     if (!committed) await this.changedProposal();
-    else {
-      if (decision === "keep") await this.reconcileSettings();
-      this.refreshSelectedArt(before.interfaceTheme);
-    }
+    else if (decision === "keep") await this.reconcileSettings();
   }
 
   private async keepSettings(current: Pending): Promise<void> {

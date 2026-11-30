@@ -304,8 +304,11 @@ retry on a later refresh after a one-second cooldown. The loader schedules no
 automatic retry.
 
 Foom begins decoding after the first window loads. Artwork for the active theme
-loads independently of config reviews and Settings writes. Foom keeps one
-artwork load in flight and coalesces further requests to the latest one. A
+loads independently of config reviews and Settings writes. On a live switch to
+a theme with artwork, Foom keeps the displayed palette and artwork together until
+the new artwork load settles, then publishes the new selection and its available
+slots in the same update. Foom keeps one artwork load in flight and coalesces
+further requests to the latest one. A
 superseded result is discarded. An unavailable asset stops being served when
 the new artwork snapshot applies. If no usable asset remains for a slot, it
 uses the normal background. Artwork and palette warnings share one disclosure

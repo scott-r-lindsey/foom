@@ -197,8 +197,10 @@ Appearance and the first-run rail share one **Theme** menu: Default, Eclipse Lig
 Eclipse Dark, High Contrast, Deep Field, Moonlight, Graphite, Midnight Indigo, then
 user themes below a divider. Default follows OS light/dark changes live using
 Eclipse Light/Dark. Fixed themes keep their own base. There is no separate mode
-control and no Themes page. Picking a theme saves and applies immediately;
-changing interface size preserves it. Interface size and Session panel color stay
+control and no Themes page. Picking a theme saves immediately. A live switch
+to a theme with artwork applies the new palette and its available artwork together
+when decoding finishes. Changing interface size preserves the theme. Interface
+size and Session panel color stay
 on Appearance.
 
 Terminal font and font size use the same small labels and keyboard picker as
