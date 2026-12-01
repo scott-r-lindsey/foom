@@ -2329,6 +2329,8 @@ export class Hosts {
       hosts: state.hosts.map((row) => ({ ...row, hostKeyTrust: supported ? "askpass" : "manual" })),
     };
   }
+  // Reasons and steps are closed vocabularies shared across all host checks.
+  private readonly reportedCheckFailures = new Set<string>();
   private async run(
     host: string,
     request: HostManagement,
@@ -2343,7 +2345,11 @@ export class Hosts {
       reason: HostFailure,
       step: "providers" | "connection" | "reply" | "configuration" | "cancellation",
     ): HostResult => {
-      console.warn(`Host check failed: reason=${reason} step=${step}`);
+      const diagnostic = `Host check failed: reason=${reason} step=${step}`;
+      if (!this.reportedCheckFailures.has(diagnostic)) {
+        this.reportedCheckFailures.add(diagnostic);
+        console.warn(diagnostic);
+      }
       return { ok: false, reason };
     };
     const cancelled = () => this.cancellation.signal.aborted;

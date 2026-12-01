@@ -7,12 +7,65 @@ const { readFile, mkdir, mkdtemp, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  approvalPage,
   assertAccessible,
   boardPage,
   launchApp,
   launchCheckoutShell,
   removeAfterApps,
 } = require("./harness.js");
+
+test("closed output pipes leave the control API responsive without a main error dialog", {
+  timeout: deadline(45_000),
+}, async (context) => {
+  const app = await launchApp(context, { fixture: "repository" });
+  const page = await boardPage(app);
+  const repository = await page.evaluate(
+    async () => (await window.desktop.workspace()).repositories[0].path,
+  );
+  const profile = await app.evaluate(({ app, dialog }) => {
+    globalThis.outputErrorDialogs = [];
+    dialog.showErrorBox = (title) => globalThis.outputErrorDialogs.push(title);
+    return app.getPath("userData");
+  });
+  const child = app.process();
+  await Promise.all(
+    [child.stdout, child.stderr].map(
+      (pipe) =>
+        new Promise((resolve) => {
+          pipe.once("close", resolve);
+          pipe.destroy();
+        }),
+    ),
+  );
+
+  const errors = await app.evaluate(async () => {
+    // Exercise the same console path as the host warning, then confirm both
+    // descriptors really lost their readers. Callbacks observe individual writes.
+    console.warn("Fixture host warning");
+    console.info("Fixture host information");
+    return Promise.all(
+      [process.stdout, process.stderr].map(
+        (stream) =>
+          new Promise((resolve) =>
+            stream.write("Fixture diagnostic\n", (error) => resolve(error?.code)),
+          ),
+      ),
+    );
+  });
+  for (const code of errors)
+    assert.ok(["EPIPE", "EBADF", "ERR_STREAM_DESTROYED"].includes(code), code);
+  await app.evaluate(() => console.warn("Repeated fixture host warning"));
+  // Pair an actual read-only CLI and complete whoami and sessions over HTTP.
+  await require("./cli-checks.js").assertCliPairing(
+    context,
+    path.join(__dirname, "../../build/console", process.platform === "win32" ? "foom.exe" : "foom"),
+    profile,
+    repository,
+    () => approvalPage(app),
+  );
+  assert.deepEqual(await app.evaluate(() => globalThis.outputErrorDialogs), []);
+});
 
 test("shared board startup restores a native-hidden CDP-visible board and delivers frames", {
   timeout: deadline(45_000),
