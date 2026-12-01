@@ -109,11 +109,58 @@ function guardsPass(
     return Array.isArray(field) && field.length === guard.length;
   });
 }
-export function forgeCheckVariant(row: unknown, result: ForgeCheckResult) {
+function forgeCheckVariant(row: unknown, result: ForgeCheckResult) {
   const variants = result.variants.filter(
     (variant) => !variant.when || forgeValue(row, variant.when.path) === variant.when.equals,
   );
   return variants.length === 1 ? variants[0] : undefined;
+}
+
+/** Validate each included outcome against the same guards used for the rollup. */
+export function forgeCheckOutcomes(
+  value: unknown,
+  result: ForgeCheckResult,
+  headSha: string,
+  number: number,
+) {
+  if (!guardsPass(value, result.guards, headSha, number)) return undefined;
+  if (result.nullAt && forgeValue(value, result.nullAt) === null) return [];
+  const rows = forgeValue(value, result.rows);
+  if (result.pageComplete && forgeValue(value, result.pageComplete) !== false) return undefined;
+  let items: unknown[];
+  if (result.shape === "object") {
+    if (typeof rows !== "object" || rows === null || Array.isArray(rows)) return undefined;
+    items = [rows];
+  } else {
+    if (!Array.isArray(rows) || rows.length > result.limit) return undefined;
+    items = rows;
+  }
+  const outcomes: { row: object; conclusion: CheckConclusion; raw?: string }[] = [];
+  for (const row of items) {
+    if (typeof row !== "object" || row === null || Array.isArray(row)) return undefined;
+    if (result.required) {
+      const required = forgeValue(row, result.required);
+      if (typeof required !== "boolean") return undefined;
+      if (!required) continue;
+    }
+    if (!guardsPass(row, result.rowGuards, headSha, number)) return undefined;
+    const variant = forgeCheckVariant(row, result);
+    if (!variant) return undefined;
+    if (variant.status) {
+      const status = forgeValue(row, variant.status);
+      if (typeof status === "string" && variant.unfinished.includes(status)) {
+        outcomes.push({ row, conclusion: "pending" });
+        continue;
+      }
+      if (status !== variant.completed) return undefined;
+    }
+    const raw = forgeValue(row, variant.value);
+    if (typeof raw !== "string" || !Object.hasOwn(variant.table, raw)) return undefined;
+    const conclusion = variant.table[raw];
+    if (conclusion === undefined || conclusion === "unknown") return undefined;
+    outcomes.push({ row, conclusion, raw });
+  }
+  return outcomes;
 }
 
 /** Validate every included row before combining; unknown always prevents green. */
@@ -123,43 +170,9 @@ export function reduceForgeChecks(
   headSha: string,
   number: number,
 ): CheckConclusion {
-  if (!guardsPass(value, result.guards, headSha, number)) return "unknown";
-  if (result.nullAt && forgeValue(value, result.nullAt) === null) return "none";
-  const rows = forgeValue(value, result.rows);
-  if (result.pageComplete && forgeValue(value, result.pageComplete) !== false) return "unknown";
-  let items: unknown[];
-  if (result.shape === "object") {
-    if (typeof rows !== "object" || rows === null || Array.isArray(rows)) return "unknown";
-    items = [rows];
-  } else {
-    if (!Array.isArray(rows) || rows.length > result.limit) return "unknown";
-    items = rows;
-  }
-  const conclusions: CheckConclusion[] = [];
-  for (const row of items) {
-    if (typeof row !== "object" || row === null || Array.isArray(row)) return "unknown";
-    if (result.required) {
-      const required = forgeValue(row, result.required);
-      if (typeof required !== "boolean") return "unknown";
-      if (!required) continue;
-    }
-    if (!guardsPass(row, result.rowGuards, headSha, number)) return "unknown";
-    const variant = forgeCheckVariant(row, result);
-    if (!variant) return "unknown";
-    if (variant.status) {
-      const status = forgeValue(row, variant.status);
-      if (typeof status === "string" && variant.unfinished.includes(status)) {
-        conclusions.push("pending");
-        continue;
-      }
-      if (status !== variant.completed) return "unknown";
-    }
-    const raw = forgeValue(row, variant.value);
-    const mapped =
-      typeof raw === "string" && Object.hasOwn(variant.table, raw) ? variant.table[raw] : undefined;
-    if (mapped === undefined || mapped === "unknown") return "unknown";
-    conclusions.push(mapped);
-  }
+  const outcomes = forgeCheckOutcomes(value, result, headSha, number);
+  if (!outcomes) return "unknown";
+  const conclusions = outcomes.map(({ conclusion }) => conclusion);
   if (conclusions.includes("failure")) return "failure";
   if (conclusions.includes("pending")) return "pending";
   return conclusions.includes("success") ? "success" : "none";

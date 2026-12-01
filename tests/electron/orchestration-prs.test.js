@@ -470,7 +470,12 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
       nodes: [
         {
           type: "REQUIRED_STATUS_CHECKS",
-          parameters: { requiredStatusChecks: [{ context: "verify", integrationId: 43 }] },
+          parameters: {
+            requiredStatusChecks: [
+              { context: "verify", integrationId: 43 },
+              { context: "publish", integrationId: 97978 },
+            ],
+          },
         },
       ],
     },
@@ -483,6 +488,13 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
         apps: { "ruleset-ci": { id: 43, slug: "ruleset-ci" } },
         contexts: [
           completed("build"),
+          {
+            __typename: "StatusContext",
+            context: "publish",
+            isRequired: true,
+            state: "SUCCESS",
+            creator: { __typename: "Bot", login: "publish-ci[bot]" },
+          },
           {
             __typename: "StatusContext",
             context: "optional",

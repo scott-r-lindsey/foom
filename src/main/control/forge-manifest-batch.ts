@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Kind, parse } from "graphql/language";
 import type { SelectionSetNode } from "graphql/language";
 import type { ForgeManifest, ForgeBatchPlan, ForgeCheckResult } from "../../shared/forge-plugin";
@@ -8,7 +9,7 @@ import type { ForgeAppLookup } from "./forge-required-contexts";
 import { requiredContextProgress } from "./forge-required-contexts";
 import { forgeBranch, forgeTitle, forgeWebUrl, pullRequest } from "./forge";
 import {
-  forgeCheckVariant,
+  forgeCheckOutcomes,
   forgeMergeCommits,
   forgeProject,
   forgeValue,
@@ -40,35 +41,38 @@ export function readsRequiredCheckPolicy(manifest: ForgeManifest): boolean {
 }
 
 function checkCounts(value: unknown, result: ForgeCheckResult, head: string, number: number) {
-  const all = { ...result, required: undefined };
-  if (reduceForgeChecks(value, all, head, number) === "unknown") return null;
+  const outcomes = forgeCheckOutcomes(value, { ...result, required: undefined }, head, number);
+  if (!outcomes) return null;
   const counts = { passed: 0, failed: 0, pending: 0 };
-  if (all.nullAt && forgeValue(value, all.nullAt) === null) return counts;
-  const rows = forgeValue(value, all.rows);
-  const items = all.shape === "object" ? [rows] : rows;
-  if (!Array.isArray(items)) return null;
-  for (const row of items) {
-    const conclusion = reduceForgeChecks(
-      [row],
-      {
-        ...all,
-        shape: "array",
-        guards: [],
-        nullAt: undefined,
-        pageComplete: undefined,
-        rows: [],
-      },
-      head,
-      number,
-    );
-    if (conclusion === "unknown") return null;
+  for (const { conclusion } of outcomes) {
     if (conclusion === "none") {
-      if (all.shape === "object") continue;
+      if (result.shape === "object") continue;
       return null;
     }
     counts[conclusion === "success" ? "passed" : conclusion === "failure" ? "failed" : "pending"]++;
   }
   return counts;
+}
+
+function batchConclusionSet(
+  value: unknown,
+  result: ForgeCheckResult,
+  head: string,
+  number: number,
+) {
+  const outcomes = forgeCheckOutcomes(value, result, head, number);
+  if (!outcomes || outcomes.some(({ conclusion }) => conclusion === "pending")) return undefined;
+  if (result.shape === "object") return outcomes[0]?.raw;
+  const identities = outcomes.map(({ row, raw }) => {
+    const type = forgeValue(row, ["__typename"]);
+    const name = forgeValue(row, [type === "CheckRun" ? "name" : "context"]);
+    return JSON.stringify([
+      typeof type === "string" ? type : null,
+      typeof name === "string" ? name : null,
+      raw,
+    ]);
+  });
+  return createHash("sha256").update(JSON.stringify(identities.sort())).digest("hex");
 }
 
 async function parseManifestBatch(
@@ -178,24 +182,20 @@ async function parseManifestBatch(
       policy && observedChecks !== "unknown"
         ? await requiredContextProgress(row, plan.checks, pr.headSha, pr.number, lookupApp)
         : undefined;
-    const displayChecks = progress?.requiredChecks ?? observedChecks;
+    const displayChecks =
+      progress?.requiredChecks === "unknown"
+        ? observedChecks
+        : (progress?.requiredChecks ?? observedChecks);
     const requiredChecks =
-      policy && !progress && (displayChecks === "success" || displayChecks === "none")
+      policy && !progress && (observedChecks === "success" || observedChecks === "none")
         ? "unknown"
-        : displayChecks;
+        : (progress?.requiredChecks ?? observedChecks);
     if (counts && progress) counts.pending += progress.missing;
 
-    let conclusionSet = progress?.conclusionSet;
-    if (
-      manifest.checks.meaning === "head-pipeline" &&
-      plan.checks.shape === "object" &&
-      requiredChecks === "failure"
-    ) {
-      const pipeline = forgeValue(row, plan.checks.rows);
-      const variant = forgeCheckVariant(pipeline, plan.checks);
-      const status = variant && forgeValue(pipeline, variant.value);
-      if (typeof status === "string") conclusionSet = status;
-    }
+    const conclusionSet =
+      !readsPolicy && requiredChecks === "failure"
+        ? batchConclusionSet(row, plan.checks, pr.headSha, pr.number)
+        : progress?.conclusionSet;
     observations.set(match.branch, {
       ...pr,
       requiredChecks,

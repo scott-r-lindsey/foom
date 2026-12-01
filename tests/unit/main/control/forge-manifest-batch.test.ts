@@ -207,18 +207,23 @@ it("keeps the hidden classic context separate from a same-named ruleset App pin"
 });
 
 it.each([
-  ["SUCCESS", "Bot", "ruleset-app[bot]", { id: 43, slug: "ruleset-app" }, "success"],
-  ["FAILURE", "Bot", "ruleset-app[bot]", { id: 43, slug: "ruleset-app" }, "failure"],
-  ["FAILURE", "Bot", "ruleset-app[bot]", { id: 42, slug: "ruleset-app" }, "pending"],
-  ["SUCCESS", "Bot", "ruleset-app[bot]", { id: 43, slug: "other-app" }, "pending"],
-  ["SUCCESS", "User", "ruleset-app", { id: 43, slug: "ruleset-app" }, "pending"],
-  ["SUCCESS", "Bot", "../ruleset-app[bot]", { id: 43, slug: "ruleset-app" }, "pending"],
-  ["SUCCESS", "Bot", "ruleset-app[bot]", undefined, "pending"],
+  ["SUCCESS", "Bot", "ruleset-app[bot]", { id: 43, slug: "ruleset-app" }, true, "success"],
+  ["FAILURE", "Bot", "ruleset-app[bot]", { id: 43, slug: "ruleset-app" }, false, "failure"],
+  ["FAILURE", "Bot", "ruleset-app[bot]", { id: 42, slug: "ruleset-app" }, true, "pending"],
+  ["SUCCESS", "Bot", "ruleset-app[bot]", { id: 42, slug: "ruleset-app" }, false, "pending"],
+  ["SUCCESS", "Bot", "ruleset-app[bot]", { id: 43, slug: "other-app" }, false, "unknown"],
+  ["SUCCESS", "User", "ruleset-app", { id: 43, slug: "ruleset-app" }, true, "pending"],
+  ["SUCCESS", "Bot", "../ruleset-app[bot]", { id: 43, slug: "ruleset-app" }, true, "pending"],
+  ["SUCCESS", "Bot", "ruleset-app[bot]", undefined, true, "success"],
+  ["FAILURE", "Bot", "ruleset-app[bot]", undefined, true, "failure"],
+  ["PENDING", "Bot", "ruleset-app[bot]", undefined, true, "unknown"],
+  ["SUCCESS", "Bot", "ruleset-app[bot]", undefined, false, "unknown"],
 ])(
   "resolves a ruleset-only legacy status (%s, %s, %s, %j)",
-  async (state, type, login, app, expected) => {
+  async (state, type, login, app, isRequired, expected) => {
     const legacy = {
       ...context,
+      isRequired,
       state,
       context: "verify",
       creator: { __typename: type, login, databaseId: 43 },
@@ -232,9 +237,11 @@ it.each([
       stderr: "",
     });
     if (app) run.mockResolvedValueOnce({ code: 0, stdout: JSON.stringify(app), stderr: "" });
-    else run.mockRejectedValueOnce(new Error("App metadata unavailable"));
+    else run.mockResolvedValueOnce({ code: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" });
     const result = (await forge.batch?.(matches))?.get("feature");
     expect(result?.requiredChecks).toBe(expected);
+    if (expected !== "pending" && state !== "PENDING")
+      expect(result?.board.checks?.pending).toBe(0);
     if (expected === "failure") expect(result?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
     else expect(result?.conclusionSet).toBeUndefined();
     if (type === "Bot" && login === "ruleset-app[bot]")
@@ -263,14 +270,14 @@ it("deduplicates and caps App identity lookups in each batch", async () => {
       stderr: "",
     }),
   );
-  expect((await forge.batch?.(matches))?.get("feature")?.requiredChecks).toBe("pending");
+  expect((await forge.batch?.(matches))?.get("feature")?.requiredChecks).toBe("unknown");
   expect(run.mock.calls.slice(1).map(([argv]) => argv[1])).toEqual([
     "/apps/one",
     "/apps/two",
     "/apps/three",
     "/apps/four",
   ]);
-  expect((await forge.batch?.(matches))?.get("feature")?.requiredChecks).toBe("pending");
+  expect((await forge.batch?.(matches))?.get("feature")?.requiredChecks).toBe("unknown");
   expect(run.mock.calls.slice(5).map(([argv]) => argv[1])).toEqual(["graphql", "/apps/five"]);
 });
 
@@ -298,6 +305,7 @@ it("completes five ruleset App lookups across successive batches", async () => {
   };
   const nodes = apps.map(({ id, slug }) => ({
     ...context,
+    isRequired: false,
     context: slug,
     creator: { __typename: "Bot", id: `bot-${String(id)}`, login: `${slug}[bot]` },
   }));
@@ -314,8 +322,8 @@ it("completes five ruleset App lookups across successive batches", async () => {
     }),
   );
   expect((await forge.batch?.(matches))?.get("feature")).toMatchObject({
-    requiredChecks: "pending",
-    board: { checks: { passed: 5, pending: 1 } },
+    requiredChecks: "unknown",
+    board: { checks: { passed: 5, pending: 0 } },
   });
   expect((await forge.batch?.(matches))?.get("feature")).toMatchObject({
     requiredChecks: "success",
@@ -625,7 +633,7 @@ it("replays recorded gh identity and rollup fields in an explicitly derived batc
   await parity(response(row({ isCrossRepository: forgeValue(pr, ["isCrossRepository"]) })));
 });
 
-it("preserves required checks for a renamed config manifest whose bound query omits policy", async () => {
+it("settles required checks for a renamed config manifest whose bound query omits policy", async () => {
   const bound = print(
     visit(parse(github.operations.batchStatus.bound), {
       Field(node) {
@@ -648,6 +656,34 @@ it("preserves required checks for a renamed config manifest whose bound query om
     requiredChecks: "success",
     board: { requiredChecks: "success" },
   });
+  const failed = {
+    __typename: "CheckRun",
+    status: "COMPLETED",
+    conclusion: "FAILURE",
+    isRequired: true,
+  };
+  const running = { ...context, state: "PENDING" };
+  const sample = async (nodes: unknown[], more = false) => {
+    const { forge } = provider(response(row({ commits: commits(nodes, more) })), copy);
+    return (await forge.batch?.(matches))?.get("feature");
+  };
+  const red = await sample([failed]);
+  expect(red).toMatchObject({
+    requiredChecks: "failure",
+    board: { checks: { failed: 1, pending: 0 } },
+  });
+  expect(red?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
+  expect((await sample([running, failed]))?.conclusionSet).toBeUndefined();
+  expect((await sample([failed], true))?.conclusionSet).toBeUndefined();
+  expect((await sample([failed, { ...running, isRequired: false }]))?.conclusionSet).toBe(
+    red?.conclusionSet,
+  );
+  expect((await sample([context, failed]))?.conclusionSet).toBe(
+    (await sample([failed, context]))?.conclusionSet,
+  );
+  expect((await sample([{ ...failed, conclusion: "CANCELLED" }]))?.conclusionSet).not.toBe(
+    red?.conclusionSet,
+  );
 });
 
 it("runs renamed config copies through the same engine and supports absent batch plans", async () => {

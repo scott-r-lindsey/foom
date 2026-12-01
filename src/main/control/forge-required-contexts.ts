@@ -129,7 +129,7 @@ export function githubStatusApps(
       if (appSlug(forgeValue(value, ["slug"])) === slug)
         app = integrationId(forgeValue(value, ["id"])) ?? undefined;
     } catch {
-      // Unavailable identity leaves its pin pending.
+      // The bound rollup may still identify a required status.
     }
     apps.set(key, app);
     if (botId !== undefined) {
@@ -164,6 +164,7 @@ export async function requiredContextProgress(
   if (!Array.isArray(items)) return undefined;
   const itemResult = {
     ...result,
+    required: undefined,
     guards: [],
     nullAt: undefined,
     pageComplete: undefined,
@@ -172,43 +173,74 @@ export async function requiredContextProgress(
   const observed = [];
   const checkItems: readonly unknown[] = items;
   for (const item of checkItems) {
-    if (forgeValue(item, required) !== true) continue;
-    const checkRun = forgeValue(item, ["__typename"]) === "CheckRun";
+    const marked = forgeValue(item, required) === true;
+    const type = forgeValue(item, ["__typename"]);
+    const checkRun = type === "CheckRun";
     const name = forgeValue(item, [checkRun ? "name" : "context"]);
-    if (typeof name !== "string" || !names.has(name)) return undefined;
+    if (typeof name !== "string" || !names.has(name)) {
+      if (marked) return undefined;
+      continue;
+    }
     const creator = forgeValue(item, ["creator"]);
     const login = forgeValue(creator, ["login"]);
     const slug =
-      !checkRun && forgeValue(creator, ["__typename"]) === "Bot" && typeof login === "string"
+      type === "StatusContext" &&
+      forgeValue(creator, ["__typename"]) === "Bot" &&
+      typeof login === "string"
         ? appSlug(login.replace(/\[bot\]$/iu, ""))
         : undefined;
+    const apps = pins.get(name);
+    const pinned = apps !== undefined && apps.size > Number(apps.has(null));
+    if (!marked && (!slug || !pinned)) continue;
     let app: number | null | undefined;
     if (checkRun) app = integrationId(forgeValue(item, ["checkSuite", "app", "databaseId"]));
     else if (slug) {
-      const apps = pins.get(name);
-      const pinned = apps && apps.size > Number(apps.has(null));
       const id = forgeValue(creator, ["id"]);
       const botId =
         typeof id === "string" && /^[A-Za-z0-9_+/-]{1,199}={0,2}$/u.test(id) ? id : undefined;
       app = appIds.get(slug) ?? (pinned ? await lookupApp?.(slug, botId) : undefined);
     }
-    observed.push({ item, name, app });
+    observed.push({
+      item,
+      name,
+      app,
+      marked,
+      conclusion: reduceForgeChecks([item], itemResult, head, number),
+      unresolved: pinned && slug !== undefined && app === undefined,
+    });
   }
   let missing = 0;
   let pending = false;
   let failed = false;
   const outcomes = new Set<string>();
   for (const [context, { name, app }] of contexts) {
-    const eligible = observed.filter(({ name: actualName, app: actualApp }) => {
-      if (actualName !== name) return false;
+    const sameName = observed.filter((row) => row.name === name);
+    const eligible = sameName.filter(({ app: actualApp, marked }) => {
       // GitHub can mark every row of the same name required. A ruleset pin and
       // the name-only classic view cannot establish which App classic requires.
-      if (app === "hidden") return !pins.has(name);
-      return app === null || actualApp === app;
+      if (app === "hidden") return marked && !pins.has(name);
+      return app === null ? marked : actualApp === app;
     });
+    if (
+      typeof app === "number" &&
+      eligible.length === 0 &&
+      sameName.some((row) => row.unresolved)
+    ) {
+      const [candidate] = sameName;
+      // GitHub's flag can settle a lone requirement when the App lookup is
+      // unavailable. Same-named requirements or statuses need an exact match.
+      if (
+        !candidate?.marked ||
+        sameName.length !== 1 ||
+        pins.get(name)?.size !== 1 ||
+        contexts.has(JSON.stringify([name, "hidden"])) ||
+        (candidate.conclusion !== "success" && candidate.conclusion !== "failure")
+      )
+        return { missing: 0, requiredChecks: "unknown" };
+      eligible.push(candidate);
+    }
     if (eligible.length === 0) missing++;
-    for (const { item } of eligible) {
-      const conclusion = reduceForgeChecks([item], itemResult, head, number);
+    for (const { item, conclusion } of eligible) {
       if (conclusion === "unknown" || conclusion === "none") return undefined;
       pending ||= conclusion === "pending";
       failed ||= conclusion === "failure";
