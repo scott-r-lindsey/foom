@@ -59,6 +59,7 @@ import type {
   OrchestrationView,
   PreviewSummary,
   SidebarInventory,
+  SidebarChange,
   TerminalState,
   WorkspaceSnapshot,
   WorkspaceTerminal,
@@ -1214,6 +1215,17 @@ const validBoardPullRequest: Validator<BoardPullRequest> = shape({
   ),
 } satisfies Contract<BoardPullRequest>);
 
+const validSidebarChange: Validator<SidebarChange> = either(
+  shape({ cause: literal("git"), repository: nonempty, generation: count }),
+  shape({
+    cause: literal("forge"),
+    repository: nonempty,
+    worktree: nonempty,
+    generation: count,
+    pullRequest: either(nil, validBoardPullRequest),
+  }),
+);
+
 const validWorktree: Validator<Worktree> = shape({
   removalFailed: either(absent, boolean),
   host: either(absent, hostAlias),
@@ -1268,6 +1280,7 @@ const validHomeShellFacts: Validator<HomeShellFacts> = shape({
 } satisfies Contract<HomeShellFacts>);
 
 const validSidebarInventory: Validator<SidebarInventory> = shape({
+  generation: either(absent, count),
   machines: either(
     absent,
     array(
@@ -2412,7 +2425,12 @@ const desktop: DesktopApi = {
   actionLog: (query) => reply("workspace:action-log", validActionLogPage, query),
   clearActionLog: () => invokeVoid("workspace:clear-action-log"),
   onWorkspaceChange(callback) {
-    const listener = (_event: Electron.IpcRendererEvent, localOnly: unknown) => {
+    const listener = (_event: Electron.IpcRendererEvent, localOnly: unknown, change: unknown) => {
+      if (change !== undefined) {
+        if (validSidebarChange(change) && localOnly === (change.cause === "forge"))
+          callback(localOnly, change);
+        return;
+      }
       if (localOnly === true) callback(true);
       else callback();
     };

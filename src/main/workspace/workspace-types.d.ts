@@ -1,3 +1,4 @@
+import type { SidebarChange } from "../../shared/workspace";
 import type { WakeInput } from "../../shared/agent-wake";
 import type { CheckoutHold } from "./worktree-reservations";
 import type { ParentIdentity } from "../control/orchestration.d";
@@ -196,7 +197,7 @@ export interface WorkspaceMethods {
   ): Promise<string>;
   known(repository: string): void;
   reserveRepositoryRemoval(repository: string, validate: () => void): () => void;
-  worktrees(repository: string): Promise<readonly Worktree[]>;
+  worktrees(repository: string, display?: boolean): Promise<readonly Worktree[]>;
   branches(repository: string): Promise<BranchInventory>;
   createWorktree(
     repository: string,
@@ -265,6 +266,8 @@ export interface WorkspaceDependencies {
     WorktreeService,
     | "listRepositories"
     | "addRepository"
+    | "displayWorktrees"
+    | "displayIdentity"
     | "listWorktrees"
     | "branches"
     | "createWorktree"
@@ -332,7 +335,7 @@ export interface WorkspaceDependencies {
   focused?(id: string): boolean;
   onExecution?(event: ExecutionTransition): void;
   onState(state: TerminalState): void;
-  onChange?(localOnly?: boolean): void;
+  onChange?(localOnly?: boolean, change?: SidebarChange): void;
   watcher?: Pick<InventoryWatch, "sync" | "dispose">;
   acknowledgeAgyPluginOffer?(): Promise<void>;
   forge?: ForgeTracking;

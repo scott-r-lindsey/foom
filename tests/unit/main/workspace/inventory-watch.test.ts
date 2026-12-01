@@ -10,12 +10,13 @@ import {
 afterEach(() => vi.useRealTimers());
 function fixture() {
   vi.useFakeTimers();
-  const handles: { change(): void; error(): void; close: ReturnType<typeof vi.fn> }[] = [];
+  const handles: { change(name?: string): void; error(): void; close: ReturnType<typeof vi.fn> }[] =
+    [];
   const paths = vi
     .fn<(path: string) => Promise<string[]>>()
     .mockResolvedValue(["/git", "/git/refs"]);
   const changed = vi.fn();
-  const watch = vi.fn((_path: string, change: () => void) => {
+  const watch = vi.fn((_path: string, change: (name?: string) => void) => {
     const handle = {
       change,
       error: () => {},
@@ -54,6 +55,31 @@ test("debounces bursts, rebuilds watches, and disposes removed repositories and 
   f.watcher.dispose();
   f.watcher.sync([{ path: "/repo" }]);
   expect(f.paths).toHaveBeenCalledTimes(2);
+});
+
+test("ignores index, logs and temporary lock traffic and coalesces HEAD and ref changes", async () => {
+  const f = fixture();
+  const admin = join("/git", "worktrees", "topic");
+  f.paths.mockResolvedValue(["/git", join("/git", "refs"), admin, join("/git", "refs", "heads")]);
+  f.watcher.sync([{ path: "/repo" }]);
+  await Promise.resolve();
+  for (const file of ["index", "index.lock", "logs", "FETCH_HEAD"]) {
+    f.handles[0]?.change(file);
+    f.handles[2]?.change(file);
+  }
+  f.handles[1]?.change("tags");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(f.changed).not.toHaveBeenCalled();
+  f.handles[0]?.change("HEAD");
+  f.handles[2]?.change("locked");
+  await vi.advanceTimersByTimeAsync(300);
+  expect(f.changed).toHaveBeenCalledExactlyOnceWith("/repo", false);
+  expect(f.paths).toHaveBeenCalledOnce();
+  f.handles[3]?.change("topic");
+  await vi.advanceTimersByTimeAsync(300);
+  expect(f.paths).toHaveBeenCalledTimes(2);
+  expect(f.changed).toHaveBeenLastCalledWith("/repo", true);
+  f.watcher.dispose();
 });
 
 test.each(["throw", "paths"])(
@@ -175,5 +201,24 @@ test("validates paths and refuses redirected metadata while tolerating absent op
     await expect(inventoryWatchPaths(join(root, "refs"))).rejects.toThrow("redirected");
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the native directory watcher forwards a replaced HEAD without a metadata rescan", async () => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "foom-watch-head-")));
+  const result = Promise.withResolvers<readonly [string, boolean]>();
+  const paths = vi.fn(() => Promise.resolve([directory]));
+  const watcher = new InventoryWatch(paths, (repo, refsOnly) => {
+    result.resolve([repo, refsOnly]);
+  });
+  try {
+    watcher.sync([{ path: directory }]);
+    await Promise.resolve();
+    await writeFile(join(directory, "HEAD"), "ref: refs/heads/main\n");
+    await expect(result.promise).resolves.toEqual([directory, true]);
+    expect(paths).toHaveBeenCalledOnce();
+  } finally {
+    watcher.dispose();
+    await rm(directory, { recursive: true, force: true });
   }
 });

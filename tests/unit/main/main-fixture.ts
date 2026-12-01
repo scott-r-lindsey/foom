@@ -885,6 +885,7 @@ beforeEach(() => {
     invalidate: vi.fn(),
   });
   mock.openWorktrees.mockResolvedValue({
+    invalidateDisplay: vi.fn(),
     worktreeRoot: "/home/.foom/worktrees",
     listRepositories: () => [],
     managesPath: mock.managesPath,

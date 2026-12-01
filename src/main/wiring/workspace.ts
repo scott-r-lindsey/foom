@@ -127,10 +127,11 @@ export async function initializeWorkspace(
         const remote = await wiring.worktrees.forgeRemote(tree.repository);
         return remote && owned.head ? { remote, head: owned.head } : undefined;
       },
-      () => {
+      (tree) => {
         controlRuntime?.board?.observe();
         controlRuntime?.service.boardChanged();
-        wiring.workspace.refresh();
+        if (tree) wiring.workspace.forgeChanged(tree.repository, tree.path);
+        else if (tree === undefined) wiring.workspace.refresh();
       },
       wiring.forgeRuntime.provider,
       async (id) => {
@@ -205,8 +206,9 @@ export async function initializeWorkspace(
       worktrees: wiring.worktrees,
       watcher: new InventoryWatch(
         (repository) => wiring.worktrees.watchPaths(repository),
-        () => {
-          wiring.workspace.refresh();
+        (repository, refsOnly) => {
+          wiring.worktrees.invalidateDisplay(repository, refsOnly);
+          wiring.workspace.refresh(repository);
         },
       ),
       terminals: wiring.terminals,
@@ -324,8 +326,10 @@ export async function initializeWorkspace(
           throw error;
         }
       },
-      onChange: (localOnly) => {
-        for (const entry of wiring.windows.values()) entry.workspaceIpc.sendChanged(localOnly);
+      onChange: (localOnly, change) => {
+        for (const entry of wiring.windows.values())
+          entry.workspaceIpc.sendChanged(localOnly, change);
+        if (change?.cause === "forge") return;
         for (const host of wiring.previewHosts.values())
           void host.reconcile().catch(() => {
             console.warn("Unable to reconcile previews");

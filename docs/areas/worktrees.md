@@ -21,14 +21,27 @@ file in-process, then records the same canonical metadata path and fresh
 reject malformed files, and check marker type and size before opening. The opened
 descriptor is checked again to catch replacements. Reads close descriptors on failure
 and use nonblocking opens with `O_NOCTTY` on POSIX. Relative marker paths resolve from the checkout.
-The service does not cache identity reads or worktree listings. Concurrent sidebar
-requests share only a pending app-wide inventory read, including its Forge checkout
-validation. Completion or failure discards it; workspace refresh and settings changes
-invalidate it immediately for later callers. Each window still projects its own
-preview registry after the shared read completes. Listing rechecks every
-managed checkout without spawning Git for each history record. Launch and removal
-still query Git for membership and canonical common-directory agreement, and
-retain their redirected-path, locked/prunable, identity and confirmation checks.
+Sidebar reads share a presentation snapshot per registered repository (#1426).
+It holds one listing, one shared repository common-directory read and one identity promise per requested checkout, including
+in-flight reads across windows. Git metadata notifications, registration or
+worktree mutations, and board focus invalidate the snapshot. A ref-only change
+refreshes the listing and reuses identities for rows whose facts still match. Session activity
+can refresh the sidebar while reusing unchanged Git facts. Failed reads retry
+on the next request. Each window projects its own previews after the shared read.
+Forge checks before external requests, panel authorization, launch admission,
+cleanup and removal continue to obtain fresh membership and identity. Listing
+rechecks each managed checkout in-process.
+
+Main admits up to four concurrent Git processes and two forge transports across all windows. Forge
+validation runs after admission and can obtain a Git slot while the transport
+holds its own slot. Checkout mutations reserve a Git slot before validation.
+Their nested Git reads and mutation commands use that slot serially. At most
+two mutations reserve slots so unrelated checks can still run.
+Set `FOOM_DEBUG_SPAWNS=1` at startup to collect process-local counts by fixed Git
+subcommand, login-PATH and forge purpose. The same switch counts started, joined, superseded and published sidebar reads. The manual Linux measurement in
+`tests/electron/spawn-measurement.js` reads these counts under Xvfb with a
+disposable profile, offline remote and fixture CLIs.
+
 For an explicitly registered primary checkout with separate metadata, inventory
 resolves Git's primary worktree record to the canonical checkout path after
 verifying the checkout's top-level path and common directory.

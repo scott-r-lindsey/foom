@@ -50,7 +50,11 @@ function copyableUrl(value: string, web: boolean): boolean {
   }
 }
 
-export async function sidebarInventory(this: SidebarCommandsContext): Promise<SidebarInventory> {
+export async function sidebarInventory(
+  this: SidebarCommandsContext,
+  current: () => boolean,
+  unchanged?: SidebarInventory["repositories"],
+): Promise<SidebarInventory> {
   const hosts = this.deps.hosts;
   const fleet = (await hosts?.fleet()) ?? [];
   const locations = fleet.length ? await hosts?.locationsForSidebar?.() : undefined;
@@ -105,14 +109,28 @@ export async function sidebarInventory(this: SidebarCommandsContext): Promise<Si
     home: await (this.homeFacts ??= homeShellFacts()),
     repositories: await Promise.all(
       this.deps.worktrees.listRepositories().map(async (repository) => {
+        const previous = unchanged?.find((row) => row.path === repository.path);
+        if (previous) {
+          return {
+            ...previous,
+            worktrees: previous.worktrees.map((tree) => {
+              const next = { ...tree };
+              const pr = this.deps.forge?.readBoard(repository.path, tree.path);
+              if (pr) next.pullRequest = pr;
+              else delete next.pullRequest;
+              return next;
+            }),
+          };
+        }
         // Display failure is distinct from a successful, empty membership read.
         // Authorization continues to use the rejecting worktrees capability.
         let worktrees: readonly Worktree[];
         try {
-          worktrees = await this.worktrees(repository.path);
+          worktrees = await this.worktrees(repository.path, true);
         } catch {
           return { ...repository, unavailable: true, worktrees: [] };
         }
+        if (!current()) return { ...repository, worktrees: [] };
         if (this.deps.forge?.boardEnabled) {
           const tracked = await Promise.all(
             worktrees
@@ -125,7 +143,7 @@ export async function sidebarInventory(this: SidebarCommandsContext): Promise<Si
               )
               .map(async (tree) => {
                 const identity = await this.deps.worktrees
-                  .launchIdentity(repository.path, tree.path)
+                  .displayIdentity(repository.path, tree.path)
                   .catch(() => undefined);
                 const branch =
                   this.deps.worktrees.reviewBranch(repository.path, tree.path) ?? tree.branch;
@@ -139,6 +157,7 @@ export async function sidebarInventory(this: SidebarCommandsContext): Promise<Si
                   : undefined;
               }),
           );
+          if (!current()) return { ...repository, worktrees: [] };
           this.deps.forge.sync(
             repository.path,
             tracked.filter((tree) => tree !== undefined),

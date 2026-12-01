@@ -3,7 +3,11 @@ import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Board } from "../../../../src/renderer/board/board-view";
 import type { PreviewApi } from "../../../../src/shared/previews";
-import type { PreviewSummary, SidebarInventory } from "../../../../src/shared/workspace";
+import type {
+  PreviewSummary,
+  SidebarChange,
+  SidebarInventory,
+} from "../../../../src/shared/workspace";
 import { agent, mock, settle } from "./app-board-fixture";
 import { createAppSource } from "../../../../src/renderer/board/live-board-source";
 
@@ -442,5 +446,46 @@ test("older successful inventory applies data without clearing a newer failure",
     expect(marks.has("sidebar-refresh")).toBe(false);
   } finally {
     off?.();
+  }
+});
+
+test("three windows apply forge deltas without listings and preserve them across an older inventory", async () => {
+  const listeners: Parameters<typeof window.desktop.onWorkspaceChange>[0][] = [];
+  window.desktop.onWorkspaceChange = (listener) => {
+    listeners.push(listener);
+    return () => {};
+  };
+  const pending = Promise.withResolvers<SidebarInventory>();
+  mock.sidebarInventory.mockReturnValue(pending.promise);
+  const sources = Array.from({ length: 3 }, () => createAppSource());
+  const disconnect = sources.map((source) => source.connect?.());
+  try {
+    await settle();
+    const requests = mock.sidebarInventory.mock.calls.length;
+    const snapshots = mock.workspace.mock.calls.length;
+    expect(requests).toBe(3);
+    const change: SidebarChange = {
+      cause: "forge",
+      generation: 2,
+      repository: "/code/app",
+      worktree: "/code/app",
+      pullRequest: { number: 12, state: "OPEN", checks: null },
+    };
+    for (const listener of listeners) listener(true, change);
+    pending.resolve({ ...base, generation: 1 });
+    await settle();
+    for (const source of sources)
+      expect(source.getSidebar?.()[0]?.worktrees[0]?.pullRequest?.number).toBe(12);
+    for (const listener of listeners) {
+      listener(true, { ...change, generation: 3, pullRequest: null });
+      listener(true, change);
+    }
+    for (const source of sources)
+      expect(source.getSidebar?.()[0]?.worktrees[0]?.pullRequest).toBeUndefined();
+    expect(mock.sidebarInventory).toHaveBeenCalledTimes(requests);
+    expect(mock.workspace).toHaveBeenCalledTimes(snapshots);
+  } finally {
+    pending.resolve(base);
+    for (const off of disconnect) off?.();
   }
 });

@@ -1,3 +1,5 @@
+import { countSidebar } from "../process-spawns";
+import type { SidebarChange, SidebarInventory } from "../../shared/workspace";
 import { viewChanges } from "../data/view-changes";
 import { remoteAgentTarget, remoteSpikeTarget } from "../terminals/remote-bootstrap";
 import { CheckoutHolds, worktreeReservation } from "./worktree-reservations";
@@ -77,6 +79,10 @@ export class WorkspaceContext {
   readonly launched = new Map<string, WorkspaceTerminal>();
   readonly executionOwner: ExecutionOwner;
   readonly lifecycle: SessionLifecycle;
+  private changeGeneration = 0;
+  private inventoryGeneration = 0;
+  private previousSidebar: SidebarInventory | undefined;
+  private readonly dirtyRepositories = new Set<string>();
   private sidebarRead: ReturnType<WorkspaceMethods["sidebarInventory"]> | undefined;
   readonly agyPlugin = new AgyPlugin();
   readonly hookKeys = new Map<string, string>();
@@ -613,7 +619,9 @@ export class WorkspaceContext {
         >
       >,
   ): void {
-    this.sidebarRead = undefined;
+    this.inventoryGeneration++;
+    this.previousSidebar = undefined;
+    this.dirtyRepositories.clear();
     this.deps.forge?.setEnabled(settings.showPullRequests === true);
     this.sessions.configure(settings.restoreSessions ?? true);
     this.concurrentChildren = settings.concurrentChildren ?? 4;
@@ -741,15 +749,65 @@ export class WorkspaceContext {
     if (this.orchestration.unreadChildren.read(id)) this.refresh();
   }
 
-  refresh(): void {
+  forgeChanged(repository: string, worktree: string): void {
+    const { forge, dialog } = this.deps;
+    if (
+      this.closed ||
+      !forge ||
+      !this.deps.worktrees.listRepositories().some((repo) => repo.path === repository)
+    )
+      return;
+    const pullRequest = forge.readBoard(repository, worktree) ?? null;
+    const change: SidebarChange = {
+      cause: "forge",
+      repository,
+      worktree,
+      generation: ++this.changeGeneration,
+      pullRequest,
+    };
+    this.deps.onChange?.(true, change);
+    if (
+      pullRequest &&
+      pullRequest.state !== "OPEN" &&
+      dialog &&
+      this.deps.worktrees.reviewIdentity(repository, worktree)
+    ) {
+      void this.deps.worktrees
+        .displayWorktrees(repository)
+        .then((trees) => {
+          this.cleanup.offerClosedReviews(
+            repository,
+            trees.filter((tree) => tree.path === worktree),
+            (path) => forge.readBoard(repository, path),
+            dialog,
+          );
+        })
+        .catch(() => {});
+    }
+  }
+
+  refresh(repository?: string): void {
     this.deps.terminals.recheckWake?.();
     if (this.closed) return;
-    this.sidebarRead = undefined;
+    if (!this.localOnlyChange) {
+      this.inventoryGeneration++;
+      if (repository) this.dirtyRepositories.add(repository);
+      else {
+        this.previousSidebar = undefined;
+        this.dirtyRepositories.clear();
+      }
+    }
     this.orchestration.syncUnreadChildEvents();
     this.orchestration.childEvents.publish();
     this.deps.watcher?.sync(this.deps.worktrees.listRepositories());
     viewChanges.publish("sessions", "worktrees");
-    this.deps.onChange?.(this.localOnlyChange || undefined);
+    if (repository)
+      this.deps.onChange?.(false, {
+        cause: "git",
+        repository,
+        generation: ++this.changeGeneration,
+      });
+    else this.deps.onChange?.(this.localOnlyChange || undefined);
   }
 
   known(repository: string): void {
@@ -792,9 +850,11 @@ export class WorkspaceContext {
     };
   }
 
-  async worktrees(repository: string): Promise<readonly Worktree[]> {
+  async worktrees(repository: string, display = false): Promise<readonly Worktree[]> {
     this.known(repository);
-    const local = await this.deps.worktrees.listWorktrees(repository);
+    const local = display
+      ? await this.deps.worktrees.displayWorktrees(repository)
+      : await this.deps.worktrees.listWorktrees(repository);
     const discovered = await this.deps.hosts?.worktrees?.(repository);
     const retained = [
       ...new Map(
@@ -1104,10 +1164,47 @@ export class WorkspaceContext {
   );
 
   sidebarInventory: WorkspaceMethods["sidebarInventory"] = () => {
-    if (this.sidebarRead) return this.sidebarRead;
-    // Several windows and preview placement can request the same expensive inventory.
-    // Share only work in flight; refresh/configure invalidate it for later callers.
-    const pending = sidebarCommands.sidebarInventory.call(this.features.sidebarCommands);
+    if (this.closed)
+      return Promise.resolve({
+        shell: this.previousSidebar?.shell ?? "Shell",
+        repositories: this.deps.worktrees
+          .listRepositories()
+          .map((repository) => ({ ...repository, worktrees: [], canDeleteMerged: false })),
+      });
+    if (this.sidebarRead) {
+      countSidebar("joined");
+      return this.sidebarRead;
+    }
+    const read = async () => {
+      for (;;) {
+        const epoch = this.inventoryGeneration;
+        const generation = this.changeGeneration;
+        const current = () => this.inventoryGeneration === epoch && !this.closed;
+        countSidebar("started");
+        try {
+          const inventory = await sidebarCommands.sidebarInventory.call(
+            this.features.sidebarCommands,
+            current,
+            this.dirtyRepositories.size
+              ? this.previousSidebar?.repositories.filter(
+                  (row) => !row.unavailable && !this.dirtyRepositories.has(row.path),
+                )
+              : undefined,
+          );
+          if (current()) {
+            this.previousSidebar = inventory;
+            this.dirtyRepositories.clear();
+            countSidebar("published");
+            return { ...inventory, generation };
+          }
+        } catch (error) {
+          if (current()) throw error;
+        }
+        if (this.closed) throw new Error("Workspace closed");
+        countSidebar("superseded");
+      }
+    };
+    const pending = read();
     this.sidebarRead = pending;
     const clear = () => {
       if (this.sidebarRead === pending) this.sidebarRead = undefined;

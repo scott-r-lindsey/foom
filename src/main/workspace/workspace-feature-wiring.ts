@@ -303,6 +303,9 @@ export function workspaceFeatureWiring(owner: WorkspaceContext): {
           return owner.deps.hosts;
         },
         worktrees: {
+          get displayIdentity() {
+            return owner.deps.worktrees.displayIdentity.bind(owner.deps.worktrees);
+          },
           get panelFacts() {
             return owner.deps.worktrees.panelFacts.bind(owner.deps.worktrees);
           },

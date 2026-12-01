@@ -47,6 +47,127 @@ describe("repository discovery", () => {
       }),
     ]);
   });
+  it.skipIf(process.platform === "win32")(
+    "coalesces sidebar Git reads per refresh and keeps admission and removal fresh",
+    usingFixture(async () => {
+      const bin = join(temporary, "fixture-bin");
+      const checkout = join(temporary, "linked");
+      const admin = join(repo, ".git", "worktrees", "linked");
+      await mkdir(admin, { recursive: true });
+      await mkdir(checkout);
+      await writeFile(join(checkout, ".git"), `gitdir: ${admin}\n`);
+      await mkdir(bin);
+      await writeFile(
+        join(bin, "git"),
+        `#!/bin/sh
+echo "$1" >> "$FIXTURE_REPO/calls"
+case "$1" in
+  worktree)
+    printf 'worktree %s\\0HEAD abc\\0branch refs/heads/main\\0\\0' "$FIXTURE_REPO"
+    printf 'worktree %s\\0HEAD abc\\0branch refs/heads/linked\\0' "$FIXTURE_LINKED"
+    if [ -f "$FIXTURE_REPO/locked" ]; then printf 'locked\\0'; fi
+    printf '\\0';;
+  rev-parse)
+    if [ "$2" = "--absolute-git-dir" ]; then echo "$FIXTURE_REPO/.git/worktrees/linked"
+    else echo "$FIXTURE_REPO/.git"; fi;;
+  *) exit 1;;
+esac
+`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv("PATH", bin);
+      vi.stubEnv("FIXTURE_REPO", repo);
+      vi.stubEnv("FIXTURE_LINKED", checkout);
+      const calls = () => readFile(join(repo, "calls"), "utf8");
+      const cycle = () =>
+        Promise.all(Array.from({ length: 20 }, () => service.displayIdentity(repo, checkout)));
+      expect(new Set(await cycle()).size).toBe(1);
+      const first = await calls();
+      expect(first.trim().split("\n")).toEqual(["worktree", "rev-parse", "rev-parse", "rev-parse"]);
+      await service.displayWorktrees(repo);
+      await cycle();
+      expect(await calls()).toBe(first);
+      service.invalidateDisplay(repo, true);
+      await cycle();
+      expect(await calls()).toBe(first + "worktree\n");
+      await writeFile(join(repo, "locked"), "");
+      await expect(service.launchIdentity(repo, checkout)).rejects.toThrow("worktree-locked");
+      await expect(service.removalIdentity(repo, checkout)).rejects.toThrow("worktree-locked");
+      service.invalidateDisplay(repo);
+      await expect(cycle()).rejects.toThrow("worktree-locked");
+      expect(await calls()).toBe(first + "worktree\n".repeat(4));
+      const failed = vi.spyOn(service, "listWorktrees").mockRejectedValueOnce(new Error("offline"));
+      service.invalidateDisplay(repo);
+      await expect(service.displayWorktrees(repo)).rejects.toThrow("offline");
+      expect(await service.displayWorktrees(repo)).toHaveLength(2);
+      failed.mockRestore();
+    }),
+  );
+  it.skipIf(process.platform === "win32").each([1, 4, 8])(
+    "counts original and coalesced sidebar Git reads for %i eligible checkouts",
+    async (size) => {
+      const bin = join(temporary, "counting-git");
+      await mkdir(bin);
+      const paths = [repo];
+      for (let index = 1; index < size; index++) {
+        const path = join(temporary, `tree-${String(index)}`);
+        await git("worktree", "add", "-qb", `topic-${String(index)}`, path);
+        paths.push(path);
+      }
+      const log = join(temporary, "purposes");
+      // Count only fixed operation names; the fixture helper isolates the delegated Git.
+      const executable = process.env["PATH"]?.split(":").map((dir) => join(dir, "git"));
+      let realGit: string | undefined;
+      for (const path of executable ?? [])
+        if (
+          await stat(path).then(
+            (info) => info.isFile(),
+            () => false,
+          )
+        ) {
+          realGit = path;
+          break;
+        }
+      if (!realGit) throw new Error("Fixture Git unavailable");
+      await writeFile(
+        join(bin, "git"),
+        `#!/bin/sh
+case "$1:$2" in
+worktree:list) echo membership;;
+rev-parse:--absolute-git-dir) echo checkout;;
+rev-parse:--path-format=absolute) echo common;;
+*) echo other;;
+esac >> "$FIXTURE_LOG"
+exec "$FIXTURE_GIT" "$@"
+`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv("FIXTURE_LOG", log);
+      vi.stubEnv("FIXTURE_GIT", realGit);
+      vi.stubEnv("PATH", bin);
+      const measure = async (display: boolean) => {
+        await writeFile(log, "");
+        const rows = display
+          ? await service.displayWorktrees(repo)
+          : await service.listWorktrees(repo);
+        expect(rows.map((row) => row.path).sort()).toEqual([...paths].sort());
+        await Promise.all(
+          rows.map((row) =>
+            display
+              ? service.displayIdentity(repo, row.path)
+              : service.launchIdentity(repo, row.path),
+          ),
+        );
+        const purposes = (await readFile(log, "utf8")).split("\n").filter(Boolean);
+        return ["membership", "common", "checkout"].map(
+          (purpose) => purposes.filter((value) => value === purpose).length,
+        );
+      };
+      expect(await measure(false)).toEqual([1 + size, 2 * size, size]);
+      expect(await measure(true)).toEqual([1, size, size]);
+      expect(await measure(true)).toEqual([0, 0, 0]);
+    },
+  );
   it("rejects non-repositories, bare repositories, absent paths and invalid paths", async () => {
     await expect(service.addRepository(temporary)).rejects.toThrow();
     const bare = join(temporary, "bare");

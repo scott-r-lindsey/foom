@@ -1,4 +1,4 @@
-import type { SidebarMachine } from "../../shared/workspace";
+import type { SidebarMachine, SidebarChange } from "../../shared/workspace";
 import type { PreviewOpenAction } from "../../shared/previews";
 import type { SidebarCommandResult } from "../../shared/workspace";
 import type { PreviewSummary } from "../../shared/workspace";
@@ -50,6 +50,25 @@ export function createAppSource(): BoardSource {
   let inventoryRevision = 0;
   let appliedInventoryRevision = 0;
   let inventoryErrorRevision = 0;
+  let inventoryGeneration = -1;
+  type ForgeChange = Extract<SidebarChange, { cause: "forge" }>;
+  const forgeChanges = new Map<string, ForgeChange>();
+  const applyForgeChange = (change: ForgeChange) => {
+    sidebar = sidebar.map((repo) =>
+      repo.path !== change.repository
+        ? repo
+        : {
+            ...repo,
+            worktrees: repo.worktrees.map((tree) => {
+              if (tree.path !== change.worktree) return tree;
+              if (change.pullRequest) return { ...tree, pullRequest: change.pullRequest };
+              const updated = { ...tree };
+              delete updated.pullRequest;
+              return updated;
+            }),
+          },
+    );
+  };
   // Locally published IDs need a read begun after publication to remove them.
   // Older worktree membership can still refresh the rest of the sidebar.
   const previewPublications = new Map<string, number>();
@@ -84,6 +103,11 @@ export function createAppSource(): BoardSource {
         errors?.report(operation, "Repository unavailable.", repositoryKey(repo.path));
       return { ...repo, worktrees: previous.get(repo.path)?.worktrees ?? repo.worktrees };
     });
+    inventoryGeneration = inventory.generation ?? -1;
+    for (const [key, change] of forgeChanges) {
+      if (change.generation > inventoryGeneration) applyForgeChange(change);
+      else forgeChanges.delete(key);
+    }
     for (const operation of inventoryFailures) if (!failed.has(operation)) errors?.clear(operation);
     inventoryFailures.clear();
     for (const operation of failed) inventoryFailures.add(operation);
@@ -501,7 +525,18 @@ export function createAppSource(): BoardSource {
         })(),
       ]);
     };
-    const offWorkspace = window.desktop.onWorkspaceChange((localOnly) => void refresh(localOnly));
+    const offWorkspace = window.desktop.onWorkspaceChange((localOnly, change) => {
+      if (change?.cause !== "forge") {
+        void refresh(localOnly);
+        return;
+      }
+      const key = JSON.stringify([change.repository, change.worktree]);
+      if (change.generation <= (forgeChanges.get(key)?.generation ?? inventoryGeneration)) return;
+      forgeChanges.set(key, change);
+      applyForgeChange(change);
+      rows = [...rows];
+      publish();
+    });
     // Main publishes reset after revoking the old host and before forwarding
     // replacement events. Old snapshots must not cross this launch boundary.
     const offAvailability = window.desktop.onTerminalAvailability((id, available, reset) => {

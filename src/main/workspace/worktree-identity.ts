@@ -49,6 +49,17 @@ export async function worktreeIdentity(path: string): Promise<string> {
   return JSON.stringify([gitDirectory, entries]);
 }
 
+export async function gitCommonDirectory(
+  dependencies: IdentityDependencies,
+  cwd: string,
+): Promise<string> {
+  return dependencies.realpath(
+    (
+      await dependencies.git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    ).slice(0, -1),
+  );
+}
+
 export async function checkoutIdentity(
   dependencies: IdentityDependencies,
   repositoryPath: string,
@@ -64,12 +75,10 @@ export async function checkoutIdentity(
   if (tree.prunable) throw new ApplicationError("worktree-prunable");
   if ((await dependencies.realpath(path)) !== path)
     throw new RemovalError("identity_changed", "Worktree path has been redirected");
-  const commonDirectory = async (cwd: string) =>
-    dependencies.realpath(
-      (
-        await dependencies.git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
-      ).slice(0, -1),
-    );
+  const commonDirectory = (cwd: string) =>
+    cwd === repositoryPath && dependencies.displayCommon
+      ? dependencies.displayCommon()
+      : gitCommonDirectory(dependencies, cwd);
   const common = await commonDirectory(repositoryPath);
   const gitDirectory = await dependencies.realpath(
     (await dependencies.git(path, ["rev-parse", "--absolute-git-dir"])).slice(0, -1),
