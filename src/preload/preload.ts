@@ -1960,15 +1960,18 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
         ipcRenderer.removeListener("settings:section", listener);
       };
     },
-    onSoundFlush(callback) {
+    onEditsFlush(callback) {
       const listener = (_event: IpcRendererEvent, token: unknown) => {
         if (typeof token !== "number" || !Number.isSafeInteger(token)) return;
-        callback();
-        void invokeVoid("settings:sound-flushed", token).catch(() => undefined);
+        void Promise.resolve()
+          .then(callback)
+          .catch(() => undefined)
+          .then(() => invokeVoid("settings:edits-flushed", token))
+          .catch(() => undefined);
       };
-      ipcRenderer.on("settings:flush-sound", listener);
+      ipcRenderer.on("settings:flush-edits", listener);
       return () => {
-        ipcRenderer.removeListener("settings:flush-sound", listener);
+        ipcRenderer.removeListener("settings:flush-edits", listener);
       };
     },
     onClose(callback) {
@@ -2830,7 +2833,8 @@ if (settingsPreload) {
     },
     settingsWindow: {
       close: () => desktop.settingsWindow.close(),
-      onSoundFlush: (callback: () => void) => desktop.settingsWindow.onSoundFlush(callback),
+      onEditsFlush: (callback: () => void | Promise<void>) =>
+        desktop.settingsWindow.onEditsFlush(callback),
       openConfigLaunchers: () => desktop.settingsWindow.openConfigLaunchers(),
       section: () => desktop.settingsWindow.section(),
       rememberSection: (section: SettingsSection) =>

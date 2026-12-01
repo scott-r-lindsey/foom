@@ -107,34 +107,38 @@ export async function buildSettingsWindow(
   let leaveWrites: Promise<void> | undefined;
   let rendererLost = false;
   const rendererAvailable = () => !rendererLost;
-  let soundRendererReady = false;
-  let soundFlushSequence = 0;
-  let soundFlush: { token: number; promise: Promise<void>; finish(): void } | undefined;
+  let editsRendererReady = false;
+  let editsFlushSequence = 0;
+  let editsFlush: { token: number; promise: Promise<void>; finish(): void } | undefined;
   const acceptsActions = (channel?: string) => {
-    // Let the sound queue settle during either prompt and during an explicit flush.
-    if (channel === "setup:edit-sound")
+    // These editors may already have a follow-up write queued in the renderer.
+    if (
+      channel === "setup:edit-sound" ||
+      channel === "environment:save" ||
+      channel === "environment:remove"
+    )
       return (
-        soundFlush !== undefined || (!leaveWrites && !wiring.quitCommitted && !wiring.quitting)
+        editsFlush !== undefined || (!leaveWrites && !wiring.quitCommitted && !wiring.quitting)
       );
     return !leaveWrites && !wiring.quitPending && !wiring.quitting;
   };
-  const flushSound = () => {
-    if (soundFlush) return soundFlush.promise;
-    if (!soundRendererReady || rendererLost || contents.isDestroyed()) return Promise.resolve();
-    const token = ++soundFlushSequence;
+  const flushEdits = () => {
+    if (editsFlush) return editsFlush.promise;
+    if (!editsRendererReady || rendererLost || contents.isDestroyed()) return Promise.resolve();
+    const token = ++editsFlushSequence;
     let resolve = () => {};
     const promise = new Promise<void>((done) => {
       resolve = done;
     });
     const finish = () => {
       clearTimeout(timer);
-      soundFlush = undefined;
+      editsFlush = undefined;
       resolve();
     };
     // A hung renderer must not prevent native close, reload or quit.
     const timer = setTimeout(finish, 3000);
-    soundFlush = { token, promise, finish };
-    contents.send("settings:flush-sound", token);
+    editsFlush = { token, promise, finish };
+    contents.send("settings:flush-edits", token);
     return promise;
   };
   const ipc = wiring.router.forWindow(contents, SETTINGS_URL);
@@ -183,13 +187,17 @@ export async function buildSettingsWindow(
   );
   const disposeThemes = attachThemes(window, wiring.themes, ipc, SETTINGS_URL);
   let configDocument = new AbortController();
-  const disposeConfig = attachConfig(window, wiring.config, ipc, undefined, SETTINGS_URL, () => {
-    // Capture the initiating document before the decision enters the config queue.
-    const { signal } = configDocument;
-    return (content) =>
-      !signal.aborted && acceptsActions()
-        ? confirmations.request(content, signal, { activate: true })
-        : Promise.resolve(false);
+  const disposeConfig = attachConfig(window, wiring.config, ipc, undefined, SETTINGS_URL, {
+    acceptsDecision: acceptsActions,
+    write: wiring.trackSettingsWrite,
+    argumentConfirmation: () => {
+      // Capture the initiating document before the decision enters the config queue.
+      const { signal } = configDocument;
+      return (content) =>
+        !signal.aborted && acceptsActions()
+          ? confirmations.request(content, signal, { activate: true })
+          : Promise.resolve(false);
+    },
   });
   const disposeAgents = attachAgentSettings(
     window,
@@ -232,7 +240,7 @@ export async function buildSettingsWindow(
   );
   const channels = [
     "settings:route",
-    "settings:sound-flushed",
+    "settings:edits-flushed",
     "settings:close",
     "settings:recipes",
     "settings:remember-section",
@@ -241,13 +249,13 @@ export async function buildSettingsWindow(
   let section = initial;
   ipc.handle("settings:route", (_event, ...args) => {
     if (args.length) throw new Error("Invalid Settings route request");
-    soundRendererReady = true;
+    editsRendererReady = true;
     return section;
   });
-  ipc.handle("settings:sound-flushed", (_event, ...args: unknown[]) => {
+  ipc.handle("settings:edits-flushed", (_event, ...args: unknown[]) => {
     if (args.length !== 1 || typeof args[0] !== "number" || !Number.isSafeInteger(args[0]))
       throw new Error("Invalid Settings sound acknowledgement");
-    if (soundFlush?.token === args[0]) soundFlush.finish();
+    if (editsFlush?.token === args[0]) editsFlush.finish();
   });
   ipc.handle("settings:remember-section", (_event, ...args) => {
     if (args.length !== 1 || !settingsSection(args[0])) throw new Error("Invalid Settings section");
@@ -317,7 +325,7 @@ export async function buildSettingsWindow(
       wiring.pendingQuit,
       ...wiring.windowEntries().map((entry) => entry.confirmations.pendingDecision),
     ].filter((blocker) => blocker !== undefined);
-  const prepareToClose = () => leaveWrites ?? owner.prepareToClose(flushSound);
+  const prepareToClose = () => leaveWrites ?? owner.prepareToClose(flushEdits);
   const leave = (reload?: "normal" | "force") => {
     if (transition || !available()) return transition;
     let resolve = () => {};
@@ -386,13 +394,13 @@ export async function buildSettingsWindow(
   });
   contents.on("render-process-gone", () => {
     rendererLost = true;
-    soundFlush?.finish();
+    editsFlush?.finish();
     confirmations.cancelOwnerActions();
     owner.setup.cancelHostTrust();
     void leave();
   });
   window.once("closed", () => {
-    soundFlush?.finish();
+    editsFlush?.finish();
     nativeTheme.removeListener("updated", updateBackground);
     disposeAgents();
     disposeConfig();
@@ -435,8 +443,8 @@ export async function buildSettingsWindow(
     if (isMainFrame && !isSameDocument) {
       configDocument.abort();
       if (!transition) configDocument = new AbortController();
-      soundRendererReady = false;
-      soundFlush?.finish();
+      editsRendererReady = false;
+      editsFlush?.finish();
       confirmations.cancelOwnerActions();
       owner.setup.cancelHostTrust();
     }
@@ -472,16 +480,19 @@ export async function buildSettingsWindow(
     if (input.code === "KeyQ" && process.platform !== "darwin") {
       event.preventDefault();
       app.quit();
+    } else if (input.code === "KeyC" && process.platform !== "darwin") {
+      event.preventDefault();
+      contents.copy();
     } else if (input.code === "Comma") {
       event.preventDefault();
       if (!presentationBlockers().length) window.focus();
     } else {
       const direction =
-        input.code === "Equal"
+        input.code === "Equal" || input.code === "NumpadAdd"
           ? "in"
-          : input.code === "Minus"
+          : input.code === "Minus" || input.code === "NumpadSubtract"
             ? "out"
-            : input.code === "Digit0"
+            : input.code === "Digit0" || input.code === "Numpad0"
               ? "reset"
               : undefined;
       if (!direction) return;

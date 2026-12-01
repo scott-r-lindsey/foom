@@ -93,7 +93,19 @@ test("closing Settings declines its config launch argument confirmation", async 
 test("a section open refuses the Settings owner while its close saves geometry", async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
   const board = await boardPage(app);
-  const settings = await openSettings(app, board);
+  const settings = await openSettings(app, board, "config");
+  const file = join(
+    await settings.evaluate(async () => (await window.desktop.configStatus()).folder),
+    "settings.json",
+  );
+  const original = JSON.parse(await readFile(file, "utf8"));
+  const proposal = JSON.stringify({
+    ...original,
+    agentArguments: { ...original.agentArguments, codex: ["--model", "fixture-held"] },
+  });
+  await writeFile(file, proposal);
+  const banner = settings.getByRole("region", { name: "Change waiting for approval" });
+  await expect(banner).toContainText("change Codex launch arguments");
   await app.evaluate(({ app, BrowserWindow }, url) => {
     const load = process
       .getBuiltinModule("node:module")
@@ -118,13 +130,104 @@ test("a section open refuses the Settings owner while its close saves geometry",
   }, settingsUrl);
   try {
     await assert.rejects(board.evaluate(() => window.desktop.settingsWindow.open("appearance")));
-    await expect(settings.getByRole("heading", { name: "General", exact: true })).toBeVisible();
+    await expect(settings.getByRole("heading", { name: "Foom config", exact: true })).toBeVisible();
+    await assert.rejects(
+      settings.evaluate(async () => {
+        const { pending } = await window.desktop.configStatus();
+        if (!pending) return;
+        await window.desktop.decideConfig("keep", pending.id);
+      }),
+      /operation-failed/,
+    );
+    assert.equal(await readFile(file, "utf8"), proposal);
   } finally {
     await app.evaluate(() => globalThis.releaseClosingGeometry());
   }
   await expect.poll(() => settings.isClosed()).toBe(true);
   const reopened = await openSettings(app, board, "appearance");
   await expect(reopened.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+});
+
+test("Settings drains rapid edits to one Environment row when closing", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const board = await boardPage(app);
+  let settings = await openSettings(app, board, "environment");
+  await settings.evaluate(() =>
+    window.desktop.saveEnvironment({
+      scope: "all",
+      previous: null,
+      name: "FIXTURE_TEST",
+      value: "initial",
+      secret: false,
+    }),
+  );
+  await app.evaluate(({ ipcMain }) => {
+    const channel = "environment:save";
+    const save = ipcMain._invokeHandlers.get(channel);
+    const gate = Promise.withResolvers();
+    globalThis.releaseEnvironmentReply = gate.resolve;
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, ...args) => {
+      const result = await save(event, ...args);
+      if (args[0]?.value === "first") {
+        globalThis.environmentReplyHeld = true;
+        await gate.promise;
+      }
+      return result;
+    });
+  });
+  const value = () => settings.getByLabel("FIXTURE_TEST value", { exact: true });
+  const heading = () => settings.getByRole("heading", { name: "Environment", exact: true });
+  try {
+    await value().fill("first");
+    await heading().click();
+    await expect.poll(() => app.evaluate(() => globalThis.environmentReplyHeld)).toBe(true);
+    await value().fill("second");
+    await heading().click();
+    await app.evaluate(({ BrowserWindow }, url) => {
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.getURL() === url)
+        .close();
+    }, settingsUrl);
+  } finally {
+    await app.evaluate(() => globalThis.releaseEnvironmentReply());
+  }
+  await expect.poll(() => settings.isClosed()).toBe(true);
+  settings = await openSettings(app, board, "environment");
+  await expect(value()).toHaveValue("second");
+});
+
+test("Settings uses the board's keypad zoom shortcuts", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const board = await boardPage(app);
+  const settings = await openSettings(app, board, "appearance");
+  await settings.evaluate(() => window.desktop.saveSetup({ interfaceScale: 100 }));
+  const mac = process.platform === "darwin";
+  await boardCommand(app, "numadd", !mac);
+  const scale = () =>
+    board.evaluate(async () => (await window.desktop.setupState()).settings.interfaceScale);
+  await expect.poll(scale).toBe(110);
+  for (const [keyCode, expected] of [
+    ["numadd", 120],
+    ["numsub", 110],
+    ["num0", 100],
+  ]) {
+    await app.evaluate(
+      ({ BrowserWindow }, { url, keyCode, mac }) => {
+        const contents = BrowserWindow.getAllWindows().find(
+          (window) => window.webContents.getURL() === url,
+        ).webContents;
+        for (const type of ["keyDown", "keyUp"])
+          contents.sendInputEvent({
+            type,
+            keyCode,
+            modifiers: mac ? ["meta"] : ["control", "shift"],
+          });
+      },
+      { url: settingsUrl, keyCode, mac },
+    );
+    await expect.poll(scale).toBe(expected);
+  }
 });
 
 test("Settings is a single independent window with section links, live changes and focus return", async (context) => {

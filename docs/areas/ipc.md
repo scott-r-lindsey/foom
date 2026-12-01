@@ -24,8 +24,8 @@ payload at runtime. The preloads expose only the matching capabilities. Every te
 | `settings:remember-section` | Settings → main | One allowlisted section ID. Retains the active section across reload. |
 | `settings:config-launchers` | Settings → main → board | No arguments. Focuses the target board and opens its Foom config panel. The board preload holds one open request until the renderer subscribes. |
 | `settings:close` | Settings → main | No arguments. Requests normal Settings close. |
-| `settings:flush-sound` | main → Settings | Request token. The renderer submits its queued sound edit through the usual scoped sound route. |
-| `settings:sound-flushed` | Settings → main | Acknowledges the matching request token after submitting the edit. Only the registered Settings main frame can acknowledge it. |
+| `settings:flush-edits` | main → Settings | Request token. The renderer submits queued Sound edits and waits for submitted Environment row edits through their scoped routes. |
+| `settings:edits-flushed` | Settings → main | Acknowledges the matching token when the renderer's flush finishes. Only the registered Settings main frame can acknowledge it. |
 | `settings:recipes` | Settings → main | No arguments. Only the owner's recipe terminal rows and the repository list used by shared controls. |
 | `settings:closed` | main → opener board | Focus return signal only. |
 | `setup:edit-agent` | Settings or active preflight → main | One agent ID and a boolean. Main merges that key against the current enablement map. |

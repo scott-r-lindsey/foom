@@ -241,7 +241,7 @@ export function buildLaunchEnvironment({
 export class EnvironmentStore {
   private lists: Lists = { all: [] };
   private revision = 0;
-  private pending: Promise<void> = Promise.resolve();
+  private pending: Promise<unknown> = Promise.resolve();
   private candidates = new Map<string, string>();
 
   private constructor(
@@ -356,7 +356,7 @@ export class EnvironmentStore {
     return [...values];
   }
 
-  async save(input: unknown): Promise<EnvironmentState> {
+  async save(input: unknown, withRevisions = false): Promise<EnvironmentState> {
     const change = parseEnvironmentChange(input);
     return this.write((lists) => {
       const rows = (lists[change.scope] ??= []);
@@ -392,7 +392,7 @@ export class EnvironmentStore {
       };
       if (index < 0) rows.push(row);
       else rows[index] = row;
-    });
+    }, withRevisions);
   }
 
   async remove(
@@ -490,7 +490,10 @@ export class EnvironmentStore {
   }
 
   /** Applies a change to a copy and persists it; a failure leaves the lists unchanged. */
-  private async write(change: (lists: Lists) => void): Promise<EnvironmentState> {
+  private async write(
+    change: (lists: Lists) => void,
+    withRevisions = false,
+  ): Promise<EnvironmentState> {
     const write = this.pending
       .catch(() => undefined)
       .then(async () => {
@@ -530,9 +533,9 @@ export class EnvironmentStore {
         }
         this.lists = next;
         viewChanges.publish("environment");
+        return this.state(withRevisions);
       });
     this.pending = write;
-    await write;
-    return this.state();
+    return write;
   }
 }

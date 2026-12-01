@@ -66,7 +66,7 @@ export interface DesktopApi extends WorkspaceApi, SetupApi, ConfigApi, Environme
     section(): Promise<SettingsSection>;
     rememberSection(section: SettingsSection): Promise<void>;
     onSection(callback: (section: SettingsSection) => void): () => void;
-    onSoundFlush: (callback: () => void) => () => void;
+    onEditsFlush: (callback: () => void | Promise<void>) => () => void;
     onClose(callback: () => void): () => void;
   };
   previews?: PreviewApi;

@@ -13,7 +13,11 @@ export function attachConfig(
   ipc: WindowIpc = ipcMain,
   openPath: (path: string) => Promise<string> = (path) => shell.openPath(path),
   url = "app://bundle/index.html",
-  argumentConfirmation?: () => (content: DialogContent) => Promise<boolean>,
+  options?: {
+    argumentConfirmation: () => (content: DialogContent) => Promise<boolean>;
+    acceptsDecision: () => boolean;
+    write: <T>(work: () => Promise<T>) => Promise<T>;
+  },
 ): () => void {
   for (const channel of CHANNELS)
     ipc.handle(channel, async (event, ...args: unknown[]) => {
@@ -35,7 +39,10 @@ export function attachConfig(
           !/^[0-9a-f]{64}$/.test(id)
         )
           throw new Error("Invalid config arguments");
-        return service.decide(value, id, argumentConfirmation?.());
+        if (!options) return service.decide(value, id);
+        if (!options.acceptsDecision()) throw new Error("Config decisions are unavailable");
+        const confirm = options.argumentConfirmation();
+        return options.write(() => service.decide(value, id, confirm));
       }
       if (await openPath(service.folder)) throw new Error("Unable to open the Foom config folder");
       return undefined;

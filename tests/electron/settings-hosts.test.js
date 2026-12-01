@@ -3166,6 +3166,25 @@ test("Settings recipe terminal copies its selection through the context menu", {
   await expect
     .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()))
     .toContain("[sudo] password:");
+  if (process.platform === "linux") {
+    await app.evaluate(({ clipboard }) => clipboard.writeText("before recipe shortcut copy"));
+    await terminal.locator(".xterm-helper-textarea").focus();
+    await app.evaluate(({ BrowserWindow }, url) => {
+      const settings = BrowserWindow.getAllWindows().find(
+        (window) => window.webContents.getURL() === url,
+      );
+      settings.focus();
+      for (const type of ["keyDown", "keyUp"])
+        settings.webContents.sendInputEvent({
+          type,
+          keyCode: "C",
+          modifiers: ["control", "shift"],
+        });
+    }, page.url());
+    await expect
+      .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()))
+      .toContain("[sudo] password:");
+  }
   await terminal.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(terminal.getByRole("button", { name: "Dismiss", exact: true })).toBeVisible();
 });

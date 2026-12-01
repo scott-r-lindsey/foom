@@ -2624,3 +2624,27 @@ test("the Settings preload accepts only fixed section names in replies and notif
   remove();
   expect(mock.removeListener).toHaveBeenCalledWith("settings:section", handler);
 });
+
+test("the Settings preload acknowledges the edit flush after queued work settles", async () => {
+  const { settingsWindow } = await settingsBridge();
+  if (!settingsWindow) throw new Error("Missing Settings routes");
+  const pending = Promise.withResolvers<undefined>();
+  const flush = vi.fn(() => pending.promise);
+  const remove = settingsWindow.onEditsFlush(flush);
+  const handler = mock.on.mock.lastCall?.[1];
+  if (!handler) throw new Error("Missing edit flush listener");
+  handler({}, "1");
+  handler({}, 1.5);
+  await Promise.resolve();
+  expect(flush).not.toHaveBeenCalled();
+  handler({}, 1);
+  await Promise.resolve();
+  expect(flush).toHaveBeenCalledOnce();
+  expect(mock.invoke).not.toHaveBeenCalled();
+  pending.resolve(undefined);
+  await vi.waitFor(() => {
+    expect(mock.invoke).toHaveBeenCalledExactlyOnceWith("settings:edits-flushed", 1);
+  });
+  remove();
+  expect(mock.removeListener).toHaveBeenCalledWith("settings:flush-edits", handler);
+});

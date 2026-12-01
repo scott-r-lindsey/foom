@@ -39,6 +39,13 @@ interface Draft {
   error: string;
 }
 type Drafts = Record<"all", Draft[]> & Record<EnvironmentScope, Draft[]>;
+type SavedRow = Pick<Draft, "saved" | "revision">;
+const submittedEdits = new Set<Promise<unknown>>();
+
+export async function flushEnvironmentEdits(): Promise<void> {
+  await Promise.allSettled([...submittedEdits]);
+}
+
 /** What a save sent, so its reply keeps edits made while it was in flight. */
 function rowsFor<T>(lists: Readonly<Record<string, readonly T[]>>, scope: string): readonly T[] {
   return lists[scope] ?? [];
@@ -107,6 +114,7 @@ export function EnvironmentSettings({
   const [candidates, setCandidates] = useState<readonly EnvironmentCandidate[] | "reading">();
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const statusTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const rowWrites = useRef(new Map<number, Promise<SavedRow | undefined>>()).current;
 
   // A reference marks which snapshot the editable drafts were reconciled against.
   const [draftBaseline, setDraftBaseline] = useState(state);
@@ -258,7 +266,7 @@ export function EnvironmentSettings({
     return "";
   };
 
-  const commit = async (scope: EnvironmentScope, row: Draft) => {
+  const saveRow = async (scope: EnvironmentScope, row: Draft): Promise<SavedRow | undefined> => {
     const name = row.name.trim();
     if (!name && !row.value) {
       if (row.saved === null) {
@@ -282,8 +290,6 @@ export function EnvironmentSettings({
       }
       return;
     }
-    const index = rowsFor(lists, scope).findIndex((entry) => entry.key === row.key);
-    if (!row.dirty || problem(scope, row, index)) return;
     try {
       const sent = { key: row.key, name, value: row.value, secret: row.secret };
       const next = await source.saveEnvironment({
@@ -296,16 +302,22 @@ export function EnvironmentSettings({
       });
       accept(next, scope, sent);
       saved();
+      const savedRow = rowsFor(next.lists, scope).find((entry) => fold(entry.name) === fold(name));
+      return savedRow && { saved: savedRow.name, revision: savedRow.revision };
     } catch (caught) {
       if (applicationErrorCode(caught) === "settings-edit-conflict") {
         const latest = await source.environmentState().catch(() => undefined);
         const current =
-          latest && rowsFor(latest.lists, scope).find((entry) => entry.name === row.saved);
+          latest &&
+          rowsFor(latest.lists, scope).find(
+            (entry) => row.saved !== null && fold(entry.name) === fold(row.saved),
+          );
         if (current) {
           const savedValue = current.secret
             ? "Saved value is secret."
             : `Saved value: ${current.value ?? ""}`;
           update(scope, row.key, {
+            saved: current.name,
             revision: current.revision,
             error: `${message(caught)} ${savedValue}`,
           });
@@ -324,11 +336,27 @@ export function EnvironmentSettings({
     }
   };
 
+  const commit = (scope: EnvironmentScope, row: Draft) => {
+    const index = rowsFor(lists, scope).findIndex((entry) => entry.key === row.key);
+    if ((row.name.trim() || row.value) && (!row.dirty || problem(scope, row, index))) return;
+    const previous = rowWrites.get(row.key);
+    const pending = previous
+      ? previous.then((baseline) => baseline && saveRow(scope, { ...row, ...baseline }))
+      : saveRow(scope, row);
+    rowWrites.set(row.key, pending);
+    const finish = () => {
+      if (rowWrites.get(row.key) === pending) rowWrites.delete(row.key);
+      submittedEdits.delete(pending);
+    };
+    submittedEdits.add(pending);
+    void pending.then(finish, finish);
+  };
+
   const leave = (scope: EnvironmentScope, key: number) => (event: FocusEvent<HTMLDivElement>) => {
     if (event.currentTarget.contains(event.relatedTarget)) return;
     if (!event.relatedTarget && !document.hasFocus()) return;
     const row = rowsFor(lists, scope).find((entry) => entry.key === key);
-    if (row) void commit(scope, row);
+    if (row) commit(scope, row);
   };
 
   const proxied = Object.values(lists).some((rows) =>
@@ -424,7 +452,7 @@ export function EnvironmentSettings({
             // A masked secret is never read back; making it plain needs a new value.
             edit(row.value === null ? { secret, value: "" } : { secret });
             if (row.saved !== null && row.value !== null && !reason)
-              void commit(scope, { ...row, secret, dirty: true });
+              commit(scope, { ...row, secret, dirty: true });
           }}
         >
           <LockIcon />
@@ -435,8 +463,7 @@ export function EnvironmentSettings({
           aria-label={`Remove ${label}`}
           title="Remove"
           onClick={() => {
-            if (row.saved === null) drop(scope, row.key);
-            else void commit(scope, { ...row, name: "", value: "" });
+            commit(scope, { ...row, name: "", value: "" });
           }}
         >
           <CrossIcon />

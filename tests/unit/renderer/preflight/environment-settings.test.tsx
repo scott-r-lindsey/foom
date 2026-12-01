@@ -2,7 +2,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { EnvironmentApi, EnvironmentState } from "../../../../src/shared/environment";
-import { EnvironmentSettings } from "../../../../src/renderer/preflight/environment-settings";
+import {
+  EnvironmentSettings,
+  flushEnvironmentEdits,
+} from "../../../../src/renderer/preflight/environment-settings";
 
 afterEach(cleanup);
 
@@ -189,6 +192,36 @@ test("a save's reply keeps edits made to that row while it was in flight", async
       secret: false,
     });
   });
+});
+
+test("a second blur uses the revision acknowledged by the first save", async () => {
+  const snapshot = (value: string, revision: number) =>
+    state({ all: [{ name: "PATH", value, revision, secret: false }] });
+  const api = source(snapshot("/initial", 1));
+  const first = Promise.withResolvers<EnvironmentState>();
+  api.saveEnvironment
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce(snapshot("/second", 3));
+  const input = await screen.findByLabelText("PATH value");
+  fireEvent.change(input, { target: { value: "/first" } });
+  fireEvent.focusOut(input, { relatedTarget: document.body });
+  fireEvent.change(input, { target: { value: "/second" } });
+  fireEvent.focusOut(input, { relatedTarget: document.body });
+  expect(api.saveEnvironment).toHaveBeenCalledOnce();
+  await act(async () => {
+    const flushed = flushEnvironmentEdits();
+    first.resolve(snapshot("/first", 2));
+    await flushed;
+  });
+  expect(api.saveEnvironment).toHaveBeenLastCalledWith({
+    scope: "all",
+    previous: "PATH",
+    revision: 2,
+    name: "PATH",
+    value: "/second",
+    secret: false,
+  });
+  expect(input).toHaveProperty("value", "/second");
 });
 
 test("import offers main's candidates and adds only the picked ones", async () => {

@@ -14,6 +14,7 @@ import {
   useBackgroundErrors,
 } from "../board/error-presentation";
 import { SettingsFrame } from "./settings-frame";
+import { flushEnvironmentEdits } from "./environment-settings";
 import { message } from "./message";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SetupState } from "../../shared/setup";
@@ -46,7 +47,7 @@ function PreflightContents({
   initialSection,
   sectionSequence,
   rememberSection,
-  onSoundFlush,
+  onEditsFlush,
 }: {
   source: SetupSource;
   initial: SetupState;
@@ -56,7 +57,7 @@ function PreflightContents({
   initialSection?: SettingsSection;
   sectionSequence?: number;
   rememberSection?: (section: SettingsSection) => void;
-  onSoundFlush?: ((callback: () => void) => () => void) | undefined;
+  onEditsFlush?: ((callback: () => void | Promise<void>) => () => void) | undefined;
 }) {
   const setup = useSetupState(source, initial);
   const { state, receiveState } = setup;
@@ -74,7 +75,14 @@ function PreflightContents({
   const [launching, setLaunching] = useState(false);
   const saves = useSetupSaves(source, setup, setError);
   const { save, flushSound } = saves;
-  useEffect(() => onSoundFlush?.(flushSound), [onSoundFlush, flushSound]);
+  useEffect(
+    () =>
+      onEditsFlush?.(() => {
+        flushSound();
+        return flushEnvironmentEdits();
+      }),
+    [onEditsFlush, flushSound],
+  );
   const selection = useRepositorySelection(source, settingsMode, setError);
   const { repositories, code, applying } = selection;
   const { step, reached, go } = usePreflightNavigation(

@@ -487,7 +487,7 @@ function settingsBridge() {
   window.desktop.settingsWindow = {
     open: mock.openSettings,
     onClose: () => off,
-    onSoundFlush: () => off,
+    onEditsFlush: () => off,
     section: route,
     close,
     rememberSection,

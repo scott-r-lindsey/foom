@@ -19,7 +19,8 @@ or row revision with the current applied value before replacing it. An explicit
 Settings save replaces a held file proposal for that agent and preserves held
 proposals for other agents. A conflict keeps the draft visible with the current
 saved value for review. Environment row revisions are ephemeral
-and disclose no saved secret values.
+and disclose no saved secret values. Successive edits to one Environment row
+use the revision from the preceding save's acknowledgement.
 First-run preflight stays in the board and shares appearance, local agents,
 repository and readiness controls. Main gates preflight writes on active setup.
 Completing preflight and starting a local installer share a profile-wide
@@ -45,8 +46,9 @@ When a pending quit defers cleanup of a crashed Settings renderer, opening
 Settings after cancellation waits for the old owner's cleanup and creates a
 fresh window.
 On close, reload, and confirmed quit, main immediately cancels uncommitted host
-enrollment and repository scans. The live Settings renderer can submit queued
-Sound edits until it acknowledges the flush or the flush times out. Main then
+enrollment and repository scans. Main refuses new Foom config decisions after
+close commits. The live Settings renderer can submit queued Sound and Environment
+edits until it acknowledges the flush or the flush times out. Main then
 drains accepted writes before saving geometry or stopping recipes. Sound edits
 can also settle while a recipe stop or quit confirmation is open.
 Native zoom uses the same write guard as the on-screen controls.

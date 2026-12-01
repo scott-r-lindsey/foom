@@ -16,7 +16,7 @@ export function attachEnvironment(
   ipc: WindowIpc = ipcMain,
   url = APP_URL,
   write: <T>(work: () => Promise<T>) => Promise<T> = (work) => work(),
-  acceptsActions: () => boolean = () => true,
+  acceptsActions: (channel: string) => boolean = () => true,
 ): { dispose(): void } {
   const contents = window.webContents;
   const trusted = (event: IpcMainInvokeEvent) =>
@@ -34,7 +34,18 @@ export function attachEnvironment(
     { args: readonly number[]; run: (...args: unknown[]) => unknown }
   >([
     ["environment:state", { args: [0], run: () => store.state(url !== APP_URL) }],
-    ["environment:save", { args: [1], run: (change) => write(() => changed(store.save(change))) }],
+    [
+      "environment:save",
+      {
+        args: [1],
+        run: (change) =>
+          write(async () => {
+            const saved = await store.save(change, url !== APP_URL);
+            onChange();
+            return saved;
+          }),
+      },
+    ],
     [
       "environment:remove",
       {
@@ -50,7 +61,7 @@ export function attachEnvironment(
   ]);
   for (const [channel, handler] of handlers)
     ipc.handle(channel, (event, ...args: unknown[]) => {
-      if (!trusted(event) || !acceptsActions()) throw new Error("Untrusted IPC sender");
+      if (!trusted(event) || !acceptsActions(channel)) throw new Error("Untrusted IPC sender");
       if (!handler.args.includes(args.length)) throw new Error("Invalid environment arguments");
       return handler.run(...args);
     });

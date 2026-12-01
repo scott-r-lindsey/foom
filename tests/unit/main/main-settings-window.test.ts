@@ -65,7 +65,7 @@ test("the Settings window uses its own restored normal geometry", async () => {
 test("a config confirmation queued by Settings cannot start after its document leaves", async () => {
   await start();
   await invokeWindow(0, "settings:open", "config");
-  const createConfirmation = mock.attachConfig.mock.lastCall?.[5];
+  const createConfirmation = mock.attachConfig.mock.lastCall?.[5]?.argumentConfirmation;
   if (!createConfirmation) throw new Error("Missing Settings config confirmation");
   const original = createConfirmation();
   const disclosure = { title: "Allow agent launch arguments?", accept: "Allow" };
@@ -100,6 +100,8 @@ test("section opens fail when the Settings owner commits to close", async () => 
   mock.pendingDecision.mockClear();
   const opening = invokeWindow(0, "settings:open", "sound");
   const refused = expect(opening).rejects.toThrow("foom-error:operation-failed");
+  const config = mock.attachConfig.mock.lastCall?.[5];
+  expect(config?.acceptsDecision()).toBe(true);
   await vi.waitFor(() => {
     expect(mock.pendingDecision).toHaveBeenCalled();
   });
@@ -108,6 +110,7 @@ test("section opens fail when the Settings owner commits to close", async () => 
     await vi.waitFor(() => {
       expect(mock.savePlacements).toHaveBeenCalled();
     });
+    expect(config?.acceptsDecision()).toBe(false);
     decision.resolve(undefined);
     await refused;
     await expect(invokeWindow(0, "settings:open", "appearance")).rejects.toThrow(
@@ -343,14 +346,14 @@ test("declining a recipe stop keeps Settings open and confirmation cancels enrol
   mock.message.mockResolvedValueOnce({ response: 1 });
   close(event);
   await vi.waitFor(() => {
-    expect(mock.window.webContents.send).toHaveBeenCalledWith("settings:flush-sound", 1);
+    expect(mock.window.webContents.send).toHaveBeenCalledWith("settings:flush-edits", 1);
   });
   expect(cancelHostTrust).toHaveBeenCalledOnce();
   expect(cancelCodeScan).toHaveBeenCalledOnce();
   expect(mock.terminals.stop).not.toHaveBeenCalled();
   expect(dispatcher.allowed("setup:edit-sound", [{ alertVolume: 0.02 }])).toBe(true);
   expect(dispatcher.allowed("setup:hosts", [{ action: "add", host: "worker" }])).toBe(false);
-  await invokeWindow(1, "settings:sound-flushed", 1);
+  await invokeWindow(1, "settings:edits-flushed", 1);
   await vi.waitFor(() => {
     expect(mock.errorBox).not.toHaveBeenCalled();
     expect(mock.terminals.suspendViews).toHaveBeenCalled();
@@ -397,14 +400,14 @@ test.each(["last board close", "app quit"])(
     expect(dispatcher.allowed("setup:edit-sound", [alertEdit])).toBe(true);
     confirmation.resolve({ response: 1 });
     await vi.waitFor(() => {
-      expect(mock.window.webContents.send).toHaveBeenCalledWith("settings:flush-sound", 1);
+      expect(mock.window.webContents.send).toHaveBeenCalledWith("settings:flush-edits", 1);
     });
     expect(cancelHostTrust).toHaveBeenCalledOnce();
     expect(cancelCodeScan).toHaveBeenCalledOnce();
     expect(dispatcher.allowed("setup:edit-sound", [alertEdit])).toBe(true);
     expect(dispatcher.allowed("setup:hosts", [{ action: "add", host: "worker" }])).toBe(false);
     expect(mock.savePlacements).not.toHaveBeenCalled();
-    await invokeWindow(1, "settings:sound-flushed", 1);
+    await invokeWindow(1, "settings:edits-flushed", 1);
     await vi.waitFor(() => {
       expect(mock.savePlacements).toHaveBeenCalledOnce();
     });
@@ -699,6 +702,30 @@ test("Settings refuses unused native input and honors the macOS window close sho
   expect(mock.setupIpc.zoom).toHaveBeenCalledExactlyOnceWith("in");
 });
 
+test("Settings handles native Linux copy and all three keypad zoom shortcuts", async () => {
+  vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+  await start();
+  await invokeWindow(0, "settings:open");
+  const event = { preventDefault: vi.fn() };
+  const shortcut = contentsEvent("before-input-event");
+  const input = {
+    type: "keyDown" as const,
+    control: true,
+    meta: false,
+    shift: true,
+    alt: false,
+  };
+  shortcut(event, { ...input, key: "c", code: "KeyC", shift: false });
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  shortcut(event, { ...input, key: "C", code: "KeyC" });
+  expect(mock.window.webContents.copy).toHaveBeenCalledOnce();
+  shortcut(event, { ...input, key: "+", code: "NumpadAdd" });
+  shortcut(event, { ...input, key: "-", code: "NumpadSubtract" });
+  shortcut(event, { ...input, key: "0", code: "Numpad0" });
+  expect(mock.setupIpc.zoom.mock.calls).toEqual([["in"], ["out"], ["reset"]]);
+  expect(event.preventDefault).toHaveBeenCalledTimes(4);
+});
+
 test("a failed recipe stop leaves Settings open and the same owner can retry", async () => {
   await start();
   await invokeWindow(0, "settings:open", "hosts");
@@ -841,21 +868,21 @@ test("native close drains queued sound without allowing unrelated Settings actio
   await invokeWindow(1, "settings:route");
   ownerEvent("close")({ preventDefault: vi.fn() });
   await vi.waitFor(() => {
-    expect(mock.window.webContents.send).toHaveBeenCalledWith("settings:flush-sound", 1);
+    expect(mock.window.webContents.send).toHaveBeenCalledWith("settings:flush-edits", 1);
   });
   const setup = mock.attachSetup.mock.calls[1]?.[4];
   if (!setup) throw new Error("Missing Settings permissions");
   expect(setup.allowed("setup:edit-sound", [{ alertVolume: 0.02 }])).toBe(true);
   expect(setup.allowed("setup:save", [{ terminalFontSize: 18 }])).toBe(false);
-  await expect(invokeWindow(0, "settings:sound-flushed", 1)).rejects.toThrow(
+  await expect(invokeWindow(0, "settings:edits-flushed", 1)).rejects.toThrow(
     "foom-error:operation-failed",
   );
-  await expect(invokeWindow(1, "settings:sound-flushed", "1")).rejects.toThrow(
+  await expect(invokeWindow(1, "settings:edits-flushed", "1")).rejects.toThrow(
     "foom-error:operation-failed",
   );
-  await invokeWindow(1, "settings:sound-flushed", 2);
+  await invokeWindow(1, "settings:edits-flushed", 2);
   expect(mock.window.destroy).not.toHaveBeenCalled();
-  await invokeWindow(1, "settings:sound-flushed", 1);
+  await invokeWindow(1, "settings:edits-flushed", 1);
   await vi.waitFor(() => {
     expect(mock.window.destroy).toHaveBeenCalledOnce();
   });
@@ -868,7 +895,7 @@ test("a Settings renderer that stops answering cannot prevent native close", asy
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     ownerEvent("close")({ preventDefault: vi.fn() });
-    expect(mock.window.webContents.send).toHaveBeenCalledWith("settings:flush-sound", 1);
+    expect(mock.window.webContents.send).toHaveBeenCalledWith("settings:flush-edits", 1);
     await vi.advanceTimersByTimeAsync(3000);
     expect(mock.window.destroy).toHaveBeenCalledOnce();
   } finally {
