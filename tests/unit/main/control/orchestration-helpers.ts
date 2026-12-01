@@ -44,9 +44,9 @@ export function harness(
     defaultAgent: vi.fn<() => string | null>(() => "claude"),
     forge: {
       track: vi.fn(),
-      bindPullRequest: vi.fn((_repository: string, _path: string, _number: number) =>
-        Promise.resolve(),
-      ),
+      bindPullRequest: vi.fn<
+        NonNullable<NonNullable<OrchestrationHost["forge"]>["bindPullRequest"]>
+      >(() => Promise.resolve(undefined)),
       waitForRead: vi.fn((_repository: string, _path: string, _after: number) => () => {}),
       revision: vi.fn(() => 0),
       readSettled: vi.fn(
@@ -107,7 +107,8 @@ export function harness(
         _repository: string,
         _worktree: string,
         _identity: string,
-        confirm: (branch: string, changes: string) => Promise<boolean>,
+        confirm: Parameters<OrchestrationHost["remove"]>[3],
+        _revalidate: Parameters<OrchestrationHost["remove"]>[4],
       ) => confirm("feature", ""),
     ),
     dialog: vi.fn((_content: DialogContent, _signal: AbortSignal) => Promise.resolve(true)),

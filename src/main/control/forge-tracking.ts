@@ -59,6 +59,7 @@ export class ForgeTracking {
   private readonly decisions = new Map<string, DecisionWatch>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running: Promise<void> = Promise.resolve();
+  private writes: Promise<void> = Promise.resolve();
   private closed = false;
   private enabled = false;
   private generation = 0;
@@ -200,8 +201,12 @@ export class ForgeTracking {
     this.schedule();
   }
 
-  /** Explicit numeric binding never substitutes the PR branch for checkout identity. */
-  async bindPullRequest(repository: string, path: string, number: number): Promise<void> {
+  /** Bind the PR without changing checkout identity, and return a guarded rollback. */
+  async bindPullRequest(
+    repository: string,
+    path: string,
+    number: number,
+  ): Promise<(() => Promise<void>) | undefined> {
     try {
       const entry = this.entries.get(path);
       if (!entry || entry.repository !== repository || !Number.isSafeInteger(number) || number <= 0)
@@ -231,10 +236,10 @@ export class ForgeTracking {
       // Recheck the captured tracker state before publishing any binding.
       if (this.stopped() || this.generation !== generation || this.entries.get(path) !== entry)
         throw new ControlError("pr_binding_unresolved");
-      this.bind(entry, provider);
       // Retire in-flight samples captured before this explicit binding.
-      const bound: Entry = {
-        ...entry,
+      const bound = { ...entry };
+      this.bind(bound, provider);
+      Object.assign(bound, {
         prBranch: resolved.branch,
         number,
         pr,
@@ -242,12 +247,25 @@ export class ForgeTracking {
         available: true,
         refresh: entry.refresh + 1,
         due: 0,
-      };
+      });
       delete bound.board;
       delete bound.routedHost;
       this.entries.set(path, bound);
       this.changed();
-      await this.save();
+      const rollback = async () => {
+        if (this.stopped() || this.generation !== generation || this.entries.get(path) !== bound)
+          return;
+        this.entries.set(path, entry);
+        this.changed();
+        await this.save();
+      };
+      try {
+        await this.save();
+      } catch (error) {
+        await rollback().catch(() => undefined);
+        throw error;
+      }
+      return rollback;
     } catch (error) {
       if (error instanceof ControlError) throw error;
       throw new ControlError("pr_binding_unresolved");
@@ -850,8 +868,8 @@ export class ForgeTracking {
     await this.save();
   }
 
-  private async save(): Promise<void> {
-    await atomicPrivate(this.directory, "forge.json", {
+  private save(): Promise<void> {
+    const snapshot = {
       version: 1,
       entries: [...this.entries.values()].map((entry) => ({
         remoteCheckout: entry.remoteCheckout,
@@ -866,7 +884,11 @@ export class ForgeTracking {
         number: entry.number,
         orchestrator: entry.orchestrator,
       })),
-    });
+    };
+    // Keep an older background observation write from overwriting a rollback.
+    const write = this.writes.then(() => atomicPrivate(this.directory, "forge.json", snapshot));
+    this.writes = write.catch(() => undefined);
+    return write;
   }
 
   private schedule(): void {

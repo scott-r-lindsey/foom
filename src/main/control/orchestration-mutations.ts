@@ -18,6 +18,7 @@ import { OrchestrationAuthority } from "./orchestration-authority";
 import { WORKTREE_LIMIT } from "./orchestration-limits";
 import { UncertainEffect } from "../workspace/worktree-outcome";
 import type { Operations } from "./operations";
+import type { Parent } from "./orchestration.d";
 import type { Operation, Principal } from "./types";
 
 const PROMPT_BYTES = 16384;
@@ -242,6 +243,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       if ("reason" in tree && tree.reason === "agent_delegation_disabled")
         throw new LaunchFailure(tree.reason);
       if (tree.status !== "succeeded" || !tree.resultId) throw new ControlError("unavailable");
+      const fresh = author === undefined ? parent.worktrees.get(tree.resultId) : undefined;
       const prompt =
         reviewerBrief(number, post).replace(
           "Foom will stop your process after validating a done verdict.",
@@ -267,6 +269,12 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         authorId,
       );
       if (launched.reason === "host_busy" || launched.reason === "agent_delegation_disabled") {
+        if (
+          launched.reason === "agent_delegation_disabled" &&
+          fresh &&
+          parent.worktrees.get(tree.resultId) === fresh
+        )
+          await this.discardRefusedReview(parent, tree.resultId);
         const record = await operations.finish(
           actor,
           operation.operationId,
@@ -304,6 +312,33 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         return record;
       }
       return this.finish(actor, parent, operations, operation, label, "indeterminate");
+    }
+  }
+
+  private async discardRefusedReview(parent: Parent, id: string): Promise<void> {
+    const tree = parent.worktrees.get(id);
+    if (!tree?.reviewer || tree.state !== "unused" || !this.launchable(parent, id)) return;
+    tree.state = "starting";
+    try {
+      const removed = await this.host.remove(
+        parent.repository,
+        tree.path,
+        tree.identity,
+        (_branch, _changes, automatic) => Promise.resolve(automatic === true),
+        () => {
+          if (
+            parent.worktrees.get(id) !== tree ||
+            this.host.terminals().some((row) => row.worktree === tree.path)
+          )
+            throw new ControlError("conflict");
+        },
+      );
+      if (removed) parent.worktrees.delete(id);
+    } catch {
+      // Keep a checkout whose removal could not be verified available for cleanup.
+      console.error("Unable to remove checkout for a refused review");
+    } finally {
+      tree.state = "unused";
     }
   }
 
@@ -467,17 +502,22 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     parent.starting++;
     this.note(parent, this.entry(operation, label));
     let launchedId: string | undefined;
+    let undoBinding: (() => Promise<void>) | undefined;
+    const numberToBind = params["pullRequest"] !== undefined || review ? number : undefined;
     let pressure: Operation["pressure"] = { measured: false };
     try {
       await this.board?.flushChildren();
       const parentCurrent = this.remoteParentGuard(actor.terminalId);
       if (authorId !== undefined && tree.pullRequest !== undefined && tree.pullRequest !== number)
         throw new ControlError("pr_binding_unresolved");
-      if (number !== undefined && (params["pullRequest"] !== undefined || review)) {
+      if (numberToBind !== undefined) {
         if (!this.host.forge?.bindPullRequest) throw new ControlError("pr_binding_unresolved");
-        await this.host.forge.bindPullRequest(parent.repository, tree.path, number);
+        undoBinding = await this.host.forge.bindPullRequest(
+          parent.repository,
+          tree.path,
+          numberToBind,
+        );
         parentCurrent();
-        tree.pullRequest = number;
       }
       const snapshot =
         standalone && this.host.reviewSnapshot
@@ -492,7 +532,6 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       if (authorId !== undefined && snapshot?.clean !== true)
         throw new ControlError("review_worktree_changed");
       validateDelegation();
-      if (review) tree.review = review;
       const id = await this.host.launch(
         actor.terminalId,
         parent.repository,
@@ -552,6 +591,8 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         },
       );
       launchedId = id;
+      if (numberToBind !== undefined) tree.pullRequest = numberToBind;
+      if (review) tree.review = review;
       tree.state = "used";
       parent.children.set(id, {
         worktreeId,
@@ -593,6 +634,9 @@ export class OrchestrationMutations extends OrchestrationAuthority {
           "indeterminate",
           launchedId,
         );
+      await undoBinding?.().catch(() => {
+        console.error("Unable to save restored pull request binding");
+      });
       tree.state = priorState;
       const reason =
         error instanceof LaunchFailure

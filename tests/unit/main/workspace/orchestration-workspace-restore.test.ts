@@ -220,6 +220,41 @@ it.each(savedAgyRestoreCases)(
   },
 );
 
+it("saves a running local child as delegated after restarting without its parent", async () => {
+  const { readSessions } = await import("../../../../src/main/workspace/session-store");
+  let entries = readSessions([
+    {
+      id: "agy-child",
+      agent: "agy",
+      repository: repo.path,
+      worktree: child.path,
+      branch: child.branch,
+      conversationId: "saved-agy",
+      running: true,
+      parentId: "missing-parent",
+    },
+  ]);
+  deps.sessions = {
+    load: () => Promise.resolve(entries),
+    save: (records) => {
+      entries = structuredClone([...records]);
+      return Promise.resolve();
+    },
+    flush: async () => {},
+  };
+  launch.mockImplementation((request) =>
+    Promise.resolve({ id: request.terminalId ?? "new", attention: "evaluator" }),
+  );
+  const workspace = createWorkspace(deps);
+  workspace.configure({ hooks: false, agents: { agy: true }, blockAgyDelegation: false });
+  await workspace.restore();
+  await workspace.restartSaved();
+  expect(workspace.snapshot().terminals).toMatchObject([{ id: "agy-child", exited: false }]);
+  await workspace.prepareQuit();
+  expect(entries).toMatchObject([{ id: "agy-child", running: true, delegated: true }]);
+  expect(entries[0]).not.toHaveProperty("parentId");
+});
+
 it("restores a child as exited instead of spawning it with bypass defaults", async () => {
   const { readSessions } = await import("../../../../src/main/workspace/session-store");
   deps.sessions = {

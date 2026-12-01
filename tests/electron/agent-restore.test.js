@@ -548,6 +548,104 @@ async function quitDialog(app) {
   return confirmationPage(app, /^Quit with .* terminals? running\?$/);
 }
 
+test("an automatically restarted agy child without a parent retains delegation provenance", {
+  timeout: deadline(90000),
+  skip: process.platform === "win32" && "The fake CLI is a POSIX executable",
+}, async (context) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "foom-agy-restore-")));
+  removeAfterApps(context, root);
+  const profile = path.join(root, "profile");
+  const bin = path.join(root, "bin");
+  const home = path.join(root, "home");
+  const launches = path.join(root, "launches");
+  const sessions = path.join(profile, "sessions.json");
+  await Promise.all([mkdir(bin), mkdir(home)]);
+  await writeFile(
+    path.join(bin, "agy"),
+    `#!/bin/sh
+case "$1" in
+  --version) printf '%s\\n' '1.2.13'; exit 0 ;;
+  --help) printf '%s\\n' '--conversation <id> --prompt-interactive <prompt>' >&2; exit 2 ;;
+  --conversation) ;;
+  *) exit 1 ;;
+esac
+printf '%s %s\\n' "$1" "$2" >> "$TEST_AGY_LAUNCHES"
+printf '%s\\n' 'Fake Antigravity ready'
+while IFS= read -r line; do :; done
+`,
+    { mode: 0o755 },
+  );
+  const options = {
+    home,
+    args: [`--user-data-dir=${profile}`],
+    env: { PATH: bin, TEST_AGY_LAUNCHES: launches },
+  };
+  const initial = await launchApp(context, { ...options, fixture: "repository" });
+  const initialPage = await boardPage(initial);
+  const repository = await initialPage.evaluate(
+    async () => (await window.desktop.workspace()).repositories[0].path,
+  );
+  await initialPage.evaluate(() => window.desktop.saveSetup({ blockAgyDelegation: false }));
+  await quitAndWait(initial, () => initial.evaluate(({ app }) => app.quit()));
+  isolatedGit([
+    "-C",
+    repository,
+    "-c",
+    "user.name=Foom",
+    "-c",
+    "user.email=foom@example.com",
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "init",
+  ]);
+  const branch = isolatedGit(["-C", repository, "branch", "--show-current"], {
+    encoding: "utf8",
+  }).trim();
+  const id = "saved-agy-child";
+  await writeFile(
+    sessions,
+    JSON.stringify([
+      {
+        id,
+        agent: "agy",
+        repository,
+        worktree: repository,
+        branch,
+        conversationId: "saved-conversation",
+        running: true,
+        parentId: "missing-parent",
+      },
+    ]),
+  );
+  const restart = async () => {
+    const app = await launchApp(context, { ...options, fixture: "restored", restoreFixture: {} });
+    const page = await boardPage(app);
+    const rows = () => page.evaluate(async () => (await window.desktop.workspace()).terminals);
+    await expect.poll(() => app.evaluate(() => globalThis.restoreFixture.completed)).toBe(true);
+    return { app, page, rows };
+  };
+  const allowed = await restart();
+  assert.equal((await allowed.rows()).find((row) => row.id === id)?.exited, false);
+  const args = "--conversation saved-conversation\n";
+  await expect.poll(() => readFile(launches, "utf8").catch(() => "")).toBe(args);
+  await allowed.page.evaluate(() => window.desktop.saveSetup({ blockAgyDelegation: true }));
+  await quitAndWait(allowed.app, async () => {
+    const dialog = await quitDialog(allowed.app);
+    await dialog.getByRole("button", { name: "Stop all and quit" }).click();
+  });
+  const [saved] = JSON.parse(await readFile(sessions, "utf8"));
+  const blocked = await restart();
+  assert.deepEqual(
+    (await blocked.rows()).map(({ id, dormant, exited }) => ({ id, dormant, exited })),
+    [{ id, dormant: true, exited: true }],
+  );
+  assert.equal(await readFile(launches, "utf8"), args);
+  assert.equal(saved.parentId, undefined);
+  assert.equal(saved.delegated, true);
+  assert.equal(saved.running, true);
+});
+
 test("quit preserves a saved shell while startup discovery is stalled", {
   timeout: deadline(90000),
 }, async (context) => {

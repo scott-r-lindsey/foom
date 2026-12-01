@@ -52,6 +52,7 @@ const QUIT_RESTORE_GRACE_MS = 1_000;
 export class SessionOwner {
   private restoreEnabled = true;
   private readonly saved = new Map<string, StoredSession>();
+  private readonly restartedChildren = new Set<string>();
   private readonly remotePlacements = new Map<string, RemoteSavedPlacement>();
   private readonly restoring = new Set<string>();
   private readonly launches = new Map<string, Promise<void>>();
@@ -97,6 +98,7 @@ export class SessionOwner {
     if (this.discovery) this.claimedDuringDiscovery.add(id);
     this.restoring.delete(id);
     this.saved.delete(id);
+    this.restartedChildren.delete(id);
     this.restoreQueue.delete(id);
     this.deferredDiscovery.delete(id);
     this.deferredLinks.delete(id);
@@ -332,6 +334,7 @@ export class SessionOwner {
           const deferred = this.deferredLinks.get(entry.id);
           const pendingParent = deferred?.parentId ?? saved?.parentId;
           const unverified = replaced ? undefined : this.unverifiedParents.get(entry.id);
+          const running = restoring || !entry.exited;
           const parentId = role
             ? role.role === "child" && !role.takenOver
               ? role.parentId
@@ -352,10 +355,16 @@ export class SessionOwner {
             handoffs: this.deps.orchestration.handoffs.entries(entry.id),
             ...(restoring && saved?.orchestrator ? { orchestrator: saved.orchestrator } : {}),
             ...(parentId ? { parentId } : {}),
-            ...(!parentId && restoring && !entry.remote && (saved?.parentId || saved?.delegated)
+            ...(!parentId &&
+            running &&
+            !entry.remote &&
+            !replaced &&
+            !(role?.role === "child" && role.takenOver) &&
+            (this.restartedChildren.has(entry.id) ||
+              (restoring && (saved?.parentId || saved?.delegated)))
               ? { delegated: true as const }
               : {}),
-            running: restoring || !entry.exited,
+            running,
             ...(role?.role === "orchestrator" && role.active && identity !== undefined
               ? {
                   orchestrator: {
@@ -694,6 +703,8 @@ export class SessionOwner {
       if (this.isQuitting) await this.waitForQuit();
       if (this.deps.closed()) return;
       const id = await this.deps.launch(entry, control, authorityIdentity);
+      if (id && !entry.remote && (entry.parentId || entry.delegated))
+        this.restartedChildren.add(id);
       if (id && slot && !("existing" in slot)) {
         if (this.isQuitting) await this.waitForQuit();
         if (this.deps.closed()) return;

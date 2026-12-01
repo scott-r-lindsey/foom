@@ -25,7 +25,7 @@ it("revalidates a standalone snapshot after preparation through the workspace la
     () => {},
   );
   vi.spyOn(forge, "track").mockImplementation(() => {});
-  vi.spyOn(forge, "bindPullRequest").mockResolvedValue();
+  vi.spyOn(forge, "bindPullRequest").mockResolvedValue(undefined);
   vi.spyOn(forge, "read").mockReturnValue({
     number: 7,
     headSha: original.head,
@@ -402,7 +402,7 @@ it("holds an author's checkout until shared-review close, reports drift and neve
     () => {},
   );
   vi.spyOn(forge, "track").mockImplementation(() => {});
-  vi.spyOn(forge, "bindPullRequest").mockResolvedValue();
+  vi.spyOn(forge, "bindPullRequest").mockResolvedValue(undefined);
   vi.spyOn(forge, "read").mockReturnValue({
     number: 7,
     headSha: original.head,
@@ -570,7 +570,7 @@ it.each(["intent", "lease", "none", "policy", "policy cleanup failure"])(
       () => {},
     );
     vi.spyOn(forge, "track").mockImplementation(() => {});
-    vi.spyOn(forge, "bindPullRequest").mockResolvedValue();
+    vi.spyOn(forge, "bindPullRequest").mockResolvedValue(undefined);
     vi.spyOn(forge, "read").mockReturnValue({
       number: 7,
       headSha: original.head,

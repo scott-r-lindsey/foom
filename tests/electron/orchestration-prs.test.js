@@ -224,6 +224,53 @@ for (const scenario of [
     );
     if (scenario.review) {
       await page.evaluate(() => window.desktop.saveSetup({ autoRemoveMergedWorktrees: false }));
+      const priorWorktrees = git("worktree", "list", "--porcelain");
+      await page.evaluate(() => window.desktop.saveSetup({ blockAgyDelegation: false }));
+      await app.evaluate(({ app }) => {
+        const load = process
+          .getBuiltinModule("node:module")
+          .createRequire(app.getAppPath() + "/package.json");
+        const { WorktreeService } = load("./build/main/workspace/worktrees.js");
+        const create = WorktreeService.prototype.createWorktree;
+        const gate = Promise.withResolvers();
+        globalThis.releaseRefusedReview = () => {
+          WorktreeService.prototype.createWorktree = create;
+          gate.resolve();
+        };
+        WorktreeService.prototype.createWorktree = async function (...args) {
+          const created = await create.apply(this, args);
+          if (args[2]?.detachedHead) {
+            globalThis.refusedReviewCheckout = created.path;
+            await gate.promise;
+          }
+          return created;
+        };
+      });
+      const reviewRace = call("review", {
+        pullRequest: 340,
+        agent: "agy",
+        idempotencyKey: "review-policy-race",
+      });
+      void reviewRace.catch(() => {});
+      let refusedCheckout;
+      try {
+        await expect
+          .poll(async () => {
+            refusedCheckout = await app.evaluate(() => globalThis.refusedReviewCheckout);
+            return typeof refusedCheckout;
+          })
+          .toBe("string");
+        assert.ok(existsSync(refusedCheckout));
+        await page.evaluate(() => window.desktop.saveSetup({ blockAgyDelegation: true }));
+      } finally {
+        await app.evaluate(() => globalThis.releaseRefusedReview());
+      }
+      const refused = await reviewRace;
+      assert.equal(refused.status, "failed");
+      assert.equal(refused.reason, "agent_delegation_disabled");
+      assert.equal(refused.resultId, null);
+      assert.equal(existsSync(refusedCheckout), false);
+      assert.equal(git("worktree", "list", "--porcelain"), priorWorktrees);
       const missing = await mcp("tools/call", {
         name: "review",
         arguments: { pullRequest: 340, idempotencyKey: "no-default-review" },

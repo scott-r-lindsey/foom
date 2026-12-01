@@ -92,7 +92,10 @@ preference. Review effects check before reserving capacity for a new reviewer or
 resuming the author, and a refused step escalates the loop with that reason.
 A detached one-shot review rechecks the live preference immediately before
 dispatching Git's checkout creation. Launch validation checks it again before
-spawning, including during automatic restart of a saved local child.
+spawning, including during automatic restart of a saved local child. A refused
+launch keeps the checkout's prior review options and PR binding. If a one-shot
+review created a fresh detached checkout before the refusal, Foom removes it
+when the existing automatic review-removal proof confirms it is unchanged.
 Orchestrator `whoami.delegationAgents`, MCP launch and review selectors, and the
 control manual list provider IDs allowed by the preference. Provider and
 destination availability are checked for new launches. Retrying a recorded
