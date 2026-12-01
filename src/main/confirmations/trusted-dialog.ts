@@ -34,6 +34,8 @@ interface Admission {
 }
 
 export const CONFIRMATION_URL = "app://confirmation/confirmation.html";
+// A board can have a local confirmation while it owns the shared approval queue.
+const scrims = new WeakMap<WebContents, number>();
 /** Dedicated session and origin prevent process sharing or board access to this page. */
 export class TrustedDialog {
   private window: BrowserWindow | undefined;
@@ -62,7 +64,8 @@ export class TrustedDialog {
   private size: { width: number; height: number } | undefined;
   private disposed = false;
   private readonly admissions = new Set<Admission>();
-  private readonly parentContents: WebContents;
+  private parentContents: WebContents;
+  private scrim = false;
   private parentEnabled = true;
   private parentFocusable = true;
   private reachability: NodeJS.Timeout | undefined;
@@ -74,22 +77,34 @@ export class TrustedDialog {
   private bounds: Rectangle | undefined;
   private localFocusReturn = false;
   constructor(
-    private readonly parent: BrowserWindow,
+    private parent: BrowserWindow,
     private readonly session: Session,
     private readonly theme: () => InterfaceTheme,
     private readonly platform = process.platform,
     private readonly removalPresentations = new RemovalPresentations(),
   ) {
     this.parentContents = parent.webContents;
-    this.parent.once("closed", this.ownerClosed);
-    this.parentContents.once("destroyed", this.ownerClosed);
-    this.parentContents.on("render-process-gone", this.cancelQueued);
-    this.parentContents.on("did-start-navigation", this.ownerNavigating);
+    this.watchOwner();
     ipcMain.on("confirmation:answer", this.answer);
     ipcMain.on("confirmation:hide-approvals", this.hideApprovals);
     ipcMain.on("confirmation:size", this.resize);
     ipcMain.on("confirmation:copy-path", this.copyPath);
     this.prepare();
+  }
+  get isDisposed(): boolean {
+    return this.disposed;
+  }
+  private watchOwner(): void {
+    this.parent.once("closed", this.ownerClosed);
+    this.parentContents.once("destroyed", this.ownerClosed);
+    this.parentContents.on("render-process-gone", this.cancelQueued);
+    this.parentContents.on("did-start-navigation", this.ownerNavigating);
+  }
+  private unwatchOwner(): void {
+    this.parent.removeListener("closed", this.ownerClosed);
+    this.parentContents.removeListener("destroyed", this.ownerClosed);
+    this.parentContents.removeListener("render-process-gone", this.cancelQueued);
+    this.parentContents.removeListener("did-start-navigation", this.ownerNavigating);
   }
   private readonly ownerClosed = () => {
     this.dispose();
@@ -125,7 +140,15 @@ export class TrustedDialog {
     if (this.approvalFeed) {
       // Read back bounds too: a native move notification can lag behind an input.
       this.nativeGeometry();
-      if (performance.now() < this.approvalReadyAt || !this.isReachable() || typeof id !== "string")
+      if (
+        !this.approvalsOpened ||
+        this.parent.isDestroyed() ||
+        !this.parent.isVisible() ||
+        this.parent.isMinimized() ||
+        performance.now() < this.approvalReadyAt ||
+        !this.isReachable() ||
+        typeof id !== "string"
+      )
         return;
       if (typeof accepted === "boolean" && id !== this.pending.id)
         this.approvalFeed.answer(id, accepted);
@@ -281,8 +304,30 @@ export class TrustedDialog {
       this.settling.unref();
     }
   };
+  /** Move only the shared queue, keeping its pending rows and trusted renderer. */
+  setApprovalParent(parent: BrowserWindow): void {
+    if (parent === this.parent || this.disposed || (this.pending && !this.approvalFeed)) return;
+    try {
+      if (this.approvalFeed) {
+        this.hideApprovalQueue();
+        this.invalidateApprovalGeometry();
+        this.unwatchParentGeometry();
+      }
+      this.unwatchOwner();
+      this.parent = parent;
+      this.parentContents = parent.webContents;
+      this.watchOwner();
+      if (this.approvalFeed) this.watchParentGeometry();
+      this.window?.setParentWindow(parent);
+      this.refresh();
+    } catch {
+      this.dispose();
+    }
+  }
   /** Explicit board action; background requests never call this. */
-  openApprovals(): void {
+  openApprovals(parent = this.parent): void {
+    this.setApprovalParent(parent);
+    if (this.disposed || (this.pending && !this.approvalFeed)) return;
     this.approvalsOpened = true;
     if (this.window?.isMinimized()) this.window.restore();
     this.present();
@@ -304,10 +349,32 @@ export class TrustedDialog {
       event.senderFrame.url !== CONFIRMATION_URL
     )
       return;
-    this.approvalsOpened = false;
-    this.approvalFeed.presented(false);
-    this.window?.hide();
+    this.hideApprovalQueue();
   };
+  private hideApprovalQueue(): void {
+    this.releaseApprovalBoard();
+    if (this.window && !this.window.isDestroyed()) this.window.hide();
+  }
+  private releaseApprovalBoard(): void {
+    this.approvalsOpened = false;
+    this.approvalFeed?.presented(false);
+    clearTimeout(this.reachability);
+    this.reachability = undefined;
+    this.unblockBoardInput();
+    this.setBoardScrim(false);
+  }
+  private watchParentGeometry(): void {
+    this.parent.on("move", this.syncBounds);
+    this.parent.on("resize", this.syncBounds);
+    this.parent.on("hide", this.parentUnavailable);
+    this.parent.on("minimize", this.parentUnavailable);
+  }
+  private unwatchParentGeometry(): void {
+    this.parent.removeListener("move", this.syncBounds);
+    this.parent.removeListener("resize", this.syncBounds);
+    this.parent.removeListener("hide", this.parentUnavailable);
+    this.parent.removeListener("minimize", this.parentUnavailable);
+  }
   /** Called after the board's scale or resolved theme changes. */
   refresh(): void {
     if (!this.window || this.disposed) return;
@@ -375,11 +442,8 @@ export class TrustedDialog {
     });
     window.on("close", (event) => {
       event.preventDefault();
-      if (this.approvalFeed) {
-        this.approvalsOpened = false;
-        this.approvalFeed.presented(false);
-        window.hide();
-      } else if (this.pluginFeed?.current()?.phase !== "running")
+      if (this.approvalFeed) this.hideApprovalQueue();
+      else if (this.pluginFeed?.current()?.phase !== "running")
         this.finish(false, true, "declined");
     });
     window.webContents.on("render-process-gone", () => {
@@ -585,14 +649,9 @@ export class TrustedDialog {
         } else if (this.platform === "win32") {
           this.parent.setEnabled(false);
         }
-        this.parentContents.prependListener("before-input-event", this.blockParentInput);
         // Linux must stay enabled: disabled native parents swallow the clicks
         // needed to recover an invisible child. Both guards still consume input.
-        this.parentContents.prependListener("before-mouse-event", this.blockParentInput);
-        this.parent.on("hide", this.parentUnavailable);
-        this.parent.on("minimize", this.parentUnavailable);
-        this.parent.on("move", this.syncBounds);
-        this.parent.on("resize", this.syncBounds);
+        this.blockBoardInput();
         this.parent.on("maximize", this.syncBounds);
         this.parent.on("unmaximize", this.syncBounds);
         this.parent.on("restore", this.restoreDialog);
@@ -603,11 +662,9 @@ export class TrustedDialog {
         screen.on("display-removed", this.restoreDialog);
         this.parent.on("focus", this.restoreDialog);
         app.on("browser-window-focus", this.appFocused);
-        this.parentContents.send("confirmation:scrim", true);
-      } else {
-        this.parent.on("move", this.syncBounds);
-        this.parent.on("resize", this.syncBounds);
+        this.setBoardScrim(true);
       }
+      this.watchParentGeometry();
       this.refresh();
       if (!approvalFeed) this.watchReachability();
       else if (this.approvalsOpened) this.openApprovals();
@@ -696,16 +753,28 @@ export class TrustedDialog {
   };
   private readonly blockParentInput = (event: Event, input: Input | MouseInputEvent) => {
     event.preventDefault();
-    if (input.type === "mouseDown" || input.type === "keyDown") this.restoreDialog();
+    if (input.type !== "mouseDown" && input.type !== "keyDown") return;
+    if (!this.approvalFeed) this.restoreDialog();
+    else if (scrims.get(this.parentContents) === 1) this.present();
   };
+  private blockBoardInput(): void {
+    this.parentContents.prependListener("before-input-event", this.blockParentInput);
+    this.parentContents.prependListener("before-mouse-event", this.blockParentInput);
+  }
+  private unblockBoardInput(): void {
+    this.parentContents.removeListener("before-input-event", this.blockParentInput);
+    this.parentContents.removeListener("before-mouse-event", this.blockParentInput);
+  }
+  private setBoardScrim(visible: boolean): void {
+    if (this.scrim === visible) return;
+    this.scrim = visible;
+    const count = (scrims.get(this.parentContents) ?? 0) + (visible ? 1 : -1);
+    if (count > 0) scrims.set(this.parentContents, count);
+    else scrims.delete(this.parentContents);
+    if (count === (visible ? 1 : 0) && !this.parentContents.isDestroyed())
+      this.parentContents.send("confirmation:scrim", visible);
+  }
   private readonly childUnavailable = () => {
-    if (this.approvalFeed) {
-      if (!this.window?.isVisible() || this.window.isMinimized()) {
-        this.approvalsOpened = false;
-        this.approvalFeed.presented(false);
-      }
-      return;
-    }
     if (this.presenting) {
       this.unavailableDuringPresentation = true;
       return;
@@ -718,20 +787,29 @@ export class TrustedDialog {
       window &&
       (window.isMinimized() ||
         (!window.isVisible() && !(this.platform === "darwin" && window.isFocused())))
-    )
-      this.finish(false);
+    ) {
+      if (this.approvalFeed) this.releaseApprovalBoard();
+      else this.finish(false);
+    }
   };
   private readonly parentUnavailable = () => {
     if (this.presenting) {
       this.unavailableDuringPresentation = true;
       return;
     }
-    if (!this.parent.isVisible() || this.parent.isMinimized()) this.finish(false);
+    if (!this.parent.isVisible() || this.parent.isMinimized()) {
+      if (this.approvalFeed) this.hideApprovalQueue();
+      else this.finish(false);
+    }
   };
   private present(): void {
     const window = this.window;
     if (!window || !this.pending || !this.settled || !this.size || this.presenting) return;
-    if (this.approvalFeed && !this.approvalsOpened) return;
+    if (
+      this.approvalFeed &&
+      (!this.approvalsOpened || !this.parent.isVisible() || this.parent.isMinimized())
+    )
+      return;
     this.unavailableDuringPresentation = false;
     this.presenting = true;
     try {
@@ -748,7 +826,13 @@ export class TrustedDialog {
       this.focusDialog();
       this.presenting = false;
       this.finishPresentation(window);
-      this.approvalFeed?.presented(true);
+      if (this.approvalFeed && this.approvalsOpened) {
+        if (!this.scrim) {
+          this.blockBoardInput();
+          this.setBoardScrim(true);
+        }
+        this.approvalFeed.presented(true);
+      }
     } catch {
       this.finish(false);
     } finally {
@@ -759,7 +843,7 @@ export class TrustedDialog {
     // Native hide/minimize events during show/reparent/focus are suppressed to
     // tolerate transient occlusion. Recheck after the native sequence so a real
     // loss is not discarded or later undone by reachability recovery.
-    if (this.unavailableDuringPresentation) {
+    if (this.unavailableDuringPresentation || this.approvalFeed) {
       this.childUnavailable();
       this.parentUnavailable();
     }
@@ -879,14 +963,12 @@ export class TrustedDialog {
     this.pluginFeed = undefined;
     this.feed = undefined;
     this.removalFeed = undefined;
-    this.window?.webContents.send("confirmation:render", null);
-    this.window?.hide();
-    this.parentContents.removeListener("before-input-event", this.blockParentInput);
-    this.parentContents.removeListener("before-mouse-event", this.blockParentInput);
-    this.parent.removeListener("hide", this.parentUnavailable);
-    this.parent.removeListener("minimize", this.parentUnavailable);
-    this.parent.removeListener("move", this.syncBounds);
-    this.parent.removeListener("resize", this.syncBounds);
+    if (this.window && !this.window.isDestroyed()) {
+      this.window.webContents.send("confirmation:render", null);
+      this.window.hide();
+    }
+    this.unblockBoardInput();
+    this.unwatchParentGeometry();
     this.parent.removeListener("maximize", this.syncBounds);
     this.parent.removeListener("unmaximize", this.syncBounds);
     this.parent.removeListener("restore", this.restoreDialog);
@@ -904,11 +986,10 @@ export class TrustedDialog {
         this.parent.focus();
         this.parentContents.focus();
       }
-      // The renderer must not select its input while the Windows board is
-      // still disabled or before native web focus has been requested.
-      if (!queued && !this.parentContents.isDestroyed())
-        this.parentContents.send("confirmation:scrim", false);
     }
+    // The renderer must not select its input while the Windows board is
+    // still disabled or before native web focus has been requested.
+    this.setBoardScrim(false);
     // Leave Electron's native IPC/close callback before resuming shutdown work.
     setImmediate(() => {
       pending.resolve(accepted, outcome);
@@ -919,15 +1000,12 @@ export class TrustedDialog {
     this.disposed = true;
     for (const admission of this.admissions) admission.controller.abort();
     this.finish(false);
-    this.parent.removeListener("closed", this.ownerClosed);
-    this.parentContents.removeListener("destroyed", this.ownerClosed);
-    this.parentContents.removeListener("render-process-gone", this.cancelQueued);
-    this.parentContents.removeListener("did-start-navigation", this.ownerNavigating);
+    this.unwatchOwner();
     ipcMain.removeListener("confirmation:answer", this.answer);
     ipcMain.removeListener("confirmation:hide-approvals", this.hideApprovals);
     ipcMain.removeListener("confirmation:size", this.resize);
     ipcMain.removeListener("confirmation:copy-path", this.copyPath);
-    this.window?.destroy();
+    if (this.window && !this.window.isDestroyed()) this.window.destroy();
     this.window = undefined;
   }
 }

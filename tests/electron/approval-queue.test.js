@@ -1,10 +1,207 @@
 const { revealApproval } = require("./approval-actions.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
-const { writeFile } = require("node:fs/promises");
+const { readFile, writeFile } = require("node:fs/promises");
 const { evidencePath } = require("../helpers/evidence.js");
 const { deadline, expect } = require("./test-policy.js");
 const { launchApp, boardPage } = require("./harness.js");
+
+test("the approval chip moves the shared queue and its input guards between two boards", {
+  timeout: deadline(60000),
+}, async (context) => {
+  const app = await launchApp(context, { fixture: "repository" });
+  const first = await boardPage(app);
+  await first.evaluate(() => window.desktop.appMenu.execute("new-window"));
+  let second;
+  await expect
+    .poll(() => {
+      second = app
+        .windows()
+        .find((page) => page !== first && page.url() === "app://bundle/index.html");
+      return Boolean(second);
+    })
+    .toBe(true);
+  await expect(second.getByRole("button", { name: "Actions for Main checkout" })).toBeVisible();
+  const firstNative = await app.browserWindow(first);
+  const secondNative = await app.browserWindow(second);
+  context.after(() => Promise.all([firstNative.dispose(), secondNative.dispose()]));
+  const firstId = await firstNative.evaluate((window) => window.id);
+  const secondId = await secondNative.evaluate((window) => window.id);
+  const { discoveryPath, inputCounts } = await app.evaluate(
+    ({ app, BrowserWindow, screen }, ids) => {
+      const load = process
+        .getBuiltinModule("node:module")
+        .createRequire(app.getAppPath() + "/package.json");
+      const { join } = load("node:path");
+      const { Approvals } = load("./build/main/confirmations/approvals.js");
+      const [first, second] = ids.map((id) => BrowserWindow.fromId(id));
+      const work = screen.getDisplayMatching(first.getBounds()).workArea;
+      const bounds = {
+        x: work.x,
+        y: work.y,
+        width: Math.round(work.width * 0.7),
+        height: Math.round(work.height * 0.75),
+      };
+      first.setBounds(bounds);
+      second.setBounds({
+        ...bounds,
+        x: work.x + Math.round(work.width * 0.19),
+        y: work.y + Math.round(work.height * 0.16),
+      });
+      first.focus();
+      globalThis.movedApprovalResults = {};
+      const requestOutcome = Approvals.prototype.requestOutcome;
+      // Seed independent callers in the actual app queue when normal CLI pairing reaches it.
+      Approvals.prototype.requestOutcome = function (content, signal) {
+        Approvals.prototype.requestOutcome = requestOutcome;
+        const pairing = requestOutcome.call(this, content, signal);
+        for (const title of ["Decline fixture", "Owner close fixture"]) {
+          void requestOutcome.call(this, { title, accept: "Approve fixture" }).then((outcome) => {
+            globalThis.movedApprovalResults[title] = outcome;
+          });
+        }
+        return pairing;
+      };
+      return {
+        discoveryPath: join(app.getPath("userData"), "control", "discovery.json"),
+        inputCounts: [first, second].map((window) =>
+          ["before-input-event", "before-mouse-event"].map((name) =>
+            window.webContents.listenerCount(name),
+          ),
+        ),
+      };
+    },
+    [firstId, secondId],
+  );
+  await expect.poll(() => firstNative.evaluate((window) => window.isFocused())).toBe(true);
+  let discovery;
+  await expect
+    .poll(async () => {
+      discovery = await readFile(discoveryPath, "utf8")
+        .then(JSON.parse)
+        .catch(() => undefined);
+      return Boolean(discovery);
+    })
+    .toBe(true);
+  const repository = await first.evaluate(
+    async () => (await window.desktop.workspace()).repositories[0].path,
+  );
+  const abort = new AbortController();
+  context.after(() => abort.abort());
+  const response = await fetch(`${discovery.endpoint}/pair`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ version: 1, instanceId: discovery.instanceId, repository }),
+    signal: abort.signal,
+  });
+  assert.equal(response.status, 200);
+  const chip = (page, count = 3) =>
+    page.getByRole("button", { name: `${count} approvals waiting` });
+  await expect(chip(first)).toBeVisible();
+  await expect(chip(second)).toBeVisible();
+
+  const queue = () =>
+    app.evaluate(({ BrowserWindow, screen }) =>
+      BrowserWindow.getAllWindows()
+        .filter(
+          (window) =>
+            window.isVisible() &&
+            window.webContents.getURL() === "app://confirmation/confirmation.html",
+        )
+        .map((window) => {
+          const parent = window.getParentWindow();
+          const bounds = window.getBounds();
+          const area = parent.getContentBounds();
+          const work = screen.getDisplayMatching(area).workArea;
+          const left = Math.max(area.x + 24, work.x);
+          const right = Math.min(area.x + area.width - 24, work.x + work.width);
+          const x = Math.max(
+            left,
+            Math.min(Math.round(area.x + (area.width - bounds.width) / 2), right - bounds.width),
+          );
+          return {
+            id: window.id,
+            owner: parent.id,
+            focused: window.isFocused(),
+            correctPosition:
+              Math.abs(bounds.x - x) <= 2 &&
+              Math.abs(bounds.y - Math.max(area.y + 24, work.y)) <= 2,
+          };
+        }),
+    );
+  const boardState = (native) =>
+    native.evaluate((window) => ({
+      enabled: window.isEnabled(),
+      focusable: window.isFocusable(),
+      counts: ["before-input-event", "before-mouse-event"].map((name) =>
+        window.webContents.listenerCount(name),
+      ),
+    }));
+  const scrim = (page) => page.locator(".board-confirmation-scrim");
+  const expectOwner = async (owner, former, ownerNative, formerNative, ownerId, ownerIndex) => {
+    await expect
+      .poll(queue)
+      .toEqual([{ id: queueId, owner: ownerId, focused: true, correctPosition: true }]);
+    await expect(scrim(owner)).toBeVisible();
+    await expect(scrim(former)).toHaveCount(0);
+    assert.deepEqual(await boardState(ownerNative), {
+      enabled: true,
+      focusable: true,
+      counts: inputCounts[ownerIndex].map((count) => count + 1),
+    });
+    assert.deepEqual(await boardState(formerNative), {
+      enabled: true,
+      focusable: true,
+      counts: inputCounts[1 - ownerIndex],
+    });
+  };
+  assert.deepEqual(await queue(), []);
+  await chip(first).click();
+  await expect.poll(async () => (await queue()).length).toBe(1);
+  const [{ id: queueId }] = await queue();
+  await expectOwner(first, second, firstNative, secondNative, firstId, 0);
+  const dialog = app
+    .windows()
+    .filter((page) => page.url() === "app://confirmation/confirmation.html");
+  let page;
+  for (const candidate of dialog)
+    if (await candidate.locator(".approval-queue").count()) page = candidate;
+  assert.ok(page, "Expected the real trusted approval page");
+  const approve = page.getByRole("button", { name: /^Approve · Grant read-only access/ });
+  await revealApproval(page, approve);
+  await chip(second).click();
+  await expectOwner(second, first, secondNative, firstNative, secondId, 1);
+  await expect(approve).toBeDisabled();
+  await chip(first).click();
+  await expectOwner(first, second, firstNative, secondNative, firstId, 0);
+  await chip(second).click();
+  await expectOwner(second, first, secondNative, firstNative, secondId, 1);
+  await revealApproval(page, approve);
+  await approve.click();
+  const outcome = (await response.text()).trim().split("\n").map(JSON.parse).at(-1);
+  assert.equal(Boolean(outcome.grant), true);
+  const decline = page
+    .locator(".approval-row")
+    .filter({ has: page.getByRole("heading", { name: "Decline fixture" }) })
+    .getByRole("button", { name: "Decline" });
+  await revealApproval(page, decline);
+  await decline.click();
+  await expect
+    .poll(() => app.evaluate(() => globalThis.movedApprovalResults))
+    .toEqual({ "Decline fixture": "declined" });
+  await secondNative.evaluate((window) => window.close());
+  await expect
+    .poll(() => app.evaluate(() => globalThis.movedApprovalResults))
+    .toEqual({ "Decline fixture": "declined", "Owner close fixture": "unavailable" });
+  await expect.poll(queue).toEqual([]);
+  await expect(first.getByRole("button", { name: /approvals? waiting/ })).toHaveCount(0);
+  await expect(scrim(first)).toHaveCount(0);
+  assert.deepEqual(await boardState(firstNative), {
+    enabled: true,
+    focusable: true,
+    counts: inputCounts[0],
+  });
+});
 
 async function launchApprovalFixture(context) {
   let app;

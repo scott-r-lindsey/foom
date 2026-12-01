@@ -71,9 +71,12 @@ Every row names its source (agent and tile/session identity when present, or
 background/no tile), repository or global settings scope, target and complete
 consequences. Each has its own Approve and Decline. The queue opens only through
 **N approvals waiting**, shown in amber with a text label in each board sidebar.
+It opens centered near the top of the board whose chip you click. That board is
+dimmed and its input is paused while the queue is visible. You can still use
+other boards and click their chips to move the queue with its pending decisions.
 Arrivals never focus it or capture Enter from a terminal. Hide, Escape and native
-close/minimize keep pending rows; they do not decline them. Switching apps leaves
-them pending. The board remains usable without a scrim.
+close/minimize release the board and keep pending rows. Switching apps also leaves
+them pending. Closing the board that currently owns the queue cancels its rows.
 
 Rows append at the end with stable identities and both decisions disabled for
 900 ms after presentation. Repeated identical requests merge into one row; each

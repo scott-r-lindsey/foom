@@ -262,18 +262,28 @@ import type { DialogContent, DialogOutcome } from "../../../src/shared/confirmat
 // boundary have dedicated behavioral suites with their actual 900 ms guard.
 vi.mock("../../../src/main/confirmations/approvals", () => ({
   Approvals: class {
+    private pending = 0;
     readonly feed = {
-      current: () => [],
+      current: () => Array.from({ length: this.pending }),
       subscribe: (listener: () => void) => {
         listener();
         return () => {};
       },
     };
     constructor(
-      private readonly present: (content: DialogContent, signal?: AbortSignal) => Promise<boolean>,
+      private readonly present: (
+        content: DialogContent,
+        signal: AbortSignal | undefined,
+        source: DialogContent["approval"],
+      ) => Promise<boolean>,
     ) {}
     async requestOutcome(content: DialogContent, signal?: AbortSignal): Promise<DialogOutcome> {
-      return (await this.present(content, signal)) ? "accepted" : "declined";
+      this.pending++;
+      try {
+        return (await this.present(content, signal, content.approval)) ? "accepted" : "declined";
+      } finally {
+        this.pending--;
+      }
     }
   },
 }));
@@ -282,17 +292,24 @@ vi.mock("../../../src/main/confirmations/trusted-dialog", () => ({
   TrustedDialog: class {
     refresh = vi.fn();
     consumeLocalFocusReturn = mock.confirmLocalFocusReturn;
-    openApprovals = vi.fn();
+    openApprovals = mock.openApprovals;
     request: (content: unknown, signal?: AbortSignal) => Promise<boolean>;
     requestOutcome = async (content: unknown, signal?: AbortSignal): Promise<DialogOutcome> =>
       (await this.request(content, signal)) ? "accepted" : "declined";
-    constructor(parent: unknown, _session: unknown, theme: () => unknown) {
+    constructor(
+      private parent: unknown,
+      _session: unknown,
+      theme: () => unknown,
+    ) {
       theme();
       this.request = async (content: unknown, signal?: AbortSignal) => {
-        mock.confirmParent(parent);
+        mock.confirmParent(this.parent);
         mock.confirmSignal(signal);
         return (await mock.message(content)).response === 1;
       };
+    }
+    setApprovalParent(parent: unknown) {
+      this.parent = parent;
     }
     dispose = vi.fn();
   },
@@ -713,6 +730,7 @@ const mock = vi.hoisted(() => {
       removeListener: vi.fn(),
     },
     confirmParent: vi.fn(),
+    openApprovals: vi.fn(),
     confirmSignal: vi.fn(),
     confirmLocalFocusReturn: vi.fn(() => false),
     message: vi.fn<(content?: unknown) => Promise<{ response: number }>>(),
