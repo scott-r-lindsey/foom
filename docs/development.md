@@ -146,21 +146,25 @@ Scoped transitive overrides address minimatch
 [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) and glob
 [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) while
 the latest ASAR and Forge installer parents still request vulnerable versions.
-ASAR uses glob 14.0.3 and minimatch 11.0.3, retaining its named async `glob` and
+The existing glob overrides pin 14.0.6 for
+[GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c)
+(#1413). The ASAR (`^13.0.2`), installer-common (`^7.1.4`), and rimraf
+(`^13.0.3`) ranges all exclude the patched release.
+ASAR uses glob 14.0.6 and minimatch 11.0.3, retaining its named async `glob` and
 `minimatch` calls. `electron-installer-common` and `electron-winstaller` use ASAR 4.3.1; their synchronous
 `extractFile` call remains available through Node 24's `require(esm)` support.
 The typescript-estree override retains its named `minimatch` API in the
 React rule plugins’ utility dependency. The removed linter’s minimatch overrides
 are no longer needed.
 
-`electron-installer-common` also uses glob 14.0.3, with a two-line
+`electron-installer-common` also uses glob 14.0.6, with a two-line
 [pnpm patch](../patches/electron-installer-common@0.10.4.patch) replacing its
 promisified callback imports with `require('glob').glob`. Its metadata discovery
 and installer output discovery continue to await string arrays. This avoids
 forcing minimatch 11 into legacy glob 7, which relies on removed private matching
 fields.
 
-The Windows installer's `temp` dependency uses rimraf 6.1.3 with glob 14.0.3. A
+The Windows installer's `temp` dependency uses rimraf 6.1.3 with glob 14.0.6. A
 [second patch](../patches/temp@0.9.4.patch) adapts rimraf's named promise API with
 `callbackify`, selects `rimrafSync`, and maps `maxBusyTries` to `maxRetries` to
 retain six cleanup retries. Exercise temp's file and directory cleanup through
