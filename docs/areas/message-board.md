@@ -172,12 +172,15 @@ window. Activating it by click or keyboard opens a sandboxed preview tile in
 the requesting board. Main accepts only the decision's post and question index
 from the registered board frame and runs the same checkout and document
 validation used for the capture. The preview opens with network access off.
-An existing tile can be reused while its native view loaded the requested
-document, still shows that address and is bound to the same checkout directory.
+An existing tile can be reused when its native view opened the requested document,
+still shows that address and is bound to the same checkout directory. Reloads of
+that document keep the same tile through scroll capture and view replacement.
 Same-document history changes cannot establish the loaded document's identity.
 Overlapping opens of the same resolved document in one board share registration
-and placement. A preview's external link requests cannot open a confirmation
-over the stepper.
+and placement. Failed placement removes a newly registered preview and leaves
+existing previews in the registry. A preview opened from the stepper can request
+external link confirmation only while its native view is visible on the board
+after the stepper closes.
 Opening a decision preview restores the board from a maximized tile so the
 preview is reachable. Placement uses the current pane size even when the Message
 Board covers the tiles. The stepper keeps focus, its current question and the

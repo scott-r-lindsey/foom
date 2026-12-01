@@ -677,6 +677,41 @@ process.stdout.write("FOOM_AGENT_READY`,
     await expect(documentPreview).toBeFocused();
     await expect(parentTile).toHaveAttribute("data-maximized", "false");
     await expect(documentTiles).toHaveCount(1);
+    await app.evaluate(({ webContents }, id) => {
+      const contents = webContents
+        .getAllWebContents()
+        .find((entry) => entry.getURL() === `foom-preview://${id}/document.html`);
+      const execute = contents.executeJavaScriptInIsolatedWorld;
+      contents.executeJavaScriptInIsolatedWorld = function (world, scripts, ...args) {
+        if (world !== 999 || scripts[0]?.code !== "[window.scrollX, window.scrollY]")
+          return execute.call(this, world, scripts, ...args);
+        contents.executeJavaScriptInIsolatedWorld = execute;
+        return new Promise((resolve) => {
+          globalThis.releaseDecisionScroll = () => resolve([0, 0]);
+        });
+      };
+    }, firstId);
+    const reloading = page.evaluate((id) => window.desktop.previews.reload(id), firstId);
+    try {
+      await expect
+        .poll(() => app.evaluate(() => Boolean(globalThis.releaseDecisionScroll)))
+        .toBe(true);
+      assert.equal(
+        await page.evaluate(
+          (post) => window.desktop.messageBoard.openPreview({ post, index: 0 }),
+          previewPost,
+        ),
+        true,
+      );
+      await expect(documentTiles).toHaveCount(1);
+      await expect(firstTile).toHaveAttribute("data-preview-id", firstId);
+    } finally {
+      await app.evaluate(() => {
+        globalThis.releaseDecisionScroll?.();
+        delete globalThis.releaseDecisionScroll;
+      });
+      await reloading;
+    }
     await hide.click();
     await expect(dialog).toBeHidden();
     await expect(firstTile).toHaveAttribute("data-behind", "false");
@@ -814,6 +849,40 @@ process.stdout.write("FOOM_AGENT_READY`,
       await metrics.send("Emulation.clearDeviceMetricsOverride");
       await metrics.detach();
     }
+    await app.evaluate(({ BrowserWindow }) => {
+      const { webContents } = BrowserWindow.getAllWindows().find(
+        (window) => window.webContents.getURL() === "app://bundle/index.html",
+      );
+      const send = webContents.send;
+      webContents.send = function (channel, ...args) {
+        if (channel !== "preview:place") return send.call(this, channel, ...args);
+        // Drop this request as if the renderer reloaded before it could acknowledge.
+        webContents.send = send;
+        globalThis.unplacedDecisionId = args[1];
+      };
+    });
+    assert.equal(
+      await page.evaluate(
+        (post) => window.desktop.messageBoard.openPreview({ post, index: 1 }),
+        previewPost,
+      ),
+      false,
+    );
+    const unplacedId = await app.evaluate(() => {
+      const id = globalThis.unplacedDecisionId;
+      delete globalThis.unplacedDecisionId;
+      return id;
+    });
+    assert.ok(unplacedId);
+    assert.equal(
+      await page.evaluate(
+        async (id) =>
+          (await window.desktop.sidebarInventory()).previews.some((preview) => preview.id === id),
+        unplacedId,
+      ),
+      false,
+    );
+    assert.equal((await previewViewState(app, unplacedId)).contentsId, undefined);
     await densePreview.click();
     await expect(denseTile).toHaveCount(1);
     await expect(originalDocument).toHaveCount(1);

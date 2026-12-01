@@ -458,6 +458,7 @@ test("decision status and preview roots come from configured forge and registere
   expect(host.open).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ path: root }),
     "file.html",
+    "decision",
   );
   vi.mocked(host.decisionEntry).mockReturnValue(id);
   await place("existing");

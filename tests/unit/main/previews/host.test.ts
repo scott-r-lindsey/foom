@@ -202,6 +202,48 @@ test("external requests always confirm, drop overlapping requests and revoke on 
     popup?.({ url });
   expect(confirm).toHaveBeenCalledTimes(3);
 });
+test("a decision preview can request external confirmation only after it is visible", async () => {
+  const answer = Promise.withResolvers<boolean>();
+  const confirm = vi
+    .fn<(_content: DialogContent, _signal: AbortSignal) => Promise<boolean>>()
+    .mockResolvedValueOnce(true)
+    .mockReturnValue(answer.promise);
+  const f = await fixture(confirm);
+  try {
+    await f.host.cover("decisions");
+    const id = await f.host.open(f.root, "a.html", "decision");
+    const contents = fake.views[0]?.webContents;
+    const popup = contents?.setWindowOpenHandler.mock.lastCall?.[0];
+    if (!contents || !popup) throw new Error("Missing decision view");
+    const url = "https://example.com/decision";
+    popup({ url });
+    await f.host.cover(false);
+    expect(popup({ url })).toEqual({ action: "deny" });
+    const event = { url, isMainFrame: true, preventDefault: vi.fn() };
+    contents.emit("will-frame-navigate", event);
+    contents.emit("will-redirect", event);
+    expect(event.preventDefault).toHaveBeenCalledTimes(2);
+    expect(confirm).not.toHaveBeenCalled();
+
+    const bounds = { x: 0, y: 0, width: 100, height: 100, visible: true };
+    f.host.bounds(id, bounds);
+    contents.emit("did-finish-load");
+    popup({ url });
+    expect(confirm).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(fake.external).toHaveBeenCalledExactlyOnceWith(url);
+    });
+    popup({ url });
+    expect(confirm).toHaveBeenCalledTimes(2);
+    f.host.bounds(id, { ...bounds, visible: false });
+    answer.resolve(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fake.external).toHaveBeenCalledOnce();
+  } finally {
+    await f.host.dispose(false);
+  }
+});
 test("network needs disclosure, updates both policies, reloads and persists only off", async () => {
   const confirm = vi.fn(() => Promise.resolve(false));
   const f = await fixture(confirm);

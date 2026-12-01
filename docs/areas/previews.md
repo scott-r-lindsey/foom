@@ -73,7 +73,8 @@ builds. Window opens and redirects are prevented. Eligible external URLs (`https
 `http:` and `mailto:`) go through the trusted confirmation window with the full
 URL before main calls `shell.openExternal`. Navigation requests use this same
 path even without a user gesture. Foom drops preview requests to open external
-links while a decision stepper covers the board. A per-preview pending guard drops overlapping
+links while a decision stepper covers the board. A preview opened by the stepper
+must also be attached and visible to request confirmation. A per-preview pending guard drops overlapping
 requests; close aborts pending review and revokes any later answer. Page navigation
 allows same-origin Markdown and HTML, plus supported raster images in the main frame.
 

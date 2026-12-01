@@ -58,6 +58,7 @@ it("shares an open and its placement within one board and checkout identity", as
   const host = {
     decisionEntry: vi.fn<() => string | undefined>(),
     registry: new PreviewRegistry("unused"),
+    close: vi.fn<PreviewHost["close"]>(),
     open: vi
       .fn<PreviewHost["open"]>()
       .mockReturnValueOnce(registration.promise)
@@ -84,7 +85,7 @@ it("shares an open and its placement within one board and checkout identity", as
 
   const opening = open(1, root, "preview.html");
   expect(open(1, { ...root }, "preview.html")).toBe(opening);
-  expect(host.open).toHaveBeenCalledExactlyOnceWith(root, "preview.html");
+  expect(host.open).toHaveBeenCalledExactlyOnceWith(root, "preview.html", "decision");
   registration.resolve("original");
   await Promise.resolve();
   expect(place).toHaveBeenCalledExactlyOnceWith("original");
@@ -106,13 +107,21 @@ it("releases a refused decision opening so a later request can retry", async () 
   const host = {
     decisionEntry: vi.fn<() => string | undefined>(),
     registry,
+    close: vi.fn((id: string) => {
+      registry.records.delete(id);
+      return Promise.resolve();
+    }),
     open: vi
       .fn<PreviewHost["open"]>()
       .mockRejectedValueOnce(new Error("save failed"))
-      .mockResolvedValue("ready"),
+      .mockImplementation(() =>
+        Promise.resolve(registry.add(root.path, "preview.html", "ready").id),
+      ),
   };
   const place = vi
     .fn<PreviewPlacement["place"]>()
+    .mockResolvedValueOnce("sidebar")
+    .mockRejectedValueOnce(new Error("board reloaded"))
     .mockResolvedValueOnce("sidebar")
     .mockResolvedValue("existing");
   const open = decisionPreviewPlacement(new Map([[1, host]]), new Map([[1, { place }]]));
@@ -121,11 +130,20 @@ it("releases a refused decision opening so a later request can retry", async () 
   await expect(open(1, root, "preview.html")).rejects.toThrow("save failed");
   expect(place).not.toHaveBeenCalled();
   await expect(open(1, root, "preview.html")).resolves.toBeNull();
-  for (let index = 0; index < 256; index++) registry.add(root.path, "preview.html");
+  expect(host.close).toHaveBeenCalledExactlyOnceWith("ready");
+  expect(registry.records.has("ready")).toBe(false);
+  await expect(open(1, root, "preview.html")).rejects.toThrow("board reloaded");
+  expect(host.close).toHaveBeenCalledTimes(2);
+  expect(registry.records.has("ready")).toBe(false);
+  registry.add(root.path, "preview.html", "ready");
+  for (let index = 1; index < 256; index++) registry.add(root.path, "preview.html");
   await expect(open(1, root, "preview.html")).resolves.toBeNull();
   host.decisionEntry.mockReturnValue("ready");
+  await expect(open(1, root, "preview.html")).resolves.toBeNull();
+  expect(host.close).toHaveBeenCalledTimes(2);
+  expect(registry.records.has("ready")).toBe(true);
   await expect(open(1, root, "preview.html")).resolves.toBe("ready");
-  expect(host.open).toHaveBeenCalledTimes(2);
+  expect(host.open).toHaveBeenCalledTimes(3);
 });
 
 it("captures a contained read-only preview and releases the native window and protocol", async () => {

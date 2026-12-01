@@ -72,7 +72,7 @@ export async function resolveDecisionDocument(root: string, path: string) {
 
 /** Share registration and placement while the same decision document is opening. */
 export function decisionPreviewPlacement(
-  hosts: ReadonlyMap<number, Pick<PreviewHost, "decisionEntry" | "open" | "registry">>,
+  hosts: ReadonlyMap<number, Pick<PreviewHost, "decisionEntry" | "open" | "close" | "registry">>,
   placements: ReadonlyMap<number, Pick<PreviewPlacement, "place">>,
 ) {
   const pending = new Map<string, Promise<string | null>>();
@@ -92,8 +92,14 @@ export function decisionPreviewPlacement(
     const result = (async () => {
       const existing = host.decisionEntry(root, relativePath);
       if (!existing && host.registry.records.size >= 256) return null;
-      const id = existing ?? (await host.open(root, relativePath));
-      return (await placement.place(id)) === "sidebar" ? null : id;
+      const id = existing ?? (await host.open(root, relativePath, "decision"));
+      let placed = false;
+      try {
+        placed = (await placement.place(id)) !== "sidebar";
+        return placed ? id : null;
+      } finally {
+        if (!placed && !existing && host.registry.records.has(id)) await host.close(id);
+      }
     })().finally(() => {
       pending.delete(key);
     });
