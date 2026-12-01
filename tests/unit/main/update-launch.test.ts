@@ -1,8 +1,10 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { newerLaunch, recordUpdateLaunch } from "../../../src/main/update-launch";
+
+vi.mock("node:fs/promises", { spy: true });
 
 const nightly = "1.4.0-nightly.20261130+abc1234";
 
@@ -69,4 +71,15 @@ test("invalid or unwritable version records do not produce a notice", async ({
   await rm(file);
   await mkdir(file);
   expect(await recordUpdateLaunch(root, "2.0.0", undefined)).toBeUndefined();
+});
+
+test("a cleanup failure after saving the new version preserves the notice and its reservation", async ({
+  onTestFinished,
+}) => {
+  const root = await mkdtemp(join(tmpdir(), "foom-update-launch-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "last-launched-version.json"), '{"version":"1.3.0"}');
+  vi.mocked(rm).mockRejectedValueOnce(new Error("fixture cleanup failure"));
+  expect(await recordUpdateLaunch(root, nightly, undefined)).toBe(nightly);
+  expect(await recordUpdateLaunch(root, nightly, undefined)).toBeUndefined();
 });
