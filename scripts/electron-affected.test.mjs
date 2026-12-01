@@ -299,6 +299,7 @@ test("workflow Electron env reaches the real CI entry through the package script
       shard: process.env.FOOM_ELECTRON_SHARD,
       suites: process.env.FOOM_CI_ELECTRON_SUITES,
       receipt: process.env.FOOM_CI_ELECTRON_BUILD_RECEIPT,
+      artifactId: process.env.FOOM_CI_ELECTRON_BUILD_ARTIFACT_ID,
       buildDirectory: process.env.FOOM_CI_ELECTRON_BUILD_DIR,
       session: process.env.FOOM_CONTROL_TOKEN,
     }));
@@ -312,7 +313,7 @@ test("workflow Electron env reaches the real CI entry through the package script
       .split("    steps: &electron_steps\n")[0]
       .matchAll(/ {6}(FOOM_[A-Z_]+): \$\{\{ (.*?) \}\}/g),
   ];
-  assert.equal(bindings.length, 3);
+  assert.equal(bindings.length, 4);
   const [, buildDirectory] = desktop.match(
     /FOOM_CI_ELECTRON_BUILD_DIR: (\$\{\{ runner\.temp \}\}\/electron-build)/,
   );
@@ -341,7 +342,12 @@ test("workflow Electron env reaches the real CI entry through the package script
         matrix: { shard },
         needs: {
           changes: { outputs: { electron_suites: JSON.stringify(suites) } },
-          platform: { outputs: { electron_build_receipt: "fixture-receipt" } },
+          platform: {
+            outputs: {
+              electron_build_artifact_id: "123",
+              electron_build_receipt: "fixture-receipt",
+            },
+          },
         },
       });
     }
