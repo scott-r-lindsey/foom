@@ -958,7 +958,6 @@ export class WorkspaceContext {
   async removeTree(
     repository: string,
     worktree: string,
-    branch: string | null,
     confirm: (
       branch: string,
       changes: string,
@@ -1002,26 +1001,32 @@ export class WorkspaceContext {
       if (removed) await this.orchestration.worktreeRemoved(worktree);
       return removed;
     }
-    const key = worktreeReservation(repository, worktree, branch);
-    if (this.busyWorktrees.has(key)) throw new RemovalError("busy", "This worktree is busy");
     const hold = this.checkoutHolds.acquire(worktree, parentHold);
     if (!hold) throw new RemovalError("busy", "This worktree is busy");
-    this.busyWorktrees.add(key);
+    let reservedKey: string | undefined;
     // This capability belongs to this acquisition, not to whichever operation
     // happens to own the same branch key when a delayed release runs.
     let released = false;
     const release = () => {
       if (released) return;
       released = true;
-      this.busyWorktrees.delete(key);
+      if (reservedKey !== undefined) this.busyWorktrees.delete(reservedKey);
       hold.release();
     };
     let removed = false;
     try {
+      // Confirmation and the branch lock both refer to the checkout observed under this lease.
+      const trees = await this.deps.worktrees.listWorktrees(repository);
+      const tree = trees.find((row) => row.path === worktree);
+      if (!tree) throw new RemovalError("not_found");
+      const key = worktreeReservation(repository, worktree, tree.branch);
+      if (this.busyWorktrees.has(key)) throw new RemovalError("busy", "This worktree is busy");
+      this.busyWorktrees.add(key);
+      reservedKey = key;
       removed = await this.cleanup.removeReservedTree(
         repository,
         worktree,
-        branch,
+        tree.branch,
         confirm,
         revalidate,
         autoApprove,
@@ -1185,6 +1190,17 @@ export class WorkspaceContext {
           .listRepositories()
           .map((repository) => ({ ...repository, worktrees: [], canDeleteMerged: false })),
       });
+    const closingRepositories = new Set(
+      [...this.launched.values()]
+        .filter(
+          (entry) =>
+            entry.closeState === "closing" && !entry.remote && !entry.home && !entry.config,
+        )
+        .map((entry) => entry.repository),
+    );
+    // Git may change under a closing checkout before the filesystem watcher delivers the event.
+    if (closingRepositories.size && this.sidebarRead?.epoch === this.inventoryGeneration)
+      this.inventoryGeneration++;
     const epoch = this.inventoryGeneration;
     if (this.sidebarRead?.epoch === epoch) {
       countSidebar("joined");
@@ -1198,6 +1214,7 @@ export class WorkspaceContext {
         const inventory = await sidebarCommands.sidebarInventory.call(
           this.features.sidebarCommands,
           current,
+          closingRepositories,
           this.dirtyRepositories.size
             ? this.previousSidebar?.repositories.filter(
                 (row) => !row.unavailable && !this.dirtyRepositories.has(row.path),
@@ -1218,6 +1235,7 @@ export class WorkspaceContext {
       countSidebar("superseded");
       if (this.publishedGeneration === this.inventoryGeneration && this.previousSidebar)
         return this.previousSidebar;
+      if (this.sidebarRead?.epoch === this.inventoryGeneration) return this.sidebarRead.result;
       return this.sidebarInventory();
     };
     const pending = read();

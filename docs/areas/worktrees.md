@@ -502,6 +502,12 @@ or deletion when a session is closing, and rechecks after confirmation. Only a
 matching join to an already-running owned removal shares that operation; the
 review Close that owns the removal may retain its own closing session.
 
+Ordinary local Close checks the current Git branch reservation under its checkout
+lease before terminal teardown. While teardown is pending, a sidebar read gets
+fresh membership for the closing repository even before its watch event arrives.
+Local removal resolves the branch under the lease and reads dirty files from Git
+for confirmation. Identity and dirty status are checked again before deletion.
+
 `WorkspaceContext` owns `CheckoutHolds`, the shared canonical-path lease registry.
 Close, idle/owned/merged removal, remote removal, prune/broken-cleanup retries and
 known-checkout launch/resume/restart preparation, including shared-agent startup

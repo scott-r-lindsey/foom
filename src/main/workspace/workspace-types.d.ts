@@ -217,7 +217,6 @@ export interface WorkspaceMethods {
   removeTree(
     repository: string,
     worktree: string,
-    branch: string | null,
     confirm: (
       branch: string,
       changes: string,

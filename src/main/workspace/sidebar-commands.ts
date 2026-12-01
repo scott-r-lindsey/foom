@@ -53,6 +53,7 @@ function copyableUrl(value: string, web: boolean): boolean {
 export async function sidebarInventory(
   this: SidebarCommandsContext,
   current: () => boolean,
+  closingRepositories: ReadonlySet<string>,
   unchanged?: SidebarInventory["repositories"],
 ): Promise<SidebarInventory> {
   const hosts = this.deps.hosts;
@@ -109,7 +110,8 @@ export async function sidebarInventory(
     home: await (this.homeFacts ??= homeShellFacts()),
     repositories: await Promise.all(
       this.deps.worktrees.listRepositories().map(async (repository) => {
-        const previous = unchanged?.find((row) => row.path === repository.path);
+        const closing = closingRepositories.has(repository.path);
+        const previous = !closing && unchanged?.find((row) => row.path === repository.path);
         if (previous) {
           return {
             ...previous,
@@ -126,7 +128,7 @@ export async function sidebarInventory(
         // Authorization continues to use the rejecting worktrees capability.
         let worktrees: readonly Worktree[];
         try {
-          worktrees = await this.worktrees(repository.path, true);
+          worktrees = await this.worktrees(repository.path, !closing);
         } catch {
           return { ...repository, unavailable: true, worktrees: [] };
         }
@@ -633,26 +635,29 @@ export async function sidebarCommand(
           (row) => row.orchestration?.role === "child" && row.orchestration.parentId === command.id,
         ).length,
       );
-    const identity =
+    const localCheckout =
       command.kind === "close" &&
       entry &&
       !entry.remote &&
       !entry.home &&
       !entry.config &&
       (!entry.dormant ||
-        this.deps.worktrees.listRepositories().some((repo) => repo.path === entry.repository))
-        ? this.deps.worktrees.reviewIdentity(entry.repository, entry.worktree)
-        : undefined;
+        this.deps.worktrees.listRepositories().some((repo) => repo.path === entry.repository));
+    const identity = localCheckout
+      ? this.deps.worktrees.reviewIdentity(entry.repository, entry.worktree)
+      : undefined;
     const sharedReview =
       command.kind === "close" ? this.checkoutHolds.review(command.id) : undefined;
+    const ordinaryLocalClose = localCheckout && !sharedReview && identity === undefined;
     if (sharedReview) heldCheckout = sharedReview.hold;
     if (command.kind === "close" && entry) {
       if (!entry.home && !entry.config && this.checkoutHolds.busy(entry.worktree, heldCheckout))
         throw new ApplicationError("session-busy");
-      const key = worktreeReservation(entry.repository, entry.worktree, entry.branch);
       if (
         [
-          key,
+          ...(ordinaryLocalClose
+            ? []
+            : [worktreeReservation(entry.repository, entry.worktree, entry.branch)]),
           `${entry.repository}\0:remote:${entry.worktree}`,
           `${entry.repository}\0${entry.worktree}`,
           `remote-main\0${entry.worktree}`,
@@ -672,6 +677,17 @@ export async function sidebarCommand(
         (this.closed || (entry && this.launched.get(command.id) !== entry))
       )
         throw new Error("Session changed");
+      if (ordinaryLocalClose) {
+        // The path lease is already held. Classify the branch from Git after durable Close acceptance.
+        const trees = await this.deps.worktrees.listWorktrees(entry.repository);
+        const tree = trees.find((row) => row.path === entry.worktree);
+        const key = worktreeReservation(entry.repository, entry.worktree, tree?.branch);
+        if (key !== heldReservation && this.busyWorktrees.has(key))
+          throw new ApplicationError("session-busy");
+        validateClose?.();
+        if (this.closed || this.launched.get(command.id) !== entry)
+          throw new Error("Session changed");
+      }
       if (entry && sharedReview) {
         await this.orchestration.checkSharedReview(
           entry.id,
@@ -865,7 +881,7 @@ export async function sidebarCommand(
   if (!tree) throw new Error("Worktree was removed. Choose another checkout.");
   if (tree.path === command.repository)
     throw new Error("Worktree is missing or is the main checkout");
-  await this.cleanup.removeIdleTree(command.repository, tree.path, tree.branch, (branch, changes) =>
+  await this.cleanup.removeIdleTree(command.repository, tree.path, (branch, changes) =>
     confirm(
       changes
         ? { kind: "dirty-worktree", title: `Remove ${branch}?`, branch, path: tree.path, changes }
@@ -1179,7 +1195,7 @@ export async function removeWorktree(
 ): Promise<boolean> {
   const entry = this.launched.get(id);
   if (!entry) throw new Error("Unknown worktree terminal");
-  return this.cleanup.removeIdleTree(entry.repository, entry.worktree, entry.branch, confirm);
+  return this.cleanup.removeIdleTree(entry.repository, entry.worktree, confirm);
 }
 
 /** Display only; SSH selectors remain the registration and transport keys. */
