@@ -1021,6 +1021,24 @@ process.stdout.write("FOOM_AGENT_READY`,
     const index = child.args.indexOf("--prompt-interactive");
     assert.ok(index >= 0);
     assert.ok(child.args[index + 1].includes("Summarize the README"));
+    const playbook = async (page = 0) => {
+      const response = await directCall(parent.controlToken, "manual", {
+        section: "orchestrator-playbook",
+        page,
+      });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      return response.body.result;
+    };
+    const allowed = await playbook();
+    assert.match(allowed.text.split("\n")[0], /\bagy\b/u);
+    assert.equal(allowed.nextPage, 1);
+    const continuation = await playbook(allowed.nextPage);
+    await blockDelegation.check();
+    await expect.poll(async () => (await identity()).delegationAgents.includes("agy")).toBe(false);
+    const blocked = await playbook();
+    assert.doesNotMatch(blocked.text.split("\n")[0], /\bagy\b/u);
+    assert.equal(blocked.nextPage, allowed.nextPage);
+    assert.deepEqual(await playbook(allowed.nextPage), continuation);
     return;
   }
 

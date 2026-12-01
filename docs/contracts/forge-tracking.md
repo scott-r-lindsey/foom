@@ -168,6 +168,8 @@ and actual branch; lookup/batch matching uses the resolved PR branch and number.
 Binding requires an open same-repository resolve plus validated lookup before
 launch. Provider/remote invalidation retires this binding like other observations.
 The private forge envelope retains the resolved branch for restart validation.
+A refused launch saves the rollback before returning. If invalidation or a
+replacement superseded the binding, it saves the current tracker state.
 
 ## Decision subjects (#1297)
 

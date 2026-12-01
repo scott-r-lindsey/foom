@@ -10,7 +10,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ForgeTracking } from "../../../../src/main/control/forge-tracking";
-import type { ForgeWorktree } from "../../../../src/main/control/forge.d";
+import type { ForgeProviderFactory, ForgeWorktree } from "../../../../src/main/control/forge.d";
 
 it("refuses an explicit PR binding when the owned checkout is at a different commit, before spawning", async () => {
   const directory = await mkdtemp(join(tmpdir(), "review-binding-"));
@@ -1224,59 +1224,72 @@ it("preserves a refusal when the preference changes before checkout adoption", a
   }
 });
 
-it("discards review options and the PR binding when the final policy check refuses a launch", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "refused-review-binding-"));
-  const h = harness();
-  const head = "a".repeat(40);
-  const tracker = new ForgeTracking(
-    directory,
-    () => Promise.resolve({ remote: "https://github.com/o/r", head }),
-    () => {},
-    () => ({
+it.each([false, true])(
+  "discards review options and the PR binding when the final policy check refuses a launch (forge invalidated: %s)",
+  async (invalidate) => {
+    const directory = await mkdtemp(join(tmpdir(), "refused-review-binding-"));
+    const h = harness();
+    const head = "a".repeat(40);
+    const inspect = () => Promise.resolve({ remote: "https://github.com/o/r", head });
+    const provider: ForgeProviderFactory = () => ({
       binding: "fixture",
       resolve: () => Promise.resolve({ branch: "pr-branch", state: "OPEN", sameRepository: true }),
-      lookup: () =>
-        Promise.resolve({ number: 7, headSha: head, state: "OPEN", requiredChecks: "success" }),
-    }),
-  );
-  h.host.forge.track.mockImplementation((tree: ForgeWorktree) => {
-    tracker.track(tree);
-  });
-  h.host.forge.bindPullRequest.mockImplementation((...args) => tracker.bindPullRequest(...args));
-  h.host.blockAgyDelegation.mockReturnValue(false);
-  h.host.launch.mockImplementationOnce(
-    (_parent, repository, path, _identity, _agent, _prompt, step) => {
-      expect(tracker.read(repository, path)?.number).toBe(7);
-      h.host.blockAgyDelegation.mockReturnValue(true);
-      step?.validate();
-      throw new Error("A refused launch must not spawn");
-    },
-  );
-  try {
-    const tree = await h.mutate("create_worktree", { branch: "feature" });
-    const checkout = h.orchestration.ownedWorktrees("parent")[0];
-    const result = await h.mutate("launch", {
-      worktreeId: tree.resultId,
-      agent: "claude",
-      pullRequest: 7,
-      review: { agent: "agy" },
+      lookup: (branch: string, number?: number) =>
+        Promise.resolve(
+          branch === "pr-branch" && number === 7
+            ? { number, headSha: head, state: "OPEN", requiredChecks: "success" }
+            : undefined,
+        ),
     });
-    expect(result).toMatchObject({ status: "failed", reason: "agent_delegation_disabled" });
-    expect(h.orchestration.ownedWorktrees("parent")).toEqual([checkout]);
-    expect(checkout && tracker.read(repo, checkout.path)).toBeUndefined();
-    const saved = await readFile(join(directory, "forge.json"), "utf8");
-    expect(saved).not.toContain('"number":7');
-    expect(saved).not.toContain('"binding":');
-    expect(await h.mutate("launch", { worktreeId: tree.resultId, agent: "claude" })).toMatchObject({
-      status: "succeeded",
+    const tracker = new ForgeTracking(directory, inspect, () => {}, provider);
+    const reopened = new ForgeTracking(directory, inspect, () => {}, provider);
+    h.host.forge.track.mockImplementation((tree: ForgeWorktree) => {
+      tracker.track(tree);
     });
-    expect(h.host.forge.bindPullRequest).toHaveBeenCalledOnce();
-  } finally {
-    h.orchestration.disposeUnreadChildren();
-    await tracker.close();
-    await rm(directory, { recursive: true, force: true });
-  }
-});
+    h.host.forge.bindPullRequest.mockImplementation((...args) => tracker.bindPullRequest(...args));
+    h.host.blockAgyDelegation.mockReturnValue(false);
+    h.host.launch.mockImplementationOnce(
+      (_parent, repository, path, _identity, _agent, _prompt, step) => {
+        expect(tracker.read(repository, path)?.number).toBe(7);
+        if (invalidate) tracker.invalidate();
+        h.host.blockAgyDelegation.mockReturnValue(true);
+        step?.validate();
+        throw new Error("A refused launch must not spawn");
+      },
+    );
+    try {
+      const tree = await h.mutate("create_worktree", { branch: "feature" });
+      const checkout = h.orchestration.ownedWorktrees("parent")[0];
+      const result = await h.mutate("launch", {
+        worktreeId: tree.resultId,
+        agent: "claude",
+        pullRequest: 7,
+        review: { agent: "agy" },
+      });
+      expect(result).toMatchObject({ status: "failed", reason: "agent_delegation_disabled" });
+      expect(h.orchestration.ownedWorktrees("parent")).toEqual([checkout]);
+      expect(checkout && tracker.read(repo, checkout.path)).toBeUndefined();
+      const saved = await readFile(join(directory, "forge.json"), "utf8");
+      // Read and poll a new tracker without letting the original flush on close.
+      await reopened.load();
+      await reopened.poll();
+      expect(checkout && reopened.read(repo, checkout.path)).toBeUndefined();
+      expect(saved).not.toContain('"number":7');
+      expect(saved).not.toContain('"binding":');
+      expect(
+        await h.mutate("launch", { worktreeId: tree.resultId, agent: "claude" }),
+      ).toMatchObject({
+        status: "succeeded",
+      });
+      expect(h.host.forge.bindPullRequest).toHaveBeenCalledOnce();
+    } finally {
+      h.orchestration.disposeUnreadChildren();
+      await reopened.close();
+      await tracker.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 it.each(["unchanged", "changed", "unavailable"])(
   "cleans up a refused detached review only when its new checkout is safe to remove (%s)",

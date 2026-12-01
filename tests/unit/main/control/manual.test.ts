@@ -159,3 +159,35 @@ it.each(["orchestration", "orchestrator-playbook"])(
     });
   },
 );
+
+it("reads the bundled playbook without gaps when delegation changes between pages", async () => {
+  const fs = await vi.importActual<{ readFileSync: typeof readFileSync }>("node:fs");
+  const dom = new JSDOM(fs.readFileSync("src/manual/manual.html", "utf8"));
+  try {
+    const sections = sectionIndex(dom.window.document);
+    const section = "orchestrator-playbook";
+    const expected = sections.find(({ id }) => id === section)?.text;
+    const manual = new Manual(sections);
+    const first = manual.read({ section }, ["claude", "codex", "agy"]);
+    if (!("text" in first) || first.nextPage === undefined) throw new Error("Expected pages");
+    const [guidance, ...body] = first.text.split("\n\n");
+    expect(guidance).toContain("claude, codex, agy");
+    let actual = body.join("\n\n");
+    for (let page: number | undefined = first.nextPage; page !== undefined; ) {
+      const next = manual.read({ section, page }, ["claude", "codex"]);
+      if (!("text" in next)) throw new Error("Expected playbook page");
+      expect(next.text.length).toBeLessThanOrEqual(MANUAL_PAGE_SIZE);
+      actual += next.text;
+      page = next.nextPage;
+    }
+    expect(actual).toBe(expected);
+    const providers = Array.from({ length: 50 }, (_, index) => `custom-provider-${String(index)}`);
+    const longList = manual.read({ section }, providers);
+    expect(longList).toMatchObject({
+      text: `See whoami.delegationAgents for the provider IDs allowed by this profile.\n\n${body.join("\n\n")}`,
+      nextPage: first.nextPage,
+    });
+  } finally {
+    dom.window.close();
+  }
+});

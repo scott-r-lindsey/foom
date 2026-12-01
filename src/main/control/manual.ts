@@ -4,6 +4,8 @@ import { ControlError, exact, object } from "../../shared/control-validation";
 
 /** UTF-16 code units; JSON escaping still leaves the complete response below 64 KiB. */
 export const MANUAL_PAGE_SIZE = 4096;
+const PAGE_CODE_POINTS = MANUAL_PAGE_SIZE / 2;
+const DELEGATION_GUIDANCE_SIZE = 512;
 interface Section {
   id: string;
   heading: string;
@@ -41,19 +43,26 @@ export class Manual {
       throw new ControlError("invalid_request");
     const section = this.sections.find((entry) => entry.id === id);
     if (!section) throw new ManualSectionError(this.sections.map((entry) => entry.id));
-    // Fixed code-point pages preserve non-BMP characters at page boundaries.
+    // Reserve a fixed first-page budget so live guidance cannot shift bundled text.
+    const guidanceSize =
+      id === "orchestration" || id === "orchestrator-playbook" ? DELEGATION_GUIDANCE_SIZE : 0;
     const guidance =
-      delegationAgents && (id === "orchestration" || id === "orchestrator-playbook")
+      page === 0 && guidanceSize && delegationAgents
         ? `Child and reviewer provider IDs for this profile: ${delegationAgents.join(", ")}.\n\n`
         : "";
-    const characters = Array.from(guidance + section.text);
-    const start = page * (MANUAL_PAGE_SIZE / 2);
+    // Fixed code-point pages preserve non-BMP characters at page boundaries.
+    const characters = Array.from(section.text);
+    const start = page === 0 ? 0 : page * PAGE_CODE_POINTS - guidanceSize;
     if (start >= characters.length && page !== 0) throw new ControlError("invalid_request");
-    const end = start + MANUAL_PAGE_SIZE / 2;
+    const end = (page + 1) * PAGE_CODE_POINTS - guidanceSize;
+    const prefix =
+      guidance.length <= guidanceSize
+        ? guidance
+        : "See whoami.delegationAgents for the provider IDs allowed by this profile.\n\n";
     return {
       id: section.id,
       title: section.heading,
-      text: characters.slice(start, end).join(""),
+      text: prefix + characters.slice(start, end).join(""),
       page,
       ...(end < characters.length ? { nextPage: page + 1 } : {}),
     };

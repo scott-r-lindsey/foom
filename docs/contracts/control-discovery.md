@@ -42,7 +42,10 @@ The [exact server/tool wording](../orchestration.md#pinned-server-and-tool-wordi
 
 Orchestrator `whoami` includes `delegationAgents`, the provider IDs allowed by
 the current Antigravity delegation preference. MCP author and reviewer
-selectors and the control manual’s orchestration sections use the same list.
+selectors use the same list. The first page of the control manual’s
+orchestration sections shows this list when it fits and points to
+`whoami.delegationAgents` for longer lists. Bundled text has fixed page
+boundaries across preference and provider changes.
 
 Orchestrator discovery points to `manual({section: "orchestrator-playbook"})`;
 follow `nextPage` through the complete section. The bundled guide owns detailed

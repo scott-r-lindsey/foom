@@ -253,10 +253,13 @@ export class ForgeTracking {
       this.entries.set(path, bound);
       this.changed();
       const rollback = async () => {
-        if (this.stopped() || this.generation !== generation || this.entries.get(path) !== bound)
-          return;
-        this.entries.set(path, entry);
-        this.changed();
+        if (this.stopped()) return;
+        if (this.generation === generation && this.entries.get(path) === bound) {
+          this.entries.set(path, entry);
+          this.changed();
+        }
+        // Invalidation retires bindings in memory. Flush the current snapshot
+        // even when newer tracker state superseded the binding being rolled back.
         await this.save();
       };
       try {
