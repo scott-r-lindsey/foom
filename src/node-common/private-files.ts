@@ -65,11 +65,26 @@ export async function atomicPrivate(
   value: unknown,
   beforeCommit?: () => void,
 ): Promise<void> {
+  await atomicPrivateWrite(
+    directory,
+    name,
+    (file) => file.writeFile(JSON.stringify(value)),
+    beforeCommit,
+  );
+}
+
+/** Stage bytes in an exclusive private file before syncing and publishing it. */
+export async function atomicPrivateWrite(
+  directory: string,
+  name: string,
+  write: (file: FileHandle) => Promise<void>,
+  beforeCommit?: () => void,
+): Promise<void> {
   await verifyPrivate(directory, true);
   const temporary = join(directory, `${randomUUID()}.tmp`);
   const file = await createPrivateFile(temporary);
   try {
-    await file.writeFile(JSON.stringify(value));
+    await write(file);
     await file.sync();
     await file.close();
     beforeCommit?.();

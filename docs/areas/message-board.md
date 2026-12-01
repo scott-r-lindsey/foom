@@ -14,6 +14,14 @@ validates the complete bounded snapshot without restoring authority or replaying
 mutations. A failed save refuses further board writes until validated restart recovery. Invalid history refuses control startup. The store caps history at
 32 MiB and 65,536 receipts, refusing new writes rather than evicting posts.
 
+The write queue stages changes by replacing affected rows and sharing unchanged
+rows with the committed snapshot. It caches UTF-8 JSON bytes and capacity costs
+per row, including each eligible child's removal record and each PR question's
+maximum stale-head metadata. Capacity sums those costs and the snapshot separators.
+Writes reuse the encoded rows in bounded batches through the private temporary
+file, sync, rename and directory sync path. Main publishes the new in-memory
+snapshot only after the durable save completes. The on-disk snapshot uses version 1 JSON.
+
 The main-only `append(author, scope, input, active)` seam deliberately has no
 agent or terminal dependency. Main records structured child events through it (#974); the transport cannot select child-thread metadata.
 Neither transport nor renderer may choose this author argument.
