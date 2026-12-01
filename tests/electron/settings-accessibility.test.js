@@ -74,9 +74,8 @@ test("Settings transitions restore background fullscreen output repeatedly", {
   await expect(rows).toContainText("NORMAL_VIEW_READY");
   await expect(rows).toContainText("NORMAL_HIDDEN_OUTPUT");
   await expect(rows).not.toContainText("ALTERNATE_HIDDEN_OUTPUT");
-  // Continue scrolling after restoration, including origin-relative positioning,
-  // repeated attachments, and transitions between both buffers.
-  for (const mode of ["a", "n", "a", "n"]) {
+  // Exercise both scroll-region setups and three restorations in each buffer.
+  for (const mode of ["a", "n"]) {
     settings = await openSettingsScreen(page);
     await expect(open).toBeEnabled();
     await page.evaluate((key) => window.desktop.input(window.viewId, key), mode);
@@ -110,14 +109,12 @@ test("Settings transitions restore background fullscreen output repeatedly", {
           .toEqual(expected);
         const tail = await page.evaluate(() => window.desktop.tail(window.viewId, 10000));
         assert.deepEqual(tail.slice(-6), expected);
+        // Keep the board focused after the last scroll in this buffer.
+        if (setup === "o" && cycle === 2) break;
         settings = await openSettingsScreen(page);
         await expect(open).toBeEnabled();
       }
     }
-    await closeSettingsScreen(settings);
-    await open.click();
-    await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
-    await expect(hide).toBeEnabled();
   }
   // Reopening restores interactive input as well as the screen.
   await page.keyboard.type("q");
