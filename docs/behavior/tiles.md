@@ -46,13 +46,12 @@ the focused tile and hides its previous occupant. If the waiting session was in
 another tile, that tile empties.
 
 Terminal title bars show the state light, agent badge, location and session name, followed by
-an always-visible tile number with a chevron ("Tile N menu"). Maximize/Restore and
-the Hide and Close controls appear on hover, focus, or the focused tile, as
-applicable to the session.
-As the tile narrows, the light and menu stay visible and the session identity
-truncates. The terminal header stays on one row to preserve screen height.
-Maximize/Restore moves into the tile menu first, followed by Hide and Close.
-The same widths apply to running and exited sessions.
+a tile number with a chevron ("Tile N menu") and three fixed slots for
+Maximize/Restore, Hide and Close. All three controls stay visible. Unavailable
+actions are dimmed and disabled, with a tooltip that explains why.
+As the tile narrows, the light and menu stay visible, the session identity
+truncates and the three slots shrink together. The terminal header stays on
+one row to preserve screen height. The tile menu lists the available actions.
 Child terminals also show the sidebar’s robot mark, named Worker, including after takeover.
 Review-loop reviewers use the lens variant named Reviewer; authors and other children keep Worker.
 Double-clicking the title bar toggles maximize. Right-click opens the same tile
@@ -101,7 +100,9 @@ shortcuts. The focused tile's number is highlighted. Tile presets are unavailabl
 Directional Split and Grow, gutters and Tidy arrange the layout.
 
 Preview title bars show a document glyph, MD, HTML or IMG badge, relative path, tile menu,
-Maximize/Restore, Reload and Close. The tile menu offers Allow network… when off, and Block network when on; its facts show Network Off or On, and the title bar marks enabled network. Allow network asks in the trusted confirmation window: "This page can send files from its preview root to the internet". Permission belongs to that preview, permits HTTPS and secure WebSockets, and resets on restart or when moved to another window. A move resets network to Off because permission was granted in the original window’s trusted dialog context. Plain HTTP stays blocked. External link requests always ask in the trusted window, showing the full URL, even when page script requested them without a click. Only HTTPS, HTTP and mailto links are eligible. Each preview has at most one pending confirmation; requests received while one is pending are dropped. Declining opens nothing.
+Back and Forward when the preview has navigation history, and Reload. These
+actions sit to the left of the same Maximize/Restore, Hide and Close slots.
+Hide is disabled because previews have no hide behavior. The tile menu offers Allow network… when off, and Block network when on; its facts show Network Off or On, and the title bar marks enabled network. Allow network asks in the trusted confirmation window: "This page can send files from its preview root to the internet". Permission belongs to that preview, permits HTTPS and secure WebSockets, and resets on restart or when moved to another window. A move resets network to Off because permission was granted in the original window’s trusted dialog context. Plain HTTP stays blocked. External link requests always ask in the trusted window, showing the full URL, even when page script requested them without a click. Only HTTPS, HTTP and mailto links are eligible. Each preview has at most one pending confirmation; requests received while one is pending are dropped. Declining opens nothing.
 
 Narrow preview headers keep the document glyph visible and the menu and actions
 available as the preview identity truncates. When the network text no longer fits,
@@ -109,7 +110,7 @@ the globe stays visible with “Network enabled” as its accessible name and to
 When the menu and action buttons need more room, the buttons move to a second row.
 Short tiles compact both rows to leave room for the preview.
 
-Preview headers have a keyboard-reachable **Reload** icon beside Close. It is faint at
+Preview headers have a keyboard-reachable **Reload** icon before Maximize/Restore. It is faint at
 rest and fully opaque when the header is hovered or the icon has keyboard focus, with
 visible focus and pressed states. Its accessible name is Reload; it adds no tooltip
 text. The tile menu also offers **Reload**. Command+R / Ctrl+R reloads only the preview
@@ -233,17 +234,15 @@ Focus follows the moved tile.
 
 The tile menu offers **Hide** for running sessions and both **Hide** and **Close**
 for exited agents with a saved conversation ID outside the config environment.
-These controls also appear in the header when it has room. Hide clears the tile
-and keeps the sidebar row and Resume
-conversation. Exited config agents, exited shells, exited agents without a saved
-conversation and previews offer **Close** only. Terminal headers reserve a
-separate Close position so a pointer over Hide stays clear of Close on exit.
-When a focused header Hide button becomes Close on exit, it keeps keyboard focus.
+Hide clears the tile and keeps the sidebar row and Resume conversation.
+Exited config agents, exited shells, exited agents without a saved conversation
+and previews enable **Close** and disable **Hide** in the header.
+When an exit disables the focused Hide button, keyboard focus moves to Close.
 The exit label sits beside the state light. At widths that cannot fit the exit
 word, an exit icon provides the full status as its accessible name and tooltip.
 Tile Close uses the same command as Close in the session sidebar menu.
-A retained dormant tile on an unavailable host offers **Forget…** in its menu,
-with the same local-only confirmation as the [sidebar](sidebar.md).
+A retained dormant tile on an unavailable host offers **Forget…** in the Close
+slot and tile menu, with the same local-only confirmation as the [sidebar](sidebar.md).
 A refused Close keeps the tile and shows a fixed reason. Parents with child rows
 show “Close its N children first” (singular “child” for one), counting all rows
 still naming that parent, including exited children.

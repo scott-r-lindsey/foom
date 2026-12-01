@@ -970,7 +970,7 @@ test("Close removes the tile and sidebar before slow cleanup and restores a fail
   await measureClose(app, page, id);
   await page.screenshot({ animations: "disabled", path: evidencePath("1048-close-before.png") });
   const started = Date.now();
-  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await closingTile.getByRole("button", { name: "Close", exact: true }).click();
   await expect(row).toHaveCount(0);
   await expect(closingTile).toHaveCount(0);
   await expect(

@@ -48,36 +48,13 @@ async function expectHeaderIndicators(tile, selectors) {
   assert.deepEqual(missing, [], `Indicators clipped at a ${width}px header`);
 }
 
-async function sweepTileHeader(divider, tile, controls, indicators, menu, optionalControls = []) {
+async function sweepTileHeader(divider, tile, controls, indicators) {
   await divider.press("Home");
   await expect(divider).toBeFocused();
-  await expect(tile.locator(".tile-controls")).toHaveCSS("opacity", "1");
   // Occupied leaves span at most 15–85%, in five-point keyboard increments.
   for (let step = 0; step <= 14; step++) {
-    const inline = await tile
-      .locator(".tile-title button:visible")
-      .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
-    await expectTileHeaderHitTargets(
-      tile,
-      controls.filter((label) => inline.includes(label)),
-    );
-    expect(inline).toContain(controls[0]);
+    await expectTileHeaderHitTargets(tile, controls);
     await expectHeaderIndicators(tile, indicators);
-    const overflow = controls
-      .slice(1)
-      .filter((label) => !inline.includes(label) && !optionalControls.includes(label));
-    if (overflow.length) {
-      assert.ok(menu, `Controls missing from the header: ${overflow.join(", ")}`);
-      await tile.getByRole("button", { name: controls[0], exact: true }).click();
-      for (const label of overflow) {
-        const action =
-          label === "Maximize tile"
-            ? menu.getByRole("menuitem", { name: /^Maximize\b/ })
-            : menu.getByRole("menuitem", { name: label, exact: true });
-        await action.click({ trial: true });
-      }
-      await menu.press("Escape");
-    }
     if (step < 14) await divider.press("ArrowRight");
   }
 }
@@ -270,7 +247,7 @@ if (resumed) {
     };
     const tileWidth = () => tile.evaluate((element) => element.offsetWidth);
     await expect(hide).toBeVisible();
-    await expect(close).toHaveCount(0);
+    await expect(close).toBeDisabled();
     await expect(restored.locator(".xterm-helper-textarea")).toBeFocused();
     let wideHideHit;
     if (agent === "codex") {
@@ -342,16 +319,15 @@ if (resumed) {
       await sweepTileHeader(
         divider,
         tile,
-        ["Tile 1 menu", "Maximize tile", "Hide"],
+        ["Tile 1 menu", "Maximize tile", "Hide", "Close"],
         ['.board-light[data-exited="false"][aria-label]'],
-        menu,
       );
       await divider.press("Home");
       await expect.poll(tileWidth).toBeLessThan(120);
-      await expect(close).toHaveCount(0);
+      await expect(close).toBeDisabled();
     }
     if (divider) {
-      await expect(hide).toHaveCount(0);
+      await expect(hide).toBeEnabled();
       await tileMenu.click();
       const menuHide = menu.getByRole("menuitem", { name: "Hide", exact: true });
       await menuHide.focus();
@@ -365,10 +341,9 @@ if (resumed) {
       const light = '.board-light[data-exited="true"][aria-label]';
       const exitWord = ".tile-exit-status > span:first-child";
       const exitIcon = '.tile-exit-status[title="exited"] > svg[aria-label="exited"]';
-      await sweepTileHeader(divider, tile, controls, [light, `${exitWord}, ${exitIcon}`], menu);
+      await sweepTileHeader(divider, tile, controls, [light, `${exitWord}, ${exitIcon}`]);
 
-      // Exercise the reported width between keyboard increments with the
-      // controls faded. The exit word still needs to fit in full.
+      // Exercise the reported width between keyboard increments on an unfocused tile.
       const headerWidth = () =>
         tile.locator(".tile-title").evaluate((element) => element.offsetWidth);
       const targetWidth = 153;
@@ -387,8 +362,8 @@ if (resumed) {
       const shellTile = restored.locator('.terminal-tile[data-kind="shell"]');
       await shellTile.locator(".xterm").click();
       await expect(shellTile).toHaveAttribute("data-focused", "true");
-      await expect(tile.locator(".tile-controls")).toHaveCSS("opacity", "0");
-      await expectHeaderIndicators(tile, [light, exitWord]);
+      await expectTileHeaderHitTargets(tile, controls);
+      await expectHeaderIndicators(tile, [light, `${exitWord}, ${exitIcon}`]);
       await divider.press("Home");
       await expect.poll(tileWidth).toBeLessThan(120);
       await tileMenu.click();
@@ -420,7 +395,7 @@ if (resumed) {
       await sweepTileHeader(
         restored.getByRole("separator", { name: "Resize tiles" }),
         preview,
-        ["Tile 1 menu", "Maximize tile", "Reload", "Close"],
+        ["Tile 1 menu", "Reload", "Maximize tile", "Hide", "Close"],
         [".preview-glyph", ".preview-network svg"],
       );
       await preview.getByRole("button", { name: "Close", exact: true }).click();
@@ -465,10 +440,8 @@ if (resumed) {
         await sweepTileHeader(
           startupDivider,
           starting,
-          ["Tile 1 menu", "Maximize tile", "Close"],
+          ["Tile 1 menu", "Maximize tile", "Hide", "Close"],
           [".board-light[aria-label]"],
-          undefined,
-          ["Maximize tile"],
         );
         await startupDivider.press("Home");
         await expect

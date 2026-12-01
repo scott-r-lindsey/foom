@@ -192,6 +192,33 @@ test("tile panel exposes facts, keyboard navigation, blocked reasons and grow co
   expect(source.getSnapshot()).toHaveLength(5);
 });
 
+test("disabled header actions keep the tile and focus moves from Hide to Close on exit", () => {
+  const { screen, click, data, source } = setup();
+  click(0);
+  const tile = screen.getByRole("region", { name: /Tile 1:/ });
+  const hide = within(tile).getByRole("button", { name: "Hide" });
+  const close = within(tile).getByRole("button", { name: "Close" });
+  source.sidebarCommand = vi.fn(async () => {});
+  expect(close.getAttribute("aria-disabled")).toBe("true");
+  expect(close.tabIndex).toBe(-1);
+  fireEvent.click(close);
+  expect(source.sidebarCommand).not.toHaveBeenCalled();
+  expect(tile.getAttribute("data-empty")).toBe("false");
+
+  act(() => {
+    hide.focus();
+  });
+  expect(document.activeElement).toBe(hide);
+  act(() => {
+    data.update("permission", { exited: true, conversationId: undefined });
+  });
+  expect(hide.getAttribute("aria-disabled")).toBe("true");
+  expect(hide.tabIndex).toBe(-1);
+  expect(document.activeElement).toBe(close);
+  fireEvent.click(hide);
+  expect(tile.getAttribute("data-empty")).toBe("false");
+});
+
 test("an exited saved agent's Close retains the tile on failure and removes it on success", async () => {
   const { screen, click, data, source } = setup();
   click(0);
@@ -233,7 +260,11 @@ test("asynchronous Close focuses the surviving terminal after the command resolv
         complete = resolve;
       }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  const closeButton = () =>
+    within(screen.getByRole("region", { name: /^Tile \d+: Claude Code$/ })).getByRole("button", {
+      name: "Close",
+    });
+  fireEvent.click(closeButton());
   await act(async () => {});
   const focusedBefore = views[1]?.focus.mock.calls.length ?? 0;
   await act(async () => {
@@ -281,7 +312,11 @@ test("a cancelled Close response cannot clear a retry's pending focus change", a
     .fn()
     .mockReturnValueOnce(cancelled.promise)
     .mockReturnValueOnce(retried.promise);
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  const closeButton = () =>
+    within(screen.getByRole("region", { name: /^Tile \d+: Claude Code$/ })).getByRole("button", {
+      name: "Close",
+    });
+  fireEvent.click(closeButton());
   act(() => {
     data.update("permission", { id: "closing" });
   });
@@ -289,12 +324,12 @@ test("a cancelled Close response cannot clear a retry's pending focus change", a
     data.update("closing", { id: "permission" });
   });
   click(0);
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(closeButton());
   await act(async () => {
     cancelled.resolve(undefined);
     await cancelled.promise;
   });
-  expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+  expect(closeButton()).toBeTruthy();
   const focusedBefore = views[1]?.focus.mock.calls.length ?? 0;
   act(() => {
     data.update("permission", { id: "closed" });
@@ -708,7 +743,11 @@ test("accepted Close moves focus before cleanup and settlement preserves a later
   });
   const cleanup = Promise.withResolvers<undefined>();
   source.sidebarCommand = vi.fn(() => cleanup.promise);
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  const closeButton = () =>
+    within(screen.getByRole("region", { name: /^Tile \d+: Claude Code$/ })).getByRole("button", {
+      name: "Close",
+    });
+  fireEvent.click(closeButton());
   await act(async () => {});
   const focusedBefore = views[2]?.focus.mock.calls.length ?? 0;
   act(() => {
@@ -738,6 +777,21 @@ test("a stale tile action uses current dormant availability when choosing Forget
   source.getSnapshot = () => currentRows;
   source.sidebarCommand = vi.fn(() => Promise.resolve());
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await act(async () => {});
+  expect(source.sidebarCommand).toHaveBeenCalledWith({ kind: "forget", id: "permission" });
+});
+
+test("an unavailable exited tile puts Forget in the Close slot", async () => {
+  const { screen, click, data, source } = setup();
+  click(0);
+  act(() => {
+    data.update("permission", { exited: true, unavailable: true });
+  });
+  source.sidebarCommand = vi.fn(() => Promise.resolve());
+  const forget = screen.getByRole("button", { name: "Forget…" });
+  expect(forget.textContent).toBe("×");
+  expect(forget.title).toBe("Forget…");
+  fireEvent.click(forget);
   await act(async () => {});
   expect(source.sidebarCommand).toHaveBeenCalledWith({ kind: "forget", id: "permission" });
 });

@@ -73,9 +73,6 @@
 .terminal-tile[data-kind="preview"] .tile-title {
   flex-wrap: wrap;
 }
-.terminal-tile:not([data-kind="preview"]) .tile-title {
-  container: terminal-title / inline-size;
-}
 .terminal-tile[data-focused="true"] .tile-title {
   background: color-mix(in srgb, var(--highlight) 10%, var(--surface));
   color: var(--ink);
@@ -229,12 +226,6 @@
   flex: 0 0 auto;
   max-width: 100%;
   margin-inline-start: auto;
-  opacity: 0;
-}
-.terminal-tile:hover .tile-controls,
-.terminal-tile:focus-within .tile-controls,
-.terminal-tile[data-focused="true"] .tile-controls {
-  opacity: 1;
 }
 .tile-controls button {
   display: grid;
@@ -248,43 +239,17 @@
   border: 0;
   background: transparent;
 }
-:where(.terminal-tile:not([data-kind="preview"])) .tile-controls {
-  /* Reserve separate hit targets for Maximize, Hide and Close across exit. */
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  width: 60px;
+/* Keep all three window controls on one row with room for the light and menu. */
+.terminal-tile:not([data-kind="preview"]) .tile-controls {
+  width: min(60px, max(0px, calc(100% - 44px)));
 }
-.terminal-tile:not([data-kind="preview"]) .tile-controls button {
-  width: 100%;
+/* Reserve the same window slots when preview navigation history appears. */
+.terminal-tile[data-kind="preview"] .tile-controls button {
+  width: min(20px, 16cqw);
 }
-.terminal-tile:not([data-kind="preview"]) .tile-controls [data-removal="close"] {
-  grid-column: -2;
-}
-/* Leave space for the state light, exit word and numbered menu before adding
-   the 20px buttons. Maximize, Hide and Close are also in the tile menu. */
-@container terminal-title (inline-size < calc(106px + 12ch)) {
-  .tile-controls {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 40px;
-  }
-  .tile-controls > button:first-child {
-    display: none;
-  }
-}
-@container terminal-title (inline-size < calc(86px + 12ch)) {
-  .tile-controls {
-    grid-template-columns: minmax(0, 1fr);
-    width: 20px;
-  }
-  .tile-controls [data-removal="hide"] {
-    display: none;
-  }
-}
-@container terminal-title (inline-size < calc(66px + 12ch)) {
-  /* A startup tile has no menu fallback. Keep its Close button in the header. */
-  .tile-title-main:has(.tile-number:enabled) + .tile-controls {
-    display: none;
-  }
+.tile-controls button[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
 }
 @container preview-tile (height < 64px) {
   .tile-title {
@@ -576,9 +541,6 @@
 }
 
 /* Reload remains discoverable at rest. */
-.tile-title:has(.preview-reload) .tile-controls {
-  opacity: 1;
-}
 .tile-controls .preview-reload {
   opacity: 0.4;
 }
@@ -963,15 +925,4 @@
   inset-inline: -3px -6px;
   background-color: var(--surface);
   pointer-events: none;
-}
-.terminal-tile:not(:hover, :focus-within, [data-focused="true"])
-  .tile-title[data-header-art]
-  .tile-controls {
-  opacity: 1;
-}
-.terminal-tile:not(:hover, :focus-within, [data-focused="true"])
-  .tile-title[data-header-art]
-  .tile-controls:not(:has(.preview-reload))
-  button {
-  opacity: 0;
 }
