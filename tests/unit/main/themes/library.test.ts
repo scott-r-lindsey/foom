@@ -390,6 +390,35 @@ test("applied artwork diagnostics follow bitmap recovery while the theme file re
   expect(library.snapshot().interface.map(({ id }) => id)).toEqual(["user:art"]);
 });
 
+test("counts distinct artwork files and groups repeated references in both palette snapshots", async () => {
+  const root = await mkdtemp(join(tmpdir(), "foom-themes-"));
+  roots.push(root);
+  const theme = interfaceThemes["eclipse-dark"];
+  const imageErrors: ThemeDiagnostic[] = [
+    { file: "one.png", path: "$.images.empty", reason: "image-unavailable" },
+    { file: "two.png", path: "$.images.empty", reason: "image-unavailable" },
+    { file: "one.png", path: "$.images.sidebar", reason: "image-unavailable" },
+  ];
+  let active = false;
+  const library = new ThemeLibrary(
+    root,
+    undefined,
+    (_file, text, parsed) =>
+      Promise.resolve({ parsed, digest: digest(text), imageDiagnostics: imageErrors }),
+    () => (active ? { id: "user:art", theme, warnings: [], imageErrors } : undefined),
+    { watchFiles: false },
+  );
+  libraries.push(library);
+  await put(join(library.folder("theme"), "art/theme.json"), JSON.stringify(valid()));
+  await library.initialize();
+  for (active of [false, true]) {
+    const errors = library.snapshot().errors.filter(({ reason }) => reason === "image-unavailable");
+    expect(errors.map(({ file }) => file)).toEqual(["art/one.png", "art/two.png", "art/one.png"]);
+    expect(new Set(errors.map(({ fileId }) => fileId)).size).toBe(2);
+    expect(errors[0]?.fileId).toBe(errors[2]?.fileId);
+  }
+});
+
 test("keeps distinct rejection identities when displayed filenames are truncated", async () => {
   const { folder, library } = await fixture();
   const file = "a".repeat(100);

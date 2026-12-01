@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { hasThemeManifest, THEME_MANIFEST } from "../../node-common/theme-folder";
 import type {
   ParsedThemeFile,
   ThemeCatalog,
@@ -35,6 +36,7 @@ const kinds = ["theme", "terminal-theme"] as const;
 // how many themes can each contribute warning details.
 const warningLimit = 100;
 type CatalogDiagnostic = ThemeCatalog["errors"][number];
+type AdmittedFolder = { name: string; fileId: string; identity: ThemeDirectoryIdentity };
 function catalogError(kind: ThemeKind, error: unknown): CatalogDiagnostic {
   const reason = error instanceof ThemeValidationError ? error.reason : "unreadable";
   return { kind, file: "(folder)", path: "$", reason, folder: true };
@@ -44,12 +46,33 @@ function diagnosticFile(folder: string, file = ""): string {
   return `${folder}/${displayThemeFilename(file || "theme.json")}`;
 }
 
-function imageError(
+function imageRejections(
   folder: string,
   fileId: string,
-  diagnostic: ThemeDiagnostic,
+  diagnostics: readonly ThemeDiagnostic[],
+): CatalogDiagnostic[] {
+  const files = new Map<string, string>();
+  return diagnostics.map((diagnostic) => {
+    const file = diagnostic.file || THEME_MANIFEST;
+    let id = files.get(file);
+    if (id === undefined) {
+      id = file === THEME_MANIFEST ? fileId : `${fileId}-${String(files.size)}`;
+      files.set(file, id);
+    }
+    return { ...diagnostic, file: diagnosticFile(folder, file), kind: "theme", fileId: id };
+  });
+}
+
+function folderError(
+  kind: ThemeKind,
+  folder: string,
+  fileId: string,
+  error: unknown,
 ): CatalogDiagnostic {
-  return { ...diagnostic, file: diagnosticFile(folder, diagnostic.file), kind: "theme", fileId };
+  const reason = error instanceof ThemeValidationError ? error.reason : "unreadable";
+  const path = error instanceof ThemeValidationError ? error.path : "$";
+  const file = error instanceof ThemeFolderError ? error.file : THEME_MANIFEST;
+  return { kind, file: diagnosticFile(folder, file), path, reason, fileId };
 }
 
 function appendWarnings(
@@ -136,8 +159,7 @@ export class ThemeLibrary {
     const errors = catalog.errors.filter(
       (entry) => belongsToActive(entry) && entry.severity !== "warning",
     );
-    for (const diagnostic of active.imageErrors ?? [])
-      errors.push(imageError(file, fileId, diagnostic));
+    errors.push(...imageRejections(file, fileId, active.imageErrors ?? []));
     if (active.theme) {
       const entry = {
         id: active.id,
@@ -150,7 +172,7 @@ export class ThemeLibrary {
     } else if (index !== -1) entries.splice(index, 1);
     errors.push(
       ...catalog.errors.filter((entry) => !belongsToActive(entry)),
-      ...imageErrors.filter((entry) => !belongsToActive(entry)),
+      ...imageErrors.filter((entry) => !entry.file.startsWith(`${file}/`)),
     );
     return structuredClone({
       ...catalog,
@@ -204,7 +226,13 @@ export class ThemeLibrary {
         refusedInterfaceFolders: [],
       };
       const retained = new Map<string, ThemeSnapshot>();
-      const admitted = new Map<ThemeKind, ThemeDirectoryIdentity>();
+      const admitted = new Map<
+        ThemeKind,
+        {
+          identity: ThemeDirectoryIdentity;
+          folders: AdmittedFolder[];
+        }
+      >();
       for (const kind of kinds) {
         let catalog: Awaited<ReturnType<typeof readThemeCatalog>>;
         try {
@@ -217,7 +245,8 @@ export class ThemeLibrary {
           next.errors.push(catalogError(kind, error));
           continue;
         }
-        admitted.set(kind, catalog.identity);
+        const folders: AdmittedFolder[] = [];
+        admitted.set(kind, { identity: catalog.identity, folders });
 
         const entries = catalog.entries.sort((a, b) => a.name.localeCompare(b.name));
         if (kind === "theme") next.interfaceFiles = entries.map(({ name }) => name);
@@ -243,42 +272,43 @@ export class ThemeLibrary {
 
           const path = join(catalog.identity.path, name);
           let snapshot: ThemeSnapshot | undefined;
-          let rejected = false;
+          let identity: ThemeDirectoryIdentity | undefined;
           let inspected = false;
+          let rejected = false;
+          let refused = false;
           try {
-            const identity = await themeDirectoryIdentity(path, catalog.identity);
+            identity = await themeDirectoryIdentity(path, catalog.identity);
             observe(identity);
             const entries = await inspectThemeFolder(identity);
             inspected = true;
             const bytes = await readThemeManifest(identity, entries, 65536, true);
             snapshot = await this.read(kind, name, bytes);
           } catch (error) {
-            const reason = error instanceof ThemeValidationError ? error.reason : "unreadable";
-            const location = error instanceof ThemeValidationError ? error.path : "$";
-            const file = error instanceof ThemeFolderError ? error.file : "theme.json";
-            next.errors.push({
-              kind,
-              file: diagnosticFile(name, file),
-              path: location,
-              reason,
-              fileId,
-            });
+            next.errors.push(folderError(kind, name, fileId, error));
             rejected = true;
             const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
-            const refused = !inspected || missing || error instanceof ThemeFolderError;
+            refused = !inspected || missing || error instanceof ThemeFolderError;
             if (kind === "theme" && refused) next.refusedInterfaceFolders.push(name);
             if (!refused) snapshot = this.good.get(key);
           }
+          if (identity && !refused) folders.push({ name, fileId, identity });
           if (!snapshot) continue;
           retained.set(key, snapshot);
           const { parsed: theme, digest } = snapshot;
           if (theme.kind === "theme") {
             const warnings = rejected ? [] : [...(theme.warnings ?? [])];
-            if (!rejected)
-              for (const image of snapshot.imageDiagnostics ?? []) {
-                if (image.severity === "warning") warnings.push(image);
-                else next.imageErrors.push(imageError(name, fileId, image));
-              }
+            if (!rejected && snapshot.imageDiagnostics) {
+              warnings.push(
+                ...snapshot.imageDiagnostics.filter(({ severity }) => severity === "warning"),
+              );
+              next.imageErrors.push(
+                ...imageRejections(
+                  name,
+                  fileId,
+                  snapshot.imageDiagnostics.filter(({ severity }) => severity !== "warning"),
+                ),
+              );
+            }
             next.interface.push({
               id: `user:${name}`,
               theme: catalogTheme(theme.theme),
@@ -298,8 +328,26 @@ export class ThemeLibrary {
         }
       }
       // Reviews can wait on the config queue while the catalog changes on disk.
-      // Recheck admission before publishing any of the results from that scan.
-      for (const [kind, identity] of admitted) {
+      // Recheck both the individual folders and catalog admission before publishing.
+      for (const [kind, { identity, folders }] of admitted) {
+        for (const folder of folders) {
+          const { name, fileId } = folder;
+          try {
+            if (!hasThemeManifest(await inspectThemeFolder(folder.identity)))
+              throw new ThemeFolderError(THEME_MANIFEST, "missing-key");
+          } catch (error) {
+            const id = `user:${name}`;
+            const inside = (entry: CatalogDiagnostic) => entry.file.startsWith(`${name}/`);
+            if (kind === "theme") {
+              next.interface = next.interface.filter((entry) => entry.id !== id);
+              next.imageErrors = next.imageErrors.filter((entry) => !inside(entry));
+              next.refusedInterfaceFolders.push(name);
+            } else next.terminal = next.terminal.filter((entry) => entry.id !== id);
+            next.errors = next.errors.filter((entry) => entry.kind !== kind || !inside(entry));
+            next.errors.push(folderError(kind, name, fileId, error));
+            retained.delete(`${kind}/${name}`);
+          }
+        }
         try {
           await readThemeCatalog(identity.path, identity);
         } catch (error) {

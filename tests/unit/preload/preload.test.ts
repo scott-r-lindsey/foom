@@ -2534,13 +2534,13 @@ test("theme catalog validates scan identities and folder diagnostics", async () 
     terminal: [],
     errors: [{ kind: "theme", file: "bad.json", path: "$", reason: "unsafe-file", fileId, folder }],
   });
-  for (const fileId of ["0", "511", "active"]) {
+  for (const fileId of ["0", "511", "active", "511-17", "active-0"]) {
     mock.invoke.mockResolvedValueOnce(response(fileId));
     expect((await api.listThemes()).errors[0]?.fileId).toBe(fileId);
   }
   mock.invoke.mockResolvedValueOnce(response(undefined, true));
   expect((await api.listThemes()).errors[0]?.folder).toBe(true);
-  for (const invalid of [1, "bad.json", "1000"]) {
+  for (const invalid of [1, "bad.json", "1000", "0-100", "0-01", "active-art.png"]) {
     mock.invoke.mockResolvedValueOnce(response(invalid));
     await expect(api.listThemes()).rejects.toThrow();
   }

@@ -46,8 +46,9 @@ limited to 64 KiB. Main reads through open descriptors, checks regular-file type
 and size, and rechecks file and directory identities. Main also inspects the
 theme folder again after each manifest read and refuses changes to its structure.
 Config rechecks catalog admission and the same theme folder before applying
-manifests, and the theme library rechecks catalog admission
-before publishing the results of a reload. The theme library can read
+manifests, and the theme library rechecks both the admitted folders and their
+catalogs before publishing a reload. Config reports a missing manifest while
+its theme folder remains present. The theme library can read
 a manifest symlink when its resolved target is a regular file directly inside that
 theme folder. A dangling symlink or one that points outside the folder or to a
 directory causes Foom to refuse the whole theme. Both runtime and offline
@@ -121,7 +122,8 @@ diagnostics first. It reports file rejections from the bounded directory scan
 and groups them in a separate collapsed disclosure. An inactive theme whose file
 is rejected shows only its file rejection. The disclosures show up to 100 details
 each, with the full count in the summary and the omitted detail count in the list.
-Rejected files are identified by scan position and count separately even when their displayed names coincide.
+Rejected files count separately even when their displayed names coincide.
+Multiple diagnostics for the same artwork file count once.
 The offline CLI still prints its warnings with exit status 0.
 Parser exceptions and file contents never travel to the renderer.
 

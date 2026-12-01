@@ -1030,7 +1030,8 @@ export class ConfigService {
     if (bytes === null) {
       this.forgetTheme(relative);
       if (kind === "theme") await settle(this.deps.themeBaseline.set(relative, null), undefined);
-      this.rejected.delete(relative);
+      const reason = invalid(new ThemeFolderError("theme.json", "missing-key"));
+      this.reject(relative, reason, reason);
       return;
     }
     try {

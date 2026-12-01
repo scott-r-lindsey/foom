@@ -369,6 +369,19 @@ test("validates agent manifests offline and reports malformed or mismatched plug
   });
 });
 
+test("a theme-named agent validates from both the config root and its catalog", async () => {
+  const { default: manifest } = await import("../../fixtures/agent-plugin.json");
+  const root = await fixture();
+  await put(root, "agents/theme.json", JSON.stringify({ ...manifest, id: "theme" }));
+  for (const directory of [root, join(root, "agents")]) {
+    expect(await validateConfig(directory)).toMatchObject({
+      code: 0,
+      problems: [],
+      agents: [{ id: "theme" }],
+    });
+  }
+});
+
 test("validates v2 agents offline and reports parser reasons without probing", async () => {
   const root = await fixture();
   const agents = join(root, "agents");

@@ -464,6 +464,7 @@ export async function validateConfig(
           parent,
         );
       } else if (
+        (kind === "config" || kind === "theme" || kind === "terminal-theme") &&
         hasThemeManifest(
           await boundedEntries(await directoryIdentity(absolute), themeDirectoryEntryLimit),
         )

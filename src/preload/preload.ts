@@ -450,7 +450,8 @@ const validThemeCatalog: Validator<ThemeCatalog> = shape({
       file: text,
       fileId: either(
         absent,
-        (value): value is string => text(value) && /^(?:active|0|[1-9][0-9]{0,2})$/u.test(value),
+        (value): value is string =>
+          text(value) && /^(?:active|0|[1-9][0-9]{0,2})(?:-(?:0|[1-9][0-9]?))?$/u.test(value),
       ),
       folder: either(absent, literal(true)),
       path: text,

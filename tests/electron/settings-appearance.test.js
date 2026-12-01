@@ -796,8 +796,15 @@ test("Appearance shows palette and bitmap warnings only in each theme disclosure
   const replacement = await expectArtwork(original, false);
   await writeFile(darkFile, themeText("dark", "Nightfall", "room.png"));
   const restored = await expectArtwork(replacement, true);
-  await writeFile(darkFile, themeText("dark", "Nightfall", "missing.png"));
-  await expectThemeRejection(settings, "dark/missing.png $.images.empty · image-unavailable");
+  const missingArtwork = JSON.parse(themeText("dark", "Nightfall", "missing.png"));
+  missingArtwork.images.sidebar = { file: "other-missing.png" };
+  await writeFile(darkFile, JSON.stringify(missingArtwork));
+  await expect(rejection.locator("summary")).toHaveText("2 files rejected");
+  await rejection.locator("summary").press("Enter");
+  await expect(rejection.getByRole("listitem")).toHaveText([
+    "dark/missing.png $.images.empty · image-unavailable",
+    "dark/other-missing.png $.images.sidebar · image-unavailable",
+  ]);
   await expectArtwork(restored, false, false);
 
   for (const name of await sections.getByRole("button").allTextContents()) {
@@ -880,9 +887,10 @@ test("Appearance retains known artwork warnings when a theme is deselected", asy
     "illustrated/theme.json $ · malformed-json",
     "illustrated/board.png $.images.empty · image-unavailable",
   ]);
-  await expect(rejections.locator("summary")).toHaveText("1 file rejected");
+  await expect(rejections.locator("summary")).toHaveText("2 files rejected");
   await writeFile(image, await png("#000000"));
   await expect(rejectionItems).toHaveText(["illustrated/theme.json $ · malformed-json"]);
+  await expect(rejections.locator("summary")).toHaveText("1 file rejected");
   await expect(page.locator("html")).toHaveAttribute("data-theme-bitmaps", "empty");
   assert.ok((await catalog()).activeBitmaps?.slots.empty?.[0]?.id);
 });

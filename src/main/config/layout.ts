@@ -30,7 +30,9 @@ const name = {
   maxLength: 40,
   pattern: "^[\\p{L}\\p{N} ._-]*[\\p{L}\\p{N}._-][\\p{L}\\p{N} ._-]*$",
 };
-const userTheme = "^user:[\\p{L}\\p{N}_-][\\p{L}\\p{N} ._-]{0,99}$";
+// Keep lowercase .json for saved legacy selections, as in isUserThemeId.
+const userTheme =
+  "^user:(?!.*(?:[. ]|\\.(?!json$)[jJ][sSſ][oO][nN])$)[\\p{L}\\p{N}_-][\\p{L}\\p{N} ._-]{0,99}$";
 const choice = {
   type: "object",
   additionalProperties: false,
@@ -719,6 +721,7 @@ export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
     "8d68f863ba8331514bba64c7a57288f4d532a0082226adf70e1a0a38a753a18c",
   ],
   "schemas/settings.schema.json": [
+    "80dacff8d64637871b09f10a62f006169931cfd20b587b2d35bbdc9dea604ab8",
     "076102079ca4e438f554e48813a8521f0f1a85b724ffbad31b6d20319d523e3a",
     "a1139bb152938886dba7212dc876064fb533fc1a7bbb64a4ac6ff444cc4cb9d8",
     "3a5858992c8b78a52bb2012dbfe6b5f118f4c7c216979368ba2fbc61f9e2f550",

@@ -265,7 +265,9 @@ test("manifest spelling comes from enumeration even when a case-insensitive look
     if (path === requested || path === actual) opened(path);
     return Promise.resolve();
   };
-  await f.service.refresh();
+  expect((await f.service.refresh()).rejected).toEqual([
+    { file: "themes/gallery/theme.json", reason: "$: missing-key" },
+  ]);
   await library.reload();
   expect(library.snapshot()).toMatchObject({
     interface: [],
@@ -328,6 +330,7 @@ test("Config and the catalog share one native watch per directory across 20 relo
   watch.deliver();
   await vi.waitFor(() => {
     expect(f.service.status().rejected).toEqual([
+      { file: "terminal-themes/shell/theme.json", reason: "$: missing-key" },
       { file: `${file}/theme.json`, reason: "$: malformed-json" },
     ]);
     expect(catalog.snapshot().errors).toMatchObject([
@@ -339,3 +342,86 @@ test("Config and the catalog share one native watch per directory across 20 relo
   await f.service.dispose();
   expect(subscribed()).toEqual([]);
 });
+
+test.each([
+  ["theme", "themes", "interface", "too-many-files"],
+  ["terminal-theme", "terminal-themes", "terminal", "missing-key"],
+] as const)(
+  "a later palette review cannot publish a refused %s folder",
+  async (kind, catalog, list, reason) => {
+    const f = await configFixture();
+    const text =
+      kind === "theme"
+        ? theme
+        : JSON.stringify({
+            kind,
+            name: "Terminal",
+            background: "#000000",
+            foreground: "#ffffff",
+            cursor: "#ffffff",
+            ansi: Array.from({ length: 16 }, () => "#808080"),
+          });
+    await f.write(`${catalog}/a`, text);
+    await f.write(`${catalog}/b`, text);
+    await f.service.initialize();
+    const paused = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    let delay = false;
+    const library = new ThemeLibrary(
+      f.folder,
+      undefined,
+      async (file, text, parsed) => {
+        const snapshot = await f.service.reviewTheme(file, text, parsed);
+        if (delay && file === `${catalog}/b`) {
+          paused.resolve(undefined);
+          await resume.promise;
+        }
+        if (kind === "theme" && file === `${catalog}/a` && snapshot)
+          return {
+            ...snapshot,
+            imageDiagnostics: [
+              { file: "missing.png", path: "$.images.empty", reason: "image-unavailable" },
+              {
+                file: "art.png",
+                path: "$.images.sidebar",
+                reason: "image-status-color",
+                severity: "warning",
+              },
+            ],
+          };
+        return snapshot;
+      },
+      () => f.service.activePalette(),
+      { watchFiles: false },
+    );
+    libraries.push(library);
+    await library.initialize();
+    expect(library.snapshot()[list].map(({ id }) => id)).toEqual(["user:a", "user:b"]);
+    if (kind === "theme") {
+      expect(library.snapshot().errors).toMatchObject([
+        { file: "a/art.png", reason: "image-status-color" },
+        { file: "a/missing.png", reason: "image-unavailable" },
+      ]);
+    }
+    delay = true;
+    const reload = library.reload();
+    try {
+      await paused.promise;
+      const folder = join(f.folder, catalog, "a");
+      if (reason === "too-many-files") {
+        for (let index = 0; index < 50; index++)
+          await writeFile(join(folder, `extra-${String(index)}`), "");
+      } else await rm(join(folder, "theme.json"));
+      expect((await f.service.refresh()).rejected).toEqual([
+        { file: `${catalog}/a/theme.json`, reason: `$: ${reason}` },
+      ]);
+    } finally {
+      resume.resolve(undefined);
+      await reload;
+    }
+    expect(library.snapshot()).toMatchObject({
+      [list]: [{ id: "user:b" }],
+      errors: [{ file: "a/theme.json", reason }],
+    });
+  },
+);
