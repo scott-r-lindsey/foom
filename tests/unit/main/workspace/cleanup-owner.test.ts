@@ -113,7 +113,7 @@ function fixture() {
         revalidate,
         retainBranchLock,
         autoApprove,
-        readSnapshot,
+        approvedSnapshot,
       ]: Parameters<CleanupOwnerDependencies["withWorktreeRemoval"]>
     ): Promise<boolean> => {
       const release = acquireWorktree(repository, branch ?? worktree);
@@ -126,7 +126,7 @@ function fixture() {
           confirm,
           revalidate,
           autoApprove,
-          readSnapshot,
+          approvedSnapshot,
         );
         return removed;
       } finally {
@@ -1104,6 +1104,39 @@ it("refuses an untracked snapshot that changes before group approval", async () 
   });
   expect(f.worktrees.removeWorktree).not.toHaveBeenCalled();
 });
+
+it.each(["idle", "exited session", "changed during preview shutdown"])(
+  "checks the approved group cleanup snapshot at each removal boundary: %s",
+  async (scenario) => {
+    const f = fixture();
+    if (scenario === "exited session") f.rows([row()]);
+    await f.scan();
+    f.worktrees.cleanupStatus.mockClear();
+    if (scenario === "changed during preview shutdown") {
+      f.deps.prepareWorktreeRemoval.mockImplementationOnce(() => {
+        f.worktrees.cleanupStatus.mockResolvedValue(" M saved.txt\0");
+        return Promise.resolve(() => {});
+      });
+    }
+    const deleted = vi.fn();
+    f.worktrees.removeWorktree.mockImplementation(
+      async (_repo, _path, _force, _identity, beforeRemove) => {
+        await beforeRemove?.();
+        deleted();
+      },
+    );
+    await f.run();
+    expect(f.worktrees.cleanupStatus).toHaveBeenCalledTimes(scenario === "exited session" ? 3 : 2);
+    expect(f.deps.stop).toHaveBeenCalledTimes(scenario === "exited session" ? 1 : 0);
+    if (scenario === "changed during preview shutdown") {
+      expect(deleted).not.toHaveBeenCalled();
+      expect(f.inventory().cleanup?.items[0]).toMatchObject({ state: "error" });
+    } else {
+      expect(deleted).toHaveBeenCalledOnce();
+      expect(f.inventory().cleanup?.items[0]).toMatchObject({ state: "removed" });
+    }
+  },
+);
 
 it.each([
   "clean",

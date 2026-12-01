@@ -117,10 +117,13 @@ the trusted window presents it. Only an explicit start request can create a run.
 Before deletion begins, cleanup drains all
 existing scans, including superseded scans whose results will be discarded, so
 Windows directory handles held by their Git processes cannot block removal.
-Four workers run the existing removal
-path, retaining its revalidation passes. Successful removals retain their branch
-launch locks through the ref transaction so Foom cannot recreate those branches
-while they are being deleted. Failed candidates release their locks immediately. Git removes
+Four workers run the existing removal path. For an approved group cleanup,
+the first revalidation compares a fresh snapshot with the checklist's approved
+snapshot. It repeats after session shutdown if the checkout had sessions, and
+always repeats at the final service boundary after preview shutdown. Successful
+removals retain their branch launch locks through the ref transaction so Foom
+cannot recreate those branches while they are being deleted. Failed candidates
+release their locks immediately. Git removes
 separate per-worktree admin directories and checkout indexes; these operations
 need no shared main-index write. Status disables optional index locking; merge-tree
 writes content-addressed objects. Persistence remains serialized by the service.
