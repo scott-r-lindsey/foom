@@ -162,6 +162,27 @@ current local checkout, runs the shared preview resolver and restricts the
 canonical preview root to that checkout. It loads the document in a sandboxed
 preview partition with network and JavaScript disabled and blocks navigation
 and popups. Main queues overlapping captures within a fixed bound. The board
-receives a bounded PNG capture. Missing, unsupported or
-refused documents show Preview unavailable. The preview cannot receive input
-or use Board IPC.
+receives a bounded PNG capture. If the full-resolution capture exceeds the
+byte limit, main tries a smaller PNG. Missing, unsupported or refused documents show
+Preview unavailable. The inline image cannot receive document input or use
+Board IPC.
+
+The image uses the available dialog width, with a height cap relative to the
+window. Activating it by click or keyboard opens a sandboxed preview tile in
+the requesting board. Main accepts only the decision's post and question index
+from the registered board frame and runs the same checkout and document
+validation used for the capture. The preview opens with network access off.
+An existing tile can be reused when its native view opened the requested document,
+still shows that address and is bound to the same checkout directory. Reloads of
+that document keep the same tile through scroll capture and view replacement.
+Same-document history changes cannot establish the loaded document's identity.
+Overlapping opens of the same resolved document in one board share registration
+and placement. Failed placement removes a newly registered preview and leaves
+existing previews in the registry. A preview opened from the stepper can request
+external link confirmation only while its native view is visible on the board
+after the stepper closes.
+Opening a decision preview restores the board from a maximized tile so the
+preview is reachable. Placement uses the current pane size even when the Message
+Board covers the tiles. The stepper keeps focus, its current question and the
+draft, and the window refuses incoming tile moves while the stepper is open.
+Hide reveals the board without submitting the draft.

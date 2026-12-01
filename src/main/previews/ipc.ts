@@ -136,9 +136,10 @@ export function attachPreviews(
     host.painted(id, version);
   });
   ipc.handle("preview:cover", (_event, ...args) => {
-    if (args.length !== 1 || typeof args[0] !== "boolean")
+    const [covered] = args;
+    if (args.length !== 1 || (typeof covered !== "boolean" && covered !== "decisions"))
       throw new Error("Invalid preview cover request");
-    return host.cover(args[0]);
+    return host.cover(covered);
   });
   return () => {
     for (const channel of [
