@@ -703,8 +703,9 @@ test("remote shell fixture uploads a pinned headless host and replays the same P
   assert.equal(owners.length, 1, "SSH must remain connected before the deliberate loss");
   const firstSsh = owners[0];
   assert.ok(firstSsh);
-  // A later management connection must not change which SSH owns this PTY.
-  await page.evaluate(
+  // A warm capability check uses one bounded stream and leaves the PTY owner alone.
+  const startsBefore = (await readFile(pidFile, "utf8")).trim().split("\n").length;
+  const checked = await page.evaluate(
     (codeFolder) =>
       window.desktop.hosts({
         action: "draft-preflight",
@@ -713,7 +714,9 @@ test("remote shell fixture uploads a pinned headless host and replays the same P
       }),
     path.join(remoteHome, "code"),
   );
+  assert.deepEqual(checked.preflight.artifact, { state: "pass" });
   const sshPids = (await readFile(pidFile, "utf8")).trim().split("\n");
+  assert.equal(sshPids.length, startsBefore + 1);
   assert.notEqual(Number(sshPids.at(-1)), firstSsh);
   assert.deepEqual(await fixture.sshOwners(id), [firstSsh]);
   fixture.phase("artifact verification and management connection");
