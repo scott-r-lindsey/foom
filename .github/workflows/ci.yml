@@ -224,6 +224,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.desktop_matrix_linux) }}
     env:
+      FOOM_CI_ELECTRON_BUILD_ARTIFACT_ID: ${{ needs.platform.outputs.electron_build_artifact_id }}
       FOOM_CI_ELECTRON_BUILD_RECEIPT: ${{ needs.platform.outputs.electron_build_receipt }}
       FOOM_ELECTRON_SHARD: ${{ matrix.shard }}
       FOOM_CI_ELECTRON_SUITES: ${{ needs.changes.outputs.electron_suites }}
@@ -260,7 +261,8 @@ jobs:
         timeout-minutes: 3
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v4
         with:
-          name: electron-build-${{ runner.os }}
+          # An empty selector would download all artifacts in the run.
+          artifact-ids: ${{ env.FOOM_CI_ELECTRON_BUILD_ARTIFACT_ID || 'missing' }}
           path: ${{ runner.temp }}/electron-build
       - name: Prepare Linux display and sandbox
         timeout-minutes: 3
@@ -321,6 +323,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.desktop_matrix_windows) }}
     env:
+      FOOM_CI_ELECTRON_BUILD_ARTIFACT_ID: ${{ needs.platform-windows.outputs.electron_build_artifact_id }}
       FOOM_CI_ELECTRON_BUILD_RECEIPT: ${{ needs.platform-windows.outputs.electron_build_receipt }}
       FOOM_ELECTRON_SHARD: ${{ matrix.shard }}
       FOOM_CI_ELECTRON_SUITES: ${{ needs.changes.outputs.electron_suites }}
@@ -337,6 +340,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.desktop_matrix_macos) }}
     env:
+      FOOM_CI_ELECTRON_BUILD_ARTIFACT_ID: ${{ needs.platform-macos.outputs.electron_build_artifact_id }}
       FOOM_CI_ELECTRON_BUILD_RECEIPT: ${{ needs.platform-macos.outputs.electron_build_receipt }}
       FOOM_ELECTRON_SHARD: ${{ matrix.shard }}
       FOOM_CI_ELECTRON_SUITES: ${{ needs.changes.outputs.electron_suites }}
@@ -470,6 +474,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04]
     outputs: &platform_outputs
+      electron_build_artifact_id: ${{ steps.upload-electron-build.outputs.artifact-id }}
       electron_build_receipt: ${{ steps.electron-build.outputs.electron_build_receipt }}
     steps: &platform_steps
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -506,9 +511,10 @@ jobs:
           FOOM_CI_ELECTRON_BUILD_DIR: ${{ runner.temp }}
         run: node scripts/test-temp.mjs scripts/electron-tests.mjs --pack-ci-build
       - name: Upload shared Electron build
+        id: upload-electron-build
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: electron-build-${{ runner.os }}
+          name: electron-build-${{ runner.os }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/electron-build.tar.gz
           compression-level: 0
           if-no-files-found: error
