@@ -211,6 +211,30 @@ test("Settings waits for a pending decision before showing its restored maximize
   expect(settings?.focus).toHaveBeenCalledOnce();
 });
 
+test("a Settings open expires while a trusted decision remains pending", async () => {
+  await start();
+  await invokeWindow(0, "settings:open");
+  const settings = mock.instances[1];
+  settings?.show.mockClear();
+  const decision = Promise.withResolvers<undefined>();
+  mock.pendingDecision.mockReturnValue(decision.promise);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const opening = expect(invokeWindow(0, "settings:open")).rejects.toThrow(
+      "foom-error:operation-failed",
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+    await opening;
+    expect(settings?.show).not.toHaveBeenCalled();
+    mock.pendingDecision.mockReturnValue(undefined);
+    decision.resolve(undefined);
+    await invokeWindow(0, "settings:open");
+    expect(settings?.show).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("confirmed quit preserves hidden Settings geometry and rejects the pending open", async () => {
   await start();
   mock.window.show.mockClear();

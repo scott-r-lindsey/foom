@@ -18,7 +18,9 @@ remain held. Agent and Environment editors compare the displayed argument list
 or row revision with the current applied value before replacing it. An explicit
 Settings save replaces a held file proposal for that agent and preserves held
 proposals for other agents. A conflict keeps the draft visible with the current
-saved value for review. Environment row revisions are ephemeral
+saved value for review. Environment drafts keep their edits and adopt the
+current saved row revision when the saved value changes or a conflict refreshes
+it. Environment row revisions are ephemeral
 and disclose no saved secret values. Successive edits to one Environment row
 use the revision from the preceding save's acknowledgement.
 First-run preflight stays in the board and shares appearance, local agents,

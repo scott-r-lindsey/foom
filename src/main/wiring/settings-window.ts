@@ -23,6 +23,7 @@ import type { ApplicationWiring } from "./application-wiring";
 
 const geometryFile = "settings-window.json";
 const minimum = { width: 540, height: 420 };
+const presentationDeadlineMs = 30_000;
 
 async function geometry(
   profile: string,
@@ -315,7 +316,9 @@ export async function buildSettingsWindow(
   window.on("resize", saveAfterMove);
   window.on("maximize", saveAfterMove);
   window.on("unmaximize", saveAfterMove);
+  const closed = new AbortController();
   window.once("closed", () => {
+    closed.abort();
     clearTimeout(placementTimer);
   });
   const available = () => !window.isDestroyed() && !wiring.quitPending && !wiring.quitting;
@@ -325,6 +328,30 @@ export async function buildSettingsWindow(
       wiring.pendingQuit,
       ...wiring.windowEntries().map((entry) => entry.confirmations.pendingDecision),
     ].filter((blocker) => blocker !== undefined);
+  const waitToPresent = async (initialBlockers: ReturnType<typeof presentationBlockers>) => {
+    let blockers = initialBlockers;
+    let stopWaiting = () => {};
+    const interrupted = new Promise<false>((resolve) => {
+      stopWaiting = () => {
+        resolve(false);
+      };
+    });
+    closed.signal.addEventListener("abort", stopWaiting, { once: true });
+    const timer = setTimeout(stopWaiting, presentationDeadlineMs);
+    try {
+      while (blockers.length && !window.isDestroyed()) {
+        const settled = await Promise.race([
+          Promise.allSettled(blockers).then(() => true),
+          interrupted,
+        ]);
+        if (!settled) throw new Error("Unable to open Settings");
+        blockers = presentationBlockers();
+      }
+    } finally {
+      clearTimeout(timer);
+      closed.signal.removeEventListener("abort", stopWaiting);
+    }
+  };
   const prepareToClose = () => leaveWrites ?? owner.prepareToClose(flushEdits);
   const leave = (reload?: "normal" | "force") => {
     if (transition || !available()) return transition;
@@ -534,12 +561,8 @@ export async function buildSettingsWindow(
       await loaded;
       // A decision can have started while Settings was loading, or while waiting
       // for an earlier decision. Keep the window hidden until all have settled.
-      for (
-        let blockers = presentationBlockers();
-        !window.isDestroyed() && blockers.length;
-        blockers = presentationBlockers()
-      )
-        await Promise.allSettled(blockers);
+      const blockers = presentationBlockers();
+      if (blockers.length && !window.isDestroyed()) await waitToPresent(blockers);
       if (leaveCommitted() || !available()) throw new Error("Unable to open Settings");
       if (rendererLost) throw new Error("Settings renderer unavailable");
       if (target) contents.send("settings:section", target);

@@ -6,11 +6,16 @@ import { viewStream } from "../../../fixtures/view-stream";
 import type { EnvironmentState, EnvironmentApi } from "../../../../src/shared/environment";
 
 afterEach(cleanup);
-function state(a: string, b: string): EnvironmentState {
+function state(a: string, b: string, alphaRevision?: number): EnvironmentState {
   return {
     lists: {
       all: [
-        { name: "ALPHA", value: a, secret: false },
+        {
+          name: "ALPHA",
+          value: a,
+          secret: false,
+          ...(alphaRevision === undefined ? {} : { revision: alphaRevision }),
+        },
         { name: "BETA", value: b, secret: false },
       ],
     },
@@ -93,14 +98,14 @@ test("acknowledging a sent draft preserves edits made while saving and takes oth
     expect(source.saveEnvironment).toHaveBeenCalledOnce();
   });
   act(() => {
-    push(state("a1", "b0"));
+    push(state("a1", "b0", 1));
   });
   fireEvent.change(alpha, { target: { value: "a2" } });
   act(() => {
-    push(state("a1", "b1"));
+    push(state("a3", "b1", 2));
   });
   await act(async () => {
-    reply.resolve(state("a1", "b0"));
+    reply.resolve(state("a1", "b0", 1));
     await reply.promise;
   });
   expect(screen.getByLabelText("ALPHA value")).toHaveProperty("value", "a2");
@@ -110,6 +115,7 @@ test("acknowledging a sent draft preserves edits made while saving and takes oth
     expect(source.saveEnvironment).toHaveBeenLastCalledWith({
       scope: "all",
       previous: "ALPHA",
+      revision: 2,
       name: "ALPHA",
       value: "a2",
       secret: false,

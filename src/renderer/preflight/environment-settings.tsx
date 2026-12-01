@@ -124,17 +124,22 @@ export function EnvironmentSettings({
       const next = drafts(state);
       if (selectedScope && !next[selectedScope]) next[selectedScope] = [];
       if (!previous) return next;
+      const savedName = (row: Draft) =>
+        row.saved === null ? null : foldName(row.saved, state.windows);
       for (const scope of new Set([...Object.keys(next), ...Object.keys(previous)])) {
         const savedRows = rowsFor(next, scope);
         const oldRows = rowsFor(previous, scope);
-        const savedNames = new Set(savedRows.map((row) => row.saved));
+        const savedNames = new Set(savedRows.map(savedName));
         next[scope] = [
           ...savedRows.map((row) => {
-            const old = oldRows.find((entry) => entry.saved === row.saved);
-            return old?.dirty ? old : old ? { ...row, key: old.key } : row;
+            const old = oldRows.find((entry) => savedName(entry) === savedName(row));
+            if (!old) return row;
+            return old.dirty
+              ? { ...old, saved: row.saved, revision: row.revision }
+              : { ...row, key: old.key };
           }),
           ...oldRows.filter(
-            (row) => row.saved === null || (row.dirty && !savedNames.has(row.saved)),
+            (row) => row.saved === null || (row.dirty && !savedNames.has(savedName(row))),
           ),
         ];
       }
@@ -217,11 +222,8 @@ export function EnvironmentSettings({
             entry.name.trim() !== sent.name ||
             entry.value !== sent.value ||
             entry.secret !== sent.secret;
-          const ownRevision = rowsFor(reply.lists, scope).find(
-            (entry) => fold(entry.name) === fold(sent.name),
-          )?.revision;
           return newer
-            ? { ...entry, saved: row.name, revision: ownRevision }
+            ? { ...entry, saved: row.name, revision: row.revision }
             : { ...draft(row), key: entry.key };
         }
         const existing = kept.find(
@@ -231,7 +233,7 @@ export function EnvironmentSettings({
             entry.saved !== null &&
             fold(entry.saved) === fold(row.name),
         );
-        if (existing) return existing;
+        if (existing) return { ...existing, saved: row.name, revision: row.revision };
         // Keep keys, so a focused row is not remounted when another row saves.
         const same = kept.find(
           (entry) =>
@@ -266,6 +268,29 @@ export function EnvironmentSettings({
     return "";
   };
 
+  const reportRowError = async (scope: EnvironmentScope, row: Draft, caught: unknown) => {
+    if (applicationErrorCode(caught) === "settings-edit-conflict") {
+      const latest = await source.environmentState().catch(() => undefined);
+      if (latest) {
+        const current = rowsFor(latest.lists, scope).find(
+          (entry) => row.saved !== null && fold(entry.name) === fold(row.saved),
+        );
+        const savedValue = current
+          ? current.secret
+            ? "Saved value is secret."
+            : `Saved value: ${current.value ?? ""}`
+          : "The saved variable was removed.";
+        update(scope, row.key, {
+          saved: current?.name ?? null,
+          revision: current?.revision,
+          error: `${message(caught)} ${savedValue}`,
+        });
+        return;
+      }
+    }
+    update(scope, row.key, { error: message(caught) });
+  };
+
   const saveRow = async (scope: EnvironmentScope, row: Draft): Promise<SavedRow | undefined> => {
     const name = row.name.trim();
     if (!name && !row.value) {
@@ -286,7 +311,7 @@ export function EnvironmentSettings({
         );
         saved();
       } catch (caught) {
-        update(scope, row.key, { error: message(caught) });
+        await reportRowError(scope, row, caught);
       }
       return;
     }
@@ -305,34 +330,7 @@ export function EnvironmentSettings({
       const savedRow = rowsFor(next.lists, scope).find((entry) => fold(entry.name) === fold(name));
       return savedRow && { saved: savedRow.name, revision: savedRow.revision };
     } catch (caught) {
-      if (applicationErrorCode(caught) === "settings-edit-conflict") {
-        const latest = await source.environmentState().catch(() => undefined);
-        const current =
-          latest &&
-          rowsFor(latest.lists, scope).find(
-            (entry) => row.saved !== null && fold(entry.name) === fold(row.saved),
-          );
-        if (current) {
-          const savedValue = current.secret
-            ? "Saved value is secret."
-            : `Saved value: ${current.value ?? ""}`;
-          update(scope, row.key, {
-            saved: current.name,
-            revision: current.revision,
-            error: `${message(caught)} ${savedValue}`,
-          });
-          return;
-        }
-        if (latest) {
-          update(scope, row.key, {
-            saved: null,
-            revision: undefined,
-            error: `${message(caught)} The saved variable was removed.`,
-          });
-          return;
-        }
-      }
-      update(scope, row.key, { error: message(caught) });
+      await reportRowError(scope, row, caught);
     }
   };
 

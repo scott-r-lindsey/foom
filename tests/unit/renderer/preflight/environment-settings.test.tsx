@@ -250,6 +250,40 @@ test("import offers main's candidates and adds only the picked ones", async () =
   expect((await screen.findByRole("alert")).textContent).toBe("Unable to update settings.");
 });
 
+test("a dirty proxy uses the imported revision and refreshes again if removal conflicts", async () => {
+  const proxy = (value: string, revision: number) =>
+    state({ all: [{ name: "HTTP_PROXY", value, secret: false, revision }] });
+  const api = source(proxy("http://original.test", 1));
+  api.readShellEnvironment.mockResolvedValue([
+    { name: "HTTP_PROXY", display: "http://imported.test", status: "replaces" },
+  ]);
+  api.importEnvironment.mockResolvedValue(proxy("http://imported.test", 2));
+  const field = await screen.findByLabelText("HTTP_PROXY value");
+  fireEvent.change(field, { target: { value: "invalid proxy" } });
+  fireEvent.click(screen.getByRole("button", { name: "Import from login shell" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /HTTP_PROXY/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Add selected" }));
+  await waitFor(() => {
+    expect(screen.queryByRole("group", { name: "Import from login shell" })).toBeNull();
+  });
+  expect(field).toHaveProperty("value", "invalid proxy");
+
+  api.removeEnvironment.mockRejectedValueOnce(new Error("foom-error:settings-edit-conflict"));
+  api.environmentState.mockResolvedValue(proxy("http://latest.test", 3));
+  const remove = screen.getByRole("button", { name: "Remove HTTP_PROXY" });
+  fireEvent.click(remove);
+  expect(api.removeEnvironment).toHaveBeenLastCalledWith("all", "HTTP_PROXY", 2);
+  await screen.findByText(/Saved value: http:\/\/latest\.test/);
+  expect(field).toHaveProperty("value", "invalid proxy");
+
+  api.removeEnvironment.mockResolvedValueOnce(state());
+  fireEvent.click(remove);
+  expect(api.removeEnvironment).toHaveBeenLastCalledWith("all", "HTTP_PROXY", 3);
+  await waitFor(() => {
+    expect(screen.queryByLabelText("HTTP_PROXY value")).toBeNull();
+  });
+});
+
 test("reports a failed load and refuses secrets without a keychain", async () => {
   const api = {
     environmentState: vi.fn().mockRejectedValue(new Error("Unavailable")),

@@ -197,6 +197,44 @@ test("Settings drains rapid edits to one Environment row when closing", async (c
   await expect(value()).toHaveValue("second");
 });
 
+test("Environment can remove a saved proxy after importing over its invalid draft", async (context) => {
+  const imported = "http://imported-proxy.test:8080";
+  const app = await launchApp(context, { fixture: "empty-board", env: { HTTP_PROXY: imported } });
+  const board = await boardPage(app);
+  const settings = await openSettings(app, board, "environment");
+  await settings.evaluate(() =>
+    window.desktop.saveEnvironment({
+      scope: "all",
+      previous: null,
+      name: "HTTP_PROXY",
+      value: "http://saved-proxy.test:8080",
+      secret: false,
+    }),
+  );
+  const value = settings.getByLabel("HTTP_PROXY value", { exact: true });
+  await expect(value).toHaveValue("http://saved-proxy.test:8080");
+  await value.fill("invalid proxy");
+  await expect(settings.getByRole("alert")).toHaveText(
+    "Must be an http://, https:// or socks5:// URL",
+  );
+  await settings.getByRole("button", { name: "Import from login shell", exact: true }).click();
+  const picker = settings.getByRole("group", { name: "Import from login shell" });
+  await picker.getByRole("checkbox", { name: /HTTP_PROXY.*replaces yours/ }).check();
+  await picker.getByRole("button", { name: "Add selected", exact: true }).click();
+  await expect(picker).toHaveCount(0);
+  const savedProxy = () =>
+    settings.evaluate(
+      async () =>
+        (await window.desktop.environmentState()).lists.all.find((row) => row.name === "HTTP_PROXY")
+          ?.value,
+    );
+  assert.equal(await savedProxy(), imported);
+  await expect(value).toHaveValue("invalid proxy");
+  await settings.getByRole("button", { name: "Remove HTTP_PROXY", exact: true }).click();
+  await expect(value).toHaveCount(0);
+  assert.equal(await savedProxy(), undefined);
+});
+
 test("Settings uses the board's keypad zoom shortcuts", async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
   const board = await boardPage(app);
@@ -402,7 +440,10 @@ test("Settings opens a fresh window after closing during a deferred open", async
         ),
       section,
     );
-  const first = opening("appearance");
+  let firstResult;
+  const first = opening("appearance").then((result) => {
+    firstResult = result;
+  });
   await expect.poll(requests).toEqual(["appearance"]);
   await app.evaluate(({ BrowserWindow }, url) => {
     BrowserWindow.getAllWindows()
@@ -410,11 +451,14 @@ test("Settings opens a fresh window after closing during a deferred open", async
       .close();
   }, settingsUrl);
   await expect.poll(() => settings.isClosed()).toBe(true);
+  await expect.poll(() => firstResult).toBe("rejected");
+  await expect(confirmation.getByRole("heading", { name: "Open this link?" })).toBeVisible();
   const second = opening("terminal");
   await expect.poll(requests).toEqual(["appearance", "terminal"]);
   await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
   await link;
-  assert.deepEqual(await Promise.all([first, second]), ["rejected", "shown"]);
+  await first;
+  assert.equal(await second, "shown");
   const reopened = await settingsPage(app);
   await expect(reopened.getByRole("heading", { name: "Terminal", exact: true })).toBeVisible();
   assert.equal(
