@@ -19,6 +19,10 @@ const capture = vi.hoisted(() => ({
       resize?: (size: { width: number; height: number }) => { toDataURL: () => string };
     }>
   >(),
+  invalidate: vi.fn<() => void>(),
+  isDestroyed: vi.fn(() => false),
+  once: vi.fn<(event: string, handler: () => void) => void>(),
+  off: vi.fn<(event: string, handler: unknown) => void>(),
   destroy: vi.fn(),
   unhandle: vi.fn(),
   documentUrl: vi.fn(),
@@ -33,6 +37,10 @@ vi.mock("electron", () => ({
       on: capture.on,
       loadURL: capture.load,
       capturePage: capture.page,
+      isDestroyed: capture.isDestroyed,
+      invalidate: capture.invalidate,
+      once: capture.once,
+      off: capture.off,
     };
     isDestroyed = () => false;
     destroy = capture.destroy;
@@ -186,6 +194,7 @@ it("captures a contained read-only preview and releases the native window and pr
     capture.load.mockRejectedValueOnce(new Error("initial load failed"));
     expect(await render(root, "preview.html")).toBeNull();
     capture.page.mockResolvedValueOnce({ isEmpty: () => true, toDataURL: () => "" });
+    capture.isDestroyed.mockReturnValueOnce(false).mockReturnValueOnce(true);
     expect(await render(root, "preview.html")).toBeNull();
     const oversized = "x".repeat(2 * 1024 * 1024 + 1);
     const resize = vi.fn(() => ({ toDataURL: (): string => "data:image/png;base64,AA==" }));
@@ -203,6 +212,49 @@ it("captures a contained read-only preview and releases the native window and pr
     expect(await render(root, "preview.html")).toBeNull();
     expect(capture.destroy).toHaveBeenCalledTimes(6);
     expect(capture.unhandle).toHaveBeenCalledTimes(6);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("waits for paint before recopying a missing surface, including a paint during a pending copy", async () => {
+  const root = await mkdtemp(join(tmpdir(), "foom-decision-paint-"));
+  try {
+    await writeFile(join(root, "preview.html"), "<p>Review this</p>");
+    const frame = { isEmpty: () => false, toDataURL: () => "data:image/png;base64,AQ==" };
+    const surface = Promise.withResolvers<typeof frame>();
+    const copying = Promise.withResolvers<undefined>();
+    capture.page
+      .mockRejectedValueOnce(new Error("Current display surface not available for capture"))
+      .mockImplementationOnce(() => {
+        copying.resolve(undefined);
+        return surface.promise;
+      })
+      .mockResolvedValueOnce(frame);
+    const invalidate = Promise.withResolvers<undefined>();
+    capture.invalidate.mockImplementationOnce(() => {
+      invalidate.resolve(undefined);
+    });
+    const render = decisionPreview();
+    const pending = render(root, "preview.html");
+    await invalidate.promise;
+    const paint = capture.on.mock.calls.findLast(([event]) => event === "paint")?.[1];
+    expect(paint).toBeDefined();
+    paint?.();
+    await copying.promise;
+    paint?.();
+    surface.reject(new Error("Frame Gone"));
+    await expect(pending).resolves.toBe(frame.toDataURL());
+    expect(capture.off).toHaveBeenCalledWith("paint", paint);
+    expect(capture.off).toHaveBeenCalledWith("destroyed", paint);
+
+    // The existing deadline destroys an unpainted window and releases the queue.
+    capture.page.mockRejectedValueOnce(new Error("No surface"));
+    capture.invalidate.mockImplementationOnce(() => {
+      capture.isDestroyed.mockReturnValueOnce(true);
+      capture.once.mock.lastCall?.[1]();
+    });
+    await expect(render(root, "preview.html")).resolves.toBeNull();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

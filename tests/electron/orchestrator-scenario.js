@@ -1024,6 +1024,22 @@ process.stdout.write("FOOM_AGENT_READY`,
       );
       await expect(pill(3)).not.toBeFocused();
       await screenshot("pill", base);
+      if (base === "light") {
+        // Exercise the missing-surface path against the known pixel below.
+        await app.evaluate(({ app }) => {
+          globalThis.refusedDecisionCopy = false;
+          app.once("browser-window-created", (_event, window) => {
+            const contents = window.webContents;
+            if (!contents.isOffscreen()) return;
+            const capture = contents.capturePage;
+            contents.capturePage = () => {
+              contents.capturePage = capture;
+              globalThis.refusedDecisionCopy = true;
+              return Promise.reject(new Error("Current display surface not available for capture"));
+            };
+          });
+        });
+      }
       await pill(3).click();
       await expect(pill(3)).toBeHidden();
       await expect(
@@ -1071,6 +1087,8 @@ process.stdout.write("FOOM_AGENT_READY`,
         [38, 70, 120, 255],
         "Contained HTML stayed on the original page with JavaScript disabled",
       );
+      if (base === "light")
+        assert.equal(await app.evaluate(() => globalThis.refusedDecisionCopy), true);
       await expect(dialog.locator("iframe, webview, a")).toHaveCount(0);
       await screenshot("preview", base);
       await dialog.getByRole("radio", { name: /Approve screenshots/ }).check();

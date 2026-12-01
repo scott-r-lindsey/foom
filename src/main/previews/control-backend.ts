@@ -108,6 +108,38 @@ export function decisionPreviewPlacement(
   };
 }
 
+async function captureDecisionFrame(
+  contents: Electron.WebContents,
+): Promise<Electron.NativeImage | null> {
+  let wake: (() => void) | undefined;
+  const changed = () => wake?.();
+  contents.on("paint", changed);
+  contents.once("destroyed", changed);
+  try {
+    let requestedPaint = false;
+    while (!contents.isDestroyed()) {
+      // Arm before copying: a compositor frame may arrive during the native call.
+      const nextPaint = new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+      const image = await contents.capturePage().catch(() => null);
+      if (image && !image.isEmpty()) return image;
+      if (contents.isDestroyed()) break;
+      if (!requestedPaint) {
+        requestedPaint = true;
+        contents.invalidate();
+      }
+      // Invalidation can replay the previous backing bitmap. A paint wakes
+      // the next copy of the current document's surface.
+      await nextPaint;
+    }
+    return null;
+  } finally {
+    contents.off("paint", changed);
+    contents.off("destroyed", changed);
+  }
+}
+
 /** Only this raster leaves the preview partition. The board never embeds active content. */
 export function decisionPreview() {
   let pending = 0;
@@ -154,8 +186,8 @@ export function decisionPreview() {
         setDocumentUrl(url);
         await contents.loadURL(url);
         if (navigation.refused) return null;
-        const image = await contents.capturePage();
-        if (image.isEmpty()) return null;
+        const image = await captureDecisionFrame(contents);
+        if (!image) return null;
         const png = image.toDataURL();
         if (png.length <= DECISION_PNG_LIMIT) return png;
         const { width, height } = image.getSize();

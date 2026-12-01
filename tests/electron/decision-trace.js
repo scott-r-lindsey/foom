@@ -47,9 +47,21 @@ async function startPreviewTrace(app, page) {
         const capture = contents.capturePage.bind(contents);
         contents.capturePage = async (...args) => {
           record("capture");
-          const result = await capture(...args);
-          record(result.isEmpty() ? "empty" : "image");
-          return result;
+          try {
+            const result = await capture(...args);
+            record(result.isEmpty() ? "empty" : "image");
+            return result;
+          } catch (error) {
+            record(
+              error.message === "Current display surface not available for capture"
+                ? "surface unavailable"
+                : "copy rejected",
+            );
+            contents.once("paint", (_event, _rect, image) =>
+              record(image.isEmpty() ? "empty paint" : "paint"),
+            );
+            throw error;
+          }
         };
       };
       app.on("browser-window-created", trace);
