@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { MARKDOWN_CSP } from "../../../../src/main/previews/policy";
-import { mkdir, rename, symlink, unlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, rename, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DialogContent } from "../../../../src/shared/confirmation";
 import { expect, test, vi } from "vitest";
@@ -286,6 +286,41 @@ test("a decision preview can request external confirmation only after it is visi
     await f.host.dispose(false);
   }
 });
+
+test.each(["move", "restart"])(
+  "a decision preview still defers external confirmation until visible after a %s",
+  async (transition) => {
+    const source = await fixture();
+    const confirm = vi.fn(() => Promise.resolve(false));
+    const target = await fixture(confirm);
+    const id = await source.host.open(source.root, "a.html", "decision");
+    try {
+      if (transition === "move") {
+        await source.host.moveTo(id, target.host);
+      } else {
+        await source.host.dispose(true);
+        await copyFile(join(source.root, "registry.json"), join(target.root, "registry.json"));
+        await target.host.restore();
+      }
+      target.host.bounds(id, { x: 0, y: 0, width: 100, height: 100, visible: true });
+      const contents = fake.views.at(-1)?.webContents;
+      const popup = contents?.setWindowOpenHandler.mock.lastCall?.[0];
+      if (!contents || !popup) throw new Error("Missing decision view");
+      const url = "https://example.com/decision";
+      expect(target.window.contentView.addChildView).not.toHaveBeenCalled();
+      expect(popup({ url })).toEqual({ action: "deny" });
+      expect(confirm).not.toHaveBeenCalled();
+
+      contents.emit("did-finish-load");
+      expect(target.window.contentView.addChildView).toHaveBeenCalledOnce();
+      expect(popup({ url })).toEqual({ action: "deny" });
+      expect(confirm).toHaveBeenCalledOnce();
+    } finally {
+      await target.host.dispose(true);
+      await source.host.dispose(false);
+    }
+  },
+);
 test("network needs disclosure, updates both policies, reloads and persists only off", async () => {
   const confirm = vi.fn(() => Promise.resolve(false));
   const f = await fixture(confirm);

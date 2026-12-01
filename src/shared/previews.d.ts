@@ -7,6 +7,7 @@ export interface PreviewRecord {
   relativePath: string;
   network: boolean;
   bundled?: "manual";
+  decisionOpened?: true;
   agentOpened?: true;
   openedBy?: { terminalId: string; agent: string };
 }

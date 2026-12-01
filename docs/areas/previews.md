@@ -74,8 +74,9 @@ builds. Window opens and redirects are prevented. Eligible external URLs (`https
 URL before main calls `shell.openExternal`. Navigation requests use this same
 path even without a user gesture. Foom drops preview requests to open external
 links while a decision stepper covers the board. A preview opened by the stepper
-must also be attached and visible to request confirmation. A per-preview pending guard drops overlapping
-requests; close aborts pending review and revokes any later answer. Page navigation
+must also be attached and visible to request confirmation. The preview registry
+retains this restriction across board moves and restarts. A per-preview pending
+guard drops overlapping requests; close aborts pending review and revokes any later answer. Page navigation
 allows same-origin Markdown and HTML, plus supported raster images in the main frame.
 
 Markdown responses embed the source as inert JSON with every `<` escaped, then run

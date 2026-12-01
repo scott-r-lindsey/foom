@@ -29,7 +29,6 @@ export class PreviewHost {
   private disposal: Promise<void> | undefined;
   private readonly tiled = new Set<string>();
   private readonly hosted = new Map<string, HostedPreview>();
-  private readonly decisionRecords = new WeakSet<PreviewRecord>();
   private readonly confirmations = new Map<string, AbortController>();
   get watcherCount(): number {
     return this.lifecycle.watcherCount;
@@ -191,7 +190,7 @@ export class PreviewHost {
     if (this.closed()) throw new Error("Preview host closed");
     const agent = typeof source === "object" ? source : undefined;
     const record = this.registry.add(root.path, relativePath, agent?.id);
-    if (source === "decision") this.decisionRecords.add(record);
+    if (source === "decision") record.decisionOpened = true;
     if (agent) {
       record.agentOpened = true;
       if (agent.openedBy) record.openedBy = agent.openedBy;
@@ -371,7 +370,7 @@ export class PreviewHost {
     entry: HostedPreview,
     url: string,
   ): Promise<void> {
-    const decision = this.decisionRecords.has(record);
+    const decision = record.decisionOpened === true;
     if (
       !this.canReviewExternal(entry, decision) ||
       (decision && !entry.view.getVisible()) ||

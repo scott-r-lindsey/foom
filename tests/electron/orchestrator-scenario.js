@@ -778,7 +778,10 @@ process.stdout.write("FOOM_AGENT_READY`,
     await expect.poll(async () => (await previewViewState(app, reopenedId)).visible).toBe(true);
     await pollPreviewContents(app, reopenedId, "location.pathname").toBe("/document.html");
     await pollPreviewContents(app, firstId, "document.body.textContent.trim()").toBe("Navigated");
-    await documentTiles.last().getByRole("button", { name: "Close", exact: true }).click();
+    await movePreviewTile(app, page, reopenedId, async (target) => {
+      await pollPreviewContents(app, reopenedId, "window.attemptedPopup").toBe(true);
+      await expect(target.locator(".board-confirmation-scrim:popover-open")).toHaveCount(0);
+    });
 
     const previousFontSize = await page.evaluate(
       async () => (await window.desktop.setupState()).settings.terminalFontSize,
