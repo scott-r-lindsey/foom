@@ -527,12 +527,34 @@ const hostVersion: Validator<string> = (value): value is string =>
   value.length <= 128;
 const hostAgentId: Validator<string> = (value): value is string =>
   typeof value === "string" && !/\p{Cc}/u.test(value) && /^[a-z][a-z0-9-]{0,63}$/u.test(value);
-const hostNickname: Validator<string> = (value): value is string =>
-  typeof value === "string" &&
-  value.length >= 1 &&
-  value.length <= 40 &&
-  value === value.trim() &&
-  /^[\p{L}\p{N} ._-]+$/u.test(value);
+// Match the stored nickname rules in shared/registered-hosts.ts. The sandboxed
+// bridge validates replies inline and leaves nickname writes to main.
+const nicknameGraphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
+const nicknameEmoji = new RegExp(
+  String.raw`^(?:\p{Basic_Emoji}|\p{Emoji_Keycap_Sequence}|\p{RGI_Emoji_ZWJ_Sequence})$`,
+  "v",
+);
+const hostNickname: Validator<string> = (value): value is string => {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 1024 ||
+    value !== value.trim() ||
+    (value.includes("  ") && !(value.length <= 40 && /^[\p{L}\p{N} ._-]+$/u.test(value)))
+  )
+    return false;
+  let count = 0;
+  for (const { segment } of nicknameGraphemes.segment(value)) {
+    if (++count > 40) return false;
+    if (
+      /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]+$/u.test(segment) &&
+      !/[\p{Default_Ignorable_Code_Point}\u2800]/u.test(segment)
+    )
+      continue;
+    if (!nicknameEmoji.test(segment)) return false;
+  }
+  return true;
+};
 const validHostFailure = literal(
   "unreachable",
   "host-key-unknown",

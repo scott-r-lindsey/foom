@@ -39,16 +39,61 @@ export function codeFolder(value: unknown): value is string {
     !value.includes("//")
   );
 }
-/** Names are literal display data, bounded like interface theme names. */
-export function hostNickname(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length >= 1 &&
-    value.length <= 40 &&
-    value === value.trim() &&
-    /^[\p{L}\p{N} ._-]+$/u.test(value)
-  );
+const nicknameGraphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
+const MAX_NICKNAME_UTF16 = 1024;
+const visibleGrapheme = /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]+$/u;
+const invisibleNicknameCharacter = /[\p{Default_Ignorable_Code_Point}\u2800]/u;
+// These emoji properties admit ZWJ and VS16 without admitting format tags.
+const emojiGrapheme = new RegExp(
+  String.raw`^(?:\p{Basic_Emoji}|\p{Emoji_Keycap_Sequence}|\p{RGI_Emoji_ZWJ_Sequence})$`,
+  "v",
+);
+
+function legacyHostName(value: string): boolean {
+  return value.length <= 40 && value === value.trim() && /^[\p{L}\p{N} ._-]+$/u.test(value);
 }
+
+function validNickname(value: unknown, stored: boolean): value is string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > MAX_NICKNAME_UTF16 ||
+    value !== value.trim() ||
+    (value.includes("  ") && !(stored && legacyHostName(value)))
+  )
+    return false;
+  let count = 0;
+  for (const { segment } of nicknameGraphemes.segment(value)) {
+    if (
+      ++count > 40 ||
+      (!(visibleGrapheme.test(segment) && !invisibleNicknameCharacter.test(segment)) &&
+        !emojiGrapheme.test(segment))
+    )
+      return false;
+  }
+  return true;
+}
+
+/** New nicknames are bounded literal display data, including in trusted confirmations. */
+export function hostNickname(value: unknown): value is string {
+  return validNickname(value, false);
+}
+
+function foldHostName(value: string): string {
+  // Unicode NFKC_Casefold (DerivedNormalizationProps.txt). Fold each decomposed
+  // code point independently to avoid contextual lowercasing of Greek sigma.
+  const decomposed = value.normalize("NFKD").replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+  return Array.from(decomposed, (character) => {
+    if (character === "ı") return character;
+    if (character === "ẞ") return "ss";
+    // Cherokee folds to uppercase for Unicode's case-folding stability.
+    if (/\p{Script=Cherokee}/u.test(character)) return character.toUpperCase();
+    return character.toUpperCase().toLowerCase();
+  })
+    .join("")
+    .normalize("NFC");
+}
+
 export function hostDisplayName(entry: Pick<RegisteredHost, "host" | "nickname">): string {
   const hostname = entry.host.slice(entry.host.lastIndexOf("@") + 1);
   return (
@@ -62,18 +107,30 @@ export function hostNicknameError(
   nickname: string,
 ): string | undefined {
   if (nickname !== "" && !hostNickname(nickname))
-    return "Use 1–40 letters, numbers, spaces, dots, hyphens or underscores";
+    return "Use 1–40 visible characters. Use single spaces within the name.";
+  return hostNameInUse(hosts, host, nickname, false) ? "Name already used" : undefined;
+}
+
+function hostNameInUse(
+  hosts: readonly RegisteredHost[],
+  host: string,
+  nickname: string,
+  stored: boolean,
+): boolean {
   const name = nickname || hostDisplayName({ host });
-  if (
-    hosts.some(
-      (entry) =>
-        entry.host !== host &&
-        (nickname !== "" || entry.nickname !== undefined) &&
-        hostDisplayName(entry).toLowerCase() === name.toLowerCase(),
-    )
-  )
-    return "Name already used";
-  return undefined;
+  const folded = foldHostName(name);
+  return hosts.some((entry) => {
+    if (entry.host === host || (nickname === "" && entry.nickname === undefined)) return false;
+    const other = hostDisplayName(entry);
+    if (foldHostName(other) !== folded) return false;
+    // Keep pairs that could coexist before compatibility folding was introduced.
+    return !(
+      stored &&
+      (!nickname || legacyHostName(nickname)) &&
+      (entry.nickname === undefined || legacyHostName(entry.nickname)) &&
+      other.toLowerCase() !== name.toLowerCase()
+    );
+  });
 }
 export function registeredHosts(value: unknown): value is RegisteredHost[] {
   return (
@@ -84,13 +141,13 @@ export function registeredHosts(value: unknown): value is RegisteredHost[] {
         record(entry) &&
         keys(entry, ["host", "codeFolder", "nickname", "observation"]) &&
         (entry["observation"] === undefined || hostObservation(entry["observation"])) &&
-        (entry["nickname"] === undefined || hostNickname(entry["nickname"])) &&
+        (entry["nickname"] === undefined || validNickname(entry["nickname"], true)) &&
         hostAlias(entry["host"]) &&
         codeFolder(entry["codeFolder"]),
     ) &&
     new Set(value.map((entry: RegisteredHost) => entry.host)).size === value.length &&
     value.every(
-      (entry: RegisteredHost) => !hostNicknameError(value, entry.host, entry.nickname ?? ""),
+      (entry: RegisteredHost) => !hostNameInUse(value, entry.host, entry.nickname ?? "", true),
     )
   );
 }

@@ -1096,13 +1096,15 @@ test("Hosts authorizes SSH hosts and validates nicknames without remote calls", 
 }, async (context) => {
   const { app, page, card, navigation, calls } = await hostsFixture(context, true);
   const nicknameCapture = (name) => captureHosts(app, page, `nickname-${name}`);
+  const nickname = "Build/gpu (🦖 👩🏽‍💻)";
+  const rename = card.getByRole("button", { name: `Rename ${nickname}`, exact: true });
   await nicknameCapture("default");
   const beforeRename = (await readFile(calls, "utf8")).split("\n").filter(Boolean).length;
   await card.getByRole("button", { name: "Rename fixture-cloud", exact: true }).click();
-  await card.getByLabel("Host nickname", { exact: true }).fill("Build box");
+  await card.getByLabel("Host nickname", { exact: true }).fill(nickname);
   await nicknameCapture("editing");
   await card.getByRole("button", { name: "Save name", exact: true }).click();
-  await expect(card.getByRole("button", { name: "Rename Build box", exact: true })).toBeVisible();
+  await expect(rename).toBeVisible();
   assert.equal((await readFile(calls, "utf8")).split("\n").filter(Boolean).length, beforeRename);
   await expect(card.getByText("fixture-cloud", { exact: true })).toBeVisible();
   await nicknameCapture("renamed");
@@ -1120,7 +1122,7 @@ test("Hosts authorizes SSH hosts and validates nicknames without remote calls", 
   await expect(
     otherCard.getByRole("button", { name: "Rename fixture-cloud", exact: true }),
   ).toBeVisible();
-  await card.getByRole("button", { name: "Rename Build box", exact: true }).click();
+  await rename.click();
   await card.getByLabel("Host nickname", { exact: true }).fill("");
   await expect(card.getByRole("alert")).toHaveText("Name already used");
   await expect(card.getByRole("button", { name: "Save name", exact: true })).toBeDisabled();
@@ -1132,25 +1134,36 @@ test("Hosts authorizes SSH hosts and validates nicknames without remote calls", 
           (host) => host.host === "fixture-cloud",
         ).nickname,
     ),
-    "Build box",
+    nickname,
   );
   await nicknameCapture("reset-collision");
   await card.getByRole("button", { name: "Cancel", exact: true }).click();
   await otherCard.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(otherCard).toHaveCount(0);
 
-  await card.getByRole("button", { name: "Rename Build box", exact: true }).click();
-  await card.getByLabel("Host nickname", { exact: true }).fill("<invalid>");
+  await rename.click();
+  const bidiName = "build\u202egpu";
+  await card.getByLabel("Host nickname", { exact: true }).fill(bidiName);
+  await expect(card.getByRole("alert")).toHaveText(
+    "Use 1–40 visible characters. Use single spaces within the name.",
+  );
   await expect(card.getByRole("button", { name: "Save name", exact: true })).toBeDisabled();
+  await assert.rejects(
+    page.evaluate(
+      (nickname) => window.desktop.hosts({ action: "rename", host: "fixture-cloud", nickname }),
+      bidiName,
+    ),
+    /foom-error:operation-failed/,
+  );
   await nicknameCapture("invalid");
   await card.getByLabel("Host nickname", { exact: true }).press("Escape");
   await navigation.getByRole("button", { name: "Repositories", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Build box", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: nickname, exact: true })).toBeVisible();
   await nicknameCapture("repositories");
   await navigation.getByRole("button", { name: "Hosts", exact: true }).click();
   await expect(card.getByRole("button", { name: "Check capabilities", exact: true })).toBeEnabled();
-  await expect(card.getByRole("button", { name: "Rename Build box", exact: true })).toBeVisible();
-  await card.getByRole("button", { name: "Rename Build box", exact: true }).click();
+  await expect(rename).toBeVisible();
+  await rename.click();
   await card.getByLabel("Host nickname", { exact: true }).fill("");
   await card.getByLabel("Host nickname", { exact: true }).press("Enter");
   await expect(

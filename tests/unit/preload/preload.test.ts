@@ -1490,7 +1490,7 @@ test("host bridge validates every nested fact and strips undeclared host data", 
       {
         host: "worker",
         registrationId: hostRegistrationId,
-        nickname: "Build box",
+        nickname: "Build/gpu 👩🏽‍💻",
         codeFolder: facts.codeFolder,
         setupAgent: { id: "setup-id", name: "Codex" },
         result,
@@ -1534,17 +1534,19 @@ test("host bridge validates every nested fact and strips undeclared host data", 
         { repository: "/local/repo", host: "git@forge.test", protocol: "ssh", port: 22 },
       ],
     },
-    {
-      ...value,
-      hosts: [
-        {
-          host: "worker",
-          registrationId: hostRegistrationId,
-          codeFolder: facts.codeFolder,
-          nickname: "<invalid>",
-        },
-      ],
-    },
+    ...["a\u202eb", "a\u200db", "🦖  build", "👩🏽‍💻".repeat(41), `a${"\u0301".repeat(1024)}`].map(
+      (nickname) => ({
+        ...value,
+        hosts: [
+          {
+            host: "worker",
+            registrationId: hostRegistrationId,
+            codeFolder: facts.codeFolder,
+            nickname,
+          },
+        ],
+      }),
+    ),
     {
       ...value,
       hosts: [
