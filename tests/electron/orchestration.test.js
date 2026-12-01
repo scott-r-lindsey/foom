@@ -23,6 +23,13 @@ test("console pairing requires trusted approval and gives only read-only reposit
   );
 });
 
+test("Make orchestrator opens on its board and grants only on acceptance", {
+  timeout: deadline(45_000),
+  skip: process.platform === "win32" && "The fake agent is a POSIX script",
+}, async (context) => {
+  await runOrchestratorScenario(context, false, "grant-dialog");
+});
+
 test("an agent made orchestrator reports MCP attachment independently", {
   timeout: deadline(90_000),
   skip: process.platform === "win32" && "The fake agent is a POSIX script",

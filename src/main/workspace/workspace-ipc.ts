@@ -347,6 +347,7 @@ export function attachWorkspace(
         contents.send("confirmation:dialog");
         return requestDialog({
           ...orchestratorDisclosure(request.agent, request.replacing, request.restoreOnResume),
+          userAction: true,
           approval: {
             kind: "Authority",
             key: request.approvalKey,

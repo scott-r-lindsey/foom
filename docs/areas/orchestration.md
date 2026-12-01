@@ -344,7 +344,12 @@ and the original removal authority checks still own explicit retries.
 
 ## Approval queue (#1105)
 
-Agent/background worktree removals and orchestrator grants appear in one app-wide
+The session menu's **Make orchestrator…** opens the trusted disclosure
+immediately in the requesting board (#1306). The [dialog mockup](../mockups/dialogs.html)
+shows its layout. The authority row in the [approval queue mockup](../mockups/approvals.html)
+illustrates queued requests from other sources.
+
+Agent/background worktree removals and authority requests appear in one app-wide
 trusted approval queue, with attributed independent rows and an amber labelled
 waiting count in every board. New requests append without focusing the dialog or
 interrupting terminal input. Duplicate requests merge; revocation, withdrawal,

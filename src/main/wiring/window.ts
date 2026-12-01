@@ -292,7 +292,7 @@ export async function buildWindow(
     wiring.workspace,
     (id) => wiring.terminals.owns(id),
     (content) =>
-      content.approval
+      content.approval && !content.userAction
         ? wiring.requestTrusted(content, new AbortController().signal)
         : confirmations.request(content),
     ipc,

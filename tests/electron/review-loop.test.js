@@ -286,14 +286,11 @@ esac
       .click();
     await page.getByRole("menuitem", { name: "Make orchestrator…" }).click();
     phase("approve orchestrator");
-    const confirmation = await approvalPage(app);
+    const confirmation = await confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
     await expect(
       confirmation.getByText(/Close its exited children, discarding their final screens/),
     ).toBeVisible();
-    await clickApproval(
-      confirmation,
-      confirmation.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-    );
+    await confirmation.getByRole("button", { name: "Make orchestrator", exact: true }).click();
     await expect.poll(async () => (await call("whoami")).role).toBe("orchestrator");
     // This fixture explicitly chooses its reviewer; production starts with no provider default.
     await page.evaluate(

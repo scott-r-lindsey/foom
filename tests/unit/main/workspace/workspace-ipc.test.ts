@@ -448,6 +448,7 @@ test.each(["trusted", "destroyed", "navigated"])(
     if (state === "trusted")
       expect(requestDialog).toHaveBeenCalledWith({
         ...orchestratorDisclosure("codex"),
+        userAction: true,
         approval: {
           kind: "Authority",
           key: "captured-checkout",

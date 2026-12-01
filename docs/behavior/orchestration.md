@@ -23,7 +23,8 @@ Antigravity 1.4.2+ attaches through the enabled, intact Foom v4 lifecycle plugin
 after its disclosed opt-in installation; other installations retain the CLI
 fallback. Managed client policy may deny attachment. These tools
 never return terminal output. **Make orchestrator…** in a running Claude Code, Codex or
-Antigravity session's menu grants that session permission to create worktrees and run up to
+Antigravity session's menu opens a trusted dialog immediately in that board. Approving
+grants that session permission to create worktrees and run up to
 the concurrent child limit set in Settings → General (default 4, integer 1–16),
 without restarting it; **Revoke orchestrator** takes it back. Re-granting the same
 tile before Foom restarts recovers its retained children, handoffs and worktrees in that repository,

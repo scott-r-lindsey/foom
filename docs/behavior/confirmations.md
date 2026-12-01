@@ -38,6 +38,10 @@ Agent and background approvals stay pending in the queue while Foom is inactive.
 User-action preview and workspace confirmations retain their existing availability checks.
 Confirmation buttons use solid ink; amber and magenta retain their status meanings.
 
+Choosing **Make orchestrator…** or **Elevate to dispatcher…** opens the trusted
+dialog in that board immediately. Cancel, Escape or closing the dialog leaves
+the role unchanged. Neither menu action adds to the waiting count.
+
 Folder pickers stay native. The New worktree branch field collects input and does not
 grant destructive approval.
 

@@ -13,6 +13,7 @@ const {
   FAKE_ORCHESTRATED_CLAUDE,
   assertAccessible,
   boardPage,
+  confirmationPage,
   approvalPage,
   clickApproval,
   launchApp,
@@ -114,14 +115,11 @@ for (const scenario of [
       .getByRole("button", { name: /^Actions for/ })
       .click();
     await page.getByRole("menuitem", { name: "Make orchestrator…" }).click();
-    const confirmation = await approvalPage(app);
+    const confirmation = await confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
     await expect(
       confirmation.getByText(/Close its exited children, discarding their final screens/),
     ).toBeVisible();
-    await clickApproval(
-      confirmation,
-      confirmation.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-    );
+    await confirmation.getByRole("button", { name: "Make orchestrator", exact: true }).click();
     await expect.poll(async () => (await call("whoami")).role).toBe("orchestrator");
     const mcpUrl = parent.controlUrl.replace("/control/v1", "/mcp");
     let mcpSession;
@@ -486,11 +484,8 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
     .getByRole("button", { name: /^Actions for/ })
     .click();
   await page.getByRole("menuitem", { name: "Make orchestrator…" }).click();
-  const confirmation = await approvalPage(app);
-  await clickApproval(
-    confirmation,
-    confirmation.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-  );
+  const confirmation = await confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
+  await confirmation.getByRole("button", { name: "Make orchestrator", exact: true }).click();
   await expect.poll(async () => (await call("whoami")).role).toBe("orchestrator");
   const tree = await call("create_worktree", { branch: "child-one", idempotencyKey: "forge-tree" });
   const child = await call("launch", {

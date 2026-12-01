@@ -8,8 +8,10 @@ const { chmod, mkdir, mkdtemp, realpath, readFile, writeFile } = require("node:f
 const { gitSync } = require("../helpers/git.js");
 const { test } = require("./test-shard.js");
 const { deadline, expect } = require("./test-policy.js");
+const { sizeTileBoard } = require("./tile-fixture.js");
 const {
   boardPage,
+  captureConfirmationDesktop,
   confirmationPage,
   FAKE_ORCHESTRATED_CLAUDE,
   launchApp,
@@ -18,7 +20,7 @@ const {
 } = require("./harness.js");
 const { waitForFixtureRecord } = require("./fixture-records.js");
 
-async function fixture(context) {
+async function fixture(context, capture = false) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "d-")));
   removeAfterApps(context, root);
   const source = path.join(root, "src");
@@ -63,7 +65,7 @@ process.stdout.write("FOOM_AGENT_READY`,
   const launch = (restore = false) =>
     launchApp(context, {
       fixture: restore ? "restored" : "agent",
-      args: [`--user-data-dir=${profile}`],
+      args: [`--user-data-dir=${profile}`, ...(capture ? ["--force-device-scale-factor=2"] : [])],
       env: { HOME: home, PATH: bin, TEST_FAKE_CREDENTIALS: creds },
     });
   const credentials = async (repo = "src") => {
@@ -73,6 +75,17 @@ process.stdout.write("FOOM_AGENT_READY`,
   };
   const app = await launch();
   const page = await boardPage(app);
+  if (capture) {
+    await sizeTileBoard(app, page, 1500, 950);
+    const native = await app.browserWindow(page);
+    try {
+      await native.evaluate((window) => window.center());
+    } finally {
+      await native.dispose();
+    }
+    await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(2);
+    await page.evaluate(() => window.desktop.saveSetup({ interfaceTheme: "eclipse-light" }));
+  }
   await app.evaluate(({ dialog }, directory) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
   }, source);
@@ -100,6 +113,21 @@ process.stdout.write("FOOM_AGENT_READY`,
   await page.getByRole("menuitem", { name: "New Claude Code" }).click();
   const row = section.locator(".board-row");
   await expect(row).toHaveCount(1);
+  if (capture) {
+    for (const [name, repository] of Object.entries(projects)) {
+      const branch = `${name}/verify-quarter-end-settlement-and-reconciliation-reports`;
+      const checkout = path.join(root, "checkouts", branch);
+      gitSync(["worktree", "add", "-qb", branch, checkout], { cwd: repository });
+      for (const worktree of [repository, checkout]) {
+        await page.evaluate(
+          ({ repository, worktree }) =>
+            window.desktop.sidebarCommand({ kind: "launch", repository, worktree, run: "shell" }),
+          { repository, worktree },
+        );
+      }
+    }
+    await expect(page.locator(".session-entry")).toHaveCount(9);
+  }
   return { app, page, launch, credentials, row, projects, unregistered };
 }
 
@@ -178,6 +206,7 @@ async function elevate(app, page, row, takeScreenshot) {
   await row.getByRole("button", { name: /Actions for/ }).click();
   await page.getByRole("menuitem", { name: "Elevate to dispatcher…" }).click();
   const confirm = await confirmationPage(app, "Elevate to dispatcher");
+  await expect(page.getByRole("button", { name: /approvals? waiting$/ })).toHaveCount(0);
   const glyph = await confirm.locator(".glyph svg path").getAttribute("d");
   assert.ok(glyph);
   const options = confirm.getByRole("checkbox");
@@ -215,7 +244,8 @@ test("dispatcher elevation, pre-approved launch, launch grants and live demotion
   timeout: deadline(90_000),
   skip: process.platform === "win32" && "The fake agent is a POSIX script",
 }, async (context) => {
-  const { app, page, credentials, row, projects, unregistered } = await fixture(context);
+  const capture = process.platform === "linux" && process.env.FOOM_CONFIRMATION_SCREENSHOTS === "1";
+  const { app, page, credentials, row, projects, unregistered } = await fixture(context, capture);
   const sourceGrant = await credentials();
   const request = control(sourceGrant);
   const mcp = await mcpTools(sourceGrant);
@@ -228,7 +258,10 @@ test("dispatcher elevation, pre-approved launch, launch grants and live demotion
     true,
   );
   await assert.rejects(consoleCall(sourceGrant, "elevate-dispatcher"), { code: 2 });
-  await elevate(app, page, row, (confirm) => captureThemes(page, confirm, "elevate"));
+  await elevate(app, page, row, async (confirm) => {
+    if (capture) captureConfirmationDesktop("1306-elevate-to-dispatcher");
+    await captureThemes(page, confirm, "elevate");
+  });
   const tools = (await mcp("tools/list", {}, 3)).result.tools;
   const listed = tools.map((tool) => tool.name);
   assert.ok(listed.includes("repos"));

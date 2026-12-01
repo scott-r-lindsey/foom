@@ -490,11 +490,8 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
     (id) => window.desktop.sidebarCommand({ kind: "make-orchestrator", id }),
     parentId,
   );
-  const grantPage = await approvalPage(app);
-  await clickApproval(
-    grantPage,
-    grantPage.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-  );
+  const grantPage = await confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
+  await grantPage.getByRole("button", { name: "Make orchestrator", exact: true }).click();
   await elevate;
   // Draft origin preflight runs before enrollment below; exercise it once rather than
   // repeating its SSH/bootstrap work in every provider and review scenario.
@@ -788,12 +785,9 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
         (id) => window.desktop.sidebarCommand({ kind: "make-orchestrator", id }),
         parentId,
       );
-      const recovery = await approvalPage(app);
+      const recovery = await confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
       await expect(recovery.getByText(/Re-granting this tile before Foom restarts/)).toBeVisible();
-      await clickApproval(
-        recovery,
-        recovery.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-      );
+      await recovery.getByRole("button", { name: "Make orchestrator", exact: true }).click();
       await regrant;
       assert.ok((await call("tail", { id: launched.resultId })).lines.length > 0);
       assert.equal(
