@@ -48,6 +48,7 @@ import {
 } from "./sidebar-preferences";
 import { Sidebar } from "./sidebar-view";
 import { TileArea } from "./tile-area";
+import { UpdateNotices } from "./update-notices";
 import {
   contentId,
   leaves,
@@ -130,6 +131,7 @@ function BoardContents({
   settingsView,
   onCloseSettings,
   soundSetup,
+  updateSource,
 }: {
   source: BoardSource;
   soundSetup?: Pick<SetupSource, "state" | "subscribe"> & Partial<Pick<SetupSource, "save">>;
@@ -137,6 +139,7 @@ function BoardContents({
   inactive?: boolean;
   onSettings?: (section?: "config" | "hosts") => void;
   settingsView?: ReactNode;
+  updateSource?: ComponentProps<typeof UpdateNotices>["source"];
   onCloseSettings?: (proceed?: () => void) => void;
 }) {
   const [approvalCount, setApprovalCount] = useState(0);
@@ -1090,6 +1093,7 @@ function BoardContents({
           tabIndex={-1}
           ref={terminalRef}
         >
+          {updateSource && <UpdateNotices source={updateSource} />}
           {splitRefusal && (
             <div className="tile-paste-result" role="status">
               {splitRefusal}

@@ -176,6 +176,7 @@ function AppContents({ source }: { source: BoardSource }) {
           art={art}
           source={source}
           soundSetup={setup}
+          updateSource={setup}
           inactive={preflight}
           onSettings={(name) => {
             if (!settings) void reopen(name);

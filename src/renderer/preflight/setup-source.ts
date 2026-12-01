@@ -173,6 +173,7 @@ export function createSetupSource(
     listTerminalFonts: (refresh) => desktop.listTerminalFonts(refresh),
     openThemesFolder: (kind) => desktop.openThemesFolder(kind),
     restartToUpdate: () => desktop.restartToUpdate(),
+    dismissUpdateNotice: (notice) => desktop.dismissUpdateNotice(notice),
     state: () => desktop.setupState(),
     save: (patch, themeDigest) => desktop.saveSetup(patch, ...(themeDigest ? [themeDigest] : [])),
     changeAgentSetup: (id, action) => desktop.changeAgentSetup(id, action),
