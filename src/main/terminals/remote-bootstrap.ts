@@ -524,6 +524,7 @@ export async function selectHostArtifact(
     expectedSource,
     signal,
   ).catch(() => {
+    signal?.throwIfAborted();
     observe?.("artifact", { state: "fail", reason: "artifact-unavailable" });
     throw new ApplicationError("remote-host-unavailable");
   });

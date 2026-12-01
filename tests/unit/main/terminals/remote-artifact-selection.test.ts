@@ -245,6 +245,33 @@ test("missing availability metadata and damaged runtime catalog files are artifa
   ).rejects.toMatchObject({ code: "remote-host-unavailable" });
 });
 
+test("cancelling verification leaves the artifact observation unchecked", async () => {
+  const f = await fixture();
+  const abort = new AbortController();
+  const observe = vi.fn();
+  const cancelled = new Error("Host check cancelled");
+  await expect(
+    selectHostArtifact(
+      { host: "fixture" },
+      "0.1.0",
+      f.root,
+      f.metadata,
+      abort.signal,
+      observe,
+      (text) => {
+        if (text.startsWith("Verifying daemon artifact")) abort.abort(cancelled);
+      },
+    ),
+  ).rejects.toBe(cancelled);
+  expect(observe.mock.calls).toEqual([
+    ["ssh", { state: "pass" }],
+    ["platform", { state: "pass" }],
+  ]);
+  await expect(
+    selectHostArtifact({ host: "fixture" }, "0.1.0", f.root, f.metadata),
+  ).resolves.toMatchObject({ sha256: f.manifest.sha256 });
+});
+
 test("preflight observes SSH and platform even when the build omits remote artifacts", async () => {
   const f = await fixture();
   await writeFile(
