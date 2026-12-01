@@ -2408,6 +2408,7 @@ const desktop: DesktopApi = {
     answer: (input) => reply("workspace:message-board", validBoardMutation, "answer", input),
     preview: (input) =>
       reply("workspace:message-board", either(nil, decisionPreviewImage), "preview", input),
+    openPreview: (input) => reply("workspace:message-board", boolean, "open-preview", input),
     threads: (query) => reply("workspace:message-board", validBoardThreads, "threads", query),
     read: (query) => reply("workspace:message-board", validBoardRead, "read", query),
     post: (input) => reply("workspace:message-board", validBoardMutation, "post", input),
