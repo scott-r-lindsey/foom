@@ -60,6 +60,95 @@ test.skipIf(process.platform === "win32")("linked theme files are refused", asyn
   ]);
 });
 
+test("Config reports both rejected theme files when their bounded labels match", async () => {
+  const f = await fixture();
+  await f.service.initialize();
+  const prefix = "a".repeat(100);
+  for (const suffix of ["1", "2"])
+    await writeFile(path.join(f.folder, "themes", `${prefix}${suffix}.json`), "{}");
+  const { rejected } = await f.service.refresh();
+  expect(rejected.map(({ file }) => file)).toEqual([`themes/${prefix}`, `themes/${prefix}`]);
+  expect(new Set(rejected.map(({ fileId }) => fileId)).size).toBe(2);
+});
+
+test.skipIf(process.platform === "win32")(
+  "the config-backed picker reports an in-folder manifest symlink",
+  async () => {
+    const f = await fixture();
+    await f.service.initialize();
+    await f.write("themes/link/source.json", theme("Linked"));
+    await symlink("source.json", path.join(f.folder, "themes/link/theme.json"));
+    const library = new ThemeLibrary(f.folder, undefined, (file, text, parsed) =>
+      f.service.reviewTheme(file, text, parsed),
+    );
+    try {
+      await library.initialize();
+      expect(library.snapshot()).toMatchObject({
+        interface: [],
+        errors: [{ file: "link/theme.json", reason: "unsafe-file" }],
+      });
+    } finally {
+      library.dispose();
+    }
+  },
+);
+
+test("the picker discovers a manifest copied before the new folder watch is installed", async () => {
+  const notifications = new Map<string, (file: string | null) => void>();
+  let reload: Promise<void> | undefined;
+  const f = await fixture({
+    watch(directory, changed) {
+      notifications.set(directory, changed);
+      return { close: () => notifications.delete(directory) };
+    },
+    onThemeFilesChanged: () => {
+      reload = library.reload();
+    },
+  });
+  const library: ThemeLibrary = new ThemeLibrary(
+    f.folder,
+    undefined,
+    (file, text, parsed) => f.service.reviewTheme(file, text, parsed),
+    undefined,
+    { watchFiles: false },
+  );
+  const folder = path.join(f.folder, "themes", "late");
+  const entered = Promise.withResolvers<undefined>();
+  const resume = Promise.withResolvers<undefined>();
+  try {
+    await f.service.initialize();
+    await library.initialize();
+    await mkdir(folder);
+    const files = new ConfigFiles({ root: f.folder });
+    const original = files.themeFolder.bind(files);
+    const barrier = vi
+      .spyOn(ConfigFiles.prototype, "themeFolder")
+      .mockImplementationOnce(async (...args) => {
+        entered.resolve(undefined);
+        await resume.promise;
+        return original(...args);
+      });
+    try {
+      notifications.get(path.dirname(folder))?.("late");
+      await entered.promise;
+      await reload;
+      // The native parent watch only observed mkdir. The copy has no child subscriber yet.
+      expect(notifications.has(folder)).toBe(false);
+      await f.write("themes/late", theme("Late"));
+    } finally {
+      resume.resolve(undefined);
+      barrier.mockRestore();
+    }
+    await vi.waitFor(() => {
+      expect(library.snapshot().interface.map(({ id }) => id)).toEqual(["user:late"]);
+      expect(library.snapshot().errors).toEqual([]);
+    });
+  } finally {
+    library.dispose();
+    await reload;
+  }
+});
+
 test("active theme edits are held before display, Keep restores and Allow accepts the exact proposal", async () => {
   const f = await fixture();
   await f.service.initialize();

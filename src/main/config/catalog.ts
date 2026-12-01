@@ -9,6 +9,7 @@ import type { LoadedForgeManifest } from "./plugins";
 import type { ConfigServiceDependencies } from "./service";
 import { decode } from "./files";
 import type { ConfigFiles } from "./files";
+import type { ConfigRejection } from "../../shared/foom-config";
 import { digest, THEME_FOLDERS } from "./layout";
 
 import {
@@ -38,7 +39,7 @@ export class ConfigCatalog {
     observe?: (identity: ThemeDirectoryIdentity) => void,
   ) {
     const paths: string[] = [];
-    const problems = new Map<string, string>();
+    const problems: ConfigRejection[] = [];
     const catalogs = new Map<string, ThemeDirectoryIdentity>();
     for (const folder of Object.values(THEME_FOLDERS)) {
       try {
@@ -52,19 +53,26 @@ export class ConfigCatalog {
         const { entries } = await readThemeCatalog(identity.path, identity);
         catalogs.set(folder, identity);
         for (const entry of entries) {
-          const name = displayThemeFilename(entry.name);
-          const path = `${folder}/${name}`;
-          if (entry.isDirectory() && validThemeFolder(entry.name)) paths.push(path);
-          else if (entry.isFile() && /\.json$/iu.test(entry.name))
-            problems.set(path, `$: theme-folder-required: ${flatThemeMessage}`);
-          else if (entry.isDirectory() || entry.isSymbolicLink() || /\.json$/iu.test(entry.name))
-            problems.set(path, "$: unsafe-file");
+          if (entry.isDirectory() && validThemeFolder(entry.name)) {
+            paths.push(`${folder}/${entry.name}`);
+            continue;
+          }
+          const json = /\.json$/iu.test(entry.name);
+          if (!entry.isDirectory() && !entry.isSymbolicLink() && !json) continue;
+          const label = displayThemeFilename(entry.name);
+          problems.push({
+            file: `${folder}/${label}`,
+            ...(label !== entry.name && { fileId: digest(`${folder}/${entry.name}`) }),
+            reason: entry.isFile()
+              ? `$: theme-folder-required: ${flatThemeMessage}`
+              : "$: unsafe-file",
+          });
         }
       } catch (error) {
-        problems.set(
-          folder,
-          error instanceof ThemeValidationError ? `$: ${error.reason}` : "$: unreadable",
-        );
+        problems.push({
+          file: folder,
+          reason: error instanceof ThemeValidationError ? `$: ${error.reason}` : "$: unreadable",
+        });
       }
     }
     return { paths, problems, catalogs };

@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { interfaceColorNames, interfaceThemes } from "../../shared/interface-themes";
 import { SCALES } from "../../shared/config-settings";
 import { SOUND_KINDS } from "../../shared/sounds";
+import { userThemeIdPattern } from "../../shared/theme-validation";
 import { terminalThemeOptions } from "../../shared/terminal-themes";
 
 export const SETTINGS_FILE = "settings.json";
@@ -30,9 +31,6 @@ const name = {
   maxLength: 40,
   pattern: "^[\\p{L}\\p{N} ._-]*[\\p{L}\\p{N}._-][\\p{L}\\p{N} ._-]*$",
 };
-// Keep lowercase .json for saved legacy selections, as in isUserThemeId.
-const userTheme =
-  "^user:(?!.*(?:[. ]|\\.(?!json$)[jJ][sSſ][oO][nN])$)[\\p{L}\\p{N}_-][\\p{L}\\p{N} ._-]{0,99}$";
 const choice = {
   type: "object",
   additionalProperties: false,
@@ -59,13 +57,13 @@ const settingsSchema = schema("foom:settings", {
     interfaceTheme: {
       anyOf: [
         { enum: ["follow", ...Object.keys(interfaceThemes)] },
-        { type: "string", pattern: userTheme },
+        { type: "string", pattern: userThemeIdPattern.source },
       ],
     },
     terminalTheme: {
       anyOf: [
         { enum: terminalThemeOptions.map((option) => option.id) },
-        { type: "string", pattern: userTheme },
+        { type: "string", pattern: userThemeIdPattern.source },
       ],
     },
     interfaceScale: { enum: SCALES },

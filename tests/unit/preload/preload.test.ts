@@ -729,7 +729,9 @@ test("Foom config calls pass fixed channels and status events are validated", as
   const off = api.onConfigChange(callback);
   const listener = mock.on.mock.calls.find(([name]) => name === "config:changed")?.[1];
   if (!listener) throw new Error("Missing listener");
-  const status = { folder: "/c", available: true, pending: null, rejected: [] };
+  const rejection = { file: "themes/duplicate", fileId: "a".repeat(64), reason: "$: unsafe-file" };
+  const status = { folder: "/c", available: true, pending: null, rejected: [rejection] };
+  listener({}, { ...status, rejected: [{ ...rejection, fileId: "invalid" }] });
   for (const value of [status, null, { ...status, folder: 1 }, { ...status, rejected: {} }])
     listener({}, value);
   expect(callback).toHaveBeenCalledExactlyOnceWith(status);
@@ -1218,7 +1220,12 @@ test("unknown enums and out-of-range settings never enter setup state", async ()
     settings: DEFAULT_SETTINGS,
     worktreeRoot: "/worktrees",
   });
-  for (const choice of ["user:custom", "eclipse-light", "follow"] as const) {
+  for (const choice of [
+    "user:custom",
+    `user:${"a".repeat(99)}𐐀`,
+    "eclipse-light",
+    "follow",
+  ] as const) {
     mock.invoke.mockResolvedValue({
       ...setup,
       settings: { ...setup.settings, interfaceTheme: choice, terminalTheme: "user:custom" },
@@ -2505,6 +2512,7 @@ test("theme catalog accepts only a validated user theme ID for the active interf
     "user:folder.",
     1,
     `user:${"a".repeat(101)}`,
+    `user:${"a".repeat(100)}𐐀`,
   ]) {
     mock.invoke.mockResolvedValueOnce({ ...themes, activeInterfaceTheme });
     await expect(api.listThemes()).rejects.toThrow();

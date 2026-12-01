@@ -134,6 +134,8 @@ test("the settings schema and runtime parser agree on user theme IDs", () => {
     for (const [value, valid] of [
       ["user:night sky", true],
       ["user:night.json", true],
+      [`user:${"a".repeat(99)}𐐀`, true],
+      [`user:${"a".repeat(100)}𐐀`, false],
       ["user:night.", false],
       ["user:night ", false],
       ["user:night.JSON", false],

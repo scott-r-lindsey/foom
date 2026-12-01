@@ -14,24 +14,25 @@ export const themeFileLimit = 50;
 export const flatThemeMessage = "Theme must be a folder containing theme.json.";
 
 function validThemeName(value: string): boolean {
-  return value.length <= 100 && /^[\p{L}\p{N}_-][\p{L}\p{N} ._-]*$/u.test(value);
+  return /^[\p{L}\p{N}_-][\p{L}\p{N} ._-]{0,99}$/u.test(value);
 }
 
 export function displayThemeFilename(name: string): string {
-  return name.replace(/[\p{Cc}\p{Cf}]/gu, "�").slice(0, 100);
+  return Array.from(name.replace(/[\p{Cc}\p{Cf}]/gu, "�"))
+    .slice(0, 100)
+    .join("");
 }
 
 export function validThemeFolder(value: string): boolean {
   return validThemeName(value) && !/\.json$/iu.test(value) && !/[. ]$/u.test(value);
 }
 
-// Legacy selection IDs stay readable so the rest of the saved settings still apply.
+// Lowercase .json stays readable for saved legacy selections. Other .json case folds are reserved.
+export const userThemeIdPattern =
+  /^user:(?!.*(?:[. ]|\.(?!json$)[jJ][sSſ][oO][nN])$)[\p{L}\p{N}_-][\p{L}\p{N} ._-]{0,99}$/u;
+
 export function isUserThemeId(value: unknown): value is UserThemeId {
-  return (
-    typeof value === "string" &&
-    value.startsWith("user:") &&
-    (validThemeFolder(value.slice(5)) || (/\.json$/u.test(value) && validThemeName(value.slice(5))))
-  );
+  return typeof value === "string" && userThemeIdPattern.test(value);
 }
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

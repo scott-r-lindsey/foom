@@ -392,7 +392,7 @@ test("failed Settings setup still watches a repaired theme catalog", async () =>
   await vi.waitFor(() => {
     expect(f.listeners).toHaveLength(3);
   });
-  expect(onThemeFilesChanged).toHaveBeenCalledOnce();
+  expect(onThemeFilesChanged).toHaveBeenCalled();
   expect(f.service.ready).toBe(false);
 });
 

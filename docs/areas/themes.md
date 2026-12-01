@@ -29,7 +29,7 @@ Each theme lives in one direct subfolder of its catalog, with a required
 including on case-insensitive filesystems. For example, use
 `themes/night-sky/theme.json` or `terminal-themes/night-shell/theme.json`.
 Copy the whole folder to share it. Image names can repeat across different folders.
-Folder names are at most 100 characters, start with a letter, digit, underscore or
+Folder names are at most 100 Unicode code points, start with a letter, digit, underscore or
 hyphen, and can also contain spaces and dots. A trailing dot, space or `.json`
 suffix is reserved. Selections use `user:<folder>`. Renaming the folder gives it a
 new selection and approval identity. Legacy flat JSON files are refused outright
@@ -54,7 +54,8 @@ theme folder. A dangling symlink or one that points outside the folder or to a
 directory causes Foom to refuse the whole theme. Both runtime and offline
 validation refuse hard links anywhere in the theme folder.
 The config scanner and [offline validator](console.md) refuse file links they
-encounter. Artwork has its own stricter link rules below.
+encounter. The production picker passes manifests through the config scanner and
+reports a linked manifest as `unsafe-file`. Artwork has its own stricter link rules below.
 The read descriptor closes before parsing or waiting for the config approval queue,
 so a queued restore never waits behind a reader holding its rename target open.
 Non-recursive watchers cover the config root, both catalogs and each admitted
@@ -63,7 +64,9 @@ so pending notifications survive reloads (#1215). Parent notifications discover
 added folders, rebind replaced directories and close watches on removed folders.
 Config owns the subscriptions and forwards theme notifications, including artwork
 removal, to the theme library. Both debounce for 250 ms and reload serially.
-Config closes all subscriptions on shutdown.
+Config also notifies the library after attaching new watches so a manifest copied
+before the child watch was installed appears in the picker. Config closes all
+subscriptions on shutdown.
 Diagnostics name the theme folder and file, JSON path and fixed reason code.
 Parsed palettes and bounded diagnostics contain no absolute paths or raw file contents.
 They never echo parser exception messages or arbitrary unknown property names.

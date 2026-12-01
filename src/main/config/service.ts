@@ -246,7 +246,7 @@ export class ConfigService {
   /** Each rejected file: the digest of the bytes rejected and a fixed reason. */
   private rejected = new Map<string, { object: string; reason: string; label?: string }>();
   private queue: Promise<unknown> = Promise.resolve();
-  private themeProblems = new Map<string, string>();
+  private themeProblems: ConfigStatus["rejected"] = [];
   private watchers = new Map<string, { close(): void }>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private available = true;
@@ -482,7 +482,8 @@ export class ConfigService {
     const watched = new Set<string>();
     const observe = (identity: ThemeDirectoryIdentity) => {
       watched.add(identity.path);
-      this.themeWatchers.ensure(identity);
+      // The library may have scanned after mkdir but before this watch saw its first file.
+      if (this.themeWatchers.ensure(identity)) this.deps.onThemeFilesChanged?.();
     };
     const initial = await this.plugins.themePaths(undefined, observe);
     const candidates = new Map<
@@ -501,7 +502,7 @@ export class ConfigService {
     }
     // The catalog can grow during the bounded manifest reads. Recheck admission
     // before applying a candidate, recording an approval or requesting artwork.
-    const { paths, problems } = await this.plugins.themePaths(initial.catalogs);
+    const { paths, problems, catalogs } = await this.plugins.themePaths(initial.catalogs);
     this.themeProblems = problems;
     const eligible = new Set(paths);
     for (const path of initial.paths) {
@@ -532,7 +533,7 @@ export class ConfigService {
       const kind = themeKind(path);
       if (!kind || eligible.has(path)) continue;
       this.forgetTheme(path);
-      if (kind === "theme" && !problems.has(THEME_FOLDERS[kind]))
+      if (kind === "theme" && catalogs.has(THEME_FOLDERS[kind]))
         await settle(this.deps.themeBaseline.set(path, null), undefined);
       this.rejected.delete(path);
     }
@@ -737,7 +738,7 @@ export class ConfigService {
       try {
         bytes = await this.files.read(manifest, folder);
       } catch (error) {
-        if (error instanceof ThemeFolderError) return;
+        if (error instanceof ThemeFolderError) throw error;
         bytes = null;
       }
       if (!(await settle(this.catalogForTheme(file, catalog), null))) return;
@@ -1064,7 +1065,7 @@ export class ConfigService {
         file: label ?? (themeKind(file) ? `${file}/theme.json` : file),
         reason,
       }))
-      .concat([...this.themeProblems].map(([file, reason]) => ({ file, reason })))
+      .concat(this.themeProblems)
       .sort((a, b) => a.file.localeCompare(b.file));
     return {
       forgePlugins: [

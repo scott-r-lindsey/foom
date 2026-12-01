@@ -2,7 +2,7 @@ import { constants, watch } from "node:fs";
 import type { Dirent, Stats } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { hasThemeManifest, isSingleLinkFile, THEME_MANIFEST } from "../node-common/theme-folder";
+import { isSingleLinkFile, THEME_MANIFEST } from "../node-common/theme-folder";
 import {
   ThemeValidationError,
   themeCountLimit,
@@ -50,8 +50,8 @@ export class ThemeDirectoryWatchers {
     private readonly watch: WatchDirectory = watchDirectory,
   ) {}
 
-  ensure(identity: ThemeDirectoryIdentity): void {
-    if (this.closed) return;
+  ensure(identity: ThemeDirectoryIdentity): boolean {
+    if (this.closed) return false;
     const { path, canonical, stats } = identity;
     const current = this.active.get(path)?.identity;
     if (
@@ -59,7 +59,7 @@ export class ThemeDirectoryWatchers {
       current.stats.dev === stats.dev &&
       current.stats.ino === stats.ino
     )
-      return;
+      return false;
     this.remove(path);
     try {
       const isCurrent = () => this.active.get(path)?.identity === identity;
@@ -75,8 +75,10 @@ export class ThemeDirectoryWatchers {
         },
       );
       this.active.set(path, { identity, watcher });
+      return true;
     } catch {
       // A concurrent removal can prevent registration. The parent watch retries on replacement.
+      return false;
     }
   }
 
@@ -194,7 +196,10 @@ export async function readThemeManifest(
   max: number,
   allowLinks: boolean,
 ): Promise<Buffer> {
-  if (!hasThemeManifest(before)) throw new ThemeFolderError(THEME_MANIFEST, "missing-key");
+  const manifest = before.find((entry) => entry.name === THEME_MANIFEST);
+  if (!manifest) throw new ThemeFolderError(THEME_MANIFEST, "missing-key");
+  if (!allowLinks && manifest.isSymbolicLink())
+    throw new ThemeFolderError(THEME_MANIFEST, "unsafe-file");
   const bytes = await readThemeFile(folder, THEME_MANIFEST, max, allowLinks);
   const after = await inspectThemeFolder(folder);
   const names = new Map(before.map((entry) => [entry.name, entry.isSymbolicLink()]));
