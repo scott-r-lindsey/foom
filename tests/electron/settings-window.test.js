@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { mkdir, mkdtemp } = require("node:fs/promises");
+const { mkdir, mkdtemp, readFile, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { gitSync } = require("../helpers/git.js");
@@ -41,6 +41,91 @@ async function settingsFocused(app) {
     settingsUrl,
   );
 }
+
+test("closing Settings declines its config launch argument confirmation", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const board = await boardPage(app);
+  const settings = await openSettings(app, board, "config");
+  const file = join(
+    await settings.evaluate(async () => (await window.desktop.configStatus()).folder),
+    "settings.json",
+  );
+  const before = await board.evaluate(
+    async () => (await window.desktop.setupState()).settings.agentArguments,
+  );
+  const original = JSON.parse(await readFile(file, "utf8"));
+  await writeFile(
+    file,
+    JSON.stringify({
+      ...original,
+      agentArguments: { ...original.agentArguments, codex: ["--model", "fixture-proposal"] },
+    }),
+  );
+  const banner = settings.getByRole("region", { name: "Change waiting for approval" });
+  await expect(banner).toContainText("change Codex launch arguments");
+  await banner.getByRole("button", { name: "Allow", exact: true }).click();
+  const prompt = await confirmationPage(app, "Allow agent launch arguments?");
+  const native = await app.browserWindow(prompt);
+  try {
+    assert.equal(
+      await native.evaluate((window) => window.getParentWindow()?.webContents.getURL()),
+      settingsUrl,
+    );
+  } finally {
+    await native.dispose();
+  }
+  await app.evaluate(({ BrowserWindow }, url) => {
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL() === url)
+      .close();
+  }, settingsUrl);
+  await expect.poll(() => settings.isClosed() && prompt.isClosed()).toBe(true);
+  assert.deepEqual(
+    await board.evaluate(async () => (await window.desktop.setupState()).settings.agentArguments),
+    before,
+  );
+  const reopened = await openSettings(app, board, "config");
+  await expect(reopened.getByRole("region", { name: "Change waiting for approval" })).toContainText(
+    "change Codex launch arguments",
+  );
+});
+
+test("a section open refuses the Settings owner while its close saves geometry", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const board = await boardPage(app);
+  const settings = await openSettings(app, board);
+  await app.evaluate(({ app, BrowserWindow }, url) => {
+    const load = process
+      .getBuiltinModule("node:module")
+      .createRequire(app.getAppPath() + "/package.json");
+    const placement = load("./build/main/window/window-placement.js");
+    const save = placement.savePlacements;
+    const gate = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    placement.savePlacements = async (...args) => {
+      if (args[2] === "settings-window.json") {
+        placement.savePlacements = save;
+        started.resolve();
+        await gate.promise;
+      }
+      return save(...args);
+    };
+    globalThis.releaseClosingGeometry = gate.resolve;
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL() === url)
+      .close();
+    return started.promise;
+  }, settingsUrl);
+  try {
+    await assert.rejects(board.evaluate(() => window.desktop.settingsWindow.open("appearance")));
+    await expect(settings.getByRole("heading", { name: "General", exact: true })).toBeVisible();
+  } finally {
+    await app.evaluate(() => globalThis.releaseClosingGeometry());
+  }
+  await expect.poll(() => settings.isClosed()).toBe(true);
+  const reopened = await openSettings(app, board, "appearance");
+  await expect(reopened.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+});
 
 test("Settings is a single independent window with section links, live changes and focus return", async (context) => {
   const app = await launchApp(context, { fixture: "running-shell" });

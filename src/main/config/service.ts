@@ -75,7 +75,7 @@ export interface ConfigServiceDependencies {
   applyPlugins?(providers: readonly AgentProvider[]): void;
   /** Catalog only: loading grants no enablement, executable or host authority. */
   applyForges?(plugins: readonly LoadedForgeManifest[]): void;
-  confirmArguments?(content: DialogContent): Promise<boolean>;
+  confirmArguments?: (content: DialogContent) => Promise<boolean>;
   acknowledgeBypass?(agents: readonly string[]): Promise<void>;
   onStatus?(status: ConfigStatus): void;
   onThemeDecision?(): void;
@@ -1128,14 +1128,18 @@ export class ConfigService {
   }
 
   /** Decisions name the exact settings and palette snapshot shown for review. */
-  decide(decision: unknown, id: unknown): Promise<ConfigStatus> {
+  decide(
+    decision: unknown,
+    id: unknown,
+    confirmArguments = this.deps.confirmArguments,
+  ): Promise<ConfigStatus> {
     if (decision !== "allow" && decision !== "keep")
       return Promise.reject(new Error("Invalid decision"));
     return this.serial(async () => {
       const pending = this.pending;
       if (pending) {
         if (id !== pending.id) throw new Error("The change was replaced. Review it again.");
-        await this.decideSettings(decision, pending);
+        await this.decideSettings(decision, pending, confirmArguments);
       } else {
         await this.decideTheme(decision, id);
         this.deps.onThemeDecision?.();
@@ -1145,7 +1149,11 @@ export class ConfigService {
     });
   }
 
-  private async decideSettings(decision: "allow" | "keep", pending: Pending): Promise<void> {
+  private async decideSettings(
+    decision: "allow" | "keep",
+    pending: Pending,
+    confirmArguments: ConfigServiceDependencies["confirmArguments"],
+  ): Promise<void> {
     const before = effective(this.deps.defaults, this.applied.values);
     const after = effective(this.deps.defaults, pending.values);
     const confirm = decision === "allow" && argumentChanges(before, after).length > 0;
@@ -1156,7 +1164,7 @@ export class ConfigService {
         !(await this.files.withSettingsLock(() => this.matchesSettings(current, current.selection)))
       )
         await this.changedProposal();
-      if (!(await this.deps.confirmArguments?.(argumentDisclosure(before, after)))) return;
+      if (!(await confirmArguments?.(argumentDisclosure(before, after)))) return;
     }
     const current = await this.matchSettings(pending);
     const committed = await this.files.withSettingsLock(async () => {

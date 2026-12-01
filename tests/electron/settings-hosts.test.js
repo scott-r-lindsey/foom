@@ -3145,6 +3145,31 @@ test("Hosts shows Add progress and fixed failures without a check output panel",
   await expect(page.getByRole("region", { name: "other-cloud", exact: true })).toBeVisible();
 });
 
+test("Settings recipe terminal copies its selection through the context menu", {
+  skip: process.platform === "win32",
+  timeout: deadline(60000),
+}, async (context) => {
+  const { app, page, card, updateScenario } = await hostsFixture(context);
+  await updateScenario({ recipeInteractive: true });
+  await card.getByRole("button", { name: "Install git", exact: true }).click();
+  const terminal = card.getByRole("region", { name: "Install terminal" });
+  await expect(terminal.locator(".xterm-screen")).toContainText("[sudo] password:");
+  assert.equal(await page.evaluate(() => typeof window.desktop.appMenu), "undefined");
+  await app.evaluate(({ clipboard }) => clipboard.writeText("before recipe copy"));
+  const openMenu = () => terminal.locator(".xterm-screen").click({ button: "right" });
+  const copy = page.getByRole("menuitem", { name: "Copy", exact: true });
+  await openMenu();
+  await expect(copy).toBeDisabled();
+  await page.getByRole("menuitem", { name: "Select all", exact: true }).click();
+  await openMenu();
+  await copy.click();
+  await expect
+    .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()))
+    .toContain("[sudo] password:");
+  await terminal.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(terminal.getByRole("button", { name: "Dismiss", exact: true })).toBeVisible();
+});
+
 test("Hosts confirms stopping a running install before Settings closes and closes exited installs directly", {
   skip: process.platform === "win32",
   timeout: deadline(60000),

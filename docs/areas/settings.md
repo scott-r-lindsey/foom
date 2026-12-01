@@ -27,8 +27,9 @@ reservation. Launch requires the user to finish or stop the installer in
 preflight, where its terminal remains available.
 
 User-started Settings confirmations belong to its trusted child. This includes
-host removal, host-key trust, plugin setup and permission and launch-default
-consent. Pending requests decline when the document closes or reloads, and
+host removal, host-key trust, plugin setup, permission and launch-default
+consent, and Foom config launch-argument approvals. Pending requests decline
+when the document closes or reloads, and
 SSH host-key trust loses its bound authorization. Accepted fixed plugin commands
 retain their bounded operation lifetime. The existing app-wide approval queue
 still owns background approvals.

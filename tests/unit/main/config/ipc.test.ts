@@ -65,7 +65,7 @@ test("validates argument counts and decisions at runtime", async () => {
 test("routes valid requests, opens only the fixed folder and disposes", async () => {
   await expect(invoke("config:status")).resolves.toBe(status);
   await expect(invoke("config:decide", ["keep", "f".repeat(64)])).resolves.toBe(status);
-  expect(service.decide).toHaveBeenCalledWith("keep", "f".repeat(64));
+  expect(service.decide).toHaveBeenCalledWith("keep", "f".repeat(64), undefined);
   await expect(invoke("config:open-folder")).resolves.toBeUndefined();
   expect(mock.openPath).toHaveBeenCalledWith("/home/.foom/config");
   mock.openPath.mockResolvedValueOnce("failed");

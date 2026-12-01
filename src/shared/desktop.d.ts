@@ -79,6 +79,7 @@ export interface DesktopApi extends WorkspaceApi, SetupApi, ConfigApi, Environme
   detach(id: string): Promise<void>;
   kill(id: string): Promise<void>;
   copyTerminalSelection(id: string, text: string): Promise<void>;
+  copyRecipeSelection?: (id: string, text: string) => Promise<void>;
   writeTerminalClipboard(id: string, payload: string): Promise<void>;
   openTerminalLink(id: string, url: string): Promise<void>;
   copyTerminalLink(id: string, url: string): Promise<void>;

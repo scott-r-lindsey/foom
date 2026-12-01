@@ -1751,7 +1751,7 @@ test("config file agent arguments require trusted Allow before a fake Codex laun
   await writeFile(file, proposal);
   await expect(banner()).toBeVisible();
   await banner().getByRole("button", { name: "Allow", exact: true }).click();
-  const disclosure = await confirmationPage(app);
+  let disclosure = await confirmationPage(app, "Allow agent launch arguments?");
   await expect(disclosure.getByRole("alertdialog")).toHaveAccessibleName(
     "Allow agent launch arguments?",
   );
@@ -1810,6 +1810,7 @@ test("config file agent arguments require trusted Allow before a fake Codex laun
   );
   await expect(banner()).toBeVisible();
   await banner().getByRole("button", { name: "Allow", exact: true }).click();
+  disclosure = await confirmationPage(app, "Allow agent launch arguments?");
   await expect(disclosure.getByRole("alertdialog")).toHaveAccessibleName(
     "Allow agent launch arguments?",
   );

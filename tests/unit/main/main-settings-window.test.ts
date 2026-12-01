@@ -62,6 +62,68 @@ test("the Settings window uses its own restored normal geometry", async () => {
   expect(mock.window.restore).toHaveBeenCalled();
 });
 
+test("a config confirmation queued by Settings cannot start after its document leaves", async () => {
+  await start();
+  await invokeWindow(0, "settings:open", "config");
+  const createConfirmation = mock.attachConfig.mock.lastCall?.[5];
+  if (!createConfirmation) throw new Error("Missing Settings config confirmation");
+  const original = createConfirmation();
+  const disclosure = { title: "Allow agent launch arguments?", accept: "Allow" };
+  mock.message.mockResolvedValue({ response: 1 });
+  await expect(original(disclosure)).resolves.toBe(true);
+  expect(mock.confirmParent).toHaveBeenLastCalledWith(mock.instances[1]);
+  const signal = mock.confirmSignal.mock.lastCall?.[0];
+  const navigation = {
+    preventDefault: vi.fn(),
+    isMainFrame: true,
+    isSameDocument: false,
+  };
+  contentsEvent("did-start-navigation")(navigation);
+  expect(signal?.aborted).toBe(true);
+  await expect(original(disclosure)).resolves.toBe(false);
+  const reloaded = createConfirmation();
+  await expect(reloaded(disclosure)).resolves.toBe(true);
+  ownerEvent("close")({ preventDefault: vi.fn() });
+  await expect(reloaded(disclosure)).resolves.toBe(false);
+  await vi.waitFor(() => {
+    expect(mock.window.destroy).toHaveBeenCalledOnce();
+  });
+});
+
+test("section opens fail when the Settings owner commits to close", async () => {
+  await start();
+  await invokeWindow(0, "settings:open");
+  const decision = Promise.withResolvers<undefined>();
+  const saving = Promise.withResolvers<undefined>();
+  mock.pendingDecision.mockReturnValueOnce(decision.promise);
+  mock.savePlacements.mockReturnValueOnce(saving.promise);
+  mock.pendingDecision.mockClear();
+  const opening = invokeWindow(0, "settings:open", "sound");
+  const refused = expect(opening).rejects.toThrow("foom-error:operation-failed");
+  await vi.waitFor(() => {
+    expect(mock.pendingDecision).toHaveBeenCalled();
+  });
+  ownerEvent("close")({ preventDefault: vi.fn() });
+  try {
+    await vi.waitFor(() => {
+      expect(mock.savePlacements).toHaveBeenCalled();
+    });
+    decision.resolve(undefined);
+    await refused;
+    await expect(invokeWindow(0, "settings:open", "appearance")).rejects.toThrow(
+      "foom-error:operation-failed",
+    );
+    expect(mock.window.webContents.send).not.toHaveBeenCalledWith("settings:section", "sound");
+    expect(mock.window.webContents.send).not.toHaveBeenCalledWith("settings:section", "appearance");
+  } finally {
+    decision.resolve(undefined);
+    saving.resolve(undefined);
+  }
+  await vi.waitFor(() => {
+    expect(mock.window.destroy).toHaveBeenCalledOnce();
+  });
+});
+
 function ownerEvent(name: string) {
   const action = mock.window.on.mock.calls.findLast(([event]) => event === name)?.[1];
   if (!action) throw new Error(`Missing native listener for ${name}`);

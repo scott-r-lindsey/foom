@@ -182,7 +182,15 @@ export async function buildSettingsWindow(
     SETTINGS_URL,
   );
   const disposeThemes = attachThemes(window, wiring.themes, ipc, SETTINGS_URL);
-  const disposeConfig = attachConfig(window, wiring.config, ipc, undefined, SETTINGS_URL);
+  let configDocument = new AbortController();
+  const disposeConfig = attachConfig(window, wiring.config, ipc, undefined, SETTINGS_URL, () => {
+    // Capture the initiating document before the decision enters the config queue.
+    const { signal } = configDocument;
+    return (content) =>
+      !signal.aborted && acceptsActions()
+        ? confirmations.request(content, signal, { activate: true })
+        : Promise.resolve(false);
+  });
   const disposeAgents = attachAgentSettings(
     window,
     wiring.workspace,
@@ -303,6 +311,7 @@ export async function buildSettingsWindow(
     clearTimeout(placementTimer);
   });
   const available = () => !window.isDestroyed() && !wiring.quitPending && !wiring.quitting;
+  const leaveCommitted = () => leaveWrites !== undefined;
   const presentationBlockers = () =>
     [
       wiring.pendingQuit,
@@ -321,9 +330,11 @@ export async function buildSettingsWindow(
       window.removeListener("closed", finish);
       transition = undefined;
       leaveWrites = undefined;
+      configDocument = new AbortController();
       resolve();
     };
     window.once("closed", finish);
+    configDocument.abort();
     confirmations.cancelOwnerActions();
     const proceed = async () => {
       if (wiring.pendingQuit) await wiring.pendingQuit;
@@ -422,6 +433,8 @@ export async function buildSettingsWindow(
   });
   contents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
     if (isMainFrame && !isSameDocument) {
+      configDocument.abort();
+      if (!transition) configDocument = new AbortController();
       soundRendererReady = false;
       soundFlush?.finish();
       confirmations.cancelOwnerActions();
@@ -500,6 +513,7 @@ export async function buildSettingsWindow(
       if (!window.isDestroyed()) throw new Error("Unable to close crashed Settings window");
     },
     async open(from: BrowserWindow | undefined, target: SettingsSection | undefined) {
+      if (leaveCommitted()) throw new Error("Unable to open Settings");
       if (from && !from.isDestroyed()) {
         const previous = openers.indexOf(from);
         if (previous >= 0) openers.splice(previous, 1);
@@ -515,7 +529,7 @@ export async function buildSettingsWindow(
         blockers = presentationBlockers()
       )
         await Promise.allSettled(blockers);
-      if (!available()) throw new Error("Unable to open Settings");
+      if (leaveCommitted() || !available()) throw new Error("Unable to open Settings");
       if (rendererLost) throw new Error("Settings renderer unavailable");
       if (target) contents.send("settings:section", target);
       // Native maximize can make a hidden window visible.

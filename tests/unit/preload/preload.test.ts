@@ -1442,6 +1442,22 @@ test("terminal selection copy exposes a write-only ID-scoped bridge", async () =
   expect(mock.invoke).toHaveBeenCalledExactlyOnceWith("terminal:copy-selection", "one", "selected");
 });
 
+test("Settings alone exposes the explicit recipe selection copy capability", async () => {
+  const board = await bridge();
+  expect(board).not.toHaveProperty("copyRecipeSelection");
+  vi.resetModules();
+  const settings = await settingsBridge();
+  expect(settings).not.toHaveProperty("appMenu");
+  mock.invoke.mockResolvedValue(undefined);
+  expect(settings.copyRecipeSelection).toBeTypeOf("function");
+  await settings.copyRecipeSelection?.("recipe", "selected");
+  expect(mock.invoke).toHaveBeenCalledExactlyOnceWith(
+    "terminal:copy-recipe-selection",
+    "recipe",
+    "selected",
+  );
+});
+
 test("retired colorMode is not exposed in validated setup replies", async () => {
   const api = await bridge();
   mock.invoke.mockResolvedValue({

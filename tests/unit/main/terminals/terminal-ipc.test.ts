@@ -1721,6 +1721,43 @@ test.each(["linux", "darwin", "win32"] as const)(
   },
 );
 
+test("explicit recipe copy is limited to the attached Settings owner and bounded text", async () => {
+  const url = "app://bundle/settings.html";
+  const frame = { url };
+  const settingsContents = {
+    ...contents,
+    getURL: () => url,
+    mainFrame: frame,
+    on: vi.fn(),
+    removeListener: vi.fn(),
+  };
+  const settingsWindow = { webContents: settingsContents, once: vi.fn() };
+  const settingsEvent = {
+    ...event,
+    sender: settingsContents,
+    senderFrame: frame,
+  } as unknown as typeof event;
+  const id = await terminalControl.create({ ...spec, settingsRecipe: true });
+  terminalControl.addWindow(
+    settingsWindow as unknown as BrowserWindow,
+    (owned) => owned === id,
+    url,
+    true,
+  );
+  const copy = (...args: unknown[]) => invoke("copy-recipe-selection", args, settingsEvent);
+  await expect(invoke("copy-recipe-selection", [id, "text"])).rejects.toThrow("Untrusted");
+  await expect(copy(id, "text")).rejects.toThrow("unattached");
+  await invoke("attach", [id], settingsEvent);
+  await expect(copy("another", "text")).rejects.toThrow("unattached");
+  await expect(copy(id, "text", true)).rejects.toThrow("Invalid terminal selection");
+  await expect(copy(id, "x".repeat(65_537))).rejects.toThrow("Invalid terminal selection");
+  expect(mock.clipboard.writeText).not.toHaveBeenCalled();
+  await copy(id, "selected");
+  await invoke("detach", [id], settingsEvent);
+  await expect(copy(id, "hidden")).rejects.toThrow("unattached");
+  expect(mock.clipboard.writeText).toHaveBeenCalledExactlyOnceWith("selected");
+});
+
 test("shared paste authorizes attached sender, keeps text precedence, and gates shells/agents", async () => {
   const id = await terminalControl.create({ ...spec, imagePaste: true });
   expect(() => invoke("paste", [id])).toThrow("unattached");

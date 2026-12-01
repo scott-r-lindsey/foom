@@ -241,6 +241,7 @@ vi.mock("../../../src/main/config/ipc", () => ({ attachConfig: mock.attachConfig
 import type { WindowPlacement } from "../../../src/main/window/window-placement";
 
 import type { ConfigServiceDependencies } from "../../../src/main/config/service";
+import type { attachConfig } from "../../../src/main/config/ipc";
 
 import type * as SettingsModule from "../../../src/main/setup/settings";
 
@@ -685,7 +686,7 @@ const mock = vi.hoisted(() => {
       write: vi.fn<(patch: unknown) => Promise<void>>(() => Promise.resolve()),
       status: { folder: "/home/.foom/config", available: true, changes: [] },
     },
-    attachConfig: vi.fn(() => vi.fn()),
+    attachConfig: vi.fn<typeof attachConfig>(() => vi.fn()),
     setupRefresh: vi.fn(),
     setupState: vi.fn<() => Promise<{ settings: Partial<Settings> }>>(),
     managesPath: vi.fn(() => Promise.resolve(false)),
@@ -733,7 +734,7 @@ const mock = vi.hoisted(() => {
       removeListener: vi.fn(),
     },
     confirmParent: vi.fn(),
-    confirmSignal: vi.fn(),
+    confirmSignal: vi.fn<(signal: AbortSignal | undefined) => void>(),
     confirmLocalFocusReturn: vi.fn(() => false),
     restorePresentedFocus: vi.fn(() => false),
     pendingDecision: vi.fn<() => Promise<unknown> | undefined>(),

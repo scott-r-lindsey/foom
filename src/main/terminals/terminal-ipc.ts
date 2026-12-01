@@ -347,6 +347,16 @@ export function attachTerminal(
     if (!isTerminalSelection(text)) throw new Error("Invalid terminal selection");
     if (process.platform !== "linux" && copyOnSelect()) await clipboard.writeText(text);
   });
+  handlers.set("terminal:copy-recipe-selection", async (event, ...args) => {
+    if (!trusted(event) || !windows.get(event.sender)?.recipesOnly)
+      throw new Error("Untrusted IPC sender");
+    const [id, text] = args;
+    if (!availableTo(event, id) || attached.get(id) !== event.sender)
+      throw new Error("Unknown or unattached terminal ID");
+    if (args.length !== 2 || !isTerminalSelection(text))
+      throw new Error("Invalid terminal selection");
+    await clipboard.writeText(text);
+  });
   for (const operation of ["open", "copy"] as const) {
     handlers.set(`terminal:${operation}-link`, async (event, id, target) => {
       if (!trusted(event)) throw new Error("Untrusted IPC sender");

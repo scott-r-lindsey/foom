@@ -2819,6 +2819,8 @@ if (settingsPreload) {
   ] satisfies (keyof DesktopApi)[];
   contextBridge.exposeInMainWorld("desktop", {
     ...Object.fromEntries(keys.map((key) => [key, desktop[key]])),
+    copyRecipeSelection: (id: string, text: string) =>
+      invokeVoid("terminal:copy-recipe-selection", id, text),
     windows: {
       onSettingsStopping: (callback: (stopping: boolean) => void) =>
         desktop.windows?.onSettingsStopping?.(callback),

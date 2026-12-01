@@ -146,7 +146,9 @@ Right-clicking a terminal outside a link opens a pointer-positioned menu: Copy (
 an xterm selection), Paste, Select all and Clear, then a separator and the tile's
 existing Split/Grow pads. Clear removes the visible view's scrollback with xterm's
 clear operation; it does not send a command to the shell. Copy and Paste focus the clicked terminal, independently of Copy on select.
-Copy uses the native clipboard command; Paste shares the explicit main-owned
+Board Copy uses the native clipboard command. Settings recipe Copy writes the
+captured selection through an IPC call scoped to the attached recipe and bounded
+to 65,536 UTF-16 units. Paste shares the explicit main-owned
 operation with keyboard paste, preserving xterm's bracketed-paste handling.
 Commands are discarded if their view has changed sessions or detached.
 
