@@ -487,6 +487,8 @@ process.stdout.write("FOOM_AGENT_READY`,
     ];
     const defaultSize = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
     const shortSize = [1280, 656];
+    const traceDecisions = process.env.FOOM_DECISION_TRACE === "1";
+    const { startPreviewTrace, startSubjectTrace } = require("./decision-trace.js");
     const captureReview = process.env.FOOM_SCREENSHOTS === "1";
     const captureNative = captureReview && process.platform === "linux";
     const contentSize = () =>
@@ -642,49 +644,12 @@ process.stdout.write("FOOM_AGENT_READY`,
     const previewThread = regressions.resultId;
     const previewPost = (await control("board_read", { thread: previewThread })).posts[0].id;
     const parentTile = page.locator('.terminal-tile[data-kind="agent"]');
+    const finishPreview = traceDecisions && (await startPreviewTrace(app, page));
     await parentTile.getByRole("button", { name: "Maximize tile" }).click();
     await expect(parentTile).toHaveAttribute("data-maximized", "true");
     const hide = dialog.getByRole("button", { name: "Hide", exact: true });
     const documentPreview = dialog.getByRole("button", {
       name: "Open full-size preview of document.html",
-    });
-    await app.evaluate(({ app }) => {
-      const events = [];
-      const trace = (_event, window) => {
-        const contents = window.webContents;
-        if (!contents.isOffscreen()) return;
-        const start = performance.now();
-        const record = (phase) => events.push([phase, Math.round(performance.now() - start)]);
-        record("created");
-        contents.once("did-finish-load", () => record("loaded"));
-        contents.once("destroyed", () => record("destroyed"));
-        const capture = contents.capturePage.bind(contents);
-        contents.capturePage = async (...args) => {
-          record("capture");
-          const result = await capture(...args);
-          record(result.isEmpty() ? "empty" : "image");
-          return result;
-        };
-      };
-      app.on("browser-window-created", trace);
-      globalThis.finishThumbnailTrace = () => {
-        app.off("browser-window-created", trace);
-        delete globalThis.finishThumbnailTrace;
-        return events;
-      };
-    });
-    await page.evaluate(() => {
-      const inputs = [];
-      const record = (event) => {
-        inputs.push([event.type, Boolean(event.target.closest(".decision-pill"))]);
-      };
-      const types = ["pointerdown", "pointerup", "click"];
-      for (const type of types) document.addEventListener(type, record, true);
-      window.finishDecisionPillInput = () => {
-        for (const type of types) document.removeEventListener(type, record, true);
-        delete window.finishDecisionPillInput;
-        return inputs;
-      };
     });
     await pill(2).click();
     const documentTiles = page.locator("[data-preview-id]").filter({ hasText: "document.html" });
@@ -713,18 +678,7 @@ process.stdout.write("FOOM_AGENT_READY`,
     try {
       await documentPreview.click();
     } finally {
-      const state = await page.evaluate(() => {
-        const dialog = document.querySelector(".decisions-dialog");
-        return {
-          inputs: window.finishDecisionPillInput(),
-          modal: dialog?.matches(":modal") ?? false,
-          position: dialog?.querySelector(".decision-position")?.textContent,
-          status: dialog?.querySelector(".decision-preview [role=status]")?.textContent,
-          thumbnail: Boolean(dialog?.querySelector(".decision-preview-open")),
-        };
-      });
-      const capture = await app.evaluate(() => globalThis.finishThumbnailTrace());
-      context.diagnostic(`Document preview: ${JSON.stringify({ state, capture })}`);
+      if (finishPreview) await finishPreview(context);
     }
     assert.equal(await page.evaluate(() => document.hasFocus()), true);
     await expect(documentPreview).toBeFocused();
@@ -1282,20 +1236,25 @@ process.stdout.write("FOOM_AGENT_READY`,
     await dialog.getByRole("button", { name: "Hide" }).click();
     await expect(pill(1)).toHaveCount(0);
 
-    assert.equal(
-      (
-        await control("board_post", {
-          thread,
-          kind: "question",
-          text: "New decision",
-          idempotencyKey: "stale-post",
-          questions: [{ title: "Approve the current draft head?", options, subject }],
-        })
-      ).status,
-      "succeeded",
-    );
-    await pill(1).click();
-    await dialog.getByRole("radio", { name: /Approve screenshots/ }).check();
+    const finishSubject = traceDecisions && (await startSubjectTrace(app, page));
+    try {
+      assert.equal(
+        (
+          await control("board_post", {
+            thread,
+            kind: "question",
+            text: "New decision",
+            idempotencyKey: "stale-post",
+            questions: [{ title: "Approve the current draft head?", options, subject }],
+          })
+        ).status,
+        "succeeded",
+      );
+      await pill(1).click();
+      await dialog.getByRole("radio", { name: /Approve screenshots/ }).check();
+    } finally {
+      if (finishSubject) await finishSubject(context);
+    }
     await decisionForge("b".repeat(64));
     await page.evaluate(async () => {
       await window.desktop.saveSetup({ forges: { github: false, gitlab: true } });

@@ -307,7 +307,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: electron-results-${{ matrix.os }}-${{ strategy.job-index }}
+          name: electron-results-${{ matrix.os }}-${{ strategy.job-index }}${{ matrix.reproduction_suffix }}
           path: test-results/
           if-no-files-found: error
           retention-days: 3
@@ -344,6 +344,27 @@ jobs:
       FOOM_CI_ELECTRON_BUILD_RECEIPT: ${{ needs.platform-macos.outputs.electron_build_receipt }}
       FOOM_ELECTRON_SHARD: ${{ matrix.shard }}
       FOOM_CI_ELECTRON_SUITES: ${{ needs.changes.outputs.electron_suites }}
+    steps: *electron_steps
+
+  decision-shard-reproduction:
+    name: Decision reproduction (full macOS 5/8, run ${{ matrix.pass }})
+    needs: [desktop-linux, platform-macos]
+    if: github.event_name == 'pull_request' && github.head_ref == '1434-decision-pill-mac-flake'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 26
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        os: [macos-15]
+        pass: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        reproduction_suffix: ['-decision-reproduction']
+    env:
+      FOOM_CI_ELECTRON_BUILD_ARTIFACT_ID: ${{ needs.platform-macos.outputs.electron_build_artifact_id }}
+      FOOM_CI_ELECTRON_BUILD_RECEIPT: ${{ needs.platform-macos.outputs.electron_build_receipt }}
+      FOOM_ELECTRON_SHARD: 5/8
+      FOOM_CI_ELECTRON_SUITES: '[]'
+      FOOM_DECISION_TRACE: '1'
     steps: *electron_steps
 
   remote-host:
