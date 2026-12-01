@@ -96,11 +96,25 @@ function requiredContexts(base: unknown) {
   return { contexts, appIds, names, pins };
 }
 
-/** Resolve a bounded set of bot slugs across all PRs in a single GitHub batch. */
-export function githubStatusApps(transport: ForgeTransport, host: string) {
+export type ForgeAppIdentities = Map<string, { app: number | undefined; until: number }>;
+export type ForgeAppLookup = (
+  slug: string,
+  botId: string | undefined,
+) => Promise<number | undefined>;
+
+/** Four new lookups per batch. Reuse verified identities for the same bot across polls. */
+export function githubStatusApps(
+  transport: ForgeTransport,
+  host: string,
+  identities: ForgeAppIdentities,
+  scope: string,
+): ForgeAppLookup {
   const apps = new Map<string, number | undefined>();
-  return async (slug: string): Promise<number | undefined> => {
-    if (apps.has(slug)) return apps.get(slug);
+  return async (slug, botId) => {
+    const key = JSON.stringify([scope, slug, botId]);
+    if (apps.has(key)) return apps.get(key);
+    const cached = identities.get(key);
+    if (cached && cached.until > Date.now()) return cached.app;
     if (apps.size >= 4) return undefined;
     let app: number | undefined;
     try {
@@ -117,7 +131,15 @@ export function githubStatusApps(transport: ForgeTransport, host: string) {
     } catch {
       // Unavailable identity leaves its pin pending.
     }
-    apps.set(slug, app);
+    apps.set(key, app);
+    if (botId !== undefined) {
+      if (identities.size >= 1000) {
+        const oldest = identities.keys().next().value;
+        if (oldest !== undefined) identities.delete(oldest);
+      }
+      // Briefly defer failed lookups so an unavailable App cannot block later ones.
+      identities.set(key, { app, until: Date.now() + (app === undefined ? 120000 : 900000) });
+    }
     return app;
   };
 }
@@ -128,7 +150,7 @@ export async function requiredContextProgress(
   result: ForgeCheckResult,
   head: string,
   number: number,
-  lookupApp: ((slug: string) => Promise<number | undefined>) | undefined,
+  lookupApp: ForgeAppLookup | undefined,
 ): Promise<
   | ({ missing: number } & Pick<PullRequest, "requiredChecks"> & AttentionCheckObservation)
   | undefined
@@ -165,7 +187,10 @@ export async function requiredContextProgress(
     else if (slug) {
       const apps = pins.get(name);
       const pinned = apps && apps.size > Number(apps.has(null));
-      app = appIds.get(slug) ?? (pinned ? await lookupApp?.(slug) : undefined);
+      const id = forgeValue(creator, ["id"]);
+      const botId =
+        typeof id === "string" && /^[A-Za-z0-9_+/-]{1,199}={0,2}$/u.test(id) ? id : undefined;
+      app = appIds.get(slug) ?? (pinned ? await lookupApp?.(slug, botId) : undefined);
     }
     observed.push({ item, name, app });
   }

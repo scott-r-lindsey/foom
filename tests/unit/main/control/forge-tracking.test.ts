@@ -1985,37 +1985,43 @@ it("refuses stale remote HEAD and revoked bindings after a query, retaining retr
   expect(tracker.read(tree.repository, remoteTree.path)).toBeUndefined();
 });
 
-it("waits for the policy-aware batch before publishing green for an explicit binding", async () => {
-  const green = { ...pending, requiredChecks: "success", checksMeaning: "required" } as const;
-  const batch = vi.fn(() =>
-    Promise.resolve(
-      new Map([
-        [
-          tree.branch,
-          { ...green, board: { number: green.number, state: green.state, checks: null } },
-        ],
-      ]),
-    ),
-  );
-  const tracker = new ForgeTracking(
-    directory,
-    () => Promise.resolve({ remote: "https://github.com/o/r", head: green.headSha }),
-    vi.fn(),
-    () => ({
-      resolve: () =>
-        Promise.resolve({ branch: tree.branch, state: green.state, sameRepository: true }),
-      lookup: () => Promise.resolve(green),
-      batch,
-    }),
-  );
-  trackers.push(tracker);
-  tracker.track(tree);
-  await tracker.bindPullRequest(tree.repository, tree.path, green.number);
-  expect(tracker.read(tree.repository, tree.path)?.requiredChecks).toBe("unknown");
-  expect(batch).not.toHaveBeenCalled();
-  await tracker.poll();
-  expect(tracker.read(tree.repository, tree.path)?.requiredChecks).toBe("success");
-});
+it.each([true, false])(
+  "requires a policy-aware batch before publishing green for an explicit binding (%s)",
+  async (policyAware) => {
+    const green = { ...pending, requiredChecks: "success", checksMeaning: "required" } as const;
+    const batch = vi.fn(() =>
+      Promise.resolve(
+        new Map([
+          [
+            tree.branch,
+            { ...green, board: { number: green.number, state: green.state, checks: null } },
+          ],
+        ]),
+      ),
+    );
+    const tracker = new ForgeTracking(
+      directory,
+      () => Promise.resolve({ remote: "https://github.com/o/r", head: green.headSha }),
+      vi.fn(),
+      () => ({
+        resolve: () =>
+          Promise.resolve({ branch: tree.branch, state: green.state, sameRepository: true }),
+        lookup: () => Promise.resolve(green),
+        batch,
+        readsRequiredCheckPolicy: policyAware,
+      }),
+    );
+    trackers.push(tracker);
+    tracker.track(tree);
+    await tracker.bindPullRequest(tree.repository, tree.path, green.number);
+    expect(tracker.read(tree.repository, tree.path)?.requiredChecks).toBe(
+      policyAware ? "unknown" : "success",
+    );
+    expect(batch).not.toHaveBeenCalled();
+    await tracker.poll();
+    expect(tracker.read(tree.repository, tree.path)?.requiredChecks).toBe("success");
+  },
+);
 
 it.each(["missing-head", "different-head", "moving-head"])(
   "refuses local explicit binding with %s",

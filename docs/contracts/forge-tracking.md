@@ -144,10 +144,17 @@ required flag cannot identify which App classic protection expects.
 A legacy commit status satisfies a pinned context when GitHub marks it required
 and the status creator is the pinned App's bot. If the policy provides only the
 App ID, Foom resolves the bot slug with a read-only `gh api /apps/<slug>` request.
-At most four distinct slugs per batch share the existing forge execution budget.
-A pin without a confirmed App match stays pending. With an indeterminate policy,
-the board still displays the verified rollup and counts. An apparently successful
-or empty required set then remains unknown to review automation and child metadata.
+At most four new App lookups per batch share the forge execution budget.
+Main keeps a bounded, in-memory cache keyed by forge route, executable, bot
+node ID and slug. Successful identities expire after 15 minutes and lookup
+failures defer another attempt for two minutes. This lets later App pins make
+progress across polls. A policy-aware query can select the creator's Bot node ID
+to reuse these identities. A pin without a confirmed App match stays pending.
+When a bound manifest query requests the check policy and the result is
+indeterminate, the board still displays the verified rollup and counts. An
+apparently successful or empty required set then remains unknown to review
+automation and child metadata. Existing manifests whose queries omit the policy
+continue to use their declared required-check rollup.
 GitLab uses its verified head pipeline. Raw terminal pipeline states and required check
 conclusion identities stay in main and can wake attention waits even when the
 public conclusion and board totals stay the same.

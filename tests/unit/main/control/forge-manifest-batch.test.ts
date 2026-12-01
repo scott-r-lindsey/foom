@@ -250,15 +250,16 @@ it("deduplicates and caps App identity lookups in each batch", async () => {
   const nodes = ["one", "one", "two", "three", "four", "five"].map((slug) => ({
     ...context,
     context: "verify",
-    creator: { __typename: "Bot", login: `${slug}[bot]` },
+    creator: { __typename: "Bot", id: `bot-${slug}`, login: `${slug}[bot]` },
   }));
   const value = response(row({ foomRequiredCheckPolicy: rulesetPolicy, commits: commits(nodes) }));
   const { forge, run } = provider(undefined);
-  run.mockResolvedValueOnce({ code: 0, stdout: JSON.stringify(value), stderr: "" });
   run.mockImplementation((argv) =>
     Promise.resolve({
       code: 0,
-      stdout: JSON.stringify({ id: null, slug: argv[1]?.slice("/apps/".length) }),
+      stdout: JSON.stringify(
+        argv[1] === "graphql" ? value : { id: null, slug: argv[1]?.slice("/apps/".length) },
+      ),
       stderr: "",
     }),
   );
@@ -268,6 +269,66 @@ it("deduplicates and caps App identity lookups in each batch", async () => {
     "/apps/two",
     "/apps/three",
     "/apps/four",
+  ]);
+  expect((await forge.batch?.(matches))?.get("feature")?.requiredChecks).toBe("pending");
+  expect(run.mock.calls.slice(5).map(([argv]) => argv[1])).toEqual(["graphql", "/apps/five"]);
+});
+
+it("completes five ruleset App lookups across successive batches", async () => {
+  const apps = ["one", "two", "three", "four", "five"].map((slug, index) => ({
+    id: 41 + index,
+    slug,
+  }));
+  const policy = {
+    ...rulesetPolicy,
+    rules: {
+      ...rulesetPolicy.rules,
+      nodes: [
+        {
+          type: "REQUIRED_STATUS_CHECKS",
+          parameters: {
+            requiredStatusChecks: apps.map(({ id, slug }) => ({
+              context: slug,
+              integrationId: id,
+            })),
+          },
+        },
+      ],
+    },
+  };
+  const nodes = apps.map(({ id, slug }) => ({
+    ...context,
+    context: slug,
+    creator: { __typename: "Bot", id: `bot-${String(id)}`, login: `${slug}[bot]` },
+  }));
+  const { forge, run } = provider(undefined);
+  run.mockImplementation((argv) =>
+    Promise.resolve({
+      code: 0,
+      stdout: JSON.stringify(
+        argv[1] === "graphql"
+          ? response(row({ foomRequiredCheckPolicy: policy, commits: commits(nodes) }))
+          : apps.find(({ slug }) => argv[1] === `/apps/${slug}`),
+      ),
+      stderr: "",
+    }),
+  );
+  expect((await forge.batch?.(matches))?.get("feature")).toMatchObject({
+    requiredChecks: "pending",
+    board: { checks: { passed: 5, pending: 1 } },
+  });
+  expect((await forge.batch?.(matches))?.get("feature")).toMatchObject({
+    requiredChecks: "success",
+    board: { checks: { passed: 5, pending: 0 } },
+  });
+  expect(run.mock.calls.map(([argv]) => argv[1])).toEqual([
+    "graphql",
+    "/apps/one",
+    "/apps/two",
+    "/apps/three",
+    "/apps/four",
+    "graphql",
+    "/apps/five",
   ]);
 });
 
@@ -562,6 +623,31 @@ it("replays recorded gh identity and rollup fields in an explicitly derived batc
   const pr: unknown = JSON.parse(viewStdout);
   // The public capture is a fork: retain its ownership fact; no live batch capture is claimed.
   await parity(response(row({ isCrossRepository: forgeValue(pr, ["isCrossRepository"]) })));
+});
+
+it("preserves required checks for a renamed config manifest whose bound query omits policy", async () => {
+  const bound = print(
+    visit(parse(github.operations.batchStatus.bound), {
+      Field(node) {
+        return node.alias?.value === "foomRequiredCheckPolicy" ? null : undefined;
+      },
+    }),
+  );
+  const copy = parseForgeManifest(
+    JSON.stringify({
+      ...github,
+      id: "legacy-copy",
+      operations: {
+        ...github.operations,
+        batchStatus: { ...github.operations.batchStatus, bound },
+      },
+    }),
+  );
+  const { forge } = provider(response(), copy);
+  expect((await forge.batch?.(matches))?.get("feature")).toMatchObject({
+    requiredChecks: "success",
+    board: { requiredChecks: "success" },
+  });
 });
 
 it("runs renamed config copies through the same engine and supports absent batch plans", async () => {

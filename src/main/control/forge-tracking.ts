@@ -216,12 +216,13 @@ export class ForgeTracking {
       if (!remote) throw new ControlError("pr_binding_unresolved");
       const head = entry.inspectedHead;
       const provider = await this.provider(remote, () => this.context([entry], remote, new Set()));
-      const resolved = await provider?.resolve?.(number);
+      if (!provider?.resolve) throw new ControlError("pr_binding_unresolved");
+      const resolved = await provider.resolve(number);
       if (!resolved) throw new ControlError("pr_binding_unresolved");
       if (resolved.state !== "OPEN") throw new ControlError("pr_not_open");
       if (!resolved.sameRepository) throw new ControlError("pr_from_fork");
       if (!forgeBranch(resolved.branch)) throw new ControlError("invalid_branch");
-      const pr = pullRequest(await provider?.lookup(resolved.branch, number));
+      const pr = pullRequest(await provider.lookup(resolved.branch, number));
       if (!pr || pr.number !== number || pr.state !== "OPEN" || head !== pr.headSha)
         throw new ControlError("pr_binding_unresolved");
       if (
@@ -242,10 +243,7 @@ export class ForgeTracking {
         ...entry,
         prBranch: resolved.branch,
         number,
-        pr:
-          provider?.batch && pr.checksMeaning === "required"
-            ? { ...pr, requiredChecks: "unknown" }
-            : pr,
+        pr: provider.readsRequiredCheckPolicy ? { ...pr, requiredChecks: "unknown" } : pr,
         remote,
         available: true,
         failures: 0,

@@ -1,8 +1,11 @@
+import { Kind, parse } from "graphql/language";
+import type { SelectionSetNode } from "graphql/language";
 import type { ForgeManifest, ForgeBatchPlan, ForgeCheckResult } from "../../shared/forge-plugin";
 import type { ForgeMatch, ForgeObservation, ForgeRemote, ForgeTransport } from "./forge.d";
 import { expandForgeBatchQuery } from "../../shared/forge-batch-query";
 import { expandForgeArguments, forgeJson, ForgeOutputLimitError } from "./forge-execution";
-import { githubStatusApps, requiredContextProgress } from "./forge-required-contexts";
+import type { ForgeAppLookup } from "./forge-required-contexts";
+import { requiredContextProgress } from "./forge-required-contexts";
 import { forgeBranch, forgeTitle, forgeWebUrl, pullRequest } from "./forge";
 import {
   forgeCheckVariant,
@@ -11,6 +14,30 @@ import {
   forgeValue,
   reduceForgeChecks,
 } from "./forge-mapping";
+
+function selectsCheckPolicy(selection: SelectionSetNode | undefined): boolean {
+  return (
+    selection?.selections.some((field) =>
+      field.kind === Kind.INLINE_FRAGMENT
+        ? selectsCheckPolicy(field.selectionSet)
+        : field.kind === Kind.FIELD &&
+          field.name.value === "baseRef" &&
+          field.alias?.value === "foomRequiredCheckPolicy",
+    ) ?? false
+  );
+}
+
+/** Older manifests keep their declared rollup semantics even on the same host. */
+export function readsRequiredCheckPolicy(manifest: ForgeManifest): boolean {
+  const plan = manifest.operations.batchStatus;
+  if (!plan || manifest.checks.meaning !== "required") return false;
+  const operation = parse(plan.bound, { maxTokens: 4096 }).definitions[0];
+  const request =
+    operation?.kind === Kind.OPERATION_DEFINITION
+      ? operation.selectionSet.selections[0]
+      : undefined;
+  return request?.kind === Kind.FIELD && selectsCheckPolicy(request.selectionSet);
+}
 
 function checkCounts(value: unknown, result: ForgeCheckResult, head: string, number: number) {
   const all = { ...result, required: undefined };
@@ -51,7 +78,8 @@ async function parseManifestBatch(
   remote: ForgeRemote,
   matches: readonly ForgeMatch[],
   defaultBranch: string | undefined,
-  transport: ForgeTransport,
+  readsPolicy: boolean,
+  lookupApp: ForgeAppLookup | undefined,
 ) {
   if (forgeValue(value, ["errors"]) !== undefined) return undefined;
   const repository = forgeValue(value, plan.repository);
@@ -72,10 +100,6 @@ async function parseManifestBatch(
       : undefined;
   };
   const observations = new Map<string, ForgeObservation>();
-  const lookupApp =
-    manifest.executables.length === 1 && manifest.executables[0] === "gh"
-      ? githubStatusApps(transport, remote.host)
-      : undefined;
   for (const [index, match] of matches.entries()) {
     // Both trusted Git discovery and the sampled remote default exclude adoption/tracking.
     if (match.branch === defaultBranch || match.branch === reportedDefault) continue;
@@ -149,8 +173,7 @@ async function parseManifestBatch(
         ? "unknown"
         : reduceForgeChecks(row, plan.checks, pr.headSha, pr.number);
     const counts = checkCounts(row, plan.checks, pr.headSha, pr.number);
-    const policy =
-      pr.state === "OPEN" && match.number !== undefined && manifest.checks.meaning === "required";
+    const policy = readsPolicy && pr.state === "OPEN" && match.number !== undefined;
     const progress =
       policy && observedChecks !== "unknown"
         ? await requiredContextProgress(row, plan.checks, pr.headSha, pr.number, lookupApp)
@@ -268,7 +291,9 @@ export async function manifestForgeBatch(
   remote: ForgeRemote,
   transport: ForgeTransport,
   matches: readonly ForgeMatch[],
-  defaultBranch?: string,
+  defaultBranch: string | undefined,
+  readsPolicy: boolean,
+  lookupApp: ForgeAppLookup | undefined,
 ): Promise<ReadonlyMap<string, ForgeObservation> | undefined> {
   const plan = manifest.operations.batchStatus;
   if (
@@ -294,7 +319,8 @@ export async function manifestForgeBatch(
       remote,
       matches,
       defaultBranch,
-      transport,
+      readsPolicy,
+      lookupApp,
     );
   } catch (error) {
     if (error instanceof ForgeOutputLimitError) throw error;

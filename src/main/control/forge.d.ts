@@ -41,6 +41,8 @@ export interface ForgeProvider {
   minimumIntervalMs?: number;
   /** Main-owned request sizing; never executes commands. */
   batchSize?(matches: readonly ForgeMatch[]): number;
+  /** Bound reads verify configured policy before authorizing green. */
+  readsRequiredCheckPolicy?: boolean;
   batch?(
     matches: readonly ForgeMatch[],
   ): Promise<ReadonlyMap<string, ForgeObservation> | undefined>;

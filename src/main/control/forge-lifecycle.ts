@@ -1,4 +1,4 @@
-import { manifestBatchSize } from "./forge-manifest-batch";
+import { manifestBatchSize, readsRequiredCheckPolicy } from "./forge-manifest-batch";
 import { inheritedEnvironment } from "../setup/environment";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,6 +16,7 @@ import type {
   ForgeLifecycleOptions,
   ForgeSelection,
 } from "./forge-lifecycle-types";
+import type { ForgeAppIdentities } from "./forge-required-contexts";
 import { manifestForgeProvider } from "./forge-interpreter";
 import { expandForgeArguments, ForgeOutputLimitError } from "./forge-execution";
 import { executeForge, ForgeExecutionError, resolveForgeExecutable } from "./forge-process";
@@ -41,6 +42,7 @@ export class ForgeLifecycle {
     string,
     { until: number; value: ReadonlyMap<string, ForgeObservation> | undefined }
   >();
+  private appIdentities: ForgeAppIdentities = new Map();
   private readonly auth = new Map<string, number>();
   private closed = false;
   private currentState: ForgeExecutionState = "unavailable";
@@ -65,6 +67,7 @@ export class ForgeLifecycle {
     this.lookups.clear();
     this.resolutions.clear();
     this.batches.clear();
+    this.appIdentities = new Map();
     this.auth.clear();
     for (const controller of this.running) controller.abort();
   }
@@ -94,6 +97,7 @@ export class ForgeLifecycle {
       if (selection.signal?.aborted) cancel();
       this.running.add(controller);
       const generation = this.generation;
+      const appIdentities = this.appIdentities;
       const { plugin, remote, context } = selection;
       let directory: string | undefined;
       let remainingMs = this.timeoutMs;
@@ -219,7 +223,14 @@ export class ForgeLifecycle {
         }
         reading = true;
         const value = await read(
-          manifestForgeProvider(plugin.manifest, remote, transport, selection.defaultBranch),
+          manifestForgeProvider(
+            plugin.manifest,
+            remote,
+            transport,
+            selection.defaultBranch,
+            appIdentities,
+            authKey,
+          ),
         );
         if (execution.failure) throw execution.failure;
         // Finish asynchronous cleanup before the final publication checks.
@@ -263,6 +274,7 @@ export class ForgeLifecycle {
           Promise.resolve({}),
         )) !== undefined,
       minimumIntervalMs: selection.plugin.manifest.minimumIntervalSeconds * 1000,
+      readsRequiredCheckPolicy: readsRequiredCheckPolicy(selection.plugin.manifest),
       batchSize: (matches) =>
         manifestBatchSize(selection.plugin.manifest, selection.remote, matches),
       lookup: (branch, number, state) =>
