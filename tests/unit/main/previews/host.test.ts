@@ -8,6 +8,7 @@ import { fake, partition, fixture } from "./host-fixture";
 import { PreviewRegistry } from "../../../../src/main/previews/registry";
 import { navigationAllowed, requestAllowed } from "../../../../src/main/previews/partition";
 import { canonicalRoot } from "../../../../src/main/previews/contained-files";
+import { decisionPreviewPlacement } from "../../../../src/main/previews/control-backend";
 
 test("requests and navigation admit only own origin, with data/blob only for assets", () => {
   const origin = `foom-preview://${"a".repeat(32)}`;
@@ -156,6 +157,47 @@ test("decision reuse checks the root identity pinned by the existing partition",
     expect(f.host.decisionEntry(root, "review.html")).toBe(replacement);
   } finally {
     await f.host.dispose(false);
+  }
+});
+
+test("a decision opens a fresh tile while the matching preview moves to another board", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const { id, view } = await source.open();
+  const root = canonicalRoot(source.root);
+  const bounds = { x: 0, y: 0, width: 100, height: 100, visible: true };
+  source.host.bounds(id, bounds);
+  view.webContents.emit("did-finish-load");
+  expect(source.host.decisionEntry(root, "a.html")).toBe(id);
+
+  const validation = Promise.withResolvers<undefined>();
+  target.validate.mockReturnValueOnce(validation.promise);
+  const move = source.host.moveTo(id, target.host);
+  const place = vi.fn(
+    (previewId: string): Promise<"existing" | "column"> =>
+      Promise.resolve(previewId === id ? "existing" : "column"),
+  );
+  const open = decisionPreviewPlacement(new Map([[1, source.host]]), new Map([[1, { place }]]));
+
+  try {
+    expect(target.validate).toHaveBeenCalledWith(root.path, "a.html");
+    expect(source.registry.records.has(id)).toBe(true);
+    expect(view.webContents.close).not.toHaveBeenCalled();
+    const opened = await open(1, root, "a.html");
+    validation.resolve(undefined);
+    await move;
+
+    expect(opened).toEqual(expect.any(String));
+    expect(opened).not.toBe(id);
+    expect(place).toHaveBeenCalledExactlyOnceWith(opened);
+    expect([...source.registry.records.keys()]).toEqual([opened]);
+    expect([...target.registry.records.keys()]).toEqual([id]);
+    expect(source.host.decisionEntry(root, "a.html")).toBe(opened);
+  } finally {
+    validation.resolve(undefined);
+    await move;
+    await target.host.dispose(true);
+    await source.host.dispose(false);
   }
 });
 

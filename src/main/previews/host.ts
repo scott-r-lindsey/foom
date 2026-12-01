@@ -159,6 +159,7 @@ export class PreviewHost {
   decisionEntry(root: CanonicalRoot, relativePath: string): string | undefined {
     for (const record of this.registry.records.values()) {
       if (
+        this.transfer.isMoving(record.id) ||
         record.worktree !== root.path ||
         record.relativePath !== relativePath ||
         record.agentOpened ||
