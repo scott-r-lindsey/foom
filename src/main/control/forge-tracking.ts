@@ -801,6 +801,13 @@ export class ForgeTracking {
       // Keep the current due order and try a smaller prefix on the next serial tick.
       const limit = Math.floor(matches.length / 2);
       for (const entry of rows) entry.batchLimit = limit;
+      let invalidated = false;
+      for (const entry of selected) {
+        if (this.entries.get(entry.path) !== entry || !entry.available) continue;
+        entry.available = false;
+        invalidated = true;
+      }
+      if (invalidated) this.changed();
       return;
     }
     const remaining = rows.filter((entry) => !selected.includes(entry) && entry.available);

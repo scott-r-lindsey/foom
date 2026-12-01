@@ -236,6 +236,7 @@ function batchArguments(
     plan.discovery,
     plan.bound,
     matches.map((match) => match.number),
+    manifest.checks.meaning === "required",
   );
   const argv = expandForgeArguments(plan.command.argv, {
     ...remote,

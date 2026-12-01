@@ -2,7 +2,7 @@ import { ForgeOutputLimitError } from "../../../../src/main/control/forge-execut
 import { manifestBatchSize } from "../../../../src/main/control/forge-manifest-batch";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
-import { parse, print, visit } from "graphql/language";
+import { Kind, parse, print, visit } from "graphql/language";
 import { batchForge } from "../../../helpers/legacy-forge-batch";
 import { manifestForgeProvider } from "../../../../src/main/control/forge-interpreter";
 import { githubManifest } from "../../../../src/main/control/forge-manifests";
@@ -637,7 +637,10 @@ it("settles required checks for a renamed config manifest whose bound query omit
   const bound = print(
     visit(parse(github.operations.batchStatus.bound), {
       Field(node) {
-        return node.alias?.value === "foomRequiredCheckPolicy" ? null : undefined;
+        return node.alias?.value === "foomRequiredCheckPolicy" ||
+          ["name", "context"].includes(node.name.value)
+          ? null
+          : undefined;
       },
     }),
   );
@@ -684,6 +687,48 @@ it("settles required checks for a renamed config manifest whose bound query omit
   expect((await sample([{ ...failed, conclusion: "CANCELLED" }]))?.conclusionSet).not.toBe(
     red?.conclusionSet,
   );
+
+  const { forge: legacy, run } = provider(undefined, copy);
+  let firstFailed = true;
+  let type = "CheckRun";
+  run.mockImplementation((argv) => {
+    // Return only the fields selected by the request, as GraphQL does.
+    const query = argv.find((arg) => arg.startsWith("query="))?.slice(6) ?? "";
+    const checkFields = new Map<string, string[]>();
+    visit(parse(query), {
+      InlineFragment({ typeCondition, selectionSet }) {
+        if (typeCondition)
+          checkFields.set(
+            typeCondition.name.value,
+            selectionSet.selections.flatMap((field) =>
+              field.kind === Kind.FIELD ? [field.name.value] : [],
+            ),
+          );
+      },
+    });
+    const key = type === "CheckRun" ? "name" : "context";
+    const includesName = checkFields.get(type)?.includes(key);
+    const nodes = ["lint", "test"].map((name, index) => {
+      const outcome = (index === 0) === firstFailed ? "FAILURE" : "SUCCESS";
+      const check =
+        type === "CheckRun" ? { ...failed, conclusion: outcome } : { ...context, state: outcome };
+      return { ...check, ...(includesName ? { [key]: name } : {}) };
+    });
+    return Promise.resolve({
+      code: 0,
+      stdout: JSON.stringify(response(row({ commits: commits(nodes) }))),
+      stderr: "",
+    });
+  });
+  for (type of ["CheckRun", "StatusContext"]) {
+    firstFailed = true;
+    const lintFailed = (await legacy.batch?.(matches))?.get("feature");
+    firstFailed = false;
+    const testFailed = (await legacy.batch?.(matches))?.get("feature");
+    expect(testFailed?.board).toEqual(lintFailed?.board);
+    expect(testFailed?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
+    expect(testFailed?.conclusionSet).not.toBe(lintFailed?.conclusionSet);
+  }
 });
 
 it("runs renamed config copies through the same engine and supports absent batch plans", async () => {

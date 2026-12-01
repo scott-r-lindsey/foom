@@ -10,9 +10,10 @@ default-branch refusals, exact enabled host assignments, auth/executable validat
 cancellation and publication checks. The batch plan composes GraphQL ASTs with
 branch variables, numeric bindings and separate all/required check reductions.
 Large requests run as bounded prefixes on successive serial ticks. When a chunk
-exceeds the output cap, the tracker halves the prefix for subsequent ticks in
-that repository. A single PR that exceeds the cap becomes unavailable and backs
-off while the tracker continues sampling other PRs. Other failed chunks hide
+exceeds the output cap, the tracker makes the sampled checkouts unavailable and
+halves the prefix for subsequent ticks in that repository. A single PR that
+exceeds the cap becomes unavailable and backs off while the tracker continues
+sampling other PRs. Other failed chunks hide
 stale observations and back off the whole repository at the strongest delay
 among affected checkouts, including the unsampled suffix. Manifest minima
 only slow regular polls; #516's discovery follow-up, adaptive cadence and budgets
@@ -160,6 +161,9 @@ apparently successful or empty required set then remains unknown to review
 automation and child metadata. Existing manifests whose queries omit the policy
 continue to use their declared required-check rollup. They can report a settled
 red attention event once every required row in that rollup has finished.
+For older GitHub queries, the interpreter adds check-run names and status
+context names to the bound rollup so a failure moving between jobs on the same
+head can wake attention even when the totals stay the same.
 GitLab uses its verified head pipeline. Raw terminal pipeline states and required check
 conclusion identities stay in main and can wake attention waits even when the
 public conclusion and board totals stay the same.

@@ -11,6 +11,7 @@ import type {
   PullRequest,
 } from "../../../../src/main/control/forge.d";
 import { manifestForgeProvider } from "../../../../src/main/control/forge-interpreter";
+import { ForgeOutputLimitError } from "../../../../src/main/control/forge-execution";
 import { MessageBoard } from "../../../../src/main/control/message-board";
 import { githubManifest, gitlabManifest } from "../../../../src/main/control/forge-manifests";
 import { SessionMetadata, locationId } from "../../../../src/main/control/metadata";
@@ -1290,6 +1291,53 @@ it("revalidates the sampled chunk without publishing observations for unselected
   await tracker.poll();
   expect(tracker.read(tree.repository, tree.path)).toEqual(pending);
   expect(tracker.read(tree.repository, second.path)).toBeUndefined();
+});
+
+it("withdraws settled green observations for an oversized chunk until each retry succeeds", async () => {
+  const h = batched(0, () => 2);
+  const second = { ...tree, path: join(root, "second"), branch: "second" };
+  const suffix = { ...tree, path: join(root, "suffix"), branch: "suffix" };
+  const green = {
+    ...h.observation,
+    requiredChecks: "success" as const,
+    board: { ...h.observation.board, checks: { passed: 1, failed: 0, pending: 0 } },
+  };
+  h.tracker.setEnabled(true);
+  const checkouts = [tree, second, suffix];
+  for (const [index, child] of checkouts.entries()) h.tracker.track(child, green.number + index);
+  h.batch.mockImplementation((matches) =>
+    Promise.resolve(
+      new Map(
+        matches.map(({ branch, number = green.number }) => [
+          branch,
+          { ...green, number, board: { ...green.board, number } },
+        ]),
+      ),
+    ),
+  );
+  await h.tracker.poll();
+  await h.tracker.poll();
+  for (const child of checkouts)
+    expect(h.tracker.readSettled(child.repository, child.path)?.requiredChecks).toBe("success");
+
+  h.advance(120000);
+  h.changed.mockClear();
+  h.batch.mockRejectedValueOnce(new ForgeOutputLimitError());
+  await h.tracker.poll();
+  expect(h.batch.mock.lastCall?.[0].map(({ branch }) => branch)).toEqual([
+    tree.branch,
+    second.branch,
+  ]);
+  expect(h.tracker.readSettled(tree.repository, tree.path)).toBeUndefined();
+  expect(h.tracker.readSettled(second.repository, second.path)).toBeUndefined();
+  expect(h.tracker.readSettled(suffix.repository, suffix.path)?.requiredChecks).toBe("success");
+  expect(h.changed).toHaveBeenCalledOnce();
+
+  await h.tracker.poll();
+  expect(h.tracker.readSettled(tree.repository, tree.path)?.requiredChecks).toBe("success");
+  expect(h.tracker.readSettled(second.repository, second.path)).toBeUndefined();
+  await h.tracker.poll();
+  expect(h.tracker.readSettled(second.repository, second.path)?.requiredChecks).toBe("success");
 });
 
 it("recovers red required checks across serial chunks when a bound GitHub batch exceeds the output cap", async () => {
