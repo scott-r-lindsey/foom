@@ -1,12 +1,14 @@
 import fs from "node:fs";
 import { MARKDOWN_CSP } from "../../../../src/main/previews/policy";
-import { symlink, unlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, rename, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DialogContent } from "../../../../src/shared/confirmation";
 import { expect, test, vi } from "vitest";
 import { fake, partition, fixture } from "./host-fixture";
 import { PreviewRegistry } from "../../../../src/main/previews/registry";
 import { navigationAllowed, requestAllowed } from "../../../../src/main/previews/partition";
+import { canonicalRoot } from "../../../../src/main/previews/contained-files";
+import { decisionPreviewPlacement } from "../../../../src/main/previews/control-backend";
 
 test("requests and navigation admit only own origin, with data/blob only for assets", () => {
   const origin = `foom-preview://${"a".repeat(32)}`;
@@ -126,6 +128,79 @@ test("protocol requests retain the root identity captured when the preview opene
   expect(read).not.toHaveBeenCalled();
   await f.host.dispose(false);
 });
+test("decision reuse checks the root identity pinned by the existing partition", async () => {
+  const f = await fixture();
+  const checkout = join(f.root, "checkout");
+  const document = join(checkout, "review.html");
+  await mkdir(checkout);
+  await writeFile(document, "<h1>Original</h1>");
+  const original = await f.host.open(checkout, "review.html");
+  const oldServe = partition.protocol.handle.mock.lastCall?.[1];
+  if (!oldServe) throw new Error("Missing original protocol");
+
+  await rename(checkout, join(f.root, "old-checkout"));
+  await mkdir(checkout);
+  await writeFile(document, "<h1>Replacement</h1>");
+  const root = canonicalRoot(checkout);
+  const reused = f.host.decisionEntry(root, "review.html");
+  const replacement = await f.host.open(root, "review.html");
+  const newServe = partition.protocol.handle.mock.lastCall?.[1];
+  if (!newServe) throw new Error("Missing replacement protocol");
+
+  try {
+    const oldResponse = await oldServe({ url: `foom-preview://${original}/review.html` });
+    const newResponse = await newServe({ url: `foom-preview://${replacement}/review.html` });
+    expect(oldResponse.status).toBe(403);
+    expect(newResponse.status).toBe(200);
+    expect(await newResponse.text()).toContain("<h1>Replacement</h1>");
+    expect(reused).toBeUndefined();
+    expect(f.host.decisionEntry(root, "review.html")).toBe(replacement);
+  } finally {
+    await f.host.dispose(false);
+  }
+});
+
+test("a decision opens a fresh tile while the matching preview moves to another board", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const { id, view } = await source.open();
+  const root = canonicalRoot(source.root);
+  const bounds = { x: 0, y: 0, width: 100, height: 100, visible: true };
+  source.host.bounds(id, bounds);
+  view.webContents.emit("did-finish-load");
+  expect(source.host.decisionEntry(root, "a.html")).toBe(id);
+
+  const validation = Promise.withResolvers<undefined>();
+  target.validate.mockReturnValueOnce(validation.promise);
+  const move = source.host.moveTo(id, target.host);
+  const place = vi.fn(
+    (previewId: string): Promise<"existing" | "column"> =>
+      Promise.resolve(previewId === id ? "existing" : "column"),
+  );
+  const open = decisionPreviewPlacement(new Map([[1, source.host]]), new Map([[1, { place }]]));
+
+  try {
+    expect(target.validate).toHaveBeenCalledWith(root.path, "a.html");
+    expect(source.registry.records.has(id)).toBe(true);
+    expect(view.webContents.close).not.toHaveBeenCalled();
+    const opened = await open(1, root, "a.html");
+    validation.resolve(undefined);
+    await move;
+
+    expect(opened).toEqual(expect.any(String));
+    expect(opened).not.toBe(id);
+    expect(place).toHaveBeenCalledExactlyOnceWith(opened);
+    expect([...source.registry.records.keys()]).toEqual([opened]);
+    expect([...target.registry.records.keys()]).toEqual([id]);
+    expect(source.host.decisionEntry(root, "a.html")).toBe(opened);
+  } finally {
+    validation.resolve(undefined);
+    await move;
+    await target.host.dispose(true);
+    await source.host.dispose(false);
+  }
+});
+
 test("external requests always confirm, drop overlapping requests and revoke on close", async () => {
   let answer: (value: boolean) => void = () => {};
   const confirm = vi.fn(
@@ -138,6 +213,10 @@ test("external requests always confirm, drop overlapping requests and revoke on 
   const { id, view } = await f.open();
   const popup = view.webContents.setWindowOpenHandler.mock.calls[0]?.[0];
   const url = "https://example.com/full?secret=visible#fragment";
+  await f.host.cover("decisions");
+  expect(popup?.({ url })).toEqual({ action: "deny" });
+  expect(confirm).not.toHaveBeenCalled();
+  await f.host.cover(false);
   expect(popup?.({ url })).toEqual({ action: "deny" });
   popup?.({ url: "http://example.com/dropped" });
   view.webContents.emit("will-frame-navigate", {
@@ -165,6 +244,83 @@ test("external requests always confirm, drop overlapping requests and revoke on 
     popup?.({ url });
   expect(confirm).toHaveBeenCalledTimes(3);
 });
+test("a decision preview can request external confirmation only after it is visible", async () => {
+  const answer = Promise.withResolvers<boolean>();
+  const confirm = vi
+    .fn<(_content: DialogContent, _signal: AbortSignal) => Promise<boolean>>()
+    .mockResolvedValueOnce(true)
+    .mockReturnValue(answer.promise);
+  const f = await fixture(confirm);
+  try {
+    await f.host.cover("decisions");
+    const id = await f.host.open(f.root, "a.html", "decision");
+    const contents = fake.views[0]?.webContents;
+    const popup = contents?.setWindowOpenHandler.mock.lastCall?.[0];
+    if (!contents || !popup) throw new Error("Missing decision view");
+    const url = "https://example.com/decision";
+    popup({ url });
+    await f.host.cover(false);
+    expect(popup({ url })).toEqual({ action: "deny" });
+    const event = { url, isMainFrame: true, preventDefault: vi.fn() };
+    contents.emit("will-frame-navigate", event);
+    contents.emit("will-redirect", event);
+    expect(event.preventDefault).toHaveBeenCalledTimes(2);
+    expect(confirm).not.toHaveBeenCalled();
+
+    const bounds = { x: 0, y: 0, width: 100, height: 100, visible: true };
+    f.host.bounds(id, bounds);
+    contents.emit("did-finish-load");
+    popup({ url });
+    expect(confirm).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(fake.external).toHaveBeenCalledExactlyOnceWith(url);
+    });
+    popup({ url });
+    expect(confirm).toHaveBeenCalledTimes(2);
+    f.host.bounds(id, { ...bounds, visible: false });
+    answer.resolve(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fake.external).toHaveBeenCalledOnce();
+  } finally {
+    await f.host.dispose(false);
+  }
+});
+
+test.each(["move", "restart"])(
+  "a decision preview still defers external confirmation until visible after a %s",
+  async (transition) => {
+    const source = await fixture();
+    const confirm = vi.fn(() => Promise.resolve(false));
+    const target = await fixture(confirm);
+    const id = await source.host.open(source.root, "a.html", "decision");
+    try {
+      if (transition === "move") {
+        await source.host.moveTo(id, target.host);
+      } else {
+        await source.host.dispose(true);
+        await copyFile(join(source.root, "registry.json"), join(target.root, "registry.json"));
+        await target.host.restore();
+      }
+      target.host.bounds(id, { x: 0, y: 0, width: 100, height: 100, visible: true });
+      const contents = fake.views.at(-1)?.webContents;
+      const popup = contents?.setWindowOpenHandler.mock.lastCall?.[0];
+      if (!contents || !popup) throw new Error("Missing decision view");
+      const url = "https://example.com/decision";
+      expect(target.window.contentView.addChildView).not.toHaveBeenCalled();
+      expect(popup({ url })).toEqual({ action: "deny" });
+      expect(confirm).not.toHaveBeenCalled();
+
+      contents.emit("did-finish-load");
+      expect(target.window.contentView.addChildView).toHaveBeenCalledOnce();
+      expect(popup({ url })).toEqual({ action: "deny" });
+      expect(confirm).toHaveBeenCalledOnce();
+    } finally {
+      await target.host.dispose(true);
+      await source.host.dispose(false);
+    }
+  },
+);
 test("network needs disclosure, updates both policies, reloads and persists only off", async () => {
   const confirm = vi.fn(() => Promise.resolve(false));
   const f = await fixture(confirm);

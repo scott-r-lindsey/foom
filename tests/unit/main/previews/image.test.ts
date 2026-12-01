@@ -75,6 +75,10 @@ test("image frame embeds only inert base64 data and uses a script-free isolated 
   expect(IMAGE_CSP).toContain("default-src 'none'");
   expect(IMAGE_CSP).toContain("img-src data:");
   expect(IMAGE_CSP).not.toContain("script-src");
+  const capture = imagePage(Buffer.from("</style><script>evil()</script>"), "image/png", true);
+  expect(capture).toContain('decoding="sync"');
+  expect(capture).not.toContain("Actual size");
+  expect(capture).not.toContain("evil()");
 });
 
 function pngChunk(type: string, data: Buffer): Buffer {

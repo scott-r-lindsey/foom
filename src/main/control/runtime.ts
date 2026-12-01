@@ -23,6 +23,7 @@ export class ControlRuntime {
     readonly audit: ControlStore,
     readonly decisionPreview?: (
       preview: NonNullable<ReturnType<MessageBoard["preview"]>>,
+      windowId?: number,
     ) => Promise<string | null>,
   ) {}
   static async start(

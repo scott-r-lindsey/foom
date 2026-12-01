@@ -107,8 +107,8 @@ export class Workspace {
   async demoteDispatcher(id: string) {
     await this.owner.demoteDispatcher(id);
   }
-  async messageBoard(method: string, input: unknown): Promise<unknown> {
-    return this.owner.messageBoard(method, input);
+  async messageBoard(method: string, input: unknown, windowId?: number): Promise<unknown> {
+    return this.owner.messageBoard(method, input, windowId);
   }
 
   async actionLog(query: unknown): Promise<ActionLogPage> {
