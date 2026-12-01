@@ -1,3 +1,4 @@
+import { isClosedOutputError } from "../../shared/stdio-errors";
 import { CHILD_GUIDANCE } from "../../shared/control-guidance";
 import type { Readable } from "node:stream";
 import { negotiateMcpVersion } from "../../shared/mcp-protocol";
@@ -206,7 +207,6 @@ export async function remoteMcp(
   let ready = false;
   let capabilities: readonly string[] = [];
   let orchestrator = false;
-  const respond = (value: unknown) => output.write(`${JSON.stringify(value)}\n`);
   const dispatch = async (line: string) => {
     let id: unknown;
     try {
@@ -259,7 +259,7 @@ export async function remoteMcp(
         capabilities = identity.capabilities;
         initialized = true;
         ready = false;
-        respond({
+        return {
           jsonrpc: "2.0",
           id,
           result: {
@@ -270,7 +270,7 @@ export async function remoteMcp(
               ? "Use the Foom tools for this repository. Read the manual for orchestrator guidance."
               : `For questions about using Foom, call manual.\n${CHILD_GUIDANCE} ${REMOTE_PHASE_2_REASON}`,
           },
-        });
+        };
       } else if (
         initialized &&
         value["method"] === "notifications/initialized" &&
@@ -279,8 +279,7 @@ export async function remoteMcp(
         const result = await endpointRequest("/call", { method: "mcp_connected", params: {} });
         ready = result?.type === "identity";
       } else if (id === undefined) return;
-      else if (initialized && value["method"] === "ping")
-        respond({ jsonrpc: "2.0", id, result: {} });
+      else if (initialized && value["method"] === "ping") return { jsonrpc: "2.0", id, result: {} };
       else if (ready && value["method"] === "tools/list") {
         let listed = capabilities;
         if (orchestrator) {
@@ -289,7 +288,7 @@ export async function remoteMcp(
             throw new Error("Remote grant unavailable");
           listed = identity.capabilities;
         }
-        respond({
+        return {
           jsonrpc: "2.0",
           id,
           result: {
@@ -308,7 +307,7 @@ export async function remoteMcp(
                   : tool,
               ),
           },
-        });
+        };
       } else if (ready && value["method"] === "tools/call") {
         if (
           !keys(params, ["name", "arguments", "_meta"]) ||
@@ -323,7 +322,7 @@ export async function remoteMcp(
         });
         if (!result) throw new Error("Remote request unavailable");
         const publicResult = remotePublicResult(result);
-        respond({
+        return {
           jsonrpc: "2.0",
           id,
           result: {
@@ -331,16 +330,15 @@ export async function remoteMcp(
             structuredContent: publicResult,
             isError: result.type === "error" || result.type === "orchestrator-error",
           },
-        });
-      } else
-        respond({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method unavailable" } });
+        };
+      } else return { jsonrpc: "2.0", id, error: { code: -32601, message: "Method unavailable" } };
     } catch {
       if (id !== undefined)
-        respond({
+        return {
           jsonrpc: "2.0",
           id,
           error: { code: -32602, message: "Invalid or unavailable remote request" },
-        });
+        };
     }
   };
   for await (const chunk of input) {
@@ -352,7 +350,17 @@ export async function remoteMcp(
     while ((end = buffered.indexOf("\n")) >= 0) {
       const line = buffered.slice(0, end);
       buffered = buffered.slice(end + 1);
-      if (line.length) await dispatch(line);
+      if (!line.length) continue;
+      const reply = await dispatch(line);
+      if (!reply) continue;
+      // stdout carries protocol replies. Finish the write before admitting another call.
+      const delivered = await new Promise<boolean>((resolve, reject) => {
+        output.write(`${JSON.stringify(reply)}\n`, (error) => {
+          if (error && !isClosedOutputError(error)) reject(error);
+          else resolve(!error);
+        });
+      });
+      if (!delivered) return;
     }
   }
   if (decoder.decode() || buffered.length) throw new Error("Truncated MCP input");

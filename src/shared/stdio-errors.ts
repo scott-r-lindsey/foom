@@ -3,15 +3,17 @@ interface OutputStream {
   on(event: "error", listener: (error: unknown) => void): unknown;
 }
 
-function handleOutputError(error: unknown): void {
-  if (
+export function isClosedOutputError(error: unknown): boolean {
+  return (
     typeof error === "object" &&
     error !== null &&
     "code" in error &&
     (error.code === "EPIPE" || error.code === "EBADF" || error.code === "ERR_STREAM_DESTROYED")
-  )
-    return;
-  throw error;
+  );
+}
+
+function handleOutputError(error: unknown): void {
+  if (!isClosedOutputError(error)) throw error;
 }
 
 /** Keep a lost diagnostic reader from interrupting the process that wrote to it. */
