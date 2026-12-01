@@ -83,7 +83,8 @@ export class WorkspaceContext {
   private inventoryGeneration = 0;
   private previousSidebar: SidebarInventory | undefined;
   private readonly dirtyRepositories = new Set<string>();
-  private sidebarRead: ReturnType<WorkspaceMethods["sidebarInventory"]> | undefined;
+  private publishedGeneration = -1;
+  private sidebarRead: { epoch: number; result: Promise<SidebarInventory> } | undefined;
   readonly agyPlugin = new AgyPlugin();
   readonly hookKeys = new Map<string, string>();
   readonly queues = new Map<string, Promise<void>>();
@@ -681,7 +682,11 @@ export class WorkspaceContext {
       pause = this.sessions.restoreSpawnPause(spec.id);
     }
     if (this.closed) throw new Error("Workspace is closed");
-    return this.deps.terminals.create(spec);
+    return this.deps.terminals.create(
+      spec.id && this.launched.has(spec.id)
+        ? { ...spec, ...this.replacementVersion(spec.id) }
+        : spec,
+    );
   }
 
   /** Freeze the pre-shutdown state, before stopping PTYs reports their exits. */
@@ -792,17 +797,19 @@ export class WorkspaceContext {
     }
   }
 
+  invalidateInventory(repository?: string): void {
+    this.inventoryGeneration++;
+    if (repository) this.dirtyRepositories.add(repository);
+    else {
+      this.previousSidebar = undefined;
+      this.dirtyRepositories.clear();
+    }
+  }
+
   refresh(repository?: string): void {
     this.deps.terminals.recheckWake?.();
     if (this.closed) return;
-    if (!this.localOnlyChange) {
-      this.inventoryGeneration++;
-      if (repository) this.dirtyRepositories.add(repository);
-      else {
-        this.previousSidebar = undefined;
-        this.dirtyRepositories.clear();
-      }
-    }
+    if (!this.localOnlyChange) this.invalidateInventory(repository);
     this.orchestration.syncUnreadChildEvents();
     this.orchestration.childEvents.publish();
     this.deps.watcher?.sync(this.deps.worktrees.listRepositories());
@@ -858,6 +865,7 @@ export class WorkspaceContext {
 
   async worktrees(repository: string, display = false): Promise<readonly Worktree[]> {
     this.known(repository);
+    if (display) await this.deps.watcher?.whenSettled(repository);
     const local = display
       ? await this.deps.worktrees.displayWorktrees(repository)
       : await this.deps.worktrees.listWorktrees(repository);
@@ -1177,43 +1185,45 @@ export class WorkspaceContext {
           .listRepositories()
           .map((repository) => ({ ...repository, worktrees: [], canDeleteMerged: false })),
       });
-    if (this.sidebarRead) {
+    const epoch = this.inventoryGeneration;
+    if (this.sidebarRead?.epoch === epoch) {
       countSidebar("joined");
-      return this.sidebarRead;
+      return this.sidebarRead.result;
     }
+    const generation = this.changeGeneration;
+    const current = () => this.inventoryGeneration === epoch && !this.closed;
     const read = async () => {
-      for (;;) {
-        const epoch = this.inventoryGeneration;
-        const generation = this.changeGeneration;
-        const current = () => this.inventoryGeneration === epoch && !this.closed;
-        countSidebar("started");
-        try {
-          const inventory = await sidebarCommands.sidebarInventory.call(
-            this.features.sidebarCommands,
-            current,
-            this.dirtyRepositories.size
-              ? this.previousSidebar?.repositories.filter(
-                  (row) => !row.unavailable && !this.dirtyRepositories.has(row.path),
-                )
-              : undefined,
-          );
-          if (current()) {
-            this.previousSidebar = inventory;
-            this.dirtyRepositories.clear();
-            countSidebar("published");
-            return { ...inventory, generation };
-          }
-        } catch (error) {
-          if (current()) throw error;
+      countSidebar("started");
+      try {
+        const inventory = await sidebarCommands.sidebarInventory.call(
+          this.features.sidebarCommands,
+          current,
+          this.dirtyRepositories.size
+            ? this.previousSidebar?.repositories.filter(
+                (row) => !row.unavailable && !this.dirtyRepositories.has(row.path),
+              )
+            : undefined,
+        );
+        if (current()) {
+          this.previousSidebar = { ...inventory, generation };
+          this.publishedGeneration = epoch;
+          this.dirtyRepositories.clear();
+          countSidebar("published");
+          return this.previousSidebar;
         }
-        if (this.closed) throw new Error("Workspace closed");
-        countSidebar("superseded");
+      } catch (error) {
+        if (current()) throw error;
       }
+      if (this.closed) throw new Error("Workspace closed");
+      countSidebar("superseded");
+      if (this.publishedGeneration === this.inventoryGeneration && this.previousSidebar)
+        return this.previousSidebar;
+      return this.sidebarInventory();
     };
     const pending = read();
-    this.sidebarRead = pending;
+    this.sidebarRead = { epoch, result: pending };
     const clear = () => {
-      if (this.sidebarRead === pending) this.sidebarRead = undefined;
+      if (this.sidebarRead?.result === pending) this.sidebarRead = undefined;
     };
     void pending.then(clear, clear);
     return pending;

@@ -2658,11 +2658,13 @@ const desktop: DesktopApi = {
       ids: unknown,
       available: unknown,
       reset?: unknown,
+      launchVersion?: unknown,
     ) => {
       if (
         !Array.isArray(ids) ||
         typeof available !== "boolean" ||
-        (reset !== undefined && typeof reset !== "boolean")
+        (reset !== undefined && typeof reset !== "boolean") ||
+        (launchVersion !== undefined && (!count(launchVersion) || reset !== true || !available))
       )
         return;
       const values: unknown[] = ids;
@@ -2674,7 +2676,8 @@ const desktop: DesktopApi = {
         return;
       for (const id of values)
         if (typeof id === "string") {
-          if (reset === true) callback(id, available, true);
+          if (launchVersion !== undefined) callback(id, available, true, launchVersion);
+          else if (reset === true) callback(id, available, true);
           else callback(id, available);
         }
     };

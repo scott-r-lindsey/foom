@@ -23,7 +23,10 @@ descriptor is checked again to catch replacements. Reads close descriptors on fa
 and use nonblocking opens with `O_NOCTTY` on POSIX. Relative marker paths resolve from the checkout.
 Sidebar reads share a presentation snapshot per registered repository (#1426).
 It holds one listing, one shared repository common-directory read and one identity promise per requested checkout, including
-in-flight reads across windows. Git metadata notifications, registration or
+in-flight reads across windows of the same inventory generation. A read after a change
+can start and publish while a superseded read is still pending. Relevant Git watch
+events invalidate display state immediately. Readers wait through the debounced
+refresh and watch discovery. Git metadata notifications, registration or
 worktree mutations, and board focus invalidate the snapshot. A ref-only change
 refreshes the listing and reuses identities for rows whose facts still match. Session activity
 can refresh the sidebar while reusing unchanged Git facts. Failed reads retry

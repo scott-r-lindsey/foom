@@ -593,12 +593,13 @@ export class WorktreeService {
   }
 
   /** Validate any selected checkout belonging to an added repository. */
-  async launchIdentity(repositoryPath: string, path: string): Promise<string> {
+  async launchIdentity(repositoryPath: string, path: string, purpose?: "forge"): Promise<string> {
     return checkoutIdentity(
       { listWorktrees: this.registeredWorktrees.bind(this), git, validatePath, realpath },
       repositoryPath,
       path,
       true,
+      purpose,
     );
   }
 

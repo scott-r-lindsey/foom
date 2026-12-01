@@ -431,7 +431,7 @@ test("snapshots bypass policy per launch and never accepts defaults from a rende
 });
 
 test("refresh synchronizes registered watches without affecting terminals, and disposal stops notifications", async () => {
-  const watcher = { sync: vi.fn(), dispose: vi.fn() };
+  const watcher = { sync: vi.fn(), dispose: vi.fn(), whenSettled: vi.fn() };
   const onChange = vi.fn();
   const kill = vi.fn<WorkspaceDependencies["terminals"]["kill"]>();
   deps.terminals.kill = kill;

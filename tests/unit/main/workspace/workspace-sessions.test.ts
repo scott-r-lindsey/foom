@@ -549,7 +549,7 @@ test("returns the saved shell to startup after a failed manual Restart", async (
   ).rejects.toThrow("shell startup refused");
   await workspace.restartSaved();
   expect(terminals.create.mock.calls).toHaveLength(2);
-  expect(terminals.create.mock.lastCall?.[0]).toMatchObject({ id: saved.id });
+  expect(terminals.create.mock.lastCall?.[0]).toMatchObject({ id: saved.id, launchVersion: 1 });
   expect(workspace.snapshot().terminals).toMatchObject([{ id: saved.id, exited: false }]);
   await workspace.dispose();
 });

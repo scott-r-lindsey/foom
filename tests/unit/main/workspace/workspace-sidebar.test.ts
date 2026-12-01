@@ -462,8 +462,6 @@ for (const change of ["refresh", "configure"] as const) {
     if (change === "refresh") workspace.refresh();
     else workspace.configure({ hooks: true, agents: { claude: true, codex: true, agy: true } });
     const latest = workspace.sidebarInventory();
-    expect(read).toHaveBeenCalledTimes(1);
-    old.resolve([tree]);
     await vi.waitFor(() => {
       expect(read).toHaveBeenCalledTimes(2);
     });
@@ -471,6 +469,7 @@ for (const change of ["refresh", "configure"] as const) {
     current.resolve([{ ...tree, branch: "changed" }]);
     expect((await latest).repositories[0]?.worktrees[0]?.branch).toBe("changed");
     expect(await joined).toEqual(await latest);
+    old.resolve([tree]);
     expect(await previous).toEqual(await latest);
     expect(read).toHaveBeenCalledTimes(2);
   });

@@ -130,7 +130,8 @@ export async function initializeWorkspace(
           (orchestrator && !owned.managed) ||
           (wiring.worktrees.reviewBranch(tree.repository, tree.path) ?? owned.branch) !==
             tree.branch ||
-          (await wiring.worktrees.launchIdentity(tree.repository, tree.path)) !== tree.identity
+          (await wiring.worktrees.launchIdentity(tree.repository, tree.path, "forge")) !==
+            tree.identity
         )
           return undefined;
         const remote = await wiring.worktrees.forgeRemote(tree.repository);
@@ -218,6 +219,11 @@ export async function initializeWorkspace(
         (repository, refsOnly) => {
           wiring.worktrees.invalidateDisplay(repository, refsOnly);
           wiring.workspace.refresh(repository);
+        },
+        undefined,
+        (repository, refsOnly) => {
+          wiring.worktrees.invalidateDisplay(repository, refsOnly);
+          wiring.workspace.invalidateInventory(repository);
         },
       ),
       terminals: wiring.terminals,

@@ -28,7 +28,15 @@ function fixture() {
     handles.push(handle);
     return handle;
   });
-  return { handles, paths, changed, watch, watcher: new InventoryWatch(paths, changed, watch) };
+  const invalidate = vi.fn();
+  return {
+    handles,
+    paths,
+    changed,
+    invalidate,
+    watch,
+    watcher: new InventoryWatch(paths, changed, watch, invalidate),
+  };
 }
 
 test("debounces bursts, rebuilds watches, and disposes removed repositories and pending timers", async () => {
@@ -79,6 +87,25 @@ test("ignores index, logs and temporary lock traffic and coalesces HEAD and ref 
   await vi.advanceTimersByTimeAsync(300);
   expect(f.paths).toHaveBeenCalledTimes(2);
   expect(f.changed).toHaveBeenLastCalledWith("/repo", true);
+  f.watcher.dispose();
+});
+
+test("invalidates a checkout immediately and releases readers after ref discovery", async () => {
+  const f = fixture();
+  f.watcher.sync([{ path: "/repo" }]);
+  await f.watcher.whenSettled("/repo");
+  f.handles[0]?.change("HEAD");
+  expect(f.invalidate).toHaveBeenCalledExactlyOnceWith("/repo", true);
+  const published = vi.fn();
+  const waiting = f.watcher.whenSettled("/repo")?.then(published);
+  f.handles[1]?.change("heads");
+  await vi.advanceTimersByTimeAsync(299);
+  expect(published).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await waiting;
+  expect(f.changed).toHaveBeenCalledOnce();
+  expect(published).toHaveBeenCalledOnce();
+  expect(f.watcher.whenSettled("/repo")).toBeUndefined();
   f.watcher.dispose();
 });
 

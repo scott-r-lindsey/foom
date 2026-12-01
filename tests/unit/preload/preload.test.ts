@@ -434,9 +434,14 @@ test("removal notifications validate IDs and strip event objects", async () => {
   handler?.({}, ["owned"], false);
   handler?.({}, ["owned"], "invalid");
   handler?.({}, ["owned"], true, true);
+  for (const invalid of [-1, 0.5, null, "1"]) handler?.({}, ["owned"], true, true, invalid);
+  handler?.({}, ["owned"], false, true, 2);
+  handler?.({}, ["owned"], true, false, 2);
+  handler?.({}, ["owned"], true, true, 2);
   expect(removed.mock.calls).toEqual([
     ["owned", false],
     ["owned", true, true],
+    ["owned", true, true, 2],
   ]);
   off();
   expect(mock.removeListener).toHaveBeenCalledWith("terminal:availability", handler);

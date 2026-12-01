@@ -3,7 +3,7 @@ import { agent, mock, settle, verdict } from "./app-board-fixture";
 import { expect, test, vi } from "vitest";
 import { createAppSource } from "../../../../src/renderer/board/live-board-source";
 import type { ExecutionTransition } from "../../../../src/shared/execution";
-import type { TerminalState } from "../../../../src/shared/workspace";
+import type { TerminalState, WorkspaceTerminal } from "../../../../src/shared/workspace";
 test("closing a local shell forgets its revoked ID and placeholder rows never attach", async () => {
   const source = createAppSource();
   const view = source.createView?.();
@@ -266,6 +266,21 @@ test.each(["state", "exit"] as const)(
     off?.();
   },
 );
+
+test("a reset delivered after the restored launch cannot hide its dispatcher snapshot", async () => {
+  const restored: WorkspaceTerminal = { ...agent("source"), launchVersion: 1, sourceSession: true };
+  mock.workspace.mockResolvedValue({ repositories: [], terminals: [restored] });
+  const source = createAppSource();
+  const off = source.connect?.();
+  await settle();
+  mock.availability?.("source", true, true, 1);
+  const dispatcher = { orchestrators: 1, repositories: 1 };
+  mock.workspace.mockResolvedValue({ repositories: [], terminals: [{ ...restored, dispatcher }] });
+  mock.changed?.();
+  await settle();
+  expect(source.getSnapshot()[0]).toMatchObject({ dispatcher, launchVersion: 1 });
+  off?.();
+});
 
 test("a failed replacement after host reset restores the saved dormant record", async () => {
   const saved = {

@@ -177,6 +177,10 @@ export class Workspace {
     this.owner.forgeChanged(repository, worktree);
   }
 
+  invalidateInventory(repository: string): void {
+    this.owner.invalidateInventory(repository);
+  }
+
   refresh(repository?: string): void {
     this.owner.refresh(repository);
   }

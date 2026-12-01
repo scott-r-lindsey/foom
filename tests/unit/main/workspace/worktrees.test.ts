@@ -47,6 +47,27 @@ describe("repository discovery", () => {
       }),
     ]);
   });
+  it("checks the same checkout identity on each forge inspection", async () => {
+    await service.addRepository(repo);
+    const linked = await service.createWorktree(repo, "forge-inspection");
+    for (const path of [repo, linked.path])
+      expect(await service.launchIdentity(repo, path, "forge")).toEqual(
+        await service.launchIdentity(repo, path),
+      );
+    await git("worktree", "lock", linked.path);
+    await expect(service.launchIdentity(repo, linked.path, "forge")).rejects.toThrow("locked");
+  });
+  it.skipIf(process.platform === "win32")(
+    "checks forge metadata paths containing newlines without splitting the names",
+    async () => {
+      const path = join(temporary, "repo\nwith-newline");
+      await rename(repo, path);
+      await service.addRepository(path);
+      expect(await service.launchIdentity(path, path, "forge")).toEqual(
+        await service.launchIdentity(path, path),
+      );
+    },
+  );
   it.skipIf(process.platform === "win32")(
     "coalesces sidebar Git reads per refresh and keeps admission and removal fresh",
     usingFixture(async () => {

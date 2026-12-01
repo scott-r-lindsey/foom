@@ -539,33 +539,44 @@ export function createAppSource(): BoardSource {
     });
     // Main publishes reset after revoking the old host and before forwarding
     // replacement events. Old snapshots must not cross this launch boundary.
-    const offAvailability = window.desktop.onTerminalAvailability((id, available, reset) => {
-      if (available) revoked.delete(id);
-      else revoked.add(id);
-      if (!available || !reset) return;
-      states.delete(id);
-      snapshotStates.delete(id);
-      exits.delete(id);
-      rates.delete(id);
-      rows = rows.map((row) =>
-        row.id === id
-          ? {
-              ...row,
-              launchVersion: (row.launchVersion ?? 0) + 1,
-              state: "working",
-              reason: "Starting…",
-              exited: false,
-              dormant: false,
-              verdictId: null,
-              waitingSince: 0,
-              rate: 0,
-              tail: [],
-              seen: false,
-            }
-          : row,
-      );
-      publish();
-    });
+    const offAvailability = window.desktop.onTerminalAvailability(
+      (id, available, reset, launchVersion) => {
+        if (available) revoked.delete(id);
+        else revoked.add(id);
+        if (!available || !reset) return;
+        // An invoke reply can deliver the new launch before its reset notification.
+        // It already carries this launch's events and authoritative workspace fields.
+        const existing = rows.find((row) => row.id === id);
+        if (
+          existing &&
+          launchVersion !== undefined &&
+          (existing.launchVersion ?? 0) >= launchVersion
+        )
+          return;
+        states.delete(id);
+        snapshotStates.delete(id);
+        exits.delete(id);
+        rates.delete(id);
+        rows = rows.map((row) =>
+          row.id === id
+            ? {
+                ...row,
+                launchVersion: launchVersion ?? (row.launchVersion ?? 0) + 1,
+                state: "working",
+                reason: "Starting…",
+                exited: false,
+                dormant: false,
+                verdictId: null,
+                waitingSince: 0,
+                rate: 0,
+                tail: [],
+                seen: false,
+              }
+            : row,
+        );
+        publish();
+      },
+    );
     const offExecution = window.desktop.onExecution((event) => {
       retainEvent(event.terminalId);
       acceptExecution(event);

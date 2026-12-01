@@ -31,6 +31,7 @@ export async function inventoryWatchPaths(common: string): Promise<string[]> {
 type WatchHandle = { close(): void; on(event: "error", callback: () => void): unknown };
 type Entry = {
   handles: WatchHandle[];
+  pending?: Set<() => void>;
   timer?: ReturnType<typeof setTimeout>;
   maxTimer?: ReturnType<typeof setTimeout>;
   revision: number;
@@ -52,7 +53,13 @@ export class InventoryWatch {
       watch(path, { persistent: false }, (_event, name) => {
         changed(name);
       }),
+    private readonly invalidate?: (repository: string, refsOnly: boolean) => void,
   ) {}
+
+  whenSettled(repository: string): Promise<void> | undefined {
+    const pending = this.entries.get(repository)?.pending;
+    return pending && new Promise((resolve) => pending.add(resolve));
+  }
 
   sync(repositories: readonly { path: string }[]): void {
     if (this.closed) return;
@@ -64,13 +71,26 @@ export class InventoryWatch {
     }
     for (const path of next) {
       if (this.entries.has(path)) continue;
-      const entry: Entry = { handles: [], revision: 0, failed: false };
+      const entry: Entry = {
+        handles: [],
+        revision: 0,
+        failed: false,
+        pending: new Set(),
+      };
       this.entries.set(path, entry);
-      void this.arm(path, entry);
+      void this.arm(path, entry).then(() => {
+        if (!entry.timer) this.settled(entry);
+      });
     }
   }
 
+  private settled(entry: Entry): void {
+    if (entry.pending) for (const resolve of entry.pending) resolve();
+    delete entry.pending;
+  }
+
   private close(entry: Entry): void {
+    this.settled(entry);
     entry.revision++;
     clearTimeout(entry.timer);
     clearTimeout(entry.maxTimer);
@@ -108,6 +128,7 @@ export class InventoryWatch {
         const publish = () => {
           if (!this.closed && this.entries.get(path) === entry && !entry.failed)
             this.changed(path, changedOnlyRefs);
+          if (!entry.timer) this.settled(entry);
         };
         // Rebuild first so changes during discovery are included in the refresh.
         if (rebuild) void this.arm(path, entry).then(publish);
@@ -115,6 +136,8 @@ export class InventoryWatch {
       };
       const schedule = (discover: boolean, ref = false) => {
         if (!current() || entry.failed) return;
+        entry.pending ??= new Set();
+        this.invalidate?.(path, ref);
         rebuild ||= discover;
         refsOnly &&= ref;
         clearTimeout(entry.timer);

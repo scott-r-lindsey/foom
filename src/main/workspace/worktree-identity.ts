@@ -65,6 +65,7 @@ export async function checkoutIdentity(
   repositoryPath: string,
   path: string,
   allowMain: boolean,
+  purpose?: "forge",
 ): Promise<string> {
   dependencies.validatePath(path);
   const trees = await dependencies.listWorktrees(repositoryPath);
@@ -80,10 +81,31 @@ export async function checkoutIdentity(
       ? dependencies.displayCommon()
       : gitCommonDirectory(dependencies, cwd);
   const common = await commonDirectory(repositoryPath);
+  // A single Git invocation resolves both checkout paths at this forge check.
+  // Git separates these answers by LF. Use the individual queries for paths containing LF.
+  const directories =
+    purpose === "forge"
+      ? (
+          await dependencies.git(path, [
+            "rev-parse",
+            "--path-format=absolute",
+            "--absolute-git-dir",
+            "--git-common-dir",
+          ])
+        )
+          .slice(0, -1)
+          .split("\n")
+      : undefined;
+  const pair = directories?.length === 2 ? directories : undefined;
   const gitDirectory = await dependencies.realpath(
-    (await dependencies.git(path, ["rev-parse", "--absolute-git-dir"])).slice(0, -1),
+    pair?.[0] ?? (await dependencies.git(path, ["rev-parse", "--absolute-git-dir"])).slice(0, -1),
   );
-  if ((!allowMain && gitDirectory === common) || (await commonDirectory(path)) !== common)
+  if (
+    (!allowMain && gitDirectory === common) ||
+    (pair?.[1] !== undefined
+      ? await dependencies.realpath(pair[1])
+      : await commonDirectory(path)) !== common
+  )
     throw new RemovalError(
       "identity_changed",
       "Worktree is not a linked checkout of this repository",

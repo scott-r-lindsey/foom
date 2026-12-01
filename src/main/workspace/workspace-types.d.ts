@@ -295,7 +295,7 @@ export interface WorkspaceDependencies {
     | "panelFacts"
   >;
   terminals: {
-    create(spec: TerminalSpec): Promise<string>;
+    create(spec: TerminalSpec & { launchVersion?: number }): Promise<string>;
     kill(id: string, remoteHost?: string): Promise<void>;
     setClosing?(id: string, closing: boolean): void;
     stop(id: string): Promise<boolean>;
@@ -336,7 +336,7 @@ export interface WorkspaceDependencies {
   onExecution?(event: ExecutionTransition): void;
   onState(state: TerminalState): void;
   onChange?(localOnly?: boolean, change?: SidebarChange): void;
-  watcher?: Pick<InventoryWatch, "sync" | "dispose">;
+  watcher?: Pick<InventoryWatch, "sync" | "dispose" | "whenSettled">;
   acknowledgeAgyPluginOffer?(): Promise<void>;
   forge?: ForgeTracking;
   openExternal?: (url: string) => Promise<void>;
