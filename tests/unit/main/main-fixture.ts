@@ -99,7 +99,7 @@ const forgeMock = vi.hoisted(() => ({
         tree: ForgeWorktree,
         orchestrator?: boolean,
       ) => Promise<string | ForgeInspection | undefined>,
-      changed: () => void,
+      changed: (tree?: ForgeWorktree | null) => void,
       provider?: ForgeProviderFactory,
       decisionRemote?: (repository: string) => Promise<string | undefined>,
     ) => Promise<unknown>
@@ -895,6 +895,7 @@ beforeEach(() => {
     invalidate: vi.fn(),
   });
   mock.openWorktrees.mockResolvedValue({
+    invalidateDisplay: vi.fn(),
     worktreeRoot: "/home/.foom/worktrees",
     listRepositories: () => [],
     managesPath: mock.managesPath,

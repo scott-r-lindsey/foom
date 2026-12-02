@@ -1,6 +1,6 @@
 import { watch } from "node:fs";
 import { lstat, readdir, realpath } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 /** Watch directories, not file inodes: Git replaces HEAD and packed-refs by rename. */
 export async function inventoryWatchPaths(common: string): Promise<string[]> {
@@ -8,7 +8,7 @@ export async function inventoryWatchPaths(common: string): Promise<string[]> {
     throw new Error("Invalid Git common directory");
   if ((await realpath(common)) !== common) throw new Error("Git directory was redirected");
   const paths = [common];
-  const descend = async (path: string, recursive: boolean): Promise<void> => {
+  const descend = async (path: string, depth: number): Promise<void> => {
     const stat = await lstat(path).catch((error: unknown) => {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
       throw error;
@@ -17,20 +17,21 @@ export async function inventoryWatchPaths(common: string): Promise<string[]> {
     if (!stat.isDirectory() || (await realpath(path)) !== path)
       throw new Error("Invalid Git metadata directory");
     paths.push(path);
-    if (recursive)
+    if (depth > 0)
       for (const entry of await readdir(path, { withFileTypes: true }))
-        if (entry.isDirectory()) await descend(join(path, entry.name), true);
+        if (entry.isDirectory()) await descend(join(path, entry.name), depth - 1);
   };
   // Parents detect newly created subdirectories, even with all branches packed.
-  await descend(join(common, "refs"), false);
-  await descend(join(common, "refs", "heads"), true);
-  await descend(join(common, "worktrees"), true);
+  await descend(join(common, "refs"), 0);
+  await descend(join(common, "refs", "heads"), Infinity);
+  await descend(join(common, "worktrees"), 1);
   return paths;
 }
 
 type WatchHandle = { close(): void; on(event: "error", callback: () => void): unknown };
 type Entry = {
   handles: WatchHandle[];
+  pending?: Set<() => void>;
   timer?: ReturnType<typeof setTimeout>;
   maxTimer?: ReturnType<typeof setTimeout>;
   revision: number;
@@ -44,12 +45,21 @@ export class InventoryWatch {
 
   constructor(
     private readonly paths: (repository: string) => Promise<readonly string[]>,
-    private readonly changed: () => void,
-    private readonly watchPath: (path: string, changed: () => void) => WatchHandle = (
-      path,
-      changed,
-    ) => watch(path, { persistent: false }, changed),
+    private readonly changed: (repository: string, refsOnly: boolean) => void,
+    private readonly watchPath: (
+      path: string,
+      changed: (name?: string | null) => void,
+    ) => WatchHandle = (path, changed) =>
+      watch(path, { persistent: false }, (_event, name) => {
+        changed(name);
+      }),
+    private readonly invalidate?: (repository: string, refsOnly: boolean) => void,
   ) {}
+
+  whenSettled(repository: string): Promise<void> | undefined {
+    const pending = this.entries.get(repository)?.pending;
+    return pending && new Promise((resolve) => pending.add(resolve));
+  }
 
   sync(repositories: readonly { path: string }[]): void {
     if (this.closed) return;
@@ -61,13 +71,26 @@ export class InventoryWatch {
     }
     for (const path of next) {
       if (this.entries.has(path)) continue;
-      const entry: Entry = { handles: [], revision: 0, failed: false };
+      const entry: Entry = {
+        handles: [],
+        revision: 0,
+        failed: false,
+        pending: new Set(),
+      };
       this.entries.set(path, entry);
-      void this.arm(path, entry);
+      void this.arm(path, entry).then(() => {
+        if (!entry.timer) this.settled(entry);
+      });
     }
   }
 
+  private settled(entry: Entry): void {
+    if (entry.pending) for (const resolve of entry.pending) resolve();
+    delete entry.pending;
+  }
+
   private close(entry: Entry): void {
+    this.settled(entry);
     entry.revision++;
     clearTimeout(entry.timer);
     clearTimeout(entry.maxTimer);
@@ -84,7 +107,7 @@ export class InventoryWatch {
       this.close(entry);
       entry.failed = true;
       // Focus refresh remains available, without retry loops on unsupported filesystems.
-      this.changed();
+      this.changed(path, false);
     };
     try {
       // Release deleted-directory handles before discovery: Windows can keep
@@ -94,30 +117,55 @@ export class InventoryWatch {
       const paths = await this.paths(path);
       if (!current()) return;
       let rebuild = false;
+      let refsOnly = true;
       const flush = () => {
         clearTimeout(entry.timer);
         clearTimeout(entry.maxTimer);
         delete entry.timer;
         delete entry.maxTimer;
+        const changedOnlyRefs = refsOnly;
+        refsOnly = true;
         const publish = () => {
-          if (!this.closed && this.entries.get(path) === entry && !entry.failed) this.changed();
+          if (!this.closed && this.entries.get(path) === entry && !entry.failed)
+            this.changed(path, changedOnlyRefs);
+          if (!entry.timer) this.settled(entry);
         };
         // Rebuild first so changes during discovery are included in the refresh.
         if (rebuild) void this.arm(path, entry).then(publish);
         else publish();
       };
-      const schedule = (discover: boolean) => {
+      const schedule = (discover: boolean, ref = false) => {
         if (!current() || entry.failed) return;
+        entry.pending ??= new Set();
+        this.invalidate?.(path, ref);
         rebuild ||= discover;
+        refsOnly &&= ref;
         clearTimeout(entry.timer);
         entry.timer = setTimeout(flush, 300);
         // A deleted directory can produce a continuous Windows rename stream.
         // Never let incoming events postpone refresh indefinitely.
         entry.maxTimer ??= setTimeout(flush, 1000);
       };
+      const common = paths[0];
+      if (!common) throw new Error("Missing Git watch root");
       for (const target of paths) {
-        const handle = this.watchPath(target, () => {
-          schedule(true);
+        const handle = this.watchPath(target, (name) => {
+          // A null name or deletion of the watched directory needs rediscovery.
+          if (!name || name === basename(target)) {
+            schedule(true);
+            return;
+          }
+          if (name.endsWith(".lock")) return;
+          if (target === common) {
+            if (["HEAD", "packed-refs", "config"].includes(name))
+              schedule(false, name !== "config");
+            else if (name === "refs" || name === "worktrees") schedule(true);
+          } else if (dirname(target) === join(common, "worktrees")) {
+            if (["HEAD", "locked", "gitdir", "commondir"].includes(name))
+              schedule(false, name === "HEAD");
+          } else if (target !== join(common, "refs") || name === "heads") {
+            schedule(true, target !== join(common, "worktrees"));
+          }
         });
         entry.handles.push(handle);
         handle.on("error", () => {

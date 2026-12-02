@@ -1,3 +1,4 @@
+import { countSpawn, runGitProcess } from "../process-spawns";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { lstat, mkdir, realpath, rmdir } from "node:fs/promises";
@@ -31,30 +32,34 @@ export async function git(
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("GIT_")),
   );
-  const operation = execute("git", args, {
-    cwd,
-    env: {
-      ...env,
-      GIT_TERMINAL_PROMPT: "0",
-      // Workspace decisions must use stored history, never local history overlays.
-      GIT_NO_REPLACE_OBJECTS: "1",
-      GIT_GRAFT_FILE: "/dev/null",
-      ...(isolated
-        ? {
-            GIT_CONFIG_GLOBAL: "/dev/null",
-            GIT_CONFIG_SYSTEM: "/dev/null",
-            GIT_CONFIG_NOSYSTEM: "1",
-            GIT_ATTR_NOSYSTEM: "1",
-          }
-        : {}),
-    },
-    timeout,
-    encoding,
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  operation.child.stdin?.end(input);
-  const { stdout } = await operation;
-  return stdout;
+  const deadline = performance.now() + timeout;
+  return runGitProcess(async () => {
+    countSpawn("git", args);
+    const operation = execute("git", args, {
+      cwd,
+      env: {
+        ...env,
+        GIT_TERMINAL_PROMPT: "0",
+        // Workspace decisions must use stored history, never local history overlays.
+        GIT_NO_REPLACE_OBJECTS: "1",
+        GIT_GRAFT_FILE: "/dev/null",
+        ...(isolated
+          ? {
+              GIT_CONFIG_GLOBAL: "/dev/null",
+              GIT_CONFIG_SYSTEM: "/dev/null",
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_ATTR_NOSYSTEM: "1",
+            }
+          : {}),
+      },
+      timeout: Math.max(1, Math.ceil(deadline - performance.now())),
+      encoding,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    operation.child.stdin?.end(input);
+    const { stdout } = await operation;
+    return stdout;
+  }, AbortSignal.timeout(timeout));
 }
 
 /** NUL-delimited porcelain v1 represented as Latin-1, one code unit per Git byte. */

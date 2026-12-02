@@ -102,7 +102,7 @@ test("Foom config reaches main only through the config bridge", async () => {
 test("host recipe observations discard stale reads and release subscriptions", async () => {
   const view = vi.fn();
   const off = vi.fn();
-  let changed = () => {};
+  let changed: Parameters<typeof window.desktop.onWorkspaceChange>[0] = () => {};
   const workspace = vi
     .fn()
     .mockResolvedValue({ terminals: [{ id: "recipe", exited: true, exitCode: 0 }] });
@@ -111,7 +111,7 @@ test("host recipe observations discard stale reads and release subscriptions", a
     value: {
       workspace,
       onExit: () => () => {},
-      onWorkspaceChange: (listener: () => void) => {
+      onWorkspaceChange: (listener: typeof changed) => {
         changed = listener;
         return off;
       },
@@ -125,8 +125,10 @@ test("host recipe observations discard stale reads and release subscriptions", a
   await vi.waitFor(() => {
     expect(listener).toHaveBeenCalledWith({ exited: true, code: 0 });
   });
+  changed(true, { cause: "decisions" });
+  expect(workspace).toHaveBeenCalledOnce();
   workspace.mockResolvedValue({ terminals: [{ id: "recipe" }] });
-  changed();
+  changed(false, { cause: "git", repository: "/repo", generation: 1 });
   await vi.waitFor(() => {
     expect(listener).toHaveBeenCalledWith({ exited: false });
   });

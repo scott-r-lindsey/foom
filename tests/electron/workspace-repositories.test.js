@@ -3,7 +3,7 @@ const { gitSync: isolatedGit } = require("../helpers/git.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { mkdir, mkdtemp, readFile, realpath, writeFile } = require("node:fs/promises");
+const { mkdir, mkdtemp, readFile, realpath, rename, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
@@ -692,6 +692,21 @@ test("external Git changes refresh inventory and retain sessions in removed work
   await expect
     .poll(() => page.evaluate((id) => window.desktop.tail(id, 40), terminal.id))
     .toContain("moved-ready");
+  const prunable = () =>
+    page.evaluate(
+      async ({ repo, external }) => {
+        const inventory = await window.desktop.sidebarInventory();
+        return inventory.repositories
+          .find((row) => row.path === repo)
+          ?.worktrees.find((row) => row.path === external)?.prunable;
+      },
+      { repo, external },
+    );
+  const moved = path.join(root, "moved-checkout");
+  await rename(external, moved);
+  await expect.poll(prunable).toBe(true);
+  await rename(moved, external);
+  await expect.poll(prunable).toBe(false);
   git("worktree", "remove", external);
   const session = page.locator(".board-row").filter({ hasText: "Worktree removed" });
   try {

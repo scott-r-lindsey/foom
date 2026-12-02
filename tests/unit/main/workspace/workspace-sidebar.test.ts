@@ -429,6 +429,24 @@ test("concurrent sidebar readers share pending inventory and reread after succes
   expect(read).toHaveBeenCalledTimes(4);
 });
 
+test("Git notifications refresh membership only for the affected repositories", async () => {
+  const workspace = new Workspace(deps);
+  const second = { path: "/other", name: "other" };
+  vi.mocked(deps.worktrees.listRepositories).mockReturnValue([repo, second]);
+  const read = vi
+    .mocked(deps.worktrees.listWorktrees)
+    .mockImplementation((path) => Promise.resolve([{ ...tree, path }]));
+  await workspace.sidebarInventory();
+  read.mockClear();
+  workspace.refresh(second.path);
+  expect((await workspace.sidebarInventory()).repositories.map((row) => row.path)).toEqual([
+    repo.path,
+    second.path,
+  ]);
+  expect(read.mock.calls).toEqual([[second.path]]);
+  await workspace.dispose();
+});
+
 for (const change of ["refresh", "configure"] as const) {
   test(`sidebar ${change} invalidates pending inventory without letting its completion clear a newer read`, async () => {
     const workspace = new Workspace(deps);
@@ -447,12 +465,12 @@ for (const change of ["refresh", "configure"] as const) {
     await vi.waitFor(() => {
       expect(read).toHaveBeenCalledTimes(2);
     });
-    old.resolve([tree]);
-    await previous;
     const joined = workspace.sidebarInventory();
     current.resolve([{ ...tree, branch: "changed" }]);
     expect((await latest).repositories[0]?.worktrees[0]?.branch).toBe("changed");
     expect(await joined).toEqual(await latest);
+    old.resolve([tree]);
+    expect(await previous).toEqual(await latest);
     expect(read).toHaveBeenCalledTimes(2);
   });
 }
@@ -888,7 +906,7 @@ test("sidebar tracks retained detached review source branches and offers closed 
   const sync = vi.spyOn(forge, "sync").mockImplementation(() => {});
   const read = vi
     .spyOn(forge, "readBoard")
-    .mockReturnValue({ number: 1115, state: "CLOSED", checks: null });
+    .mockReturnValue({ number: 1115, state: "OPEN", checks: null });
   const detached = { ...tree, branch: null };
   vi.mocked(deps.worktrees.listWorktrees).mockResolvedValue([detached]);
   vi.mocked(deps.worktrees.reviewBranch).mockReturnValue("source-pr");
@@ -897,6 +915,15 @@ test("sidebar tracks retained detached review source branches and offers closed 
   const workspace = new Workspace(deps);
   workspace.configure({ hooks: true, agents: ENABLED_AGENTS, showPullRequests: true });
   await workspace.sidebarInventory();
+  expect(deps.dialog).not.toHaveBeenCalled();
+  read.mockReturnValue({ number: 1115, state: "CLOSED", checks: null });
+  vi.mocked(deps.worktrees.listWorktrees).mockRejectedValueOnce(
+    new Error("repository unavailable"),
+  );
+  workspace.forgeChanged(repo.path, tree.path);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(deps.dialog).not.toHaveBeenCalled();
+  workspace.forgeChanged(repo.path, tree.path);
   await vi.waitFor(() => {
     expect(deps.dialog).toHaveBeenCalledOnce();
   });

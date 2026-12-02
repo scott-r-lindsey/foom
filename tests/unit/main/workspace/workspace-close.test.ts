@@ -41,6 +41,109 @@ test("accepted Close publishes before slow cleanup, blocks duplicate actions and
   await workspace.dispose();
 });
 
+test.each([false, true])(
+  "ordinary Close with unavailable Git and a competing reservation %s",
+  async (busy) => {
+    const workspace = await launched();
+    await workspace.exited("t1", 0);
+    const creating = held<{ path: string; outcome: "open" }>();
+    vi.mocked(deps.worktrees.createWorktree).mockReturnValueOnce(creating.promise);
+    const reserved = busy ? workspace.createWorktree(repo.path, "another-branch") : undefined;
+    vi.mocked(deps.worktrees.listWorktrees).mockRejectedValueOnce(
+      Object.assign(new Error("Repository moved"), { code: "ENOENT" }),
+    );
+    const kill = vi.spyOn(deps.terminals, "kill");
+    try {
+      const closing = workspace.sidebarCommand(close, confirm);
+      if (busy) {
+        await expect(closing).rejects.toMatchObject({ code: "session-busy" });
+        expect(kill).not.toHaveBeenCalled();
+        expect(workspace.ownsSession("t1")).toBe(true);
+      } else {
+        await closing;
+        expect(kill).toHaveBeenCalledWith("t1");
+        expect(workspace.ownsSession("t1")).toBe(false);
+      }
+      expect(deps.worktrees.removeWorktree).not.toHaveBeenCalled();
+    } finally {
+      creating.resolve({ path: tree.path, outcome: "open" });
+      await reserved;
+      await workspace.dispose();
+    }
+  },
+);
+
+test("ordinary Close checks the current Git branch reservation with a stale sidebar row", async () => {
+  const display = vi.spyOn(deps.worktrees, "displayWorktrees").mockResolvedValue([tree]);
+  const workspace = await launched();
+  await workspace.exited("t1", 0);
+  expect((await workspace.sidebarInventory()).repositories[0]?.worktrees[0]?.branch).toBe(
+    tree.branch,
+  );
+  display.mockClear();
+
+  const renamed = "after-checkout";
+  const fresh = vi
+    .mocked(deps.worktrees.listWorktrees)
+    .mockResolvedValue([{ ...tree, branch: renamed }]);
+  const creating = held<{ path: string; outcome: "open" }>();
+  vi.mocked(deps.worktrees.createWorktree).mockReturnValueOnce(creating.promise);
+  const kill = vi.spyOn(deps.terminals, "kill");
+  fresh.mockClear();
+  const reserved = workspace.createWorktree(repo.path, renamed);
+  try {
+    await expect(workspace.sidebarCommand(close, confirm)).rejects.toMatchObject({
+      code: "session-busy",
+    });
+    expect(fresh).toHaveBeenCalledWith(repo.path);
+    expect(display).not.toHaveBeenCalled();
+    expect(kill).not.toHaveBeenCalled();
+  } finally {
+    creating.resolve({ path: tree.path, outcome: "open" });
+    await reserved;
+    await workspace.dispose();
+  }
+});
+
+test("a sidebar read during ordinary Close sees a detach before its watch notification", async () => {
+  vi.spyOn(deps.worktrees, "displayWorktrees").mockResolvedValue([tree]);
+  const workspace = await launched();
+  await workspace.exited("t1", 0);
+  expect((await workspace.sidebarInventory()).repositories[0]?.worktrees[0]?.branch).toBe(
+    tree.branch,
+  );
+  const teardown = held<undefined>();
+  const kill = vi.spyOn(deps.terminals, "kill").mockReturnValue(teardown.promise);
+  const closing = workspace.sidebarCommand(close, confirm);
+  try {
+    await vi.waitFor(() => {
+      expect(kill).toHaveBeenCalledOnce();
+    });
+    const beforeDetach = held<(typeof tree)[]>();
+    const fresh = vi.mocked(deps.worktrees.listWorktrees).mockReturnValueOnce(beforeDetach.promise);
+    fresh.mockClear();
+    const earlier = workspace.sidebarInventory();
+    try {
+      await vi.waitFor(() => {
+        expect(fresh).toHaveBeenCalledWith(repo.path);
+      });
+      fresh.mockResolvedValue([{ ...tree, branch: null }]);
+      const afterDetach = workspace.sidebarInventory();
+      await vi.waitFor(() => {
+        expect(fresh).toHaveBeenCalledTimes(2);
+      });
+      expect((await afterDetach).repositories[0]?.worktrees[0]?.branch).toBeNull();
+    } finally {
+      beforeDetach.resolve([tree]);
+    }
+    expect((await earlier).repositories[0]?.worktrees[0]?.branch).toBeNull();
+  } finally {
+    teardown.resolve(undefined);
+    await closing;
+    await workspace.dispose();
+  }
+});
+
 test("running and busy close refusals leave the row intact without cleanup", async () => {
   const workspace = await launched();
   await expect(workspace.sidebarCommand(close, confirm)).rejects.toThrow();

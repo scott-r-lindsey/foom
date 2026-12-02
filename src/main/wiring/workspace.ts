@@ -21,6 +21,7 @@ import { attachTerminal } from "../terminals/terminal-ipc";
 import { InventoryWatch } from "../workspace/inventory-watch";
 import { SessionStore } from "../workspace/session-store";
 import { Workspace } from "../workspace/workspace";
+import type { SidebarChange } from "../../shared/workspace";
 import type { ApplicationWiring } from "./application-wiring";
 
 export async function initializeWorkspace(
@@ -110,6 +111,10 @@ export async function initializeWorkspace(
       wiring.previewHosts,
       wiring.previewPlacements,
     );
+    const notifyWindows = (localOnly?: boolean, change?: SidebarChange) => {
+      for (const entry of wiring.windows.values())
+        entry.workspaceIpc.sendChanged(localOnly, change);
+    };
     const forge = await ForgeTracking.open(
       app.getPath("userData"),
       async (tree, orchestrator) => {
@@ -130,16 +135,19 @@ export async function initializeWorkspace(
           (orchestrator && !owned.managed) ||
           (wiring.worktrees.reviewBranch(tree.repository, tree.path) ?? owned.branch) !==
             tree.branch ||
-          (await wiring.worktrees.launchIdentity(tree.repository, tree.path)) !== tree.identity
+          (await wiring.worktrees.launchIdentity(tree.repository, tree.path, "forge")) !==
+            tree.identity
         )
           return undefined;
         const remote = await wiring.worktrees.forgeRemote(tree.repository);
         return remote && owned.head ? { remote, head: owned.head } : undefined;
       },
-      () => {
+      (tree) => {
         controlRuntime?.board?.observe();
         controlRuntime?.service.boardChanged();
-        wiring.workspace.refresh();
+        if (tree) wiring.workspace.forgeChanged(tree.repository, tree.path);
+        else if (tree === null) notifyWindows(true, { cause: "decisions" });
+        else wiring.workspace.refresh();
       },
       wiring.forgeRuntime.provider,
       async (id) => {
@@ -214,8 +222,14 @@ export async function initializeWorkspace(
       worktrees: wiring.worktrees,
       watcher: new InventoryWatch(
         (repository) => wiring.worktrees.watchPaths(repository),
-        () => {
-          wiring.workspace.refresh();
+        (repository, refsOnly) => {
+          wiring.worktrees.invalidateDisplay(repository, refsOnly);
+          wiring.workspace.refresh(repository);
+        },
+        undefined,
+        (repository, refsOnly) => {
+          wiring.worktrees.invalidateDisplay(repository, refsOnly);
+          wiring.workspace.invalidateInventory(repository);
         },
       ),
       terminals: wiring.terminals,
@@ -339,8 +353,9 @@ export async function initializeWorkspace(
           throw error;
         }
       },
-      onChange: (localOnly) => {
-        for (const entry of wiring.windows.values()) entry.workspaceIpc.sendChanged(localOnly);
+      onChange: (localOnly, change) => {
+        notifyWindows(localOnly, change);
+        if (change?.cause === "forge") return;
         for (const host of wiring.previewHosts.values())
           void host.reconcile().catch(() => {
             console.warn("Unable to reconcile previews");

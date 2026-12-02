@@ -333,6 +333,24 @@ test("workspace notifications invalidate snapshots and unsubscribe", async () =>
   expect(callback).toHaveBeenLastCalledWith(true);
   listener?.({}, "true");
   expect(callback).toHaveBeenLastCalledWith();
+  const delta = {
+    cause: "forge",
+    repository: "/repo",
+    worktree: "/tree",
+    generation: 1,
+    pullRequest: null,
+  };
+  listener?.({}, true, delta);
+  expect(callback).toHaveBeenLastCalledWith(true, delta);
+  listener?.({}, true, { cause: "decisions" });
+  expect(callback).toHaveBeenLastCalledWith(true, { cause: "decisions" });
+  const before = callback.mock.calls.length;
+  listener?.({}, false, { cause: "decisions" });
+  listener?.({}, true, { cause: "decisions", repository: "/other" });
+  listener?.({}, false, delta);
+  listener?.({}, true, { ...delta, pullRequest: { number: -1 } });
+  listener?.({}, true, { ...delta, generation: -1 });
+  expect(callback).toHaveBeenCalledTimes(before);
   off();
   expect(mock.removeListener).toHaveBeenCalledWith("workspace:changed", listener);
 });
@@ -420,9 +438,14 @@ test("removal notifications validate IDs and strip event objects", async () => {
   handler?.({}, ["owned"], false);
   handler?.({}, ["owned"], "invalid");
   handler?.({}, ["owned"], true, true);
+  for (const invalid of [-1, 0.5, null, "1"]) handler?.({}, ["owned"], true, true, invalid);
+  handler?.({}, ["owned"], false, true, 2);
+  handler?.({}, ["owned"], true, false, 2);
+  handler?.({}, ["owned"], true, true, 2);
   expect(removed.mock.calls).toEqual([
     ["owned", false],
     ["owned", true, true],
+    ["owned", true, true, 2],
   ]);
   off();
   expect(mock.removeListener).toHaveBeenCalledWith("terminal:availability", handler);

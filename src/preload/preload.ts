@@ -59,6 +59,7 @@ import type {
   OrchestrationView,
   PreviewSummary,
   SidebarInventory,
+  SidebarChange,
   TerminalState,
   WorkspaceSnapshot,
   WorkspaceTerminal,
@@ -1214,6 +1215,19 @@ const validBoardPullRequest: Validator<BoardPullRequest> = shape({
   ),
 } satisfies Contract<BoardPullRequest>);
 
+const validSidebarChange: Validator<SidebarChange> = either(
+  (value): value is { cause: "decisions" } =>
+    object(value) && value["cause"] === "decisions" && Object.keys(value).length === 1,
+  shape({ cause: literal("git"), repository: nonempty, generation: count }),
+  shape({
+    cause: literal("forge"),
+    repository: nonempty,
+    worktree: nonempty,
+    generation: count,
+    pullRequest: either(nil, validBoardPullRequest),
+  }),
+);
+
 const validWorktree: Validator<Worktree> = shape({
   removalFailed: either(absent, boolean),
   host: either(absent, hostAlias),
@@ -1268,6 +1282,7 @@ const validHomeShellFacts: Validator<HomeShellFacts> = shape({
 } satisfies Contract<HomeShellFacts>);
 
 const validSidebarInventory: Validator<SidebarInventory> = shape({
+  generation: either(absent, count),
   machines: either(
     absent,
     array(
@@ -2413,7 +2428,12 @@ const desktop: DesktopApi = {
   actionLog: (query) => reply("workspace:action-log", validActionLogPage, query),
   clearActionLog: () => invokeVoid("workspace:clear-action-log"),
   onWorkspaceChange(callback) {
-    const listener = (_event: Electron.IpcRendererEvent, localOnly: unknown) => {
+    const listener = (_event: Electron.IpcRendererEvent, localOnly: unknown, change: unknown) => {
+      if (change !== undefined) {
+        if (validSidebarChange(change) && localOnly === (change.cause !== "git"))
+          callback(localOnly, change);
+        return;
+      }
       if (localOnly === true) callback(true);
       else callback();
     };
@@ -2640,11 +2660,13 @@ const desktop: DesktopApi = {
       ids: unknown,
       available: unknown,
       reset?: unknown,
+      launchVersion?: unknown,
     ) => {
       if (
         !Array.isArray(ids) ||
         typeof available !== "boolean" ||
-        (reset !== undefined && typeof reset !== "boolean")
+        (reset !== undefined && typeof reset !== "boolean") ||
+        (launchVersion !== undefined && (!count(launchVersion) || reset !== true || !available))
       )
         return;
       const values: unknown[] = ids;
@@ -2656,7 +2678,8 @@ const desktop: DesktopApi = {
         return;
       for (const id of values)
         if (typeof id === "string") {
-          if (reset === true) callback(id, available, true);
+          if (launchVersion !== undefined) callback(id, available, true, launchVersion);
+          else if (reset === true) callback(id, available, true);
           else callback(id, available);
         }
     };
