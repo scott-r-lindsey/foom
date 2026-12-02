@@ -33,7 +33,7 @@ export async function git(
     Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("GIT_")),
   );
   const deadline = performance.now() + timeout;
-  return runGitProcess(async () => {
+  const run = async () => {
     countSpawn("git", args);
     const operation = execute("git", args, {
       cwd,
@@ -59,7 +59,12 @@ export async function git(
     operation.child.stdin?.end(input);
     const { stdout } = await operation;
     return stdout;
-  }, AbortSignal.timeout(timeout));
+  };
+  return runGitProcess(
+    run,
+    AbortSignal.timeout(timeout),
+    args[0] === "fetch" || args[0] === "ls-remote",
+  );
 }
 
 /** NUL-delimited porcelain v1 represented as Latin-1, one code unit per Git byte. */

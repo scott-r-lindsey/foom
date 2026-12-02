@@ -45,7 +45,7 @@ export class InventoryWatch {
   private closed = false;
 
   constructor(
-    private readonly paths: (repository: string) => Promise<readonly string[]>,
+    private readonly paths: (repository: string, common?: string) => Promise<readonly string[]>,
     private readonly changed: (repository: string, refsOnly: boolean) => void,
     private readonly watchPath: (
       path: string,
@@ -155,7 +155,7 @@ export class InventoryWatch {
       };
       const common = paths[0];
       if (!common) throw new Error("Missing Git watch root");
-      for (const target of paths) {
+      const install = (target: string) => {
         const handle = this.watchPath(target, (name) => {
           // A null name or deletion of the watched directory needs rediscovery.
           if (!name || name === basename(target)) {
@@ -186,8 +186,20 @@ export class InventoryWatch {
           entry.handles = entry.handles.filter((candidate) => candidate !== handle);
           schedule(false, true);
         });
+      };
+      const installed = new Set(paths);
+      for (const target of installed) install(target);
+      // Changes before the parent handles were installed could have gone unnoticed.
+      const discovered = await this.paths(path, common);
+      if (!current()) return;
+      if (discovered[0] !== common) return;
+      for (const target of discovered) {
+        if (installed.has(target)) continue;
+        install(target);
+        installed.add(target);
       }
-      entry.healthy = entry.handles.length === paths.length;
+      entry.healthy =
+        entry.handles.length === installed.size && installed.size === discovered.length;
     } catch (error) {
       console.error("Unable to watch Git inventory; reads will refresh it:", error);
       fail();

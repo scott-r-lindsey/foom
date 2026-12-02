@@ -42,7 +42,9 @@ rechecks each managed checkout in-process.
 
 Main admits up to four concurrent Git processes and two forge transports across all windows. Forge
 validation runs after admission and can obtain a Git slot while the transport
-holds its own slot. Checkout mutations reserve a Git slot before validation.
+holds its own slot. Fetch and remote-default discovery use at most two of the
+four Git slots so slow network requests leave room for local reads.
+Checkout mutations reserve a Git slot before validation.
 Their nested Git reads and mutation commands use that slot serially. At most
 two mutations reserve slots so unrelated checks can still run.
 Set `FOOM_DEBUG_SPAWNS=1` at startup to collect process-local counts by fixed Git

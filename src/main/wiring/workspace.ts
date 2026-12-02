@@ -221,7 +221,7 @@ export async function initializeWorkspace(
       hosts,
       worktrees: wiring.worktrees,
       watcher: new InventoryWatch(
-        (repository) => wiring.worktrees.watchPaths(repository),
+        (repository, common) => wiring.worktrees.watchPaths(repository, common),
         (repository, refsOnly) => {
           wiring.worktrees.invalidateDisplay(repository, refsOnly);
           wiring.workspace.refresh(repository);

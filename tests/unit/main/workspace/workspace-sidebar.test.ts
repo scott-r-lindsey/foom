@@ -576,6 +576,67 @@ test("a failed Git watch shares a fallback listing without spawning per-checkout
   }
 });
 
+test("sidebar sees detached HEAD changes for a worktree added during watch setup", {
+  timeout: nativeDeadline(5000),
+}, async () => {
+  const fixture = createWorktreeFixture();
+  try {
+    await fixture.usingFixture(async () => {
+      const { repo, service, temporary } = await fixture.create();
+      const checkout = join(temporary, "detached");
+      const discovered = Promise.withResolvers<undefined>();
+      const install = Promise.withResolvers<undefined>();
+      const published = vi.fn();
+      const watcher = new InventoryWatch(
+        async (repository, common) => {
+          const paths = await service.watchPaths(repository, common);
+          if (!common) {
+            discovered.resolve(undefined);
+            await install.promise;
+          }
+          return paths;
+        },
+        (repository, refsOnly) => {
+          service.invalidateDisplay(repository, refsOnly);
+          workspace.refresh(repository);
+          published();
+        },
+      );
+      const workspace = new Workspace({ ...deps, worktrees: service, watcher });
+      const displayHead = async () =>
+        (await workspace.sidebarInventory()).repositories[0]?.worktrees.find(
+          (row) => row.path === checkout,
+        )?.head;
+      try {
+        const first = displayHead();
+        await discovered.promise;
+        await git(["worktree", "add", "--detach", checkout], { cwd: repo });
+        install.resolve(undefined);
+        const initial = (await git(["rev-parse", "HEAD"], { cwd: checkout })).stdout.trim();
+        expect(await first).toBe(initial);
+        expect(watcher.isHealthy(repo)).toBe(true);
+        await git(["commit", "--allow-empty", "-m", "Advance detached HEAD"], { cwd: checkout });
+        const updated = (await git(["rev-parse", "HEAD"], { cwd: checkout })).stdout.trim();
+        await vi.waitFor(
+          () => {
+            expect(published).toHaveBeenCalled();
+          },
+          {
+            timeout: nativeDeadline(3000),
+          },
+        );
+        expect(updated).not.toBe(initial);
+        expect(await displayHead()).toBe(updated);
+      } finally {
+        install.resolve(undefined);
+        await workspace.dispose();
+      }
+    })();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 test("a scoped sidebar refresh cannot reuse rows from before an overlapping Git snapshot refresh", {
   timeout: nativeDeadline(5000),
 }, async () => {

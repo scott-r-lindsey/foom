@@ -386,8 +386,9 @@ export class WorktreeService {
     return repository;
   }
 
-  async watchPaths(repositoryPath: string): Promise<readonly string[]> {
+  async watchPaths(repositoryPath: string, installedCommon?: string): Promise<readonly string[]> {
     this.repository(repositoryPath);
+    if (installedCommon !== undefined) return inventoryWatchPaths(installedCommon);
     const output = await git(repositoryPath, [
       "rev-parse",
       "--path-format=absolute",

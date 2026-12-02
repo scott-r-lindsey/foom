@@ -89,6 +89,9 @@ class ProcessSlots {
 
 export const gitSlots = new ProcessSlots(4);
 export const forgeSlots = new ProcessSlots(2);
+// Remote requests can run much longer than local reads. Limit them within the
+// shared Git budget so concurrent fetches leave two slots for local work.
+const gitNetworkSlots = new ProcessSlots(2);
 
 // Reserve capacity before the final checks of a checkout mutation. Nested Git
 // reads share that one slot, even when validation uses Promise.all. At most two
@@ -96,9 +99,15 @@ export const forgeSlots = new ProcessSlots(2);
 const mutationSlots = new ProcessSlots(2);
 const reserved = new AsyncLocalStorage<{ slots: ProcessSlots; live: boolean }>();
 
-export function runGitProcess<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
+export function runGitProcess<T>(
+  work: () => Promise<T>,
+  signal: AbortSignal,
+  network = false,
+): Promise<T> {
   const reservation = reserved.getStore();
-  return (reservation?.live ? reservation.slots : gitSlots).run(work, signal);
+  if (reservation?.live) return reservation.slots.run(work, signal);
+  const run = () => gitSlots.run(work, signal);
+  return network ? gitNetworkSlots.run(run, signal) : run();
 }
 
 export function withGitMutation<T>(work: () => Promise<T>): Promise<T> {

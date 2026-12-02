@@ -3,6 +3,7 @@ import { mkdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorktreeService } from "../../../../src/main/workspace/worktrees";
+import * as worktreeOperations from "../../../../src/main/workspace/worktree-operations";
 import { git as execute } from "../../../helpers/git.js";
 import { nativeDeadline } from "../../../helpers/native-test-policy";
 
@@ -19,6 +20,19 @@ let service: WorktreeService;
 async function git(...args: string[]): Promise<string> {
   const { stdout } = await execute(args, { cwd: repo });
   return stdout;
+}
+async function fixtureGitExecutable(): Promise<string> {
+  for (const dir of process.env["PATH"]?.split(":") ?? []) {
+    const path = join(dir, "git");
+    if (
+      await stat(path).then(
+        (info) => info.isFile(),
+        () => false,
+      )
+    )
+      return path;
+  }
+  throw new Error("Fixture Git unavailable");
 }
 beforeEach(
   usingFixture(async () => {
@@ -153,19 +167,7 @@ esac
       }
       const log = join(temporary, "purposes");
       // Count only fixed operation names; the fixture helper isolates the delegated Git.
-      const executable = process.env["PATH"]?.split(":").map((dir) => join(dir, "git"));
-      let realGit: string | undefined;
-      for (const path of executable ?? [])
-        if (
-          await stat(path).then(
-            (info) => info.isFile(),
-            () => false,
-          )
-        ) {
-          realGit = path;
-          break;
-        }
-      if (!realGit) throw new Error("Fixture Git unavailable");
+      const realGit = await fixtureGitExecutable();
       await writeFile(
         join(bin, "git"),
         `#!/bin/sh
@@ -204,6 +206,59 @@ exec "$FIXTURE_GIT" "$@"
       expect(await measure(true)).toEqual([1, size, size]);
       expect(await measure(true)).toEqual([0, 0, 0]);
     },
+  );
+  it.skipIf(process.platform === "win32")(
+    "reads a local worktree panel while two repositories scan their remote defaults",
+    usingFixture(async () => {
+      const remotes = await Promise.all([fixture.create(), fixture.create()]);
+      for (const remote of remotes) {
+        await service.addRepository(remote.repo);
+        await execute(["remote", "add", "origin", join(temporary, "offline.git")], {
+          cwd: remote.repo,
+        });
+      }
+      const hash = (await git("rev-parse", "HEAD")).trim();
+      await writeFile(join(repo, "dirty"), "local change");
+      const bin = join(temporary, "network-git");
+      const started = join(temporary, "started");
+      const release = join(temporary, "release");
+      await mkdir(bin);
+      await writeFile(started, "");
+      await writeFile(
+        join(bin, "git"),
+        `#!/bin/sh
+case "$1" in
+  fetch|ls-remote)
+    echo "$1" >> "$FIXTURE_STARTED"
+    while [ ! -f "$FIXTURE_RELEASE" ]; do /bin/sleep 0.02; done
+    exit 1;;
+esac
+exec "$FIXTURE_GIT" "$@"
+`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv("FIXTURE_GIT", await fixtureGitExecutable());
+      vi.stubEnv("FIXTURE_STARTED", started);
+      vi.stubEnv("FIXTURE_RELEASE", release);
+      vi.stubEnv("PATH", bin);
+      const calls = vi.spyOn(worktreeOperations, "git");
+      const scans = Promise.allSettled(remotes.map(({ repo }) => service.mergedDefault(repo)));
+      try {
+        await vi.waitFor(() => {
+          expect(
+            calls.mock.calls.filter(
+              ([, [command]]) => command === "fetch" || command === "ls-remote",
+            ),
+          ).toHaveLength(4);
+        });
+        const panel = await service.panelFacts(repo, repo);
+        expect(panel).toMatchObject({ changes: 1, commit: { hash } });
+        expect((await readFile(started, "utf8")).trim().split("\n")).toHaveLength(2);
+      } finally {
+        await writeFile(release, "");
+        await scans;
+      }
+    }),
   );
   it("rejects non-repositories, bare repositories, absent paths and invalid paths", async () => {
     await expect(service.addRepository(temporary)).rejects.toThrow();

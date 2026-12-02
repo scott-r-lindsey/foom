@@ -154,7 +154,9 @@ The first board opens the bundled manual after setup, with no terminal running. 
 Main's inventory watcher derives the common Git directory with `rev-parse`, validates
 its canonical path, and watches metadata directories for `HEAD`, `packed-refs`,
 `refs/heads` (including nested branch names) and linked `worktrees` metadata.
-Directory watches survive Git's atomic file replacements. Events debounce for
+Directory watches survive Git's atomic file replacements.
+Directory discovery repeats after the initial handles are installed so newly
+created Git administration directories receive watches too. Events debounce for
 300 ms with a one-second maximum wait and invalidate the affected repository
 before publishing `workspace:changed`. Ref and worktree directory changes
 rebuild subscriptions. HEAD, packed refs, worktree locks and config changes
