@@ -165,6 +165,26 @@ test("compatible exceptions bind approval, reported fix and tracking to the inst
   assert.throws(() => verify(), /malformed/);
 });
 
+test("an exact prerelease common to both ranges invalidates the exception", (t) => {
+  const { entry, report, parent, install, verify } = compatibleFixture(t);
+  const advisory = finding(report);
+  const exact = "5.0.0-rc.2";
+  const prereleases = ">=5.0.0-rc.1 <5.0.0";
+  for (const [patchedVersions, parentRange] of [
+    [exact, prereleases],
+    [`${exact} || >=6.0.0`, prereleases],
+    [prereleases, exact],
+  ]) {
+    entry.patchedVersions = advisory.patched_versions = patchedVersions;
+    verify();
+    entry.blockingParent.range = `^4.0.0 || ${parentRange}`;
+    install({ ...parent, dependencies: { picomatch: entry.blockingParent.range } });
+    assert.throws(() => verify(), /compatible patched release/);
+    entry.blockingParent.range = parent.dependencies.picomatch;
+    install(parent);
+  }
+});
+
 test("malformed, duplicate and unknown-field exceptions are rejected", () => {
   for (const entries of [null, {}, [null], [exceptions[0], exceptions[0]]])
     assert.throws(() => check(all, prod, entries), /malformed exception/);

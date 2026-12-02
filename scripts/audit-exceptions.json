@@ -72,10 +72,64 @@
     "justification": "Forge uses node-gyp for development builds. Its extraction API requires tar 7 and the production audit is clean."
   },
   {
+    "ghsa": "GHSA-72fp-85cc-g945",
+    "cve": "CVE-2026-140241",
+    "package": "tar",
+    "vulnerableVersions": ">=7.5.22 <8.0.0",
+    "patchedVersions": ">=8.0.0",
+    "upstreamFix": "https://github.com/isaacs/node-tar/pull/477",
+    "blockingParent": {
+      "package": "node-gyp",
+      "version": "12.4.0",
+      "range": "^7.5.4",
+      "upstreamTracking": "https://github.com/nodejs/node-gyp/pull/3353"
+    },
+    "userApprovedOn": "2026-12-01",
+    "expires": "2026-12-15",
+    "issue": 1438,
+    "justification": "Forge uses node-gyp for development builds. Its extraction API requires tar 7 and the production audit is clean."
+  },
+  {
+    "ghsa": "GHSA-7c32-79xj-j3jp",
+    "cve": "CVE-2026-140240",
+    "package": "tar",
+    "vulnerableVersions": "<8.0.2",
+    "patchedVersions": ">=8.0.2",
+    "upstreamFix": "https://github.com/isaacs/node-tar/pull/477",
+    "blockingParent": {
+      "package": "node-gyp",
+      "version": "12.4.0",
+      "range": "^7.5.4",
+      "upstreamTracking": "https://github.com/nodejs/node-gyp/pull/3353"
+    },
+    "userApprovedOn": "2026-12-01",
+    "expires": "2026-12-15",
+    "issue": 1438,
+    "justification": "Forge uses node-gyp for development builds. Its extraction API requires tar 7 and the production audit is clean."
+  },
+  {
     "ghsa": "GHSA-98v3-7xjr-fg83",
     "cve": "CVE-2026-140251",
     "package": "tar",
     "vulnerableVersions": ">=7.5.22 <8.0.0",
+    "patchedVersions": ">=8.0.0",
+    "upstreamFix": "https://github.com/isaacs/node-tar/pull/477",
+    "blockingParent": {
+      "package": "node-gyp",
+      "version": "12.4.0",
+      "range": "^7.5.4",
+      "upstreamTracking": "https://github.com/nodejs/node-gyp/pull/3353"
+    },
+    "userApprovedOn": "2026-12-01",
+    "expires": "2026-12-15",
+    "issue": 1438,
+    "justification": "Forge uses node-gyp for development builds. Its extraction API requires tar 7 and the production audit is clean."
+  },
+  {
+    "ghsa": "GHSA-ffhw-4r4q-5cwv",
+    "cve": "CVE-2026-140239",
+    "package": "tar",
+    "vulnerableVersions": "<8.0.0",
     "patchedVersions": ">=8.0.0",
     "upstreamFix": "https://github.com/isaacs/node-tar/pull/477",
     "blockingParent": {
@@ -146,6 +200,96 @@
   {
     "ghsa": "GHSA-mhqm-9wj8-w7r4",
     "cve": "CVE-2026-140244",
+    "package": "tar",
+    "vulnerableVersions": "<8.0.0",
+    "patchedVersions": ">=8.0.0",
+    "upstreamFix": "https://github.com/isaacs/node-tar/pull/477",
+    "blockingParent": {
+      "package": "node-gyp",
+      "version": "12.4.0",
+      "range": "^7.5.4",
+      "upstreamTracking": "https://github.com/nodejs/node-gyp/pull/3353"
+    },
+    "userApprovedOn": "2026-12-01",
+    "expires": "2026-12-15",
+    "issue": 1438,
+    "justification": "Forge uses node-gyp for development builds. Its extraction API requires tar 7 and the production audit is clean."
+  },
+  {
+    "ghsa": "GHSA-mpg7-vg3p-wc3m",
+    "cve": "CVE-2026-140238",
+    "package": "tar",
+    "vulnerableVersions": "<8.0.0",
+    "patchedVersions": ">=8.0.0",
+    "upstreamFix": "https://github.com/isaacs/node-tar/pull/477",
+    "blockingParent": {
+      "package": "node-gyp",
+      "version": "12.4.0",
+      "range": "^7.5.4",
+      "upstreamTracking": "https://github.com/nodejs/node-gyp/pull/3353"
+    },
+    "userApprovedOn": "2026-12-01",
+    "expires": "2026-12-15",
+    "issue": 1438,
+    "justification": "Forge uses node-gyp for development builds. Its extraction API requires tar 7 and the production audit is clean."
+  },
+  {
+    "ghsa": "GHSA-p96f-8xj2-g85p",
+    "cve": "CVE-2026-140237",
+    "package": "tar",
+    "vulnerableVersions": ">=7.0.0 <8.0.0",
+    "patchedVersions": ">=8.0.0",
+    "upstreamFix": "https://github.com/isaacs/node-tar/pull/477",
+    "blockingParent": {
+      "package": "node-gyp",
+      "version": "12.4.0",
+      "range": "^7.5.4",
+      "upstreamTracking": "https://github.com/nodejs/node-gyp/pull/3353"
+    },
+    "userApprovedOn": "2026-12-01",
+    "expires": "2026-12-15",
+    "issue": 1438,
+    "justification": "Forge uses node-gyp for development builds. Its extraction API requires tar 7 and the production audit is clean."
+  },
+  {
+    "ghsa": "GHSA-qv2w-fc3h-pm27",
+    "cve": "CVE-2026-140236",
+    "package": "tar",
+    "vulnerableVersions": "<8.0.0",
+    "patchedVersions": ">=8.0.0",
+    "upstreamFix": "https://github.com/isaacs/node-tar/pull/477",
+    "blockingParent": {
+      "package": "node-gyp",
+      "version": "12.4.0",
+      "range": "^7.5.4",
+      "upstreamTracking": "https://github.com/nodejs/node-gyp/pull/3353"
+    },
+    "userApprovedOn": "2026-12-01",
+    "expires": "2026-12-15",
+    "issue": 1438,
+    "justification": "Forge uses node-gyp for development builds. Its extraction API requires tar 7 and the production audit is clean."
+  },
+  {
+    "ghsa": "GHSA-rgjp-p5j7-w36x",
+    "cve": "CVE-2026-140235",
+    "package": "tar",
+    "vulnerableVersions": ">=7.5.0 <8.0.0",
+    "patchedVersions": ">=8.0.0",
+    "upstreamFix": "https://github.com/isaacs/node-tar/pull/477",
+    "blockingParent": {
+      "package": "node-gyp",
+      "version": "12.4.0",
+      "range": "^7.5.4",
+      "upstreamTracking": "https://github.com/nodejs/node-gyp/pull/3353"
+    },
+    "userApprovedOn": "2026-12-01",
+    "expires": "2026-12-15",
+    "issue": 1438,
+    "justification": "Forge uses node-gyp for development builds. Its extraction API requires tar 7 and the production audit is clean."
+  },
+  {
+    "ghsa": "GHSA-wpwg-r92p-fjjh",
+    "cve": "CVE-2026-140234",
     "package": "tar",
     "vulnerableVersions": "<8.0.0",
     "patchedVersions": ">=8.0.0",

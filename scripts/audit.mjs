@@ -91,6 +91,28 @@ function validateCompatibility(entry, today) {
     fail("Audit failed: malformed exception.");
 }
 
+function rangesOverlap(declared, patched) {
+  const parentRange = new semver.Range(declared);
+  const patchedRange = new semver.Range(patched);
+  // Exact prereleases must be tested against the whole range. intersects()
+  // compares individual comparators, which can lose prerelease eligibility.
+  for (const [source, other] of [
+    [parentRange, patchedRange],
+    [patchedRange, parentRange],
+  ]) {
+    for (const comparator of source.set.flat()) {
+      if (
+        comparator.value &&
+        comparator.operator === "" &&
+        source.test(comparator.semver) &&
+        other.test(comparator.semver)
+      )
+        return true;
+    }
+  }
+  return parentRange.intersects(patchedRange);
+}
+
 function checkBlockingParent(entry, finding, rootManifest) {
   const parent = entry.blockingParent;
   for (const path of finding.paths) {
@@ -118,7 +140,7 @@ function checkBlockingParent(entry, finding, rootManifest) {
       installed.version !== parent.version ||
       declared !== parent.range ||
       !semver.satisfies(finding.version, declared) ||
-      semver.intersects(declared, entry.patchedVersions)
+      rangesOverlap(declared, entry.patchedVersions)
     )
       fail("Audit failed: stale blocking parent or compatible patched release.");
     const repo =

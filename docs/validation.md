@@ -20,15 +20,18 @@ an upstream issue or PR in the parent repository, and the date of user approval.
 Expiry can be at most 14 days after approval. For every reported dependency
 path the wrapper reads the installed parent’s manifest, checks its identity,
 declaration and upstream repository, and rejects any semver overlap with the
-patched range. A changed declaration, a different parent, a compatible fix or
-a withdrawn advisory makes the exception stale. Unlisted advisories,
-production findings, expired or malformed records and audit failures fail the gate.
+patched range. It checks exact versions against the full ranges so compatible
+prereleases also invalidate the exception. A changed declaration, a different
+parent, a compatible fix or a withdrawn advisory makes the exception stale.
+Unlisted advisories, production findings, expired or malformed records and audit
+failures fail the gate.
 
 For #1438 the user approved the development-only tar exceptions on 2026-12-01
 through 2026-12-15. Forge’s rebuild tooling installs node-gyp 12.4.0, which
 declares `tar ^7.5.4` and uses tar 7’s streaming extraction API. The scoped
 `node-gyp>tar` override pins 7.5.24, the newest 7.5.x release at approval.
-The reported fixes require tar 8. The open node-gyp PR proposes replacing tar.
+The reported fixes require tar 8.0.0 or 8.0.2, depending on the advisory.
+The open node-gyp PR proposes replacing tar.
 [tar fix](https://github.com/isaacs/node-tar/pull/477) ·
 [node-gyp extraction PR](https://github.com/nodejs/node-gyp/pull/3353)
 
