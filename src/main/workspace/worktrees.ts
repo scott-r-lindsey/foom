@@ -542,17 +542,26 @@ export class WorktreeService {
     return entry;
   }
 
-  async displayWorktrees(repository: string): Promise<readonly Worktree[]> {
+  async validateDisplaySnapshot(repository: string): Promise<boolean> {
     const cached = this.display.get(repository);
-    if (cached && !cached.refsChanged) {
-      await cached.trees;
-      // Moving a checkout on disk leaves Git's watched administration directories untouched.
-      const changed = await Promise.all(
-        [...cached.markers].map(async ([path, present]) => (await exists(path)) !== present),
-      );
-      if (changed.includes(true) && this.display.get(repository) === cached)
-        this.invalidateDisplay(repository);
+    if (!cached || cached.refsChanged) return false;
+    await cached.trees;
+    // Moving a checkout on disk leaves Git's watched administration directories untouched.
+    const changed = await Promise.all(
+      [...cached.markers].map(async ([path, present]) => (await exists(path)) !== present),
+    );
+    const latest = this.display.get(repository);
+    if (!latest || latest.refsChanged || latest !== cached) return false;
+    if (changed.includes(true)) {
+      this.invalidateDisplay(repository);
+      return false;
     }
+    return true;
+  }
+
+  async displayWorktrees(repository: string, refresh = false): Promise<readonly Worktree[]> {
+    if (refresh) this.display.delete(repository);
+    else await this.validateDisplaySnapshot(repository);
     return this.displaySnapshot(repository).trees;
   }
 

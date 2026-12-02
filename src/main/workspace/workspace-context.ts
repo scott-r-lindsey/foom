@@ -867,7 +867,10 @@ export class WorkspaceContext {
     this.known(repository);
     if (display) await this.deps.watcher?.whenSettled(repository);
     const local = display
-      ? await this.deps.worktrees.displayWorktrees(repository)
+      ? await this.deps.worktrees.displayWorktrees(
+          repository,
+          !this.deps.watcher?.isHealthy(repository),
+        )
       : await this.deps.worktrees.listWorktrees(repository);
     const discovered = await this.deps.hosts?.worktrees?.(repository);
     const retained = [
@@ -1215,6 +1218,10 @@ export class WorkspaceContext {
           this.features.sidebarCommands,
           current,
           closingRepositories,
+          (repository) =>
+            this.deps.watcher?.isHealthy(repository)
+              ? this.deps.worktrees.validateDisplaySnapshot(repository)
+              : Promise.resolve(false),
           this.dirtyRepositories.size
             ? this.previousSidebar?.repositories.filter(
                 (row) => !row.unavailable && !this.dirtyRepositories.has(row.path),

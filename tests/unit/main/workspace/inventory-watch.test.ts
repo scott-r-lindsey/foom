@@ -106,6 +106,7 @@ test("invalidates a checkout immediately and releases readers after ref discover
   expect(f.changed).toHaveBeenCalledOnce();
   expect(published).toHaveBeenCalledOnce();
   expect(f.watcher.whenSettled("/repo")).toBeUndefined();
+  expect(f.watcher.isHealthy("/repo")).toBe(true);
   f.watcher.dispose();
 });
 
@@ -123,6 +124,7 @@ test.each(["throw", "paths"])(
     f.handles[0]?.change();
     await vi.runAllTimersAsync();
     expect(f.changed).toHaveBeenCalledOnce();
+    expect(f.watcher.isHealthy("/repo")).toBe(false);
     f.watcher.sync([{ path: "/repo" }]);
     expect(f.paths).toHaveBeenCalledOnce();
     for (const handle of f.handles) expect(handle.close).toHaveBeenCalledOnce();
@@ -182,6 +184,7 @@ test("watch errors alone refresh after settling without retries or closing healt
   await Promise.resolve();
   f.handles[1]?.error();
   f.handles[1]?.error();
+  expect(f.watcher.isHealthy("/repo")).toBe(false);
   await vi.advanceTimersByTimeAsync(299);
   expect(f.changed).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);

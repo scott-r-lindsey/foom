@@ -1,6 +1,10 @@
+import { createWorktreeFixture } from "./worktree-git-fixture";
 import { ENABLED_AGENTS } from "../../../helpers/enabled-agents";
 import { expect, test, vi } from "vitest";
+import { InventoryWatch } from "../../../../src/main/workspace/inventory-watch";
 import { Workspace } from "../../../../src/main/workspace/workspace";
+import { git } from "../../../helpers/git.js";
+import { nativeDeadline } from "../../../helpers/native-test-policy";
 import { agents, configDep, deps, launched, repo, scan, start, tree } from "./workspace-fixture";
 
 test("sidebar inventory includes empty trees and the actual shell; launches use registered location identities", async () => {
@@ -430,7 +434,13 @@ test("concurrent sidebar readers share pending inventory and reread after succes
 });
 
 test("Git notifications refresh membership only for the affected repositories", async () => {
-  const workspace = new Workspace(deps);
+  const watcher = {
+    sync: vi.fn(),
+    dispose: vi.fn(),
+    whenSettled: vi.fn(),
+    isHealthy: () => true,
+  };
+  const workspace = new Workspace({ ...deps, watcher });
   const second = { path: "/other", name: "other" };
   vi.mocked(deps.worktrees.listRepositories).mockReturnValue([repo, second]);
   const read = vi
@@ -444,7 +454,47 @@ test("Git notifications refresh membership only for the affected repositories", 
     second.path,
   ]);
   expect(read.mock.calls).toEqual([[second.path]]);
+  read.mockClear();
+  vi.mocked(deps.worktrees.validateDisplaySnapshot).mockResolvedValueOnce(false);
+  workspace.refresh(second.path);
+  await workspace.sidebarInventory();
+  expect(read.mock.calls.map(([path]) => path).sort()).toEqual([second.path, repo.path].sort());
   await workspace.dispose();
+});
+
+test("sidebar reads detect external branch renames after Git watch creation fails", {
+  timeout: nativeDeadline(5000),
+}, async () => {
+  const fixture = createWorktreeFixture();
+  try {
+    await fixture.usingFixture(async () => {
+      const { repo, service } = await fixture.create();
+      const watcher = new InventoryWatch(
+        (repository) => service.watchPaths(repository),
+        (repository, refsOnly) => {
+          service.invalidateDisplay(repository, refsOnly);
+          workspace.refresh(repository);
+        },
+        () => {
+          throw Object.assign(new Error("Watch limit reached"), { code: "ENOSPC" });
+        },
+      );
+      const workspace = new Workspace({ ...deps, worktrees: service, watcher });
+      try {
+        const branch = async () =>
+          (await workspace.sidebarInventory()).repositories[0]?.worktrees[0]?.branch;
+        expect(await branch()).toBe("main");
+        await git(["branch", "-m", "renamed"], { cwd: repo });
+        expect(await branch()).toBe("renamed");
+        await git(["branch", "-m", "renamed-again"], { cwd: repo });
+        expect(await branch()).toBe("renamed-again");
+      } finally {
+        await workspace.dispose();
+      }
+    })();
+  } finally {
+    await fixture.cleanup();
+  }
 });
 
 for (const change of ["refresh", "configure"] as const) {

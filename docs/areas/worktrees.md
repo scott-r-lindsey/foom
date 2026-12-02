@@ -27,10 +27,11 @@ in-flight reads across windows of the same inventory generation. A read after a 
 can start and publish while a superseded read is still pending. Relevant Git watch
 events invalidate display state immediately. Readers wait through the debounced
 refresh and watch discovery. Git metadata notifications, registration or
-worktree mutations, and board focus invalidate the snapshot. A ref-only change
+worktree mutations, and board focus invalidate the snapshot. A repository without
+a healthy watcher gets a fresh display snapshot on each sidebar read. A ref-only change
 refreshes the listing and reuses identities for rows whose facts still match. Session activity
-can refresh the sidebar while reusing unchanged Git facts. Before reusing a listing,
-main checks checkout Git markers on disk so moving or restoring a directory outside Git
+can refresh the sidebar while reusing unchanged Git facts. Before reusing a listing
+or its sidebar rows, main checks checkout Git markers on disk so moving or restoring a directory outside Git
 refreshes its prunable status. Failed reads retry
 on the next request. Each window projects its own previews after the shared read.
 Forge checks before external requests, panel authorization, launch admission,

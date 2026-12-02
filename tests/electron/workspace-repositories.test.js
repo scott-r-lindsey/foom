@@ -753,6 +753,51 @@ test("external Git changes refresh inventory and retain sessions in removed work
   await expect(page.getByRole("button", { name: "topic/external", exact: true })).toHaveCount(0);
 });
 
+test("a repository watch refresh detects moved and restored checkouts in another repository", async (context) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "foom-scoped-watch-")));
+  removeAfterApps(context, root);
+  const first = path.join(root, "first");
+  const second = path.join(root, "second");
+  const checkout = path.join(root, "linked");
+  const moved = path.join(root, "moved");
+  const git = (cwd, ...args) =>
+    isolatedGit(["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd });
+  for (const repo of [first, second]) {
+    await mkdir(repo);
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "commit", "--allow-empty", "-qm", "init");
+  }
+  git(first, "worktree", "add", "-qb", "linked", checkout);
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const page = await boardPage(app);
+  for (const repo of [first, second]) {
+    await app.evaluate(({ dialog }, repo) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [repo] });
+    }, repo);
+    await page.getByRole("button", { name: "Add repository", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: path.basename(repo), exact: true }),
+    ).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Expand first", exact: true }).click();
+  await page.getByRole("button", { name: "Expand second", exact: true }).click();
+  const broken = page.getByText("Broken checkout", { exact: true });
+  await expect(page.getByRole("button", { name: "Actions for linked", exact: true })).toBeVisible();
+  await expect(broken).toHaveCount(0);
+  await rename(checkout, moved);
+  git(second, "branch", "-m", "renamed");
+  await expect(
+    page.locator(".tree-checkout-branch").filter({ hasText: /^renamed$/ }),
+  ).toBeVisible();
+  await expect(broken).toBeVisible();
+  await rename(moved, checkout);
+  git(second, "branch", "-m", "restored");
+  await expect(
+    page.locator(".tree-checkout-branch").filter({ hasText: /^restored$/ }),
+  ).toBeVisible();
+  await expect(broken).toHaveCount(0);
+});
+
 test("prunable removal offers a coded modal; Enter is inert, Escape restores focus, and Prune keeps the branch", async (context) => {
   const app = await launchApp(context, { fixture: "repository" });
   const page = await boardPage(app);

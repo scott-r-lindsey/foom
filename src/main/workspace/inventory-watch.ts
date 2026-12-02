@@ -36,6 +36,7 @@ type Entry = {
   maxTimer?: ReturnType<typeof setTimeout>;
   revision: number;
   failed: boolean;
+  healthy: boolean;
 };
 
 /** Best-effort notifications only; commands still validate fresh Git inventory. */
@@ -61,6 +62,10 @@ export class InventoryWatch {
     return pending && new Promise((resolve) => pending.add(resolve));
   }
 
+  isHealthy(repository: string): boolean {
+    return this.entries.get(repository)?.healthy === true;
+  }
+
   sync(repositories: readonly { path: string }[]): void {
     if (this.closed) return;
     const next = new Set(repositories.map((repository) => repository.path));
@@ -75,6 +80,7 @@ export class InventoryWatch {
         handles: [],
         revision: 0,
         failed: false,
+        healthy: false,
         pending: new Set(),
       };
       this.entries.set(path, entry);
@@ -99,6 +105,7 @@ export class InventoryWatch {
   }
 
   private async arm(path: string, entry: Entry): Promise<void> {
+    entry.healthy = false;
     const revision = ++entry.revision;
     const current = () =>
       !this.closed && this.entries.get(path) === entry && entry.revision === revision;
@@ -173,13 +180,15 @@ export class InventoryWatch {
           // Windows reports EPERM when a watched directory is deleted. Retain
           // parent/sibling watches and any pending rebuild; an error alone only
           // refreshes inventory, so persistent failures cannot cause retry loops.
+          entry.healthy = false;
           handle.close();
           entry.handles = entry.handles.filter((candidate) => candidate !== handle);
           schedule(false);
         });
       }
+      entry.healthy = entry.handles.length === paths.length;
     } catch (error) {
-      console.error("Unable to watch Git inventory; window focus will refresh it:", error);
+      console.error("Unable to watch Git inventory; reads will refresh it:", error);
       fail();
     }
   }

@@ -54,6 +54,7 @@ export async function sidebarInventory(
   this: SidebarCommandsContext,
   current: () => boolean,
   closingRepositories: ReadonlySet<string>,
+  canReuse: (repository: string) => Promise<boolean>,
   unchanged?: SidebarInventory["repositories"],
 ): Promise<SidebarInventory> {
   const hosts = this.deps.hosts;
@@ -112,22 +113,22 @@ export async function sidebarInventory(
       this.deps.worktrees.listRepositories().map(async (repository) => {
         const closing = closingRepositories.has(repository.path);
         const previous = !closing && unchanged?.find((row) => row.path === repository.path);
-        if (previous) {
-          return {
-            ...previous,
-            worktrees: previous.worktrees.map((tree) => {
-              const next = { ...tree };
-              const pr = this.deps.forge?.readBoard(repository.path, tree.path);
-              if (pr) next.pullRequest = pr;
-              else delete next.pullRequest;
-              return next;
-            }),
-          };
-        }
         // Display failure is distinct from a successful, empty membership read.
         // Authorization continues to use the rejecting worktrees capability.
         let worktrees: readonly Worktree[];
         try {
+          if (previous && (await canReuse(repository.path))) {
+            return {
+              ...previous,
+              worktrees: previous.worktrees.map((tree) => {
+                const next = { ...tree };
+                const pr = this.deps.forge?.readBoard(repository.path, tree.path);
+                if (pr) next.pullRequest = pr;
+                else delete next.pullRequest;
+                return next;
+              }),
+            };
+          }
           worktrees = await this.worktrees(repository.path, !closing);
         } catch {
           return { ...repository, unavailable: true, worktrees: [] };
