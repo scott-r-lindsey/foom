@@ -96,23 +96,25 @@ function validateCompatibility(entry, today) {
 }
 
 function rangesOverlap(declared, patched) {
-  const options = { includePrerelease: true };
-  const parent = new semver.Range(declared, options);
-  const fix = new semver.Range(patched, options);
-  if (!parent.intersects(fix, options)) return false;
-  // Require a witness for each candidate intersection. Comparator intervals can
-  // touch without containing a version (e.g. >1.0.0 <1.0.1-0).
-  for (const parentSet of parent.set) {
-    for (const fixSet of fix.set) {
-      const bounds = [...parentSet, ...fixSet].map(({ operator, semver: version, value }) =>
-        operator === ">" && version.prerelease.length === 0
-          ? `>=${semver.inc(version, "prepatch")}`
-          : value,
-      );
-      if (semver.minVersion(bounds.join(" "), options)) return true;
+  const parent = new semver.Range(declared);
+  const fix = new semver.Range(patched);
+  const core = ({ major, minor, patch }) => `${major}.${minor}.${patch}`;
+  const candidates = new Set(["0.0.0"]);
+  // If two comparator sets overlap, their lowest common stable version
+  // comes from a lower bound or exact comparator. A common prerelease
+  // starts at the first prerelease on a named tuple or at a lower bound.
+  for (const { operator, semver: version, value } of [...parent.set, ...fix.set].flat()) {
+    if (version.prerelease?.length) candidates.add(`${core(version)}-0`);
+    if (!value || operator.startsWith("<")) continue;
+    if (operator === ">" && version.prerelease.length === 0) {
+      candidates.add(semver.inc(version, "patch"));
+      continue;
     }
+    candidates.add(core(version));
+    candidates.add(operator === ">" ? `${version.version}.0` : version.version);
   }
-  return false;
+  const matches = (version) => parent.test(version) && fix.test(version);
+  return [...candidates].some(matches);
 }
 
 function readLockfile(rootManifest) {
@@ -139,23 +141,35 @@ function dependencyGraph(lock) {
     const snapshot = root ? lock.importers["."] : lock.snapshots[key];
     const dependencies = {
       ...(root ? snapshot.devDependencies : undefined),
-      ...snapshot.dependencies,
-      ...snapshot.optionalDependencies,
+      ...snapshot?.dependencies,
+      ...snapshot?.optionalDependencies,
     };
-    node.edges = new Map();
-    for (const [name, ref] of Object.entries(dependencies)) {
+    node.edges = [];
+    for (const [alias, ref] of Object.entries(dependencies)) {
       const resolved = root ? ref?.version : ref;
-      const version = typeof resolved === "string" ? resolved.split("(", 1)[0] : undefined;
-      const child = `${name}@${resolved}`;
-      if (
-        !packageName(name) ||
-        !semver.valid(version) ||
-        !object(lock.packages[`${name}@${version}`]) ||
-        !object(lock.snapshots[child])
-      )
-        fail("Audit failed: missing dependency in pnpm lockfile.");
-      const optional = Object.hasOwn(snapshot.optionalDependencies ?? {}, name);
-      node.edges.set(name, { name, version, key: child, optional });
+      const base = typeof resolved === "string" ? resolved.split("(", 1)[0] : "";
+      const at = base.indexOf("@", 1);
+      const protocol = base.indexOf(":");
+      const separator = protocol < 0 || at < protocol ? at : -1;
+      const name = separator < 0 ? alias : base.slice(0, separator);
+      const version = base.slice(separator + 1);
+      const child =
+        typeof resolved !== "string"
+          ? undefined
+          : separator < 0
+            ? `${alias}@${resolved}`
+            : resolved;
+      const valid =
+        packageName(alias) &&
+        packageName(name) &&
+        semver.valid(version) !== null &&
+        object(lock.packages[`${name}@${version}`]) &&
+        object(lock.snapshots[child]);
+      const optional = Object.hasOwn(snapshot.optionalDependencies ?? {}, alias);
+      // Retain incomplete resolutions so reported paths and affected
+      // descendants still require complete lockfile evidence.
+      node.edges.push({ alias, name, version, key: child, optional, valid });
+      if (!child) continue;
       if (!graph.has(child)) graph.set(child, { parents: new Set() });
       graph.get(child).parents.add(key);
     }
@@ -173,14 +187,16 @@ function checkReportedPaths(entry, finding, graph) {
       !packages.every(packageName)
     )
       fail("Audit failed: unexcepted dependency path.");
-    let key = root;
-    let edge;
+    let keys = new Set([root]);
+    let edges;
     for (const name of packages) {
-      edge = graph.get(key).edges.get(name);
-      if (!edge) fail("Audit failed: missing dependency in pnpm lockfile.");
-      key = edge.key;
+      edges = [...keys].flatMap((key) =>
+        graph.get(key).edges.filter((edge) => edge.name === name && edge.valid),
+      );
+      if (edges.length === 0) fail("Audit failed: missing dependency in pnpm lockfile.");
+      keys = new Set(edges.map((edge) => edge.key));
     }
-    if (edge.version !== finding.version)
+    if (!edges.some((edge) => edge.version === finding.version))
       fail("Audit failed: advisory finding disagrees with pnpm lockfile.");
   }
 }
@@ -189,7 +205,7 @@ function installedDependency(edge, parentManifest) {
   let manifest;
   let installed;
   try {
-    manifest = pathToFileURL(findPackageJSON(edge.name, parentManifest));
+    manifest = pathToFileURL(findPackageJSON(edge.alias, parentManifest));
     installed = JSON.parse(readFileSync(manifest, "utf8"));
   } catch {
     fail("Audit failed: missing installed dependency.");
@@ -204,12 +220,13 @@ function checkBlockingParent(entry, edge, installed) {
   if (installed?.name !== parent.package) fail("Audit failed: unexcepted dependency path.");
   // pnpm v9 stores resolved versions. The matching manifest supplies the
   // declaration, with optionalDependencies taking precedence over dependencies.
-  const optional = Object.hasOwn(installed.optionalDependencies ?? {}, edge.name);
+  const optional = Object.hasOwn(installed.optionalDependencies ?? {}, edge.alias);
   const declared = (optional ? installed.optionalDependencies : installed.dependencies)?.[
-    edge.name
+    edge.alias
   ];
   if (
     installed.version !== parent.version ||
+    edge.alias !== entry.package ||
     optional !== edge.optional ||
     declared !== parent.range ||
     !semver.satisfies(edge.version, declared) ||
@@ -230,15 +247,16 @@ function checkLockedParents(entry, findings, rootManifest, graph) {
   const versions = new Set(findings.map((finding) => finding.version));
   for (const finding of findings) checkReportedPaths(entry, finding, graph);
   const affected = (edge) =>
-    edge?.name === entry.package &&
-    (versions.has(edge.version) ||
+    edge.name === entry.package &&
+    (!semver.valid(edge.version) ||
+      versions.has(edge.version) ||
       semver.satisfies(edge.version, entry.vulnerableVersions, { includePrerelease: true }));
 
   // An audit report can omit an incoming edge when several parents share a
   // snapshot. Find all affected parents and their ancestors in the lockfile.
   const relevant = new Set();
   for (const [key, node] of graph) {
-    if (affected(node.edges.get(entry.package))) relevant.add(key);
+    if (node.edges.some(affected)) relevant.add(key);
   }
   for (const key of relevant) {
     for (const parent of graph.get(key).parents) relevant.add(parent);
@@ -253,10 +271,11 @@ function checkLockedParents(entry, findings, rootManifest, graph) {
     const id = `${key}>${manifest.href}`;
     if (visited.has(id)) continue;
     visited.add(id);
-    for (const edge of graph.get(key).edges.values()) {
+    for (const edge of graph.get(key).edges) {
       const target = affected(edge);
-      if (target) checkBlockingParent(entry, edge, installed);
       if (target || relevant.has(edge.key)) {
+        if (!edge.valid) fail("Audit failed: missing dependency in pnpm lockfile.");
+        if (target) checkBlockingParent(entry, edge, installed);
         const child = installedDependency(edge, manifest);
         if (relevant.has(edge.key)) pending.push(child);
       }

@@ -188,6 +188,42 @@ test("stale installations cannot validate a changed or missing lockfile resoluti
   assert.throws(() => verify(), /invalid pnpm lockfile/);
 });
 
+test("unrelated aliases and resolutions do not invalidate a blocking parent", (t) => {
+  const { lock, writeLock, verify } = compatibleFixture(t);
+  lock.importers["."].devDependencies.x = {
+    specifier: "npm:semver@7.8.5",
+    version: "semver@7.8.5",
+  };
+  lock.packages["semver@7.8.5"] = {};
+  lock.snapshots["semver@7.8.5"] = {};
+  writeLock();
+  verify();
+  lock.snapshots["semver@7.8.5"].dependencies = { unrelated: "link:../unrelated" };
+  writeLock();
+  verify();
+});
+
+test("an aliased ancestor uses the package name in the report and the alias on disk", (t) => {
+  const { report, parent, root, install, lock, writeLock, verify } = compatibleFixture(t);
+  const dependencies = lock.importers["."].devDependencies;
+  const parentRef = dependencies[parent.name];
+  delete dependencies[parent.name];
+  dependencies.x = { specifier: "npm:@example/wrapper@1.0.0", version: "@example/wrapper@1.0.0" };
+  lock.packages["@example/wrapper@1.0.0"] = {};
+  lock.snapshots["@example/wrapper@1.0.0"] = { dependencies: { [parent.name]: parentRef.version } };
+  install({ name: "@example/wrapper", version: "1.0.0" }, join(root, "node_modules", "x"));
+  finding(report).findings[0].paths = [".>@example/wrapper>build-tool>picomatch"];
+  writeLock();
+  verify();
+  delete lock.packages["@example/wrapper@1.0.0"];
+  writeLock();
+  assert.throws(() => verify(), /missing dependency in pnpm lockfile/);
+  dependencies[parent.name] = parentRef;
+  finding(report).findings[0].paths = [".>build-tool>picomatch"];
+  writeLock();
+  assert.throws(() => verify(), /missing dependency in pnpm lockfile/);
+});
+
 test("a deduplicated finding must cover every reachable locked parent", (t) => {
   const { report, root, install, lock, writeLock, verify } = compatibleFixture(t);
   const affected = finding(report).findings[0];
@@ -286,10 +322,14 @@ test("prerelease ranges require a version that satisfies both complete ranges", 
   const { entry, report, parent, install, verify } = compatibleFixture(t);
   const advisory = finding(report);
   for (const [parentRange, patchedVersions, overlap] of [
+    ["^4.0.0", "4.1.0-rc.1", false],
+    [">=5.0.1-rc.1 <5.0.1", ">=5.0.0-rc.1 >5.0.0 <5.0.1", false],
+    [">5.0.0 <5.0.1-rc.2", ">=5.0.1-rc.1 <5.0.1", true],
     [">=0.0.0-rc.1 <0.0.0", ">=0.0.0-rc.2 <0.0.0 || >=5.0.0", true],
     [">5.0.0-rc.1 <5.0.0-rc.1.0", ">=5.0.0-rc.1", false],
     [">5.0.0 <5.0.1-0", ">=5.0.0", false],
-    [">5.0.0 <5.0.1", ">=5.0.0", true],
+    [">5.0.0 <5.0.1", ">=5.0.0", false],
+    [">5.0.0 <=5.0.1", ">=5.0.0", true],
     [">=5.0.0-rc.1 <5.0.0-rc.2", ">=5.0.0-rc.2", false],
   ]) {
     entry.patchedVersions = advisory.patched_versions = patchedVersions;

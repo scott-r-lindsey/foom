@@ -24,8 +24,10 @@ deduplicates a snapshot. Installed versions must match the lockfile along
 those paths. The lockfile records resolved versions, so the wrapper reads the
 declared range and upstream repository from the matching installed parent’s
 manifest. An optional dependency declaration takes precedence. Any
-version satisfying both the declared and patched ranges, including prereleases,
-invalidates the exception. A changed declaration, a different parent, a
+version satisfying both the declared and patched ranges under npm's default
+semver rules invalidates the exception. Each range admits a prerelease only
+when its matching comparator set explicitly names a prerelease on the same
+major, minor and patch tuple. A changed declaration, a different parent, a
 compatible fix or a withdrawn advisory makes the exception stale.
 Unlisted advisories, production findings, expired or malformed records and audit
 failures fail the gate.
