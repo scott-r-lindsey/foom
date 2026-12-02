@@ -188,6 +188,45 @@ test("stale installations cannot validate a changed or missing lockfile resoluti
   assert.throws(() => verify(), /invalid pnpm lockfile/);
 });
 
+test("a deduplicated finding must cover every reachable locked parent", (t) => {
+  const { report, root, install, lock, writeLock, verify } = compatibleFixture(t);
+  const affected = finding(report).findings[0];
+  lock.packages["other-tool@1.0.0"] = {};
+  lock.snapshots["other-tool@1.0.0"] = { dependencies: { picomatch: affected.version } };
+  install(
+    { name: "other-tool", version: "1.0.0", dependencies: { picomatch: ">=4.0.0" } },
+    join(root, "node_modules", "other-tool"),
+  );
+  writeLock();
+  verify(); // An unreachable snapshot is not part of the audited graph.
+  lock.importers["."].devDependencies["other-tool"] = { specifier: "1.0.0", version: "1.0.0" };
+  writeLock();
+  assert.throws(() => verify(), /unexcepted dependency path/);
+  affected.paths.push(".>other-tool>picomatch");
+  assert.throws(() => verify(), /unexcepted dependency path/);
+  affected.paths.pop();
+  lock.packages["picomatch@4.0.6"] = {};
+  lock.snapshots["picomatch@4.0.6"] = {};
+  lock.snapshots["other-tool@1.0.0"].dependencies.picomatch = "4.0.6";
+  writeLock();
+  assert.throws(() => verify(), /unexcepted dependency path/);
+});
+
+test("the effective optional declaration controls a locked optional edge", (t) => {
+  const { report, parent, install, lock, writeLock, verify } = compatibleFixture(t);
+  const ref = lock.importers["."].devDependencies["build-tool"].version;
+  const affected = finding(report).findings[0];
+  lock.snapshots[`build-tool@${ref}`] = { optionalDependencies: { picomatch: affected.version } };
+  writeLock();
+  install({ ...parent, optionalDependencies: { picomatch: ">=4.0.0" } });
+  assert.throws(() => verify(), /compatible patched release/);
+  const { dependencies, ...identity } = parent;
+  install({ ...identity, optionalDependencies: dependencies });
+  verify();
+  install(parent);
+  assert.throws(() => verify(), /stale blocking parent/);
+});
+
 test("compatible exceptions bind approval, reported fix and tracking to the installed parent", (t) => {
   const { entry, verify } = compatibleFixture(t);
   for (const [key, value, error] of [

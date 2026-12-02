@@ -17,11 +17,13 @@ An advisory with no patched release (`patched_versions` equals `<0.0.0`) may use
 those fields alone. When patched releases exist, record the exact reported
 patched range, the blocking parent package, version and declared dependency range,
 an upstream issue or PR in the parent repository, and the date of user approval.
-Expiry can be at most 14 days after approval. For every reported dependency
-path the wrapper resolves each dependency in `pnpm-lock.yaml` and verifies
-that the installed versions and the advisory finding match the locked versions.
-The lockfile records resolved versions, so the wrapper reads the declared range
-and upstream repository from the matching installed parent’s manifest. Any
+Expiry can be at most 14 days after approval. The wrapper checks reported
+paths against `pnpm-lock.yaml` and follows all reachable paths to affected
+versions from the root project. This includes paths omitted when pnpm
+deduplicates a snapshot. Installed versions must match the lockfile along
+those paths. The lockfile records resolved versions, so the wrapper reads the
+declared range and upstream repository from the matching installed parent’s
+manifest. An optional dependency declaration takes precedence. Any
 version satisfying both the declared and patched ranges, including prereleases,
 invalidates the exception. A changed declaration, a different parent, a
 compatible fix or a withdrawn advisory makes the exception stale.

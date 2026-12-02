@@ -80,6 +80,7 @@ function validateCompatibility(entry, today) {
     !packageName(entry.package) ||
     !semver.valid(parent.version) ||
     !range(parent.range) ||
+    !range(entry.vulnerableVersions) ||
     !range(entry.patchedVersions) ||
     entry.patchedVersions === "<0.0.0" ||
     !isoDate(entry.userApprovedOn) ||
@@ -119,7 +120,8 @@ function readLockfile(rootManifest) {
     const lock = parse(readFileSync(new URL("pnpm-lock.yaml", rootManifest), "utf8"));
     if (
       lock?.lockfileVersion === "9.0" &&
-      object(lock.importers?.["."]) &&
+      hasKeys(lock.importers, ["."]) &&
+      object(lock.importers["."]) &&
       object(lock.packages) &&
       object(lock.snapshots)
     )
@@ -130,65 +132,135 @@ function readLockfile(rootManifest) {
   fail("Audit failed: invalid pnpm lockfile.");
 }
 
-function checkBlockingParent(entry, finding, rootManifest, lock) {
-  const parent = entry.blockingParent;
+function dependencyGraph(lock) {
+  const graph = new Map([[".", { parents: new Set() }]]);
+  for (const [key, node] of graph) {
+    const root = key === ".";
+    const snapshot = root ? lock.importers["."] : lock.snapshots[key];
+    const dependencies = {
+      ...(root ? snapshot.devDependencies : undefined),
+      ...snapshot.dependencies,
+      ...snapshot.optionalDependencies,
+    };
+    node.edges = new Map();
+    for (const [name, ref] of Object.entries(dependencies)) {
+      const resolved = root ? ref?.version : ref;
+      const version = typeof resolved === "string" ? resolved.split("(", 1)[0] : undefined;
+      const child = `${name}@${resolved}`;
+      if (
+        !packageName(name) ||
+        !semver.valid(version) ||
+        !object(lock.packages[`${name}@${version}`]) ||
+        !object(lock.snapshots[child])
+      )
+        fail("Audit failed: missing dependency in pnpm lockfile.");
+      const optional = Object.hasOwn(snapshot.optionalDependencies ?? {}, name);
+      node.edges.set(name, { name, version, key: child, optional });
+      if (!graph.has(child)) graph.set(child, { parents: new Set() });
+      graph.get(child).parents.add(key);
+    }
+  }
+  return graph;
+}
+
+function checkReportedPaths(entry, finding, graph) {
   for (const path of finding.paths) {
     const [root, ...packages] = path.split(">");
     if (
       root !== "." ||
       packages.at(-1) !== entry.package ||
-      packages.at(-2) !== parent.package ||
+      packages.at(-2) !== entry.blockingParent.package ||
       !packages.every(packageName)
     )
       fail("Audit failed: unexcepted dependency path.");
-    // Follow matching edges through the audited lockfile and the installation.
-    let manifest = rootManifest;
-    let snapshot = lock.importers["."];
-    let installedParent;
-    for (const [index, name] of packages.entries()) {
-      const ref =
-        snapshot.dependencies?.[name] ??
-        snapshot.optionalDependencies?.[name] ??
-        (index === 0 ? snapshot.devDependencies?.[name] : undefined);
-      const resolved = index === 0 ? ref?.version : ref;
-      const version = typeof resolved === "string" ? resolved.split("(", 1)[0] : undefined;
-      if (!semver.valid(version) || !Object.hasOwn(lock.packages, `${name}@${version}`))
-        fail("Audit failed: missing dependency in pnpm lockfile.");
-      snapshot = lock.snapshots[`${name}@${resolved}`];
-      if (!object(snapshot)) fail("Audit failed: missing dependency in pnpm lockfile.");
-      let installed;
-      try {
-        manifest = pathToFileURL(findPackageJSON(name, manifest));
-        installed = JSON.parse(readFileSync(manifest, "utf8"));
-      } catch {
-        fail("Audit failed: missing installed dependency.");
-      }
-      if (installed?.name !== name || installed.version !== version)
-        fail("Audit failed: installed dependency disagrees with pnpm lockfile.");
-      if (index === packages.length - 2) installedParent = installed;
-      if (index === packages.length - 1 && version !== finding.version)
-        fail("Audit failed: advisory finding disagrees with pnpm lockfile.");
+    let key = root;
+    let edge;
+    for (const name of packages) {
+      edge = graph.get(key).edges.get(name);
+      if (!edge) fail("Audit failed: missing dependency in pnpm lockfile.");
+      key = edge.key;
     }
-    // pnpm v9 records the resolved edge only, so read the declaration from
-    // the installed manifest after matching its identity to the lockfile.
-    const declared = installedParent.dependencies?.[entry.package];
-    if (
-      installedParent.version !== parent.version ||
-      declared !== parent.range ||
-      !semver.satisfies(finding.version, declared) ||
-      rangesOverlap(declared, entry.patchedVersions)
-    )
-      fail("Audit failed: stale blocking parent or compatible patched release.");
-    const repo =
-      typeof installedParent.repository === "string"
-        ? installedParent.repository
-        : installedParent.repository?.url;
-    const slug =
-      /^(?:(?:git\+)?https?:\/\/github\.com\/|git:\/\/github\.com\/|github:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(
-        repo,
-      )?.[1];
-    if (!slug || !parent.upstreamTracking.startsWith(`https://github.com/${slug}/`))
-      fail("Audit failed: tracking link must belong to the blocking parent.");
+    if (edge.version !== finding.version)
+      fail("Audit failed: advisory finding disagrees with pnpm lockfile.");
+  }
+}
+
+function installedDependency(edge, parentManifest) {
+  let manifest;
+  let installed;
+  try {
+    manifest = pathToFileURL(findPackageJSON(edge.name, parentManifest));
+    installed = JSON.parse(readFileSync(manifest, "utf8"));
+  } catch {
+    fail("Audit failed: missing installed dependency.");
+  }
+  if (installed?.name !== edge.name || installed.version !== edge.version)
+    fail("Audit failed: installed dependency disagrees with pnpm lockfile.");
+  return { key: edge.key, manifest, installed };
+}
+
+function checkBlockingParent(entry, edge, installed) {
+  const parent = entry.blockingParent;
+  if (installed?.name !== parent.package) fail("Audit failed: unexcepted dependency path.");
+  // pnpm v9 stores resolved versions. The matching manifest supplies the
+  // declaration, with optionalDependencies taking precedence over dependencies.
+  const optional = Object.hasOwn(installed.optionalDependencies ?? {}, edge.name);
+  const declared = (optional ? installed.optionalDependencies : installed.dependencies)?.[
+    edge.name
+  ];
+  if (
+    installed.version !== parent.version ||
+    optional !== edge.optional ||
+    declared !== parent.range ||
+    !semver.satisfies(edge.version, declared) ||
+    rangesOverlap(declared, entry.patchedVersions)
+  )
+    fail("Audit failed: stale blocking parent or compatible patched release.");
+  const repo =
+    typeof installed.repository === "string" ? installed.repository : installed.repository?.url;
+  const slug =
+    /^(?:(?:git\+)?https?:\/\/github\.com\/|git:\/\/github\.com\/|github:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(
+      repo,
+    )?.[1];
+  if (!slug || !parent.upstreamTracking.startsWith(`https://github.com/${slug}/`))
+    fail("Audit failed: tracking link must belong to the blocking parent.");
+}
+
+function checkLockedParents(entry, findings, rootManifest, graph) {
+  const versions = new Set(findings.map((finding) => finding.version));
+  for (const finding of findings) checkReportedPaths(entry, finding, graph);
+  const affected = (edge) =>
+    edge?.name === entry.package &&
+    (versions.has(edge.version) ||
+      semver.satisfies(edge.version, entry.vulnerableVersions, { includePrerelease: true }));
+
+  // An audit report can omit an incoming edge when several parents share a
+  // snapshot. Find all affected parents and their ancestors in the lockfile.
+  const relevant = new Set();
+  for (const [key, node] of graph) {
+    if (affected(node.edges.get(entry.package))) relevant.add(key);
+  }
+  for (const key of relevant) {
+    for (const parent of graph.get(key).parents) relevant.add(parent);
+  }
+
+  // Hoisting can resolve the same snapshot to different installation locations.
+  // Visit each snapshot and manifest pair once, including in cyclic graphs.
+  const visited = new Set();
+  const pending = [{ key: ".", manifest: rootManifest }];
+  while (pending.length > 0) {
+    const { key, manifest, installed } = pending.pop();
+    const id = `${key}>${manifest.href}`;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    for (const edge of graph.get(key).edges.values()) {
+      const target = affected(edge);
+      if (target) checkBlockingParent(entry, edge, installed);
+      if (target || relevant.has(edge.key)) {
+        const child = installedDependency(edge, manifest);
+        if (relevant.has(edge.key)) pending.push(child);
+      }
+    }
   }
 }
 
@@ -245,7 +317,7 @@ export function validateAudit(
   }
   const allFindings = findings(all);
   const prodFindings = findings(production);
-  let lock;
+  let graph;
   for (const entry of exceptions) {
     if (prodFindings.some((finding) => finding.github_advisory_id === entry.ghsa))
       fail("Audit failed: exception found in production.");
@@ -261,9 +333,8 @@ export function validateAudit(
       )
         fail("Audit failed: exception does not match advisory.");
       if (entry.blockingParent) {
-        lock ??= readLockfile(rootManifest);
-        for (const affected of finding.findings)
-          checkBlockingParent(entry, affected, rootManifest, lock);
+        graph ??= dependencyGraph(readLockfile(rootManifest));
+        checkLockedParents(entry, finding.findings, rootManifest, graph);
       }
     }
   }
