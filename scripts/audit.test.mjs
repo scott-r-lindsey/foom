@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { readAudit, runAudit, validateAudit } from "./audit.mjs";
 
@@ -28,10 +31,14 @@ test("recorded development-only advisory passes and both audit scopes are reques
   check(all, prod, exceptions, new Date("2026-12-01T23:59:59.999Z"));
   check(prod, prod, []);
   const calls = [];
-  runAudit((args) => {
-    calls.push(args);
-    return prod;
-  }, now);
+  runAudit(
+    (args) => {
+      calls.push(args);
+      return prod;
+    },
+    now,
+    [],
+  );
   assert.deepEqual(calls, [[], ["--prod"]]);
 });
 
@@ -65,8 +72,97 @@ test("every matching finding must retain the exact package/range and have no pat
     const report = structuredClone(all);
     report.advisories.other = { ...structuredClone(finding(all)), [field]: value };
     report.metadata.vulnerabilities.high++;
-    assert.throws(() => check(report), /does not match an unpatched advisory/);
+    assert.throws(() => check(report), /does not match advisory/);
   }
+});
+
+function compatibleFixture(t) {
+  const root = mkdtempSync(join(tmpdir(), "audit-parent-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const parent = {
+    name: "build-tool",
+    version: "1.0.0",
+    dependencies: { picomatch: "^4.0.0" },
+    repository: { url: "git+https://github.com/example/build-tool.git" },
+  };
+  const install = (manifest, directory = join(root, "node_modules", "build-tool")) => {
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, "package.json"), JSON.stringify(manifest));
+  };
+  install(parent);
+  const entry = {
+    ...exceptions[0],
+    userApprovedOn: "2026-11-17",
+    patchedVersions: ">=5.0.0",
+    blockingParent: {
+      package: parent.name,
+      version: parent.version,
+      range: parent.dependencies.picomatch,
+      upstreamTracking: "https://github.com/example/build-tool/issues/1",
+    },
+  };
+  const report = structuredClone(all);
+  const advisory = finding(report);
+  advisory.patched_versions = entry.patchedVersions;
+  advisory.findings[0].paths = [".>build-tool>picomatch"];
+  const verify = (production = prod, date = now) =>
+    validateAudit(report, production, [entry], date, pathToFileURL(join(root, "package.json")));
+  return { entry, report, parent, root, install, verify };
+}
+
+test("a compatible exception requires every reported path to have the recorded blocking parent", (t) => {
+  const { entry, report, parent, install, root, verify } = compatibleFixture(t);
+  verify();
+  verify(prod, new Date("2026-12-01T23:59:59Z"));
+  assert.throws(() => verify(report), /found in production/);
+  assert.throws(() => verify(prod, new Date("2026-12-02")), /expired exception/);
+  const paths = finding(report).findings[0].paths;
+  paths.push(".>picomatch");
+  assert.throws(() => verify(), /unexcepted dependency path/);
+  paths.pop();
+  paths.push(".>other-tool>build-tool>picomatch");
+  assert.throws(() => verify(), /missing blocking parent/);
+  const other = join(root, "node_modules", "other-tool");
+  install({ name: "other-tool", version: "1.0.0" }, other);
+  install({ ...parent, version: "2.0.0" }, join(other, "node_modules", "build-tool"));
+  assert.throws(() => verify(), /stale blocking parent/);
+  paths.pop();
+  // A changed declaration stales the record even when the fix is still excluded.
+  install({ ...parent, dependencies: { picomatch: "^4.0.1" } });
+  assert.throws(() => verify(), /stale blocking parent/);
+  // Both declarations agree, but a non-minimum patched version now fits.
+  entry.blockingParent.range = "^4 || 6.x";
+  install({ ...parent, dependencies: { picomatch: entry.blockingParent.range } });
+  assert.throws(() => verify(), /compatible patched release/);
+});
+
+test("compatible exceptions bind approval, reported fix and tracking to the installed parent", (t) => {
+  const { entry, verify } = compatibleFixture(t);
+  for (const [key, value, error] of [
+    ["userApprovedOn", "2026-11-16", /malformed/],
+    ["userApprovedOn", "2026-11-18", /malformed/],
+    ["userApprovedOn", "invalid", /malformed/],
+    ["patchedVersions", "<0.0.0", /malformed/],
+    ["patchedVersions", "invalid", /malformed/],
+    ["patchedVersions", ">=5.0.1", /does not match/],
+    ["cve", "CVE-2026-9999", /does not match/],
+    ["blockingParent", null, /malformed/],
+  ]) {
+    const original = entry[key];
+    entry[key] = value;
+    assert.throws(() => verify(), error);
+    entry[key] = original;
+  }
+  for (const key of Object.keys(entry.blockingParent)) {
+    const original = entry.blockingParent[key];
+    delete entry.blockingParent[key];
+    assert.throws(() => verify(), /malformed/);
+    entry.blockingParent[key] = original;
+  }
+  entry.blockingParent.upstreamTracking = entry.upstreamFix;
+  assert.throws(() => verify(), /tracking link/);
+  entry.blockingParent.upstreamTracking = "https://github.com/example/build-tool";
+  assert.throws(() => verify(), /malformed/);
 });
 
 test("malformed, duplicate and unknown-field exceptions are rejected", () => {

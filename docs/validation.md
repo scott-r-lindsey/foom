@@ -9,15 +9,28 @@ current tooling and CI graph. See the [documentation map](README.md) for other e
 `pnpm run audit` runs [`scripts/audit.mjs`](../scripts/audit.mjs) around full and
 production-only `pnpm audit --json --audit-level=low` reports. It includes development
 tools and remains required in the Quality gate. Exceptions require explicit user
-approval, no patched release, production audit evidence that the advisory is
-absent, and a fixed expiry. Each entry in
-[`scripts/audit-exceptions.json`](../scripts/audit-exceptions.json) records the exact
-GHSA, CVE, upstream fix PR, package, vulnerable range, expiry (inclusive UTC date),
-issue and justification.
-The wrapper fails with fixed diagnostics for other advisories, production exposure,
-expired, stale or malformed entries, changed package/range, an available patched
-release, and invalid reports or command failures. Remove stale exceptions when a
-fix ships. No other suppression is allowed.
+approval, a clean production audit and a fixed expiry (inclusive UTC date).
+Each entry records the exact GHSA, CVE, package, vulnerable range, upstream fix PR,
+expiry, issue and justification. [Exception records](../scripts/audit-exceptions.json)
+
+An advisory with no patched release (`patched_versions` equals `<0.0.0`) may use
+those fields alone. When patched releases exist, record the exact reported
+patched range, the blocking parent package, version and declared dependency range,
+an upstream issue or PR in the parent repository, and the date of user approval.
+Expiry can be at most 14 days after approval. For every reported dependency
+path the wrapper reads the installed parent’s manifest, checks its identity,
+declaration and upstream repository, and rejects any semver overlap with the
+patched range. A changed declaration, a different parent, a compatible fix or
+a withdrawn advisory makes the exception stale. Unlisted advisories,
+production findings, expired or malformed records and audit failures fail the gate.
+
+For #1438 the user approved the development-only tar exceptions on 2026-12-01
+through 2026-12-15. Forge’s rebuild tooling installs node-gyp 12.4.0, which
+declares `tar ^7.5.4` and uses tar 7’s streaming extraction API. The scoped
+`node-gyp>tar` override pins 7.5.24, the newest 7.5.x release at approval.
+The reported fixes require tar 8. The open node-gyp PR proposes replacing tar.
+[tar fix](https://github.com/isaacs/node-tar/pull/477) ·
+[node-gyp extraction PR](https://github.com/nodejs/node-gyp/pull/3353)
 
 #1249 approved an exception for GHSA-fc5q-39xc-vjpf affecting development-only
 picomatch `<=4.0.7`. #1277 removed the exception after GitHub withdrew the
