@@ -246,9 +246,9 @@ it("waits for paint before recopying a missing surface, including a paint during
     surface.reject(new Error("Frame Gone"));
     await expect(pending).resolves.toBe(frame.toDataURL());
     expect(capture.off).toHaveBeenCalledWith("paint", paint);
-    expect(capture.off).toHaveBeenCalledWith("destroyed", paint);
+    expect(capture.off).toHaveBeenCalledWith("destroyed", capture.once.mock.lastCall?.[1]);
 
-    // The existing deadline destroys an unpainted window and releases the queue.
+    // Destruction wakes an unpainted window and releases the queue.
     capture.page.mockRejectedValueOnce(new Error("No surface"));
     capture.invalidate.mockImplementationOnce(() => {
       capture.isDestroyed.mockReturnValueOnce(true);
@@ -280,6 +280,53 @@ it("recovers a static surface that becomes capturable after the last paint", asy
     await vi.advanceTimersByTimeAsync(300);
     expect(capture.page.mock.calls.length).toBeGreaterThan(attempts);
     await expect(preview).resolves.toBe(frame.toDataURL());
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("cleans up a stalled retry at the deadline and ignores its late image", async () => {
+  const root = await mkdtemp(join(tmpdir(), "foom-decision-deadline-"));
+  try {
+    await writeFile(join(root, "first.html"), "<p>First</p>");
+    await writeFile(join(root, "second.html"), "<p>Second</p>");
+    vi.useFakeTimers();
+    const frame = { isEmpty: () => false, toDataURL: () => "data:image/png;base64,AQ==" };
+    const lateFrame = { ...frame, isEmpty: vi.fn(() => false) };
+    const stalled = Promise.withResolvers<typeof lateFrame>();
+    const retrying = Promise.withResolvers<undefined>();
+    capture.load.mockResolvedValue(undefined);
+    capture.page
+      .mockRejectedValueOnce(new Error("Current display surface not available for capture"))
+      .mockImplementationOnce(() => {
+        retrying.resolve(undefined);
+        return stalled.promise;
+      })
+      .mockResolvedValueOnce(frame);
+    capture.invalidate.mockImplementationOnce(() => {
+      capture.on.mock.calls.findLast(([event]) => event === "paint")?.[1]();
+    });
+    const render = decisionPreview();
+    const first = render(root, "first.html");
+    await retrying.promise;
+    const second = render(root, "second.html");
+    const unhandleCount = capture.unhandle.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(capture.unhandle).toHaveBeenCalledTimes(unhandleCount);
+    expect(capture.load.mock.lastCall?.[0]).toMatch(/\/first.html$/);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(capture.unhandle).toHaveBeenCalledTimes(unhandleCount + 1);
+    await expect(first).resolves.toBeNull();
+    await expect(second).resolves.toBe(frame.toDataURL());
+    expect(capture.load.mock.lastCall?.[0]).toMatch(/\/second.html$/);
+    expect(capture.unhandle).toHaveBeenCalledTimes(unhandleCount + 2);
+
+    stalled.resolve(lateFrame);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lateFrame.isEmpty).not.toHaveBeenCalled();
+    expect(capture.unhandle).toHaveBeenCalledTimes(unhandleCount + 2);
     expect(vi.getTimerCount()).toBe(0);
   } finally {
     vi.useRealTimers();
