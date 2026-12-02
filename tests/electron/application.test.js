@@ -492,8 +492,10 @@ test("About and launch replay keep Eclipse Dark while the board and legal dialog
   for (const base of ["dark", "light"]) {
     const theme = interfaceThemes[`eclipse-${base}`];
     const ink = base === "dark" ? "#ddf5ff" : "#18252f";
+    const folder = path.join(home, ".foom/config/themes", `art-${base}`);
+    await mkdir(folder, { recursive: true });
     await writeFile(
-      path.join(home, ".foom/config/themes", `art-${base}.json`),
+      path.join(folder, "theme.json"),
       JSON.stringify({
         ...theme,
         version: 2,
@@ -576,8 +578,8 @@ test("About and launch replay keep Eclipse Dark while the board and legal dialog
   for (const [id, background] of [
     ["eclipse-dark", "rgb(5, 4, 10)"],
     ["eclipse-light", "rgb(243, 240, 250)"],
-    ["user:art-dark.json", "rgb(5, 4, 10)"],
-    ["user:art-light.json", "rgb(243, 240, 250)"],
+    ["user:art-dark", "rgb(5, 4, 10)"],
+    ["user:art-light", "rgb(243, 240, 250)"],
     ["follow", "rgb(243, 240, 250)"],
   ]) {
     await select(id, background);

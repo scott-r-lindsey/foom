@@ -183,8 +183,12 @@ function both<A, B>(first: Validator<A>, second: Validator<B>): Validator<A & B>
     },
   );
 }
+// Mirrors userThemeIdPattern in the sandboxed preload.
 const userThemeId: Validator<`user:${string}`> = (value): value is `user:${string}` =>
-  typeof value === "string" && /^user:.+$/u.test(value);
+  typeof value === "string" &&
+  /^user:(?!.*(?:[. ]|\.(?!json$)[jJ][sSſ][oO][nN])$)[\p{L}\p{N}_-][\p{L}\p{N} ._-]{0,99}$/u.test(
+    value,
+  );
 
 const bytes: Validator<Uint8Array> = copying(
   (value): value is Uint8Array =>
@@ -373,6 +377,8 @@ const validThemeReason: Validator<ThemeReason> = literal(
   "too-large",
   "unsafe-file",
   "too-many-files",
+  "too-many-themes",
+  "theme-folder-required",
   "invalid-value",
   "unreadable",
   "image-unavailable",
@@ -383,8 +389,11 @@ const validThemeReason: Validator<ThemeReason> = literal(
 
 const validThemeKind: Validator<ThemeKind> = literal("theme", "terminal-theme");
 
+const sha256: Validator<string> = (value): value is string =>
+  text(value) && /^[a-f0-9]{64}$/u.test(value);
+
 const bitmapPaint = shape({
-  id: (value): value is string => text(value) && /^[a-f0-9]{64}$/u.test(value),
+  id: sha256,
   opacity: range(0.05, 0.6),
   fit: literal("cover", "contain", "tile", "none"),
   size: either(absent, range(5, 100)),
@@ -447,7 +456,8 @@ const validThemeCatalog: Validator<ThemeCatalog> = shape({
       file: text,
       fileId: either(
         absent,
-        (value): value is string => text(value) && /^(?:active|0|[1-9][0-9]{0,2})$/u.test(value),
+        (value): value is string =>
+          text(value) && /^(?:active|0|[1-9][0-9]{0,2})(?:-(?:0|[1-9][0-9]?))?$/u.test(value),
       ),
       folder: either(absent, literal(true)),
       path: text,
@@ -927,6 +937,7 @@ const validConfigPending: Validator<ConfigPending> = shape({
 } satisfies Contract<ConfigPending>);
 
 const validConfigRejection: Validator<ConfigRejection> = shape({
+  fileId: either(absent, sha256),
   file: text,
   reason: text,
 } satisfies Contract<ConfigRejection>);

@@ -751,9 +751,13 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
       });
     },
     onStatus: wiring.configStatusChanged,
+    onThemeFilesChanged: () => {
+      wiring.themes.filesChanged();
+    },
     onActiveThemeChanged: wiring.themesChanged,
-    loadThemeBitmaps: (parsed, previous, signal) => bitmaps.load(parsed, previous, signal),
-    verifyArtworkWarnings: (sources) => bitmaps.verifyWarnings(sources),
+    loadThemeBitmaps: (folder, parsed, previous, signal) =>
+      bitmaps.load(folder, parsed, previous, signal),
+    verifyArtworkWarnings: (folder, sources) => bitmaps.verifyWarnings(folder, sources),
     onArtworkWarningsChanged: () => {
       void wiring.themes.reload();
     },
@@ -767,6 +771,7 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
     wiring.themesChanged,
     (file, text, theme) => wiring.config.reviewTheme(file, text, theme),
     () => wiring.config.activePalette(),
+    { watchFiles: false },
   );
   wiring.disposeThemes = () => {
     wiring.themes.dispose();

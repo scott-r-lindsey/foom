@@ -71,10 +71,10 @@ test("adoption holds off switches and arguments without rewriting or approving t
 test("adoption holds attention-conflicting theme selection", async () => {
   const f = await fixture();
   await mkdir(join(f.folder, "themes"), { recursive: true });
-  const text = JSON.stringify({ kind: "settings", interfaceTheme: "user:warned.json" });
+  const text = JSON.stringify({ kind: "settings", interfaceTheme: "user:warned" });
   await f.write("settings.json", text);
   await f.write(
-    "themes/warned.json",
+    "themes/warned",
     theme("Warned", { ...palette.colors, attention: palette.colors.ink }),
   );
   expect(await f.service.initialize()).toEqual({});

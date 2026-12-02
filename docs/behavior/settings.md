@@ -197,8 +197,10 @@ Appearance and the first-run rail share one **Theme** menu: Default, Eclipse Lig
 Eclipse Dark, High Contrast, Deep Field, Moonlight, Graphite, Midnight Indigo, then
 user themes below a divider. Default follows OS light/dark changes live using
 Eclipse Light/Dark. Fixed themes keep their own base. There is no separate mode
-control and no Themes page. Picking a theme saves and applies immediately;
-changing interface size preserves it. Interface size and Session panel color stay
+control and no Themes page. Picking a theme saves immediately. A live switch
+to a theme with artwork applies the new palette and its available artwork together
+when decoding finishes. Changing interface size preserves the theme. Interface
+size and Session panel color stay
 on Appearance.
 
 Terminal font and font size use the same small labels and keyboard picker as
@@ -221,20 +223,24 @@ Fixed terminal themes remain independent. Changes apply live to visible
 and detached terminals.
 
 Each picker lists shipped themes first,
-then user themes below a divider, with file status and **Open themes folder**. Add interface JSON files to `~/.foom/config/themes/` and terminal
-JSON files to `~/.foom/config/terminal-themes/`. New files and valid edits apply live,
-without restarting. Rejected files appear below the picker with a filename, JSON
-path and reason in failure styling. An invalid edit retains that theme's last good
-colors for the current session. A missing or invalid saved choice at startup uses
-Default while retaining the choice; fixing its file restores the selection. Custom
+then user themes below a divider, with file status and **Open themes folder**.
+Create one folder per interface theme at `~/.foom/config/themes/<folder>/theme.json`
+and per terminal theme at `~/.foom/config/terminal-themes/<folder>/theme.json`.
+Keep artwork in the same folder as its `theme.json`. Copy the whole folder to
+share it. New folders and valid edits apply live. Flat JSON files are refused
+with “Theme must be a folder containing theme.json.” and are left in place.
+Rejected entries appear with the folder and filename, JSON path and reason.
+An invalid manifest edit retains that theme's last good colors for the current
+session. A missing or invalid saved choice at startup uses Default while retaining
+the choice. Restoring a valid theme to that folder restores the selection. Custom
 names matching a built-in receive “(custom)”. See the [file formats and limits](../areas/themes.md#custom-theme-files-205).
 
 In Appearance, each user theme with palette or artwork warnings has one
 collapsed row below the Theme picker and preview. The theme currently in use has
-“Applied · N warnings” in its row. Expand a row to see the filename, JSON path
+“Applied · N warnings” in its row. Expand a row to see the folder and filename, JSON path
 and reason for up to 100 warnings, followed by the number of omitted warnings
 if there are more. The summary counts all warnings. A separate collapsed disclosure
-counts rejected files and shows up to 100 details with the filename, JSON path and
+counts rejected files and shows up to 100 details with the folder and filename, JSON path and
 reason, followed by the number of omitted details if there are more. A folder scan
 failure appears on its own line outside the rejected-file count.
 
@@ -539,7 +545,7 @@ new attention conflicts use the existing Allow / Keep it on approval. See the
 
 Version 2 interface themes can put PNG, JPEG or WebP artwork in empty board
 regions, the expanded sidebar’s blank lower area, or tile headers. Put the
-images beside the theme JSON. Use `files` to list up to eight filenames or
+images beside `theme.json` inside that theme’s folder. Use `files` to list up to eight filenames or
 objects with placement overrides, or `file` for one. Each region keeps a random
 choice while it stays open. The `none` fit keeps natural size and can cap the
 piece relative to its region. Artwork applies

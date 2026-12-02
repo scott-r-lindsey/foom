@@ -16,7 +16,15 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ApplicationError } from "../../shared/application-errors";
+import { hasThemeManifest, THEME_MANIFEST } from "../../node-common/theme-folder";
 import { ThemeValidationError } from "../../shared/theme-validation";
+import {
+  inspectThemeFolder,
+  readThemeManifest,
+  ThemeFolderError,
+  themeDirectoryIdentity,
+} from "../theme-directory";
+import type { ThemeDirectoryIdentity } from "../theme-directory";
 import type { ConfigServiceDependencies } from "./service";
 
 export const MAX_CONFIG_FILE_BYTES = 65536;
@@ -85,6 +93,10 @@ export function decode(bytes: Uint8Array): string {
   }
 }
 
+function isThemeManifest(relative: string): boolean {
+  return /^(?:themes|terminal-themes)\/[^/]+\/theme\.json$/u.test(relative);
+}
+
 /** Contained config reads and atomic writes; approval remains in ConfigService. */
 export class ConfigFiles {
   constructor(
@@ -112,7 +124,35 @@ export class ConfigFiles {
     }
   }
 
-  async read(relative: string): Promise<Buffer | null> {
+  async themeFolder(relative: string, admittedCatalog?: ThemeDirectoryIdentity) {
+    const path = this.path(dirname(relative));
+    const catalog =
+      admittedCatalog ??
+      (await themeDirectoryIdentity(dirname(path), await themeDirectoryIdentity(this.deps.root)));
+    return themeDirectoryIdentity(path, catalog);
+  }
+
+  async recheckThemeRead(folder: ThemeDirectoryIdentity, bytes: Buffer | null): Promise<void> {
+    const entries = await inspectThemeFolder(folder).catch((error: unknown) => {
+      if (error instanceof ThemeFolderError) throw error;
+      throw new ThemeFolderError(THEME_MANIFEST, "unsafe-file");
+    });
+    if (hasThemeManifest(entries) !== (bytes !== null))
+      throw new ThemeFolderError(THEME_MANIFEST, "unsafe-file");
+  }
+
+  async read(relative: string, admittedFolder?: ThemeDirectoryIdentity): Promise<Buffer | null> {
+    if (isThemeManifest(relative)) {
+      try {
+        const folder = admittedFolder ?? (await this.themeFolder(relative));
+        const entries = await inspectThemeFolder(folder);
+        if (!hasThemeManifest(entries)) return null;
+        return await readThemeManifest(folder, entries, MAX_CONFIG_FILE_BYTES, false);
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+        throw error;
+      }
+    }
     if (!(await this.contained(dirname(relative).replace(/^\.$/, ""))))
       throw new ThemeValidationError("$", "unsafe-file");
     return readConfigFile(this.path(relative));
@@ -151,16 +191,22 @@ export class ConfigFiles {
     expected?: Uint8Array,
   ): Promise<void | boolean> {
     const target = this.path(relative);
-    await mkdir(dirname(target), { recursive: true });
+    // Keep the staging file outside both bounded theme catalogs.
+    const folder = isThemeManifest(relative) ? await this.themeFolder(relative) : undefined;
+    if (folder && !hasThemeManifest(await inspectThemeFolder(folder)) && expected) return false;
+    if (!folder) await mkdir(dirname(target), { recursive: true });
     if (!(await this.contained(dirname(relative).replace(/^\.$/, ""))))
       throw new Error("A Foom config folder is redirected outside the config folder");
-    const temporary = join(dirname(target), `.foom-${randomUUID()}.tmp`);
+    const temporary = join(folder ? this.deps.root : dirname(target), `.foom-${randomUUID()}.tmp`);
     try {
       await writeFile(temporary, content, { flag: "wx", mode: 0o644 });
       // Windows scanners can briefly deny replacement even after our readers close.
       // Five attempts, at most 375 ms of backoff; never unlink the existing target.
       for (let attempt = 0; ; attempt++) {
-        if (expected && !(await settle(this.read(relative), null))?.equals(expected)) return false;
+        if (expected) {
+          const current = this.read(relative, folder);
+          if (!(await settle(current, null))?.equals(expected)) return false;
+        }
         try {
           await (this.deps.rename ?? rename)(temporary, target);
           return expected ? true : undefined;

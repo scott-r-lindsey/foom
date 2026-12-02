@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { ConfigFiles } from "../../../../src/main/config/files";
 import { ConfigService } from "../../../../src/main/config/service";
 import type { LoadedForgeManifest } from "../../../../src/main/config/plugins";
 import { configPart } from "../../../../src/main/config/approval";
@@ -169,4 +170,25 @@ it("rejects linked files/directories and resubscribes when the forge directory i
   f.watches.get(join(f.root, "forges"))?.listener("custom.json");
   await f.service.refresh();
   expect(f.applyForges).toHaveBeenCalledTimes(count);
+});
+
+it("retires a forge when its directory disappears between containment and enumeration", async () => {
+  const f = await fixture();
+  await writeFile(f.file, source);
+  await f.service.refresh();
+  const current = first(f.catalog());
+  const files = new ConfigFiles({ root: f.root });
+  const contained = files.contained.bind(files);
+  const race = vi.spyOn(ConfigFiles.prototype, "contained").mockImplementation(async (folder) => {
+    const available = await contained(folder);
+    if (available && folder === "forges")
+      await rm(files.path(folder), { recursive: true, force: true });
+    return available;
+  });
+  expect((await f.service.refresh()).rejected).toEqual([]);
+  expect(f.catalog()).toEqual([]);
+  race.mockRestore();
+  await mkdir(join(f.root, "forges"));
+  await writeFile(f.file, source);
+  await expect(current.validate()).rejects.toThrow("changed");
 });
