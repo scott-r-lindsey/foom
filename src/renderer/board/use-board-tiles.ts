@@ -64,6 +64,7 @@ export function useBoardTiles({
     }
   });
   const boardRef = useRef<HTMLDivElement>(null);
+  const lastTileArea = useRef<Pick<DOMRectReadOnly, "width" | "height">>(undefined);
   const fontSizeRef = useRef(14);
   const fontFamilyRef = useRef(TERMINAL_FONT_FALLBACK);
   const fontSettingsSourceRef = useRef<typeof soundSetup>(undefined);
@@ -120,7 +121,20 @@ export function useBoardTiles({
     [source],
   );
   const measureTiles = useCallback(() => {
-    const area = boardRef.current?.querySelector(".tile-area")?.getBoundingClientRect();
+    const tileArea = boardRef.current?.querySelector(".tile-area");
+    const measured = tileArea?.getBoundingClientRect();
+    if (measured?.width) lastTileArea.current = measured;
+    else {
+      // The Message Board occupies the same flex space as the hidden terminal pane.
+      // Its outer width includes the space normally taken up by the pane's left border.
+      const panel = boardRef.current?.querySelector(".message-board")?.getBoundingClientRect();
+      const pane = tileArea?.parentElement;
+      if (panel?.width && pane) {
+        const borderWidth = Number.parseFloat(getComputedStyle(pane).borderLeftWidth) || 0;
+        lastTileArea.current = { width: panel.width - borderWidth, height: panel.height };
+      }
+    }
+    const area = lastTileArea.current;
     const probe = document.createElement("span");
     probe.style.cssText = `position:absolute;visibility:hidden;font:${String(fontSizeRef.current)}px ${fontFamilyRef.current}`;
     probe.textContent = "M";
@@ -276,7 +290,7 @@ export function useBoardTiles({
     const api = source.windows?.moves;
     if (!api) return;
     const prepare = api.onPrepare((request, at) => {
-      const covered = boardRef.current?.dataset["previewCovered"] === "true";
+      const covered = boardRef.current?.dataset["previewCovered"] !== "false";
       const next =
         movePendingRef.current || covered
           ? null

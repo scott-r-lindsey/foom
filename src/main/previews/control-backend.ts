@@ -1,13 +1,21 @@
 import { randomBytes } from "node:crypto";
-import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { BrowserWindow } from "electron";
-import { documentPathname, resolveDocument } from "./contained-files";
+import {
+  canonicalRoot,
+  documentPathname,
+  resolveDocument,
+  type CanonicalRoot,
+} from "./contained-files";
 import { createPartition, previewPreferences } from "./partition";
 import type { PreviewBackend } from "../control/previews";
 import { ControlError } from "../../shared/control-validation";
 import type { PreviewHost } from "./host";
 import type { PreviewPlacement } from "./placement";
+
+const DECISION_PNG_LIMIT = 2 * 1024 * 1024;
+// Leave room for RGBA pixels, PNG overhead and base64 at high image entropy.
+const DECISION_FALLBACK_PIXELS = 300_000;
 
 /** Main selects the opener's board. Registration stays lazy until its tile reports bounds. */
 export function previewBackend(
@@ -50,26 +58,78 @@ export function previewBackend(
   };
 }
 
+/** Decision paths may only resolve within the checkout recorded on the post. */
+export async function resolveDecisionDocument(root: string, path: string) {
+  const expected = canonicalRoot(root);
+  const document = await resolveDocument(join(root, path), true);
+  return document.status === 200 &&
+    document.root.path === expected.path &&
+    document.root.dev === expected.dev &&
+    document.root.ino === expected.ino
+    ? document
+    : null;
+}
+
+/** Share registration and placement while the same decision document is opening. */
+export function decisionPreviewPlacement(
+  hosts: ReadonlyMap<number, Pick<PreviewHost, "decisionEntry" | "open" | "close" | "registry">>,
+  placements: ReadonlyMap<number, Pick<PreviewPlacement, "place">>,
+) {
+  const pending = new Map<string, Promise<string | null>>();
+  return (windowId: number, root: CanonicalRoot, relativePath: string): Promise<string | null> => {
+    const host = hosts.get(windowId);
+    const placement = placements.get(windowId);
+    if (!host || !placement) return Promise.resolve(null);
+    const key = JSON.stringify([
+      windowId,
+      root.path,
+      String(root.dev),
+      String(root.ino),
+      relativePath,
+    ]);
+    const opening = pending.get(key);
+    if (opening) return opening;
+    const result = (async () => {
+      const existing = host.decisionEntry(root, relativePath);
+      if (!existing && host.registry.records.size >= 256) return null;
+      const id = existing ?? (await host.open(root, relativePath, "decision"));
+      let placed = false;
+      try {
+        placed = (await placement.place(id)) !== "sidebar";
+        return placed ? id : null;
+      } finally {
+        if (!placed && !existing && host.registry.records.has(id)) await host.close(id);
+      }
+    })().finally(() => {
+      pending.delete(key);
+    });
+    pending.set(key, result);
+    return result;
+  };
+}
+
 /** Only this raster leaves the preview partition. The board never embeds active content. */
 export function decisionPreview() {
   let pending = 0;
   let queue = Promise.resolve();
   const capture = async (root: string, path: string): Promise<string | null> => {
     try {
-      const document = await resolveDocument(join(root, path), true);
-      if (document.status !== 200 || document.root.path !== (await realpath(root))) return null;
+      const document = await resolveDecisionDocument(root, path);
+      if (!document) return null;
       const id = randomBytes(16).toString("hex");
       const { partition, setDocumentUrl } = createPartition(
         { id, worktree: document.root.path, relativePath: document.relative, network: false },
         document.root,
+        undefined,
+        true,
       );
       let window: BrowserWindow | undefined;
       const deadline = setTimeout(() => window?.destroy(), 5000);
       try {
         window = new BrowserWindow({
           show: false,
-          width: 680,
-          height: 240,
+          width: 1200,
+          height: 607,
           useContentSize: true,
           webPreferences: {
             ...previewPreferences(partition),
@@ -97,7 +157,16 @@ export function decisionPreview() {
         const image = await contents.capturePage();
         if (image.isEmpty()) return null;
         const png = image.toDataURL();
-        return png.length <= 2 * 1024 * 1024 ? png : null;
+        if (png.length <= DECISION_PNG_LIMIT) return png;
+        const { width, height } = image.getSize();
+        const scale = Math.min(1, Math.sqrt(DECISION_FALLBACK_PIXELS / (width * height)));
+        const fallback = image
+          .resize({
+            width: Math.max(1, Math.floor(width * scale)),
+            height: Math.max(1, Math.floor(height * scale)),
+          })
+          .toDataURL();
+        return fallback.length <= DECISION_PNG_LIMIT ? fallback : null;
       } finally {
         clearTimeout(deadline);
         if (window && !window.isDestroyed()) window.destroy();

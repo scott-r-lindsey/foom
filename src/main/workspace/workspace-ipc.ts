@@ -617,6 +617,7 @@ export function attachWorkspace(
       (...args) => {
         if (args.length !== 2 || typeof args[0] !== "string")
           throw new Error("Invalid board request");
+        if (args[0] === "open-preview") return workspace.messageBoard(args[0], args[1], window.id);
         return workspace.messageBoard(args[0], args[1]);
       },
     ],
