@@ -7,7 +7,7 @@ in production until phases B–D migrate them.
 
 Decided implementation and security rules for this area. Read the [file map](../map.md) to locate related owners. User-visible rules: [behavior](../behavior/tiles.md).
 
-Forge status changes carry the repository, worktree, publication generation and current PR summary to every board window. A window updates the matching checkout immediately and preserves newer deltas when an older inventory finishes. These updates do not request inventory or host scans. Structural refreshes join the active inventory read. If membership changes during that read, main discards it and reads the latest generation before publishing.
+Forge status changes carry the repository, worktree, publication generation and current PR summary to every board window. A window updates the matching checkout immediately and preserves newer deltas when an older inventory finishes. A numeric PR observation for a decision wakes board subscribers in every window so the dialog can read its current status. Neither update requests inventory or host scans. Structural refreshes join the active inventory read. If membership changes during that read, main discards it and reads the latest generation before publishing.
 
 Main sidebar inventory and command dispatch live in `main/workspace/sidebar-commands.ts`; `workspace-context.ts` owns shared snapshots, refresh and owner lifecycle behind the public Workspace facade.
 

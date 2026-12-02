@@ -21,6 +21,7 @@ import { attachTerminal } from "../terminals/terminal-ipc";
 import { InventoryWatch } from "../workspace/inventory-watch";
 import { SessionStore } from "../workspace/session-store";
 import { Workspace } from "../workspace/workspace";
+import type { SidebarChange } from "../../shared/workspace";
 import type { ApplicationWiring } from "./application-wiring";
 
 export async function initializeWorkspace(
@@ -110,6 +111,10 @@ export async function initializeWorkspace(
       wiring.previewHosts,
       wiring.previewPlacements,
     );
+    const notifyWindows = (localOnly?: boolean, change?: SidebarChange) => {
+      for (const entry of wiring.windows.values())
+        entry.workspaceIpc.sendChanged(localOnly, change);
+    };
     const forge = await ForgeTracking.open(
       app.getPath("userData"),
       async (tree, orchestrator) => {
@@ -141,7 +146,8 @@ export async function initializeWorkspace(
         controlRuntime?.board?.observe();
         controlRuntime?.service.boardChanged();
         if (tree) wiring.workspace.forgeChanged(tree.repository, tree.path);
-        else if (tree === undefined) wiring.workspace.refresh();
+        else if (tree === null) notifyWindows(true, { cause: "decisions" });
+        else wiring.workspace.refresh();
       },
       wiring.forgeRuntime.provider,
       async (id) => {
@@ -348,8 +354,7 @@ export async function initializeWorkspace(
         }
       },
       onChange: (localOnly, change) => {
-        for (const entry of wiring.windows.values())
-          entry.workspaceIpc.sendChanged(localOnly, change);
+        notifyWindows(localOnly, change);
         if (change?.cause === "forge") return;
         for (const host of wiring.previewHosts.values())
           void host.reconcile().catch(() => {

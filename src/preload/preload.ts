@@ -1216,6 +1216,8 @@ const validBoardPullRequest: Validator<BoardPullRequest> = shape({
 } satisfies Contract<BoardPullRequest>);
 
 const validSidebarChange: Validator<SidebarChange> = either(
+  (value): value is { cause: "decisions" } =>
+    object(value) && value["cause"] === "decisions" && Object.keys(value).length === 1,
   shape({ cause: literal("git"), repository: nonempty, generation: count }),
   shape({
     cause: literal("forge"),
@@ -2428,7 +2430,7 @@ const desktop: DesktopApi = {
   onWorkspaceChange(callback) {
     const listener = (_event: Electron.IpcRendererEvent, localOnly: unknown, change: unknown) => {
       if (change !== undefined) {
-        if (validSidebarChange(change) && localOnly === (change.cause === "forge"))
+        if (validSidebarChange(change) && localOnly === (change.cause !== "git"))
           callback(localOnly, change);
         return;
       }

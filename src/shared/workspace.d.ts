@@ -224,6 +224,7 @@ export interface SidebarMachine {
 }
 
 export type SidebarChange =
+  | { cause: "decisions" }
   | { cause: "git"; repository: string; generation: number }
   | {
       cause: "forge";

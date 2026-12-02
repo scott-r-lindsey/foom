@@ -542,6 +542,10 @@ export function createAppSource(): BoardSource {
       ]);
     };
     const offWorkspace = window.desktop.onWorkspaceChange((localOnly, change) => {
+      if (change?.cause === "decisions") {
+        publish();
+        return;
+      }
       if (change?.cause !== "forge") {
         void refresh(localOnly);
         return;

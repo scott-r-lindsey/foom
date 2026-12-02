@@ -1229,6 +1229,17 @@ process.stdout.write("FOOM_AGENT_READY`,
     await dialog.getByRole("button", { name: "Hide" }).click();
     await expect(pill(1)).toHaveCount(0);
 
+    // This PR subject has no preview or tracked checkout to wake an open dialog.
+    const decisionNotice = await page.evaluateHandle(() => {
+      const notice = { received: false };
+      const off = window.desktop.onWorkspaceChange((_localOnly, change) => {
+        if (change?.cause === "decisions") {
+          notice.received = true;
+          off();
+        }
+      });
+      return notice;
+    });
     assert.equal(
       (
         await control("board_post", {
@@ -1243,6 +1254,8 @@ process.stdout.write("FOOM_AGENT_READY`,
     );
     await pill(1).click();
     await dialog.getByRole("radio", { name: /Approve screenshots/ }).check();
+    await expect.poll(() => decisionNotice.evaluate((notice) => notice.received)).toBe(true);
+    await decisionNotice.dispose();
     await decisionForge("b".repeat(64));
     await page.evaluate(async () => {
       await window.desktop.saveSetup({ forges: { github: false, gitlab: true } });

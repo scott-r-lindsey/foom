@@ -464,6 +464,13 @@ test("three windows apply forge deltas without listings and preserve them across
     const requests = mock.sidebarInventory.mock.calls.length;
     const snapshots = mock.workspace.mock.calls.length;
     expect(requests).toBe(3);
+    for (const [index, source] of sources.entries()) {
+      const notify = vi.fn();
+      const off = source.subscribe(notify);
+      listeners[index]?.(true, { cause: "decisions" });
+      expect(notify).toHaveBeenCalledOnce();
+      off();
+    }
     const change: SidebarChange = {
       cause: "forge",
       generation: 2,

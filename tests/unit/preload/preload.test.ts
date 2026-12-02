@@ -342,7 +342,11 @@ test("workspace notifications invalidate snapshots and unsubscribe", async () =>
   };
   listener?.({}, true, delta);
   expect(callback).toHaveBeenLastCalledWith(true, delta);
+  listener?.({}, true, { cause: "decisions" });
+  expect(callback).toHaveBeenLastCalledWith(true, { cause: "decisions" });
   const before = callback.mock.calls.length;
+  listener?.({}, false, { cause: "decisions" });
+  listener?.({}, true, { cause: "decisions", repository: "/other" });
   listener?.({}, false, delta);
   listener?.({}, true, { ...delta, pullRequest: { number: -1 } });
   listener?.({}, true, { ...delta, generation: -1 });

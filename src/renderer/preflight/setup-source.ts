@@ -90,7 +90,7 @@ export function createSetupSource(
             });
         };
         const off = desktop.onWorkspaceChange((_localOnly, change) => {
-          if (change?.cause !== "forge") void refresh();
+          if (!change || change.cause === "git") void refresh();
         });
         const offExit = desktop.onExit((exitedId, code) => {
           if (exitedId !== id || !active) return;
