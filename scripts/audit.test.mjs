@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { readAudit, runAudit, validateAudit } from "./audit.mjs";
 
@@ -28,10 +31,14 @@ test("recorded development-only advisory passes and both audit scopes are reques
   check(all, prod, exceptions, new Date("2026-12-01T23:59:59.999Z"));
   check(prod, prod, []);
   const calls = [];
-  runAudit((args) => {
-    calls.push(args);
-    return prod;
-  }, now);
+  runAudit(
+    (args) => {
+      calls.push(args);
+      return prod;
+    },
+    now,
+    [],
+  );
   assert.deepEqual(calls, [[], ["--prod"]]);
 });
 
@@ -65,7 +72,384 @@ test("every matching finding must retain the exact package/range and have no pat
     const report = structuredClone(all);
     report.advisories.other = { ...structuredClone(finding(all)), [field]: value };
     report.metadata.vulnerabilities.high++;
-    assert.throws(() => check(report), /does not match an unpatched advisory/);
+    assert.throws(() => check(report), /does not match advisory/);
+  }
+});
+
+function compatibleFixture(t, affectedVersion, declaredRange = "^4.0.0") {
+  const root = mkdtempSync(join(tmpdir(), "audit-parent-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const parent = {
+    name: "build-tool",
+    version: "1.0.0",
+    dependencies: { picomatch: declaredRange },
+    repository: { url: "git+https://github.com/example/build-tool.git" },
+  };
+  const install = (manifest, directory = join(root, "node_modules", "build-tool")) => {
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, "package.json"), JSON.stringify(manifest));
+  };
+  install(parent);
+  const entry = {
+    ...exceptions[0],
+    userApprovedOn: "2026-11-17",
+    patchedVersions: ">=5.0.0",
+    blockingParent: {
+      package: parent.name,
+      version: parent.version,
+      range: parent.dependencies.picomatch,
+      upstreamTracking: "https://github.com/example/build-tool/issues/1",
+    },
+  };
+  const report = structuredClone(all);
+  const advisory = finding(report);
+  advisory.patched_versions = entry.patchedVersions;
+  advisory.findings[0].paths = [".>build-tool>picomatch"];
+  const affected = advisory.findings[0];
+  affected.version = affectedVersion ?? affected.version;
+  install(
+    { name: "picomatch", version: affected.version },
+    join(root, "node_modules", "picomatch"),
+  );
+  const parentSnapshot = `${parent.version}(peer@1.0.0)`;
+  const lock = {
+    lockfileVersion: "9.0",
+    importers: {
+      ".": {
+        devDependencies: { "build-tool": { specifier: parent.version, version: parentSnapshot } },
+      },
+    },
+    packages: { "build-tool@1.0.0": {}, [`picomatch@${affected.version}`]: {} },
+    snapshots: {
+      [`build-tool@${parentSnapshot}`]: { dependencies: { picomatch: affected.version } },
+      [`picomatch@${affected.version}`]: {},
+    },
+  };
+  const writeManifest = (pnpm, dependencies) =>
+    install({ name: "audit-fixture", pnpm, dependencies }, root);
+  writeManifest();
+  const writeLock = () => writeFileSync(join(root, "pnpm-lock.yaml"), JSON.stringify(lock));
+  writeLock();
+  const verify = (production = prod, date = now) =>
+    validateAudit(report, production, [entry], date, pathToFileURL(join(root, "package.json")));
+  return { entry, report, parent, root, install, lock, writeLock, writeManifest, verify };
+}
+
+test("a compatible exception requires every reported path to have the recorded blocking parent", (t) => {
+  const { entry, report, parent, install, root, lock, writeLock, verify } = compatibleFixture(t);
+  verify();
+  verify(prod, new Date("2026-12-01T23:59:59Z"));
+  assert.throws(() => verify(report), /found in production/);
+  assert.throws(() => verify(prod, new Date("2026-12-02")), /expired exception/);
+  const paths = finding(report).findings[0].paths;
+  paths.push(".>picomatch");
+  assert.throws(() => verify(), /unexcepted dependency path/);
+  paths.pop();
+  paths.push(".>other-tool>build-tool>picomatch");
+  assert.throws(() => verify(), /missing dependency in pnpm lockfile/);
+  lock.importers["."].devDependencies["other-tool"] = { specifier: "1.0.0", version: "1.0.0" };
+  lock.packages["other-tool@1.0.0"] = {};
+  lock.snapshots["other-tool@1.0.0"] = { dependencies: { "build-tool": "2.0.0" } };
+  lock.packages["build-tool@2.0.0"] = {};
+  lock.snapshots["build-tool@2.0.0"] = {
+    dependencies: { picomatch: finding(report).findings[0].version },
+  };
+  writeLock();
+  assert.throws(() => verify(), /missing installed dependency/);
+  const other = join(root, "node_modules", "other-tool");
+  install({ name: "other-tool", version: "1.0.0" }, other);
+  assert.throws(() => verify(), /installed dependency disagrees with pnpm lockfile/);
+  install({ ...parent, version: "2.0.0" }, join(other, "node_modules", "build-tool"));
+  assert.throws(() => verify(), /stale blocking parent/);
+  paths.pop();
+  // A changed declaration stales the record even when the fix is still excluded.
+  install({ ...parent, dependencies: { picomatch: "^4.0.1" } });
+  assert.throws(() => verify(), /stale blocking parent/);
+  // Both declarations agree, but a non-minimum patched version now fits.
+  entry.blockingParent.range = "^4 || 6.x";
+  install({ ...parent, dependencies: { picomatch: entry.blockingParent.range } });
+  assert.throws(() => verify(), /compatible patched release/);
+});
+
+test("stale installations cannot validate a changed or missing lockfile resolution", (t) => {
+  const { report, root, lock, writeLock, verify } = compatibleFixture(t);
+  const ref = lock.importers["."].devDependencies["build-tool"];
+  const snapshot = lock.snapshots[`build-tool@${ref.version}`];
+  ref.version = "2.0.0";
+  lock.packages["build-tool@2.0.0"] = {};
+  lock.snapshots["build-tool@2.0.0"] = snapshot;
+  writeLock();
+  assert.throws(() => verify(), /installed dependency disagrees with pnpm lockfile/);
+  ref.version = "1.0.0";
+  writeLock();
+  assert.throws(() => verify(), /missing dependency in pnpm lockfile/);
+  ref.version = "1.0.0(peer@1.0.0)";
+  writeLock();
+  finding(report).findings[0].version = "4.0.6";
+  assert.throws(() => verify(), /advisory finding disagrees with pnpm lockfile/);
+  rmSync(join(root, "pnpm-lock.yaml"));
+  assert.throws(() => verify(), /invalid pnpm lockfile/);
+});
+
+test("unrelated aliases and resolutions do not invalidate a blocking parent", (t) => {
+  const { lock, writeLock, verify } = compatibleFixture(t);
+  lock.importers["."].devDependencies.x = {
+    specifier: "npm:semver@7.8.5",
+    version: "semver@7.8.5",
+  };
+  lock.packages["semver@7.8.5"] = {};
+  lock.snapshots["semver@7.8.5"] = {};
+  writeLock();
+  verify();
+  lock.snapshots["semver@7.8.5"].dependencies = { unrelated: "link:../unrelated" };
+  writeLock();
+  verify();
+});
+
+test("an aliased ancestor uses the package name in the report and the alias on disk", (t) => {
+  const { report, parent, root, install, lock, writeLock, verify } = compatibleFixture(t);
+  const dependencies = lock.importers["."].devDependencies;
+  const parentRef = dependencies[parent.name];
+  delete dependencies[parent.name];
+  dependencies.x = { specifier: "npm:@example/wrapper@1.0.0", version: "@example/wrapper@1.0.0" };
+  lock.packages["@example/wrapper@1.0.0"] = {};
+  lock.snapshots["@example/wrapper@1.0.0"] = { dependencies: { [parent.name]: parentRef.version } };
+  install({ name: "@example/wrapper", version: "1.0.0" }, join(root, "node_modules", "x"));
+  finding(report).findings[0].paths = [".>@example/wrapper>build-tool>picomatch"];
+  writeLock();
+  verify();
+  delete lock.packages["@example/wrapper@1.0.0"];
+  writeLock();
+  assert.throws(() => verify(), /missing dependency in pnpm lockfile/);
+  dependencies[parent.name] = parentRef;
+  finding(report).findings[0].paths = [".>build-tool>picomatch"];
+  writeLock();
+  assert.throws(() => verify(), /missing dependency in pnpm lockfile/);
+});
+
+test("a deduplicated finding must cover every reachable locked parent", (t) => {
+  const { report, root, install, lock, writeLock, verify } = compatibleFixture(t);
+  const affected = finding(report).findings[0];
+  lock.packages["other-tool@1.0.0"] = {};
+  lock.snapshots["other-tool@1.0.0"] = { dependencies: { picomatch: affected.version } };
+  install(
+    { name: "other-tool", version: "1.0.0", dependencies: { picomatch: ">=4.0.0" } },
+    join(root, "node_modules", "other-tool"),
+  );
+  writeLock();
+  verify(); // An unreachable snapshot is not part of the audited graph.
+  lock.importers["."].devDependencies["other-tool"] = { specifier: "1.0.0", version: "1.0.0" };
+  writeLock();
+  assert.throws(() => verify(), /unexcepted dependency path/);
+  affected.paths.push(".>other-tool>picomatch");
+  assert.throws(() => verify(), /unexcepted dependency path/);
+  affected.paths.pop();
+  lock.packages["picomatch@4.0.6"] = {};
+  lock.snapshots["picomatch@4.0.6"] = {};
+  lock.snapshots["other-tool@1.0.0"].dependencies.picomatch = "4.0.6";
+  writeLock();
+  assert.throws(() => verify(), /unexcepted dependency path/);
+});
+
+test("the effective optional declaration controls a locked optional edge", (t) => {
+  const { report, parent, install, lock, writeLock, verify } = compatibleFixture(t);
+  const ref = lock.importers["."].devDependencies["build-tool"].version;
+  const affected = finding(report).findings[0];
+  lock.snapshots[`build-tool@${ref}`] = { optionalDependencies: { picomatch: affected.version } };
+  writeLock();
+  install({ ...parent, optionalDependencies: { picomatch: ">=4.0.0" } });
+  assert.throws(() => verify(), /compatible patched release/);
+  const { dependencies, ...identity } = parent;
+  install({ ...identity, optionalDependencies: dependencies });
+  verify();
+  install({
+    ...parent,
+    dependencies: { picomatch: ">=4.0.0" },
+    optionalDependencies: dependencies,
+  });
+  assert.throws(() => verify(), /compatible patched release/);
+  install(parent);
+  assert.throws(() => verify(), /stale blocking parent/);
+});
+
+test("a compatible fix in either peer declaration invalidates the exception", (t) => {
+  const { parent, install, lock, writeLock, verify } = compatibleFixture(t);
+  const lockedParent = lock.packages["build-tool@1.0.0"];
+  lockedParent.peerDependencies = { picomatch: "^4.0.0" };
+  writeLock();
+  install({ ...parent, peerDependencies: { picomatch: "^4.0.0" } });
+  verify();
+  install({ ...parent, peerDependencies: { picomatch: ">=4.0.0" } });
+  assert.throws(() => verify(), /compatible patched release/);
+  install(parent);
+  lockedParent.peerDependencies.picomatch = ">=4.0.0";
+  writeLock();
+  assert.throws(() => verify(), /compatible patched release/);
+});
+
+test("lockfile and manifest overrides must stay within the declared range", (t) => {
+  const { lock, writeLock, writeManifest, verify } = compatibleFixture(t);
+  for (const writeOverrides of [
+    (overrides) => {
+      lock.overrides = overrides;
+      writeLock();
+    },
+    (overrides) => writeManifest({ overrides }),
+  ]) {
+    writeOverrides({ "build-tool>picomatch": "4.0.7" });
+    verify();
+    writeOverrides({ "build-tool@>=2>picomatch": ">=4.0.0" });
+    verify();
+    for (const selector of ["picomatch@^4", "build-tool@>=1>picomatch@^4"]) {
+      writeOverrides({ [selector]: ">=4.0.0" });
+      assert.throws(() => verify(), /pnpm resolution/);
+    }
+    for (const specifier of ["^3 || ^4", "latest"]) {
+      writeOverrides({ "build-tool>picomatch": specifier });
+      assert.throws(() => verify(), /pnpm resolution/);
+    }
+    writeOverrides({});
+  }
+  const overrides = { "build-tool>picomatch": "$other" };
+  writeManifest({ overrides }, { other: "4.0.7" });
+  verify();
+  writeManifest({ overrides }, { other: ">=4.0.0" });
+  assert.throws(() => verify(), /pnpm resolution/);
+});
+
+test("package extensions must stay within the declared range", (t) => {
+  const { writeManifest, verify } = compatibleFixture(t);
+  const extend = (field, specifier) =>
+    writeManifest({ packageExtensions: { "build-tool@1": { [field]: { picomatch: specifier } } } });
+  for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+    extend(field, "~4.0.0");
+    verify();
+    extend(field, ">=4.0.0");
+    assert.throws(() => verify(), /pnpm resolution/);
+  }
+});
+
+test("patches to the blocking parent or affected dependency invalidate the exception", (t) => {
+  const { report, lock, writeLock, writeManifest, verify } = compatibleFixture(t);
+  const { version } = finding(report).findings[0];
+  for (const writePatches of [
+    (selector) => writeManifest({ patchedDependencies: { [selector]: "dependency.patch" } }),
+    (selector) => {
+      lock.patchedDependencies = { [selector]: { hash: "hash", path: "dependency.patch" } };
+      writeLock();
+    },
+  ]) {
+    // The installed fixture manifest already reports a range that excludes the fix.
+    for (const selector of [
+      "build-tool@1.0.0",
+      "build-tool@^1",
+      "picomatch",
+      `picomatch@${version}`,
+    ]) {
+      writePatches(selector);
+      assert.throws(() => verify(), /patched dependency/);
+    }
+    for (const selector of ["other-tool", "build-tool@2.0.0", "picomatch@^5"]) {
+      writePatches(selector);
+      verify();
+    }
+  }
+});
+
+test("a pnpmfile invalidates compatibility evidence without running its hooks", (t) => {
+  const { root, lock, writeLock, verify } = compatibleFixture(t);
+  lock.pnpmfileChecksum = "hook-checksum";
+  writeLock();
+  assert.throws(() => verify(), /pnpmfile/);
+  delete lock.pnpmfileChecksum;
+  writeLock();
+  writeFileSync(join(root, ".pnpmfile.cjs"), "throw new Error('unexpected hook execution');");
+  assert.throws(() => verify(), /pnpmfile/);
+});
+
+test("workspace resolution settings also constrain compatibility exceptions", (t) => {
+  const { root, verify } = compatibleFixture(t);
+  const workspace = join(root, "pnpm-workspace.yaml");
+  writeFileSync(workspace, "overrides:\n  picomatch: ^4.0.0\n");
+  verify();
+  writeFileSync(workspace, "overrides:\n  picomatch: '>=4.0.0'\n");
+  assert.throws(() => verify(), /pnpm resolution/);
+});
+
+test("compatible exceptions bind approval, reported fix and tracking to the installed parent", (t) => {
+  const { entry, verify } = compatibleFixture(t);
+  for (const [key, value, error] of [
+    ["userApprovedOn", "2026-11-16", /malformed/],
+    ["userApprovedOn", "2026-11-18", /malformed/],
+    ["userApprovedOn", "invalid", /malformed/],
+    ["patchedVersions", "<0.0.0", /malformed/],
+    ["patchedVersions", "invalid", /malformed/],
+    ["patchedVersions", ">=5.0.1", /does not match/],
+    ["cve", "CVE-2026-9999", /does not match/],
+    ["blockingParent", null, /malformed/],
+  ]) {
+    const original = entry[key];
+    entry[key] = value;
+    assert.throws(() => verify(), error);
+    entry[key] = original;
+  }
+  for (const key of Object.keys(entry.blockingParent)) {
+    const original = entry.blockingParent[key];
+    delete entry.blockingParent[key];
+    assert.throws(() => verify(), /malformed/);
+    entry.blockingParent[key] = original;
+  }
+  entry.blockingParent.upstreamTracking = entry.upstreamFix;
+  assert.throws(() => verify(), /tracking link/);
+  entry.blockingParent.upstreamTracking = "https://github.com/example/build-tool";
+  assert.throws(() => verify(), /malformed/);
+});
+
+test("an exact prerelease common to both ranges invalidates the exception", (t) => {
+  const { entry, report, parent, install, verify } = compatibleFixture(t);
+  const advisory = finding(report);
+  const exact = "5.0.0-rc.2";
+  const prereleases = ">=5.0.0-rc.1 <5.0.0";
+  for (const [patchedVersions, parentRange] of [
+    [exact, prereleases],
+    [`${exact} || >=6.0.0`, prereleases],
+    [prereleases, exact],
+  ]) {
+    entry.patchedVersions = advisory.patched_versions = patchedVersions;
+    verify();
+    entry.blockingParent.range = `^4.0.0 || ${parentRange}`;
+    install({ ...parent, dependencies: { picomatch: entry.blockingParent.range } });
+    assert.throws(() => verify(), /compatible patched release/);
+    entry.blockingParent.range = parent.dependencies.picomatch;
+    install(parent);
+  }
+});
+
+test("a prerelease interval can overlap a patched range below 0.0.0", (t) => {
+  const { entry, report, verify } = compatibleFixture(t, "0.0.0-rc.1", ">=0.0.0-rc.1 <0.0.0");
+  entry.patchedVersions = finding(report).patched_versions = ">=0.0.0-rc.2";
+  assert.throws(() => verify(), /compatible patched release/);
+});
+
+test("prerelease ranges require a version that satisfies both complete ranges", (t) => {
+  const { entry, report, parent, install, verify } = compatibleFixture(t);
+  const advisory = finding(report);
+  for (const [parentRange, patchedVersions, overlap] of [
+    ["^4.0.0", "4.1.0-rc.1", false],
+    [">=5.0.1-rc.1 <5.0.1", ">=5.0.0-rc.1 >5.0.0 <5.0.1", false],
+    [">5.0.0 <5.0.1-rc.2", ">=5.0.1-rc.1 <5.0.1", true],
+    [">=0.0.0-rc.1 <0.0.0", ">=0.0.0-rc.2 <0.0.0 || >=5.0.0", true],
+    [">5.0.0-rc.1 <5.0.0-rc.1.0", ">=5.0.0-rc.1", false],
+    [">5.0.0 <5.0.1-0", ">=5.0.0", false],
+    [">5.0.0 <5.0.1", ">=5.0.0", false],
+    [">5.0.0 <=5.0.1", ">=5.0.0", true],
+    [">=5.0.0-rc.1 <5.0.0-rc.2", ">=5.0.0-rc.2", false],
+  ]) {
+    entry.patchedVersions = advisory.patched_versions = patchedVersions;
+    entry.blockingParent.range = `^4.0.0 || ${parentRange}`;
+    install({ ...parent, dependencies: { picomatch: entry.blockingParent.range } });
+    if (overlap) assert.throws(() => verify(), /compatible patched release/);
+    else verify();
   }
 });
 
