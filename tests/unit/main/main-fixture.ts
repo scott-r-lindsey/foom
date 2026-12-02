@@ -22,6 +22,9 @@ const updateMock = vi.hoisted(() => ({
   ),
 }));
 
+// Each simulated process entry shares the runner's actual output streams.
+vi.mock("../../../src/shared/stdio-errors", () => ({ guardStandardOutput: vi.fn() }));
+
 vi.mock("../../../src/main/update-package", async (original) => ({
   ...(await original<typeof UpdatePackageModule>()),
   prepareLocalUpdate: updateMock.prepareUpdate,

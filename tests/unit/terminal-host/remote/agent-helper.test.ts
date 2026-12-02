@@ -1,6 +1,6 @@
 import { object } from "../../../../src/shared/control-validation";
 import { CHILD_GUIDANCE } from "../../../../src/shared/control-guidance";
-import { Readable, PassThrough } from "node:stream";
+import { Readable, PassThrough, Writable } from "node:stream";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -248,6 +248,59 @@ test("stdio MCP terminates locally, exposes three tools and forwards only typed 
   await expect(remoteMcp(input("x".repeat(65537)), out.pipe)).rejects.toThrow("too large");
   await expect(remoteMcp(Readable.from([42]), out.pipe)).rejects.toThrow("Invalid MCP input");
 });
+
+test.each(["EPIPE", "EBADF", "ERR_STREAM_DESTROYED", "EIO", "ENXIO", "EUNKNOWN", "sync throw"])(
+  "MCP stops before the next buffered call when a reply write fails with %s",
+  async (code) => {
+    const requests = new PassThrough();
+    const error = Object.assign(new Error("Fixture write failure"), { code });
+    const replies = new Writable({
+      write(_data, _encoding, done) {
+        setImmediate(() => {
+          done(error);
+        });
+      },
+    });
+    if (code === "sync throw")
+      vi.spyOn(replies, "write").mockImplementation(() => {
+        throw error;
+      });
+    // The process entry owns stream error events. Exercise the protocol's write callback.
+    replies.on("error", () => {});
+    const helper = remoteMcp(requests, replies);
+    try {
+      requests.write(
+        [
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-11-25",
+              capabilities: {},
+              clientInfo: { name: "fixture", version: "1" },
+            },
+          }),
+          JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: { name: "whoami" },
+          }),
+          "",
+        ].join("\n"),
+      );
+      await expect(helper).resolves.toBeUndefined();
+      expect(endpointRequest).toHaveBeenCalledExactlyOnceWith("/call", {
+        method: "whoami",
+        params: {},
+      });
+    } finally {
+      requests.destroy();
+    }
+  },
+);
 
 test.each(["2024-11-05", "2099-01-01", "unknown", "2025-03-26", "2025-06-18", "2025-11-25"])(
   "remote MCP negotiates %s and serves an authorized tool",
