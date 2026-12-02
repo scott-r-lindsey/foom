@@ -1,4 +1,3 @@
-import { isClosedOutputError } from "../../shared/stdio-errors";
 import { CHILD_GUIDANCE } from "../../shared/control-guidance";
 import type { Readable } from "node:stream";
 import { negotiateMcpVersion } from "../../shared/mcp-protocol";
@@ -354,11 +353,15 @@ export async function remoteMcp(
       const reply = await dispatch(line);
       if (!reply) continue;
       // stdout carries protocol replies. Finish the write before admitting another call.
-      const delivered = await new Promise<boolean>((resolve, reject) => {
-        output.write(`${JSON.stringify(reply)}\n`, (error) => {
-          if (error && !isClosedOutputError(error)) reject(error);
-          else resolve(!error);
-        });
+      const lineOut = `${JSON.stringify(reply)}\n`;
+      const delivered = await new Promise<boolean>((resolve) => {
+        try {
+          output.write(lineOut, (error) => {
+            resolve(!error);
+          });
+        } catch {
+          resolve(false);
+        }
       });
       if (!delivered) return;
     }

@@ -30,10 +30,10 @@ and unrelated environment variables are unchanged.
 ## Process diagnostics
 
 At entry, Electron main, the terminal and image decoder utilities, and the
-standalone `foom-host` attach error listeners to stdout and stderr. A write to a
-closed output (`EPIPE`, `EBADF` or `ERR_STREAM_DESTROYED`) drops the diagnostic
-quietly. There is no retry or alternate destination. Other stream errors propagate
-to the existing exception handler.
+standalone `foom-host` attach error listeners to stdout and stderr. A write failure silences that
+stream for the rest of the process, including when a disconnected terminal returns
+`EIO`. Later writes drop their output and report the failure to any write callback.
+The other stream continues independently.
 
 Registered-host checks return their reason on every failure. A running Hosts
 service logs each distinct reason and step only once across all registrations,

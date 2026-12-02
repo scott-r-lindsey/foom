@@ -249,7 +249,7 @@ test("stdio MCP terminates locally, exposes three tools and forwards only typed 
   await expect(remoteMcp(Readable.from([42]), out.pipe)).rejects.toThrow("Invalid MCP input");
 });
 
-test.each(["EPIPE", "EBADF", "ERR_STREAM_DESTROYED", "EIO"])(
+test.each(["EPIPE", "EBADF", "ERR_STREAM_DESTROYED", "EIO", "ENXIO", "EUNKNOWN", "sync throw"])(
   "MCP stops before the next buffered call when a reply write fails with %s",
   async (code) => {
     const requests = new PassThrough();
@@ -261,6 +261,10 @@ test.each(["EPIPE", "EBADF", "ERR_STREAM_DESTROYED", "EIO"])(
         });
       },
     });
+    if (code === "sync throw")
+      vi.spyOn(replies, "write").mockImplementation(() => {
+        throw error;
+      });
     // The process entry owns stream error events. Exercise the protocol's write callback.
     replies.on("error", () => {});
     const helper = remoteMcp(requests, replies);
@@ -287,8 +291,7 @@ test.each(["EPIPE", "EBADF", "ERR_STREAM_DESTROYED", "EIO"])(
           "",
         ].join("\n"),
       );
-      if (code === "EIO") await expect(helper).rejects.toBe(error);
-      else await expect(helper).resolves.toBeUndefined();
+      await expect(helper).resolves.toBeUndefined();
       expect(endpointRequest).toHaveBeenCalledExactlyOnceWith("/call", {
         method: "whoami",
         params: {},

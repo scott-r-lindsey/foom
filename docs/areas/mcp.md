@@ -151,7 +151,7 @@ whose tools list contains only `manual` and rejects `whoami` and other tools.
 
 The host helper terminates MCP over the agent's private stdio child process.
 It waits for each reply write to finish before dispatching the next request.
-A closed reply pipe ends the helper quietly, even with buffered requests or open stdin.
+Any reply write failure ends the helper quietly, even with buffered requests or open stdin.
 Its tools list is exactly `handoff`, `manual`, and sanitized `whoami`, using the
 same shared tool schemas as the local adapter. Initialization authenticates the
 remote launch; only typed bounded tool calls/results cross the SSH relay. MCP
