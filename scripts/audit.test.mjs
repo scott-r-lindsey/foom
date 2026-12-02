@@ -76,13 +76,13 @@ test("every matching finding must retain the exact package/range and have no pat
   }
 });
 
-function compatibleFixture(t) {
+function compatibleFixture(t, affectedVersion, declaredRange = "^4.0.0") {
   const root = mkdtempSync(join(tmpdir(), "audit-parent-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const parent = {
     name: "build-tool",
     version: "1.0.0",
-    dependencies: { picomatch: "^4.0.0" },
+    dependencies: { picomatch: declaredRange },
     repository: { url: "git+https://github.com/example/build-tool.git" },
   };
   const install = (manifest, directory = join(root, "node_modules", "build-tool")) => {
@@ -105,13 +105,35 @@ function compatibleFixture(t) {
   const advisory = finding(report);
   advisory.patched_versions = entry.patchedVersions;
   advisory.findings[0].paths = [".>build-tool>picomatch"];
+  const affected = advisory.findings[0];
+  affected.version = affectedVersion ?? affected.version;
+  install(
+    { name: "picomatch", version: affected.version },
+    join(root, "node_modules", "picomatch"),
+  );
+  const parentSnapshot = `${parent.version}(peer@1.0.0)`;
+  const lock = {
+    lockfileVersion: "9.0",
+    importers: {
+      ".": {
+        devDependencies: { "build-tool": { specifier: parent.version, version: parentSnapshot } },
+      },
+    },
+    packages: { "build-tool@1.0.0": {}, [`picomatch@${affected.version}`]: {} },
+    snapshots: {
+      [`build-tool@${parentSnapshot}`]: { dependencies: { picomatch: affected.version } },
+      [`picomatch@${affected.version}`]: {},
+    },
+  };
+  const writeLock = () => writeFileSync(join(root, "pnpm-lock.yaml"), JSON.stringify(lock));
+  writeLock();
   const verify = (production = prod, date = now) =>
     validateAudit(report, production, [entry], date, pathToFileURL(join(root, "package.json")));
-  return { entry, report, parent, root, install, verify };
+  return { entry, report, parent, root, install, lock, writeLock, verify };
 }
 
 test("a compatible exception requires every reported path to have the recorded blocking parent", (t) => {
-  const { entry, report, parent, install, root, verify } = compatibleFixture(t);
+  const { entry, report, parent, install, root, lock, writeLock, verify } = compatibleFixture(t);
   verify();
   verify(prod, new Date("2026-12-01T23:59:59Z"));
   assert.throws(() => verify(report), /found in production/);
@@ -121,9 +143,19 @@ test("a compatible exception requires every reported path to have the recorded b
   assert.throws(() => verify(), /unexcepted dependency path/);
   paths.pop();
   paths.push(".>other-tool>build-tool>picomatch");
-  assert.throws(() => verify(), /missing blocking parent/);
+  assert.throws(() => verify(), /missing dependency in pnpm lockfile/);
+  lock.importers["."].devDependencies["other-tool"] = { specifier: "1.0.0", version: "1.0.0" };
+  lock.packages["other-tool@1.0.0"] = {};
+  lock.snapshots["other-tool@1.0.0"] = { dependencies: { "build-tool": "2.0.0" } };
+  lock.packages["build-tool@2.0.0"] = {};
+  lock.snapshots["build-tool@2.0.0"] = {
+    dependencies: { picomatch: finding(report).findings[0].version },
+  };
+  writeLock();
+  assert.throws(() => verify(), /missing installed dependency/);
   const other = join(root, "node_modules", "other-tool");
   install({ name: "other-tool", version: "1.0.0" }, other);
+  assert.throws(() => verify(), /installed dependency disagrees with pnpm lockfile/);
   install({ ...parent, version: "2.0.0" }, join(other, "node_modules", "build-tool"));
   assert.throws(() => verify(), /stale blocking parent/);
   paths.pop();
@@ -134,6 +166,26 @@ test("a compatible exception requires every reported path to have the recorded b
   entry.blockingParent.range = "^4 || 6.x";
   install({ ...parent, dependencies: { picomatch: entry.blockingParent.range } });
   assert.throws(() => verify(), /compatible patched release/);
+});
+
+test("stale installations cannot validate a changed or missing lockfile resolution", (t) => {
+  const { report, root, lock, writeLock, verify } = compatibleFixture(t);
+  const ref = lock.importers["."].devDependencies["build-tool"];
+  const snapshot = lock.snapshots[`build-tool@${ref.version}`];
+  ref.version = "2.0.0";
+  lock.packages["build-tool@2.0.0"] = {};
+  lock.snapshots["build-tool@2.0.0"] = snapshot;
+  writeLock();
+  assert.throws(() => verify(), /installed dependency disagrees with pnpm lockfile/);
+  ref.version = "1.0.0";
+  writeLock();
+  assert.throws(() => verify(), /missing dependency in pnpm lockfile/);
+  ref.version = "1.0.0(peer@1.0.0)";
+  writeLock();
+  finding(report).findings[0].version = "4.0.6";
+  assert.throws(() => verify(), /advisory finding disagrees with pnpm lockfile/);
+  rmSync(join(root, "pnpm-lock.yaml"));
+  assert.throws(() => verify(), /invalid pnpm lockfile/);
 });
 
 test("compatible exceptions bind approval, reported fix and tracking to the installed parent", (t) => {
@@ -182,6 +234,30 @@ test("an exact prerelease common to both ranges invalidates the exception", (t) 
     assert.throws(() => verify(), /compatible patched release/);
     entry.blockingParent.range = parent.dependencies.picomatch;
     install(parent);
+  }
+});
+
+test("a prerelease interval can overlap a patched range below 0.0.0", (t) => {
+  const { entry, report, verify } = compatibleFixture(t, "0.0.0-rc.1", ">=0.0.0-rc.1 <0.0.0");
+  entry.patchedVersions = finding(report).patched_versions = ">=0.0.0-rc.2";
+  assert.throws(() => verify(), /compatible patched release/);
+});
+
+test("prerelease ranges require a version that satisfies both complete ranges", (t) => {
+  const { entry, report, parent, install, verify } = compatibleFixture(t);
+  const advisory = finding(report);
+  for (const [parentRange, patchedVersions, overlap] of [
+    [">=0.0.0-rc.1 <0.0.0", ">=0.0.0-rc.2 <0.0.0 || >=5.0.0", true],
+    [">5.0.0-rc.1 <5.0.0-rc.1.0", ">=5.0.0-rc.1", false],
+    [">5.0.0 <5.0.1-0", ">=5.0.0", false],
+    [">5.0.0 <5.0.1", ">=5.0.0", true],
+    [">=5.0.0-rc.1 <5.0.0-rc.2", ">=5.0.0-rc.2", false],
+  ]) {
+    entry.patchedVersions = advisory.patched_versions = patchedVersions;
+    entry.blockingParent.range = `^4.0.0 || ${parentRange}`;
+    install({ ...parent, dependencies: { picomatch: entry.blockingParent.range } });
+    if (overlap) assert.throws(() => verify(), /compatible patched release/);
+    else verify();
   }
 });
 

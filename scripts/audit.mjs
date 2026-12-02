@@ -4,6 +4,9 @@ import { findPackageJSON } from "node:module";
 import { pathToFileURL } from "node:url";
 
 import semver from "semver";
+import { parse } from "yaml";
+
+const repository = new URL("../", import.meta.url);
 
 const fail = (message) => {
   throw new Error(message);
@@ -92,28 +95,42 @@ function validateCompatibility(entry, today) {
 }
 
 function rangesOverlap(declared, patched) {
-  const parentRange = new semver.Range(declared);
-  const patchedRange = new semver.Range(patched);
-  // Exact prereleases must be tested against the whole range. intersects()
-  // compares individual comparators, which can lose prerelease eligibility.
-  for (const [source, other] of [
-    [parentRange, patchedRange],
-    [patchedRange, parentRange],
-  ]) {
-    for (const comparator of source.set.flat()) {
-      if (
-        comparator.value &&
-        comparator.operator === "" &&
-        source.test(comparator.semver) &&
-        other.test(comparator.semver)
-      )
-        return true;
+  const options = { includePrerelease: true };
+  const parent = new semver.Range(declared, options);
+  const fix = new semver.Range(patched, options);
+  if (!parent.intersects(fix, options)) return false;
+  // Require a witness for each candidate intersection. Comparator intervals can
+  // touch without containing a version (e.g. >1.0.0 <1.0.1-0).
+  for (const parentSet of parent.set) {
+    for (const fixSet of fix.set) {
+      const bounds = [...parentSet, ...fixSet].map(({ operator, semver: version, value }) =>
+        operator === ">" && version.prerelease.length === 0
+          ? `>=${semver.inc(version, "prepatch")}`
+          : value,
+      );
+      if (semver.minVersion(bounds.join(" "), options)) return true;
     }
   }
-  return parentRange.intersects(patchedRange);
+  return false;
 }
 
-function checkBlockingParent(entry, finding, rootManifest) {
+function readLockfile(rootManifest) {
+  try {
+    const lock = parse(readFileSync(new URL("pnpm-lock.yaml", rootManifest), "utf8"));
+    if (
+      lock?.lockfileVersion === "9.0" &&
+      object(lock.importers?.["."]) &&
+      object(lock.packages) &&
+      object(lock.snapshots)
+    )
+      return lock;
+  } catch {
+    // Missing and unparseable lockfiles both invalidate the evidence.
+  }
+  fail("Audit failed: invalid pnpm lockfile.");
+}
+
+function checkBlockingParent(entry, finding, rootManifest, lock) {
   const parent = entry.blockingParent;
   for (const path of finding.paths) {
     const [root, ...packages] = path.split(">");
@@ -124,27 +141,48 @@ function checkBlockingParent(entry, finding, rootManifest) {
       !packages.every(packageName)
     )
       fail("Audit failed: unexcepted dependency path.");
-    // Follow the actual hoisted or nested installation for each reported path.
+    // Follow matching edges through the audited lockfile and the installation.
     let manifest = rootManifest;
-    try {
-      for (const name of packages.slice(0, -1)) {
+    let snapshot = lock.importers["."];
+    let installedParent;
+    for (const [index, name] of packages.entries()) {
+      const ref =
+        snapshot.dependencies?.[name] ??
+        snapshot.optionalDependencies?.[name] ??
+        (index === 0 ? snapshot.devDependencies?.[name] : undefined);
+      const resolved = index === 0 ? ref?.version : ref;
+      const version = typeof resolved === "string" ? resolved.split("(", 1)[0] : undefined;
+      if (!semver.valid(version) || !Object.hasOwn(lock.packages, `${name}@${version}`))
+        fail("Audit failed: missing dependency in pnpm lockfile.");
+      snapshot = lock.snapshots[`${name}@${resolved}`];
+      if (!object(snapshot)) fail("Audit failed: missing dependency in pnpm lockfile.");
+      let installed;
+      try {
         manifest = pathToFileURL(findPackageJSON(name, manifest));
+        installed = JSON.parse(readFileSync(manifest, "utf8"));
+      } catch {
+        fail("Audit failed: missing installed dependency.");
       }
-    } catch {
-      fail("Audit failed: missing blocking parent.");
+      if (installed?.name !== name || installed.version !== version)
+        fail("Audit failed: installed dependency disagrees with pnpm lockfile.");
+      if (index === packages.length - 2) installedParent = installed;
+      if (index === packages.length - 1 && version !== finding.version)
+        fail("Audit failed: advisory finding disagrees with pnpm lockfile.");
     }
-    const installed = JSON.parse(readFileSync(manifest, "utf8"));
-    const declared = installed.dependencies?.[entry.package];
+    // pnpm v9 records the resolved edge only, so read the declaration from
+    // the installed manifest after matching its identity to the lockfile.
+    const declared = installedParent.dependencies?.[entry.package];
     if (
-      installed.name !== parent.package ||
-      installed.version !== parent.version ||
+      installedParent.version !== parent.version ||
       declared !== parent.range ||
       !semver.satisfies(finding.version, declared) ||
       rangesOverlap(declared, entry.patchedVersions)
     )
       fail("Audit failed: stale blocking parent or compatible patched release.");
     const repo =
-      typeof installed.repository === "string" ? installed.repository : installed.repository?.url;
+      typeof installedParent.repository === "string"
+        ? installedParent.repository
+        : installedParent.repository?.url;
     const slug =
       /^(?:(?:git\+)?https?:\/\/github\.com\/|git:\/\/github\.com\/|github:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(
         repo,
@@ -169,7 +207,7 @@ export function validateAudit(
   production,
   exceptions,
   now = new Date(),
-  rootManifest = new URL("../package.json", import.meta.url),
+  rootManifest = new URL("package.json", repository),
 ) {
   if (!Array.isArray(exceptions)) fail("Audit failed: malformed exception.");
   const ids = new Set();
@@ -207,6 +245,7 @@ export function validateAudit(
   }
   const allFindings = findings(all);
   const prodFindings = findings(production);
+  let lock;
   for (const entry of exceptions) {
     if (prodFindings.some((finding) => finding.github_advisory_id === entry.ghsa))
       fail("Audit failed: exception found in production.");
@@ -221,8 +260,11 @@ export function validateAudit(
         finding.patched_versions !== (entry.patchedVersions ?? "<0.0.0")
       )
         fail("Audit failed: exception does not match advisory.");
-      if (entry.blockingParent)
-        for (const affected of finding.findings) checkBlockingParent(entry, affected, rootManifest);
+      if (entry.blockingParent) {
+        lock ??= readLockfile(rootManifest);
+        for (const affected of finding.findings)
+          checkBlockingParent(entry, affected, rootManifest, lock);
+      }
     }
   }
   if ([...allFindings, ...prodFindings].some((finding) => !ids.has(finding.github_advisory_id)))
@@ -237,7 +279,12 @@ export function readAudit(args, execute = execFileSync, executable = process.env
     output = execute(
       isScript ? process.execPath : executable,
       [...(isScript ? [executable] : []), "audit", "--json", "--audit-level=low", ...args],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024 },
+      {
+        cwd: repository,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        maxBuffer: 16 * 1024 * 1024,
+      },
     );
   } catch (error) {
     if (error.status !== 1 || typeof error.stdout !== "string")
