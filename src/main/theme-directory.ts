@@ -128,10 +128,11 @@ export async function themeDirectoryIdentity(
 export async function readThemeDirectory(
   identity: ThemeDirectoryIdentity,
   limit: number,
+  encoding: BufferEncoding = "utf8",
 ): Promise<Dirent[]> {
   await checkThemeDirectory(identity);
   const entries: Dirent[] = [];
-  const directory = await opendir(identity.canonical);
+  const directory = await opendir(identity.canonical, { encoding });
   try {
     await checkThemeDirectory(identity);
     for (let entry = await directory.read(); entry; entry = await directory.read()) {
@@ -150,8 +151,15 @@ export { themeDirectoryEntryLimit };
 export async function readThemeCatalog(path: string, existing?: ThemeDirectoryIdentity) {
   const config = existing?.parent ?? (await themeDirectoryIdentity(dirname(path)));
   const identity = existing ?? (await themeDirectoryIdentity(path, config));
-  const entries = await readThemeDirectory(identity, themeDirectoryEntryLimit);
-  const folders = entries.filter((entry) => entry.isDirectory() && validThemeFolder(entry.name));
+  // Latin-1 preserves every directory-entry byte, including ill-formed UTF-8 on Unix.
+  const listed = await readThemeDirectory(identity, themeDirectoryEntryLimit, "latin1");
+  const entries = listed.map((dirent) => {
+    const bytes = Buffer.from(dirent.name, "latin1");
+    return { dirent, bytes, name: bytes.toString("utf8") };
+  });
+  const folders = entries.filter(
+    ({ dirent, name }) => dirent.isDirectory() && validThemeFolder(name),
+  );
   if (folders.length > themeCountLimit) throw new ThemeValidationError("$", "too-many-themes");
   return { identity, entries };
 }

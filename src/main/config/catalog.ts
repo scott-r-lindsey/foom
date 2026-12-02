@@ -52,18 +52,20 @@ export class ConfigCatalog {
         observe?.(identity);
         const { entries } = await readThemeCatalog(identity.path, identity);
         catalogs.set(folder, identity);
-        for (const entry of entries) {
-          if (entry.isDirectory() && validThemeFolder(entry.name)) {
-            paths.push(`${folder}/${entry.name}`);
+        for (const { dirent, name, bytes } of entries) {
+          if (dirent.isDirectory() && validThemeFolder(name)) {
+            paths.push(`${folder}/${name}`);
             continue;
           }
-          const json = /\.json$/iu.test(entry.name);
-          if (!entry.isDirectory() && !entry.isSymbolicLink() && !json) continue;
-          const label = displayThemeFilename(entry.name);
+          const json = /\.json$/iu.test(name);
+          if (!dirent.isDirectory() && !dirent.isSymbolicLink() && !json) continue;
+          const label = displayThemeFilename(name);
           problems.push({
             file: `${folder}/${label}`,
-            ...(label !== entry.name && { fileId: digest(`${folder}/${entry.name}`) }),
-            reason: entry.isFile()
+            ...((label !== name || name.includes("�")) && {
+              fileId: digest(Buffer.concat([Buffer.from(`${folder}/`), bytes])),
+            }),
+            reason: dirent.isFile()
               ? `$: theme-folder-required: ${flatThemeMessage}`
               : "$: unsafe-file",
           });

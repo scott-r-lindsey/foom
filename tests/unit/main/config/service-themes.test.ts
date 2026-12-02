@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, vi } from "vitest";
 import { ConfigFiles } from "../../../../src/main/config/files";
@@ -47,6 +47,68 @@ test("themes are checked on add, update and removal; invalid themes are rejected
   expect((await f.service.refresh()).rejected).toEqual([
     { file: "themes/dir/theme.json", reason: "$: unsafe-file" },
   ]);
+});
+
+test.skipIf(process.platform !== "linux")(
+  "non-UTF-8 theme filenames have distinct rejection identities",
+  async () => {
+    const f = await fixture();
+    await f.service.initialize();
+    const prefix = Buffer.from(path.join(f.folder, "themes", "bad-"));
+    const filename = (byte: number) =>
+      Buffer.concat([prefix, Buffer.from([byte]), Buffer.from(".json")]);
+    await writeFile(filename(0xfe), "{}");
+    await writeFile(filename(0xff), "{}");
+    const rejected = (await f.service.refresh()).rejected;
+    expect(rejected.map(({ file }) => file)).toEqual(["themes/bad-�.json", "themes/bad-�.json"]);
+    expect(new Set(rejected.map(({ fileId, file }) => fileId ?? file)).size).toBe(2);
+    await rm(filename(0xfe));
+    const remaining = (await f.service.refresh()).rejected;
+    expect(remaining).toHaveLength(1);
+    expect(rejected).toContainEqual(remaining[0]);
+  },
+);
+
+test("the production picker continues hot reload after replacing the config root", async () => {
+  const f = await fixture({
+    realWatch: true,
+    onThemeFilesChanged: () => {
+      library.filesChanged();
+    },
+  });
+  const library: ThemeLibrary = new ThemeLibrary(
+    f.folder,
+    undefined,
+    (file, text, parsed) => f.service.reviewTheme(file, text, parsed),
+    undefined,
+    { watchFiles: false },
+  );
+  const name = () => library.snapshot().interface[0]?.theme.name;
+  try {
+    await f.write("themes/sample", theme("Original"));
+    await f.service.initialize();
+    await library.initialize();
+    expect(name()).toBe("Original");
+    const retired = path.join(f.root, "retired");
+    await rename(f.folder, retired);
+    await cp(retired, f.folder, { recursive: true });
+    await f.write("themes/sample", theme("Replacement"));
+    await vi.waitFor(
+      () => {
+        expect(name()).toBe("Replacement");
+      },
+      { timeout: 4000 },
+    );
+    await f.write("themes/sample", theme("Edited"));
+    await vi.waitFor(
+      () => {
+        expect(name()).toBe("Edited");
+      },
+      { timeout: 4000 },
+    );
+  } finally {
+    library.dispose();
+  }
 });
 
 test.skipIf(process.platform === "win32")("linked theme files are refused", async () => {
@@ -150,7 +212,8 @@ test("the picker discovers a manifest copied before the new folder watch is inst
 });
 
 test("active theme edits are held before display, Keep restores and Allow accepts the exact proposal", async () => {
-  const f = await fixture();
+  const replace = vi.fn(rename);
+  const f = await fixture({ rename: replace });
   await f.service.initialize();
   const original = theme("Personal");
   await f.write("themes/personal", original);
@@ -171,7 +234,22 @@ test("active theme edits are held before display, Keep restores and Allow accept
       ?.parsed,
   ).toEqual(parseThemeFile(original, "theme"));
   await expect(f.service.decide("allow", "old")).rejects.toThrow("replaced");
-  await f.decide("keep");
+  const observer = new ThemeLibrary(f.folder, undefined, undefined, undefined, {
+    watchFiles: false,
+  });
+  try {
+    replace.mockImplementationOnce(async (from, to) => {
+      await observer.reload();
+      await rename(from, to);
+    });
+    await f.decide("keep");
+    expect(observer.snapshot().interface.map(({ id }) => id)).toEqual(["user:personal"]);
+    expect(observer.snapshot().errors.some(({ reason }) => reason === "too-many-files")).toBe(
+      false,
+    );
+  } finally {
+    observer.dispose();
+  }
   expect(await f.read("themes/personal")).toBe(original);
   await f.write("themes/personal", proposed);
   await f.service.refresh();
@@ -1392,6 +1470,37 @@ test.each(["themes", "terminal-themes"] as const)(
     }
   },
 );
+
+test("a scan finishes folder inspections before committing the active palette and approval", async () => {
+  const f = await fixture();
+  await f.service.initialize();
+  const file = "themes/first";
+  await f.write(file, theme("Original"));
+  await f.selectTheme("first");
+  const before = f.themeBaselines.get(file);
+  await f.write(file, theme("Edited", { ...palette.colors, attention: "#ffbb55" }));
+  await f.write("themes/last", theme("Last"));
+  const files = new ConfigFiles({ root: f.folder });
+  const inspect = files.recheckThemeRead.bind(files);
+  const observed: unknown[] = [];
+  const check = vi
+    .spyOn(ConfigFiles.prototype, "recheckThemeRead")
+    .mockImplementation(async (folder, read) => {
+      await inspect(folder, read);
+      observed.push([f.service.activePalette()?.theme?.name, f.themeBaselines.get(file)]);
+    });
+  try {
+    expect((await f.service.refresh()).rejected).toEqual([]);
+    expect(observed).toEqual([
+      ["Original", before],
+      ["Original", before],
+    ]);
+    expect(f.service.activePalette()?.theme?.name).toBe("Edited");
+    expect(f.themeBaselines.get(file)).not.toEqual(before);
+  } finally {
+    check.mockRestore();
+  }
+});
 
 test("a config refresh refuses a catalog that exceeds the theme limit during manifest reads", async () => {
   const onActiveThemeChanged = vi.fn();

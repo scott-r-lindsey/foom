@@ -138,7 +138,8 @@ the shared lock when the file differs from the applied settings or a proposal
 is pending. If a live scan times out waiting for that lock, the watcher retries
 it in the background. Parent notifications reconcile direct theme folder
 and catalog subscriptions; watches on unchanged directories stay attached across
-scans. If Settings initialization fails but the config root is still a directory,
+scans. The config root’s parent also watches for root replacement so the next
+scan can attach to the new directories. If Settings initialization fails but the config root is still a directory,
 its watcher can discover and monitor repaired theme catalogs. The config
 scanner (`config/files.ts`) refuses file links, nonregular files and files over
 64 KiB; [offline validation](console.md) also rejects in-folder links. The separate

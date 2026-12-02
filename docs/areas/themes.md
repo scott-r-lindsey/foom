@@ -45,8 +45,8 @@ inside a theme and linked or redirected directories are refused. JSON files are
 limited to 64 KiB. Main reads through open descriptors, checks regular-file type
 and size, and rechecks file and directory identities. Main also inspects the
 theme folder again after each manifest read and refuses changes to its structure.
-Config rechecks catalog admission and the same theme folder before applying
-manifests, and the theme library rechecks both the admitted folders and their
+Config finishes the folder inspections and rechecks catalog admission before
+applying the palettes together and persisting their approval digests, and the theme library rechecks both the admitted folders and their
 catalogs before publishing a reload. Config reports a missing manifest while
 its theme folder remains present. The theme library can read
 a manifest symlink when its resolved target is a regular file directly inside that
@@ -59,7 +59,8 @@ reports a linked manifest as `unsafe-file`. Artwork has its own stricter link ru
 The read descriptor closes before parsing or waiting for the config approval queue,
 so a queued restore never waits behind a reader holding its rename target open.
 Non-recursive watchers cover the config root, both catalogs and each admitted
-direct theme folder. Scans retain subscriptions to unchanged directory identities
+direct theme folder. A watch on the parent of the config root rebinds those
+subscriptions when the root is replaced. Scans retain subscriptions to unchanged directory identities
 so pending notifications survive reloads (#1215). Parent notifications discover
 added folders, rebind replaced directories and close watches on removed folders.
 Config owns the subscriptions and forwards theme notifications, including artwork
@@ -126,6 +127,7 @@ and groups them in a separate collapsed disclosure. An inactive theme whose file
 is rejected shows only its file rejection. The disclosures show up to 100 details
 each, with the full count in the summary and the omitted detail count in the list.
 Rejected files count separately even when their displayed names coincide.
+Config uses the original filename bytes to distinguish lossy display labels.
 Multiple diagnostics for the same artwork file count once.
 The offline CLI still prints its warnings with exit status 0.
 Parser exceptions and file contents never travel to the renderer.
@@ -154,6 +156,8 @@ becomes available. Allow verifies the proposal digest and current bytes before
 recording approval. Keep it on restores the approved base and colors (including
 area and state palettes) from this session and preserves other saved edits,
 including artwork.
+The writer stages the replacement manifest in the config root so a concurrent
+picker still sees the same number of entries in the theme folder.
 When there is no approved palette in this session, Keep it on
 switches `interfaceTheme` back to the default
 only if the reviewed selection is still current in the shared Settings file.

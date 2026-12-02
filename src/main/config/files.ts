@@ -20,7 +20,6 @@ import { hasThemeManifest, THEME_MANIFEST } from "../../node-common/theme-folder
 import { ThemeValidationError } from "../../shared/theme-validation";
 import {
   inspectThemeFolder,
-  readThemeFile,
   readThemeManifest,
   ThemeFolderError,
   themeDirectoryIdentity,
@@ -192,22 +191,20 @@ export class ConfigFiles {
     expected?: Uint8Array,
   ): Promise<void | boolean> {
     const target = this.path(relative);
-    // Inspect the theme folder before staging this writer's temporary entry.
+    // Keep the staging file outside both bounded theme catalogs.
     const folder = isThemeManifest(relative) ? await this.themeFolder(relative) : undefined;
     if (folder && !hasThemeManifest(await inspectThemeFolder(folder)) && expected) return false;
     if (!folder) await mkdir(dirname(target), { recursive: true });
     if (!(await this.contained(dirname(relative).replace(/^\.$/, ""))))
       throw new Error("A Foom config folder is redirected outside the config folder");
-    const temporary = join(dirname(target), `.foom-${randomUUID()}.tmp`);
+    const temporary = join(folder ? this.deps.root : dirname(target), `.foom-${randomUUID()}.tmp`);
     try {
       await writeFile(temporary, content, { flag: "wx", mode: 0o644 });
       // Windows scanners can briefly deny replacement even after our readers close.
       // Five attempts, at most 375 ms of backoff; never unlink the existing target.
       for (let attempt = 0; ; attempt++) {
         if (expected) {
-          const current = folder
-            ? readThemeFile(folder, THEME_MANIFEST, MAX_CONFIG_FILE_BYTES, false)
-            : this.read(relative);
+          const current = this.read(relative, folder);
           if (!(await settle(current, null))?.equals(expected)) return false;
         }
         try {

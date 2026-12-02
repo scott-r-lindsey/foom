@@ -299,7 +299,7 @@ test("theme folder events schedule a scan", async () => {
   const f = await fixture();
   await f.service.initialize();
   await f.write("themes/live", theme("Live", { ...palette.colors, bg: "nope" }));
-  f.listeners[1]?.("live.json");
+  f.listeners.at(-2)?.("live");
   await vi.waitFor(() => {
     expect(f.service.status().rejected[0]?.file).toBe("themes/live/theme.json");
   });
@@ -384,13 +384,13 @@ test("failed Settings setup still watches a repaired theme catalog", async () =>
   await mkdir(f.folder);
   await writeFile(catalog, "Invalid catalog");
   await expect(f.service.initialize()).rejects.toThrow();
-  expect(f.listeners).toHaveLength(1);
+  expect(f.listeners).toHaveLength(2);
 
   await rm(catalog);
   await f.write("themes/recovered", theme("Recovered"));
   f.listeners[0]?.("themes");
   await vi.waitFor(() => {
-    expect(f.listeners).toHaveLength(3);
+    expect(f.listeners).toHaveLength(4);
   });
   expect(onThemeFilesChanged).toHaveBeenCalled();
   expect(f.service.ready).toBe(false);

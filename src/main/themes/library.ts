@@ -250,15 +250,14 @@ export class ThemeLibrary {
 
         const entries = catalog.entries.sort((a, b) => a.name.localeCompare(b.name));
         if (kind === "theme") next.interfaceFiles = entries.map(({ name }) => name);
-        for (const [position, entry] of entries.entries()) {
-          const { name } = entry;
+        for (const [position, { name, dirent }] of entries.entries()) {
           const key = `${kind}/${name}`;
           const fileId = String(position);
-          if (!entry.isDirectory() || !validThemeFolder(name)) {
+          if (!dirent.isDirectory() || !validThemeFolder(name)) {
             if (kind === "theme" && validThemeFolder(name)) next.refusedInterfaceFolders.push(name);
-            if (!entry.isDirectory() && !entry.isSymbolicLink() && !/\.json$/iu.test(name))
+            if (!dirent.isDirectory() && !dirent.isSymbolicLink() && !/\.json$/iu.test(name))
               continue;
-            const reason = entry.isFile() ? "theme-folder-required" : "unsafe-file";
+            const reason = dirent.isFile() ? "theme-folder-required" : "unsafe-file";
             next.errors.push({
               kind,
               file: displayThemeFilename(name),

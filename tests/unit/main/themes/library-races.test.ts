@@ -302,6 +302,7 @@ test("Config and the catalog share one native watch per directory across 20 relo
   await f.service.initialize();
   await catalog.initialize();
   const expected = [
+    "..",
     "",
     "agents",
     "forges",
