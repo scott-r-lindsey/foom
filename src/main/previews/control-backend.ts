@@ -13,6 +13,7 @@ import { ControlError } from "../../shared/control-validation";
 import type { PreviewHost } from "./host";
 import type { PreviewPlacement } from "./placement";
 
+const DECISION_CAPTURE_RETRY_MS = 100;
 const DECISION_PNG_LIMIT = 2 * 1024 * 1024;
 // Leave room for RGBA pixels, PNG overhead and base64 at high image entropy.
 const DECISION_FALLBACK_PIXELS = 300_000;
@@ -119,7 +120,7 @@ async function captureDecisionFrame(
     let requestedPaint = false;
     while (!contents.isDestroyed()) {
       // Arm before copying: a compositor frame may arrive during the native call.
-      const nextPaint = new Promise<void>((resolve) => {
+      const nextAttempt = new Promise<void>((resolve) => {
         wake = resolve;
       });
       const image = await contents.capturePage().catch(() => null);
@@ -129,9 +130,11 @@ async function captureDecisionFrame(
         requestedPaint = true;
         contents.invalidate();
       }
-      // Invalidation can replay the previous backing bitmap. A paint wakes
-      // the next copy of the current document's surface.
-      await nextPaint;
+      // A paint can replay an old bitmap, so always recopy the surface.
+      // Static documents may never paint again after a failed copy.
+      const retry = setTimeout(changed, DECISION_CAPTURE_RETRY_MS);
+      await nextAttempt;
+      clearTimeout(retry);
     }
     return null;
   } finally {

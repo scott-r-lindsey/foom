@@ -260,6 +260,33 @@ it("waits for paint before recopying a missing surface, including a paint during
   }
 });
 
+it("recovers a static surface that becomes capturable after the last paint", async () => {
+  const root = await mkdtemp(join(tmpdir(), "foom-decision-static-"));
+  try {
+    await writeFile(join(root, "preview.html"), "<p>Static document</p>");
+    vi.useFakeTimers();
+    const firstPaint = Promise.withResolvers<undefined>();
+    capture.invalidate.mockImplementationOnce(() => {
+      capture.on.mock.calls.findLast(([event]) => event === "paint")?.[1]();
+      firstPaint.resolve(undefined);
+    });
+    capture.page.mockRejectedValue(new Error("No display surface"));
+    const preview = decisionPreview()(root, "preview.html");
+    await firstPaint.promise;
+    await vi.advanceTimersByTimeAsync(4200);
+    const attempts = capture.page.mock.calls.length;
+    const frame = { isEmpty: () => false, toDataURL: () => "data:image/png;base64,AQ==" };
+    capture.page.mockResolvedValue(frame);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(capture.page.mock.calls.length).toBeGreaterThan(attempts);
+    await expect(preview).resolves.toBe(frame.toDataURL());
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it("waits for a busy capture before rendering the next valid document", async () => {
   const root = await mkdtemp(join(tmpdir(), "foom-decision-preview-"));
   try {

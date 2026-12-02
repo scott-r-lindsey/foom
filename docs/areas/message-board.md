@@ -171,10 +171,11 @@ canonical preview root to that checkout. It loads the document in a sandboxed
 preview partition with network and JavaScript disabled and blocks navigation
 and popups. Main queues overlapping captures within a fixed bound. If the
 document finishes loading before Electron can copy its display surface, main
-requests an offscreen paint and recopies the surface on paint within the same
-capture deadline. The board receives a bounded PNG capture. If the full-resolution
-capture exceeds the byte limit, main tries a smaller PNG. Missing, unsupported or refused documents show
-Preview unavailable. The inline image cannot receive document input or use
+requests an offscreen paint. After each failed or empty copy it tries again on
+paint or after 100 ms, whichever comes first, within the same capture deadline.
+The board receives a bounded PNG capture. If the full-resolution capture exceeds
+the byte limit, main tries a smaller PNG. Missing, unsupported or refused
+documents show Preview unavailable. The inline image cannot receive document input or use
 Board IPC.
 
 The image uses the available dialog width, with a height cap relative to the
