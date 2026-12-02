@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { findPackageJSON } from "node:module";
 import { pathToFileURL } from "node:url";
 
@@ -134,6 +134,66 @@ function readLockfile(rootManifest) {
   fail("Audit failed: invalid pnpm lockfile.");
 }
 
+const declarationFields = ["dependencies", "optionalDependencies", "peerDependencies"];
+const declarations = (manifest, name) =>
+  declarationFields
+    .map((field) => manifest?.[field])
+    .filter((dependencies) => Object.hasOwn(dependencies ?? {}, name))
+    .map((dependencies) => dependencies[name]);
+
+function readResolutionSettings(rootManifest, lock) {
+  const pnpmfile = new URL(".pnpmfile.cjs", rootManifest);
+  if (lstatSync(pnpmfile, { throwIfNoEntry: false }) || lock.pnpmfileChecksum)
+    fail("Audit failed: pnpmfile prevents validating a blocking parent.");
+  const workspaceFile = new URL("pnpm-workspace.yaml", rootManifest);
+  const workspace = lstatSync(workspaceFile, { throwIfNoEntry: false })
+    ? parse(readFileSync(workspaceFile, "utf8"))
+    : undefined;
+  const manifest = JSON.parse(readFileSync(rootManifest, "utf8"));
+  const overrides = { ...manifest.resolutions, ...manifest.pnpm?.overrides };
+  const direct = {
+    ...manifest.devDependencies,
+    ...manifest.dependencies,
+    ...manifest.optionalDependencies,
+  };
+  return { configs: [lock, { ...manifest.pnpm, overrides }, workspace], direct };
+}
+
+function packageSelector(selector) {
+  const at = selector.indexOf("@", 1);
+  return at < 0 ? [selector] : [selector.slice(0, at), selector.slice(at + 1)];
+}
+
+function checkResolutionSettings(entry, { configs, direct }) {
+  const parent = entry.blockingParent;
+  const matchesParent = (selector) => {
+    const [name, specifier] = packageSelector(selector);
+    return name === parent.package && (!specifier || semver.satisfies(parent.version, specifier));
+  };
+  const checkRange = (specifier) => {
+    if (!range(specifier) || !semver.subset(specifier, parent.range))
+      fail("Audit failed: pnpm resolution exceeds the blocking parent's declared range.");
+  };
+  for (const config of configs) {
+    for (const [selector, specifier] of Object.entries(config?.overrides ?? {})) {
+      // Match pnpm's delimiter, which skips the > in a selector like tar@>=7.
+      const separator = selector.search(/[^ |@]>/) + 1;
+      const target = separator ? selector.slice(separator + 1) : selector;
+      if (
+        packageSelector(target)[0] === entry.package &&
+        (!separator || matchesParent(selector.slice(0, separator)))
+      ) {
+        const reference = typeof specifier === "string" && specifier.startsWith("$");
+        checkRange(reference ? direct[specifier.slice(1)] : specifier);
+      }
+    }
+    for (const [selector, extension] of Object.entries(config?.packageExtensions ?? {})) {
+      if (matchesParent(selector))
+        for (const specifier of declarations(extension, entry.package)) checkRange(specifier);
+    }
+  }
+}
+
 function dependencyGraph(lock) {
   const graph = new Map([[".", { parents: new Set() }]]);
   for (const [key, node] of graph) {
@@ -215,22 +275,25 @@ function installedDependency(edge, parentManifest) {
   return { key: edge.key, manifest, installed };
 }
 
-function checkBlockingParent(entry, edge, installed) {
+function checkBlockingParent(entry, edge, installed, lock) {
   const parent = entry.blockingParent;
   if (installed?.name !== parent.package) fail("Audit failed: unexcepted dependency path.");
-  // pnpm v9 stores resolved versions. The matching manifest supplies the
-  // declaration, with optionalDependencies taking precedence over dependencies.
+  // The snapshot stores resolved versions. Match the recorded declaration
+  // against the manifest, and check every range, including lockfile peer metadata.
   const optional = Object.hasOwn(installed.optionalDependencies ?? {}, edge.alias);
-  const declared = (optional ? installed.optionalDependencies : installed.dependencies)?.[
-    edge.alias
-  ];
+  const declared = optional
+    ? installed.optionalDependencies[edge.alias]
+    : (installed.dependencies?.[edge.alias] ?? installed.peerDependencies?.[edge.alias]);
+  const lockedParent = lock.packages[`${installed.name}@${installed.version}`];
   if (
     installed.version !== parent.version ||
     edge.alias !== entry.package ||
     optional !== edge.optional ||
     declared !== parent.range ||
     !semver.satisfies(edge.version, declared) ||
-    rangesOverlap(declared, entry.patchedVersions)
+    [...declarations(installed, edge.alias), ...declarations(lockedParent, edge.alias)].some(
+      (specifier) => !range(specifier) || rangesOverlap(specifier, entry.patchedVersions),
+    )
   )
     fail("Audit failed: stale blocking parent or compatible patched release.");
   const repo =
@@ -243,7 +306,7 @@ function checkBlockingParent(entry, edge, installed) {
     fail("Audit failed: tracking link must belong to the blocking parent.");
 }
 
-function checkLockedParents(entry, findings, rootManifest, graph) {
+function checkLockedParents(entry, findings, rootManifest, graph, lock) {
   const versions = new Set(findings.map((finding) => finding.version));
   for (const finding of findings) checkReportedPaths(entry, finding, graph);
   const affected = (edge) =>
@@ -275,7 +338,7 @@ function checkLockedParents(entry, findings, rootManifest, graph) {
       const target = affected(edge);
       if (target || relevant.has(edge.key)) {
         if (!edge.valid) fail("Audit failed: missing dependency in pnpm lockfile.");
-        if (target) checkBlockingParent(entry, edge, installed);
+        if (target) checkBlockingParent(entry, edge, installed, lock);
         const child = installedDependency(edge, manifest);
         if (relevant.has(edge.key)) pending.push(child);
       }
@@ -336,6 +399,8 @@ export function validateAudit(
   }
   const allFindings = findings(all);
   const prodFindings = findings(production);
+  let lock;
+  let settings;
   let graph;
   for (const entry of exceptions) {
     if (prodFindings.some((finding) => finding.github_advisory_id === entry.ghsa))
@@ -352,8 +417,11 @@ export function validateAudit(
       )
         fail("Audit failed: exception does not match advisory.");
       if (entry.blockingParent) {
-        graph ??= dependencyGraph(readLockfile(rootManifest));
-        checkLockedParents(entry, finding.findings, rootManifest, graph);
+        lock ??= readLockfile(rootManifest);
+        settings ??= readResolutionSettings(rootManifest, lock);
+        graph ??= dependencyGraph(lock);
+        checkResolutionSettings(entry, settings);
+        checkLockedParents(entry, finding.findings, rootManifest, graph, lock);
       }
     }
   }

@@ -125,11 +125,14 @@ function compatibleFixture(t, affectedVersion, declaredRange = "^4.0.0") {
       [`picomatch@${affected.version}`]: {},
     },
   };
+  const writeManifest = (pnpm, dependencies) =>
+    install({ name: "audit-fixture", pnpm, dependencies }, root);
+  writeManifest();
   const writeLock = () => writeFileSync(join(root, "pnpm-lock.yaml"), JSON.stringify(lock));
   writeLock();
   const verify = (production = prod, date = now) =>
     validateAudit(report, production, [entry], date, pathToFileURL(join(root, "package.json")));
-  return { entry, report, parent, root, install, lock, writeLock, verify };
+  return { entry, report, parent, root, install, lock, writeLock, writeManifest, verify };
 }
 
 test("a compatible exception requires every reported path to have the recorded blocking parent", (t) => {
@@ -259,8 +262,91 @@ test("the effective optional declaration controls a locked optional edge", (t) =
   const { dependencies, ...identity } = parent;
   install({ ...identity, optionalDependencies: dependencies });
   verify();
+  install({
+    ...parent,
+    dependencies: { picomatch: ">=4.0.0" },
+    optionalDependencies: dependencies,
+  });
+  assert.throws(() => verify(), /compatible patched release/);
   install(parent);
   assert.throws(() => verify(), /stale blocking parent/);
+});
+
+test("a compatible fix in either peer declaration invalidates the exception", (t) => {
+  const { parent, install, lock, writeLock, verify } = compatibleFixture(t);
+  const lockedParent = lock.packages["build-tool@1.0.0"];
+  lockedParent.peerDependencies = { picomatch: "^4.0.0" };
+  writeLock();
+  install({ ...parent, peerDependencies: { picomatch: "^4.0.0" } });
+  verify();
+  install({ ...parent, peerDependencies: { picomatch: ">=4.0.0" } });
+  assert.throws(() => verify(), /compatible patched release/);
+  install(parent);
+  lockedParent.peerDependencies.picomatch = ">=4.0.0";
+  writeLock();
+  assert.throws(() => verify(), /compatible patched release/);
+});
+
+test("lockfile and manifest overrides must stay within the declared range", (t) => {
+  const { lock, writeLock, writeManifest, verify } = compatibleFixture(t);
+  for (const writeOverrides of [
+    (overrides) => {
+      lock.overrides = overrides;
+      writeLock();
+    },
+    (overrides) => writeManifest({ overrides }),
+  ]) {
+    writeOverrides({ "build-tool>picomatch": "4.0.7" });
+    verify();
+    writeOverrides({ "build-tool@>=2>picomatch": ">=4.0.0" });
+    verify();
+    for (const selector of ["picomatch@^4", "build-tool@>=1>picomatch@^4"]) {
+      writeOverrides({ [selector]: ">=4.0.0" });
+      assert.throws(() => verify(), /pnpm resolution/);
+    }
+    for (const specifier of ["^3 || ^4", "latest"]) {
+      writeOverrides({ "build-tool>picomatch": specifier });
+      assert.throws(() => verify(), /pnpm resolution/);
+    }
+    writeOverrides({});
+  }
+  const overrides = { "build-tool>picomatch": "$other" };
+  writeManifest({ overrides }, { other: "4.0.7" });
+  verify();
+  writeManifest({ overrides }, { other: ">=4.0.0" });
+  assert.throws(() => verify(), /pnpm resolution/);
+});
+
+test("package extensions must stay within the declared range", (t) => {
+  const { writeManifest, verify } = compatibleFixture(t);
+  const extend = (field, specifier) =>
+    writeManifest({ packageExtensions: { "build-tool@1": { [field]: { picomatch: specifier } } } });
+  for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+    extend(field, "~4.0.0");
+    verify();
+    extend(field, ">=4.0.0");
+    assert.throws(() => verify(), /pnpm resolution/);
+  }
+});
+
+test("a pnpmfile invalidates compatibility evidence without running its hooks", (t) => {
+  const { root, lock, writeLock, verify } = compatibleFixture(t);
+  lock.pnpmfileChecksum = "hook-checksum";
+  writeLock();
+  assert.throws(() => verify(), /pnpmfile/);
+  delete lock.pnpmfileChecksum;
+  writeLock();
+  writeFileSync(join(root, ".pnpmfile.cjs"), "throw new Error('unexpected hook execution');");
+  assert.throws(() => verify(), /pnpmfile/);
+});
+
+test("workspace resolution settings also constrain compatibility exceptions", (t) => {
+  const { root, verify } = compatibleFixture(t);
+  const workspace = join(root, "pnpm-workspace.yaml");
+  writeFileSync(workspace, "overrides:\n  picomatch: ^4.0.0\n");
+  verify();
+  writeFileSync(workspace, "overrides:\n  picomatch: '>=4.0.0'\n");
+  assert.throws(() => verify(), /pnpm resolution/);
 });
 
 test("compatible exceptions bind approval, reported fix and tracking to the installed parent", (t) => {

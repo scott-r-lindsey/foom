@@ -23,9 +23,13 @@ versions from the root project. This includes paths omitted when pnpm
 deduplicates a snapshot. Installed versions must match the lockfile along
 those paths. The lockfile records resolved versions, so the wrapper reads the
 declared range and upstream repository from the matching installed parent’s
-manifest. An optional dependency declaration takes precedence. Any
-version satisfying both the declared and patched ranges under npm's default
-semver rules invalidates the exception. Each range admits a prerelease only
+manifest. The wrapper checks every dependency, optional and peer range in
+the manifest and lockfile package metadata. Any version satisfying both one
+of those ranges and the patched range under npm's default semver rules
+invalidates the exception. Applicable pnpm overrides and package extensions
+must stay within the recorded parent range. A pnpmfile invalidates the
+compatibility evidence because its hooks can change dependency resolution.
+Each range admits a prerelease only
 when its matching comparator set explicitly names a prerelease on the same
 major, minor and patch tuple. A changed declaration, a different parent, a
 compatible fix or a withdrawn advisory makes the exception stale.
