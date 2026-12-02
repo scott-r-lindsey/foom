@@ -27,8 +27,10 @@ manifest. The wrapper checks every dependency, optional and peer range in
 the manifest and lockfile package metadata. Any version satisfying both one
 of those ranges and the patched range under npm's default semver rules
 invalidates the exception. Applicable pnpm overrides and package extensions
-must stay within the recorded parent range. A pnpmfile invalidates the
-compatibility evidence because its hooks can change dependency resolution.
+must stay within the recorded parent range. A pnpm patch targeting the blocking
+parent or an affected dependency invalidates the installed manifest as evidence.
+A pnpmfile invalidates the compatibility evidence because its hooks can change
+dependency resolution.
 Each range admits a prerelease only
 when its matching comparator set explicitly names a prerelease on the same
 major, minor and patch tuple. A changed declaration, a different parent, a

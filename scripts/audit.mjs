@@ -156,12 +156,27 @@ function readResolutionSettings(rootManifest, lock) {
     ...manifest.dependencies,
     ...manifest.optionalDependencies,
   };
-  return { configs: [lock, { ...manifest.pnpm, overrides }, workspace], direct };
+  const configs = [lock, { ...manifest.pnpm, overrides }, workspace];
+  const patches = configs.flatMap((config) =>
+    Object.keys(config?.patchedDependencies ?? {}).map(packageSelector),
+  );
+  return { configs, direct, patches };
 }
 
 function packageSelector(selector) {
   const at = selector.indexOf("@", 1);
   return at < 0 ? [selector] : [selector.slice(0, at), selector.slice(at + 1)];
+}
+
+function checkPatchedDependency(patches, name, version) {
+  if (
+    patches.some(
+      ([target, specifier]) =>
+        target === name &&
+        (!specifier || specifier.trim() === "*" || semver.satisfies(version, specifier)),
+    )
+  )
+    fail("Audit failed: patched dependency prevents validating a blocking parent.");
 }
 
 function checkResolutionSettings(entry, { configs, direct }) {
@@ -306,7 +321,8 @@ function checkBlockingParent(entry, edge, installed, lock) {
     fail("Audit failed: tracking link must belong to the blocking parent.");
 }
 
-function checkLockedParents(entry, findings, rootManifest, graph, lock) {
+function checkLockedParents(entry, findings, rootManifest, graph, lock, patches) {
+  checkPatchedDependency(patches, entry.blockingParent.package, entry.blockingParent.version);
   const versions = new Set(findings.map((finding) => finding.version));
   for (const finding of findings) checkReportedPaths(entry, finding, graph);
   const affected = (edge) =>
@@ -338,7 +354,10 @@ function checkLockedParents(entry, findings, rootManifest, graph, lock) {
       const target = affected(edge);
       if (target || relevant.has(edge.key)) {
         if (!edge.valid) fail("Audit failed: missing dependency in pnpm lockfile.");
-        if (target) checkBlockingParent(entry, edge, installed, lock);
+        if (target) {
+          checkPatchedDependency(patches, edge.name, edge.version);
+          checkBlockingParent(entry, edge, installed, lock);
+        }
         const child = installedDependency(edge, manifest);
         if (relevant.has(edge.key)) pending.push(child);
       }
@@ -421,7 +440,7 @@ export function validateAudit(
         settings ??= readResolutionSettings(rootManifest, lock);
         graph ??= dependencyGraph(lock);
         checkResolutionSettings(entry, settings);
-        checkLockedParents(entry, finding.findings, rootManifest, graph, lock);
+        checkLockedParents(entry, finding.findings, rootManifest, graph, lock, settings.patches);
       }
     }
   }

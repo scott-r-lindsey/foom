@@ -329,6 +329,33 @@ test("package extensions must stay within the declared range", (t) => {
   }
 });
 
+test("patches to the blocking parent or affected dependency invalidate the exception", (t) => {
+  const { report, lock, writeLock, writeManifest, verify } = compatibleFixture(t);
+  const { version } = finding(report).findings[0];
+  for (const writePatches of [
+    (selector) => writeManifest({ patchedDependencies: { [selector]: "dependency.patch" } }),
+    (selector) => {
+      lock.patchedDependencies = { [selector]: { hash: "hash", path: "dependency.patch" } };
+      writeLock();
+    },
+  ]) {
+    // The installed fixture manifest already reports a range that excludes the fix.
+    for (const selector of [
+      "build-tool@1.0.0",
+      "build-tool@^1",
+      "picomatch",
+      `picomatch@${version}`,
+    ]) {
+      writePatches(selector);
+      assert.throws(() => verify(), /patched dependency/);
+    }
+    for (const selector of ["other-tool", "build-tool@2.0.0", "picomatch@^5"]) {
+      writePatches(selector);
+      verify();
+    }
+  }
+});
+
 test("a pnpmfile invalidates compatibility evidence without running its hooks", (t) => {
   const { root, lock, writeLock, verify } = compatibleFixture(t);
   lock.pnpmfileChecksum = "hook-checksum";
