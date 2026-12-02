@@ -1,6 +1,10 @@
 import { createWorktreeFixture } from "./worktree-git-fixture";
+import { rename } from "node:fs/promises";
+import { join } from "node:path";
 import { ENABLED_AGENTS } from "../../../helpers/enabled-agents";
 import { expect, test, vi } from "vitest";
+import { ForgeTracking } from "../../../../src/main/control/forge-tracking";
+import * as processSpawns from "../../../../src/main/process-spawns";
 import { InventoryWatch } from "../../../../src/main/workspace/inventory-watch";
 import { Workspace } from "../../../../src/main/workspace/workspace";
 import { git } from "../../../helpers/git.js";
@@ -481,14 +485,146 @@ test("sidebar reads detect external branch renames after Git watch creation fail
       );
       const workspace = new Workspace({ ...deps, worktrees: service, watcher });
       try {
+        let now = 0;
+        vi.spyOn(performance, "now").mockImplementation(() => now);
         const branch = async () =>
           (await workspace.sidebarInventory()).repositories[0]?.worktrees[0]?.branch;
         expect(await branch()).toBe("main");
         await git(["branch", "-m", "renamed"], { cwd: repo });
+        now += 1000;
         expect(await branch()).toBe("renamed");
         await git(["branch", "-m", "renamed-again"], { cwd: repo });
+        now += 1000;
         expect(await branch()).toBe("renamed-again");
       } finally {
+        await workspace.dispose();
+      }
+    })();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a failed Git watch shares a fallback listing without spawning per-checkout PR identity reads", {
+  timeout: nativeDeadline(5000),
+}, async () => {
+  const fixture = createWorktreeFixture();
+  try {
+    await fixture.usingFixture(async () => {
+      const { repo, service, temporary } = await fixture.create();
+      for (let index = 0; index < 24; index++) {
+        const name = `linked-${String(index)}`;
+        await git(["worktree", "add", "-qb", name, join(temporary, name)], { cwd: repo });
+      }
+      const forge = new ForgeTracking(
+        temporary,
+        () => Promise.resolve(undefined),
+        () => {},
+      );
+      const sync = vi.spyOn(forge, "sync").mockImplementation(() => {});
+      const errors: Array<() => void> = [];
+      const watcher = new InventoryWatch(
+        (repository) => service.watchPaths(repository),
+        (repository, refsOnly) => {
+          service.invalidateDisplay(repository, refsOnly);
+          workspace.refresh(repository);
+        },
+        () => ({
+          close() {},
+          on(_event, callback) {
+            errors.push(callback);
+          },
+        }),
+        (repository, refsOnly) => {
+          service.invalidateDisplay(repository, refsOnly);
+          workspace.invalidateInventory(repository);
+        },
+      );
+      const workspace = new Workspace({ ...deps, worktrees: service, watcher, forge });
+      try {
+        workspace.configure({ hooks: true, agents: ENABLED_AGENTS, showPullRequests: true });
+        expect((await workspace.sidebarInventory()).repositories[0]?.worktrees).toHaveLength(25);
+        expect(sync.mock.lastCall?.[1]).toHaveLength(25);
+        expect(watcher.isHealthy(repo)).toBe(true);
+        const spawns = vi.spyOn(processSpawns, "countSpawn");
+        vi.spyOn(performance, "now").mockReturnValue(0);
+        const fail = errors[0];
+        if (!fail) throw new Error("Missing Git watch handle");
+        fail();
+        await watcher.whenSettled(repo);
+        expect(watcher.isHealthy(repo)).toBe(false);
+        for (let index = 0; index < 12; index++) {
+          const [first, second] = await Promise.all([
+            workspace.sidebarInventory(),
+            workspace.sidebarInventory(),
+          ]);
+          expect(first).toEqual(second);
+          expect(first.repositories[0]?.worktrees).toHaveLength(25);
+        }
+        const commands = spawns.mock.calls
+          .filter(([purpose]) => purpose === "git")
+          .map(([, args]) => args?.[0]);
+        expect(commands).toEqual(["worktree"]);
+        expect(sync.mock.lastCall?.[1]).toHaveLength(25);
+      } finally {
+        await workspace.dispose();
+        await forge.close();
+      }
+    })();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a scoped sidebar refresh cannot reuse rows from before an overlapping Git snapshot refresh", {
+  timeout: nativeDeadline(5000),
+}, async () => {
+  const fixture = createWorktreeFixture();
+  try {
+    await fixture.usingFixture(async () => {
+      const { repo: first, service, temporary } = await fixture.create();
+      const { repo: second } = await fixture.create();
+      await service.addRepository(second);
+      const linked = join(temporary, "linked");
+      await git(["worktree", "add", "-qb", "linked", linked], { cwd: first });
+      const watcher = {
+        sync: vi.fn(),
+        dispose: vi.fn(),
+        whenSettled: vi.fn(),
+        isHealthy: () => true,
+      };
+      const workspace = new Workspace({ ...deps, worktrees: service, watcher });
+      const delayed = Promise.withResolvers<undefined>();
+      const firstRefreshed = Promise.withResolvers<undefined>();
+      let overlapping: ReturnType<typeof workspace.sidebarInventory> | undefined;
+      try {
+        const checkout = (inventory: Awaited<ReturnType<typeof workspace.sidebarInventory>>) =>
+          inventory.repositories
+            .find((repo) => repo.path === first)
+            ?.worktrees.find((tree) => tree.path === linked);
+        expect(checkout(await workspace.sidebarInventory())).toMatchObject({ prunable: false });
+        await rename(linked, join(temporary, "moved"));
+        const displayWorktrees = service.displayWorktrees.bind(service);
+        let delaySecond = true;
+        vi.spyOn(service, "displayWorktrees").mockImplementation(async (repository, unwatched) => {
+          if (repository === second && delaySecond) {
+            delaySecond = false;
+            await delayed.promise;
+          }
+          const rows = await displayWorktrees(repository, unwatched);
+          if (repository === first) firstRefreshed.resolve(undefined);
+          return rows;
+        });
+        overlapping = workspace.sidebarInventory();
+        await firstRefreshed.promise;
+        workspace.refresh(second);
+        const current = await workspace.sidebarInventory();
+        expect(checkout(current)).toMatchObject({ prunable: true });
+        delayed.resolve(undefined);
+        expect(await overlapping).toEqual(current);
+      } finally {
+        delayed.resolve(undefined);
+        await overlapping;
         await workspace.dispose();
       }
     })();

@@ -180,10 +180,11 @@ export class InventoryWatch {
           // Windows reports EPERM when a watched directory is deleted. Retain
           // parent/sibling watches and any pending rebuild; an error alone only
           // refreshes inventory, so persistent failures cannot cause retry loops.
+          // The unwatched display refresh rechecks identities before reusing them.
           entry.healthy = false;
           handle.close();
           entry.handles = entry.handles.filter((candidate) => candidate !== handle);
-          schedule(false);
+          schedule(false, true);
         });
       }
       entry.healthy = entry.handles.length === paths.length;

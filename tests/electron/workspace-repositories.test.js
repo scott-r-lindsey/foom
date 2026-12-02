@@ -3,7 +3,7 @@ const { gitSync: isolatedGit } = require("../helpers/git.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { mkdir, mkdtemp, readFile, realpath, rename, writeFile } = require("node:fs/promises");
+const { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
@@ -785,11 +785,17 @@ test("a repository watch refresh detects moved and restored checkouts in another
   await expect(page.getByRole("button", { name: "Actions for linked", exact: true })).toBeVisible();
   await expect(broken).toHaveCount(0);
   await rename(checkout, moved);
+  await writeFile(checkout, "The old directory is now a file");
   git(second, "branch", "-m", "renamed");
   await expect(
     page.locator(".tree-checkout-branch").filter({ hasText: /^renamed$/ }),
   ).toBeVisible();
   await expect(broken).toBeVisible();
+  const inventory = await page.evaluate(() => window.desktop.sidebarInventory());
+  const firstRepository = inventory.repositories.find((repo) => repo.path === first);
+  assert.ok(firstRepository && !firstRepository.unavailable);
+  assert.ok(firstRepository.worktrees.some((tree) => tree.path === first));
+  await rm(checkout);
   await rename(moved, checkout);
   git(second, "branch", "-m", "restored");
   await expect(

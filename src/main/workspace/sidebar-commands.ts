@@ -55,6 +55,7 @@ export async function sidebarInventory(
   current: () => boolean,
   closingRepositories: ReadonlySet<string>,
   canReuse: (repository: string) => Promise<boolean>,
+  displayRows: Map<string, readonly Worktree[]>,
   unchanged?: SidebarInventory["repositories"],
 ): Promise<SidebarInventory> {
   const hosts = this.deps.hosts;
@@ -129,7 +130,9 @@ export async function sidebarInventory(
               }),
             };
           }
-          worktrees = await this.worktrees(repository.path, !closing);
+          worktrees = await this.worktrees(repository.path, !closing, (rows) => {
+            displayRows.set(repository.path, rows);
+          });
         } catch {
           return { ...repository, unavailable: true, worktrees: [] };
         }

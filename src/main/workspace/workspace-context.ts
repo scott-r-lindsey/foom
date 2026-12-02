@@ -82,6 +82,7 @@ export class WorkspaceContext {
   private changeGeneration = 0;
   private inventoryGeneration = 0;
   private previousSidebar: SidebarInventory | undefined;
+  private previousDisplayRows = new Map<string, readonly Worktree[]>();
   private readonly dirtyRepositories = new Set<string>();
   private publishedGeneration = -1;
   private sidebarRead: { epoch: number; result: Promise<SidebarInventory> } | undefined;
@@ -628,6 +629,7 @@ export class WorkspaceContext {
   ): void {
     this.inventoryGeneration++;
     this.previousSidebar = undefined;
+    this.previousDisplayRows.clear();
     this.dirtyRepositories.clear();
     this.deps.forge?.setEnabled(settings.showPullRequests === true);
     this.sessions.configure(settings.restoreSessions ?? true);
@@ -802,6 +804,7 @@ export class WorkspaceContext {
     if (repository) this.dirtyRepositories.add(repository);
     else {
       this.previousSidebar = undefined;
+      this.previousDisplayRows.clear();
       this.dirtyRepositories.clear();
     }
   }
@@ -863,7 +866,11 @@ export class WorkspaceContext {
     };
   }
 
-  async worktrees(repository: string, display = false): Promise<readonly Worktree[]> {
+  async worktrees(
+    repository: string,
+    display = false,
+    recordDisplayRows?: (rows: readonly Worktree[]) => void,
+  ): Promise<readonly Worktree[]> {
     this.known(repository);
     if (display) await this.deps.watcher?.whenSettled(repository);
     const local = display
@@ -872,6 +879,7 @@ export class WorkspaceContext {
           !this.deps.watcher?.isHealthy(repository),
         )
       : await this.deps.worktrees.listWorktrees(repository);
+    if (display) recordDisplayRows?.(local);
     const discovered = await this.deps.hosts?.worktrees?.(repository);
     const retained = [
       ...new Map(
@@ -1210,18 +1218,28 @@ export class WorkspaceContext {
       return this.sidebarRead.result;
     }
     const generation = this.changeGeneration;
+    const previousDisplayRows = this.previousDisplayRows;
     const current = () => this.inventoryGeneration === epoch && !this.closed;
     const read = async () => {
       countSidebar("started");
       try {
+        const displayRows = new Map<string, readonly Worktree[]>();
         const inventory = await sidebarCommands.sidebarInventory.call(
           this.features.sidebarCommands,
           current,
           closingRepositories,
-          (repository) =>
-            this.deps.watcher?.isHealthy(repository)
-              ? this.deps.worktrees.validateDisplaySnapshot(repository)
-              : Promise.resolve(false),
+          async (repository) => {
+            const previous = previousDisplayRows.get(repository);
+            if (
+              !previous ||
+              !this.deps.watcher?.isHealthy(repository) ||
+              !(await this.deps.worktrees.validateDisplaySnapshot(repository, previous))
+            )
+              return false;
+            displayRows.set(repository, previous);
+            return true;
+          },
+          displayRows,
           this.dirtyRepositories.size
             ? this.previousSidebar?.repositories.filter(
                 (row) => !row.unavailable && !this.dirtyRepositories.has(row.path),
@@ -1230,6 +1248,7 @@ export class WorkspaceContext {
         );
         if (current()) {
           this.previousSidebar = { ...inventory, generation };
+          this.previousDisplayRows = displayRows;
           this.publishedGeneration = epoch;
           this.dirtyRepositories.clear();
           countSidebar("published");

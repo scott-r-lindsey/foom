@@ -61,6 +61,7 @@ export interface DisplaySnapshot {
   trees: Promise<readonly Worktree[]>;
   common: Promise<string> | undefined;
   refsChanged: boolean;
+  fallbackUntil: number;
   identities: Map<string, DisplayIdentity>;
 }
 

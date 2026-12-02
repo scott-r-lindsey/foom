@@ -49,6 +49,8 @@ import { WorktreeBranchCleanup } from "./worktree-branch-cleanup";
 
 export { absolutePath as registeredRepositoryPath } from "./worktree-operations";
 
+const unwatchedDisplayIntervalMs = 1000;
+
 /** Main-process service. Git membership authorizes management; managed records creation history. */
 export class WorktreeService {
   private readonly repositories = new Map<string, Repository>();
@@ -504,34 +506,46 @@ export class WorktreeService {
     this.panels.invalidate();
   }
 
-  private displaySnapshot(repository: string) {
+  private displaySnapshot(repository: string, unwatched = false) {
     this.repository(repository);
     const cached = this.display.get(repository);
-    if (cached && !cached.refsChanged) return cached;
+    if (cached && !cached.refsChanged && (!unwatched || performance.now() < cached.fallbackUntil))
+      return cached;
     const identities = new Map<string, DisplayIdentity>();
     const markers = new Map<string, boolean>();
-    const trees = this.listWorktrees(repository).then(async (rows) => {
-      await Promise.all(
-        rows.map(async (row) => {
-          if (row.bare || row.removalFailed) return;
+    const trees = this.listWorktrees(repository).then(async (listed) => {
+      const rows = await Promise.all(
+        listed.map(async (row) => {
+          if (row.bare || row.removalFailed) return row;
           const marker = join(row.path, ".git");
           // Git permits a locked checkout to be absent and a broken gitfile to exist.
-          markers.set(marker, row.locked || row.prunable ? await exists(marker) : true);
+          const present = await displayMarkerPresent(marker);
+          markers.set(marker, present);
+          return present || row.locked || row.prunable ? row : { ...row, prunable: true };
         }),
       );
       if (cached) {
-        for (const row of rows) {
-          const existing = cached.identities.get(row.path);
-          if (existing?.verified && existing.row === JSON.stringify(row))
+        await Promise.all(
+          rows.map(async (row) => {
+            const existing = cached.identities.get(row.path);
+            if (!existing?.verified || existing.row !== JSON.stringify(row)) return;
+            if (
+              unwatched &&
+              (await worktreeIdentity(row.path).catch(() => undefined)) !== (await existing.result)
+            )
+              return;
             identities.set(row.path, existing);
-        }
+          }),
+        );
       }
+      if (unwatched) entry.fallbackUntil = performance.now() + unwatchedDisplayIntervalMs;
       return rows;
     });
     const entry: DisplaySnapshot = {
       trees,
       markers,
       refsChanged: false,
+      fallbackUntil: unwatched ? Infinity : 0,
       identities,
       common: undefined,
     };
@@ -542,13 +556,19 @@ export class WorktreeService {
     return entry;
   }
 
-  async validateDisplaySnapshot(repository: string): Promise<boolean> {
+  async validateDisplaySnapshot(
+    repository: string,
+    expected?: readonly Worktree[],
+  ): Promise<boolean> {
     const cached = this.display.get(repository);
     if (!cached || cached.refsChanged) return false;
-    await cached.trees;
+    const rows = await cached.trees;
+    if (expected && rows !== expected) return false;
     // Moving a checkout on disk leaves Git's watched administration directories untouched.
     const changed = await Promise.all(
-      [...cached.markers].map(async ([path, present]) => (await exists(path)) !== present),
+      [...cached.markers].map(
+        async ([path, present]) => (await displayMarkerPresent(path)) !== present,
+      ),
     );
     const latest = this.display.get(repository);
     if (!latest || latest.refsChanged || latest !== cached) return false;
@@ -559,10 +579,9 @@ export class WorktreeService {
     return true;
   }
 
-  async displayWorktrees(repository: string, refresh = false): Promise<readonly Worktree[]> {
-    if (refresh) this.display.delete(repository);
-    else await this.validateDisplaySnapshot(repository);
-    return this.displaySnapshot(repository).trees;
+  async displayWorktrees(repository: string, unwatched = false): Promise<readonly Worktree[]> {
+    await this.validateDisplaySnapshot(repository);
+    return this.displaySnapshot(repository, unwatched).trees;
   }
 
   async displayIdentity(repository: string, path: string): Promise<string> {
@@ -1397,6 +1416,13 @@ async function exists(path: string): Promise<boolean> {
       if (record(error) && error["code"] === "ENOENT") return false;
       throw error;
     },
+  );
+}
+
+function displayMarkerPresent(path: string): Promise<boolean> {
+  return lstat(path).then(
+    () => true,
+    () => false,
   );
 }
 
