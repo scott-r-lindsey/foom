@@ -200,6 +200,7 @@ export async function remoteMcp(
   input: NodeJS.ReadableStream = process.stdin,
   output: NodeJS.WritableStream = process.stdout,
 ): Promise<void> {
+  const maxRequestBytes = 64 * 1024;
   let buffered = "";
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let initialized = false;
@@ -344,10 +345,10 @@ export async function remoteMcp(
     if (!(typeof chunk === "string" || Buffer.isBuffer(chunk)))
       throw new Error("Invalid MCP input");
     buffered += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
-    if (Buffer.byteLength(buffered) > 65536) throw new Error("MCP input too large");
     let end: number;
     while ((end = buffered.indexOf("\n")) >= 0) {
       const line = buffered.slice(0, end);
+      if (Buffer.byteLength(line) > maxRequestBytes) throw new Error("MCP input too large");
       buffered = buffered.slice(end + 1);
       if (!line.length) continue;
       const reply = await dispatch(line);
@@ -365,6 +366,7 @@ export async function remoteMcp(
       });
       if (!delivered) return;
     }
+    if (Buffer.byteLength(buffered) > maxRequestBytes) throw new Error("MCP input too large");
   }
   if (decoder.decode() || buffered.length) throw new Error("Truncated MCP input");
 }
