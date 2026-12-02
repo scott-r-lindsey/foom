@@ -47,6 +47,22 @@ describe("repository discovery", () => {
       }),
     ]);
   });
+  it("refreshes cached Git membership when a linked checkout moves outside Git and returns", async () => {
+    await service.addRepository(repo);
+    const linked = join(temporary, "external");
+    await git("worktree", "add", "-qb", "external", linked);
+    const display = () =>
+      service.displayWorktrees(repo).then((trees) => trees.find((tree) => tree.path === linked));
+    expect(await display()).toMatchObject({ prunable: false });
+    const moved = join(temporary, "moved");
+    await rename(linked, moved);
+    expect((await service.listWorktrees(repo)).find((tree) => tree.path === linked)).toMatchObject({
+      prunable: true,
+    });
+    expect(await display()).toMatchObject({ prunable: true });
+    await rename(moved, linked);
+    expect(await display()).toMatchObject({ prunable: false });
+  });
   it("checks the same checkout identity on each forge inspection", async () => {
     await service.addRepository(repo);
     const linked = await service.createWorktree(repo, "forge-inspection");

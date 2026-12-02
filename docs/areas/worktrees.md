@@ -29,7 +29,9 @@ events invalidate display state immediately. Readers wait through the debounced
 refresh and watch discovery. Git metadata notifications, registration or
 worktree mutations, and board focus invalidate the snapshot. A ref-only change
 refreshes the listing and reuses identities for rows whose facts still match. Session activity
-can refresh the sidebar while reusing unchanged Git facts. Failed reads retry
+can refresh the sidebar while reusing unchanged Git facts. Before reusing a listing,
+main checks checkout Git markers on disk so moving or restoring a directory outside Git
+refreshes its prunable status. Failed reads retry
 on the next request. Each window projects its own previews after the shared read.
 Forge checks before external requests, panel authorization, launch admission,
 cleanup and removal continue to obtain fresh membership and identity. Listing
@@ -503,7 +505,8 @@ matching join to an already-running owned removal shares that operation; the
 review Close that owns the removal may retain its own closing session.
 
 Ordinary local Close checks the current Git branch reservation under its checkout
-lease before terminal teardown. While teardown is pending, a sidebar read gets
+lease before terminal teardown. If Git is unavailable, it may release the exited
+terminal when no competing reservation exists in that repository. While teardown is pending, a sidebar read gets
 fresh membership for the closing repository even before its watch event arrives.
 Local removal resolves the branch under the lease and reads dirty files from Git
 for confirmation. Identity and dirty status are checked again before deletion.

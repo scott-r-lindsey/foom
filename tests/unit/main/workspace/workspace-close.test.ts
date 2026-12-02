@@ -41,6 +41,38 @@ test("accepted Close publishes before slow cleanup, blocks duplicate actions and
   await workspace.dispose();
 });
 
+test.each([false, true])(
+  "ordinary Close with unavailable Git and a competing reservation %s",
+  async (busy) => {
+    const workspace = await launched();
+    await workspace.exited("t1", 0);
+    const creating = held<{ path: string; outcome: "open" }>();
+    vi.mocked(deps.worktrees.createWorktree).mockReturnValueOnce(creating.promise);
+    const reserved = busy ? workspace.createWorktree(repo.path, "another-branch") : undefined;
+    vi.mocked(deps.worktrees.listWorktrees).mockRejectedValueOnce(
+      Object.assign(new Error("Repository moved"), { code: "ENOENT" }),
+    );
+    const kill = vi.spyOn(deps.terminals, "kill");
+    try {
+      const closing = workspace.sidebarCommand(close, confirm);
+      if (busy) {
+        await expect(closing).rejects.toMatchObject({ code: "session-busy" });
+        expect(kill).not.toHaveBeenCalled();
+        expect(workspace.ownsSession("t1")).toBe(true);
+      } else {
+        await closing;
+        expect(kill).toHaveBeenCalledWith("t1");
+        expect(workspace.ownsSession("t1")).toBe(false);
+      }
+      expect(deps.worktrees.removeWorktree).not.toHaveBeenCalled();
+    } finally {
+      creating.resolve({ path: tree.path, outcome: "open" });
+      await reserved;
+      await workspace.dispose();
+    }
+  },
+);
+
 test("ordinary Close checks the current Git branch reservation with a stale sidebar row", async () => {
   const display = vi.spyOn(deps.worktrees, "displayWorktrees").mockResolvedValue([tree]);
   const workspace = await launched();

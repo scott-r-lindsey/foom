@@ -153,6 +153,7 @@ export function createAppSource(): BoardSource {
     )
       executions.set(next.terminalId, next);
   };
+  const pendingReplacements = new Map<string, number>();
   const states = new Map<string, TerminalState>();
   const snapshotStates = new Map<string, TerminalState>();
   const exits = new Map<string, number>();
@@ -160,12 +161,15 @@ export function createAppSource(): BoardSource {
   // Events may precede their first inventory. Bound that exception independently
   // of the number of sessions the user has opened during this window's lifetime.
   const pendingEvents = new Set<string>();
-  const forget = (id: string) => {
-    executions.delete(id);
+  const clearLaunchEvents = (id: string) => {
     states.delete(id);
     snapshotStates.delete(id);
     exits.delete(id);
     rates.delete(id);
+  };
+  const forget = (id: string) => {
+    executions.delete(id);
+    clearLaunchEvents(id);
     pendingEvents.delete(id);
   };
   const retainEvent = (id: string) => {
@@ -326,7 +330,19 @@ export function createAppSource(): BoardSource {
         rates.delete(entry.id);
         known.delete(entry.id);
       }
-      if (previous && version > (previous.launchVersion ?? 0)) known.delete(entry.id);
+      if (previous && version > (previous.launchVersion ?? 0)) {
+        // Another window's relaunch may reach this snapshot before the host reset.
+        // A local resume already cleared its caches and may have received new events.
+        if (pendingReplacements.get(entry.id) !== version) {
+          exits.delete(entry.id);
+          rates.delete(entry.id);
+          const event = states.get(entry.id)?.execution;
+          if (!entry.execution || !event || event.launch < entry.execution.launch)
+            states.delete(entry.id);
+          if (!entry.execution) executions.delete(entry.id);
+        }
+        known.delete(entry.id);
+      }
       const repository = next.repositories.find((repo) => repo.path === entry.repository);
       const remoteMain = entry.placement?.kind === "remote" && entry.branch === "Main checkout";
       const checkout = sidebar
@@ -553,10 +569,7 @@ export function createAppSource(): BoardSource {
           (existing.launchVersion ?? 0) >= launchVersion
         )
           return;
-        states.delete(id);
-        snapshotStates.delete(id);
-        exits.delete(id);
-        rates.delete(id);
+        clearLaunchEvents(id);
         rows = rows.map((row) =>
           row.id === id
             ? {
@@ -767,10 +780,9 @@ export function createAppSource(): BoardSource {
         owners.delete(command.id);
       }
       if (command.kind === "resume" || command.kind === "new-conversation") {
-        states.delete(command.id);
-        snapshotStates.delete(command.id);
-        exits.delete(command.id);
-        rates.delete(command.id);
+        const row = rows.find((row) => row.id === command.id);
+        pendingReplacements.set(command.id, (row?.launchVersion ?? 0) + 1);
+        clearLaunchEvents(command.id);
         rows = rows.map((row) =>
           row.id === command.id
             ? { ...row, state: "working", reason: "Starting…", tail: [], seen: false }
@@ -789,8 +801,13 @@ export function createAppSource(): BoardSource {
           : window.desktop.sidebarCommand(command));
       } finally {
         off?.();
-        if (command.kind === "resume" || command.kind === "new-conversation")
-          snapshot(await window.desktop.workspace(), command.id);
+        if (command.kind === "resume" || command.kind === "new-conversation") {
+          try {
+            snapshot(await window.desktop.workspace(), command.id);
+          } finally {
+            pendingReplacements.delete(command.id);
+          }
+        }
       }
       if (
         (command.kind === "close" || command.kind === "forget") &&

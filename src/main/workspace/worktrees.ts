@@ -509,7 +509,16 @@ export class WorktreeService {
     const cached = this.display.get(repository);
     if (cached && !cached.refsChanged) return cached;
     const identities = new Map<string, DisplayIdentity>();
-    const trees = this.listWorktrees(repository).then((rows) => {
+    const markers = new Map<string, boolean>();
+    const trees = this.listWorktrees(repository).then(async (rows) => {
+      await Promise.all(
+        rows.map(async (row) => {
+          if (row.bare || row.removalFailed) return;
+          const marker = join(row.path, ".git");
+          // Git permits a locked checkout to be absent and a broken gitfile to exist.
+          markers.set(marker, row.locked || row.prunable ? await exists(marker) : true);
+        }),
+      );
       if (cached) {
         for (const row of rows) {
           const existing = cached.identities.get(row.path);
@@ -519,7 +528,13 @@ export class WorktreeService {
       }
       return rows;
     });
-    const entry: DisplaySnapshot = { trees, refsChanged: false, identities, common: undefined };
+    const entry: DisplaySnapshot = {
+      trees,
+      markers,
+      refsChanged: false,
+      identities,
+      common: undefined,
+    };
     this.display.set(repository, entry);
     void trees.catch(() => {
       if (this.display.get(repository) === entry) this.display.delete(repository);
@@ -527,7 +542,17 @@ export class WorktreeService {
     return entry;
   }
 
-  displayWorktrees(repository: string): Promise<readonly Worktree[]> {
+  async displayWorktrees(repository: string): Promise<readonly Worktree[]> {
+    const cached = this.display.get(repository);
+    if (cached && !cached.refsChanged) {
+      await cached.trees;
+      // Moving a checkout on disk leaves Git's watched administration directories untouched.
+      const changed = await Promise.all(
+        [...cached.markers].map(async ([path, present]) => (await exists(path)) !== present),
+      );
+      if (changed.includes(true) && this.display.get(repository) === cached)
+        this.invalidateDisplay(repository);
+    }
     return this.displaySnapshot(repository).trees;
   }
 

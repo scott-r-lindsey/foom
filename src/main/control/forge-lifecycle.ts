@@ -232,9 +232,11 @@ export class ForgeLifecycle {
         this.batches.clear();
         this.currentState = execution.expired
           ? "timeout"
-          : error instanceof ForgeExecutionError
-            ? error.state
-            : "unavailable";
+          : controller.signal.aborted
+            ? "cancelled"
+            : error instanceof ForgeExecutionError
+              ? error.state
+              : "unavailable";
         return undefined;
       } finally {
         selection.signal?.removeEventListener("abort", cancel);

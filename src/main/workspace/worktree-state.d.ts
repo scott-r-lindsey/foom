@@ -57,6 +57,7 @@ export interface PendingRemoval {
 }
 
 export interface DisplaySnapshot {
+  markers: Map<string, boolean>;
   trees: Promise<readonly Worktree[]>;
   common: Promise<string> | undefined;
   refsChanged: boolean;

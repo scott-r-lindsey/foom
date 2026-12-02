@@ -111,7 +111,9 @@ The live source discards execution, verdict, exit and activity evidence after a
 successful Close and when inventory removes a previously listed session. Events
 waiting for their first inventory are retained for at most 256 session IDs,
 evicting the oldest pending ID first. Unrelated or delayed inventories preserve
-that pending evidence; host-reset and launch-version ordering remain authoritative.
+that pending evidence. A snapshot that advances a known launch clears the previous
+launch’s cached exit and verdict. A later reset for the same version preserves
+evidence already received for the replacement.
 Each controller retains exit and availability evidence only for its active,
 pending or suspended selection, pruning prior selections when it switches.
 

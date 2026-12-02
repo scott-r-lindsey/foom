@@ -267,6 +267,72 @@ test.each(["state", "exit"] as const)(
   },
 );
 
+test("a replacement snapshot drops the old exit before a delayed reset", async () => {
+  const initial = { ...agent("a"), exited: false, launchVersion: 1 };
+  mock.workspace.mockResolvedValue({ repositories: [], terminals: [initial] });
+  const source = createAppSource();
+  const off = source.connect?.();
+  try {
+    await settle();
+    mock.exit?.("a", 7);
+    expect(source.getSnapshot()[0]).toMatchObject({ state: "failed", exitCode: 7 });
+    mock.workspace.mockResolvedValue({
+      repositories: [],
+      terminals: [{ ...initial, launchVersion: 2 }],
+    });
+    mock.changed?.();
+    await settle();
+    expect(source.getSnapshot()[0]).toMatchObject({
+      launchVersion: 2,
+      exited: false,
+      exitCode: undefined,
+      state: "quiet_ok",
+    });
+    mock.exit?.("a", 3);
+    mock.availability?.("a", true, true, 2);
+    mock.changed?.();
+    await settle();
+    expect(source.getSnapshot()[0]).toMatchObject({
+      launchVersion: 2,
+      exited: true,
+      exitCode: 3,
+      state: "failed",
+    });
+  } finally {
+    off?.();
+  }
+});
+
+test("a replacement snapshot preserves newer execution evidence from the same launch", async () => {
+  const first = { terminalId: "a", launch: 8, revision: 0, turn: 0, phase: "starting" as const };
+  const replacement = { ...first, launch: 9 };
+  mock.workspace.mockResolvedValue({
+    repositories: [],
+    terminals: [{ ...agent("a"), launchVersion: 1, execution: first }],
+  });
+  const source = createAppSource();
+  const off = source.connect?.();
+  try {
+    await settle();
+    const execution = { ...replacement, revision: 1, phase: "blocked" as const };
+    mock.state?.({ ...verdict("a"), execution });
+    mock.workspace.mockResolvedValue({
+      repositories: [],
+      terminals: [{ ...agent("a"), launchVersion: 2, execution: replacement }],
+    });
+    mock.changed?.();
+    await settle();
+    expect(source.getSnapshot()[0]).toMatchObject({
+      launchVersion: 2,
+      execution,
+      state: "needs_input",
+      verdictId: verdict("a").verdictId,
+    });
+  } finally {
+    off?.();
+  }
+});
+
 test("a reset delivered after the restored launch cannot hide its dispatcher snapshot", async () => {
   const restored: WorkspaceTerminal = { ...agent("source"), launchVersion: 1, sourceSession: true };
   mock.workspace.mockResolvedValue({ repositories: [], terminals: [restored] });

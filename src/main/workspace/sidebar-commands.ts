@@ -679,11 +679,21 @@ export async function sidebarCommand(
         throw new Error("Session changed");
       if (ordinaryLocalClose) {
         // The path lease is already held. Classify the branch from Git after durable Close acceptance.
-        const trees = await this.deps.worktrees.listWorktrees(entry.repository);
-        const tree = trees.find((row) => row.path === entry.worktree);
+        const trees = await this.deps.worktrees
+          .listWorktrees(entry.repository)
+          .catch(() => undefined);
+        const tree = trees?.find((row) => row.path === entry.worktree);
         const key = worktreeReservation(entry.repository, entry.worktree, tree?.branch);
-        if (key !== heldReservation && this.busyWorktrees.has(key))
-          throw new ApplicationError("session-busy");
+        // Without Git, a terminal-only Close is safe if no branch operation could conflict.
+        const busy =
+          trees === undefined
+            ? [...this.busyWorktrees].some(
+                (reservation) =>
+                  reservation !== heldReservation &&
+                  reservation.startsWith(entry.repository + "\0"),
+              )
+            : key !== heldReservation && this.busyWorktrees.has(key);
+        if (busy) throw new ApplicationError("session-busy");
         validateClose?.();
         if (this.closed || this.launched.get(command.id) !== entry)
           throw new Error("Session changed");
