@@ -27,7 +27,8 @@ First-run preflight stays in the board and shares appearance, local agents,
 repository and readiness controls. Main gates preflight writes on active setup.
 Completing preflight and starting a local installer share a profile-wide
 reservation. Launch requires the user to finish or stop the installer in
-preflight, where its terminal remains available.
+preflight. The board retains ownership across reloads, and returning to Agents
+reattaches its running installer terminal and Stop control.
 
 User-started Settings confirmations belong to its trusted child. This includes
 host removal, host-key trust, plugin setup, permission and launch-default

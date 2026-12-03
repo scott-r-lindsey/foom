@@ -423,6 +423,34 @@ test("local installs share Settings ownership and cannot escape Stop/Keep open",
   expect(kill).toHaveBeenCalledExactlyOnceWith("local-install");
 });
 
+test("a fresh first-run source restores the active local install and can stop it", async () => {
+  const kill = vi.fn(() => Promise.resolve());
+  Object.defineProperty(window, "desktop", {
+    configurable: true,
+    value: {
+      localAgentInstall: vi
+        .fn()
+        .mockResolvedValueOnce({ available: ["claude"] })
+        .mockResolvedValueOnce({
+          available: [],
+          activeInstall: { agent: "claude", session: "local-install" },
+        }),
+      kill,
+      workspace: () => Promise.resolve({ terminals: [{ id: "local-install" }] }),
+      onExit: () => () => {},
+    },
+  });
+  const source = createSetupSource(undefined, undefined, "preflight");
+  await source.localAgentInstall?.();
+  expect(source.installs?.hasSessions()).toBe(false);
+  await source.localAgentInstall?.();
+  expect(source.installs?.sessions()).toEqual(new Map([["local:claude", "local-install"]]));
+  await expect(source.installs?.running()).resolves.toBe(true);
+  await source.hostTerminal?.stop?.("local-install");
+  expect(kill).toHaveBeenCalledExactlyOnceWith("local-install");
+  expect(source.installs?.hasSessions()).toBe(false);
+});
+
 test("gh embedded recipes retain sign-in metadata across section changes and share exit ownership", async () => {
   const hosts = vi.fn().mockResolvedValue({ hosts: [], locations: [], recipeSession: "gh-device" });
   Object.defineProperty(window, "desktop", {

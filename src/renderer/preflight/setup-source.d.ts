@@ -10,6 +10,7 @@ import type { AgyPluginAction } from "../../shared/agy-plugin";
 import type {
   CodeScan,
   CodeSuggestion,
+  LocalAgentInstallState,
   RepositoryUpdate,
   ScanProgress,
   SettingsPatch,
@@ -52,9 +53,7 @@ export interface SetupSource {
   copyHost?: HostsApi["copyHost"];
   hosts?: HostsApi["hosts"];
   repositoryRequirements?: RepositoryRequirementsApi["repositoryRequirements"];
-  localAgentInstall?: (
-    id?: string,
-  ) => Promise<{ available: readonly string[]; recipeSession?: string }>;
+  localAgentInstall?: (id?: string) => Promise<LocalAgentInstallState>;
   restartToUpdate?(): Promise<void>;
   dismissUpdateNotice?(notice: UpdateNotice): Promise<void>;
   checkReadiness?(): Promise<ReadinessReport>;

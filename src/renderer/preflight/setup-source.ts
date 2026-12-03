@@ -35,9 +35,9 @@ export function createSetupSource(
   const settled = async () => {
     while (launches.size) await Promise.allSettled([...launches]);
   };
-  const trackInstall = <T extends { recipeSession?: string }>(
-    host: string,
+  const trackInstall = <T>(
     start: () => Promise<T>,
+    resolveSession: (state: T) => { id: string; host: string } | undefined,
   ): Promise<T> => {
     if (closing) return Promise.reject(new Error("Settings is closing"));
     launchVersion++;
@@ -52,9 +52,10 @@ export function createSetupSource(
       }
     });
     const work = start().then((state) => {
-      if (state.recipeSession) {
-        installs.set(state.recipeSession, host);
-        if (earlyExits.delete(state.recipeSession)) exited.add(state.recipeSession);
+      const session = resolveSession(state);
+      if (session) {
+        installs.set(session.id, session.host);
+        if (earlyExits.delete(session.id)) exited.add(session.id);
       }
       return state;
     });
@@ -159,20 +160,28 @@ export function createSetupSource(
     hosts: (action) => {
       if (action.action !== "recipe" && action.action !== "trust-origin")
         return desktop.hosts(action);
-      return trackInstall(action.host, async () => {
-        const state = await desktop.hosts(action);
-        if (state.recipeSession) {
-          hostActions.set(state.recipeSession, action);
+      return trackInstall(
+        () => desktop.hosts(action),
+        ({ recipeSession }) => {
+          if (!recipeSession) return undefined;
+          hostActions.set(recipeSession, action);
           if (action.action === "recipe" && action.tool === "gh" && action.operation !== "install")
-            ghSessions.set(state.recipeSession, action.operation === "install-sign-in");
-        }
-        return state;
-      });
+            ghSessions.set(recipeSession, action.operation === "install-sign-in");
+          return { id: recipeSession, host: action.host };
+        },
+      );
     },
     localAgentInstall: (id) =>
-      id === undefined
+      id === undefined && role === "settings"
         ? desktop.localAgentInstall()
-        : trackInstall(`local:${id}`, () => desktop.localAgentInstall(id)),
+        : trackInstall(
+            () => desktop.localAgentInstall(id),
+            ({ recipeSession, activeInstall }) => {
+              if (id && recipeSession) return { id: recipeSession, host: `local:${id}` };
+              if (activeInstall)
+                return { id: activeInstall.session, host: `local:${activeInstall.agent}` };
+            },
+          ),
     checkReadiness: () => desktop.checkReadiness(),
     listTerminalFonts: (refresh) => desktop.listTerminalFonts(refresh),
     openThemesFolder: (kind) => desktop.openThemesFolder(kind),

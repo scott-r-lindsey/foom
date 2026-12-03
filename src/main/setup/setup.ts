@@ -29,6 +29,7 @@ import { applySoundEdit } from "../../shared/sound-edit";
 import type {
   CodeScan,
   CodeSuggestion,
+  LocalAgentInstallState,
   RepositoryUpdate,
   ScanProgress,
   Settings,
@@ -45,9 +46,7 @@ export interface SetupDependencies {
   repositoryRequirements?: RepositoryRequirementsStore;
   hostsChanged?: () => void;
   hostSessions?: () => readonly WorkspaceTerminal[];
-  localAgentInstall?: (
-    id: unknown,
-  ) => Promise<{ available: readonly string[]; recipeSession?: string }>;
+  localAgentInstall?: (id: unknown) => Promise<LocalAgentInstallState>;
   launchHostRecipe?: (target: RemoteTarget, finished?: () => void) => Promise<unknown>;
   launchHostSetupAgent?: Parameters<Hosts["startSetupAgent"]>[1];
   placeHostSetupAgent?: (id: string, background: boolean) => void;

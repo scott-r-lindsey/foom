@@ -9,6 +9,8 @@ const {
   boardPage,
   confirmationPage,
   launchApp,
+  openSettingsScreen,
+  closeSettingsScreen,
   quitAndWait,
   removeAfterApps,
 } = require("./harness.js");
@@ -34,7 +36,9 @@ async function profileFixture(context, version) {
 }
 
 async function stageUpdate(app, page) {
-  await page.evaluate(() => window.desktop.saveSetup({ checkForUpdates: true }));
+  const settings = await openSettingsScreen(page, "general");
+  await settings.getByRole("checkbox", { name: "Check for updates", exact: true }).check();
+  await closeSettingsScreen(settings);
   await expect.poll(() => app.evaluate(() => globalThis.fakeUpdateChecks)).toBe(1);
   await app.evaluate(() => globalThis.finishFakeUpdate());
 }

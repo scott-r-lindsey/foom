@@ -131,8 +131,14 @@ export interface SetupState {
   worktreeRoot: string;
 }
 
+export interface LocalAgentInstallState {
+  available: readonly string[];
+  recipeSession?: string;
+  activeInstall?: { agent: string; session: string };
+}
+
 export interface SetupApi extends HostsApi, RepositoryRequirementsApi {
-  localAgentInstall(id?: string): Promise<{ available: readonly string[]; recipeSession?: string }>;
+  localAgentInstall(id?: string): Promise<LocalAgentInstallState>;
   restartToUpdate(): Promise<void>;
   dismissUpdateNotice(notice: UpdateNotice): Promise<void>;
   checkReadiness(): Promise<ReadinessReport>;

@@ -491,7 +491,7 @@ async function openInstallerBoards(app) {
   return { board, page, other, closeOwner };
 }
 
-async function preflightInstaller(context, stopInstaller) {
+async function preflightInstaller(context, mode) {
   const root = await mkdtemp(path.join(tmpdir(), "foom-preflight-install-"));
   removeAfterApps(context, root);
   const bin = path.join(root, "bin");
@@ -529,6 +529,28 @@ async function preflightInstaller(context, stopInstaller) {
   const start = (page) => install(page).getByRole("button", { name: "Install", exact: true });
   await start(board).click();
   await expect(install(board).locator(".xterm-screen")).toContainText("Fixture installer ready");
+  if (mode === "reload") {
+    const runningRecipe = () =>
+      board.evaluate(
+        async () =>
+          (await window.desktop.workspace()).terminals.find((row) => row.recipe && !row.exited)?.id,
+      );
+    const original = await runningRecipe();
+    assert.ok(original);
+    const reloaded = board.waitForEvent("domcontentloaded");
+    await app.evaluate(({ BrowserWindow }) => {
+      const owner = BrowserWindow.getAllWindows().find(
+        (window) => window.webContents.getURL() === "app://bundle/index.html",
+      );
+      owner.webContents.reload();
+    });
+    await reloaded;
+    await board.getByRole("button", { name: "Start preflight" }).click();
+    await expect(install(board).locator(".xterm-screen")).toContainText("Fixture installer ready");
+    await expect(install(board).getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+    await expect(start(board)).toBeDisabled();
+    assert.equal(await runningRecipe(), original);
+  }
   const next = board.getByRole("button", { name: "Continue", exact: true });
   await next.click();
   await board.getByRole("button", { name: "Choose folder…" }).click();
@@ -556,7 +578,7 @@ async function preflightInstaller(context, stopInstaller) {
       );
       await window.desktop.input(id, "finish\r");
     });
-  if (stopInstaller) {
+  if (mode !== "finish") {
     await install(board).getByRole("button", { name: "Stop", exact: true }).click();
     await expect
       .poll(() =>
@@ -585,16 +607,18 @@ async function preflightInstaller(context, stopInstaller) {
   await expect(install(settings).getByText("Done", { exact: true })).toBeVisible();
 }
 
-for (const stopInstaller of [false, true]) {
+for (const [mode, name] of [
+  ["finish", "preflight Launch waits for a running local installer"],
+  ["stop", "preflight Launch succeeds after stopping a local installer"],
+  ["reload", "preflight reattaches a running local installer after board reload"],
+]) {
   test(
-    stopInstaller
-      ? "preflight Launch succeeds after stopping a local installer"
-      : "preflight Launch waits for a running local installer",
+    name,
     {
       timeout: deadline(45_000),
       skip: process.platform === "win32",
     },
-    (context) => preflightInstaller(context, stopInstaller),
+    (context) => preflightInstaller(context, mode),
   );
 }
 

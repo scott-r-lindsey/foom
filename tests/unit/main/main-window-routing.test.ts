@@ -666,7 +666,10 @@ test("local install clicks enforce bundled enablement, serialize launch and refr
   for (const id of ["unknown", { id: "claude" }, "claude;id"])
     await expect(install(id)).rejects.toThrow("unavailable");
   mock.workspace.startLocalAgentInstall.mockRejectedValueOnce(new Error("fixture failure"));
-  await expect(install("claude")).rejects.toThrow("fixture failure");
+  const failed = expect(install("claude")).rejects.toThrow("fixture failure");
+  const recovering = install(undefined);
+  await failed;
+  expect((await recovering).activeInstall).toBeUndefined();
   expect((await install("claude")).recipeSession).toBe("local-install");
   await expect(install("codex")).rejects.toThrow("already running");
   expect(mock.window.webContents.send).not.toHaveBeenCalledWith(
@@ -690,15 +693,20 @@ test.skipIf(process.platform === "win32")(
     const launch = Promise.withResolvers<string>();
     mock.workspace.startLocalAgentInstall.mockReturnValueOnce(launch.promise);
     const installing = install("claude");
+    const recovering = install(undefined);
     const state = setupState({ setupComplete: true });
     const save = vi.fn(() => Promise.resolve(state));
     await expect(complete(save)).rejects.toThrow("foom-error:preflight-installer-running");
     launch.resolve("local-install");
     await installing;
+    await expect(recovering).resolves.toMatchObject({
+      activeInstall: { agent: "claude", session: "local-install" },
+    });
     await expect(complete(save)).rejects.toThrow("foom-error:preflight-installer-running");
     expect(save).not.toHaveBeenCalled();
     const listener = mock.terminals.onExit.mock.calls.at(-1)?.[0];
     listener?.("local-install", 0);
+    expect((await install(undefined)).activeInstall).toBeUndefined();
 
     const write = Promise.withResolvers<typeof state>();
     const completing = complete(() => write.promise);

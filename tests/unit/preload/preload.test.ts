@@ -2275,7 +2275,19 @@ test("local installer bridge validates availability and terminal IDs", async () 
   });
   mock.invoke.mockResolvedValue({ available: [], secret: "no" });
   await expect(api.localAgentInstall()).resolves.toEqual({ available: [] });
-  for (const reply of [{}, { available: [3] }, { available: [], recipeSession: 3 }]) {
+  const activeInstall = { agent: "claude", session: "fixture-install" };
+  mock.invoke.mockResolvedValue({
+    available: [],
+    activeInstall: { ...activeInstall, secret: "no" },
+  });
+  await expect(api.localAgentInstall()).resolves.toEqual({ available: [], activeInstall });
+  for (const reply of [
+    {},
+    { available: [3] },
+    { available: [], recipeSession: 3 },
+    { available: [], activeInstall: { agent: "claude", session: "" } },
+    { available: [], activeInstall: { session: "fixture-install" } },
+  ]) {
     mock.invoke.mockResolvedValue(reply);
     await expect(api.localAgentInstall()).rejects.toThrow();
   }

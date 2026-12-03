@@ -71,6 +71,7 @@ payload at runtime. The preloads expose only the matching capabilities. Every te
 | `workspace:remove` | renderer → main (invoke) | terminal ID → boolean; main owns confirmation and dirty-file inspection |
 | `agents:scan` | renderer → main (invoke) | `refresh` → `{ warning, agents }` (no PATH) |
 | `agents:launch` | renderer → main (invoke) | `{ agent, repository, worktree, cols, rows }` → `{ id, attention }` or null on cancellation |
+| `setup:local-agent-install` | Settings or first-run board → main (invoke) | A bundled agent ID starts its installer and returns the recipe terminal ID. An omitted ID reads availability and, for the owning first-run board, the active installer’s agent and terminal IDs. |
 | `setup:readiness` | renderer → main (invoke) | no arguments → fixed Git/forge readiness and platform enums plus selected repository DNS hostnames; no CLI output or paths |
 | `setup:scan-code` | Settings or first-run board → main (invoke) | Scan ID and a suggested or saved folder, or null for the native picker. Progress goes to the requesting document. Main cancels an unfinished scan when that document leaves, and serializes the completed scan's folder write with other settings writes. |
 | `setup:apply-repositories` | first-run board → main (invoke) | Apply a selection from the latest scan before leaving the step. |

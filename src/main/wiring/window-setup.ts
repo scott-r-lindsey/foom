@@ -117,6 +117,8 @@ export function attachWindowSetup(
     githubSignIn.dispose();
   });
   const settingsLaunches = new Set<Promise<string>>();
+  // The board owns this recipe across renderer navigations, including while the PTY starts.
+  let localInstaller: { agent: string; launch: Promise<string> } | undefined;
   let settingsStop: Promise<void> | undefined;
   let settingsStopping = 0;
   // An owner close and a confirmed app quit can both be waiting on this board.
@@ -232,7 +234,15 @@ export function attachWindowSetup(
               )
               .map((data) => data.id)
           : [];
-      if (id === undefined) return { available };
+      if (id === undefined) {
+        const installer = role === "board" ? localInstaller : undefined;
+        if (installer) {
+          const session = await installer.launch.catch(() => undefined);
+          if (session && localInstaller === installer)
+            return { available, activeInstall: { agent: installer.agent, session } };
+        }
+        return { available };
+      }
       if (typeof id !== "string" || !available.includes(id))
         throw new Error("Installer unavailable");
       const active = localHostMutations.get(wiring.settings);
@@ -240,14 +250,17 @@ export function attachWindowSetup(
       if (active === "preflight") throw new ApplicationError("settings-busy");
       localHostMutations.set(wiring.settings, "install");
       try {
-        const recipeSession = await launchRecipe({ localAgent: id }, () => {
+        const launch = launchRecipe({ localAgent: id }, () => {
+          localInstaller = undefined;
           localHostMutations.delete(wiring.settings);
           void wiring.workspace.scanAgents(true, id).catch(() => {
             console.warn("Installer row refresh failed");
           });
         });
-        return { available, recipeSession };
+        localInstaller = { agent: id, launch };
+        return { available, recipeSession: await launch };
       } catch (error) {
+        localInstaller = undefined;
         localHostMutations.delete(wiring.settings);
         throw error;
       }

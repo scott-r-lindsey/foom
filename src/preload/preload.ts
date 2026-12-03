@@ -2625,7 +2625,11 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
   localAgentInstall: (id) =>
     reply(
       "setup:local-agent-install",
-      shape({ available: array(text), recipeSession: either(absent, text) }),
+      shape({
+        available: array(text),
+        recipeSession: either(absent, nonempty),
+        activeInstall: either(absent, shape({ agent: nonempty, session: nonempty })),
+      }),
       id,
     ),
   githubSignIn: (id, action) =>
