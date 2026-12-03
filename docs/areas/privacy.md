@@ -43,8 +43,9 @@ identify every unlabelled secret.
 
 ## Forge requests (#1432)
 
-With native GitHub tracking, Foom main connects directly to `api.github.com`
-or the exact user-assigned GitHub Enterprise host. GitHub receives the client
+With native GitHub tracking, Foom main connects directly to `api.github.com`,
+`api.<tenant>.ghe.com` for an assigned GHE.com data residency tenant, or the
+exact user-assigned GitHub Enterprise Server host. GitHub receives the client
 IP, normal HTTPS request metadata, the borrowed CLI login in the Authorization
 header, and the repository, branch and pull request identifiers used to read
 status. GitHub may also receive a validated App slug and an ETag for an App

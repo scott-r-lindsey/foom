@@ -237,12 +237,14 @@ subject lookup permits a PR sourced from the default branch.
 ## Native GitHub transport (#1432)
 
 Auto prefers native HTTPS for local bundled GitHub repository batches and
-numeric decision subjects. The API endpoints are `api.github.com/graphql`
-and `api.github.com/apps/<slug>`, or the explicitly assigned Enterprise
-host with `/api/graphql` and `/api/v3/apps/<slug>`. Requests verify TLS and
-refuse redirects. Config manifests and batches containing a registered remote
-checkout use the existing CLI path. Single-PR adoption and cleanup retain
-the CLI identity/head/state recheck.
+numeric decision subjects. GitHub.com uses `api.github.com` with `/graphql`
+and `/apps/<slug>`. For an explicitly assigned GHE.com data residency host
+`<tenant>.ghe.com`, both paths use `api.<tenant>.ghe.com`. Foom requires a
+single valid DNS label for `<tenant>`. GitHub Enterprise Server uses the
+explicitly assigned host with `/api/graphql` and `/api/v3/apps/<slug>`.
+Requests verify TLS and refuse redirects. Config manifests and batches with a
+registered remote checkout use the existing CLI path. Single-PR adoption and
+cleanup retain the CLI identity/head/state recheck.
 
 The bounded GraphQL POST uses the bundled batch selection and the same alias,
 query and argument caps as the CLI path. Repository variables and discovered

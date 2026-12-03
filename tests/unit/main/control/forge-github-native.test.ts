@@ -62,6 +62,38 @@ async function server(reply: (req: IncomingMessage, res: ServerResponse) => void
   return { client, requests };
 }
 
+it.each([
+  ["github.com", "api.github.com", "/graphql", "/apps/ci"],
+  ["enterprise.example", "enterprise.example", "/api/graphql", "/api/v3/apps/ci"],
+  ["tenant-42.ghe.com", "api.tenant-42.ghe.com", "/graphql", "/apps/ci"],
+])("uses the GraphQL and REST API endpoints for %s", async (host, apiHost, graphql, rest) => {
+  const { client, requests } = await server((_req, res) => {
+    res.end("{}");
+  });
+  const signal = new AbortController().signal;
+  await client.read(host, secret, "graphql", "{}", signal, vi.fn());
+  await client.read(host, secret, "apps/ci", undefined, signal, vi.fn());
+  expect(requests).toEqual([
+    { host: apiHost, path: graphql, tls: true },
+    { host: apiHost, path: rest, tls: true },
+  ]);
+});
+
+it.each([
+  "ghe.com",
+  "api.tenant.ghe.com",
+  "tenant-.ghe.com",
+  "bad_label.ghe.com",
+  `${"a".repeat(64)}.ghe.com`,
+])("refuses %s before sending a native request", async (host) => {
+  const send = vi.fn();
+  const client = new GitHubHttps(send);
+  await expect(
+    client.read(host, secret, "graphql", "{}", new AbortController().signal, vi.fn()),
+  ).rejects.toThrow("Forge unavailable");
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("reuses verified REST results on 304 and keeps GraphQL POST unconditional", async () => {
   const seen: [string | undefined, string | undefined, string | undefined][] = [];
   const { client, requests } = await server((req, res) => {

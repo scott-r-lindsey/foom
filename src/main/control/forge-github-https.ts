@@ -58,14 +58,16 @@ export class GitHubHttps {
     signal: AbortSignal,
     signalStatus: (status: number, until: number) => void,
   ): Promise<ForgeResponse> {
-    const cloud = host === "github.com";
     if (!forgeHost(host) || new URL(`https://${host}`).hostname !== host)
+      throw new ForgeExecutionError("unavailable");
+    const tenant = host.endsWith(".ghe.com");
+    if (host === "ghe.com" || (tenant && host.split(".").length !== 3))
       throw new ForgeExecutionError("unavailable");
     if (path !== "graphql" && !/^apps\/[a-z0-9][a-z0-9-]{0,99}$/u.test(path))
       throw new ForgeExecutionError("unavailable");
     const url = new URL(
-      cloud
-        ? `https://api.github.com/${path}`
+      host === "github.com" || tenant
+        ? `https://api.${host}/${path}`
         : `https://${host}/${path === "graphql" ? "api" : "api/v3"}/${path}`,
     );
     // GraphQL POST has no conditional-read contract. GitHub REST GET supports ETags.
