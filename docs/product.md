@@ -108,6 +108,16 @@ Session restoration follows the saved setting on the next launch. If native
 restart errors or has not exited within five seconds after shutdown, Foom calls
 `app.quit`, then `app.exit(0)` one second later if still alive.
 
+Once macOS finishes staging a stable or nightly update, the board shows
+**Update ready** with the same restart action. Dismissing the prompt hides it
+for that version until the next launch. A normal quit still installs the update.
+
+On the first packaged macOS launch with a version newer than the profile's
+last-launched version, the board shows a dismissible `Updated to <version>`
+notice with the full CI version stamp for nightlies. The notice leaves terminal
+focus in place. Fresh profiles, ordinary relaunches, downgrades and development
+launches show no installed notice.
+
 Stable Linux builds show **Update available** using an anonymous GET of
 `api.github.com/repos/scott-r-lindsey/foom/releases/latest`. CI-stamped nightly
 builds use the [foom-term.com nightly feed](architecture.md#nightly-update-feed-604).

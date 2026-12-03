@@ -809,6 +809,8 @@ test("terminal runs an interactive shell behind an isolated bridge", {
           "onConfigChange",
           "localAgentInstall",
           "checkReadiness",
+          "restartToUpdate",
+          "dismissUpdateNotice",
           "setupState",
           "saveSetup",
           "codeSuggestions",

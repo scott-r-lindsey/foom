@@ -1,6 +1,6 @@
 import type { RepositoryRequirementsApi } from "./repository-requirements";
 import type { RegisteredHost, HostsApi } from "./registered-hosts.d";
-import type { UpdateState } from "./updates";
+import type { UpdateNotice, UpdateState } from "./updates";
 import type { ReadinessReport } from "./readiness";
 import type { ThemeCatalog, ThemeKind } from "./theme-file";
 import type { InterfaceThemeChoice } from "./interface-theme";
@@ -134,6 +134,7 @@ export interface SetupState {
 export interface SetupApi extends HostsApi, RepositoryRequirementsApi {
   localAgentInstall(id?: string): Promise<{ available: readonly string[]; recipeSession?: string }>;
   restartToUpdate(): Promise<void>;
+  dismissUpdateNotice(notice: UpdateNotice): Promise<void>;
   checkReadiness(): Promise<ReadinessReport>;
   listTerminalFonts(refresh?: boolean): Promise<readonly string[]>;
   listThemes(): Promise<ThemeCatalog>;

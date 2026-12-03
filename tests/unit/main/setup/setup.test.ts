@@ -652,15 +652,20 @@ test("only preflight completion takes the installation reservation", async () =>
 
 test("Setup projects update facts and delegates restart only to the main-owned quit capability", async () => {
   const restart = vi.fn(async () => {});
+  const dismiss = vi.fn();
   const setup = new Setup({
     ...deps,
     updates: () => ({ status: "downloaded", runningAgents: 2 }),
     restartToUpdate: restart,
+    dismissUpdateNotice: dismiss,
   });
   expect((await setup.state()).updates).toEqual({ status: "downloaded", runningAgents: 2 });
   await setup.restartToUpdate();
   expect(restart).toHaveBeenCalledOnce();
   await new Setup(deps).restartToUpdate();
+  setup.dismissUpdateNotice("ready");
+  expect(dismiss).toHaveBeenCalledWith("ready");
+  new Setup(deps).dismissUpdateNotice("installed");
 });
 
 test("host authorizations cannot be written through general settings", async () => {

@@ -27,3 +27,18 @@ test.each(["EPIPE", "EBADF", "ERR_STREAM_DESTROYED", "EIO", "ENXIO", "EUNKNOWN"]
     expect(stdout.read()).toEqual(Buffer.from("still connected"));
   },
 );
+
+test("an output failure callback runs once per failed stream without replacing the guard", () => {
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  const failed = vi.fn();
+  guardStandardOutput(stdout, stderr, failed);
+  guardStandardOutput(stdout, stderr, failed);
+  expect(stdout.listenerCount("error")).toBe(2);
+  stdout.emit("error", new Error("write failed"));
+  expect(failed).toHaveBeenCalledOnce();
+  const done = vi.fn();
+  stdout.write("discarded", done);
+  stderr.emit("error", new Error("write failed"));
+  expect(failed).toHaveBeenCalledTimes(2);
+});

@@ -10,6 +10,7 @@ test("preflight reaches main only through the setup bridge", async () => {
     listTerminalFonts: vi.fn(() => Promise.resolve(["Mono"])),
     openThemesFolder: vi.fn(async () => {}),
     restartToUpdate: vi.fn(async () => {}),
+    dismissUpdateNotice: vi.fn(() => Promise.resolve()),
     setupState: vi.fn(() => Promise.resolve("state")),
     saveSetup: vi.fn(() => Promise.resolve("saved")),
     editAgent: vi.fn(() => Promise.resolve("agent saved")),
@@ -35,6 +36,8 @@ test("preflight reaches main only through the setup bridge", async () => {
   await expect(source.hosts?.({ action: "list" })).resolves.toEqual({ hosts: [], locations: [] });
   await source.restartToUpdate?.();
   expect(desktop.restartToUpdate).toHaveBeenCalledOnce();
+  await source.dismissUpdateNotice?.("installed");
+  expect(desktop.dismissUpdateNotice).toHaveBeenCalledWith("installed");
   await expect(source.checkReadiness?.()).resolves.toBe("readiness");
   await expect(source.listTerminalFonts?.()).resolves.toEqual(["Mono"]);
   await source.listTerminalFonts?.(true);

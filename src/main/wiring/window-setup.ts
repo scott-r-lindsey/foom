@@ -57,6 +57,8 @@ export function attachWindowSetup(
     }
     switch (channel) {
       case "setup:state":
+      case "setup:restart-update":
+      case "setup:dismiss-update-notice":
       case "setup:edit-sound":
       case "setup:zoom":
         return true;
@@ -282,6 +284,9 @@ export function attachWindowSetup(
           ).length,
       ),
     restartToUpdate: () => wiring.updates.restartToUpdate(),
+    dismissUpdateNotice: (notice) => {
+      wiring.updates.dismissNotice(notice);
+    },
     readiness: () =>
       checkReadiness(
         wiring.worktrees.listRepositories().map((repo) => repo.path),

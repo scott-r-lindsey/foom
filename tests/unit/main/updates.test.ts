@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UpdateActivity } from "../../../src/main/update-activity";
@@ -66,7 +66,7 @@ test("stable macOS stages silently; explicit restart only relaunches behind the 
   await updates.restartToUpdate();
   expect(deps.requestQuit).not.toHaveBeenCalled();
   updater.emit("update-downloaded");
-  expect(updates.state(3)).toEqual({ status: "downloaded", runningAgents: 3 });
+  expect(updates.state(3)).toEqual({ status: "downloaded", runningAgents: 3, readyNotice: true });
   await updates.check();
   expect(updater.checkForUpdates).toHaveBeenCalledOnce();
   updates.quitting(); // Ordinary quit uses Squirrel's native install-on-exit; no relaunch.
@@ -79,6 +79,59 @@ test("stable macOS stages silently; explicit restart only relaunches behind the 
   await updates.restartToUpdate();
   expect(updater.quitAndInstall).toHaveBeenCalledOnce();
   expect(deps.getRelease).toHaveBeenCalledOnce();
+});
+
+test("dismissing a ready notice leaves its staged version available for restart", async () => {
+  const { updates, deps, updater } = fixture();
+  updates.dismissNotice("ready");
+  updates.configure(true);
+  await vi.waitFor(() => {
+    expect(updater.checkForUpdates).toHaveBeenCalledOnce();
+  });
+  updater.emit("update-downloaded");
+  expect(updates.state(1).readyNotice).toBe(true);
+  updates.dismissNotice("ready");
+  updater.emit("update-downloaded");
+  expect(updates.state(2)).toEqual({ status: "downloaded", runningAgents: 2 });
+  updates.configure(false);
+  updates.configure(true);
+  await vi.waitFor(() => {
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+  });
+  updater.emit("update-downloaded");
+  expect(updates.state(1).readyNotice).toBeUndefined();
+  deps.getRelease.mockResolvedValue({ url: archive.replaceAll("0.2.0", "0.3.0") });
+  updates.configure(false);
+  updates.configure(true);
+  await vi.waitFor(() => {
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(3);
+  });
+  updater.emit("update-downloaded");
+  expect(updates.state(1).readyNotice).toBe(true);
+});
+
+test("only packaged macOS records launch versions, independently of update checks", async ({
+  onTestFinished,
+}) => {
+  const root = await mkdtemp(join(tmpdir(), "foom-launch-version-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "last-launched-version.json"), '{"version":"0.0.1"}');
+  for (const overrides of [{ platform: "linux" }, { platform: "win32" }, { packaged: false }]) {
+    const { updates } = fixture(overrides);
+    await updates.recordLaunch(root);
+    expect(updates.state(0).installedVersion).toBeUndefined();
+  }
+  const { updates, deps } = fixture();
+  await updates.recordLaunch(root);
+  expect(updates.state(0).installedVersion).toBe("0.1.0");
+  expect(deps.getRelease).not.toHaveBeenCalled();
+  updates.dismissNotice("installed");
+  expect(updates.state(0).installedVersion).toBeUndefined();
+  updates.dismissNotice("installed");
+  expect(deps.changed).toHaveBeenCalledOnce();
+  const next = fixture();
+  await next.updates.recordLaunch(root);
+  expect(next.updates.state(0).installedVersion).toBeUndefined();
 });
 
 test.each(["0.1.0", "0.1.0-nightly.20261022+bbbbbbb"])(
@@ -234,7 +287,7 @@ test("macOS nightly stages an immutable archive and only restarts through the no
     expect.any(AbortSignal),
   );
   updater.emit("update-downloaded");
-  expect(updates.state(4)).toEqual({ status: "downloaded", runningAgents: 4 });
+  expect(updates.state(4)).toEqual({ status: "downloaded", runningAgents: 4, readyNotice: true });
   expect(updates.quitting()).toBe(false);
   expect(deps.requestQuit).not.toHaveBeenCalled();
   expect(updater.quitAndInstall).not.toHaveBeenCalled();

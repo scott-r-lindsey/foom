@@ -1,6 +1,7 @@
 import { macUpdatePackage, nightlyUpdatePackage } from "./update-package";
 import type { LocalUpdate, UpdatePackage } from "./update-package";
-import type { UpdateState } from "../shared/updates";
+import type { UpdateNotice, UpdateState } from "../shared/updates";
+import { recordUpdateLaunch } from "./update-launch";
 
 export interface NativeUpdater {
   setFeedURL(options: { url: string; serverType: "json" }): void;
@@ -56,6 +57,10 @@ export class Updates {
   private generation = 0;
   private restart = false;
   private local: LocalUpdate | undefined;
+  private stagingVersion: string | undefined;
+  private downloadedVersion: string | undefined;
+  private readonly dismissedVersions = new Set<string>();
+  private installedVersion: string | undefined;
   private installing = false;
   private quitTimer: ReturnType<typeof setTimeout> | undefined;
   private exitTimer: ReturnType<typeof setTimeout> | undefined;
@@ -77,6 +82,7 @@ export class Updates {
       [
         "update-downloaded",
         () => {
+          if (this.stagingVersion) this.downloadedVersion = this.stagingVersion;
           this.finish("downloaded");
         },
       ],
@@ -94,7 +100,36 @@ export class Updates {
   }
 
   state(runningAgents: number): UpdateState {
-    return { status: this.status, runningAgents };
+    return {
+      status: this.status,
+      runningAgents,
+      ...(this.status === "downloaded" &&
+      this.downloadedVersion &&
+      !this.dismissedVersions.has(this.downloadedVersion)
+        ? { readyNotice: true }
+        : {}),
+      ...(this.installedVersion ? { installedVersion: this.installedVersion } : {}),
+    };
+  }
+
+  async recordLaunch(userData: string): Promise<void> {
+    if (!this.deps.packaged || this.deps.platform !== "darwin") return;
+    this.installedVersion = await recordUpdateLaunch(
+      userData,
+      this.deps.version,
+      this.deps.nightlyDate,
+    );
+  }
+
+  dismissNotice(notice: UpdateNotice): void {
+    if (notice === "installed") {
+      if (!this.installedVersion) return;
+      this.installedVersion = undefined;
+    } else {
+      if (!this.downloadedVersion || this.status !== "downloaded") return;
+      this.dismissedVersions.add(this.downloadedVersion);
+    }
+    this.deps.changed();
   }
 
   configure(enabled: boolean): void {
@@ -192,6 +227,7 @@ export class Updates {
           return;
         }
         this.local = local;
+        this.stagingVersion = update.version;
         // No await between the final opt-out check and native invocation. Both
         // feed and ZIP are private local files; Squirrel has no outbound URL.
         this.deps.updater.setFeedURL({ url: local.url, serverType: "json" });
@@ -278,6 +314,7 @@ export class Updates {
   private releaseLocal(): void {
     const local = this.local;
     this.local = undefined;
+    this.stagingVersion = undefined;
     void local?.dispose().catch(() => undefined);
   }
 

@@ -18,6 +18,7 @@ import { BOARD_ACTIONS } from "../../../src/shared/board-commands";
 import { createCommands } from "../../../src/main/window/commands";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { DesktopApi } from "../../../src/shared/desktop";
+import type { SetupState } from "../../../src/shared/setup";
 const mock = vi.hoisted(() => ({
   expose: vi.fn<(name: string, api: DesktopApi) => void>(),
   invoke: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
@@ -1064,25 +1065,47 @@ test("legal bridge validates fixed IDs, bounded text, notifications and disposal
   expect(mock.removeListener).toHaveBeenCalledWith("app-menu:legal", listener);
 });
 
-test("update status rejects remote text and malformed agent counts", async () => {
-  const api = await settingsBridge();
-  const changed = vi.fn();
+test("update status validates and projects fixed local facts", async () => {
+  const api = await bridge();
+  const changed = vi.fn<(state: SetupState) => void>();
   api.onSetupChange(changed);
   const listener = mock.on.mock.calls.find(([name]) => name === "setup:changed")?.[1];
   for (const updates of [
-    { status: "downloaded", runningAgents: 2 },
+    { status: "downloaded", runningAgents: 2, readyNotice: true, remote: "release notes" },
     { status: "idle", runningAgents: 0 },
+    { status: "idle", runningAgents: 0, installedVersion: "0.2.0-nightly.20261201+abcdef0" },
   ])
     listener?.({}, { settings: setup.settings, worktreeRoot: "/fixture", updates });
   for (const updates of [
     { status: "remote message", runningAgents: 0 },
     { status: "downloaded", runningAgents: -1 },
     { status: "idle", runningAgents: 0.5 },
+    { status: "idle", runningAgents: 0, installedVersion: "https://example.com/" },
+    { status: "idle", runningAgents: 0, installedVersion: "0.2.0\n" },
+    { status: "downloaded", runningAgents: 0, readyNotice: "true" },
     null,
     { status: "error", runningAgents: "3" },
   ])
     listener?.({}, { settings: setup.settings, worktreeRoot: "/fixture", updates });
-  expect(changed).toHaveBeenCalledTimes(2);
+  expect(changed).toHaveBeenCalledTimes(3);
+  expect(changed.mock.calls[0]?.[0].updates).toEqual({
+    status: "downloaded",
+    runningAgents: 2,
+    readyNotice: true,
+  });
+  await api.dismissUpdateNotice("ready");
+  expect(mock.invoke).toHaveBeenCalledWith("setup:dismiss-update-notice", "ready");
+});
+
+test("update restart requires transient user activation", async ({ onTestFinished }) => {
+  const api = await bridge();
+  vi.stubGlobal("navigator", { userActivation: { isActive: false } });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  await api.restartToUpdate();
+  expect(mock.invoke).not.toHaveBeenCalled();
+  vi.stubGlobal("navigator", { userActivation: { isActive: true } });
   await api.restartToUpdate();
   expect(mock.invoke).toHaveBeenCalledWith("setup:restart-update");
 });

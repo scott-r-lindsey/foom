@@ -181,6 +181,15 @@ export function attachSetup(
       },
     ],
     [
+      "setup:dismiss-update-notice",
+      (...args) => {
+        const [notice] = args;
+        if (args.length !== 1 || (notice !== "ready" && notice !== "installed"))
+          throw new Error("Invalid update notice");
+        setup.dismissUpdateNotice(notice);
+      },
+    ],
+    [
       "setup:save",
       (...args) => {
         if (args.length < 1 || args.length > 2) throw new Error("Invalid settings command");

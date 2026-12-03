@@ -166,6 +166,7 @@ function AppContents({ source }: { source: BoardSource }) {
           source={source}
           soundSetup={setup}
           onConfigLaunchers={window.desktop.settingsWindow?.onConfigLaunchers}
+          updateSource={setup}
           inactive={preflight}
           onSettings={(name) => {
             settingsOpenerRef.current = document.activeElement;
