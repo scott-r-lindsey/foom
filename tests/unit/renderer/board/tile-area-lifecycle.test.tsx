@@ -357,6 +357,13 @@ test("startup stays in its tile until the first attachment frame and never remou
   });
   expect(screen.getByText("Starting on Local…")).toBeTruthy();
   expect(views[0]?.open).toHaveBeenCalledExactlyOnceWith("permission");
+  const close = screen.getByRole("button", { name: "Close" });
+  const hide = screen.getByRole("button", { name: "Hide" });
+  expect(hide.getAttribute("aria-disabled")).toBe("true");
+  act(() => {
+    close.focus();
+  });
+  expect(document.activeElement).toBe(close);
   act(() => {
     snapshot.firstFrame = true;
     snapshot.attaching = false;
@@ -367,6 +374,8 @@ test("startup stays in its tile until the first attachment frame and never remou
   expect(views[0]?.dispose).not.toHaveBeenCalled();
   expect(views[0]?.open).toHaveBeenCalledOnce();
   expect(source.getSnapshot().find((row) => row.id === "permission")?.startup).toBeUndefined();
+  expect(close.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(hide);
 });
 
 test("keyboard Close cancels a tile before its launch completes", async () => {

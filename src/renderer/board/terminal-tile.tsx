@@ -239,14 +239,17 @@ export function Tile({
   const [hideControl, closeControl] = removalControls;
   const hideRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  // Keep the removal action under keyboard focus when exit disables Hide.
+  // Keep keyboard focus on the available removal action through startup and exit.
   useLayoutEffect(() => {
-    if (
-      hideControl.disabledReason &&
-      !closeControl.disabledReason &&
-      document.activeElement === hideRef.current
-    )
+    const active = document.activeElement;
+    if (hideControl.disabledReason && !closeControl.disabledReason && active === hideRef.current)
       closeRef.current?.focus();
+    else if (
+      closeControl.disabledReason &&
+      !hideControl.disabledReason &&
+      active === closeRef.current
+    )
+      hideRef.current?.focus();
   }, [hideControl.disabledReason, closeControl.disabledReason]);
   const exitStatus = row?.exited
     ? row.recipe
@@ -670,6 +673,12 @@ export function Tile({
                 aria-disabled={Boolean(control.disabledReason) || undefined}
                 tabIndex={control.disabledReason ? -1 : undefined}
                 title={control.disabledReason ?? control.label}
+                onPointerDown={(event) => {
+                  if (control.disabledReason) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }
+                }}
                 onClick={() => {
                   if (!control.disabledReason) action(control.action);
                 }}

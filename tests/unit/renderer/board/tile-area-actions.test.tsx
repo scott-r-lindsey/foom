@@ -201,7 +201,10 @@ test("disabled header actions keep the tile and focus moves from Hide to Close o
   source.sidebarCommand = vi.fn(async () => {});
   expect(close.getAttribute("aria-disabled")).toBe("true");
   expect(close.tabIndex).toBe(-1);
+  expect(document.activeElement).toBe(tile);
+  expect(fireEvent.pointerDown(close)).toBe(false);
   fireEvent.click(close);
+  expect(document.activeElement).toBe(tile);
   expect(source.sidebarCommand).not.toHaveBeenCalled();
   expect(tile.getAttribute("data-empty")).toBe("false");
 

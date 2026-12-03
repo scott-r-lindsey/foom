@@ -1053,6 +1053,7 @@ for (const location of ["home", "config", "checkout"]) {
         await expect(close).toBeDisabled();
         await expect(close).toHaveAttribute("title", "Close: stop the session first");
         await close.click({ force: true });
+        await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
         await expect(tile).toBeVisible();
         // Hide clears the view and keeps the process running.
         await hide.click();
