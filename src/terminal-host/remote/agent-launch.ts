@@ -99,7 +99,7 @@ export async function prepareRemoteAgent(
   shell: string,
   home: string,
   signal: (signal: HookSignal) => void,
-  call: (method: string, params: unknown) => Promise<RemoteControlResult>,
+  call: (method: string, params: unknown, signal: AbortSignal) => Promise<RemoteControlResult>,
   cancellation?: AbortSignal,
   profile?: string,
 ) {

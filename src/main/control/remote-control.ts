@@ -72,7 +72,12 @@ export function remoteChildControl(service: ControlService, actor: () => Princip
 /** A dispatcher-launched remote parent retains the same repository-scoped hub checks. */
 export function remoteOrchestratorControl(service: ControlService, actor: () => Principal) {
   const alias = randomUUID();
-  return async (method: string, params: unknown): Promise<RemoteControlResult> => {
+  return async (
+    method: string,
+    params: unknown,
+    signal?: AbortSignal,
+  ): Promise<RemoteControlResult> => {
+    const waitSignal = method === "wait_for" ? signal : undefined;
     let release: (() => void) | undefined;
     try {
       const principal = actor();
@@ -84,13 +89,19 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
         .filter((name) => REMOTE_ORCHESTRATOR_METHODS.includes(name));
       const connecting = method === "mcp_connected";
       if (!connecting && !capabilities.includes(method)) throw new ControlError("forbidden");
+      if (waitSignal?.aborted) throw new ControlError("unavailable");
       release = service.reserve(principal);
-      const value = await service.call(principal, {
-        version: 1,
-        instanceId: service.instanceId,
-        method: connecting ? "whoami" : method,
-        params,
-      });
+      waitSignal?.addEventListener("abort", release, { once: true });
+      const value = await service.call(
+        principal,
+        {
+          version: 1,
+          instanceId: service.instanceId,
+          method: connecting ? "whoami" : method,
+          params,
+        },
+        waitSignal,
+      );
       service.assertActive(principal);
       if (connecting) service.mcpConnected(principal);
       if (connecting || method === "whoami")
@@ -104,7 +115,10 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
         error: error instanceof ControlError ? error.code : "unavailable",
       };
     } finally {
-      release?.();
+      if (release) {
+        waitSignal?.removeEventListener("abort", release);
+        release();
+      }
     }
   };
 }

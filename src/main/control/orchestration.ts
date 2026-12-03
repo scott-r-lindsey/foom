@@ -4,7 +4,12 @@ import { createHash } from "node:crypto";
 import { readHandoffRequest } from "../../shared/handoff-validation";
 import { isChildInput } from "../../shared/child-input";
 import { prepareTail } from "../evaluator/terminal-tail";
-import { ControlError, exact, identifier } from "../../shared/control-validation";
+import {
+  ATTENTION_WAIT_DEFAULT_MS,
+  ControlError,
+  exact,
+  identifier,
+} from "../../shared/control-validation";
 import type { Operations } from "./operations";
 import type { Principal } from "./types";
 import { OrchestrationMutations } from "./orchestration-mutations";
@@ -120,6 +125,7 @@ export class Orchestration extends OrchestrationMutations {
     operations: Operations,
     active: () => void = () => {},
     signal?: AbortSignal,
+    auditAttention?: () => Promise<void>,
   ): Promise<unknown> {
     if (method === "handoff") {
       return this.handoffs.record(
@@ -335,7 +341,9 @@ export class Orchestration extends OrchestrationMutations {
       case "tail":
         return this.tail(actor, params);
       case "wait_for":
-        return this.waitFor(actor, params, active, signal);
+        return params["mode"] === "attention"
+          ? this.waitForAttention(actor, params, active, signal, auditAttention)
+          : this.waitFor(actor, params, active, signal);
       default:
         throw new ControlError("forbidden");
     }
@@ -440,6 +448,57 @@ export class Orchestration extends OrchestrationMutations {
     }
   }
 
+  private async waitForAttention(
+    actor: Principal,
+    params: Record<string, unknown>,
+    active: () => void,
+    signal: AbortSignal | undefined,
+    audit?: () => Promise<void>,
+  ): Promise<unknown> {
+    exact(params, ["mode", "cursor", "timeoutMs", "boardAfter"]);
+    const timeout =
+      params["timeoutMs"] === undefined ? ATTENTION_WAIT_DEFAULT_MS : params["timeoutMs"];
+    if (typeof timeout !== "number" || !Number.isInteger(timeout) || timeout < 0 || timeout > 30000)
+      throw new ControlError("invalid_request");
+    const parent = this.parent(actor);
+    const events = this.attentionFor(parent);
+    this.syncAttention();
+    const after = events.position(
+      params["cursor"] === undefined ? undefined : identifier(params["cursor"]),
+    );
+    const boardEvent = () => this.board?.event(locationId(actor.repository));
+    const initialBoard =
+      params["boardAfter"] === undefined ? boardEvent() : identifier(params["boardAfter"]);
+    const deadline = Date.now() + timeout;
+    const read = () => {
+      active();
+      if (signal?.aborted) throw new ControlError("unavailable");
+      this.parent(actor);
+      const result = events.read(after);
+      const board = boardEvent();
+      const boardChanged = board !== initialBoard;
+      const attention = result.events.length > 0 || result.overflow || boardChanged;
+      if (attention || Date.now() >= deadline)
+        return {
+          ...result,
+          ...(board === undefined ? {} : { board: { event: board, changed: boardChanged } }),
+          timedOut: !attention,
+        };
+      return undefined;
+    };
+    await this.awaitChildEvent(deadline, signal, read);
+    await audit?.();
+    for (;;) {
+      // Ownership changes, reads and rotation can invalidate a candidate during the audit.
+      // Rebuild from the original cursor and keep the original deadline.
+      active();
+      this.syncAttention();
+      const result = read();
+      if (result) return result;
+      await this.awaitChildEvent(deadline, signal, read);
+    }
+  }
+
   private waitUntilEvent(
     actor: Principal,
     targets: string[],
@@ -478,8 +537,30 @@ export class Orchestration extends OrchestrationMutations {
     for (const row of initial)
       if (params["after"] === undefined || after[row.id] === row.revision)
         after[row.id] = row.event;
+    return this.awaitChildEvent(deadline, signal, () => {
+      const sessions = read();
+      const changed = sessions.filter((row) => after[row.id] !== row.event).map((row) => row.id);
+      const board = boardEvent();
+      const boardChanged = board !== initialBoard;
+      if (changed.length || boardChanged || (deadline !== undefined && Date.now() >= deadline)) {
+        for (const id of targets) this.childRead(actor, id);
+        return {
+          sessions,
+          changed,
+          ...(board === undefined ? {} : { board: { event: board, changed: boardChanged } }),
+          timedOut: changed.length === 0 && !boardChanged,
+        };
+      }
+      return undefined;
+    });
+  }
+
+  private awaitChildEvent<T extends object>(
+    deadline: number | undefined,
+    signal: AbortSignal | undefined,
+    read: () => T | undefined,
+  ): Promise<T> {
     return new Promise((resolve, reject) => {
-      let unsubscribe = () => {};
       const cleanup = () => {
         unsubscribe();
         signal?.removeEventListener("abort", abort);
@@ -490,32 +571,17 @@ export class Orchestration extends OrchestrationMutations {
       };
       const check = () => {
         try {
-          const sessions = read();
-          const changed = sessions
-            .filter((row) => after[row.id] !== row.event)
-            .map((row) => row.id);
-          const board = boardEvent();
-          const boardChanged = board !== initialBoard;
-          if (
-            changed.length ||
-            boardChanged ||
-            (deadline !== undefined && Date.now() >= deadline)
-          ) {
+          const result = read();
+          if (result) {
             cleanup();
-            for (const id of targets) this.childRead(actor, id);
-            resolve({
-              sessions,
-              changed,
-              ...(board === undefined ? {} : { board: { event: board, changed: boardChanged } }),
-              timedOut: changed.length === 0 && !boardChanged,
-            });
+            resolve(result);
           }
         } catch (error) {
           cleanup();
           reject(error instanceof Error ? error : new ControlError("unavailable"));
         }
       };
-      unsubscribe = this.childEvents.subscribe(check, deadline);
+      const unsubscribe = this.childEvents.subscribe(check, deadline);
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) abort();
       else check();

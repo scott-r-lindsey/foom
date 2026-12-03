@@ -10,6 +10,131 @@ import type { WorkspaceTerminal } from "../../../../src/shared/workspace";
 import type { Handoff } from "../../../../src/shared/handoff";
 import type { PullRequest } from "../../../../src/main/control/forge.d";
 
+import { manifestForgeProvider } from "../../../../src/main/control/forge-interpreter";
+import { githubManifest } from "../../../../src/main/control/forge-manifests";
+
+it("requires a complete green check policy to stop an author or accept a review", async () => {
+  const h = fixture();
+  const head = "a".repeat(40);
+  let published = ["build"];
+  let rules: { type: string }[] = [];
+  const provider = manifestForgeProvider(
+    githubManifest,
+    { host: "github.com", project: "o/r" },
+    () =>
+      Promise.resolve({
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              defaultBranchRef: { name: "main" },
+              p0: {
+                number: 7,
+                headRefName: "child",
+                headRefOid: head,
+                state: "OPEN",
+                isCrossRepository: false,
+                headRepository: { nameWithOwner: "o/r" },
+                mergeable: "MERGEABLE",
+                foomTestMergeCommit: null,
+                foomRequiredCheckPolicy: {
+                  refUpdateRule: null,
+                  branchProtectionRule: {
+                    requiresStatusChecks: true,
+                    requiredStatusChecks: ["build", "verify"].map((context) => ({
+                      context,
+                      app: null,
+                    })),
+                  },
+                  rules: { pageInfo: { hasNextPage: false }, nodes: rules },
+                },
+                commits: {
+                  nodes: [
+                    {
+                      commit: {
+                        oid: head,
+                        statusCheckRollup: {
+                          contexts: {
+                            pageInfo: { hasNextPage: false },
+                            nodes: published.map((context) => ({
+                              __typename: "StatusContext",
+                              context,
+                              isRequired: true,
+                              state: "SUCCESS",
+                            })),
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+      }),
+  );
+  const pr = (await provider.batch?.([{ branch: "child", number: 7 }]))?.get("child");
+  h.setChecks(pr);
+  vi.mocked(h.host.snapshot).mockResolvedValue({ head, digest: "initial" });
+  h.handoff("author");
+  await h.sync();
+  expect(h.host.stop).not.toHaveBeenCalled();
+  expect(h.loop.view("author")).toMatchObject({ phase: "escalated", reason: "checks not green" });
+  expect(pr).toMatchObject({
+    requiredChecks: "pending",
+    board: { requiredChecks: "pending", checks: { passed: 1, pending: 1 } },
+  });
+
+  const recheck = fixture();
+  published = ["build", "verify"];
+  const green = (await provider.batch?.([{ branch: "child", number: 7 }]))?.get("child");
+  const snapshot = { head, digest: "initial" };
+  recheck.setChecks(green);
+  vi.mocked(recheck.host.snapshot).mockResolvedValue(snapshot);
+  vi.mocked(recheck.host.stop).mockImplementation((_id, validate) => {
+    expect(validate(snapshot)).toBe(true);
+    recheck.setChecks(pr);
+    expect(validate(snapshot)).toBe(false);
+    return Promise.resolve("changed");
+  });
+  recheck.handoff("author");
+  await recheck.sync();
+  expect(recheck.host.stop).toHaveBeenCalledOnce();
+  expect(recheck.host.step).not.toHaveBeenCalled();
+
+  rules = [{ type: "WORKFLOWS" }];
+  const uncertain = (await provider.batch?.([{ branch: "child", number: 7 }]))?.get("child");
+  expect(uncertain).toMatchObject({
+    requiredChecks: "unknown",
+    board: { requiredChecks: "success", checks: { passed: 2, pending: 0 } },
+  });
+
+  const author = fixture();
+  author.setChecks(uncertain);
+  vi.mocked(author.host.snapshot).mockResolvedValue(snapshot);
+  author.handoff("author");
+  await author.sync();
+  expect(author.host.stop).not.toHaveBeenCalled();
+  expect(author.loop.view("author")).toMatchObject({
+    phase: "escalated",
+    reason: "checks not green",
+  });
+
+  const reviewer = fixture();
+  reviewer.setChecks(green);
+  vi.mocked(reviewer.host.snapshot).mockResolvedValue(snapshot);
+  await reviewer.authorDone();
+  expect(reviewer.loop.view("author")).toMatchObject({ phase: "reviewing" });
+  reviewer.setChecks(uncertain);
+  await reviewer.reviewed({ verdict: "clean" });
+  expect(reviewer.loop.view("author")).toMatchObject({
+    phase: "escalated",
+    reason: "checks not green",
+  });
+});
+
 const findings = {
   verdict: "findings" as const,
   findings: [

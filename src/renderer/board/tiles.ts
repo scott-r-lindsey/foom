@@ -15,24 +15,38 @@ import type {
   TileRect,
   TileSplit,
 } from "./tiles.d";
-const hideTileControl = { action: "hide", label: "Hide", glyph: "−" } as const;
-const closeTileControl = { action: "close", label: "Close", glyph: "×" } as const;
-const forgetTileControl = { ...closeTileControl, menuLabel: "Forget…" } as const;
-type TileRemovalControl =
-  | typeof hideTileControl
-  | typeof closeTileControl
-  | typeof forgetTileControl;
+type TileRemovalControl = {
+  action: "hide" | "close";
+  label: string;
+  glyph: string;
+  disabledReason: string | undefined;
+};
 
 export function tileRemovalControls(
   row: BoardRow | undefined,
   preview = false,
-): readonly TileRemovalControl[] {
-  if (row?.unavailable && row.exited) return [forgetTileControl];
-  if (preview || row?.startup) return [closeTileControl];
-  if (!row?.exited) return [hideTileControl];
-  if (!row.config && row.kind === "agent" && conversationId(row.conversationId))
-    return [hideTileControl, closeTileControl];
-  return [closeTileControl];
+): readonly [hide: TileRemovalControl, close: TileRemovalControl] {
+  const forget = row?.unavailable && row.exited;
+  let hideReason: string | undefined;
+  if (preview) hideReason = "Hide: previews cannot be hidden";
+  else if (row?.startup) hideReason = "Hide: only started sessions can be hidden";
+  else if (forget) hideReason = "Hide: the host is unavailable";
+  else if (
+    row?.exited &&
+    (row.config || row.kind !== "agent" || !conversationId(row.conversationId))
+  )
+    hideReason = "Hide: only resumable agents can be hidden after exit";
+  const closeReason =
+    preview || row?.startup || row?.exited ? undefined : "Close: stop the session first";
+  return [
+    { action: "hide", label: "Hide", glyph: "−", disabledReason: hideReason },
+    {
+      action: "close",
+      label: forget ? "Forget…" : "Close",
+      glyph: "×",
+      disabledReason: closeReason,
+    },
+  ];
 }
 export const MIN_TILE_COLUMNS = 12;
 const id = () => crypto.randomUUID();

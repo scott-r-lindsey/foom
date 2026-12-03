@@ -708,7 +708,7 @@ for (const { front, queued, sameBoard, checking, background, removeError } of [
           confirm,
           revalidate,
           autoApprove,
-          readSnapshot,
+          approvedSnapshot,
         ) {
           const target = basename(worktree);
           return removeReservedTree.call(
@@ -719,7 +719,10 @@ for (const { front, queued, sameBoard, checking, background, removeError } of [
             confirm,
             revalidate && (() => timed("revalidation", target, revalidate)),
             autoApprove && (() => timed("automatic eligibility", target, autoApprove)),
-            readSnapshot && (() => timed("snapshot revalidation", target, readSnapshot)),
+            approvedSnapshot && {
+              ...approvedSnapshot,
+              read: () => timed("snapshot revalidation", target, approvedSnapshot.read),
+            },
           );
         };
         const git = operations.git;

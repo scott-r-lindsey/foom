@@ -148,7 +148,13 @@ function hook(event) {
 }
 function save(file, value) { writeFileSync(file + '.tmp', JSON.stringify(value)); renameSync(file + '.tmp', file); }
 const whoami = spawnSync(env.FOOM_REMOTE_HELPER, ['--cli','whoami','--json'], { env, encoding: 'utf8' });
-save(${JSON.stringify(record)}, { args, env: Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('FOOM_'))), pid: process.pid, whoami: whoami.stdout });
+const wait = (overrides) => {
+  const { status, stderr } = spawnSync('foom', ['wait-for','--attention','--timeout','0','--json'], { env: {...env, ...overrides}, encoding: 'utf8' });
+  return { status, stderr };
+};
+const deniedWait = wait({ FOOM_REMOTE_TOKEN: 'wrong' });
+const unavailableWait = wait({ FOOM_REMOTE_SOCKET: env.FOOM_REMOTE_SOCKET + '.missing' });
+save(${JSON.stringify(record)}, { args, env: Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('FOOM_'))), pid: process.pid, whoami: whoami.stdout, deniedWait, unavailableWait });
 process.stdout.write('\\x1b[?2004hREMOTE_AGENT_READY\\r\\n');
 hook('UserPromptSubmit');
 process.stdin.setRawMode(true);
@@ -385,6 +391,8 @@ else {
   for (const secret of [id, parentId, parent.controlToken])
     assert.ok(!JSON.stringify(first).includes(secret));
   assert.equal(JSON.parse(first.whoami).role, "child");
+  assert.deepEqual(first.deniedWait, { status: 3, stderr: '{"error":"forbidden"}\n' });
+  assert.deepEqual(first.unavailableWait, { status: 4, stderr: '{"error":"unavailable"}\n' });
   assert.match(
     JSON.parse(first.whoami).guidance,
     /Before stopping when finished, blocked, or CI fails/,

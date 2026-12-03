@@ -60,6 +60,7 @@ export class ControlMcp {
     actor: Principal,
     headers: IncomingHttpHeaders,
     input: unknown,
+    signal?: AbortSignal,
   ): Promise<{ status: number; body?: unknown; sessionId?: string }> {
     this.transport(actor, headers, "POST");
     // MCP schemas permit extension properties. Only selected protocol fields are
@@ -169,15 +170,19 @@ export class ControlMcp {
           throw new ControlError("forbidden");
         if (params["name"] === "wait_for") {
           const fields = ["ids", "after", "timeoutMs"];
-          if (actor.role !== "dispatcher") fields.push("boardAfter");
+          if (actor.role !== "dispatcher") fields.push("boardAfter", "mode", "cursor");
           exact(object(params["arguments"] ?? {}), fields);
         }
-        const value = await this.service.call(actor, {
-          version: 1,
-          instanceId: this.service.instanceId,
-          method: params["name"],
-          params: params["arguments"] ?? {},
-        });
+        const value = await this.service.call(
+          actor,
+          {
+            version: 1,
+            instanceId: this.service.instanceId,
+            method: params["name"],
+            params: params["arguments"] ?? {},
+          },
+          params["name"] === "wait_for" ? signal : undefined,
+        );
         return { status: 200, body: mcpToolResponse(id, value) };
       } catch (error) {
         if (!(error instanceof ControlError) || error.code === "unauthorized") throw error;

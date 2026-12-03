@@ -14,7 +14,12 @@ import {
   forgeValue,
   reduceForgeChecks,
 } from "./forge-mapping";
-import { manifestBatchSize, manifestForgeBatch } from "./forge-manifest-batch";
+import {
+  manifestBatchSize,
+  manifestForgeBatch,
+  readsRequiredCheckPolicy,
+} from "./forge-manifest-batch";
+import { githubStatusApps, type ForgeAppIdentities } from "./forge-required-contexts";
 import { expandForgeArguments, forgeJson } from "./forge-execution";
 
 /** Fixed workflow; ownership and final identity checks cannot be changed by output tables. */
@@ -23,7 +28,10 @@ export function manifestForgeProvider(
   remote: ForgeRemote,
   transport: ForgeTransport,
   defaultBranch?: string,
+  appIdentities: ForgeAppIdentities = new Map(),
+  identityScope = remote.host,
 ): ForgeProvider {
+  const readsPolicy = readsRequiredCheckPolicy(manifest);
   const execute = async (command: ForgeCommand, bindings: ForgeBindings, optionalDisplay = false) =>
     forgeJson(
       await (optionalDisplay
@@ -159,11 +167,22 @@ export function manifestForgeProvider(
   return {
     routedHost: remote.host,
     minimumIntervalMs: manifest.minimumIntervalSeconds * 1000,
+    readsRequiredCheckPolicy: readsPolicy,
     batchSize: (matches) => manifestBatchSize(manifest, remote, matches),
     ...(manifest.operations.batchStatus
       ? ({
           batch: (matches) =>
-            manifestForgeBatch(manifest, remote, transport, matches, defaultBranch),
+            manifestForgeBatch(
+              manifest,
+              remote,
+              transport,
+              matches,
+              defaultBranch,
+              readsPolicy,
+              readsPolicy && manifest.executables.length === 1 && manifest.executables[0] === "gh"
+                ? githubStatusApps(transport, remote.host, appIdentities, identityScope)
+                : undefined,
+            ),
         } satisfies Pick<ForgeProvider, "batch">)
       : {}),
     async resolve(number) {

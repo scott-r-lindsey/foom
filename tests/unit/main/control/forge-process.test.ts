@@ -5,6 +5,7 @@ import { ChildProcess, execFile, spawn } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { access, realpath, stat } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
+import { ForgeOutputLimitError } from "../../../../src/main/control/forge-execution";
 import { executeForge, resolveForgeExecutable } from "../../../../src/main/control/forge-process";
 
 vi.mock("node:child_process", async (original) => {
@@ -105,7 +106,7 @@ it("bounds combined stdout/stderr and handles abort occurring while spawn return
   fixture.stdout.write("x".repeat(128 * 1024));
   fixture.stderr.write("x".repeat(128 * 1024 + 1));
   fixture.stderr.write("extra");
-  await expect(pending).rejects.toThrow("unavailable");
+  await expect(pending).rejects.toBeInstanceOf(ForgeOutputLimitError);
   const controller = new AbortController();
   vi.mocked(spawn).mockImplementation(() => {
     controller.abort();

@@ -334,3 +334,35 @@ it("parses dispatcher inventory and launch arguments with absolute registered pa
     expect(() => command(args)).toThrow("invalid_request");
   }
 });
+
+it("parses attention wait cursors and bounds without child IDs", () => {
+  expect(
+    command([
+      "wait-for",
+      "--attention",
+      "--cursor",
+      "cursor",
+      "--board-after",
+      "board",
+      "--timeout",
+      "25",
+    ]),
+  ).toEqual({
+    method: "wait_for",
+    params: { mode: "attention", cursor: "cursor", boardAfter: "board", timeoutMs: 25000 },
+  });
+  expect(command(["wait-for", "--attention", "--timeout-ms", "0"])).toEqual({
+    method: "wait_for",
+    params: { mode: "attention", timeoutMs: 0 },
+  });
+  for (const args of [
+    ["child", "--attention"],
+    ["--attention", "--attention"],
+    ["--attention", "--until-event"],
+    ["--attention", "--after", "{}"],
+    ["--attention", "--timeout", "31"],
+    ["--attention", "--timeout-ms", "30001"],
+    ["--attention", "--timeout", "1", "--timeout-ms", "1"],
+  ])
+    expect(() => command(["wait-for", ...args])).toThrow("invalid_request");
+});

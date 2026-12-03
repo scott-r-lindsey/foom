@@ -14,6 +14,12 @@ import type { Worktree } from "../../shared/worktrees";
 import type { WorkspaceTerminal } from "../../shared/workspace";
 import type { WorktreeService } from "./worktrees";
 
+/** The full snapshot approved by the main-owned merged cleanup plan. */
+export interface ApprovedCleanupSnapshot {
+  changes: string;
+  read: () => Promise<string>;
+}
+
 export interface CleanupOwnerDependencies {
   checkoutHolds: CheckoutHolds;
   worktrees: Pick<
@@ -51,7 +57,7 @@ export interface CleanupOwnerDependencies {
     revalidate?: () => void | Promise<void>,
     retainBranchLock?: (release: () => void) => void,
     autoApprove?: () => Promise<boolean>,
-    readSnapshot?: () => Promise<string>,
+    approvedSnapshot?: ApprovedCleanupSnapshot,
     parentHold?: CheckoutHold,
   ) => Promise<boolean>;
   terminals: () => readonly WorkspaceTerminal[];
@@ -459,25 +465,32 @@ export class CleanupOwner {
     ) => Promise<boolean>,
     revalidate?: () => void | Promise<void>,
     autoApprove?: () => Promise<boolean>,
-    readSnapshot?: () => Promise<string>,
+    approvedSnapshot?: ApprovedCleanupSnapshot,
   ): Promise<boolean> {
     const entry = { repository, worktree, branch };
     const review = this.deps.worktrees.reviewIdentity(repository, worktree) !== undefined;
     const identity = await this.deps.worktrees.removalIdentity(entry.repository, entry.worktree);
     const readChanges =
-      readSnapshot ?? (() => this.deps.worktrees.changes(repository, worktree, identity, "latin1"));
-    let changes = await readChanges();
+      approvedSnapshot?.read ??
+      (() => this.deps.worktrees.changes(repository, worktree, identity, "latin1"));
+    let changes = approvedSnapshot?.changes ?? (await readChanges());
     let automatic = changes === "" && (await autoApprove?.()) === true;
     const present = (automatic = false) => {
       const name = entry.branch ?? entry.worktree;
-      if (readSnapshot) return confirm(name, changes);
+      if (approvedSnapshot) return confirm(name, changes);
       const status = removalStatus(changes);
       return confirm(name, status.changes, automatic, status.fileCount);
     };
     if (!(await present(automatic))) return false;
+    if (approvedSnapshot && (await readChanges()) !== changes)
+      throw new KeptWorktree("worktree changed");
     await revalidate?.();
-    if (!automatic && (await readChanges()) !== changes) throw new RemovalError("changes_changed");
+    if (!approvedSnapshot && !automatic && (await readChanges()) !== changes)
+      throw new RemovalError("changes_changed");
     const entries = this.deps.terminals().filter((item) => item.worktree === entry.worktree);
+    // Merge proof can await a forge lookup. Check again before stopping sessions.
+    if (approvedSnapshot && entries.length > 0 && (await readChanges()) !== changes)
+      throw new KeptWorktree("worktree changed");
     for (const item of entries) {
       if (item.remote) {
         const host = item.placement?.kind === "remote" ? item.placement.host : undefined;
@@ -496,8 +509,14 @@ export class CleanupOwner {
       await this.deps.stop(item.id);
       await this.deps.exited(item.id, -1);
     }
-    await revalidate?.();
-    if (!automatic && (await readChanges()) !== changes) throw new RemovalError("changes_changed");
+    // Group cleanup already checked the approved snapshot before stopping
+    // sessions. Repeat that pass if there was session work to settle.
+    const recheckAfterSessions = !approvedSnapshot || entries.length > 0;
+    if (recheckAfterSessions) {
+      await revalidate?.();
+      if (!automatic && (await readChanges()) !== changes)
+        throw new RemovalError("changes_changed");
+    }
     // Automatic approval awaits another policy check below. Ordinary confirmation
     // has no intervening work before the final revalidation, so do it only once.
     if (automatic) await revalidate?.();
@@ -508,13 +527,13 @@ export class CleanupOwner {
       await revalidate?.();
       if ((await readChanges()) !== changes) throw new RemovalError("changes_changed");
     }
-    await revalidate?.();
+    if (recheckAfterSessions) await revalidate?.();
     const release = await this.deps.prepareWorktreeRemoval?.(entry.worktree);
     try {
       await this.deps.worktrees.removeWorktree(
         entry.repository,
         entry.worktree,
-        readSnapshot
+        approvedSnapshot
           ? changes.split("\0").some((entry) => entry.startsWith("?? "))
           : changes.length > 0,
         identity,
@@ -701,8 +720,6 @@ export class CleanupOwner {
               throw new KeptWorktree("worktree changed");
             const reason = this.sessionSkip(tree.path);
             if (reason) throw new KeptWorktree(reason);
-            // Snapshot comparisons belong to the removal owner, after async proof
-            // work and at the final service boundary. Do not duplicate them here.
             // Re-read forge hints and local evidence; the displayed plan alone
             // never authorizes a later deletion.
             if (!(await this.deps.worktrees.mergedCommit(repository, current, base)))
@@ -711,12 +728,8 @@ export class CleanupOwner {
           await this.deps.withWorktreeRemoval(
             repository,
             tree.path,
-            // The run is already approved; removeTree revalidates immediately
-            // after this callback and again around terminal shutdown and removal.
-            (_branch, currentChanges) => {
-              if (currentChanges !== changes) throw new KeptWorktree("worktree changed");
-              return Promise.resolve(true);
-            },
+            // The trusted checklist already approved the captured snapshot.
+            () => Promise.resolve(true),
             revalidate,
             tree.branch === null
               ? undefined
@@ -724,7 +737,7 @@ export class CleanupOwner {
                   releases.add(release);
                 },
             undefined,
-            readSnapshot,
+            { changes, read: readSnapshot },
           );
         },
       });

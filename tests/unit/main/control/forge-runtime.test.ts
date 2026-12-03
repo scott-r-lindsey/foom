@@ -228,6 +228,8 @@ it.each(["legacy", "manifest"])("matches recorded tracking fixtures through %s",
       headRefOid: head,
       state: "OPEN",
       title: "Recorded fixture",
+      mergeable: "MERGEABLE",
+      foomTestMergeCommit: null,
       headRepository: { nameWithOwner: "cli/cli" },
       isCrossRepository: fork,
       commits: forgeValue(rollup, ["data", "node", "commits"]),
@@ -288,7 +290,7 @@ it.each(["legacy", "manifest"])("matches recorded tracking fixtures through %s",
     number,
     headSha: head,
     state: "OPEN",
-    requiredChecks: "none",
+    requiredChecks: mode === "manifest" ? "unknown" : "none",
     ...(mode === "manifest"
       ? {
           checksMeaning: "required",
@@ -312,6 +314,101 @@ it.each(["legacy", "manifest"])("matches recorded tracking fixtures through %s",
       `https://github.com/cli/cli/pull/${String(number)}`,
     );
   expect(reads).toBeGreaterThan(1);
+});
+
+it("shares verified App identities across provider samples and retires them on identity changes", async () => {
+  const h = harness(0);
+  const head = "a".repeat(40);
+  let botId = "bot-original";
+  let appId = 43;
+  const appReads = vi.fn();
+  vi.mocked(executeForge).mockImplementation((_exe, args) => {
+    if (args[0] === "auth") return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+    if (args[1] === "/apps/fixture") {
+      appReads();
+      return Promise.resolve({
+        code: 0,
+        stdout: JSON.stringify({ id: appId, slug: "fixture" }),
+        stderr: "",
+      });
+    }
+    return Promise.resolve({
+      code: 0,
+      stderr: "",
+      stdout: JSON.stringify({
+        data: {
+          repository: {
+            defaultBranchRef: { name: "main" },
+            p0: {
+              number: 42,
+              headRefName: "feature",
+              headRefOid: head,
+              state: "OPEN",
+              headRepository: { nameWithOwner: "cli/cli" },
+              isCrossRepository: false,
+              foomRequiredCheckPolicy: {
+                refUpdateRule: null,
+                branchProtectionRule: null,
+                rules: {
+                  pageInfo: { hasNextPage: false },
+                  nodes: [
+                    {
+                      type: "REQUIRED_STATUS_CHECKS",
+                      parameters: {
+                        requiredStatusChecks: [{ context: "verify", integrationId: 43 }],
+                      },
+                    },
+                  ],
+                },
+              },
+              mergeable: "MERGEABLE",
+              foomTestMergeCommit: null,
+              commits: {
+                nodes: [
+                  {
+                    commit: {
+                      oid: head,
+                      statusCheckRollup: {
+                        contexts: {
+                          pageInfo: { hasNextPage: false },
+                          nodes: [
+                            {
+                              __typename: "StatusContext",
+                              context: "verify",
+                              isRequired: true,
+                              state: "SUCCESS",
+                              creator: { __typename: "Bot", id: botId, login: "fixture[bot]" },
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    });
+  });
+  const sample = async () => {
+    const provider = await h.runtime.provider(remote, getContext);
+    return (await provider?.batch?.([{ branch: "feature", number: 42 }]))?.get("feature");
+  };
+  expect((await sample())?.requiredChecks).toBe("success");
+  expect((await sample())?.requiredChecks).toBe("success");
+  expect(appReads).toHaveBeenCalledTimes(1);
+  botId = "bot-replacement";
+  appId = 44;
+  expect((await sample())?.requiredChecks).toBe("pending");
+  appId = 43;
+  h.identity("executable-2");
+  expect((await sample())?.requiredChecks).toBe("success");
+  expect(appReads).toHaveBeenCalledTimes(3);
+  h.runtime.invalidate();
+  expect((await sample())?.requiredChecks).toBe("success");
+  expect(appReads).toHaveBeenCalledTimes(4);
 });
 
 it("fails closed when main cannot capture context or discover the login PATH", async () => {

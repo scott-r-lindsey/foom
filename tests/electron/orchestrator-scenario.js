@@ -1935,13 +1935,11 @@ process.stdout.write("FOOM_AGENT_READY`,
         await expect(parentTile).toBeVisible();
         await page.getByRole("button", { name: "Dismiss", exact: true }).click();
       }
-      const openParentMenu = () =>
-        parentRow
-          .locator(":scope > .board-row")
-          .getByRole("button", { name: /^Actions for/ })
-          .click();
+      const parentActions = parentRow
+        .locator(":scope > .board-row")
+        .getByRole("button", { name: /^Actions for/ });
       if (phase === "resume-revoked") {
-        await openParentMenu();
+        await parentActions.click();
         await expect(page.getByRole("menuitem", { name: "Revoke orchestrator" })).toBeVisible();
         await page.screenshot({
           path: evidencePath("1081-exited-revoke.png"),
@@ -1956,8 +1954,10 @@ process.stdout.write("FOOM_AGENT_READY`,
               )?.orchestration?.restoreOnResume,
           )
           .toBeUndefined();
+        // Revocation can publish before the action finishes and closes the pinned menu.
+        await expect(parentActions).toHaveAttribute("aria-expanded", "false");
       }
-      await openParentMenu();
+      await parentActions.click();
       if (phase === "resume-revoked")
         await expect(page.getByRole("menuitem", { name: "Revoke orchestrator" })).toHaveCount(0);
       await page.getByRole("menuitem", { name: /^Resume conversation/ }).click();
@@ -2173,8 +2173,6 @@ process.stdout.write("FOOM_AGENT_READY`,
       const summary = "CI failed. <img src=x onerror=alert(1)>\n**Plain child-authored text**";
       const file = path.join(root, "handoff.txt");
       await writeFile(file, summary);
-      const state = (await call(parent.controlToken, "session_state", { id: childId })).body.result;
-      const waitDeadline = Date.now() + deadline(30000);
       const execFile = require("node:util").promisify(require("node:child_process").execFile);
       const cli = async (credential, args) => {
         const { stdout } = await execFile("foom", [...args, "--json"], {
@@ -2188,20 +2186,16 @@ process.stdout.write("FOOM_AGENT_READY`,
         });
         return JSON.parse(stdout).result;
       };
-      const waitFrom = async (revision) => ({
-        body: {
-          result: await cli(parent, [
-            "wait-for",
-            childId,
-            "--until-event",
-            "--after",
-            JSON.stringify({ [childId]: revision }),
-            "--timeout",
-            "30",
-          ]),
-        },
+      const initial = await handoffMcp("tools/call", {
+        name: "wait_for",
+        arguments: { mode: "attention", timeoutMs: 0 },
       });
-      const waiting = waitFrom(state.revision);
+      assert.equal(initial.isError, false);
+      assert.ok(initial.structuredContent.events.every((event) => event.kind !== "handoff"));
+      const waitFrom = (cursor) =>
+        cli(parent, ["wait-for", "--attention", "--cursor", cursor, "--timeout", "8"]);
+      const waiting = waitFrom(initial.structuredContent.cursor);
+      const waitDeadline = Date.now() + deadline(30000);
       const report = await cli(child, [
         "handoff",
         "--status",
@@ -2219,20 +2213,24 @@ process.stdout.write("FOOM_AGENT_READY`,
         (await call(parent.controlToken, "session_state", { id: childId })).body.result.handoff,
         { seq: 1, status: "failed" },
       );
-      let woke = (await waiting).body.result;
-      // Startup output and settled verdicts also change the revision. A wait
-      // resolved before the report was accepted keeps that earlier snapshot.
-      while (woke.sessions[0].handoff === undefined) {
-        context.diagnostic(`Pre-handoff wait snapshot: ${JSON.stringify(woke)}`);
-        assert.equal(woke.timedOut, false);
-        assert.deepEqual(woke.changed, [childId]);
+      let woke = await waiting;
+      while (woke.events.every((event) => event.kind !== "handoff")) {
         assert.ok(Date.now() < waitDeadline, "Handoff was not observed before the wait deadline");
-        woke = (await waitFrom(woke.sessions[0].revision)).body.result;
+        woke = await waitFrom(woke.cursor);
       }
       assert.equal(woke.timedOut, false);
-      assert.deepEqual(woke.changed, [childId]);
-      assert.deepEqual(woke.sessions[0].handoff, { seq: 1, status: "failed" });
-      assert.ok(!JSON.stringify(woke).includes(summary));
+      assert.deepEqual(
+        woke.events.filter((event) => event.kind === "handoff"),
+        [{ id: childId, kind: "handoff", reason: "failed", seq: 1 }],
+      );
+      assert.ok(!JSON.stringify(woke).includes("Plain child-authored text"));
+      assert.ok(!JSON.stringify(woke).includes("https://example.com/pull/514"));
+      const caughtUp = await handoffMcp("tools/call", {
+        name: "wait_for",
+        arguments: { mode: "attention", cursor: woke.cursor, timeoutMs: 0 },
+      });
+      assert.equal(caughtUp.isError, false);
+      assert.ok(caughtUp.structuredContent.events.every((event) => event.kind !== "handoff"));
       // The original MCP connection can use the previously cached tool after elevation.
       const pulled = await handoffMcp("tools/call", {
         name: "read_handoff",
@@ -2240,6 +2238,11 @@ process.stdout.write("FOOM_AGENT_READY`,
       });
       assert.equal(pulled.isError, false);
       assert.equal(pulled.structuredContent.summary, summary);
+      const afterRead = await call(parent.controlToken, "wait_for", {
+        mode: "attention",
+        timeoutMs: 0,
+      });
+      assert.ok(afterRead.body.result.events.every((event) => event.kind !== "handoff"));
       assert.equal((await cli(parent, ["read-handoff", childId, "--seq", "1"])).summary, summary);
       const row = page.locator(`[data-drag-session="${childId}"]`);
       await expect(row.locator(".session-handoff")).toHaveText("■ failed");

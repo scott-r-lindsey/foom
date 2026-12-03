@@ -50,6 +50,7 @@ import type { ControlRuntime } from "../control/runtime";
 import { locationId } from "../control/metadata";
 import type { ControlLaunch } from "../control/types";
 import { CleanupOwner } from "./cleanup-owner";
+import type { ApprovedCleanupSnapshot } from "./cleanup-owner";
 import { ExecutionOwner } from "./execution-owner";
 import type { homeShellFacts } from "./home-shell";
 import { SessionLifecycle } from "./session-lifecycle";
@@ -978,7 +979,7 @@ export class WorkspaceContext {
     revalidate?: () => void | Promise<void>,
     retainBranchLock?: (release: () => void) => void,
     autoApprove?: () => Promise<boolean>,
-    readSnapshot?: () => Promise<string>,
+    approvedSnapshot?: ApprovedCleanupSnapshot,
     parentHold?: CheckoutHold,
   ): Promise<boolean> {
     if (worktree.startsWith("/foom-remote/")) {
@@ -1041,7 +1042,7 @@ export class WorkspaceContext {
         confirm,
         revalidate,
         autoApprove,
-        readSnapshot,
+        approvedSnapshot,
       );
       return removed;
     } finally {

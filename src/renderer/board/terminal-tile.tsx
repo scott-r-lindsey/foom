@@ -11,7 +11,15 @@ import { TerminalMenu } from "../terminal/terminal-menu";
 import type { TerminalContextMenu } from "../terminal/terminal-view-source.d";
 import { SpaceMenu, TileMenu } from "./tile-menu";
 import { AgentBadge } from "./agent-badge";
-import { use, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { CSSProperties } from "react";
 import type { BoardSource } from "./board-source.d";
 import type { BoardRow } from "./board.d";
@@ -228,8 +236,21 @@ export function Tile({
   const occupied = Boolean(row || preview);
   const hasHeaderArt = Boolean(use(ThemeArtContext)?.slots["tile-header"]?.length);
   const removalControls = tileRemovalControls(row, Boolean(preview));
-  // Preserve the primary button's focus when Hide becomes Close on exit.
-  const [primaryRemoval] = removalControls;
+  const [hideControl, closeControl] = removalControls;
+  const hideRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  // Keep keyboard focus on the available removal action through startup and exit.
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (hideControl.disabledReason && !closeControl.disabledReason && active === hideRef.current)
+      closeRef.current?.focus();
+    else if (
+      closeControl.disabledReason &&
+      !hideControl.disabledReason &&
+      active === closeRef.current
+    )
+      hideRef.current?.focus();
+  }, [hideControl.disabledReason, closeControl.disabledReason]);
   const exitStatus = row?.exited
     ? row.recipe
       ? row.exitCode === 0
@@ -593,16 +614,6 @@ export function Tile({
             </button>
           </div>
           <div className="tile-controls">
-            <button
-              type="button"
-              aria-label={maximized ? "Restore tile" : "Maximize tile"}
-              title={maximized ? "Restore tile" : "Maximize tile"}
-              onClick={() => {
-                action("maximize");
-              }}
-            >
-              □
-            </button>
             {preview && (navigation.back || navigation.forward) && (
               <>
                 <button
@@ -643,15 +654,33 @@ export function Tile({
                 </svg>
               </button>
             )}
+            <button
+              type="button"
+              aria-label={maximized ? "Restore tile" : "Maximize tile"}
+              title={maximized ? "Restore tile" : "Maximize tile"}
+              onClick={() => {
+                action("maximize");
+              }}
+            >
+              □
+            </button>
             {removalControls.map((control) => (
               <button
-                key={control === primaryRemoval ? "primary-removal" : "secondary-removal"}
+                key={control.action}
+                ref={control.action === "hide" ? hideRef : closeRef}
                 type="button"
-                data-removal={control.action}
                 aria-label={control.label}
-                title={control.label}
+                aria-disabled={Boolean(control.disabledReason) || undefined}
+                tabIndex={control.disabledReason ? -1 : undefined}
+                title={control.disabledReason ?? control.label}
+                onPointerDown={(event) => {
+                  if (control.disabledReason) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }
+                }}
                 onClick={() => {
-                  action(control.action);
+                  if (!control.disabledReason) action(control.action);
                 }}
               >
                 {control.glyph}

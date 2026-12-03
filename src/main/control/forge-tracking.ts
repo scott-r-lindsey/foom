@@ -7,7 +7,9 @@ import { lstat, readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { atomicPrivate, privateDirectory, verifyPrivate } from "../../node-common/private-files";
 import { forgeBranch, forgeWebUrl, pullRequest } from "./forge";
+import { ForgeOutputLimitError } from "./forge-execution";
 import type {
+  AttentionCheckObservation,
   ForgeInspection,
   ForgeMatch,
   ForgeProvider,
@@ -31,9 +33,12 @@ interface Entry extends ForgeWorktree {
   decisionSuperseded?: true;
   readonly observationWaiters: Map<symbol, number>;
   followUp?: boolean;
+  batchLimit?: number;
+  batchOutputLimited?: true;
   remote?: string;
   number?: number;
   pr?: PullRequest;
+  conclusionSet?: string;
   available: boolean;
   failures: number;
   due: number;
@@ -211,12 +216,13 @@ export class ForgeTracking {
       if (!remote) throw new ControlError("pr_binding_unresolved");
       const head = entry.inspectedHead;
       const provider = await this.provider(remote, () => this.context([entry], remote, new Set()));
-      const resolved = await provider?.resolve?.(number);
+      if (!provider?.resolve) throw new ControlError("pr_binding_unresolved");
+      const resolved = await provider.resolve(number);
       if (!resolved) throw new ControlError("pr_binding_unresolved");
       if (resolved.state !== "OPEN") throw new ControlError("pr_not_open");
       if (!resolved.sameRepository) throw new ControlError("pr_from_fork");
       if (!forgeBranch(resolved.branch)) throw new ControlError("invalid_branch");
-      const pr = pullRequest(await provider?.lookup(resolved.branch, number));
+      const pr = pullRequest(await provider.lookup(resolved.branch, number));
       if (!pr || pr.number !== number || pr.state !== "OPEN" || head !== pr.headSha)
         throw new ControlError("pr_binding_unresolved");
       if (
@@ -237,14 +243,16 @@ export class ForgeTracking {
         ...entry,
         prBranch: resolved.branch,
         number,
-        pr,
+        pr: provider.readsRequiredCheckPolicy ? { ...pr, requiredChecks: "unknown" } : pr,
         remote,
         available: true,
+        failures: 0,
         refresh: entry.refresh + 1,
         due: 0,
       };
       delete bound.board;
       delete bound.routedHost;
+      delete bound.batchOutputLimited;
       this.entries.set(path, bound);
       this.changed(bound);
       await this.save();
@@ -270,6 +278,9 @@ export class ForgeTracking {
       delete entry.binding;
       delete entry.restored;
       delete entry.followUp;
+      delete entry.batchLimit;
+      delete entry.batchOutputLimited;
+      entry.failures = 0;
       entry.due = 0;
     }
     this.changed();
@@ -338,6 +349,9 @@ export class ForgeTracking {
       (entry.binding !== undefined && entry.binding !== provider.binding) ||
       (entry.restored && entry.binding === undefined && !provider.acceptLegacyBinding)
     ) {
+      delete entry.batchLimit;
+      delete entry.batchOutputLimited;
+      entry.failures = 0;
       delete entry.number;
       delete entry.prBranch;
       delete entry.pr;
@@ -358,7 +372,7 @@ export class ForgeTracking {
     for (const entry of this.entries.values()) {
       // An older read must not replace this requested refresh with its next cadence.
       entry.refresh++;
-      entry.due = 0;
+      if (!entry.batchOutputLimited) entry.due = 0;
     }
     this.changed();
     this.schedule();
@@ -383,7 +397,7 @@ export class ForgeTracking {
     const entry = this.entries.get(path);
     if (!entry || (!this.enabled && !entry.orchestrator)) return;
     entry.refresh++;
-    entry.due = 0;
+    if (!entry.batchOutputLimited) entry.due = 0;
     void this.poll();
   }
 
@@ -542,6 +556,19 @@ export class ForgeTracking {
       : undefined;
   }
 
+  /** Attention reports a red result after the required checks have finished. */
+  readAttentionChecks(
+    repository: string,
+    path: string,
+  ): (PullRequest & AttentionCheckObservation) | undefined {
+    const pr = this.readSettled(repository, path);
+    if (!pr) return undefined;
+    const conclusionSet = this.entries.get(path)?.conclusionSet;
+    if (conclusionSet !== undefined) return { ...pr, conclusionSet };
+    // An observed failure alone cannot establish that all required checks finished.
+    return pr.requiredChecks === "failure" ? { ...pr, requiredChecks: "unknown" } : pr;
+  }
+
   /** Register local interest only; never schedules a read. Cancellation is idempotent. */
   waitForRead(repository: string, path: string, after: number): () => void {
     const entry = this.entries.get(path);
@@ -648,6 +675,7 @@ export class ForgeTracking {
             );
             delete entry.decisionSuperseded;
             entry.pr = pr;
+            delete entry.conclusionSet;
             entry.observation = observation;
             entry.remote = remote;
             entry.failures = 0;
@@ -692,7 +720,8 @@ export class ForgeTracking {
         this.entries.get(entry.path) === entry &&
         entry.repository === repository &&
         (entry.orchestrator || this.enabled) &&
-        !this.remoteRetryDeferred(entry),
+        !this.remoteRetryDeferred(entry) &&
+        (!entry.batchOutputLimited || entry.due <= this.now()),
     );
     const rows: Entry[] = [];
     for (const entry of candidates) {
@@ -709,6 +738,9 @@ export class ForgeTracking {
         continue;
       }
       if (entry.remote !== undefined && entry.remote !== remote) {
+        delete entry.batchLimit;
+        delete entry.batchOutputLimited;
+        entry.failures = 0;
         delete entry.number;
         delete entry.prBranch;
         delete entry.pr;
@@ -749,15 +781,35 @@ export class ForgeTracking {
       );
     }
     const requests = [...byBranch.values()];
-    const size = provider.batchSize?.(requests) ?? requests.length;
+    const size = Math.min(
+      provider.batchSize?.(requests) ?? requests.length,
+      ...rows.map((entry) => entry.batchLimit ?? requests.length),
+    );
     const matches = requests.slice(0, Math.max(1, size));
     const keys = new Set(matches.map((request) => request.branch));
     const selected = rows.filter((entry) => keys.has(entry.prBranch ?? entry.branch));
     const revisions = new Map(rows.map((entry) => [entry, entry.refresh]));
     const heads = new Map(rows.map((entry) => [entry, entry.inspectedHead]));
     const observation = ++this.observation;
-    const result = await provider.batch?.(matches).catch(() => undefined);
+    const sample = await provider
+      .batch?.(matches)
+      .catch((error: unknown) => (error instanceof ForgeOutputLimitError ? error : undefined));
+    const outputLimited = sample instanceof ForgeOutputLimitError;
+    const result = outputLimited ? undefined : sample;
     if (this.stopped() || generation !== this.generation || this.pauses.size > 0) return;
+    if (outputLimited && matches.length > 1) {
+      // Keep the current due order and try a smaller prefix on the next serial tick.
+      const limit = Math.floor(matches.length / 2);
+      for (const entry of rows) entry.batchLimit = limit;
+      let invalidated = false;
+      for (const entry of selected) {
+        if (this.entries.get(entry.path) !== entry || !entry.available) continue;
+        entry.available = false;
+        invalidated = true;
+      }
+      if (invalidated) this.changed();
+      return;
+    }
     const remaining = rows.filter((entry) => !selected.includes(entry) && entry.available);
     const running =
       result &&
@@ -776,14 +828,23 @@ export class ForgeTracking {
               entry.pr.requiredChecks === "unknown"),
         ));
     const hasMatches = result && (result.size > 0 || remaining.some((entry) => entry.pr));
-    // A failed chunk is a failed repository read. Preserve the shared backoff and
-    // hide every stale observation instead of letting a due suffix retry next tick.
-    const failures = result ? 0 : Math.min(Math.max(...rows.map((entry) => entry.failures)) + 1, 5);
-    for (const entry of rows) entry.failures = failures;
-    for (const entry of result ? selected : rows) {
+    // A singleton that cannot fit must not starve other PRs. Other failures
+    // retain repository-wide backoff and hide every stale observation.
+    const affected = outputLimited ? selected : rows;
+    const batchRetryAt =
+      !result && !outputLimited
+        ? this.now() +
+          Math.max(
+            provider.minimumIntervalMs ?? 0,
+            ...rows.map((row) => forgeDelay(row.failures + 1)),
+          )
+        : undefined;
+    for (const entry of result ? selected : affected) {
       if (this.entries.get(entry.path) !== entry || (!this.enabled && !entry.orchestrator))
         continue;
-      const previous = entry.available ? JSON.stringify([entry.pr, entry.board]) : undefined;
+      const previous = entry.available
+        ? JSON.stringify([entry.pr, entry.board, entry.conclusionSet])
+        : undefined;
       const valid =
         !entry.remoteCheckout ||
         ((await this.inspect(entry, entry.orchestrator).catch(() => undefined)) === remote &&
@@ -794,6 +855,13 @@ export class ForgeTracking {
         this.entries.get(entry.path) !== entry
       )
         continue;
+      if (result && valid) {
+        entry.failures = 0;
+        delete entry.batchOutputLimited;
+      } else if (!result) {
+        entry.failures = Math.min(entry.failures + 1, 5);
+        if (outputLimited) entry.batchOutputLimited = true;
+      }
       const pr = valid ? result?.get(entry.prBranch ?? entry.branch) : undefined;
       const old = entry.board;
       const oldHead = entry.pr?.headSha;
@@ -809,8 +877,10 @@ export class ForgeTracking {
           observation,
         );
         delete entry.decisionSuperseded;
-        const { board, ...metadata } = pr;
+        const { board, conclusionSet, ...metadata } = pr;
         entry.pr = metadata;
+        if (conclusionSet !== undefined) entry.conclusionSet = conclusionSet;
+        else delete entry.conclusionSet;
         entry.observation = observation;
         entry.board = board;
         if (provider.routedHost === undefined) delete entry.routedHost;
@@ -818,17 +888,24 @@ export class ForgeTracking {
       }
       entry.remote = remote;
       entry.due =
+        batchRetryAt ??
         this.now() +
-        (discovered
-          ? 1000
-          : Math.max(
-              provider.minimumIntervalMs ?? 0,
-              !result ? forgeDelay(entry.failures) : running ? 20000 : hasMatches ? 120000 : 600000,
-            ));
+          (discovered
+            ? 1000
+            : Math.max(
+                provider.minimumIntervalMs ?? 0,
+                !result
+                  ? forgeDelay(entry.failures)
+                  : running
+                    ? 20000
+                    : hasMatches
+                      ? 120000
+                      : 600000,
+              ));
       const refresh = revisions.get(entry) ?? -1;
       const refreshed = entry.sampledRefresh !== refresh && refresh === entry.refresh;
       entry.sampledRefresh = refresh;
-      if (entry.refresh !== refresh) entry.due = 0;
+      if (entry.refresh !== refresh && !entry.batchOutputLimited) entry.due = 0;
       if (
         pr &&
         old &&
@@ -842,7 +919,9 @@ export class ForgeTracking {
         pr.board.checks.passed + pr.board.checks.failed > 0
       )
         this.onCompleted?.(entry, pr.board);
-      const current = entry.available ? JSON.stringify([entry.pr, entry.board]) : undefined;
+      const current = entry.available
+        ? JSON.stringify([entry.pr, entry.board, entry.conclusionSet])
+        : undefined;
       const settled = this.settleWaiters(entry);
       if (settled || refreshed || previous !== current || decisionWatched || (superseded && pr))
         this.changed(entry);
