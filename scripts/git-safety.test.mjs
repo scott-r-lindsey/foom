@@ -9,6 +9,11 @@ import { gitSync, gitEnvironment } from "../tests/helpers/git.js";
 const guard = resolve("scripts/pre-commit.mjs");
 const setup = resolve("tests/helpers/setup.js");
 const helper = resolve("tests/helpers/git.js");
+const { packageManager } = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+);
+assert.match(packageManager, /^pnpm@\d+\.\d+\.\d+$/, "repository must pin pnpm");
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "foom-git-safety-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -93,15 +98,23 @@ for (const kind of ["ordinary", "linked", "bare-linked"]) {
           ? `require(${JSON.stringify(helper)}).gitSync(['config', '--file', ${JSON.stringify(config)}, 'core.${action}', ${JSON.stringify(action === "bare" ? (kind === "bare-linked" ? "false" : "true") : join(root, "missing"))}]); process.exit(7);`
           : `if (Object.keys(process.env).some(k => k.startsWith('GIT_'))) process.exit(9); process.exit(${action === "fail" ? 7 : 0});`;
       writeFileSync(join(cwd, "check.cjs"), code);
+      const manifest = join(cwd, "package.json");
       writeFileSync(
-        join(cwd, "package.json"),
-        JSON.stringify({ scripts: { check: "node check.cjs" } }),
+        manifest,
+        JSON.stringify({ packageManager, scripts: { check: "node check.cjs" } }),
+      );
+      assert.equal(
+        JSON.parse(readFileSync(manifest, "utf8")).packageManager,
+        packageManager,
+        "pre-commit fixture must pin the repository's pnpm version",
       );
       const gitDir = gitSync(["rev-parse", "--absolute-git-dir"], { cwd }).toString().trim();
       const result = spawnSync(process.execPath, [guard], {
         cwd,
         env: {
           ...process.env,
+          COREPACK_ENABLE_NETWORK: "0",
+          COREPACK_DEFAULT_TO_LATEST: "0",
           GIT_DIR: gitDir,
           GIT_INDEX_FILE: join(gitDir, "index"),
           GIT_PREFIX: "",
