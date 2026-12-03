@@ -23,7 +23,7 @@ import { interfaceThemeSource, resolveInterfaceTheme } from "../../shared/interf
 import { builtinAgent } from "../../shared/providers/catalog";
 import type { Settings } from "../../shared/setup";
 import { isUserThemeId } from "../../shared/theme-validation";
-import { loginPath } from "../agents/agents";
+import { invalidateLoginPath, loginPath } from "../agents/agents";
 import { bypassConsentIdentity } from "../agents/default-arguments";
 import { providerRevision, replaceConfigProviders } from "../agents/providers/registry";
 import { configPart } from "../config/approval";
@@ -639,6 +639,10 @@ export function runApplication() {
     // Do not initialize persistence, sessions, IPC, or shutdown writers in the loser.
     app.quit();
   } else {
+    const unsubscribePath = viewChanges.subscribe((views) => {
+      if (views.has("settings") || views.has("environment")) invalidateLoginPath();
+    });
+    app.once("will-quit", unsubscribePath);
     app.on("before-quit", (event) => {
       if (!quitting) {
         event.preventDefault();
@@ -748,9 +752,13 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
       });
     },
     onStatus: wiring.configStatusChanged,
+    onThemeFilesChanged: () => {
+      wiring.themes.filesChanged();
+    },
     onActiveThemeChanged: wiring.themesChanged,
-    loadThemeBitmaps: (parsed, previous, signal) => bitmaps.load(parsed, previous, signal),
-    verifyArtworkWarnings: (sources) => bitmaps.verifyWarnings(sources),
+    loadThemeBitmaps: (folder, parsed, previous, signal) =>
+      bitmaps.load(folder, parsed, previous, signal),
+    verifyArtworkWarnings: (folder, sources) => bitmaps.verifyWarnings(folder, sources),
     onArtworkWarningsChanged: () => {
       void wiring.themes.reload();
     },
@@ -764,6 +772,7 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
     wiring.themesChanged,
     (file, text, theme) => wiring.config.reviewTheme(file, text, theme),
     () => wiring.config.activePalette(),
+    { watchFiles: false },
   );
   wiring.disposeThemes = () => {
     wiring.themes.dispose();

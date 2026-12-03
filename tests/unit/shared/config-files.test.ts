@@ -14,10 +14,10 @@ import { ansiNames, terminalThemes } from "../../../src/shared/terminal-themes";
 import { parseSettingsPatch } from "../../../src/main/setup/settings";
 const allowed = {
   panelColor: "plain",
-  interfaceTheme: "user:custom.json",
+  interfaceTheme: "user:custom",
   interfaceScale: 120,
   terminalFontSize: 16,
-  terminalTheme: "user:terminal.json",
+  terminalTheme: "user:terminal",
   sound: DEFAULT_SOUND,
   agents: { claude: false, codex: true, agy: false },
   hooks: false,
@@ -233,7 +233,7 @@ test.each([
   [{ colorMode: "dark" }, "eclipse-dark"],
   [{ interfaceTheme: "follow" }, "follow"],
   [{ interfaceTheme: "moonlight", colorMode: "dark" }, "moonlight"],
-  [{ interfaceTheme: "user:night.json", colorMode: "light" }, "user:night.json"],
+  [{ interfaceTheme: "user:night", colorMode: "light" }, "user:night"],
 ])("migrates legacy appearance %j without changing the look", (legacy, expected) => {
   const parsed = parseSettingsFile(JSON.stringify({ kind: "settings", ...legacy }));
   expect(parsed).toEqual({ interfaceTheme: expected });
@@ -247,7 +247,7 @@ test.each([
   "solarized-light",
   "solarized-dark",
   "dracula",
-  "user:term.json",
+  "user:term",
 ])("retains terminal choice %s (follow is now Default)", (terminalTheme) => {
   expect(parseSettingsFile(JSON.stringify({ kind: "settings", terminalTheme }))).toEqual({
     terminalTheme,
@@ -257,7 +257,7 @@ test.each([
 test.each([null, false, 1, {}, [], "auto"])(
   "rejects invalid legacy color mode %j even with a fixed theme",
   (colorMode) => {
-    for (const interfaceTheme of ["follow", "moonlight", "user:custom.json"])
+    for (const interfaceTheme of ["follow", "moonlight", "user:custom"])
       expect(() =>
         parseSettingsFile(JSON.stringify({ kind: "settings", colorMode, interfaceTheme })),
       ).toThrow(expect.objectContaining({ path: "$.colorMode", reason: "invalid-value" }));

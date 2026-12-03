@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { fake, partition, fixture } from "./host-fixture";
+import { canonicalRoot } from "../../../../src/main/previews/contained-files";
 
 test("only a human mouse-down permits focus, and navigation/reload detach before loading", async () => {
   const f = await fixture();
@@ -315,6 +316,30 @@ test("rapid reloads stop the old script, bound recreation and cancel pending wor
   await vi.advanceTimersByTimeAsync(1000);
   expect(fake.views).toHaveLength(3);
   await f.host.dispose(false);
+});
+test("decision reuse keeps the tile while a same-document reload waits for scroll and replacement", async () => {
+  vi.useFakeTimers();
+  const f = await fixture();
+  const root = canonicalRoot(f.root);
+  try {
+    const { id, view } = await f.open();
+    const scroll = Promise.withResolvers<unknown>();
+    view.webContents.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(scroll.promise);
+    const reloading = f.host.reload(id);
+    expect(f.host.decisionEntry(root, "a.html")).toBe(id);
+    scroll.resolve([0, 0]);
+    await reloading;
+
+    await f.host.reload(id);
+    expect(fake.views).toHaveLength(2);
+    expect(fake.views[1]?.webContents.isDestroyed()).toBe(true);
+    expect(f.host.decisionEntry(root, "a.html")).toBe(id);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(fake.views).toHaveLength(3);
+    expect(f.host.decisionEntry(root, "a.html")).toBe(id);
+  } finally {
+    await f.host.dispose(false);
+  }
 });
 test("every preview forwards native input to the board dispatcher without taking focus", async () => {
   const f = await fixture();

@@ -71,7 +71,7 @@ Main, host, and preload compile to CommonJS. esbuild bundles the renderer and xt
 | `pnpm run format` | Apply Biome formatting |
 | `pnpm run format:check` | Check formatting without changing files |
 | `pnpm run lint` / `pnpm run lint:fix` | Type-aware Oxlint checks / safe autofixes |
-| `pnpm run audit` | Scan the full dependency tree, including development tools; fail on any reported vulnerability |
+| `pnpm run audit` | Scan all dependencies and validate approved development-only exceptions |
 | `pnpm run typecheck` | Check application, tests, and Vitest configuration without emitting files |
 | `pnpm test` / `pnpm run test:watch` | Run Vitest once / in watch mode, without a desktop display |
 | `pnpm run test:coverage` | Enforce per-file coverage and write HTML, LCOV, JSON, and terminal reports |
@@ -83,7 +83,7 @@ Biome owns formatting, and Oxlint owns lint rules. Strict TypeScript includes ch
 
 ## Dependency maintenance
 
-The full `pnpm run audit` scan includes development dependencies and fails on any reported vulnerability. It runs in the required static-checks job alongside desktop validation. A registry failure also fails that job; advisories are not suppressed. This scan does not replace monitoring Electron's Chromium and Node.js security updates.
+The required static-checks job runs `pnpm run audit` across the full dependency tree and the production subset. Registry failures, production findings and advisories outside the approved, expiring exceptions fail the job. The validation guide records the exception criteria and the scoped node-gyp tar override. [Dependency audit](validation.md#dependency-audit)
 
 Forge CLI, installer/ZIP makers, GitHub publisher, and fuses plugin are pinned together at 8.0.1, with `@electron/fuses` 2.1.3 to satisfy the plugin peer requirement. Forge 8 removes the vulnerable `braces` and `http-cache-semantics` dependency chains that blocked the audit gate. Its maintained rebuild and Packager dependencies also replace the older chains, so the previous rebuild, ZIP-extractor, and temporary-file overrides are no longer needed.
 
@@ -146,21 +146,25 @@ Scoped transitive overrides address minimatch
 [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) and glob
 [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) while
 the latest ASAR and Forge installer parents still request vulnerable versions.
-ASAR uses glob 14.0.3 and minimatch 11.0.3, retaining its named async `glob` and
+The existing glob overrides pin 14.0.6 for
+[GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c)
+(#1413). The ASAR (`^13.0.2`), installer-common (`^7.1.4`), and rimraf
+(`^13.0.3`) ranges all exclude the patched release.
+ASAR uses glob 14.0.6 and minimatch 11.0.3, retaining its named async `glob` and
 `minimatch` calls. `electron-installer-common` and `electron-winstaller` use ASAR 4.3.1; their synchronous
 `extractFile` call remains available through Node 24's `require(esm)` support.
 The typescript-estree override retains its named `minimatch` API in the
 React rule plugins’ utility dependency. The removed linter’s minimatch overrides
 are no longer needed.
 
-`electron-installer-common` also uses glob 14.0.3, with a two-line
+`electron-installer-common` also uses glob 14.0.6, with a two-line
 [pnpm patch](../patches/electron-installer-common@0.10.4.patch) replacing its
 promisified callback imports with `require('glob').glob`. Its metadata discovery
 and installer output discovery continue to await string arrays. This avoids
 forcing minimatch 11 into legacy glob 7, which relies on removed private matching
 fields.
 
-The Windows installer's `temp` dependency uses rimraf 6.1.3 with glob 14.0.3. A
+The Windows installer's `temp` dependency uses rimraf 6.1.3 with glob 14.0.6. A
 [second patch](../patches/temp@0.9.4.patch) adapts rimraf's named promise API with
 `callbackify`, selects `rimrafSync`, and maps `maxBusyTries` to `maxRetries` to
 retain six cleanup retries. Exercise temp's file and directory cleanup through

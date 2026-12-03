@@ -236,12 +236,13 @@ contents, file path and unrelated values stay on that host.
 ## Theme bitmaps (#1189)
 
 Theme art stays local. Main reads only bounded direct image files named by
-version 2 interface themes, using descriptor and folder identity checks.
+version 2 interface themes, using descriptor and folder identity checks. Each
+lookup stays inside the active theme folder. Appearance diagnostics may show
+relative folder and file names with fixed reasons.
 The disposable image decoder strips source metadata and preserves alpha before
 the board paints a normalized PNG. The renderer receives bounded lists of opaque IDs and placement data.
-Original bytes, bitmap file names and paths, source metadata, raw decoder
-errors and sampled colors stay out of the renderer, diagnostics and control
-tools. No network request or agent input carries theme artwork.
+Original bytes, absolute paths, source metadata, raw decoder errors and
+sampled colors stay out of the renderer, diagnostics and control tools. No network request or agent input carries theme artwork.
 The board adds only `foom-theme://bitmap` to `img-src`. Its dedicated handler
 serves active image IDs in the board session. Artwork applies automatically in
 empty board regions, the lower sidebar and tile headers. Dialogs, confirmations,

@@ -49,7 +49,7 @@ test("every Settings write boundary publishes only after successful persistence"
     expect(changed.mock.calls.at(-1)?.[0]).toContain("settings");
   };
   await published(() => store.update({ hooks: false }));
-  await published(() => store.setThemeDigest("themes/example.json", "a".repeat(64)));
+  await published(() => store.setThemeDigest("themes/example", "a".repeat(64)));
   await published(() =>
     store.attachConfig(
       (patch) => {
@@ -167,7 +167,7 @@ test("the approved config copy, its digest and selected palette publish as one p
   const directory = await root();
   const store = await SettingsStore.open(directory);
   await store.attachConfig(async () => {}, {}, null);
-  const file = "themes/example.json";
+  const file = "themes/example";
   const publications: [string | null, string | null, ThemeApproval | null][] = [];
   disposers.push(
     viewChanges.subscribe(() => {
@@ -175,7 +175,7 @@ test("the approved config copy, its digest and selected palette publish as one p
     }),
   );
   const digest = "b".repeat(64);
-  const text = '{"kind":"settings","interfaceTheme":"user:example.json"}';
+  const text = '{"kind":"settings","interfaceTheme":"user:example"}';
   const themeDigest = "d".repeat(64);
   await store.setConfigBaseline(digest, text, { file, digest: themeDigest });
   expect(publications).toEqual([[digest, text, themeDigest]]);
