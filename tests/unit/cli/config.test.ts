@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { mkdtemp, mkdir, writeFile, rm, symlink, copyFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdtemp, mkdir, writeFile, rm, symlink, copyFile, link } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { validateConfig } from "../../../src/cli/config";
 import { ConfigFiles } from "../../../src/main/config/files";
@@ -17,6 +17,7 @@ afterEach(async () => {
 });
 async function put(root: string, name: string, value: string | Uint8Array) {
   const file = join(root, name);
+  await mkdir(dirname(file), { recursive: true });
   await writeFile(file, value);
   return file;
 }
@@ -75,15 +76,15 @@ test("walks only the config layout, checks kind placement and rejects unexpected
   const theme = interfaceThemes["eclipse-dark"];
   await put(
     join(root, "themes"),
-    "mine.json",
+    "mine/theme.json",
     JSON.stringify({ kind: "theme", name: theme.name, base: theme.base, colors: theme.colors }),
   );
   await put(join(root, "sounds", "done"), "tone.wav", wav(0.1));
   expect(await validateConfig(root)).toEqual({ problems: [], code: 0 });
-  await put(join(root, "terminal-themes"), "wrong.json", '{"kind":"settings"}');
+  await put(join(root, "terminal-themes"), "wrong/theme.json", '{"kind":"settings"}');
   expect(await validateConfig(root)).toMatchObject({
     code: 1,
-    problems: [{ file: "terminal-themes/wrong.json", path: "$.kind" }],
+    problems: [{ file: "terminal-themes/wrong/theme.json", path: "$.kind" }],
   });
   await put(join(root, "themes"), ".hidden", "{}");
   await mkdir(join(root, "themes", "nested.json"));
@@ -135,15 +136,11 @@ test("caps folder counts including unexpected entries", async () => {
   const root = await fixture();
   const themes = join(root, "themes");
   await mkdir(themes);
-  await Promise.all(
-    Array.from({ length: 51 }, (_, index) =>
-      put(themes, `${String(index)}.json`, '{"kind":"theme"}'),
-    ),
-  );
+  await Promise.all(Array.from({ length: 51 }, (_, index) => mkdir(join(themes, String(index)))));
   expect((await validateConfig(themes)).problems).toContainEqual({
-    file: "",
+    file: "themes",
     path: "$",
-    reason: "too-many-files",
+    reason: "too-many-themes",
   });
   const done = join(root, "done");
   await mkdir(done);
@@ -271,13 +268,13 @@ test("theme warnings print with fixed severity and exit successfully", async () 
   const base = interfaceThemes["eclipse-dark"];
   const file = await put(
     root,
-    "personal.json",
+    "personal/theme.json",
     JSON.stringify({ ...base, version: 2, colors: { ...base.colors, ink: "#ffb23e" } }),
   );
-  const result = await validateConfig(file);
+  const result = await validateConfig(dirname(file));
   expect(result.code).toBe(0);
   expect(result.problems).toContainEqual({
-    file: "personal.json",
+    file: "personal/theme.json",
     path: "$.colors.ink",
     reason: "reserved-color",
     severity: "warning",
@@ -290,8 +287,10 @@ test("theme warnings print with fixed severity and exit successfully", async () 
       yield await Promise.resolve("");
     })(),
   };
-  expect(await execute(["config", "validate", file], "1", io, {}, "/foom")).toBe(0);
-  expect(out).toHaveBeenCalledWith('"personal.json": $.colors.ink: warning: reserved-color\n');
+  expect(await execute(["config", "validate", dirname(file)], "1", io, {}, "/foom")).toBe(0);
+  expect(out).toHaveBeenCalledWith(
+    '"personal/theme.json": $.colors.ink: warning: reserved-color\n',
+  );
 });
 
 test("offline validation accepts literal defaults and reports fixed per-line reserved errors", async () => {
@@ -368,6 +367,19 @@ test("validates agent manifests offline and reports malformed or mismatched plug
     code: 1,
     problems: [{ reason: "invalid-value" }],
   });
+});
+
+test("a theme-named agent validates from both the config root and its catalog", async () => {
+  const { default: manifest } = await import("../../fixtures/agent-plugin.json");
+  const root = await fixture();
+  await put(root, "agents/theme.json", JSON.stringify({ ...manifest, id: "theme" }));
+  for (const directory of [root, join(root, "agents")]) {
+    expect(await validateConfig(directory)).toMatchObject({
+      code: 0,
+      problems: [],
+      agents: [{ id: "theme" }],
+    });
+  }
 });
 
 test("validates v2 agents offline and reports parser reasons without probing", async () => {
@@ -492,8 +504,8 @@ test("offline theme validation reports new bounded fields and fixed gradient err
       },
     },
   };
-  const file = await put(root, "gradient.json", JSON.stringify(value));
-  expect(await validateConfig(file)).toEqual({ problems: [], code: 0 });
+  const file = await put(root, "gradient/theme.json", JSON.stringify(value));
+  expect(await validateConfig(dirname(file))).toEqual({ problems: [], code: 0 });
   const out = vi.fn<(text: string) => void>();
   const io = {
     out,
@@ -503,23 +515,23 @@ test("offline theme validation reports new bounded fields and fixed gradient err
     })(),
   };
   await writeFile(file, JSON.stringify({ ...value, type: { family: "url(private)" } }));
-  expect(await execute(["config", "validate", file], "1", io, {}, "/foom")).toBe(1);
-  expect(out).toHaveBeenCalledWith('"gradient.json": $.type.family: invalid-value\n');
+  expect(await execute(["config", "validate", dirname(file)], "1", io, {}, "/foom")).toBe(1);
+  expect(out).toHaveBeenCalledWith('"gradient/theme.json": $.type.family: invalid-value\n');
   out.mockClear();
   await writeFile(file, JSON.stringify({ ...value, areas: { tiles: value.areas.sidebar } }));
-  expect(await execute(["config", "validate", file], "1", io, {}, "/foom")).toBe(1);
+  expect(await execute(["config", "validate", dirname(file)], "1", io, {}, "/foom")).toBe(1);
   expect(out).toHaveBeenCalledWith(
-    '"gradient.json": $.areas.tiles.gradient: gradient-not-allowed\n',
+    '"gradient/theme.json": $.areas.tiles.gradient: gradient-not-allowed\n',
   );
 });
 
-test("offline bitmap checks disclose only fixed slots and count artwork in the folder limit", async () => {
+test("offline bitmap checks report folder-relative files and count artwork in the folder limit", async () => {
   const root = await fixture();
-  const themes = join(root, "themes");
-  await mkdir(themes);
+  const themes = join(root, "themes", "gallery");
+  await mkdir(themes, { recursive: true });
   const file = await put(
     themes,
-    "gallery.json",
+    "theme.json",
     JSON.stringify({
       ...interfaceThemes["eclipse-dark"],
       version: 2,
@@ -527,12 +539,15 @@ test("offline bitmap checks disclose only fixed slots and count artwork in the f
     }),
   );
   await put(themes, "other.png", Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-  expect(await validateConfig(file)).toEqual({ code: 0, problems: [] });
+  expect(await validateConfig(file)).toMatchObject({
+    code: 1,
+    problems: [{ reason: "theme-folder-required" }],
+  });
   expect(await validateConfig(themes)).toEqual({
     code: 1,
     problems: [
       {
-        file: "gallery.json",
+        file: "gallery/private.png",
         path: "$.images.empty",
         reason: "image-unavailable",
         severity: "error",
@@ -542,14 +557,122 @@ test("offline bitmap checks disclose only fixed slots and count artwork in the f
   await put(themes, "private.png", "GIF89a");
   expect(await validateConfig(themes)).toMatchObject({
     code: 1,
-    problems: [{ file: "gallery.json", path: "$.images.empty", reason: "image-format" }],
+    problems: [{ file: "gallery/private.png", path: "$.images.empty", reason: "image-format" }],
   });
   await put(themes, "private.png", Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   expect(await validateConfig(themes)).toEqual({ code: 0, problems: [] });
   for (let i = 0; i < 48; i++) await put(themes, `unused-${String(i)}.jpeg`, "");
   expect((await validateConfig(themes)).problems).toContainEqual({
-    file: "",
+    file: "gallery",
     path: "$",
     reason: "too-many-files",
+  });
+});
+
+test("flat files inside a theme catalog and standalone themes use the same refusal", async () => {
+  const root = await fixture();
+  const theme = { ...interfaceThemes["eclipse-dark"], kind: "theme" };
+  for (const name of ["flat.json", "terminal-themes/flat.json"]) {
+    const file = await put(root, name, JSON.stringify(theme));
+    expect(await validateConfig(file)).toMatchObject({
+      code: 1,
+      problems: [
+        {
+          reason: "theme-folder-required",
+          detail: "Theme must be a folder containing theme.json.",
+        },
+      ],
+    });
+  }
+});
+
+test("the validator refuses a nested theme directory and requires a direct manifest", async () => {
+  const root = await fixture();
+  const theme = join(root, "themes", "main");
+  await mkdir(theme, { recursive: true });
+  expect(await validateConfig(theme)).toMatchObject({
+    code: 1,
+    problems: [{ file: "main/theme.json", reason: "missing-key" }],
+  });
+  await put(
+    theme,
+    "theme.json",
+    JSON.stringify({ ...interfaceThemes["eclipse-dark"], version: 2 }),
+  );
+  await mkdir(join(theme, "nested"));
+  expect(await validateConfig(theme)).toMatchObject({
+    code: 1,
+    problems: [{ file: "main/nested", reason: "unsafe-file" }],
+  });
+});
+
+test("a flat theme.json in either catalog is refused when validating the config root", async () => {
+  const root = await fixture();
+  const text = JSON.stringify({ ...interfaceThemes["eclipse-dark"], version: 2 });
+  for (const catalog of ["themes", "terminal-themes"]) {
+    await put(root, `${catalog}/theme.json`, text);
+    const expected = {
+      code: 1,
+      problems: [{ file: `${catalog}/theme.json`, reason: "theme-folder-required" }],
+    };
+    expect(await validateConfig(root)).toMatchObject(expected);
+    await rm(join(root, catalog), { recursive: true });
+  }
+});
+
+test.each([
+  ["themes", { ...interfaceThemes["eclipse-dark"], version: 2 }],
+  [
+    "terminal-themes",
+    {
+      kind: "terminal-theme",
+      name: "Standalone terminal",
+      background: "#000000",
+      foreground: "#ffffff",
+      cursor: "#ffffff",
+      ansi: Array.from({ length: 16 }, () => "#808080"),
+    },
+  ],
+])(
+  "offline validation accepts a standalone theme and a catalog both named %s",
+  async (name, theme) => {
+    const root = await fixture();
+    const text = JSON.stringify(theme);
+    await put(root, `export/${name}/theme.json`, text);
+    await put(root, `${name}/example/theme.json`, text);
+    expect(await validateConfig(join(root, name))).toEqual({ problems: [], code: 0 });
+    expect(await validateConfig(join(root, "export", name))).toEqual({ problems: [], code: 0 });
+  },
+);
+
+test.each(["night.json", ".night"])(
+  "a standalone theme folder refuses the reserved name %s",
+  async (name) => {
+    const root = await fixture();
+    const text = JSON.stringify({ ...interfaceThemes["eclipse-dark"], version: 2 });
+    await put(root, `${name}/theme.json`, text);
+    await put(root, `themes/${name}/theme.json`, text);
+    const expected = {
+      code: 1,
+      problems: [{ file: name, path: "$", reason: "unsafe-file" }],
+    };
+    expect(await validateConfig(join(root, name))).toEqual(expected);
+    expect(await validateConfig(join(root, "themes", name))).toEqual(expected);
+  },
+);
+
+test("offline theme validation refuses hard links even when the manifest does not reference them", async () => {
+  const root = await fixture();
+  const theme = join(root, "gallery");
+  await put(
+    theme,
+    "theme.json",
+    JSON.stringify({ ...interfaceThemes["eclipse-dark"], version: 2 }),
+  );
+  const outside = await put(root, "outside.png", "");
+  await link(outside, join(theme, "unused.png"));
+  expect(await validateConfig(theme)).toEqual({
+    code: 1,
+    problems: [{ file: "gallery/unused.png", path: "$", reason: "unsafe-file" }],
   });
 });

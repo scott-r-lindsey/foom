@@ -25,6 +25,7 @@ export function ownerFixture() {
     id: "preview",
     view: { webContents: native } as unknown as WebContentsView,
     partition: {} as Session,
+    root: { path: "/preview", dev: 1n, ino: 2n },
     bounds: { x: 0, y: 0, width: 100, height: 100, visible: true },
     loaded: true,
     attached: true,

@@ -1,3 +1,4 @@
+import { gitSlots, countSpawn } from "../process-spawns";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { ReadinessReport, ForgeReadiness } from "../../shared/readiness";
@@ -36,7 +37,10 @@ export async function checkReadiness(
     windowsHide: true,
   } as const;
   try {
-    const { stdout } = await execute(executable, ["--version"], options);
+    const { stdout } = await gitSlots.run(() => {
+      countSpawn("git", ["--version"]);
+      return execute(executable, ["--version"], options);
+    });
     if (!/^git version \d+\.\d+(?:\.\d+)?(?:[ .-][A-Za-z0-9.()+_-]+)*\s*$/u.test(stdout))
       return { ...report, git: "invalid-version" };
   } catch {
@@ -45,11 +49,13 @@ export async function checkReadiness(
   const hosts = new Set<string>();
   for (const cwd of repositories) {
     try {
-      const { stdout } = await execute(
-        executable,
-        ["config", "--local", "--get-regexp", "^remote\\..*\\.url$"],
-        { ...options, cwd },
-      );
+      const { stdout } = await gitSlots.run(() => {
+        countSpawn("git", ["config"]);
+        return execute(executable, ["config", "--local", "--get-regexp", "^remote\\..*\\.url$"], {
+          ...options,
+          cwd,
+        });
+      });
       for (const line of stdout.split(/\r?\n/u)) {
         const url = line.slice(line.indexOf(" ") + 1);
         const remote = forgeRemote(url, "nested");

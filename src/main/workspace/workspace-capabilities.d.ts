@@ -161,6 +161,8 @@ export interface SidebarCommandsContext {
       | undefined;
     readonly worktrees: Pick<
       WorkspaceDependencies["worktrees"],
+      | "listWorktrees"
+      | "displayIdentity"
       | "panelFacts"
       | "cleanupBrokenWorktree"
       | "launchIdentity"

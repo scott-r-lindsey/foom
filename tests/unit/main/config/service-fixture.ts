@@ -1,5 +1,5 @@
 import type { ThemeApproval } from "../../../../src/shared/theme-bitmap";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, vi } from "vitest";
@@ -82,8 +82,17 @@ export async function fixture({
     ...options,
   });
   services.push(service);
-  const write = (file: string, content: string) => writeFile(path.join(folder, file), content);
-  const read = (file: string) => readFile(path.join(folder, file), "utf8");
+  const resolve = (file: string) =>
+    path.join(
+      folder,
+      /^(?:themes|terminal-themes)\/[^/]+$/u.test(file) ? `${file}/theme.json` : file,
+    );
+  const write = async (file: string, content: string) => {
+    const target = resolve(file);
+    await mkdir(path.dirname(target), { recursive: true });
+    return writeFile(target, content);
+  };
+  const read = (file: string) => readFile(resolve(file), "utf8");
   return {
     root,
     folder,

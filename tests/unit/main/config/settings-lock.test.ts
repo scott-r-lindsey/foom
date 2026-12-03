@@ -27,20 +27,22 @@ async function setup() {
   return { ...f, files: new ConfigFiles({ root: f.folder }), lock: join(f.folder, lockName) };
 }
 
-test("live and foreign-host owners never expire; permission failures fail closed", async () => {
+test.each([
+  ["live", owner()],
+  ["foreign", owner({ hostname: "another-host", start: "old" })],
+  ["incomplete foreign", JSON.stringify({ hostname: "another-host" })],
+])("a %s Settings lock owner never expires", async (_label, record) => {
   const f = await setup();
-  for (const record of [
-    owner(),
-    owner({ hostname: "another-host", start: "old" }),
-    JSON.stringify({ hostname: "another-host" }),
-  ]) {
-    await writeFile(f.lock, record);
-    await utimes(f.lock, 0, 0);
-    await expect(f.service.write({ concurrentChildren: 8 })).rejects.toThrow(
-      "foom-error:settings-busy",
-    );
-    expect(await readFile(f.lock, "utf8")).toBe(record);
-  }
+  await writeFile(f.lock, record);
+  await utimes(f.lock, 0, 0);
+  await expect(f.service.write({ concurrentChildren: 8 })).rejects.toThrow(
+    "foom-error:settings-busy",
+  );
+  expect(await readFile(f.lock, "utf8")).toBe(record);
+});
+
+test("a Settings lock owner permission failure fails closed", async () => {
+  const f = await setup();
   await writeFile(f.lock, owner());
   const kill = vi.spyOn(process, "kill").mockImplementation(() => {
     throw Object.assign(new Error("denied"), { code: "EPERM" });
@@ -109,7 +111,7 @@ test.each(["released", "replaced"])(
   "the config scan reaches theme validation when a live Settings lock is %s before open",
   async (turnover) => {
     const f = await setup();
-    await f.write("themes/barrier.json", "{}");
+    await f.write("themes/barrier", "{}");
     await writeFile(f.lock, owner());
     const replacement = join(f.folder, "replacement.lock");
     await writeFile(replacement, owner({ token: "another-owner" }));
@@ -133,7 +135,7 @@ test.each(["released", "replaced"])(
     try {
       const status = await f.service.refresh();
       expect(status.rejected).toEqual([
-        { file: "themes/barrier.json", reason: "$.version: missing-key" },
+        { file: "themes/barrier/theme.json", reason: "$.version: missing-key" },
       ]);
     } finally {
       pause.mockRestore();

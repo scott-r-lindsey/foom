@@ -18,8 +18,7 @@ export const themeBitmapAnchors = [
   "bottom-right",
 ] as const;
 export const themeBitmapFilePattern =
-  "^[a-zA-Z0-9_-][a-zA-Z0-9 ._-]*\\.(?:[pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][bB][pP])$";
-export const themeFolderLimit = 50;
+  "^(?!.*\\.\\.)[a-zA-Z0-9_-][a-zA-Z0-9 ._-]*\\.(?:[pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][bB][pP])$";
 const bitmapFile = new RegExp(themeBitmapFilePattern, "u");
 export function validThemeBitmapFile(file: string): boolean {
   return file.length <= 100 && bitmapFile.test(file);

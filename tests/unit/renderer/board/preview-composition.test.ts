@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { PreviewSnapshot } from "../../../../src/shared/previews";
+import type { PreviewCover, PreviewSnapshot } from "../../../../src/shared/previews";
 import { attachPreviewComposition } from "../../../../src/renderer/board/preview-composition";
 
 const frames = new Map<number, FrameRequestCallback>();
@@ -52,7 +52,7 @@ function fixture(root = true) {
   let listener: ((snapshots: readonly PreviewSnapshot[]) => void) | undefined;
   const off = vi.fn();
   const painted = vi.fn(async () => {});
-  const cover = vi.fn(async (_value: boolean) => {});
+  const cover = vi.fn(async (_value: PreviewCover) => {});
   const dispose = attachPreviewComposition({
     reload: vi.fn(async () => {}),
     popout: vi.fn(),
@@ -80,6 +80,20 @@ const flush = async () => {
   await Promise.resolve();
   await Promise.resolve();
 };
+test("publishes a board cover before the next frame positions native snapshots", async () => {
+  const f = fixture();
+  const board = document.createElement("main");
+  board.className = "board-home";
+  document.body.append(board);
+  await settle();
+  board.dataset["previewCovered"] = "decisions";
+  await flush();
+  expect(f.cover).toHaveBeenLastCalledWith("decisions");
+  board.dataset["previewCovered"] = "false";
+  await settle();
+  expect(f.cover).toHaveBeenLastCalledWith(false);
+  f.dispose();
+});
 test("freezes for panels, scrim, full drag and settings; preserves overlapping reasons and disposes", async () => {
   const f = fixture();
   expect(f.cover).toHaveBeenCalledWith(false);

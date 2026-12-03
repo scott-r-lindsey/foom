@@ -200,13 +200,14 @@ export async function remoteMcp(
   input: NodeJS.ReadableStream = process.stdin,
   output: NodeJS.WritableStream = process.stdout,
 ): Promise<void> {
-  let buffered = "";
+  const maxRequestBytes = 64 * 1024;
+  const buffered: Buffer[] = [];
+  let bufferedBytes = 0;
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let initialized = false;
   let ready = false;
   let capabilities: readonly string[] = [];
   let orchestrator = false;
-  const respond = (value: unknown) => output.write(`${JSON.stringify(value)}\n`);
   const dispatch = async (line: string) => {
     let id: unknown;
     try {
@@ -259,7 +260,7 @@ export async function remoteMcp(
         capabilities = identity.capabilities;
         initialized = true;
         ready = false;
-        respond({
+        return {
           jsonrpc: "2.0",
           id,
           result: {
@@ -270,7 +271,7 @@ export async function remoteMcp(
               ? "Use the Foom tools for this repository. Read the manual for orchestrator guidance."
               : `For questions about using Foom, call manual.\n${CHILD_GUIDANCE} ${REMOTE_PHASE_2_REASON}`,
           },
-        });
+        };
       } else if (
         initialized &&
         value["method"] === "notifications/initialized" &&
@@ -279,8 +280,7 @@ export async function remoteMcp(
         const result = await endpointRequest("/call", { method: "mcp_connected", params: {} });
         ready = result?.type === "identity";
       } else if (id === undefined) return;
-      else if (initialized && value["method"] === "ping")
-        respond({ jsonrpc: "2.0", id, result: {} });
+      else if (initialized && value["method"] === "ping") return { jsonrpc: "2.0", id, result: {} };
       else if (ready && value["method"] === "tools/list") {
         let listed = capabilities;
         if (orchestrator) {
@@ -289,7 +289,7 @@ export async function remoteMcp(
             throw new Error("Remote grant unavailable");
           listed = identity.capabilities;
         }
-        respond({
+        return {
           jsonrpc: "2.0",
           id,
           result: {
@@ -308,7 +308,7 @@ export async function remoteMcp(
                   : tool,
               ),
           },
-        });
+        };
       } else if (ready && value["method"] === "tools/call") {
         if (
           !keys(params, ["name", "arguments", "_meta"]) ||
@@ -323,7 +323,7 @@ export async function remoteMcp(
         });
         if (!result) throw new Error("Remote request unavailable");
         const publicResult = remotePublicResult(result);
-        respond({
+        return {
           jsonrpc: "2.0",
           id,
           result: {
@@ -331,29 +331,58 @@ export async function remoteMcp(
             structuredContent: publicResult,
             isError: result.type === "error" || result.type === "orchestrator-error",
           },
-        });
-      } else
-        respond({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method unavailable" } });
+        };
+      } else return { jsonrpc: "2.0", id, error: { code: -32601, message: "Method unavailable" } };
     } catch {
       if (id !== undefined)
-        respond({
+        return {
           jsonrpc: "2.0",
           id,
           error: { code: -32602, message: "Invalid or unavailable remote request" },
-        });
+        };
     }
   };
   for await (const chunk of input) {
     if (!(typeof chunk === "string" || Buffer.isBuffer(chunk)))
       throw new Error("Invalid MCP input");
-    buffered += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
-    if (Buffer.byteLength(buffered) > 65536) throw new Error("MCP input too large");
+    const data = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    const tailStart = data.lastIndexOf(0x0a) + 1;
+    const tailBytes = data.length - tailStart;
+    // Check the unfinished line in this chunk before dispatch or a stalled reply write.
+    if (tailBytes + (tailStart === 0 ? bufferedBytes : 0) > maxRequestBytes)
+      throw new Error("MCP input too large");
+    let start = 0;
     let end: number;
-    while ((end = buffered.indexOf("\n")) >= 0) {
-      const line = buffered.slice(0, end);
-      buffered = buffered.slice(end + 1);
-      if (line.length) await dispatch(line);
+    while ((end = data.indexOf(0x0a, start)) >= 0) {
+      const lineBytes = bufferedBytes + end - start;
+      if (lineBytes > maxRequestBytes) throw new Error("MCP input too large");
+      const frame = data.subarray(start, end + 1);
+      const bytes = bufferedBytes ? Buffer.concat([...buffered, frame], lineBytes + 1) : frame;
+      // Decode through LF so the decoder consumes a BOM only at the start of the stream.
+      const line = decoder.decode(bytes, { stream: true }).slice(0, -1);
+      buffered.length = 0;
+      bufferedBytes = 0;
+      start = end + 1;
+      if (!line.length) continue;
+      const reply = await dispatch(line);
+      if (!reply) continue;
+      // stdout carries protocol replies. Finish the write before admitting another call.
+      const lineOut = `${JSON.stringify(reply)}\n`;
+      const delivered = await new Promise<boolean>((resolve) => {
+        try {
+          output.write(lineOut, (error) => {
+            resolve(!error);
+          });
+        } catch {
+          resolve(false);
+        }
+      });
+      if (!delivered) return;
+    }
+    if (tailBytes) {
+      buffered.push(data.subarray(tailStart));
+      bufferedBytes += tailBytes;
     }
   }
-  if (decoder.decode() || buffered.length) throw new Error("Truncated MCP input");
+  if (bufferedBytes) throw new Error("Truncated MCP input");
 }
