@@ -22,10 +22,11 @@ export function parseRegistry(value: unknown): PreviewRecord[] {
   if (!Array.isArray(value) || value.length > 256) return [];
   const ids = new Set<string>();
   return value.flatMap((entry: unknown) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const decisionOpened = "decisionOpened" in entry;
     if (
-      typeof entry !== "object" ||
-      entry === null ||
-      Object.keys(entry).length !== 4 ||
+      Object.keys(entry).length !== (decisionOpened ? 5 : 4) ||
+      (decisionOpened && entry.decisionOpened !== true) ||
       !("id" in entry) ||
       !previewId(entry.id) ||
       ids.has(entry.id) ||
@@ -41,14 +42,14 @@ export function parseRegistry(value: unknown): PreviewRecord[] {
     )
       return [];
     ids.add(entry.id);
-    return [
-      {
-        id: entry.id,
-        worktree: entry.worktree,
-        relativePath: entry.relativePath,
-        network: false as const,
-      },
-    ];
+    const record: PreviewRecord = {
+      id: entry.id,
+      worktree: entry.worktree,
+      relativePath: entry.relativePath,
+      network: false,
+    };
+    if (decisionOpened) record.decisionOpened = true;
+    return [record];
   });
 }
 

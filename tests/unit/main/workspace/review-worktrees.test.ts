@@ -44,8 +44,20 @@ function removalOwner(prepareWorktreeRemoval?: CleanupOwnerDependencies["prepare
     known: () => {},
     withRepository: (_repository, work) => work(),
     reserveRepositoryRemoval: () => () => {},
-    withWorktreeRemoval: (...args) =>
-      owner.removeReservedTree(args[0], args[1], args[2], args[3], args[4], args[6], args[7]),
+    withWorktreeRemoval: async (repository, worktree, confirm, validate, _retain, auto, status) => {
+      const rows = await service.listWorktrees(repository);
+      const tree = rows.find((row) => row.path === worktree);
+      if (!tree) throw new Error("Missing checkout");
+      return owner.removeReservedTree(
+        repository,
+        worktree,
+        tree.branch,
+        confirm,
+        validate,
+        auto,
+        status,
+      );
+    },
     terminals: () => [],
     running: () => false,
     exitCode: () => 0,

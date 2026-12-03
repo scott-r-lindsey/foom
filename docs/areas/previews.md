@@ -72,8 +72,11 @@ frames), dialogs, drag navigation and webviews, and disables devtools in package
 builds. Window opens and redirects are prevented. Eligible external URLs (`https:`,
 `http:` and `mailto:`) go through the trusted confirmation window with the full
 URL before main calls `shell.openExternal`. Navigation requests use this same
-path even without a user gesture. A per-preview pending guard drops overlapping
-requests; close aborts pending review and revokes any later answer. Page navigation
+path even without a user gesture. Foom drops preview requests to open external
+links while a decision stepper covers the board. A preview opened by the stepper
+must also be attached and visible to request confirmation. The preview registry
+retains this restriction across board moves and restarts. A per-preview pending
+guard drops overlapping requests; close aborts pending review and revokes any later answer. Page navigation
 allows same-origin Markdown and HTML, plus supported raster images in the main frame.
 
 Markdown responses embed the source as inert JSON with every `<` escaped, then run
@@ -307,9 +310,13 @@ still-visible child is consumed rather than reaching the board underneath; no pa
 control can activate. At the deadline main hides the child even if capture/decode
 failed, prioritizing usable board controls. This exceptional failure can leave the
 preview without pixels. Normal covers use the already-painted cache and have no
-fallback input window. Uncover shows loaded visible children without granting focus
-and retains the cache. Overlapping overlay reasons keep the cover active until all
-finish; tile drag coverage begins before a drop target exists. Closing cancels
+fallback input window. While the decision stepper covers the board, only an
+already-visible native child can use the fallback window. New and hidden views
+stay hidden until the stepper's cover lifts.
+
+Uncover shows loaded visible children without granting focus and retains the
+cache. Overlapping overlay reasons keep the cover active until all finish; tile
+drag coverage begins before a drop target exists. Closing cancels
 capture/deadline timers; late results cannot resurrect released views. Renderer
 subscriptions, observers and animation work are disposed on unmount. Composition
 ignores terminal/xterm repaint mutations and detached nodes; remaining board

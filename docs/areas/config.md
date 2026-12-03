@@ -130,12 +130,17 @@ file, and retains the existing file, applied values and pending approval.
 
 `config/service.ts` keeps approval baselines, held settings and theme changes, trusted argument disclosure, and decision revalidation together. `config/files.ts` owns bounded reads, directory containment and atomic replacement; `config/catalog.ts` owns theme path discovery and agent and forge manifest discovery, validation and reload.
 
-**Live reload.** Main watches `settings.json`, `themes/` and `terminal-themes/`,
+**Live reload.** Main watches `settings.json`, `themes/`, `terminal-themes/` and their direct
+theme folders,
 waits 250 ms after the last event and scans serially. The initial Settings
-review reads a snapshot before attaching the writer. Live Settings reviews
-use the shared lock. If a live scan times out waiting for that lock, the watcher
-retries it in the background. When `themes` or
-`terminal-themes` is replaced, the root watcher resubscribes to it. The config
+review reads a snapshot before attaching the writer. Live Settings reviews use
+the shared lock when the file differs from the applied settings or a proposal
+is pending. If a live scan times out waiting for that lock, the watcher retries
+it in the background. Parent notifications reconcile direct theme folder
+and catalog subscriptions; watches on unchanged directories stay attached across
+scans. The config root’s parent also watches for root replacement so the next
+scan can attach to the new directories. If Settings initialization fails but the config root is still a directory,
+its watcher can discover and monitor repaired theme catalogs. The config
 scanner (`config/files.ts`) refuses file links, nonregular files and files over
 64 KiB; [offline validation](console.md) also rejects in-folder links. The separate
 [theme library](themes.md#custom-theme-files-205) resolves named entries and accepts
@@ -143,8 +148,8 @@ a file link only when its target is directly in the same theme folder. Both reje
 linked or redirected theme folders; reads, writes and removals cannot escape them.
 `settings.json` is compared with the text Foom last applied. Settings use the #206 parser and theme files the #205 parser; an invalid
 file is rejected whole with a filename, JSON path and fixed reason, and the last
-good version stays in effect. A valid settings change applies live; the theme
-library applies theme additions, edits and removals through its own watcher.
+good version stays in effect. A valid settings change applies live. Config forwards
+theme folder notifications to the library, which reloads the catalog.
 Sound catalogs still refresh when Settings → Sound opens.
 
 **Approval.** A change is held instead of applied when, compared with the effective

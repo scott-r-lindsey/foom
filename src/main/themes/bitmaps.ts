@@ -1,15 +1,15 @@
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { readThemeDirectory } from "../theme-directory";
+import { inspectThemeFolder, readThemeFile, themeDirectoryIdentity } from "../theme-directory";
+import { dirname, join } from "node:path";
 import { IMAGE_BYTES } from "../../shared/image-paste";
 import { colorDistance } from "../../shared/theme-colors";
+import { ImageDecodeRejection, themeBitmapSlots } from "../../shared/theme-bitmaps";
 import {
-  ImageDecodeRejection,
-  themeBitmapSlots,
-  themeFolderLimit,
-  validThemeBitmapFile,
-} from "../../shared/theme-bitmaps";
-import { ThemeValidationError, validThemeFile } from "../../shared/theme-validation";
+  ThemeValidationError,
+  themeFileLimit,
+  validThemeFolder,
+} from "../../shared/theme-validation";
 import type {
   DecodedThemeBitmap,
   ThemeBitmapAsset,
@@ -18,7 +18,6 @@ import type {
   ThemeBitmapWarningSource,
 } from "../../shared/theme-bitmap";
 import type { ParsedThemeFile, ThemeDiagnostic } from "../../shared/theme-file";
-import { readThemeFile } from "./files";
 
 interface BitmapPiece {
   source: string;
@@ -69,6 +68,7 @@ export class ThemeBitmaps {
   ) {}
 
   async load(
+    folder: string,
     parsed: Extract<ParsedThemeFile, { kind: "theme" }>,
     previous?: ThemeBitmapSnapshot,
     request?: AbortSignal,
@@ -78,26 +78,18 @@ export class ThemeBitmaps {
     const diagnostics: ThemeDiagnostic[] = [];
     const warningSources: ThemeBitmapWarningSource[] = [];
     const slots: ThemeBitmapSnapshot["slots"] = {};
-    let count: number | undefined;
-    let folderReason: ThemeDiagnostic["reason"] = "image-unavailable";
-    try {
-      count = await this.fileCount();
-    } catch (error) {
-      if (error instanceof ThemeValidationError) folderReason = error.reason;
-    }
+    const directory = await this.folder(folder).catch((error: unknown) =>
+      error instanceof ThemeValidationError ? error.reason : "image-unavailable",
+    );
     for (const slot of themeBitmapSlots) {
       const pieces = parsed.images?.[slot];
       if (!pieces) continue;
       const path = `$.images.${slot}`;
-      const report = (reason: ThemeDiagnostic["reason"], severity: "warning" | "error") => {
-        diagnostics.push({ file: "", path, reason, severity });
+      const report = (file: string, reason: ThemeDiagnostic["reason"]) => {
+        diagnostics.push({ file, path, reason, severity: "error" });
       };
-      if (count === undefined) {
-        report(folderReason, "error");
-        continue;
-      }
-      if (count > themeFolderLimit) {
-        report("too-many-files", "error");
+      if (typeof directory === "string") {
+        report("theme.json", directory);
         continue;
       }
       const { colors: globalColors, areas } = parsed.theme;
@@ -112,12 +104,9 @@ export class ThemeBitmaps {
         signal.throwIfAborted();
         let bytes: Buffer;
         try {
-          bytes = await readThemeFile(this.directory, file, IMAGE_BYTES, false);
+          bytes = await readThemeFile(directory, file, IMAGE_BYTES, false);
         } catch (error) {
-          report(
-            error instanceof ThemeValidationError ? error.reason : "image-unavailable",
-            "error",
-          );
+          report(file, error instanceof ThemeValidationError ? error.reason : "image-unavailable");
           continue;
         }
         const source = bitmapDigest(bytes);
@@ -126,7 +115,7 @@ export class ThemeBitmaps {
           bitmap = await this.decode(source, bytes, signal);
         } catch {
           signal.throwIfAborted();
-          report("image-format", "error");
+          report(file, "image-format");
           continue;
         }
         const { colors, png } = bitmap;
@@ -143,7 +132,7 @@ export class ThemeBitmaps {
           )
         ) {
           const warning = {
-            file: "",
+            file,
             path,
             reason: "image-status-color",
             severity: "warning",
@@ -160,20 +149,17 @@ export class ThemeBitmaps {
   }
 
   /** Check only previously warned sources. Inactive artwork never enters the decoder. */
-  async verifyWarnings(sources: readonly ThemeBitmapWarningSource[]): Promise<ThemeDiagnostic[]> {
-    try {
-      if ((await this.fileCount()) > themeFolderLimit) return [];
-    } catch {
-      return [];
-    }
+  async verifyWarnings(
+    folder: string,
+    sources: readonly ThemeBitmapWarningSource[],
+  ): Promise<ThemeDiagnostic[]> {
+    const directory = await this.folder(folder).catch(() => undefined);
+    if (!directory) return [];
     const digests = new Map<string, string>();
     for (const { file } of sources) {
       if (digests.has(file)) continue;
       try {
-        digests.set(
-          file,
-          bitmapDigest(await readThemeFile(this.directory, file, IMAGE_BYTES, false)),
-        );
+        digests.set(file, bitmapDigest(await readThemeFile(directory, file, IMAGE_BYTES, false)));
       } catch {
         digests.set(file, "");
       }
@@ -183,11 +169,13 @@ export class ThemeBitmaps {
     );
   }
 
-  private async fileCount(): Promise<number> {
-    const files = await readThemeDirectory(this.directory);
-    return files.filter(
-      (entry) => entry.isFile() && (validThemeFile(entry.name) || validThemeBitmapFile(entry.name)),
-    ).length;
+  private async folder(name: string) {
+    if (!validThemeFolder(name)) throw new ThemeValidationError("$", "unsafe-file");
+    const config = await themeDirectoryIdentity(dirname(this.directory));
+    const catalog = await themeDirectoryIdentity(this.directory, config);
+    const folder = await themeDirectoryIdentity(join(this.directory, name), catalog);
+    await inspectThemeFolder(folder);
+    return folder;
   }
 
   private decode(
@@ -202,7 +190,7 @@ export class ThemeBitmaps {
         return Promise.reject(new Error("Image decode retry deferred"));
       this.decoded.delete(source);
     } else if (cached) return cached;
-    if (this.decoded.size === themeFolderLimit) {
+    if (this.decoded.size === themeFileLimit) {
       const oldest = this.decoded.keys().next().value;
       if (oldest) this.decoded.delete(oldest);
     }

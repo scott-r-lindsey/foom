@@ -83,7 +83,7 @@ function fontSetup(initial?: SetupState) {
   };
 }
 function Harness({ setup }: { setup?: FontSetup }) {
-  const { boardRef, layout, changeLayout } = useBoardTiles({
+  const { boardRef, layout, changeLayout, placementOptions } = useBoardTiles({
     source,
     soundSetup: setup,
     rows: source.getSnapshot(),
@@ -94,7 +94,10 @@ function Harness({ setup }: { setup?: FontSetup }) {
   });
   return (
     <div ref={boardRef}>
-      <div className="tile-area" />
+      <section style={{ borderLeft: "1px solid" }}>
+        <div className="tile-area" />
+      </section>
+      <section className="message-board" hidden />
       <output data-testid="layout">{JSON.stringify({ version: 2, ...layout })}</output>
       <button
         type="button"
@@ -104,9 +107,46 @@ function Harness({ setup }: { setup?: FontSetup }) {
       >
         Save layout
       </button>
+      <button
+        type="button"
+        onClick={(event) => {
+          event.currentTarget.value = String(placementOptions().metrics?.width);
+        }}
+      >
+        Measure placement
+      </button>
     </div>
   );
 }
+
+test("placement reads the resized pane while the Message Board hides the tiles", () => {
+  let tileWidth = 599;
+  let boardWidth = 0;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const width = this.classList.contains("tile-area")
+      ? tileWidth
+      : this.classList.contains("message-board")
+        ? boardWidth
+        : 0;
+    return DOMRect.fromRect({ width, height: 900 });
+  });
+  const view = render(<Harness />);
+  const board = view.container.querySelector(".message-board");
+  if (!board) throw new Error("Missing fixture Message Board");
+  const measure = view.getByRole("button", { name: "Measure placement" });
+  fireEvent.click(measure);
+  expect(measure.getAttribute("value")).toBe("599");
+  tileWidth = 0;
+  board.removeAttribute("hidden");
+  boardWidth = 600;
+  fireEvent.click(measure);
+  expect(measure.getAttribute("value")).toBe("599");
+  boardWidth = 964;
+  fireEvent.click(measure);
+  expect(measure.getAttribute("value")).toBe("963");
+});
 function expectSpaces(view: ReturnType<typeof render>, count: number) {
   const live = restoreLayout(view.getByTestId("layout").textContent);
   const saved = restoreLayout(localStorage.getItem(storageKey));

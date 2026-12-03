@@ -1,7 +1,10 @@
 const { test } = require("./test-shard.js");
+const assert = require("node:assert/strict");
+const { mkdtemp, realpath, writeFile } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { deadline } = require("./test-policy.js");
-const { boardPage, approvalPage, launchApp } = require("./harness.js");
+const { deadline, expect } = require("./test-policy.js");
+const { boardPage, approvalPage, launchApp, removeAfterApps } = require("./harness.js");
 const { runOrchestratorScenario } = require("./orchestrator-scenario.js");
 
 test("console pairing requires trusted approval and gives only read-only repository scope", {
@@ -103,6 +106,79 @@ test("orchestrator decision pill, contained preview, review, stale head, withdra
   skip: process.platform === "win32" && "The fake agent is a POSIX script",
 }, async (context) => {
   await runOrchestratorScenario(context, false, "decisions");
+});
+
+test("a stalled native decision capture releases the next preview and cleans up its partition", {
+  skip: process.platform !== "linux" && "Suspends the Linux fixture GPU to stall a native copy",
+}, async (context) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "foom-decision-capture-")));
+  removeAfterApps(context, root);
+  await writeFile(path.join(root, "first.html"), "<p>First document</p>");
+  await writeFile(path.join(root, "second.html"), "<p>Second document</p>");
+  const app = await launchApp(context, { fixture: "empty-board" });
+  await boardPage(app);
+  const gpu = await app.evaluate(
+    ({ app }) => app.getAppMetrics().find(({ type }) => type === "GPU")?.pid,
+  );
+  assert.ok(gpu, "The fixture has its own GPU subprocess");
+  try {
+    await app.evaluate(
+      ({ app }, { root, gpu, modulePath }) => {
+        const { decisionPreview } = process.getBuiltinModule("module").createRequire(modulePath)(
+          modulePath,
+        );
+        const render = decisionPreview();
+        const state = (globalThis.stalledDecisionCapture = { attempts: 0, copySettled: false });
+        app.once("browser-window-created", (_event, window) => {
+          const contents = window.webContents;
+          const protocol = contents.session.protocol;
+          const unhandle = protocol.unhandle.bind(protocol);
+          protocol.unhandle = (scheme) => {
+            unhandle(scheme);
+            state.cleaned = scheme === "foom-preview" && !protocol.isProtocolHandled(scheme);
+          };
+          contents.once("destroyed", () => {
+            state.destroyedDuringCopy = !state.copySettled;
+          });
+          const capturePage = contents.capturePage.bind(contents);
+          contents.capturePage = async () => {
+            if (++state.attempts === 1)
+              throw new Error("Current display surface not available for capture");
+            process.kill(gpu, "SIGSTOP");
+            const copying = capturePage();
+            void render(root, "second.html").then((image) => {
+              state.second = image?.startsWith("data:image/png;base64,") ?? false;
+            });
+            try {
+              return await copying;
+            } finally {
+              state.copySettled = true;
+            }
+          };
+        });
+        void render(root, "first.html").then((image) => {
+          state.first = image;
+        });
+      },
+      {
+        root,
+        gpu,
+        modulePath: path.resolve(__dirname, "../../build/main/previews/control-backend.js"),
+      },
+    );
+    await expect
+      .poll(() => app.evaluate(() => globalThis.stalledDecisionCapture))
+      .toMatchObject({
+        attempts: 2,
+        copySettled: false,
+        destroyedDuringCopy: true,
+        cleaned: true,
+        first: null,
+      });
+  } finally {
+    process.kill(gpu, "SIGCONT");
+  }
+  await expect.poll(() => app.evaluate(() => globalThis.stalledDecisionCapture.second)).toBe(true);
 });
 
 test("same-tile orchestrator resume retains its live children with fresh credentials", {

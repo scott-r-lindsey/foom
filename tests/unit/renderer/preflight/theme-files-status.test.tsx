@@ -54,49 +54,49 @@ test("groups warnings by theme file and keeps rejected edits visible separately"
     <ThemeFilesStatus
       kind="theme"
       catalog={{
-        activeInterfaceTheme: "user:personal.json",
+        activeInterfaceTheme: "user:personal",
         interface: [
           {
-            id: "user:personal.json",
+            id: "user:personal",
             theme: { ...interfaceThemes.graphite, name: "Personal" },
             warningCount: 3,
           },
-          { id: "user:other.json", theme: { ...interfaceThemes.graphite, name: "Other" } },
-          { id: "user:clean.json", theme: { ...interfaceThemes.graphite, name: "Clean" } },
+          { id: "user:other", theme: { ...interfaceThemes.graphite, name: "Other" } },
+          { id: "user:clean", theme: { ...interfaceThemes.graphite, name: "Clean" } },
         ],
         terminal: [],
         errors: [
           {
             kind: "theme",
-            file: "personal.json",
+            file: "personal/theme.json",
             path: "$.colors.ink",
             reason: "reserved-color",
             severity: "warning",
           },
           {
             kind: "theme",
-            file: "personal.json",
+            file: "personal/board.png",
             path: "$.images.board",
             reason: "image-status-color",
             severity: "warning",
           },
           {
             kind: "theme",
-            file: "other.json",
+            file: "other/theme.json",
             path: "$.base",
             reason: "base-luminance",
             severity: "warning",
           },
           {
             kind: "terminal-theme",
-            file: "personal.json",
+            file: "personal/theme.json",
             path: "$.colors.accent",
             reason: "color-distance",
             severity: "warning",
           },
           {
             kind: "theme",
-            file: "personal.json",
+            file: "personal/theme.json",
             path: "$",
             reason: "malformed-json",
           },
@@ -119,14 +119,14 @@ test("groups warnings by theme file and keeps rejected edits visible separately"
       .getAllByRole("listitem")
       .map((item) => item.textContent),
   ).toEqual([
-    "personal.json $.colors.ink · reserved-color",
-    "personal.json $.images.board · image-status-color",
+    "personal/theme.json $.colors.ink · reserved-color",
+    "personal/board.png $.images.board · image-status-color",
     "and 1 more",
   ]);
-  expect(other.textContent).toContain("other.json $.base · base-luminance");
+  expect(other.textContent).toContain("other/theme.json $.base · base-luminance");
   rejected.open = true;
   expect(within(rejected).getByRole("listitem").textContent).toBe(
-    "personal.json $ · malformed-json",
+    "personal/theme.json $ · malformed-json",
   );
 });
 

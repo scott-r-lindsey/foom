@@ -4,15 +4,16 @@ import { remotePath } from "../../shared/remote-agent-protocol";
 import { ApplicationError } from "../../shared/application-errors";
 import type { HostCheck, HostConnectionChecks } from "../../shared/registered-hosts.d";
 import type { RemoteTarget } from "../../shared/remote-host";
-import { constants, fstatSync, readSync } from "node:fs";
+import { fstatSync, readSync } from "node:fs";
 import { mkdtemp, open, rm } from "node:fs/promises";
-import { createHash } from "node:crypto";
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { promisify } from "node:util";
-import { gzip, gunzip } from "node:zlib";
 import { remoteHost } from "../../shared/remote-host-protocol";
+import { boundedFile } from "./remote-artifact-worker";
+import { hostArtifact } from "./remote-artifact";
+
+export { hostArtifact };
 
 export const LINUX_LIBC_CHECK = `if ! libc=$(/usr/bin/getconf GNU_LIBC_VERSION 2>/dev/null); then
   printf 'FOOM-LIBC-UNSUPPORTED\\n'; exit 1
@@ -28,104 +29,6 @@ if ! { test "$major" -gt 2 || { test "$major" -eq 2 && test "$minor" -ge 28; }; 
   printf 'FOOM-LIBC-TOO-OLD\\n'; exit 1
 fi`;
 
-async function boundedFile(path: string, limit: number): Promise<Buffer> {
-  const fd = await open(
-    path,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_NOCTTY,
-  );
-  try {
-    const info = await fd.stat();
-    if (!info.isFile() || info.size < 1 || info.size > limit)
-      throw new Error("Invalid host artifact");
-    const bytes = Buffer.alloc(info.size + 1);
-    let used = 0;
-    while (used < bytes.length) {
-      const { bytesRead } = await fd.read(bytes, used, bytes.length - used, null);
-      if (!bytesRead) break;
-      used += bytesRead;
-    }
-    if (used !== info.size) throw new Error("Host artifact changed");
-    return bytes.subarray(0, used);
-  } finally {
-    await fd.close();
-  }
-}
-// Retain one content-addressed verification, including concurrent readers. Each
-// caller still opens bounded, non-symlink files and hashes their current bytes;
-// neither a path nor file timestamps establish trust. Sharing the verified buffers
-// avoids expanding a full Node SEA for every short-lived management connection.
-let verifiedArtifact: { key: string; value: ReturnType<typeof verifyArtifact> } | undefined;
-
-export async function hostArtifact(path: string, expectedSource?: string) {
-  if (!isAbsolute(path)) throw new Error("Host artifact must be absolute");
-  const stored = await boundedFile(path, 200 * 1024 * 1024);
-  const compressed = path.endsWith(".gz");
-  const manifest = await boundedFile(join(dirname(path), "manifest.json"), 4096);
-  const key = createHash("sha256")
-    .update(stored)
-    .update(manifest)
-    .update(JSON.stringify([stored.length, manifest.length, compressed, expectedSource]))
-    .digest("hex");
-  if (verifiedArtifact?.key === key) return verifiedArtifact.value;
-  const value = verifyArtifact(stored, compressed, manifest, expectedSource).catch(
-    (error: unknown) => {
-      if (verifiedArtifact?.key === key) verifiedArtifact = undefined;
-      throw error;
-    },
-  );
-  verifiedArtifact = { key, value };
-  return value;
-}
-
-async function verifyArtifact(
-  stored: Buffer,
-  compressed: boolean,
-  manifest: Buffer,
-  expectedSource?: string,
-) {
-  const bytes = compressed
-    ? await promisify(gunzip)(stored, { maxOutputLength: 200 * 1024 * 1024 })
-    : stored;
-  const value: unknown = JSON.parse(manifest.toString("utf8"));
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    !("version" in value) ||
-    typeof value.version !== "string" ||
-    !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?(?:\+[a-zA-Z0-9.-]+)?$/u.test(value.version) ||
-    !("source" in value) ||
-    typeof value.source !== "string" ||
-    !/^[a-f0-9]{40}$/u.test(value.source) ||
-    (expectedSource !== undefined && value.source !== expectedSource) ||
-    !("sha256" in value) ||
-    typeof value.sha256 !== "string" ||
-    !/^[a-f0-9]{64}$/u.test(value.sha256) ||
-    !("protocol" in value) ||
-    value.protocol !== 3 ||
-    !("size" in value) ||
-    value.size !== bytes.length ||
-    bytes.length === 0 ||
-    !("platform" in value) ||
-    (value.platform !== "linux" && value.platform !== "darwin") ||
-    !("arch" in value) ||
-    (value.arch !== "x64" && value.arch !== "arm64") ||
-    createHash("sha256").update(bytes).digest("hex") !== value.sha256 ||
-    (compressed &&
-      (!("gzipSize" in value) ||
-        value.gzipSize !== stored.length ||
-        !("gzipSha256" in value) ||
-        value.gzipSha256 !== createHash("sha256").update(stored).digest("hex")))
-  )
-    throw new Error("Host artifact manifest mismatch");
-  return {
-    bytes,
-    upload: compressed ? stored : await promisify(gzip)(bytes, { level: 1 }),
-    version: value.version,
-    sha256: value.sha256,
-    platform: value.platform,
-    arch: value.arch,
-  };
-}
 export function bootstrapArguments(
   host: string,
   version: string,
@@ -619,7 +522,9 @@ export async function selectHostArtifact(
   const artifact = await hostArtifact(
     target.artifact ?? join(catalog, `${remote.platform}-${remote.arch}`, "foom-host.gz"),
     expectedSource,
+    signal,
   ).catch(() => {
+    signal?.throwIfAborted();
     observe?.("artifact", { state: "fail", reason: "artifact-unavailable" });
     throw new ApplicationError("remote-host-unavailable");
   });

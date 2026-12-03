@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { afterEach, expect, test, vi } from "vitest";
 const decode = vi.hoisted(() => vi.fn());
 vi.mock("../../../../src/main/image-decode", () => ({
@@ -21,7 +22,11 @@ test("one-use decoder worker rejects nonbytes and reports decode failure without
         receive = fn;
       }),
     };
-    vi.stubGlobal("process", { parentPort: port });
+    vi.stubGlobal("process", {
+      parentPort: port,
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+    });
     decode.mockReset();
     if (input instanceof Uint8Array && input[0] === 1) decode.mockResolvedValue(input);
     else decode.mockRejectedValue(new Error("private"));

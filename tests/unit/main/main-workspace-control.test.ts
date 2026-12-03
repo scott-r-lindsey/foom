@@ -1,4 +1,7 @@
-import { forgeMock, mock, start, invokeWindow, newWindow } from "./main-fixture";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { forgeMock, mock, start, invokeWindow, newWindow, previewMock } from "./main-fixture";
 import { expect, test, vi } from "vitest";
 
 test("wake eligibility follows the focused session and focus changes force a guarded recheck", async () => {
@@ -372,7 +375,9 @@ test("background approvals carry main-owned attribution while user actions retai
   expect(mock.message).not.toHaveBeenCalled();
 });
 
-test("decision status and preview roots come from configured forge and registered local checkouts", async () => {
+test("decision status and preview roots come from configured forge and registered local checkouts", async ({
+  onTestFinished,
+}) => {
   const { ControlRuntime } = await import("../../../src/main/control/runtime");
   const { locationId } = await import("../../../src/main/control/metadata");
   const startControl = vi
@@ -393,12 +398,14 @@ test("decision status and preview roots come from configured forge and registere
   });
   const forgeRemote = vi.fn(() => Promise.resolve("https://github.com/o/r"));
   const listWorktrees = vi.fn(() => Promise.resolve([{ path: "/tree" }]));
+  let repository = "/repo";
   mock.openWorktrees.mockResolvedValue({
     worktreeRoot: "/trees",
-    listRepositories: () => [{ path: "/repo", name: "Repo" }],
+    listRepositories: () => [{ path: repository, name: "Repo" }],
     listWorktrees,
     forgeRemote,
   });
+  previewMock.hosts.length = 0;
   await start();
   const control = mock.workspace.deps?.control;
   if (!control) throw new Error("Missing control startup");
@@ -425,4 +432,56 @@ test("decision status and preview roots come from configured forge and registere
   expect(await options.preview({ ...request, worktree: "foreign" })).toBeNull();
   listWorktrees.mockRejectedValueOnce(new Error("unavailable"));
   expect(await options.preview(request)).toBeNull();
+
+  const root = await realpath(await mkdtemp(join(tmpdir(), "foom-decision-placement-")));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "nested"));
+  await writeFile(join(root, "nested", "file.html"), "<p>Different preview root</p>");
+  await writeFile(join(root, "file.html"), "<p>Decision preview</p>");
+  repository = root;
+  const scoped = { ...request, repository: locationId(root), relativeTo: "repository" } as const;
+  const host = previewMock.hosts[0];
+  const id = "b".repeat(32);
+  if (!host) throw new Error("Missing preview host");
+  expect(await options.preview(scoped, 99)).toBeNull();
+  expect(await options.preview({ ...scoped, path: "nested/file.html" }, 1)).toBeNull();
+  for (let index = 0; index < 256; index++) {
+    const other = String(index);
+    host.records.set(other, {
+      id: other,
+      worktree: root,
+      relativePath: "other.html",
+      network: false,
+    });
+  }
+  expect(await options.preview(scoped, 1)).toBeNull();
+  host.records.clear();
+  vi.mocked(host.open).mockResolvedValueOnce(id);
+  const place = async (placement = "empty") => {
+    mock.window.webContents.send.mockClear();
+    const opening = options.preview(scoped, 1);
+    await vi.waitFor(() => {
+      expect(mock.window.webContents.send).toHaveBeenCalledWith(
+        "preview:place",
+        expect.any(String),
+        id,
+        expect.any(Number),
+      );
+    });
+    const token: unknown = mock.window.webContents.send.mock.calls.find(
+      ([name]) => name === "preview:place",
+    )?.[1];
+    await invokeWindow(0, "preview:placed", token, id, placement);
+    expect(await opening).toBe(placement === "sidebar" ? null : id);
+  };
+  await place();
+  expect(host.open).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ path: root }),
+    "file.html",
+    "decision",
+  );
+  vi.mocked(host.decisionEntry).mockReturnValue(id);
+  await place("existing");
+  await place("sidebar");
+  expect(host.open).toHaveBeenCalledOnce();
 });

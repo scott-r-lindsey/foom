@@ -87,7 +87,7 @@ beforeEach(() => {
   child = new Child();
   mock.spawn.mockReturnValue(child);
   mock.artifact.mockResolvedValue({
-    bytes: Buffer.from("artifact"),
+    size: Buffer.byteLength("artifact"),
     upload: Buffer.from("artifact"),
     platform: "linux",
     arch: "x64",
@@ -2180,7 +2180,7 @@ test.each([
         for (const stage of ["ssh", "platform", "artifact"] as const)
           observe(stage, { state: "pass" });
         return Promise.resolve({
-          bytes: Buffer.from("artifact"),
+          size: Buffer.byteLength("artifact"),
           upload: Buffer.from("artifact"),
           platform: "linux",
           arch: "x64",
@@ -2450,7 +2450,7 @@ test("a check sends bootstrap and management on the retained platform-probe chil
     ) => {
       retain(child);
       return Promise.resolve({
-        bytes: Buffer.from("artifact"),
+        size: Buffer.byteLength("artifact"),
         upload: Buffer.from("artifact"),
         platform: "linux",
         arch: "x64",

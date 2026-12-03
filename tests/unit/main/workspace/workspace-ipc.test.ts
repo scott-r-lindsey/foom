@@ -29,7 +29,7 @@ const contents = {
   mainFrame: frame,
   send: vi.fn(),
 };
-const window = { webContents: contents } as unknown as BrowserWindow;
+const window = { id: 17, webContents: contents } as unknown as BrowserWindow;
 const trusted = { sender: contents, senderFrame: frame } as unknown as IpcMainInvokeEvent;
 const handoffEntries = vi.fn(() => [{ seq: 1, links: ["https://example.com/pr/1"] }]);
 const workspace = {
@@ -253,6 +253,9 @@ test("dispose removes every handler", () => {
 test("workspace invalidations go only to the app document", () => {
   attached.sendChanged();
   expect(contents.send).toHaveBeenCalledWith("workspace:changed");
+  const delta = { cause: "git" as const, repository: "/repo", generation: 1 };
+  attached.sendChanged(false, delta);
+  expect(contents.send).toHaveBeenLastCalledWith("workspace:changed", false, delta);
   attached.sendChanged(true);
   expect(contents.send).toHaveBeenLastCalledWith("workspace:changed", true);
   contents.send.mockClear();
@@ -973,7 +976,22 @@ test("board IPC is sender checked and accepts only method plus payload", () => {
   expect(workspace.messageBoard).not.toHaveBeenCalledWith("answer", request);
   invoke("workspace:message-board", ["answer", request]);
   expect(workspace.messageBoard).toHaveBeenLastCalledWith("answer", request);
-  for (const args of [[], ["threads"], [3, {}], ["read", {}, "extra"]])
+  const address = { post: "p", index: 0 };
+  expect(() =>
+    invoke("workspace:message-board", ["open-preview", address], {
+      sender: contents,
+      senderFrame: { url: frame.url },
+    }),
+  ).toThrow();
+  invoke("workspace:message-board", ["open-preview", address]);
+  expect(workspace.messageBoard).toHaveBeenLastCalledWith("open-preview", address, 17);
+  for (const args of [
+    [],
+    ["threads"],
+    [3, {}],
+    ["read", {}, "extra"],
+    ["open-preview", address, 99],
+  ])
     expect(() => invoke("workspace:message-board", args)).toThrow();
 });
 

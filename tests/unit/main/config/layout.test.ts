@@ -9,6 +9,7 @@ import {
   refreshable,
 } from "../../../../src/main/config/layout";
 import { parseAgentManifest } from "../../../../src/shared/agent-plugin-parser";
+import { parseSettingsFile } from "../../../../src/shared/config-files";
 import generated from "../../../../src/shared/agent-plugin.schema.json";
 import example from "../../../../src/shared/agent-plugin.example.json";
 import guides from "../../../fixtures/config/guide-digests.json";
@@ -122,6 +123,36 @@ test("every worked guide attachment validates on its first pass", async () => {
     );
     expect(() => parseAgentManifest(JSON.stringify(draft), "bundled"), String(flag)).not.toThrow();
   }
+});
+
+test("the settings schema and runtime parser agree on user theme IDs", () => {
+  const file = "schemas/settings.schema.json";
+  const schema = themeRecord(JSON.parse(OWNED_FILES[file] ?? ""), "$");
+  const validate = new Ajv2020().compile(schema);
+  const properties = themeRecord(schema["properties"], "$.properties");
+  for (const key of ["interfaceTheme", "terminalTheme"]) {
+    for (const [value, valid] of [
+      ["user:night sky", true],
+      ["user:night.json", true],
+      [`user:${"a".repeat(99)}𐐀`, true],
+      [`user:${"a".repeat(100)}𐐀`, false],
+      ["user:night.", false],
+      ["user:night ", false],
+      ["user:night.JSON", false],
+      ["user:night.JsOn", false],
+      ["user:night.jſon", false],
+    ] as const) {
+      const selection = { [key]: value };
+      const settings = { kind: "settings", ...selection };
+      expect(validate(settings), `${key}: ${JSON.stringify(value)}`).toBe(valid);
+      if (valid) expect(parseSettingsFile(JSON.stringify(settings))).toEqual(selection);
+      else expect(() => parseSettingsFile(JSON.stringify(settings))).toThrow("invalid-value");
+    }
+    const choices = themeRecord(properties[key], "$")["anyOf"];
+    if (!Array.isArray(choices)) throw new Error("Expected theme choices");
+    themeRecord(choices[1], "$")["pattern"] = "^user:[\\p{L}\\p{N}_-][\\p{L}\\p{N} ._-]{0,99}$";
+  }
+  expect(refreshable(file, Buffer.from(`${JSON.stringify(schema, null, 2)}\n`))).toBe(true);
 });
 
 test("the previous settings schema remains refreshable after adding close finished agents", () => {
