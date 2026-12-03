@@ -74,7 +74,8 @@ and reviewers. Pass back `cursor` as `--cursor` and `board.event` as
 with 0–30000, with a default of 25 seconds. An attention or board wake, including
 an overflow, exits 0. Timeout exits 5. Both print the usual `{result}` envelope.
 Invalid arguments or a foreign or expired cursor exit 2, denied access exits 3,
-and transport failures exit 4. The `whoami` tool entry advertises this form
+and transport failures exit 4. On registered hosts, the launch socket's HTTP
+401 and 403 responses report `forbidden` and exit 3. The `whoami` tool entry advertises this form
 as `attentionWait`. See [the event contract](control-mutations.md#attention-waits-1396).
 
 `--until-event` removes the transport deadline and waits for a watched child's

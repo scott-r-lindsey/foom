@@ -65,12 +65,16 @@ function githubCheckSource(
   if (mergeable !== "MERGEABLE") return undefined;
   const oid = forgeValue(commit, ["oid"]);
   const parents = forgeValue(commit, ["parents", "nodes"]);
+  const base = forgeValue(row, ["foomRequiredCheckPolicy", "target", "oid"]);
   if (
     typeof oid !== "string" ||
     !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(oid) ||
     forgeValue(commit, ["parents", "totalCount"]) !== 2 ||
     !Array.isArray(parents) ||
     parents.length !== 2 ||
+    typeof base !== "string" ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(base) ||
+    forgeValue(parents[0], ["oid"]) !== base ||
     forgeValue(parents[1], ["oid"]) !== head
   )
     return undefined;
@@ -85,13 +89,6 @@ function githubCheckSource(
     forgeValue(rollup, pageComplete) === false
   )
     return { value: row, checks };
-  const base = forgeValue(row, ["foomRequiredCheckPolicy", "target", "oid"]);
-  if (
-    typeof base !== "string" ||
-    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(base) ||
-    forgeValue(parents[0], ["oid"]) !== base
-  )
-    return undefined;
   return {
     value: rollup,
     checks: { ...checks, guards: [], nullAt: undefined, rows, pageComplete },

@@ -7,6 +7,7 @@ import type { ManifestChannel } from "../../shared/agent-manifest-v2";
 import type { V2HookState } from "../../shared/v2-hooks";
 import type { HookSignal } from "../../shared/hooks";
 import type { RemoteControlResult } from "../../shared/remote-agent";
+import { ControlError } from "../../shared/control-validation";
 import {
   keys,
   record,
@@ -271,6 +272,10 @@ export function endpointRequest(
         });
         res.on("error", reject);
         res.on("end", () => {
+          if (res.statusCode === 401 || res.statusCode === 403) {
+            reject(new ControlError("forbidden"));
+            return;
+          }
           try {
             if (res.statusCode === 204 && path === "/hook") {
               resolve(undefined);

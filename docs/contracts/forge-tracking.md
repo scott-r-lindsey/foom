@@ -139,9 +139,10 @@ PRs, the batch's GraphQL query reads the target branch's protection and active
 ruleset status-check requirements. When GitHub reports statuses on its test merge
 commit, Foom uses that rollup for the board, review and attention. Foom verifies
 the test merge parents against the PR head and current base branch tip before
-using a populated rollup. If the test merge has no status, Foom uses the head
-rollup. Missing or inconsistent merge evidence and incomplete check pages yield
-unknown checks. Review still binds to the PR head. A replacement test merge
+reading its rollup. A current test merge with a null rollup or an empty complete
+check page falls back to the head rollup. Stale or inconsistent merge evidence,
+missing merge fields and incomplete check pages yield unknown checks. Review
+still binds to the PR head. A replacement test merge
 commit can wake attention for a fresh settled failure even with the same PR head.
 A required context that has yet to publish counts as
 pending on the board and in the conclusion used by review automation. The

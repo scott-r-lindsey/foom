@@ -179,6 +179,17 @@ it("prefers required checks on the current GitHub test merge commit when it repo
       requiredChecks: "success",
       board: { checks: { passed: 1, failed: 0, pending: 0 } },
     });
+    if (commit !== null) {
+      expect(
+        await sample({
+          foomTestMergeCommit: commit,
+          foomRequiredCheckPolicy: { ...policy, target: { oid: "e".repeat(40) } },
+        }),
+      ).toMatchObject({
+        requiredChecks: "unknown",
+        board: { requiredChecks: "unknown", checks: null },
+      });
+    }
   }
   for (const patch of [
     { mergeable: "UNKNOWN", foomTestMergeCommit: null },
