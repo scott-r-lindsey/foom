@@ -2046,7 +2046,7 @@ test("Add nickname validates inline, preserves invalid or failed input and submi
   fireEvent.change(input, { target: { value: "worker" } });
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add host" }).disabled).toBe(true);
   expect(screen.getByRole("alert").textContent).toBe("Name already used");
-  fireEvent.change(input, { target: { value: "<invalid>" } });
+  fireEvent.change(input, { target: { value: "a\u202eb" } });
   expect(screen.getByRole("alert").textContent).toContain("Use 1–40");
   const form = input.closest("form");
   if (!form) throw new Error("Missing add form");
