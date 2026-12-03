@@ -24,7 +24,12 @@ export interface OrchestrationHost {
   worktreeHost?(path: string): string | undefined;
   worktreeLabel?(path: string): string;
   forge?: Pick<ForgeTracking, "track" | "read"> &
-    Partial<Pick<ForgeTracking, "readSettled" | "revision" | "waitForRead" | "bindPullRequest">>;
+    Partial<
+      Pick<
+        ForgeTracking,
+        "readSettled" | "readAttentionChecks" | "revision" | "waitForRead" | "bindPullRequest"
+      >
+    >;
   adoptWorktree?(
     repository: string,
     number: number,

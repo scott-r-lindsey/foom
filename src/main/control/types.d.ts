@@ -31,7 +31,11 @@ export interface McpAttachment {
 }
 export interface ControlLaunch extends McpAttachment {
   /** Main-only relay, retaining the local grant and never exposing its token. */
-  remoteCall?: (method: string, params: unknown) => Promise<RemoteControlResult>;
+  remoteCall?: (
+    method: string,
+    params: unknown,
+    signal?: AbortSignal,
+  ) => Promise<RemoteControlResult>;
   bind: (terminalId: string, mcp?: boolean) => void;
 }
 export type Action =

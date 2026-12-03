@@ -48,7 +48,8 @@ Foom also reads PR and check status for board checkouts and orchestrator-owned c
 worktrees through a main-owned forge provider. GitHub and GitLab are supported through your
 own `gh` / `glab` CLIs and existing logins; Foom stores no tokens, makes no forge writes and
 sends no terminal content. The CLI contacts the selected forge with repository and branch/PR/MR
-identifiers to read PR and CI metadata. Unknown remotes and missing, logged-out or
+identifiers to read PR and CI metadata, and with validated bot slugs to verify
+GitHub App identities for required commit statuses. Unknown remotes and missing, logged-out or
 unavailable CLIs leave these fields absent. Validated PR number, head SHA, state
 and required-check conclusion appear in session metadata, and `wait_for` wakes on
 conclusion changes. gh 2.45.0 uses a read-only GraphQL fallback when

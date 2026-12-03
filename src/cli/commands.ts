@@ -5,7 +5,13 @@ import { reviewInput } from "../shared/review-validation";
 import { isChildInput } from "../shared/child-input";
 import { readHandoffRequest } from "../shared/handoff-validation";
 import { validAgentId } from "../shared/providers/catalog";
-import { ControlError, identifier, object } from "../shared/control-validation";
+import {
+  attentionWaitFlags,
+  ControlError,
+  identifier,
+  isAttentionWaitCommand,
+  object,
+} from "../shared/control-validation";
 import type { Command } from "./types";
 
 export function command(args: readonly string[]): Command {
@@ -85,6 +91,8 @@ export function command(args: readonly string[]): Command {
     }
     return { method: "sessions", params };
   }
+  if (isAttentionWaitCommand(args))
+    return { method: "wait_for", params: attentionWaitFlags(words) };
   return orchestration(name, words);
 }
 

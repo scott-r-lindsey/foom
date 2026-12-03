@@ -3,6 +3,14 @@ import type { ForgeBindings, ForgeResponse } from "./forge.d";
 import { forgeBranch } from "./forge";
 import { forgeProject } from "./forge-mapping";
 import { forgeHost } from "../../shared/forge-manifest";
+export const FORGE_OUTPUT_LIMIT = 256 * 1024;
+
+/** Fixed failure with no captured output or diagnostics. */
+export class ForgeOutputLimitError extends Error {
+  constructor() {
+    super("Forge output too large");
+  }
+}
 
 export function expandForgeArguments(
   argv: readonly ForgeArgument[],
@@ -70,11 +78,8 @@ export function expandForgeArguments(
   return result;
 }
 export function forgeJson(response: ForgeResponse, command: ForgeCommand): unknown {
-  if (
-    Buffer.byteLength(response.stdout) > 256 * 1024 ||
-    Buffer.byteLength(response.stderr) > 256 * 1024
-  )
-    throw new Error("Forge output too large");
+  if (Buffer.byteLength(response.stdout) + Buffer.byteLength(response.stderr) > FORGE_OUTPUT_LIMIT)
+    throw new ForgeOutputLimitError();
   if (response.stdout === "") {
     for (const diagnostic of command.emptyDiagnostics) {
       const message = response.stderr.replace(/\r?\n$/u, "");

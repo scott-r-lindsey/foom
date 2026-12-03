@@ -8,6 +8,7 @@ import { endpointRequest } from "../../../../src/terminal-host/remote/agent-endp
 import { record } from "../../../../src/shared/remote-agent-protocol";
 import { HOST_MANAGEMENT_TIMEOUT_MS } from "../../../../src/shared/registered-hosts";
 import { createConnection, type Socket } from "node:net";
+import { request } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, rm, stat, realpath } from "node:fs/promises";
@@ -914,6 +915,42 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
+async function openRemoteOrchestrator(cancellation = false) {
+  await start();
+  const c = await client();
+  const id = "orchestrator";
+  const origin = "https://example.test/project.git";
+  vi.mocked(hostProbe).mockResolvedValue(origin);
+  c.send({ type: "hello", build, ...(cancellation ? { agentWaitCancel: 1 } : {}) });
+  await c.wait(1);
+  c.send({
+    type: "agent-open",
+    profile: "f".repeat(32),
+    id,
+    request: 1,
+    cols: 80,
+    rows: 24,
+    spec: {
+      agent: "claude",
+      repository: "/remote/repo",
+      worktree: "/remote/repo",
+      defaults: [],
+      hooks: false,
+      orchestratorOrigin: origin,
+    },
+  });
+  await c.wait(2);
+  c.send({ type: "agent-start", id });
+  await c.wait(4);
+  const created: unknown = mock.create.mock.calls[0]?.[0];
+  if (!record(created) || !record(created["env"])) throw new Error("Missing launch environment");
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(created["env"]))
+    if (typeof value === "string") env[name] = value;
+  c.send({ type: "agent-activate", id });
+  return { c, id, env };
+}
+
 test.skipIf(process.platform === "win32").each([
   { method: "create_worktree", expires: false },
   { method: "review", expires: false },
@@ -924,38 +961,7 @@ test.skipIf(process.platform === "win32").each([
   "remote orchestrator relay handles a slow $method reply (expired: $expires)",
   async ({ method, expires }) => {
     vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
-    await start();
-    const c = await client();
-    const id = "orchestrator";
-    const origin = "https://example.test/project.git";
-    vi.mocked(hostProbe).mockResolvedValue(origin);
-    c.send({ type: "hello", build });
-    await c.wait(1);
-    c.send({
-      type: "agent-open",
-      profile: "f".repeat(32),
-      id,
-      request: 1,
-      cols: 80,
-      rows: 24,
-      spec: {
-        agent: "claude",
-        repository: "/remote/repo",
-        worktree: "/remote/repo",
-        defaults: [],
-        hooks: false,
-        orchestratorOrigin: origin,
-      },
-    });
-    await c.wait(2);
-    c.send({ type: "agent-start", id });
-    await c.wait(4);
-    const created: unknown = mock.create.mock.calls[0]?.[0];
-    if (!record(created) || !record(created["env"])) throw new Error("Missing launch environment");
-    const env: NodeJS.ProcessEnv = {};
-    for (const [name, value] of Object.entries(created["env"]))
-      if (typeof value === "string") env[name] = value;
-    c.send({ type: "agent-activate", id });
+    const { c, id, env } = await openRemoteOrchestrator();
     const params =
       method === "create_worktree" ? { branch: "feature", idempotencyKey: "create" } : {};
     const pending = endpointRequest("/call", { method, params }, env).catch(
@@ -980,6 +986,50 @@ test.skipIf(process.platform === "win32").each([
     ]);
     expect(attached).toBe(!expires);
     if (!expires) expect(c.messages[5]).toMatchObject({ type: "result", id, request: 2 });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "the remote daemon forwards a private wait socket disconnect and discards a crossed reply",
+  async () => {
+    const { c, id, env } = await openRemoteOrchestrator(true);
+    const socketPath = env["FOOM_REMOTE_SOCKET"];
+    const token = env["FOOM_REMOTE_TOKEN"];
+    if (!socketPath || !token) throw new Error("Missing endpoint");
+    const body = JSON.stringify({ method: "wait_for", params: { mode: "attention" } });
+    const req = request({
+      socketPath,
+      method: "POST",
+      path: "/call",
+      headers: {
+        Host: "localhost",
+        Authorization: token,
+        "Content-Type": "application/json",
+        "Content-Length": Buffer.byteLength(body),
+      },
+    });
+    req.on("error", () => {});
+    req.end(body);
+    try {
+      await c.wait(5);
+      const call = c.messages[4];
+      if (!remoteResponse(call) || call.type !== "agent-call")
+        throw new Error("Missing relay call");
+      req.destroy();
+      await c.wait(6);
+      expect(c.messages[5]).toEqual({ type: "agent-wait-cancel", id, call: call.call });
+      c.send({
+        type: "agent-reply",
+        id,
+        call: call.call,
+        result: { type: "error", error: "unavailable" },
+      });
+      c.send({ type: "screen", id, request: 2 });
+      await c.wait(7);
+      expect(c.messages[6]).toMatchObject({ type: "result", id, request: 2 });
+    } finally {
+      req.destroy();
+    }
   },
 );
 

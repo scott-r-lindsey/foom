@@ -296,6 +296,8 @@ export class ControlService {
                 }),
             ...(name === "wait_for" && actor.role !== "dispatcher"
               ? {
+                  attentionWait:
+                    "foom wait-for --attention [--cursor CURSOR] [--board-after EVENT] [--timeout SECONDS]",
                   longWait:
                     "foom wait-for [ID...] --until-event [--after JSON_ID_TO_EVENT] [--timeout SECONDS]",
                 }
@@ -548,6 +550,7 @@ export class ControlService {
           if (!this.dispatcher?.canReport(actor)) throw new ControlError("no_parent");
         });
       }
+      const attention = method === "wait_for" && params["mode"] === "attention";
       const result = await this.orchestration.call(
         actor,
         method,
@@ -557,9 +560,10 @@ export class ControlService {
           this.assertActive(actor);
         },
         signal,
+        attention ? () => this.refused(actor, method, "succeeded", null) : undefined,
       );
       this.assertActive(actor);
-      if (method === "tail" || method === "wait_for")
+      if (method === "tail" || (method === "wait_for" && !attention))
         await this.refused(
           actor,
           method,

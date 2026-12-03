@@ -54,7 +54,10 @@ guards remain required even after approval. Ordinary worktrees are unchanged.
 Mutation reservation, actor-scoped idempotency lookup, outcome states and storage
 limits follow [control storage](control.md#control-plane). Parent exit and
 replacement follow the [orchestration lifecycle](orchestration.md#orchestration).
-Metadata-only MCP `wait_for` is bounded to 30 seconds. Each wait check projects
+Metadata-only MCP `wait_for` is bounded to 30 seconds. Its
+[attention mode](../contracts/control-mutations.md#attention-waits-1396)
+follows live child ownership without a target list. The in-memory journal carries
+fixed reasons and handoff sequences, and uses one stall timer across grants. Each wait check projects
 all target metadata from one fresh, repository-scoped workspace snapshot.
 The CLI's `wait-for --until-event` form uses the same ownership checks and waits
 without a transport deadline. It compares an `event` cursor over state, handoff

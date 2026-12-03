@@ -9,9 +9,13 @@ Configured copies use the same interpreter. Main owns fork/same-repository and
 default-branch refusals, exact enabled host assignments, auth/executable validation,
 cancellation and publication checks. The batch plan composes GraphQL ASTs with
 branch variables, numeric bindings and separate all/required check reductions.
-Large requests run as bounded prefixes on successive serial ticks. A failed chunk
-hides stale observations and backs off the whole repository, including its
-unsampled suffix. Manifest minima
+Large requests run as bounded prefixes on successive serial ticks. When a chunk
+exceeds the output cap, the tracker makes the sampled checkouts unavailable and
+halves the prefix for subsequent ticks in that repository. A single PR that
+exceeds the cap becomes unavailable and backs off while the tracker continues
+sampling other PRs. Other failed chunks hide
+stale observations and back off the whole repository at the strongest delay
+among affected checkouts, including the unsampled suffix. Manifest minima
 only slow regular polls; #516's discovery follow-up, adaptive cadence and budgets
 are preserved. Optional display enrichment cannot change verified status; checks-meaning metadata
 is published and persisted with observations. See [the forge contract](../forge-plugins.md).
@@ -87,8 +91,8 @@ Board and child observations share one tracker. Repository polls use one bounded
 `gh api graphql` command with branch variables and validated numeric PR aliases.
 Discovery requires one open same-repository head and excludes the repository’s
 reported default branch. Bound PRs retain CLOSED/MERGED observations. The query
-returns title (plain text), head, state and at most 100 check contexts per head;
-partial pages or invalid head/check data yield unknown checks. Board counts include
+returns title (plain text), head, state and at most 100 check contexts per sampled
+commit. Partial pages or invalid head/check data yield unknown checks. Board counts include
 all checks; orchestration conclusions include only required checks. Newly discovered
 numbers bind on the following scheduler tick; until then required checks are unknown.
 This avoids guessing required status from optional checks. Existing single-PR lookup
@@ -96,10 +100,13 @@ and its compatibility fallback remain available for adoption.
 
 Polls run every 20 seconds while checks run or are unknown, every two minutes when
 settled, and every ten minutes when no PR matches. Failed repository reads retain
-60, 120, 240, 480 and 600-second backoff. Polling is serial, with one repository
-per scheduler tick and no overlapping processes. Sleep and screen lock pause it;
-both must clear before resuming. Agent idle and exit transitions request an immediate
-read. Main validates checkout identity and branch before polling; removal or
+60, 120, 240, 480 and 600-second backoff. An oversized batch retries a smaller
+prefix on the next tick. If a single PR exceeds the output cap, its retry follows
+that backoff independently of healthy PRs. Recheck requests during or after
+an oversized sample preserve its retry time. Only a successful sample of that PR
+resets its failure count. Polling is serial, with one repository per scheduler
+tick and no overlapping processes. Sleep and screen lock pause polling until
+both clear. Agent idle and exit transitions request an immediate read. Main validates checkout identity and branch before polling; removal or
 replacement retires observations. Shutdown stops polling. Tracking remains bounded
 to 1,000 checkouts and command output to 256 KiB.
 
@@ -126,6 +133,49 @@ Single and batched completions carry the request generation. Older responses do
 not settle a newer request; only the latest successful sample can authorize close.
 Completion invalidates child metadata even if PR fields are unchanged, without new
 polling or requests. Missing, unavailable or pending evidence refuses auto-close.
+
+Attention waits also use settled checkout observations. For bound open GitHub
+PRs, the batch's GraphQL query reads the target branch's protection and active
+ruleset status-check requirements. When GitHub reports statuses on its test merge
+commit, Foom uses that rollup for the board, review and attention. Foom verifies
+the test merge parents against the PR head and current base branch tip before
+reading its rollup. A current test merge with a null rollup or an empty complete
+check page falls back to the head rollup. Stale or inconsistent merge evidence,
+missing merge fields and incomplete check pages yield unknown checks. Review
+still binds to the PR head. A replacement test merge
+commit can wake attention for a fresh settled failure even with the same PR head.
+A required context that has yet to publish counts as
+pending on the board and in the conclusion used by review automation. The
+required-only conclusion and attention can settle even if an optional row has
+no usable board count. Foom uses the names from the base ref's update rule
+when classic protection is hidden. If a ruleset requires the same name, the
+classic requirement stays pending until its policy is visible. The rollup's
+required flag cannot identify which App classic protection expects.
+A legacy commit status can satisfy a pinned context through a verified App
+identity. If the policy provides only the App ID, Foom resolves the bot slug
+with a read-only `gh api /apps/<slug>` request. When this lookup is unavailable,
+the bound rollup's required flag and terminal state can settle a lone pinned
+requirement with one candidate status. If the required marker or attribution
+is unclear and the App identity remains unresolved, the conclusion is unknown.
+At most four new App lookups per batch share the forge execution budget.
+Main keeps a bounded, in-memory cache keyed by forge route, executable, bot
+node ID and slug. Successful identities expire after 15 minutes and lookup
+failures defer another attempt for two minutes. This lets later App pins make
+progress across polls. A policy-aware query can select the creator's Bot node ID
+to reuse these identities. A pin with no candidate or only a verified App
+mismatch stays pending.
+When a bound manifest query requests the check policy and the result is
+indeterminate, the board still displays the verified rollup and counts. An
+apparently successful or empty required set then remains unknown to review
+automation and child metadata. Existing manifests whose queries omit the policy
+continue to use their declared required-check rollup. They can report a settled
+red attention event once every required row in that rollup has finished.
+For older GitHub queries, the interpreter adds check-run names and status
+context names to the bound rollup so a failure moving between jobs on the same
+head can wake attention even when the totals stay the same.
+GitLab uses its verified head pipeline. Raw terminal pipeline states and required check
+conclusion identities stay in main and can wake attention waits even when the
+public conclusion and board totals stay the same.
 
 Each exit records the tracker's main-only request clock. Close evidence must come
 from a request started after that marker as well as settling the latest recheck.

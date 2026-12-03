@@ -10,6 +10,7 @@ import { reviewLabel } from "../../shared/review-state";
 import { ReviewLoops } from "./review-loops";
 import type { ReviewOptions } from "../../shared/review";
 import { UnreadChildEvents } from "./unread-child-events";
+import { AttentionEvents } from "./attention-events";
 import { ChildEvents } from "./child-events";
 import { Handoffs } from "./handoffs";
 import type { OwnedWorktree } from "../workspace/session-restore.d";
@@ -88,6 +89,8 @@ export class OrchestrationAuthority {
   readonly wake: OrchestratorWake;
   readonly unreadChildren: UnreadChildEvents;
   readonly childEvents = new ChildEvents();
+  private readonly attention = new WeakMap<Parent, AttentionEvents>();
+  private attentionTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly resumable = new Map<string, Parent>();
   // Only a human grant shown the current disclosure opts into manual Resume.
   // This consent is deliberately not inferred from roles restored from disk.
@@ -197,6 +200,7 @@ export class OrchestrationAuthority {
     this.automation = new OrchestrationAutomation(
       this.childEvents,
       () => {
+        this.syncAttention();
         this.syncUnreadChildEvents();
         this.syncBoardPrs();
         this.wake.sync();
@@ -208,6 +212,7 @@ export class OrchestrationAuthority {
         this.finishedChildren.dispose();
         this.reviewEffects.dispose();
         this.unreadChildren.dispose();
+        clearTimeout(this.attentionTimer);
       },
     );
     this.metadata = new SessionMetadata(
@@ -252,6 +257,48 @@ export class OrchestrationAuthority {
   bindAutomation(actor: Principal, operations: Operations): void {
     this.finishedChildren.bind(actor, operations);
     this.wake.bind(actor, operations);
+  }
+
+  protected attentionFor(parent: Parent): AttentionEvents {
+    let events = this.attention.get(parent);
+    if (!events) {
+      events = new AttentionEvents();
+      this.attention.set(parent, events);
+    }
+    return events;
+  }
+
+  protected syncAttention(): void {
+    const rows = new Map(this.host.terminals().map((row) => [row.id, row]));
+    const forge = this.host.forge;
+    let due = Infinity;
+    for (const parent of this.parents.values()) {
+      if (!parent.active) continue;
+      const observations = [...parent.children].flatMap(([id, child]) => {
+        const row = rows.get(id);
+        if (!row || child.takenOver || row.repository !== parent.repository) return [];
+        return [
+          {
+            row,
+            readHandoff: child.readHandoff ?? 0,
+            handoffs: this.handoffs.entries(id),
+            review: this.reviewMetadata(row),
+            settledChecks: forge?.readAttentionChecks?.(row.repository, row.worktree),
+          },
+        ];
+      });
+      due = Math.min(due, this.attentionFor(parent).sync(observations, this.now()));
+    }
+    clearTimeout(this.attentionTimer);
+    if (Number.isFinite(due)) {
+      this.attentionTimer = setTimeout(
+        () => {
+          this.childEvents.publish();
+        },
+        Math.max(0, due - this.now()),
+      );
+      this.attentionTimer.unref();
+    }
   }
 
   syncUnreadChildEvents(): void {
@@ -994,6 +1041,7 @@ export class OrchestrationAuthority {
   private retire(parent: Parent): void {
     if (!parent.active) return;
     parent.active = false;
+    this.attention.delete(parent);
     if (parent.terminalId !== null) this.finishedChildren.retire(parent.terminalId);
     for (const id of parent.children.keys()) this.reviews.stop(id);
     if (this.slots.get(parent.repository) === parent) this.slots.delete(parent.repository);

@@ -664,6 +664,12 @@ esac
         { worktreeId: childTree.resultId, agent: "codex", idempotencyKey: "bypass-child" },
         "forbidden",
       );
+      // Let the review reach the reviewer launch guard with a bound green PR.
+      await expect
+        .poll(async () => (await call("session_state", { id: authorId })).pullRequest, {
+          timeout: deadline(15000),
+        })
+        .toMatchObject({ number: 340, headSha, state: "OPEN", requiredChecks: "success" });
       await go("build");
       await expect.poll(state).toMatchObject({ phase: "escalated", reason: "launch failed" });
       assert.equal(existsSync(path.join(root, "codex-spawned")), false);

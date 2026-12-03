@@ -88,6 +88,7 @@ export function expandForgeBatchQuery(
   discovery: string,
   bound: string,
   numbers: readonly (number | undefined)[],
+  requiredCheckNames = false,
 ): string {
   const base = baseOperation(query);
   const definitions = [...(base.node.variableDefinitions ?? [])];
@@ -104,6 +105,37 @@ export function expandForgeBatchQuery(
     const field = template.node.selectionSet.selections[0];
     if (field?.kind !== Kind.FIELD) fail("$.batchStatus", "invalid-batch-selection");
     const item: FieldNode = visit(field, {
+      InlineFragment(fragment, _key, _parent, _path, ancestors) {
+        if (!requiredCheckNames || number === undefined) return;
+        const type = fragment.typeCondition?.name.value;
+        const name =
+          type === "CheckRun" ? "name" : type === "StatusContext" ? "context" : undefined;
+        if (!name) return;
+        const path = ancestors.flatMap((ancestor) =>
+          "kind" in ancestor && ancestor.kind === Kind.FIELD ? [ancestor.name.value] : [],
+        );
+        if (path.join(".") !== "pullRequest.commits.nodes.commit.statusCheckRollup.contexts.nodes")
+          return;
+        const { selections } = fragment.selectionSet;
+        if (
+          selections.some(
+            (selection) =>
+              selection.kind === Kind.FIELD && (selection.alias ?? selection.name).value === name,
+          )
+        )
+          return;
+        // Older GitHub manifests selected conclusions without their check names.
+        return {
+          ...fragment,
+          selectionSet: {
+            ...fragment.selectionSet,
+            selections: [
+              ...selections,
+              { kind: Kind.FIELD, name: { kind: Kind.NAME, value: name } },
+            ],
+          },
+        };
+      },
       Variable() {
         return number === undefined
           ? { kind: Kind.VARIABLE, name: { kind: Kind.NAME, value: variableName } }

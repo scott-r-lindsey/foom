@@ -1,13 +1,18 @@
+import { ForgeOutputLimitError } from "../../../../src/main/control/forge-execution";
 import { manifestBatchSize } from "../../../../src/main/control/forge-manifest-batch";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
-import { parse, print } from "graphql/language";
+import { Kind, parse, print, visit } from "graphql/language";
 import { batchForge } from "../../../helpers/legacy-forge-batch";
 import { manifestForgeProvider } from "../../../../src/main/control/forge-interpreter";
 import { githubManifest } from "../../../../src/main/control/forge-manifests";
 import { forgeValue } from "../../../../src/main/control/forge-mapping";
 import { parseForgeManifest } from "../../../../src/shared/forge-manifest";
-import type { ForgeMatch, ForgeObservation } from "../../../../src/main/control/forge.d";
+import type {
+  ForgeMatch,
+  ForgeObservation,
+  ForgeTransport,
+} from "../../../../src/main/control/forge.d";
 import github from "../../../../src/shared/bundled-forges/github.json";
 
 const remote = { host: "github.com", project: "o/r" };
@@ -27,6 +32,8 @@ const row = (patch: object = {}) => ({
   headRefName: "feature",
   headRefOid: sha,
   state: "OPEN",
+  mergeable: "MERGEABLE",
+  foomTestMergeCommit: null,
   isCrossRepository: false,
   headRepository: { nameWithOwner: "o/r" },
   commits: commits(),
@@ -41,7 +48,7 @@ const response = (pr: unknown = row(), bound = true, defaultBranch: unknown = "m
   },
 });
 function provider(value: unknown, manifest = githubManifest, selectedRemote = remote) {
-  const run = vi.fn((_argv: readonly string[]) =>
+  const run = vi.fn<ForgeTransport>(() =>
     Promise.resolve({
       code: 0,
       stdout: JSON.stringify(value),
@@ -56,7 +63,7 @@ function legacyObservation(pr: ForgeObservation) {
     number: pr.number,
     headSha: pr.headSha,
     state: pr.state,
-    requiredChecks: pr.requiredChecks,
+    requiredChecks: pr.board.requiredChecks,
     board: {
       number: pr.board.number,
       title: pr.board.title,
@@ -93,17 +100,515 @@ it("composes the same dynamic query/argv for mixed discovery and bound PRs", asy
   expect(
     actual && new Map([...actual].map(([branch, pr]) => [branch, legacyObservation(pr)])),
   ).toEqual(await batchForge("o/r", selected, old));
-  // The lifecycle stage adds mergeCommit; the legacy batch has no merge field.
+  // The legacy batch predates merge evidence and configured required contexts.
   const canonical = (argv: readonly string[]) =>
     argv.map((arg) =>
       arg.startsWith("query=")
-        ? `query=${print(parse(arg.slice(6).replace(/mergeCommit\s*\{\s*oid\s*\}/gu, "")))}`
+        ? `query=${print(
+            visit(parse(arg.slice(6)), {
+              Field: (node) =>
+                [
+                  "mergeCommit",
+                  "mergeable",
+                  "potentialMergeCommit",
+                  "baseRef",
+                  "checkSuite",
+                  "context",
+                  "name",
+                  "creator",
+                ].includes(node.name.value)
+                  ? null
+                  : undefined,
+            }),
+          )}`
         : arg,
     );
   expect(canonical(run.mock.calls[0]?.[0] ?? [])).toEqual(canonical(old.mock.calls[0]?.[0] ?? []));
   expect(run).toHaveBeenCalledTimes(1);
   expect((await forge.batch?.(selected))?.get("feature")?.requiredChecks).toBe("unknown");
-  expect((await forge.batch?.(selected))?.get("other")?.requiredChecks).toBe("success");
+  expect((await forge.batch?.(selected))?.get("other")?.requiredChecks).toBe("unknown");
+});
+
+it("prefers required checks on the current GitHub test merge commit when it reports status", async () => {
+  const build = { ...context, context: "build" };
+  const base = "b".repeat(40);
+  const merge = {
+    oid: "c".repeat(40),
+    parents: { totalCount: 2, nodes: [{ oid: base }, { oid: sha }] },
+    statusCheckRollup: {
+      contexts: { nodes: [{ ...build, state: "FAILURE" }], pageInfo: { hasNextPage: false } },
+    },
+  };
+  const policy = {
+    target: { oid: base },
+    refUpdateRule: null,
+    branchProtectionRule: {
+      requiresStatusChecks: true,
+      requiredStatusChecks: [{ context: "build", app: null }],
+    },
+    rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+  };
+  const pr = row({
+    foomTestMergeCommit: merge,
+    commits: commits([build]),
+    foomRequiredCheckPolicy: policy,
+  });
+  const { forge, run } = provider(response(pr));
+  const failed = (await forge.batch?.(matches))?.get("feature");
+  expect(failed).toMatchObject({
+    headSha: sha,
+    requiredChecks: "failure",
+    board: { requiredChecks: "failure", checks: { passed: 0, failed: 1, pending: 0 } },
+  });
+  expect(failed?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
+  expect(run.mock.calls[0]?.[0].find((arg) => arg.startsWith("query="))).toContain(
+    "foomTestMergeCommit: potentialMergeCommit",
+  );
+  const sample = async (patch: object) =>
+    (await provider(response({ ...pr, ...patch })).forge.batch?.(matches))?.get("feature");
+  const replaced = await sample({ foomTestMergeCommit: { ...merge, oid: "d".repeat(40) } });
+  expect(replaced?.requiredChecks).toBe("failure");
+  expect(replaced?.conclusionSet).not.toEqual(failed?.conclusionSet);
+
+  for (const commit of [
+    null,
+    { ...merge, statusCheckRollup: null },
+    { ...merge, statusCheckRollup: { contexts: { nodes: [], pageInfo: { hasNextPage: false } } } },
+  ]) {
+    expect(await sample({ foomTestMergeCommit: commit })).toMatchObject({
+      requiredChecks: "success",
+      board: { checks: { passed: 1, failed: 0, pending: 0 } },
+    });
+    if (commit !== null) {
+      expect(
+        await sample({
+          foomTestMergeCommit: commit,
+          foomRequiredCheckPolicy: { ...policy, target: { oid: "e".repeat(40) } },
+        }),
+      ).toMatchObject({
+        requiredChecks: "unknown",
+        board: { requiredChecks: "unknown", checks: null },
+      });
+    }
+  }
+  for (const patch of [
+    { mergeable: "UNKNOWN", foomTestMergeCommit: null },
+    { foomTestMergeCommit: undefined },
+    { foomTestMergeCommit: { ...merge, oid: "invalid" } },
+    { foomTestMergeCommit: { ...merge, parents: { totalCount: 1, nodes: [{ oid: sha }] } } },
+    { foomTestMergeCommit: { ...merge, parents: { totalCount: 2, nodes: [{ oid: base }] } } },
+    {
+      foomTestMergeCommit: {
+        ...merge,
+        parents: { totalCount: 2, nodes: [{ oid: sha }, { oid: base }] },
+      },
+    },
+    { foomRequiredCheckPolicy: { ...policy, target: { oid: sha } } },
+    { foomRequiredCheckPolicy: { ...policy, target: null } },
+    { foomRequiredCheckPolicy: { ...policy, target: { oid: "invalid" } } },
+    {
+      foomTestMergeCommit: {
+        ...merge,
+        statusCheckRollup: { contexts: { nodes: [], pageInfo: { hasNextPage: true } } },
+      },
+    },
+  ]) {
+    expect(await sample(patch)).toMatchObject({
+      requiredChecks: "unknown",
+      board: { requiredChecks: "unknown", checks: null },
+    });
+  }
+});
+
+it("preserves observations when classic protection or the entire policy is hidden", async () => {
+  const nodes = Array.from({ length: 53 }, (_, index) => ({
+    ...context,
+    context: `check-${String(index)}`,
+  }));
+  const hiddenClassic = {
+    refUpdateRule: { requiredStatusCheckContexts: nodes.map((node) => node.context) },
+    branchProtectionRule: null,
+    rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+  };
+  for (const policy of [hiddenClassic, null]) {
+    const sampled = await parity(
+      response(row({ foomRequiredCheckPolicy: policy, commits: commits(nodes) })),
+    );
+    expect(sampled?.get("feature")).toMatchObject({
+      requiredChecks: policy === null ? "unknown" : "success",
+      board: { requiredChecks: "success", checks: { passed: 53, failed: 0, pending: 0 } },
+    });
+  }
+
+  const { forge } = provider(
+    response(row({ foomRequiredCheckPolicy: hiddenClassic, commits: commits(nodes.slice(1)) })),
+  );
+  expect((await forge.batch?.(matches))?.get("feature")).toMatchObject({
+    requiredChecks: "pending",
+    board: { checks: { passed: 52, failed: 0, pending: 1 } },
+  });
+});
+
+const rulesetPolicy = {
+  refUpdateRule: null,
+  branchProtectionRule: null,
+  rules: {
+    pageInfo: { hasNextPage: false },
+    nodes: [
+      {
+        type: "REQUIRED_STATUS_CHECKS",
+        parameters: { requiredStatusChecks: [{ context: "verify", integrationId: 43 }] },
+      },
+    ],
+  },
+};
+
+it("keeps the hidden classic context separate from a same-named ruleset App pin", async () => {
+  const policy = {
+    ...rulesetPolicy,
+    refUpdateRule: { requiredStatusCheckContexts: ["verify"] },
+  };
+  const check = (databaseId: number) => ({
+    __typename: "CheckRun",
+    name: "verify",
+    isRequired: true,
+    checkSuite: { app: { databaseId } },
+    status: "COMPLETED",
+    conclusion: "SUCCESS",
+  });
+  const sample = async (nodes: unknown[], protection: unknown = null) => {
+    const { forge } = provider(
+      response(
+        row({
+          foomRequiredCheckPolicy: { ...policy, branchProtectionRule: protection },
+          commits: commits(nodes),
+        }),
+      ),
+    );
+    return (await forge.batch?.(matches))?.get("feature");
+  };
+  expect(await sample([check(43)])).toMatchObject({
+    requiredChecks: "pending",
+    board: { checks: { passed: 1, failed: 0, pending: 1 } },
+  });
+  expect(await sample([check(44), check(43)])).toMatchObject({
+    requiredChecks: "pending",
+    board: { checks: { passed: 2, failed: 0, pending: 1 } },
+  });
+  expect(
+    await sample([check(42), check(43)], {
+      requiresStatusChecks: true,
+      requiredStatusChecks: [{ context: "verify", app: { databaseId: 42, slug: "classic-app" } }],
+    }),
+  ).toMatchObject({
+    requiredChecks: "success",
+    board: { checks: { passed: 2, failed: 0, pending: 0 } },
+  });
+});
+
+it.each([
+  ["SUCCESS", "Bot", "ruleset-app[bot]", { id: 43, slug: "ruleset-app" }, true, "success"],
+  ["FAILURE", "Bot", "ruleset-app[bot]", { id: 43, slug: "ruleset-app" }, false, "failure"],
+  ["FAILURE", "Bot", "ruleset-app[bot]", { id: 42, slug: "ruleset-app" }, true, "pending"],
+  ["SUCCESS", "Bot", "ruleset-app[bot]", { id: 42, slug: "ruleset-app" }, false, "pending"],
+  ["SUCCESS", "Bot", "ruleset-app[bot]", { id: 43, slug: "other-app" }, false, "unknown"],
+  ["SUCCESS", "User", "ruleset-app", { id: 43, slug: "ruleset-app" }, true, "pending"],
+  ["SUCCESS", "Bot", "../ruleset-app[bot]", { id: 43, slug: "ruleset-app" }, true, "pending"],
+  ["SUCCESS", "Bot", "ruleset-app[bot]", undefined, true, "success"],
+  ["FAILURE", "Bot", "ruleset-app[bot]", undefined, true, "failure"],
+  ["PENDING", "Bot", "ruleset-app[bot]", undefined, true, "unknown"],
+  ["SUCCESS", "Bot", "ruleset-app[bot]", undefined, false, "unknown"],
+])(
+  "resolves a ruleset-only legacy status (%s, %s, %s, %j)",
+  async (state, type, login, app, isRequired, expected) => {
+    const legacy = {
+      ...context,
+      isRequired,
+      state,
+      context: "verify",
+      creator: { __typename: type, login, databaseId: 43 },
+    };
+    const { forge, run } = provider(undefined);
+    run.mockResolvedValueOnce({
+      code: 0,
+      stdout: JSON.stringify(
+        response(row({ foomRequiredCheckPolicy: rulesetPolicy, commits: commits([legacy]) })),
+      ),
+      stderr: "",
+    });
+    if (app) run.mockResolvedValueOnce({ code: 0, stdout: JSON.stringify(app), stderr: "" });
+    else run.mockResolvedValueOnce({ code: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" });
+    const result = (await forge.batch?.(matches))?.get("feature");
+    expect(result?.requiredChecks).toBe(expected);
+    if (expected !== "pending" && state !== "PENDING")
+      expect(result?.board.checks?.pending).toBe(0);
+    if (expected === "failure") expect(result?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
+    else expect(result?.conclusionSet).toBeUndefined();
+    if (type === "Bot" && login === "ruleset-app[bot]")
+      expect(run).toHaveBeenLastCalledWith(
+        ["api", "/apps/ruleset-app", "--hostname", "github.com", "--method", "GET"],
+        "check-identity",
+      );
+    else expect(run).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("deduplicates and caps App identity lookups in each batch", async () => {
+  const nodes = ["one", "one", "two", "three", "four", "five"].map((slug) => ({
+    ...context,
+    context: "verify",
+    creator: { __typename: "Bot", id: `bot-${slug}`, login: `${slug}[bot]` },
+  }));
+  const value = response(row({ foomRequiredCheckPolicy: rulesetPolicy, commits: commits(nodes) }));
+  const { forge, run } = provider(undefined);
+  run.mockImplementation((argv) =>
+    Promise.resolve({
+      code: 0,
+      stdout: JSON.stringify(
+        argv[1] === "graphql" ? value : { id: null, slug: argv[1]?.slice("/apps/".length) },
+      ),
+      stderr: "",
+    }),
+  );
+  expect((await forge.batch?.(matches))?.get("feature")?.requiredChecks).toBe("unknown");
+  expect(run.mock.calls.slice(1).map(([argv]) => argv[1])).toEqual([
+    "/apps/one",
+    "/apps/two",
+    "/apps/three",
+    "/apps/four",
+  ]);
+  expect((await forge.batch?.(matches))?.get("feature")?.requiredChecks).toBe("unknown");
+  expect(run.mock.calls.slice(5).map(([argv]) => argv[1])).toEqual(["graphql", "/apps/five"]);
+});
+
+it("completes five ruleset App lookups across successive batches", async () => {
+  const apps = ["one", "two", "three", "four", "five"].map((slug, index) => ({
+    id: 41 + index,
+    slug,
+  }));
+  const policy = {
+    ...rulesetPolicy,
+    rules: {
+      ...rulesetPolicy.rules,
+      nodes: [
+        {
+          type: "REQUIRED_STATUS_CHECKS",
+          parameters: {
+            requiredStatusChecks: apps.map(({ id, slug }) => ({
+              context: slug,
+              integrationId: id,
+            })),
+          },
+        },
+      ],
+    },
+  };
+  const nodes = apps.map(({ id, slug }) => ({
+    ...context,
+    isRequired: false,
+    context: slug,
+    creator: { __typename: "Bot", id: `bot-${String(id)}`, login: `${slug}[bot]` },
+  }));
+  const { forge, run } = provider(undefined);
+  run.mockImplementation((argv) =>
+    Promise.resolve({
+      code: 0,
+      stdout: JSON.stringify(
+        argv[1] === "graphql"
+          ? response(row({ foomRequiredCheckPolicy: policy, commits: commits(nodes) }))
+          : apps.find(({ slug }) => argv[1] === `/apps/${slug}`),
+      ),
+      stderr: "",
+    }),
+  );
+  expect((await forge.batch?.(matches))?.get("feature")).toMatchObject({
+    requiredChecks: "unknown",
+    board: { checks: { passed: 5, pending: 0 } },
+  });
+  expect((await forge.batch?.(matches))?.get("feature")).toMatchObject({
+    requiredChecks: "success",
+    board: { checks: { passed: 5, pending: 0 } },
+  });
+  expect(run.mock.calls.map(([argv]) => argv[1])).toEqual([
+    "graphql",
+    "/apps/one",
+    "/apps/two",
+    "/apps/three",
+    "/apps/four",
+    "graphql",
+    "/apps/five",
+  ]);
+});
+
+it("keeps an unidentified ruleset app pin pending when a legacy status matches another app", async () => {
+  const policy = {
+    refUpdateRule: { requiredStatusCheckContexts: ["build"] },
+    branchProtectionRule: {
+      requiresStatusChecks: true,
+      requiredStatusChecks: [{ context: "build", app: { databaseId: 42, slug: "build-app" } }],
+    },
+    rules: {
+      pageInfo: { hasNextPage: false },
+      nodes: [
+        {
+          type: "REQUIRED_STATUS_CHECKS",
+          parameters: { requiredStatusChecks: [{ context: "build", integrationId: 43 }] },
+        },
+      ],
+    },
+  };
+  const legacy = {
+    ...context,
+    context: "build",
+    creator: { __typename: "Bot", login: "build-app[bot]" },
+  };
+  const { forge } = provider(
+    response(row({ foomRequiredCheckPolicy: policy, commits: commits([legacy]) })),
+  );
+  expect((await forge.batch?.(matches))?.get("feature")).toMatchObject({
+    requiredChecks: "pending",
+    board: { checks: { passed: 1, failed: 0, pending: 1 } },
+  });
+});
+
+it("counts missing required contexts using the base policy and the configured app", async () => {
+  const baseRef = {
+    refUpdateRule: { requiredStatusCheckContexts: ["build"] },
+    branchProtectionRule: {
+      requiresStatusChecks: true,
+      requiredStatusChecks: [{ context: "build", app: { databaseId: 42, slug: "build-app" } }],
+    },
+    rules: { pageInfo: { hasNextPage: false }, nodes: [{ type: "PULL_REQUEST" }] },
+  };
+  const build = {
+    __typename: "CheckRun",
+    name: "build",
+    isRequired: true,
+    checkSuite: { app: { databaseId: 42 } },
+    status: "COMPLETED",
+    conclusion: "FAILURE",
+  };
+  async function sample(base: unknown, nodes: unknown[]) {
+    const { forge } = provider(
+      response(row({ foomRequiredCheckPolicy: base, commits: commits(nodes) })),
+    );
+    return (await forge.batch?.(matches))?.get("feature");
+  }
+  expect(
+    await sample(baseRef, [
+      { ...build, isRequired: false, checkSuite: { app: { databaseId: 43 } } },
+    ]),
+  ).toMatchObject({
+    board: { checks: { failed: 1, pending: 1 } },
+    requiredChecks: "pending",
+  });
+  const buildStatus = {
+    ...context,
+    context: "build",
+    creator: { __typename: "Bot", login: "build-app[bot]" },
+  };
+  expect(await sample(baseRef, [{ ...buildStatus, state: "FAILURE" }])).toMatchObject({
+    requiredChecks: "failure",
+    board: { checks: { failed: 1, pending: 0 } },
+  });
+  const optional = { ...context, context: "optional", isRequired: false, state: "EXPECTED" };
+  const red = await sample(baseRef, [build, optional]);
+  expect(red).toMatchObject({
+    board: { checks: { failed: 1, pending: 1 } },
+    requiredChecks: "failure",
+  });
+  expect(red?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
+  expect(await sample(baseRef, [build, { ...buildStatus, state: "PENDING" }])).toMatchObject({
+    requiredChecks: "pending",
+  });
+  expect(
+    await sample(baseRef, [{ ...context, context: "build", isRequired: false }]),
+  ).toMatchObject({ requiredChecks: "pending", board: { checks: { pending: 1 } } });
+  const ambiguous = {
+    ...baseRef,
+    branchProtectionRule: {
+      requiresStatusChecks: true,
+      requiredStatusChecks: [
+        { context: "build", app: { databaseId: 42, slug: "build-app" } },
+        { context: "build", app: { databaseId: 43, slug: "other-app" } },
+      ],
+    },
+  };
+  const legacy = { ...context, context: "build" };
+  expect(
+    await sample(ambiguous, [{ ...legacy, creator: { __typename: "Bot", login: "build-app" } }]),
+  ).toMatchObject({
+    requiredChecks: "pending",
+    board: { requiredChecks: "pending", checks: { passed: 1, pending: 1 } },
+  });
+  expect(
+    await sample(ambiguous, [
+      { ...legacy, creator: { __typename: "Bot", login: "other-app[bot]" } },
+      {
+        ...build,
+        conclusion: "SUCCESS",
+      },
+    ]),
+  ).toMatchObject({
+    requiredChecks: "success",
+    board: { requiredChecks: "success", checks: { passed: 2, pending: 0 } },
+  });
+  expect(await sample(ambiguous, [legacy])).toMatchObject({
+    requiredChecks: "pending",
+    board: { requiredChecks: "pending", checks: { passed: 1, pending: 2 } },
+  });
+  expect(await sample(baseRef, [build, { ...optional, state: "UNMAPPED" }])).toMatchObject({
+    requiredChecks: "failure",
+    board: { checks: null },
+  });
+  expect(await sample(baseRef, [{ ...build, conclusion: "SUCCESS" }])).toMatchObject({
+    requiredChecks: "success",
+  });
+  expect(
+    await sample({ ...baseRef, refUpdateRule: null, branchProtectionRule: null }, []),
+  ).toMatchObject({
+    requiredChecks: "none",
+  });
+  expect(
+    await sample(
+      { ...baseRef, refUpdateRule: null, branchProtectionRule: { requiresStatusChecks: false } },
+      [],
+    ),
+  ).toMatchObject({ requiredChecks: "none" });
+  for (const base of [
+    null,
+    { ...baseRef, branchProtectionRule: {} },
+    { ...baseRef, refUpdateRule: { requiredStatusCheckContexts: ["unlisted"] } },
+    { ...baseRef, refUpdateRule: {} },
+    { ...baseRef, branchProtectionRule: { requiresStatusChecks: true } },
+    {
+      ...baseRef,
+      branchProtectionRule: {
+        requiresStatusChecks: true,
+        requiredStatusChecks: [{ context: "build", app: { databaseId: "42" } }],
+      },
+    },
+    {
+      ...baseRef,
+      branchProtectionRule: {
+        requiresStatusChecks: true,
+        requiredStatusChecks: [{ context: "", app: null }],
+      },
+    },
+    { ...baseRef, rules: { ...baseRef.rules, nodes: [{ type: "WORKFLOWS" }] } },
+    { ...baseRef, rules: { ...baseRef.rules, nodes: [{ type: "REQUIRED_STATUS_CHECKS" }] } },
+  ]) {
+    const pr = await sample(base, [build]);
+    expect(pr).toMatchObject({
+      requiredChecks: "failure",
+      board: { checks: { passed: 0, failed: 1, pending: 0 } },
+    });
+    expect(pr?.conclusionSet).toBeUndefined();
+  }
+  expect(await sample(baseRef, [build, { ...context, context: "unlisted" }])).toMatchObject({
+    requiredChecks: "failure",
+    board: { checks: { passed: 1, failed: 1, pending: 0 } },
+  });
 });
 
 it("preserves board counts, required-only reduction and all legacy malformed-check cases", async () => {
@@ -153,8 +658,8 @@ it("preserves board counts, required-only reduction and all legacy malformed-che
       )
     )?.get("feature"),
   ).toMatchObject({
-    requiredChecks: "success",
-    board: { checks: { passed: 1, failed: 1, pending: 0 } },
+    requiredChecks: "unknown",
+    board: { requiredChecks: "success", checks: { passed: 1, failed: 1, pending: 0 } },
   });
 });
 
@@ -228,6 +733,104 @@ it("replays recorded gh identity and rollup fields in an explicitly derived batc
   await parity(response(row({ isCrossRepository: forgeValue(pr, ["isCrossRepository"]) })));
 });
 
+it("settles required checks for a renamed config manifest whose bound query omits policy", async () => {
+  const bound = print(
+    visit(parse(github.operations.batchStatus.bound), {
+      Field(node) {
+        return node.alias?.value === "foomRequiredCheckPolicy" ||
+          ["name", "context"].includes(node.name.value)
+          ? null
+          : undefined;
+      },
+    }),
+  );
+  const copy = parseForgeManifest(
+    JSON.stringify({
+      ...github,
+      id: "legacy-copy",
+      operations: {
+        ...github.operations,
+        batchStatus: { ...github.operations.batchStatus, bound },
+      },
+    }),
+  );
+  const { forge } = provider(response(), copy);
+  expect((await forge.batch?.(matches))?.get("feature")).toMatchObject({
+    requiredChecks: "success",
+    board: { requiredChecks: "success" },
+  });
+  const failed = {
+    __typename: "CheckRun",
+    status: "COMPLETED",
+    conclusion: "FAILURE",
+    isRequired: true,
+  };
+  const running = { ...context, state: "PENDING" };
+  const sample = async (nodes: unknown[], more = false) => {
+    const { forge } = provider(response(row({ commits: commits(nodes, more) })), copy);
+    return (await forge.batch?.(matches))?.get("feature");
+  };
+  const red = await sample([failed]);
+  expect(red).toMatchObject({
+    requiredChecks: "failure",
+    board: { checks: { failed: 1, pending: 0 } },
+  });
+  expect(red?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
+  expect((await sample([running, failed]))?.conclusionSet).toBeUndefined();
+  expect((await sample([failed], true))?.conclusionSet).toBeUndefined();
+  expect((await sample([failed, { ...running, isRequired: false }]))?.conclusionSet).toBe(
+    red?.conclusionSet,
+  );
+  expect((await sample([context, failed]))?.conclusionSet).toBe(
+    (await sample([failed, context]))?.conclusionSet,
+  );
+  expect((await sample([{ ...failed, conclusion: "CANCELLED" }]))?.conclusionSet).not.toBe(
+    red?.conclusionSet,
+  );
+
+  const { forge: legacy, run } = provider(undefined, copy);
+  let firstFailed = true;
+  let type = "CheckRun";
+  run.mockImplementation((argv) => {
+    // Return only the fields selected by the request, as GraphQL does.
+    const query = argv.find((arg) => arg.startsWith("query="))?.slice(6) ?? "";
+    const checkFields = new Map<string, string[]>();
+    visit(parse(query), {
+      InlineFragment({ typeCondition, selectionSet }) {
+        if (typeCondition)
+          checkFields.set(
+            typeCondition.name.value,
+            selectionSet.selections.flatMap((field) =>
+              field.kind === Kind.FIELD ? [field.name.value] : [],
+            ),
+          );
+      },
+    });
+    const key = type === "CheckRun" ? "name" : "context";
+    const includesName = checkFields.get(type)?.includes(key);
+    const nodes = ["lint", "test"].map((name, index) => {
+      const outcome = (index === 0) === firstFailed ? "FAILURE" : "SUCCESS";
+      const check =
+        type === "CheckRun" ? { ...failed, conclusion: outcome } : { ...context, state: outcome };
+      return { ...check, ...(includesName ? { [key]: name } : {}) };
+    });
+    return Promise.resolve({
+      code: 0,
+      stdout: JSON.stringify(response(row({ commits: commits(nodes) }))),
+      stderr: "",
+    });
+  });
+  for (type of ["CheckRun", "StatusContext"]) {
+    firstFailed = true;
+    const lintFailed = (await legacy.batch?.(matches))?.get("feature");
+    firstFailed = false;
+    const testFailed = (await legacy.batch?.(matches))?.get("feature");
+    expect(testFailed?.board).toEqual(lintFailed?.board);
+    expect(testFailed?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
+    expect(testFailed?.conclusionSet).not.toBe(lintFailed?.conclusionSet);
+  }
+});
+
 it("runs renamed config copies through the same engine and supports absent batch plans", async () => {
   const copy = parseForgeManifest(
     JSON.stringify({
@@ -274,10 +877,10 @@ it("fails closed on missing rows, partial GraphQL data and invalid or oversized 
   ] satisfies ForgeMatch[][])
     expect(await forge.batch?.(selected)).toBeUndefined();
   expect(run).not.toHaveBeenCalled();
-  for (const stdout of ["{", " ".repeat(256 * 1024 + 1)]) {
-    run.mockResolvedValue({ code: 0, stdout, stderr: "" });
-    expect(await forge.batch?.(matches)).toBeUndefined();
-  }
+  run.mockResolvedValue({ code: 0, stdout: "{", stderr: "" });
+  expect(await forge.batch?.(matches)).toBeUndefined();
+  run.mockResolvedValue({ code: 0, stdout: " ".repeat(256 * 1024), stderr: "x" });
+  await expect(forge.batch?.(matches)).rejects.toBeInstanceOf(ForgeOutputLimitError);
   run.mockRejectedValue(new Error("offline"));
   expect(await forge.batch?.(matches)).toBeUndefined();
   expect(
@@ -309,7 +912,10 @@ it("rejects unsafe display URLs and preserves unknown counts for unmappable chec
     );
     expect(
       (await provider(response(), manifest).forge.batch?.(matches))?.get("feature"),
-    ).toMatchObject({ requiredChecks: "success", board: { checks: { passed: 1 } } });
+    ).toMatchObject({
+      requiredChecks: "unknown",
+      board: { requiredChecks: "success", checks: { passed: 1 } },
+    });
     expect(
       (await provider(response(), manifest).forge.batch?.(matches))?.get("feature")?.board.url,
     ).toBeUndefined();
@@ -335,8 +941,8 @@ it("rejects unsafe display URLs and preserves unknown counts for unmappable chec
     }),
   );
   expect((await provider(response(), none).forge.batch?.(matches))?.get("feature")).toMatchObject({
-    requiredChecks: "none",
-    board: { checks: null },
+    requiredChecks: "unknown",
+    board: { requiredChecks: "none", checks: null },
   });
 });
 
@@ -407,7 +1013,11 @@ it("sanitizes optional batch titles without losing status or other candidates", 
     const actual = (await provider(response(row({ title }))).forge.batch?.(matches))?.get(
       "feature",
     );
-    expect(actual).toMatchObject({ requiredChecks: "success", checksMeaning: "required" });
+    expect(actual).toMatchObject({
+      requiredChecks: "unknown",
+      checksMeaning: "required",
+      board: { requiredChecks: "success" },
+    });
     expect(actual?.board.title).toBe(expected);
   }
 });

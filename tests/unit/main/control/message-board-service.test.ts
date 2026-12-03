@@ -125,6 +125,18 @@ describe("one watcher for children and board", () => {
       board: { changed: true },
     });
   });
+  it("wakes an attention wait on addressed board metadata without child or post text", async () => {
+    const h = setup();
+    const second = h.launchParent("second", other);
+    const before = h.board.event(a);
+    const waiting = h.call("wait_for", { mode: "attention", boardAfter: before, timeoutMs: 1000 });
+    await h.mutate("board_post", input);
+    const thread = h.board.threads({}).threads[0]?.id ?? "";
+    await second.mutate("board_post", { thread, kind: "answer", text: "Private board answer" });
+    const result = await waiting;
+    expect(result).toMatchObject({ events: [], timedOut: false, board: { changed: true } });
+    expect(JSON.stringify(result)).not.toContain("Private board answer");
+  });
   it("releases board-only waits on disconnect and role revocation", async () => {
     const h = setup();
     const abort = new AbortController();

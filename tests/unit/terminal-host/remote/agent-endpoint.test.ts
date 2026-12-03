@@ -111,7 +111,7 @@ test.skipIf(process.platform === "win32")(
     expect(await endpointRequest("/call", { method: "whoami", params: {} }, f.env)).toEqual(
       identity,
     );
-    expect(call).toHaveBeenCalledWith("whoami", {});
+    expect(call).toHaveBeenCalledWith("whoami", {}, expect.any(AbortSignal));
     const value = {
       channel: "lifecycle",
       payload: {
@@ -156,6 +156,21 @@ test.skipIf(process.platform === "win32")(
     await expect(
       endpointRequest("/call", { method: "whoami", params: {} }, f.env),
     ).rejects.toThrow();
+  },
+);
+test.skipIf(process.platform === "win32")(
+  "rejects an attention wait's wrong token as forbidden on the private socket",
+  async () => {
+    const call = vi.fn(() => Promise.resolve(identity));
+    const { env } = await fixture(call);
+    await expect(
+      endpointRequest(
+        "/call",
+        { method: "wait_for", params: { mode: "attention", timeoutMs: 0 } },
+        { ...env, FOOM_REMOTE_TOKEN: "wrong" },
+      ),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    expect(call).not.toHaveBeenCalled();
   },
 );
 test.skipIf(process.platform === "win32")(

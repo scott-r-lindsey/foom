@@ -39,6 +39,7 @@ function hello(value: object): boolean {
     "type" in value &&
     value.type === "hello" &&
     (!("inventoryPermissions" in value) || value.inventoryPermissions === 1) &&
+    (!("agentWaitCancel" in value) || value.agentWaitCancel === 1) &&
     (!("startupTheme" in value) || value.startupTheme === 1) &&
     (!("originTrust" in value) || value.originTrust === 1) &&
     (!("agentSettings" in value) || value.agentSettings === 1) &&
@@ -314,6 +315,13 @@ export function remoteResponse(value: unknown): value is RemoteResponse {
         keys(value, ["type", "id", "signal"]) &&
         remoteHook(value["signal"]) &&
         value["signal"].terminalId === value["id"]
+      );
+    if (value["type"] === "agent-wait-cancel")
+      return (
+        keys(value, ["type", "id", "call"]) &&
+        typeof value["call"] === "number" &&
+        Number.isSafeInteger(value["call"]) &&
+        value["call"] > 0
       );
     if (value["type"] === "agent-call")
       return (

@@ -3,6 +3,7 @@ import {
   HOST_MANAGEMENT_TIMEOUT_MS,
   HOST_PREPARATION_TIMEOUT_MS,
 } from "./registered-hosts";
+import { ATTENTION_WAIT_DEFAULT_MS } from "./control-validation";
 import { record } from "./remote-agent-protocol";
 
 const DEFAULT_DEADLINE_MS = 10_000;
@@ -18,7 +19,10 @@ export function remoteControlDeadline(method: string, params: unknown): number {
   if (method === "review" || method === "launch")
     return 4 * MANAGEMENT_ROUND_TRIP_MS + LAUNCH_ROUND_TRIP_MS + RELAY_MARGIN_MS;
   if (method === "wait_for" && record(params)) {
-    const timeout = params["timeoutMs"];
+    const timeout =
+      params["timeoutMs"] === undefined && params["mode"] === "attention"
+        ? ATTENTION_WAIT_DEFAULT_MS
+        : params["timeoutMs"];
     if (
       typeof timeout === "number" &&
       Number.isInteger(timeout) &&

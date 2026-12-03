@@ -1,35 +1,108 @@
+import { createHash } from "node:crypto";
+import { Kind, parse } from "graphql/language";
+import type { SelectionSetNode } from "graphql/language";
 import type { ForgeManifest, ForgeBatchPlan, ForgeCheckResult } from "../../shared/forge-plugin";
 import type { ForgeMatch, ForgeObservation, ForgeRemote, ForgeTransport } from "./forge.d";
 import { expandForgeBatchQuery } from "../../shared/forge-batch-query";
-import { expandForgeArguments, forgeJson } from "./forge-execution";
+import { expandForgeArguments, forgeJson, ForgeOutputLimitError } from "./forge-execution";
+import type { ForgeAppLookup } from "./forge-required-contexts";
+import { requiredContextProgress } from "./forge-required-contexts";
 import { forgeBranch, forgeTitle, forgeWebUrl, pullRequest } from "./forge";
-import { forgeMergeCommits, forgeProject, forgeValue, reduceForgeChecks } from "./forge-mapping";
+import {
+  forgeCheckOutcomes,
+  forgeMergeCommits,
+  forgeProject,
+  forgeValue,
+  reduceForgeChecks,
+} from "./forge-mapping";
+
+function selectsAliasedField(
+  selection: SelectionSetNode | undefined,
+  name: string,
+  alias: string,
+): boolean {
+  return (
+    selection?.selections.some((field) =>
+      field.kind === Kind.INLINE_FRAGMENT
+        ? selectsAliasedField(field.selectionSet, name, alias)
+        : field.kind === Kind.FIELD && field.name.value === name && field.alias?.value === alias,
+    ) ?? false
+  );
+}
+
+function boundSelection(plan: ForgeBatchPlan): SelectionSetNode | undefined {
+  const operation = parse(plan.bound, { maxTokens: 4096 }).definitions[0];
+  const request =
+    operation?.kind === Kind.OPERATION_DEFINITION
+      ? operation.selectionSet.selections[0]
+      : undefined;
+  return request?.kind === Kind.FIELD ? request.selectionSet : undefined;
+}
+
+/** Older manifests keep their declared rollup semantics even on the same host. */
+export function readsRequiredCheckPolicy(manifest: ForgeManifest): boolean {
+  const plan = manifest.operations.batchStatus;
+  if (!plan || manifest.checks.meaning !== "required") return false;
+  return selectsAliasedField(boundSelection(plan), "baseRef", "foomRequiredCheckPolicy");
+}
+
+interface CheckSource {
+  value: unknown;
+  checks: ForgeCheckResult;
+  oid?: string;
+}
+
+/** GitHub uses the test merge commit's checks when it has reported status. */
+function githubCheckSource(
+  row: unknown,
+  head: string,
+  checks: ForgeCheckResult,
+): CheckSource | undefined {
+  const mergeable = forgeValue(row, ["mergeable"]);
+  const commit = forgeValue(row, ["foomTestMergeCommit"]);
+  if (commit === null && (mergeable === "MERGEABLE" || mergeable === "CONFLICTING"))
+    return { value: row, checks };
+  if (mergeable !== "MERGEABLE") return undefined;
+  const oid = forgeValue(commit, ["oid"]);
+  const parents = forgeValue(commit, ["parents", "nodes"]);
+  const base = forgeValue(row, ["foomRequiredCheckPolicy", "target", "oid"]);
+  if (
+    typeof oid !== "string" ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(oid) ||
+    forgeValue(commit, ["parents", "totalCount"]) !== 2 ||
+    !Array.isArray(parents) ||
+    parents.length !== 2 ||
+    typeof base !== "string" ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(base) ||
+    forgeValue(parents[0], ["oid"]) !== base ||
+    forgeValue(parents[1], ["oid"]) !== head
+  )
+    return undefined;
+  const rollup = forgeValue(commit, ["statusCheckRollup"]);
+  if (rollup === null) return { value: row, checks };
+  const rows = ["contexts", "nodes"];
+  const pageComplete = ["contexts", "pageInfo", "hasNextPage"];
+  const contexts = forgeValue(rollup, rows);
+  if (
+    Array.isArray(contexts) &&
+    contexts.length === 0 &&
+    forgeValue(rollup, pageComplete) === false
+  )
+    return { value: row, checks };
+  return {
+    value: rollup,
+    checks: { ...checks, guards: [], nullAt: undefined, rows, pageComplete },
+    oid,
+  };
+}
 
 function checkCounts(value: unknown, result: ForgeCheckResult, head: string, number: number) {
-  const all = { ...result, required: undefined };
-  if (reduceForgeChecks(value, all, head, number) === "unknown") return null;
+  const outcomes = forgeCheckOutcomes(value, { ...result, required: undefined }, head, number);
+  if (!outcomes) return null;
   const counts = { passed: 0, failed: 0, pending: 0 };
-  if (all.nullAt && forgeValue(value, all.nullAt) === null) return counts;
-  const rows = forgeValue(value, all.rows);
-  const items = all.shape === "object" ? [rows] : rows;
-  if (!Array.isArray(items)) return null;
-  for (const row of items) {
-    const conclusion = reduceForgeChecks(
-      [row],
-      {
-        ...all,
-        shape: "array",
-        guards: [],
-        nullAt: undefined,
-        pageComplete: undefined,
-        rows: [],
-      },
-      head,
-      number,
-    );
-    if (conclusion === "unknown") return null;
+  for (const { conclusion } of outcomes) {
     if (conclusion === "none") {
-      if (all.shape === "object") continue;
+      if (result.shape === "object") continue;
       return null;
     }
     counts[conclusion === "success" ? "passed" : conclusion === "failure" ? "failed" : "pending"]++;
@@ -37,19 +110,45 @@ function checkCounts(value: unknown, result: ForgeCheckResult, head: string, num
   return counts;
 }
 
-function parseManifestBatch(
+function batchConclusionSet(
+  value: unknown,
+  result: ForgeCheckResult,
+  head: string,
+  number: number,
+) {
+  const outcomes = forgeCheckOutcomes(value, result, head, number);
+  if (!outcomes || outcomes.some(({ conclusion }) => conclusion === "pending")) return undefined;
+  if (result.shape === "object") return outcomes[0]?.raw;
+  const identities = outcomes.map(({ row, raw }) => {
+    const type = forgeValue(row, ["__typename"]);
+    const name = forgeValue(row, [type === "CheckRun" ? "name" : "context"]);
+    return JSON.stringify([
+      typeof type === "string" ? type : null,
+      typeof name === "string" ? name : null,
+      raw,
+    ]);
+  });
+  return createHash("sha256").update(JSON.stringify(identities.sort())).digest("hex");
+}
+
+async function parseManifestBatch(
   value: unknown,
   manifest: ForgeManifest,
   plan: ForgeBatchPlan,
   remote: ForgeRemote,
   matches: readonly ForgeMatch[],
   defaultBranch: string | undefined,
+  readsPolicy: boolean,
+  lookupApp: ForgeAppLookup | undefined,
 ) {
   if (forgeValue(value, ["errors"]) !== undefined) return undefined;
   const repository = forgeValue(value, plan.repository);
   const reportedDefault = forgeValue(repository, plan.defaultBranch);
   if (!forgeBranch(reportedDefault)) return undefined;
   const mapping = plan.mapping ?? manifest.mapping;
+  const readsTestMerge =
+    readsPolicy &&
+    selectsAliasedField(boundSelection(plan), "potentialMergeCommit", "foomTestMergeCommit");
   const projectId = (value: unknown) => {
     const parsed =
       plan.projectIdEncoding === "global-project-id" &&
@@ -132,13 +231,53 @@ function parseManifestBatch(
     } catch {
       // An oversized display template cannot suppress verified checks.
     }
-    const requiredChecks =
-      match.number === undefined
+    const policy = readsPolicy && pr.state === "OPEN" && match.number !== undefined;
+    const checkSource: CheckSource | undefined =
+      policy && readsTestMerge
+        ? githubCheckSource(row, pr.headSha, plan.checks)
+        : { value: row, checks: plan.checks };
+    const observedChecks =
+      match.number === undefined || !checkSource
         ? "unknown"
-        : reduceForgeChecks(row, plan.checks, pr.headSha, pr.number);
+        : reduceForgeChecks(checkSource.value, checkSource.checks, pr.headSha, pr.number);
+    const counts = checkSource
+      ? checkCounts(checkSource.value, checkSource.checks, pr.headSha, pr.number)
+      : null;
+    const progress =
+      policy && checkSource && observedChecks !== "unknown"
+        ? await requiredContextProgress(
+            forgeValue(row, ["foomRequiredCheckPolicy"]),
+            checkSource.value,
+            checkSource.checks,
+            pr.headSha,
+            pr.number,
+            lookupApp,
+          )
+        : undefined;
+    const displayChecks =
+      progress?.requiredChecks === "unknown"
+        ? observedChecks
+        : (progress?.requiredChecks ?? observedChecks);
+    const requiredChecks =
+      policy && !progress && (observedChecks === "success" || observedChecks === "none")
+        ? "unknown"
+        : (progress?.requiredChecks ?? observedChecks);
+    if (counts && progress) counts.pending += progress.missing;
+
+    const observedConclusionSet =
+      !readsPolicy && requiredChecks === "failure"
+        ? batchConclusionSet(row, plan.checks, pr.headSha, pr.number)
+        : progress?.conclusionSet;
+    const conclusionSet =
+      observedConclusionSet !== undefined && checkSource?.oid !== undefined
+        ? createHash("sha256")
+            .update(JSON.stringify([checkSource.oid, observedConclusionSet]))
+            .digest("hex")
+        : observedConclusionSet;
     observations.set(match.branch, {
       ...pr,
       requiredChecks,
+      ...(conclusionSet === undefined ? {} : { conclusionSet }),
       ...(manifest.requestLabel ? { requestLabel: manifest.requestLabel } : {}),
       ...(manifest.numberPrefix ? { numberPrefix: manifest.numberPrefix } : {}),
       checksMeaning: manifest.checks.meaning,
@@ -152,9 +291,9 @@ function parseManifestBatch(
         ...(manifest.requestLabel ? { requestLabel: manifest.requestLabel } : {}),
         ...(manifest.numberPrefix ? { numberPrefix: manifest.numberPrefix } : {}),
         checksMeaning: manifest.checks.meaning,
-        requiredChecks,
+        requiredChecks: displayChecks,
         state: pr.state,
-        checks: checkCounts(row, plan.checks, pr.headSha, pr.number),
+        checks: counts,
       },
     });
   }
@@ -175,6 +314,7 @@ function batchArguments(
     plan.discovery,
     plan.bound,
     matches.map((match) => match.number),
+    manifest.checks.meaning === "required",
   );
   const argv = expandForgeArguments(plan.command.argv, {
     ...remote,
@@ -230,7 +370,9 @@ export async function manifestForgeBatch(
   remote: ForgeRemote,
   transport: ForgeTransport,
   matches: readonly ForgeMatch[],
-  defaultBranch?: string,
+  defaultBranch: string | undefined,
+  readsPolicy: boolean,
+  lookupApp: ForgeAppLookup | undefined,
 ): Promise<ReadonlyMap<string, ForgeObservation> | undefined> {
   const plan = manifest.operations.batchStatus;
   if (
@@ -249,8 +391,18 @@ export async function manifestForgeBatch(
   try {
     const argv = batchArguments(manifest, remote, matches);
     const value = forgeJson(await transport(argv), plan.command);
-    return parseManifestBatch(value, manifest, plan, remote, matches, defaultBranch);
-  } catch {
+    return await parseManifestBatch(
+      value,
+      manifest,
+      plan,
+      remote,
+      matches,
+      defaultBranch,
+      readsPolicy,
+      lookupApp,
+    );
+  } catch (error) {
+    if (error instanceof ForgeOutputLimitError) throw error;
     return undefined;
   }
 }

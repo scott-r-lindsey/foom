@@ -1,5 +1,7 @@
 import type { LaunchSelection } from "./agents";
 
+export const ATTENTION_WAIT_DEFAULT_MS = 25000;
+
 export class ControlError extends Error {
   constructor(
     readonly code:
@@ -44,6 +46,40 @@ export function identifier(value: unknown): string {
   if (typeof value !== "string" || !/^[a-zA-Z0-9_-]{1,200}$/u.test(value))
     throw new ControlError("invalid_request");
   return value;
+}
+
+export function isAttentionWaitCommand(args: readonly string[]): boolean {
+  return args[0] === "wait-for" && args.includes("--attention");
+}
+
+/** Parse the same attention flags in the desktop and remote consoles. */
+export function attentionWaitFlags(words: readonly string[]): Record<string, unknown> {
+  const params: Record<string, unknown> = { mode: "attention" };
+  let attention = false;
+  for (let index = 0; index < words.length; index++) {
+    const flag = words[index];
+    if (flag === "--attention" && !attention) {
+      attention = true;
+      continue;
+    }
+    const value = words[++index];
+    if (flag === "--cursor" && params["cursor"] === undefined) {
+      params["cursor"] = identifier(value);
+    } else if (flag === "--board-after" && params["boardAfter"] === undefined) {
+      params["boardAfter"] = identifier(value);
+    } else if (
+      (flag === "--timeout" || flag === "--timeout-ms") &&
+      params["timeoutMs"] === undefined
+    ) {
+      const multiplier = flag === "--timeout" ? 1000 : 1;
+      const timeoutMs = Number(value) * multiplier;
+      if (value === undefined || !/^(0|[1-9][0-9]*)$/u.test(value) || timeoutMs > 30000)
+        throw new ControlError("invalid_request");
+      params["timeoutMs"] = timeoutMs;
+    } else throw new ControlError("invalid_request");
+  }
+  if (!attention) throw new ControlError("invalid_request");
+  return params;
 }
 
 /** Transport input is data, never argv, a shell fragment or a config expression. */
