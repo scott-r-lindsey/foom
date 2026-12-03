@@ -27,11 +27,14 @@ in-flight reads across windows of the same inventory generation. A read after a 
 can start and publish while a superseded read is still pending. Relevant Git watch
 events invalidate display state immediately. Readers wait through the debounced
 refresh and watch discovery. Git metadata notifications, registration or
-worktree mutations, and board focus invalidate the snapshot. A ref-only change
-refreshes the listing and reuses identities for rows whose facts still match. Session activity
-can refresh the sidebar while reusing unchanged Git facts. Before reusing a listing,
-main checks checkout Git markers on disk so moving or restoring a directory outside Git
-refreshes its prunable status. Failed reads retry
+worktree mutations, and board focus invalidate the snapshot. A repository without
+a healthy watcher shares one fallback listing across reads for up to one second.
+The fallback reuses unchanged identities after checking them in-process. A ref-only
+change refreshes the listing and reuses identities for rows whose facts still match.
+Session activity can refresh the sidebar while reusing unchanged Git facts. Before
+reusing a listing or its sidebar rows, main checks the Git markers from that same
+snapshot. Missing or unreadable markers affect only their checkout, so moving or
+restoring a directory outside Git refreshes its prunable status. Failed reads retry
 on the next request. Each window projects its own previews after the shared read.
 Forge checks before external requests, panel authorization, launch admission,
 cleanup and removal continue to obtain fresh membership and identity. Listing
@@ -39,9 +42,13 @@ rechecks each managed checkout in-process.
 
 Main admits up to four concurrent Git processes and two forge transports across all windows. Forge
 validation runs after admission and can obtain a Git slot while the transport
-holds its own slot. Checkout mutations reserve a Git slot before validation.
+holds its own slot. Fetch and remote-default discovery use at most two of the
+four Git slots so slow network requests leave room for local reads.
+Checkout mutations reserve a Git slot before validation.
 Their nested Git reads and mutation commands use that slot serially. At most
-two mutations reserve slots so unrelated checks can still run.
+two mutations reserve slots so unrelated checks can still run. PR adoption takes
+a network permit before reserving a Git slot and shares that permit across its
+network commands.
 Set `FOOM_DEBUG_SPAWNS=1` at startup to collect process-local counts by fixed Git
 subcommand, login-PATH and forge purpose. The same switch counts started, joined, superseded and published sidebar reads. The manual Linux measurement in
 `tests/electron/spawn-measurement.js` reads these counts under Xvfb with a

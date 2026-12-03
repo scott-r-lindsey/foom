@@ -42,9 +42,9 @@ function fixture() {
 test("debounces bursts, rebuilds watches, and disposes removed repositories and pending timers", async () => {
   const f = fixture();
   f.watcher.sync([{ path: "/repo" }]);
-  await Promise.resolve();
+  await f.watcher.whenSettled("/repo");
   f.watcher.sync([{ path: "/repo" }]);
-  expect(f.paths).toHaveBeenCalledTimes(1);
+  expect(f.paths).toHaveBeenCalledTimes(2);
   f.handles[0]?.change();
   await vi.advanceTimersByTimeAsync(250);
   f.handles[1]?.change();
@@ -52,7 +52,7 @@ test("debounces bursts, rebuilds watches, and disposes removed repositories and 
   expect(f.changed).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(f.changed).toHaveBeenCalledTimes(1);
-  expect(f.paths).toHaveBeenCalledTimes(2);
+  expect(f.paths).toHaveBeenCalledTimes(4);
   expect(f.handles[0]?.close).toHaveBeenCalledOnce();
   f.handles[2]?.change();
   f.watcher.sync([]);
@@ -62,7 +62,7 @@ test("debounces bursts, rebuilds watches, and disposes removed repositories and 
   f.handles[2]?.error();
   f.watcher.dispose();
   f.watcher.sync([{ path: "/repo" }]);
-  expect(f.paths).toHaveBeenCalledTimes(2);
+  expect(f.paths).toHaveBeenCalledTimes(4);
 });
 
 test("ignores index, logs and temporary lock traffic and coalesces HEAD and ref changes", async () => {
@@ -82,11 +82,15 @@ test("ignores index, logs and temporary lock traffic and coalesces HEAD and ref 
   f.handles[2]?.change("locked");
   await vi.advanceTimersByTimeAsync(300);
   expect(f.changed).toHaveBeenCalledExactlyOnceWith("/repo", false);
-  expect(f.paths).toHaveBeenCalledOnce();
+  expect(f.paths).toHaveBeenCalledTimes(2);
   f.handles[3]?.change("topic");
   await vi.advanceTimersByTimeAsync(300);
-  expect(f.paths).toHaveBeenCalledTimes(2);
+  expect(f.paths).toHaveBeenCalledTimes(4);
   expect(f.changed).toHaveBeenLastCalledWith("/repo", true);
+  f.handles[6]?.change("config.worktree");
+  await vi.advanceTimersByTimeAsync(300);
+  expect(f.paths).toHaveBeenCalledTimes(4);
+  expect(f.changed).toHaveBeenLastCalledWith("/repo", false);
   f.watcher.dispose();
 });
 
@@ -106,6 +110,7 @@ test("invalidates a checkout immediately and releases readers after ref discover
   expect(f.changed).toHaveBeenCalledOnce();
   expect(published).toHaveBeenCalledOnce();
   expect(f.watcher.whenSettled("/repo")).toBeUndefined();
+  expect(f.watcher.isHealthy("/repo")).toBe(true);
   f.watcher.dispose();
 });
 
@@ -123,6 +128,7 @@ test.each(["throw", "paths"])(
     f.handles[0]?.change();
     await vi.runAllTimersAsync();
     expect(f.changed).toHaveBeenCalledOnce();
+    expect(f.watcher.isHealthy("/repo")).toBe(false);
     f.watcher.sync([{ path: "/repo" }]);
     expect(f.paths).toHaveBeenCalledOnce();
     for (const handle of f.handles) expect(handle.close).toHaveBeenCalledOnce();
@@ -133,7 +139,7 @@ test.each(["throw", "paths"])(
 test("a continuous deleted-directory event stream cannot starve inventory refresh", async () => {
   const f = fixture();
   f.watcher.sync([{ path: "/repo" }]);
-  await Promise.resolve();
+  await f.watcher.whenSettled("/repo");
   f.paths.mockResolvedValue(["/git"]);
   for (let elapsed = 0; elapsed < 1000; elapsed += 100) {
     expect(f.changed).not.toHaveBeenCalled();
@@ -141,7 +147,7 @@ test("a continuous deleted-directory event stream cannot starve inventory refres
     await vi.advanceTimersByTimeAsync(100);
   }
   expect(f.changed).toHaveBeenCalledOnce();
-  expect(f.paths).toHaveBeenCalledTimes(2);
+  expect(f.paths).toHaveBeenCalledTimes(4);
   expect(f.handles[1]?.close).toHaveBeenCalledOnce();
   f.handles[1]?.change();
   await vi.runAllTimersAsync();
@@ -157,7 +163,7 @@ test.each(["before", "after"])(
   async (order) => {
     const f = fixture();
     f.watcher.sync([{ path: "/repo" }]);
-    await Promise.resolve();
+    await f.watcher.whenSettled("/repo");
     f.paths.mockResolvedValue(["/git"]);
     if (order === "before") f.handles[1]?.error();
     f.handles[0]?.change();
@@ -166,7 +172,7 @@ test.each(["before", "after"])(
     expect(f.handles[1]?.close).toHaveBeenCalledOnce();
     expect(f.changed).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(300);
-    expect(f.paths).toHaveBeenCalledTimes(2);
+    expect(f.paths).toHaveBeenCalledTimes(4);
     expect(f.changed).toHaveBeenCalledOnce();
     expect(f.handles[1]?.close).toHaveBeenCalledOnce();
     f.handles[2]?.change();
@@ -182,6 +188,7 @@ test("watch errors alone refresh after settling without retries or closing healt
   await Promise.resolve();
   f.handles[1]?.error();
   f.handles[1]?.error();
+  expect(f.watcher.isHealthy("/repo")).toBe(false);
   await vi.advanceTimersByTimeAsync(299);
   expect(f.changed).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
@@ -189,7 +196,7 @@ test("watch errors alone refresh after settling without retries or closing healt
   expect(f.handles[0]?.close).not.toHaveBeenCalled();
   expect(f.handles[1]?.close).toHaveBeenCalledOnce();
   await vi.runAllTimersAsync();
-  expect(f.paths).toHaveBeenCalledOnce();
+  expect(f.paths).toHaveBeenCalledTimes(2);
   f.watcher.dispose();
 });
 
@@ -240,10 +247,10 @@ test("the native directory watcher forwards a replaced HEAD without a metadata r
   });
   try {
     watcher.sync([{ path: directory }]);
-    await Promise.resolve();
+    await watcher.whenSettled(directory);
     await writeFile(join(directory, "HEAD"), "ref: refs/heads/main\n");
     await expect(result.promise).resolves.toEqual([directory, true]);
-    expect(paths).toHaveBeenCalledOnce();
+    expect(paths).toHaveBeenCalledTimes(2);
   } finally {
     watcher.dispose();
     await rm(directory, { recursive: true, force: true });

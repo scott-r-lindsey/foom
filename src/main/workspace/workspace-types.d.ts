@@ -197,7 +197,11 @@ export interface WorkspaceMethods {
   ): Promise<string>;
   known(repository: string): void;
   reserveRepositoryRemoval(repository: string, validate: () => void): () => void;
-  worktrees(repository: string, display?: boolean): Promise<readonly Worktree[]>;
+  worktrees(
+    repository: string,
+    display?: boolean,
+    recordDisplayRows?: (rows: readonly Worktree[]) => void,
+  ): Promise<readonly Worktree[]>;
   branches(repository: string): Promise<BranchInventory>;
   createWorktree(
     repository: string,
@@ -266,6 +270,7 @@ export interface WorkspaceDependencies {
     | "listRepositories"
     | "addRepository"
     | "displayWorktrees"
+    | "validateDisplaySnapshot"
     | "displayIdentity"
     | "listWorktrees"
     | "branches"
@@ -335,7 +340,7 @@ export interface WorkspaceDependencies {
   onExecution?(event: ExecutionTransition): void;
   onState(state: TerminalState): void;
   onChange?(localOnly?: boolean, change?: SidebarChange): void;
-  watcher?: Pick<InventoryWatch, "sync" | "dispose" | "whenSettled">;
+  watcher?: Pick<InventoryWatch, "sync" | "dispose" | "whenSettled" | "isHealthy">;
   acknowledgeAgyPluginOffer?(): Promise<void>;
   forge?: ForgeTracking;
   openExternal?: (url: string) => Promise<void>;

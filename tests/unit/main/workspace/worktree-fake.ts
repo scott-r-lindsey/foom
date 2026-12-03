@@ -15,6 +15,7 @@ export function worktreeFake(
     displayWorktrees(repository) {
       return this.listWorktrees(repository);
     },
+    validateDisplaySnapshot: vi.fn(() => Promise.resolve(true)),
     reviewBranch: vi.fn(() => undefined),
     reviewIdentity: vi.fn(() => undefined),
     canAutoRemoveReview: vi.fn(() => Promise.resolve(false)),

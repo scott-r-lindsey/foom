@@ -36,6 +36,7 @@ type Entry = {
   maxTimer?: ReturnType<typeof setTimeout>;
   revision: number;
   failed: boolean;
+  healthy: boolean;
 };
 
 /** Best-effort notifications only; commands still validate fresh Git inventory. */
@@ -44,7 +45,7 @@ export class InventoryWatch {
   private closed = false;
 
   constructor(
-    private readonly paths: (repository: string) => Promise<readonly string[]>,
+    private readonly paths: (repository: string, common?: string) => Promise<readonly string[]>,
     private readonly changed: (repository: string, refsOnly: boolean) => void,
     private readonly watchPath: (
       path: string,
@@ -61,6 +62,10 @@ export class InventoryWatch {
     return pending && new Promise((resolve) => pending.add(resolve));
   }
 
+  isHealthy(repository: string): boolean {
+    return this.entries.get(repository)?.healthy === true;
+  }
+
   sync(repositories: readonly { path: string }[]): void {
     if (this.closed) return;
     const next = new Set(repositories.map((repository) => repository.path));
@@ -75,6 +80,7 @@ export class InventoryWatch {
         handles: [],
         revision: 0,
         failed: false,
+        healthy: false,
         pending: new Set(),
       };
       this.entries.set(path, entry);
@@ -99,6 +105,7 @@ export class InventoryWatch {
   }
 
   private async arm(path: string, entry: Entry): Promise<void> {
+    entry.healthy = false;
     const revision = ++entry.revision;
     const current = () =>
       !this.closed && this.entries.get(path) === entry && entry.revision === revision;
@@ -148,7 +155,7 @@ export class InventoryWatch {
       };
       const common = paths[0];
       if (!common) throw new Error("Missing Git watch root");
-      for (const target of paths) {
+      const install = (target: string) => {
         const handle = this.watchPath(target, (name) => {
           // A null name or deletion of the watched directory needs rediscovery.
           if (!name || name === basename(target)) {
@@ -157,11 +164,11 @@ export class InventoryWatch {
           }
           if (name.endsWith(".lock")) return;
           if (target === common) {
-            if (["HEAD", "packed-refs", "config"].includes(name))
-              schedule(false, name !== "config");
+            if (["HEAD", "packed-refs", "config", "config.worktree"].includes(name))
+              schedule(false, name === "HEAD" || name === "packed-refs");
             else if (name === "refs" || name === "worktrees") schedule(true);
           } else if (dirname(target) === join(common, "worktrees")) {
-            if (["HEAD", "locked", "gitdir", "commondir"].includes(name))
+            if (["HEAD", "locked", "gitdir", "commondir", "config.worktree"].includes(name))
               schedule(false, name === "HEAD");
           } else if (target !== join(common, "refs") || name === "heads") {
             schedule(true, target !== join(common, "worktrees"));
@@ -173,13 +180,28 @@ export class InventoryWatch {
           // Windows reports EPERM when a watched directory is deleted. Retain
           // parent/sibling watches and any pending rebuild; an error alone only
           // refreshes inventory, so persistent failures cannot cause retry loops.
+          // The unwatched display refresh rechecks identities before reusing them.
+          entry.healthy = false;
           handle.close();
           entry.handles = entry.handles.filter((candidate) => candidate !== handle);
-          schedule(false);
+          schedule(false, true);
         });
+      };
+      const installed = new Set(paths);
+      for (const target of installed) install(target);
+      // Changes before the parent handles were installed could have gone unnoticed.
+      const discovered = await this.paths(path, common);
+      if (!current()) return;
+      if (discovered[0] !== common) return;
+      for (const target of discovered) {
+        if (installed.has(target)) continue;
+        install(target);
+        installed.add(target);
       }
+      entry.healthy =
+        entry.handles.length === installed.size && installed.size === discovered.length;
     } catch (error) {
-      console.error("Unable to watch Git inventory; window focus will refresh it:", error);
+      console.error("Unable to watch Git inventory; reads will refresh it:", error);
       fail();
     }
   }
