@@ -36,6 +36,10 @@ interface Admission {
 export const CONFIRMATION_URL = "app://confirmation/confirmation.html";
 // A board can have a local confirmation while it owns the shared approval queue.
 const scrims = new WeakMap<WebContents, number>();
+function restoreBoardScrim(this: WebContents): void {
+  if (!this.isDestroyed()) this.send("confirmation:scrim", true);
+}
+
 /** Dedicated session and origin prevent process sharing or board access to this page. */
 export class TrustedDialog {
   private window: BrowserWindow | undefined;
@@ -781,8 +785,11 @@ export class TrustedDialog {
     const count = (scrims.get(this.parentContents) ?? 0) + (visible ? 1 : -1);
     if (count > 0) scrims.set(this.parentContents, count);
     else scrims.delete(this.parentContents);
-    if (count === (visible ? 1 : 0) && !this.parentContents.isDestroyed())
-      this.parentContents.send("confirmation:scrim", visible);
+    if (count !== (visible ? 1 : 0)) return;
+    // A reload replaces the document while the native input guards stay installed.
+    if (visible) this.parentContents.on("did-finish-load", restoreBoardScrim);
+    else this.parentContents.removeListener("did-finish-load", restoreBoardScrim);
+    if (!this.parentContents.isDestroyed()) this.parentContents.send("confirmation:scrim", visible);
   }
   private readonly childUnavailable = () => {
     if (this.presenting) {

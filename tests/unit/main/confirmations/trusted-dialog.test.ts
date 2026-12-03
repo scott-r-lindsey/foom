@@ -2029,6 +2029,9 @@ test("moving the visible queue releases the former board and revokes decision re
   await vi.advanceTimersByTimeAsync(1200);
   expect(parent.webContents.listenerCount("before-input-event")).toBe(1);
   expect(parent.webContents.send).toHaveBeenLastCalledWith("confirmation:scrim", true);
+  parent.webContents.send.mockClear();
+  parent.webContents.emit("did-finish-load");
+  expect(parent.webContents.send.mock.calls).toEqual([["confirmation:scrim", true]]);
   dialog.openApprovals(second);
   expect(mock.windows).toHaveLength(2);
   expect(window().setParentWindow).toHaveBeenLastCalledWith(second);
@@ -2036,6 +2039,13 @@ test("moving the visible queue releases the former board and revokes decision re
   expect(parent.webContents.send).toHaveBeenLastCalledWith("confirmation:scrim", false);
   expect(secondMock.webContents.listenerCount("before-input-event")).toBe(1);
   expect(secondMock.webContents.send).toHaveBeenLastCalledWith("confirmation:scrim", true);
+  parent.webContents.send.mockClear();
+  parent.webContents.emit("did-finish-load");
+  expect(parent.webContents.send).not.toHaveBeenCalled();
+  secondMock.webContents.send.mockClear();
+  secondMock.webContents.emit("render-process-gone");
+  secondMock.webContents.emit("did-finish-load");
+  expect(secondMock.webContents.send.mock.calls).toEqual([["confirmation:scrim", true]]);
   parent.emit("closed");
   expect(dialog.isDisposed).toBe(false);
   answer("row", true);
@@ -2047,6 +2057,9 @@ test("moving the visible queue releases the former board and revokes decision re
   expect(dialog.isDisposed).toBe(true);
   expect(secondMock.webContents.listenerCount("before-input-event")).toBe(0);
   expect(secondMock.webContents.send).toHaveBeenLastCalledWith("confirmation:scrim", false);
+  secondMock.webContents.send.mockClear();
+  secondMock.webContents.emit("did-finish-load");
+  expect(secondMock.webContents.send).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(0);
   await expect(result).resolves.toBe(false);
 });

@@ -1976,6 +1976,13 @@ const validSettingsSection: Validator<SettingsSection> = literal(
   "config",
 );
 const settingsPreload = typeof FOOM_SETTINGS_PRELOAD !== "undefined" && FOOM_SETTINGS_PRELOAD;
+const scrimListeners = new Set<(visible: boolean) => void>();
+let scrimVisible: boolean | undefined;
+ipcRenderer.on("confirmation:scrim", (_event, value: unknown) => {
+  if (!boolean(value)) return;
+  scrimVisible = value;
+  for (const listener of scrimListeners) listener(value);
+});
 const configLauncherListeners = new Set<() => void>();
 let configLaunchersPending = false;
 if (!settingsPreload) {
@@ -2328,12 +2335,10 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
     },
     openApprovals: () => invokeVoid("approval:open"),
     onScrim(callback) {
-      const listener = (_event: IpcRendererEvent, value: unknown) => {
-        if (typeof value === "boolean") callback(value);
-      };
-      ipcRenderer.on("confirmation:scrim", listener);
+      scrimListeners.add(callback);
+      if (scrimVisible !== undefined) callback(scrimVisible);
       return () => {
-        ipcRenderer.removeListener("confirmation:scrim", listener);
+        scrimListeners.delete(callback);
       };
     },
     onDialog(callback) {

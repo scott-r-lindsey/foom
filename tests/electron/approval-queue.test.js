@@ -160,6 +160,9 @@ test("the approval chip moves the shared queue and its input guards between two 
   await expect.poll(async () => (await queue()).length).toBe(1);
   const [{ id: queueId }] = await queue();
   await expectOwner(first, second, firstNative, secondNative, firstId, 0);
+  await first.reload();
+  await expect(chip(first)).toBeVisible();
+  await expectOwner(first, second, firstNative, secondNative, firstId, 0);
   const dialog = app
     .windows()
     .filter((page) => page.url() === "app://confirmation/confirmation.html");
