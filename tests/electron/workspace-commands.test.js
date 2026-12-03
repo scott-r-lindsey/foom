@@ -2,7 +2,16 @@ const { evidencePath } = require("../helpers/evidence.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const { deadline, expect } = require("./test-policy.js");
-const { assertAccessible, boardCommand, boardPage, launchApp } = require("./harness.js");
+const {
+  closeSettingsScreen,
+  waitForSettingsScreen,
+
+  evaluateSettings,
+  assertAccessible,
+  boardCommand,
+  boardPage,
+  launchApp,
+} = require("./harness.js");
 
 test("application menu uses the command registry and supports native keyboard access", {
   timeout: deadline(60000),
@@ -10,7 +19,7 @@ test("application menu uses the command registry and supports native keyboard ac
   const app = await launchApp(context);
   const page = await boardPage(app);
   const mac = process.platform === "darwin";
-  await page.evaluate(() =>
+  await evaluateSettings(page, () =>
     window.desktop.saveSetup({ agents: { claude: false, codex: false, agy: false } }),
   );
   const entries = await page.evaluate(() => window.desktop.appMenu.commands());
@@ -158,9 +167,12 @@ test("application menu uses the command registry and supports native keyboard ac
     for (let step = 0; step < 3; step++) await page.keyboard.press("ArrowDown");
     await expect(settings).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+    const settingsWindow = await waitForSettingsScreen(page);
+    await expect(
+      settingsWindow.getByRole("heading", { name: "General", exact: true }),
+    ).toBeVisible();
     await expect(menu).toHaveCount(0);
-    await page.getByRole("button", { name: "Close settings (Esc)" }).click();
+    await closeSettingsScreen(settingsWindow);
   }
   // Size steps the interface size and the menu stays open.
   const zoom = () =>
@@ -213,7 +225,7 @@ test("resizing a drilled-in application menu returns focus to its trigger", {
 }, async (context) => {
   const app = await launchApp(context, { fixture: "running-shell" });
   const page = await boardPage(app);
-  await page.evaluate(() => window.desktop.saveSetup({ interfaceScale: 300 }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ interfaceScale: 300 }));
   const native = await app.browserWindow(page);
   try {
     await native.evaluate((window) => {

@@ -8,6 +8,7 @@ const { mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   assertAccessible,
   boardPage,
   confirmationPage,
@@ -75,12 +76,8 @@ process.stdin.resume();`,
   }, repo);
   const repository = await page.evaluate(() => window.desktop.addRepository());
   assert.ok(repository);
-  await openSettingsScreen(page);
-  await page
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Agents", exact: true })
-    .click();
-  await page.getByRole("tab", { name: "Machines", exact: true }).click();
+  const view = await openSettingsScreen(page, "agents");
+  await view.getByRole("tab", { name: "Machines", exact: true }).click();
   const file = path.join(home, ".foom/config/agents/foom-test-agent.json");
   const v2 = JSON.parse(
     await readFile(path.join(__dirname, "../fixtures/agent-plugin-v2.json"), "utf8"),
@@ -185,13 +182,17 @@ process.stdin.resume();`,
     );
   require("../../build/shared/agent-plugin-parser.js").parseAgentManifest(JSON.stringify(manifest));
   await writeFile(file, JSON.stringify(manifest));
-  await page.evaluate(async (id) => {
-    const { settings } = await window.desktop.setupState();
-    await window.desktop.saveSetup({ agents: { ...settings.agents, [id]: true } });
-  }, manifest.id);
-  const card = page
+  await evaluateSettings(
+    page,
+    async (id) => {
+      const { settings } = await window.desktop.setupState();
+      await window.desktop.saveSetup({ agents: { ...settings.agents, [id]: true } });
+    },
+    manifest.id,
+  );
+  const card = view
     .locator(".agent-card")
-    .filter({ has: page.getByRole("heading", { name: "Fixture agent", exact: true }) });
+    .filter({ has: view.getByRole("heading", { name: "Fixture agent", exact: true }) });
   await expect(
     card.getByRole("img", { name: "Foom config · agents/foom-test-agent.json", exact: true }),
   ).toHaveAttribute("title", "Foom config · agents/foom-test-agent.json");
@@ -203,13 +204,13 @@ process.stdin.resume();`,
       ),
     )
     .toBe(true);
-  await page.getByRole("tab", { name: "Global", exact: true }).click();
-  await expect(page.getByLabel("Fixture agent default arguments")).toBeVisible();
-  await page.getByRole("tab", { name: "Machines", exact: true }).click();
+  await view.getByRole("tab", { name: "Global", exact: true }).click();
+  await expect(view.getByLabel("Fixture agent default arguments")).toBeVisible();
+  await view.getByRole("tab", { name: "Machines", exact: true }).click();
   await expect(card.getByLabel("New Fixture agent variable name")).toBeVisible();
   await expect(card.getByText("Hooks", { exact: true })).toBeVisible();
-  await assertAccessible(page);
-  await page.screenshot({
+  await assertAccessible(view);
+  await view.screenshot({
     path: evidencePath("agents-settings.png"),
   });
   {
@@ -221,7 +222,7 @@ process.stdin.resume();`,
         run: "foom-test-agent",
       });
     }, repository.path);
-    const disclosure = await confirmationPage(app);
+    const disclosure = await confirmationPage(app, "Launch Fixture agent with bypass?");
     await expect(
       disclosure.getByRole("heading", { name: "Launch Fixture agent with bypass?" }),
     ).toBeVisible();
@@ -286,17 +287,17 @@ process.stdin.resume();`,
     helpTokens: ["--ask"],
   };
   await writeFile(file, JSON.stringify({ ...manifest, permissionLevels }));
-  const permission = page.getByLabel("Fixture agent permission level", { exact: true });
+  const permission = view.getByLabel("Fixture agent permission level", { exact: true });
   await expect(permission).toHaveValue("");
   const { agents } = await page.evaluate(() => window.desktop.scanAgents(true));
   assert.equal(agents.find(({ id }) => id === "foom-test-agent")?.inline, true);
   await permission.selectOption("ask");
   await expect(permission).toHaveValue("ask");
-  await page.getByRole("tab", { name: "Global", exact: true }).click();
+  await view.getByRole("tab", { name: "Global", exact: true }).click();
   await permission.selectOption("ask");
   await expect(permission).toHaveValue("ask");
   await writeFile(file, JSON.stringify({ ...manifest, name: "Edited fixture" }));
-  await expect(page.getByText("Edited fixture", { exact: true })).toBeVisible();
+  await expect(view.getByText("Edited fixture", { exact: true })).toBeVisible();
   await expect
     .poll(async () => {
       const { agents } = await page.evaluate(() => window.desktop.scanAgents(true));
@@ -312,7 +313,7 @@ process.stdin.resume();`,
     ),
     /foom-error:agent-permission-conflict/u,
   );
-  const editedPermission = page.getByLabel("Edited fixture permission level", { exact: true });
+  const editedPermission = view.getByLabel("Edited fixture permission level", { exact: true });
   await expect(editedPermission).toHaveValue("ask");
   await expect(editedPermission.locator('option[value="ask"]')).toHaveAttribute("disabled", "");
   await editedPermission.selectOption("");
@@ -323,7 +324,7 @@ process.stdin.resume();`,
     ],
     undefined,
   );
-  await page.getByRole("tab", { name: "Machines", exact: true }).click();
+  await view.getByRole("tab", { name: "Machines", exact: true }).click();
   await expect(editedPermission).toHaveValue("ask");
   await editedPermission.selectOption("");
   await expect(editedPermission).toHaveCount(0);
@@ -334,11 +335,11 @@ process.stdin.resume();`,
     undefined,
   );
   await expect(
-    page.locator(".agent-card").getByRole("heading", { name: "Edited fixture", exact: true }),
+    view.locator(".agent-card").getByRole("heading", { name: "Edited fixture", exact: true }),
   ).toBeVisible();
   await writeFile(file, JSON.stringify({ ...manifest, version: 1 }));
   await expect(
-    page.getByText(
+    view.getByText(
       "$.version: Agent manifest version 1 is no longer supported; use version 2 (see README.md)",
       { exact: true },
     ),
@@ -348,7 +349,7 @@ process.stdin.resume();`,
       (entry) => entry.id === launched.id,
     ),
   );
-  await expect(page.getByText("Rejected · launch blocked", { exact: true })).toBeVisible();
+  await expect(view.getByText("Rejected · launch blocked", { exact: true })).toBeVisible();
   await assert.rejects(launch(), /foom-error:operation-failed/);
 });
 
@@ -424,12 +425,8 @@ else process.exit(2);
   }, repo);
   const repository = await page.evaluate(() => window.desktop.addRepository());
   assert.ok(repository);
-  await openSettingsScreen(page);
-  await page
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Agents", exact: true })
-    .click();
-  await page.getByRole("tab", { name: "Machines", exact: true }).click();
+  const view = await openSettingsScreen(page, "agents");
+  await view.getByRole("tab", { name: "Machines", exact: true }).click();
   const base = JSON.parse(
     await readFile(path.join(__dirname, "../fixtures/agent-plugin-v2.json"), "utf8"),
   );
@@ -459,13 +456,17 @@ else process.exit(2);
     path.join(home, ".foom/config/agents/foom-test-agent.json"),
     JSON.stringify(manifest),
   );
-  await page.evaluate(async (id) => {
-    const { settings } = await window.desktop.setupState();
-    await window.desktop.saveSetup({ agents: { ...settings.agents, [id]: true } });
-  }, manifest.id);
-  const card = page
+  await evaluateSettings(
+    page,
+    async (id) => {
+      const { settings } = await window.desktop.setupState();
+      await window.desktop.saveSetup({ agents: { ...settings.agents, [id]: true } });
+    },
+    manifest.id,
+  );
+  const card = view
     .locator(".agent-card")
-    .filter({ has: page.getByRole("heading", { name: "Setup fixture", exact: true }) });
+    .filter({ has: view.getByRole("heading", { name: "Setup fixture", exact: true }) });
   await expect(
     card.getByRole("img", { name: "Foom config · agents/foom-test-agent.json", exact: true }),
   ).toHaveAttribute("title", "Foom config · agents/foom-test-agent.json");
@@ -475,7 +476,7 @@ else process.exit(2);
       report.agents.find((agent) => agent.id === "foom-test-agent")?.setup?.state,
       state,
     );
-    await page.getByRole("button", { name: "Re-check This computer", exact: true }).click();
+    await view.getByRole("button", { name: "Re-check This computer", exact: true }).click();
     await expect(
       card.getByText(`Plugin · ${state === "unavailable" ? "Status unavailable" : state}`, {
         exact: true,
@@ -484,7 +485,7 @@ else process.exit(2);
   };
   await rescan("not-installed");
   await card.getByRole("button", { name: "Install", exact: true }).click();
-  let dialog = await confirmationPage(app);
+  let dialog = await confirmationPage(app, /Install.*Setup fixture/);
   await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
   await expect(dialog.getByRole("alertdialog")).toContainText("Staged files");
   await expect(dialog.getByRole("alertdialog")).toContainText(".gemini/config/plugins/foom");
@@ -493,7 +494,7 @@ else process.exit(2);
   assert.equal(await readFile(commands, "utf8"), "");
   const action = async (label, state) => {
     await card.getByRole("button", { name: label, exact: true }).click();
-    dialog = await confirmationPage(app);
+    dialog = await confirmationPage(app, new RegExp(label + ".*Setup fixture"));
     await dialog.getByRole("button", { name: label, exact: true }).click();
     await dialog.getByRole("button", { name: "Done", exact: true }).click();
     await expect(
@@ -559,7 +560,7 @@ else process.exit(2);
     if (content !== undefined) await writeFile(metadata, content);
     await rescan("unavailable");
     await assert.rejects(
-      page.evaluate(() => window.desktop.changeAgentSetup("foom-test-agent", "remove")),
+      evaluateSettings(page, () => window.desktop.changeAgentSetup("foom-test-agent", "remove")),
     );
   }
   await rm(metadata);
@@ -660,14 +661,11 @@ if (fs.existsSync(gate)) {
     await waitForDiscovery();
   });
   const openAgents = async () => {
-    await openSettingsScreen(page);
-    await page
-      .getByRole("navigation", { name: "Settings sections" })
-      .getByRole("button", { name: "Agents", exact: true })
-      .click();
-    await page.getByRole("tab", { name: "Machines", exact: true }).click();
+    const view = await openSettingsScreen(page, "agents");
+    await view.getByRole("tab", { name: "Machines", exact: true }).click();
+    return view;
   };
-  await openAgents();
+  let view = await openAgents();
   const file = path.join(home, ".foom/config/agents/late-agent.json");
   const manifest = {
     ...JSON.parse(await readFile(path.join(__dirname, "../fixtures/agent-plugin-v2.json"), "utf8")),
@@ -681,13 +679,17 @@ if (fs.existsSync(gate)) {
     execution: { completion: "attached", completionChannels: [] },
   };
   await writeFile(file, JSON.stringify(manifest));
-  await page.evaluate(async (id) => {
-    const { settings } = await window.desktop.setupState();
-    await window.desktop.saveSetup({ agents: { ...settings.agents, [id]: true } });
-  }, manifest.id);
-  const card = page.locator("#agent-card-late-agent");
-  await expect(card.getByText("Not found", { exact: true })).toBeVisible();
-  await expect(card.getByRole("switch")).toHaveCount(0);
+  await evaluateSettings(
+    page,
+    async (id) => {
+      const { settings } = await window.desktop.setupState();
+      await window.desktop.saveSetup({ agents: { ...settings.agents, [id]: true } });
+    },
+    manifest.id,
+  );
+  const card = () => view.locator("#agent-card-late-agent");
+  await expect(card().getByText("Not found", { exact: true })).toBeVisible();
+  await expect(card().getByRole("switch")).toHaveCount(0);
   const executable = path.join(bin, process.platform === "win32" ? "late-agent.exe" : "late-agent");
   const install = async () => {
     await copyFile(process.execPath, executable);
@@ -697,9 +699,9 @@ if (fs.existsSync(gate)) {
   // Settle that scan before installing, so its late reply cannot satisfy reload.
   await waitForDiscovery();
   await install();
-  await expect(card.getByText("Not found", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Re-check Late agent", exact: true }).click();
-  await expect(card.locator(".agent-path")).toHaveText(executable);
+  await expect(card().getByText("Not found", { exact: true })).toBeVisible();
+  await view.getByRole("button", { name: "Re-check Late agent", exact: true }).click();
+  await expect(card().locator(".agent-path")).toHaveText(executable);
   assert.equal(
     (await page.evaluate(() => window.desktop.setupState())).settings.agents["late-agent"],
     true,
@@ -711,11 +713,11 @@ if (fs.existsSync(gate)) {
   // Never retry unlink: wait for the owning scan and child close events first.
   await rm(executable);
   await writeFile(file, JSON.stringify({ ...manifest, name: "Late agent missing" }));
-  await expect(card.getByText("Not found", { exact: true })).toBeVisible();
-  await expect(card.getByRole("switch")).toHaveCount(0);
+  await expect(card().getByText("Not found", { exact: true })).toBeVisible();
+  await expect(card().getByRole("switch")).toHaveCount(0);
   await install();
   await writeFile(file, JSON.stringify({ ...manifest, name: "Late agent restored" }));
-  await expect(card.locator(".agent-path")).toHaveText(executable);
+  await expect(card().locator(".agent-path")).toHaveText(executable);
   // Prove the barrier with an enabled card and a held reader after the real unlink.
   await writeFile(gate, "hold help reader");
   await page.evaluate(() => {
@@ -731,7 +733,7 @@ if (fs.existsSync(gate)) {
     .toMatch(/^\d+$/);
   const awaitedPid = await readFile(started, "utf8");
   const holding = await discovery();
-  await expect(card.locator(".agent-path")).toHaveText(executable);
+  await expect(card().locator(".agent-path")).toHaveText(executable);
   assert.ok(holding.scans > 0);
   assert.ok(holding.readers.some((read) => read.args[0] === "--help"));
   assert.ok(holding.readers.some((read) => String(read.pid) === awaitedPid));
@@ -745,9 +747,10 @@ if (fs.existsSync(gate)) {
   const afterHeldRead = await discovery();
   const scanCount = () => app.evaluate(() => globalThis.missingAgentDiscovery.total.count);
   const beforeNavigation = await scanCount();
-  await page.keyboard.press("Escape");
-  await openAgents();
-  await expect(card.locator(".agent-path")).toHaveText(executable);
+  await view.keyboard.press("Escape");
+  await expect.poll(() => view.isClosed()).toBe(true);
+  view = await openAgents();
+  await expect(card().locator(".agent-path")).toHaveText(executable);
   assert.equal(await scanCount(), beforeNavigation, "reopening uses the settled discovery cache");
   context.diagnostic(
     JSON.stringify({ atCardReady, beforeRemove, holding, windowsImageLocked, afterHeldRead }),
@@ -766,19 +769,20 @@ if (fs.existsSync(gate)) {
       2,
     ),
   );
-  await page.getByRole("tab", { name: "Global", exact: true }).click();
-  await page.getByRole("checkbox", { name: "Enable Late agent restored", exact: true }).uncheck();
+  await view.getByRole("tab", { name: "Global", exact: true }).click();
+  await view.getByRole("checkbox", { name: "Enable Late agent restored", exact: true }).uncheck();
   await expect
     .poll(
       async () =>
         (await page.evaluate(() => window.desktop.setupState())).settings.agents["late-agent"],
     )
     .toBe(false);
-  await page.keyboard.press("Escape");
-  await openAgents();
-  await expect(card).toHaveCount(0);
-  await page.getByRole("tab", { name: "Global", exact: true }).click();
+  await view.keyboard.press("Escape");
+  await expect.poll(() => view.isClosed()).toBe(true);
+  view = await openAgents();
+  await expect(card()).toHaveCount(0);
+  await view.getByRole("tab", { name: "Global", exact: true }).click();
   await expect(
-    page.getByRole("checkbox", { name: "Enable Late agent restored", exact: true }),
+    view.getByRole("checkbox", { name: "Enable Late agent restored", exact: true }),
   ).not.toBeChecked();
 });

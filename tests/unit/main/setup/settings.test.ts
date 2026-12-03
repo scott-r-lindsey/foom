@@ -1,5 +1,4 @@
 import type * as Fs from "node:fs/promises";
-import type { ConfigSettings } from "../../../../src/shared/config";
 import { legacyBypassIdentities } from "../../../../src/main/agents/providers/bundled";
 import { interfaceThemes } from "../../../../src/shared/interface-themes";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -11,6 +10,7 @@ import {
   parseSettingsPatch,
   SettingsStore,
 } from "../../../../src/main/setup/settings";
+import type { ConfigWriter } from "../../../../src/main/setup/settings";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof Fs>();
@@ -73,6 +73,50 @@ test("a profile write can be superseded after its temporary file is staged", asy
   expect((await SettingsStore.open(root)).get().registeredHosts).toEqual(patch.registeredHosts);
 });
 
+test("a scan cancelled after staging its folder leaves the profile untouched", async () => {
+  const root = await directory();
+  const store = await SettingsStore.open(root);
+  const write = (await vi.importActual<typeof Fs>("node:fs/promises")).writeFile;
+  const controller = new AbortController();
+  vi.mocked(writeFile).mockImplementationOnce(async (...args) => {
+    await write(...args);
+    controller.abort();
+  });
+  await store.update({ codeFolder: root }, () => !controller.signal.aborted);
+  expect(store.get().codeFolder).toBeNull();
+  expect((await SettingsStore.open(root)).get().codeFolder).toBeNull();
+});
+
+test("sound edits in a profile without config apply to the latest queued settings", async () => {
+  const root = await directory();
+  const store = await SettingsStore.open(root);
+  await Promise.all([
+    store.editSound((sound) => ({ ...sound, volume: 0.75 })),
+    store.editSound((sound) => ({ ...sound, alertVolume: 0.2 })),
+  ]);
+  expect((await SettingsStore.open(root)).get().sound).toMatchObject({
+    volume: 0.75,
+    alertVolume: 0.2,
+  });
+});
+
+test("agent toggles in a profile without config preserve other queued agent edits", async () => {
+  const root = await directory();
+  const store = await SettingsStore.open(root);
+  await Promise.all([store.editAgent("claude", true), store.editAgent("codex", false)]);
+  expect((await SettingsStore.open(root)).get().agents).toEqual({ claude: true, codex: false });
+});
+
+test("an attached config writer receives one provider's choice", async () => {
+  const store = await SettingsStore.open(await directory());
+  const writer = vi.fn<ConfigWriter>().mockResolvedValue(undefined);
+  await store.attachConfig(writer, { agents: { claude: true, codex: true } }, null);
+  await store.editAgent("codex", false);
+  expect(writer).toHaveBeenCalledExactlyOnceWith({
+    agentEnablement: { id: "codex", enabled: false },
+  });
+});
+
 test("guarded writes reject mixed patches before applying any settings", async () => {
   const root = await directory();
   const store = await SettingsStore.open(root);
@@ -84,7 +128,7 @@ test("guarded writes reject mixed patches before applying any settings", async (
   // @ts-expect-error Mixed patches cannot use a commit guard.
   const rejected = store.update(patch, guard);
   await expect(rejected).rejects.toThrow(
-    "A commit guard requires a registeredHosts-only or agentPermissions-only patch",
+    "A commit guard requires a registeredHosts-only, agentPermissions-only or codeFolder-only patch",
   );
   expect(guard).not.toHaveBeenCalled();
   expect((await SettingsStore.open(root)).get()).toEqual(DEFAULT_SETTINGS);
@@ -196,7 +240,7 @@ test.each(["hidden host property", "mutating getter"] as const)(
 
     const guard = vi.fn(() => false);
     await expect(store.update(patch, guard)).rejects.toThrow(
-      "A commit guard requires a registeredHosts-only or agentPermissions-only patch",
+      "A commit guard requires a registeredHosts-only, agentPermissions-only or codeFolder-only patch",
     );
     expect(getter).not.toHaveBeenCalled();
     expect(guard).not.toHaveBeenCalled();
@@ -790,8 +834,10 @@ test.each([1, 2])(
     // Baseline persistence during config initialization must not drop the arguments.
     const reopened = await SettingsStore.open(dir);
     expect(reopened.get().agentArguments).toEqual(recovered);
-    const writer = vi.fn((patch: ConfigSettings) => {
-      store.setConfig(patch);
+    const writer = vi.fn<ConfigWriter>((patch) => {
+      if (typeof patch !== "function" && "agentEnablement" in patch)
+        throw new Error("Unexpected agent enablement edit");
+      store.setConfig(typeof patch === "function" ? { sound: patch(store.get().sound) } : patch);
       return Promise.resolve();
     });
     await store.attachConfig(writer, { agentArguments: recovered }, "b".repeat(64));
@@ -1417,6 +1463,16 @@ test("permission preferences merge by scope and are purged when a host is remove
     },
   ])
     expect(() => parseSettingsPatch({ agentPermissions: invalid })).toThrow("Invalid settings");
+});
+
+test("profile-only argument baselines reject a stale queued edit", async () => {
+  const store = await SettingsStore.open(await directory());
+  await store.update({ agentArguments: { codex: ["old"] } });
+  const baseline = { id: "codex", args: ["old"] };
+  const first = store.update({ agentArguments: { codex: ["first"] } }, undefined, baseline);
+  const stale = store.update({ agentArguments: { codex: ["second"] } }, undefined, baseline);
+  await expect(stale).rejects.toThrow("foom-error:settings-edit-conflict");
+  expect((await first).agentArguments["codex"]).toEqual(["first"]);
 });
 
 test("concurrent permission edits cannot commit a scope the profile parser rejects", async () => {

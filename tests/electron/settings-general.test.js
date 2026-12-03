@@ -12,7 +12,10 @@ const {
   boardCommand,
   boardPage,
   launchApp,
+  closeSettingsScreen,
+  evaluateSettings,
   openSettingsScreen,
+  waitForSettingsScreen,
   quitAndWait,
   removeAfterApps,
 } = require("./harness.js");
@@ -65,13 +68,20 @@ test("legacy inference profiles upgrade without evaluator controls or stored key
     ),
     [],
   );
-  await openSettingsScreen(page);
-  await page.getByRole("navigation", { name: "Settings sections" }).waitFor();
-  await expect(page.getByText(/Evaluator|Run check|API key/)).toHaveCount(0);
-  await page.evaluate(() => window.desktop.saveSetup({ setupComplete: false }));
-  await page.reload();
-  await page.getByRole("button", { name: "Start preflight" }).waitFor();
-  const steps = page.getByRole("navigation", { name: "Preflight steps" }).locator("ol");
+  const settings = await openSettingsScreen(page);
+  await expect(settings.getByText(/Evaluator|Run check|API key/)).toHaveCount(0);
+  await quitAndWait(app, () => app.evaluate(({ app }) => app.quit()));
+  const file = path.join(root, "settings.json");
+  const migrated = JSON.parse(await readFile(file, "utf8"));
+  migrated.settings.setupComplete = false;
+  await writeFile(file, JSON.stringify(migrated));
+  const restarted = await launchApp(context, {
+    fixture: "restored",
+    args: [`--user-data-dir=${root}`],
+  });
+  const preflight = await boardPage(restarted);
+  await preflight.getByRole("button", { name: "Start preflight" }).waitFor();
+  const steps = preflight.getByRole("navigation", { name: "Preflight steps" }).locator("ol");
   await expect(steps.getByRole("button")).toHaveText([
     "Welcome",
     "T-2Agents",
@@ -79,10 +89,10 @@ test("legacy inference profiles upgrade without evaluator controls or stored key
     "T-0Go / no-go",
   ]);
   assert.equal(
-    (await page.evaluate(() => window.desktop.setupState())).settings.worktreeLocation,
+    (await preflight.evaluate(() => window.desktop.setupState())).settings.worktreeLocation,
     "adjacent",
   );
-  await expect(page.getByText(/Evaluator|Run check|API key/)).toHaveCount(0);
+  await expect(preflight.getByText(/Evaluator|Run check|API key/)).toHaveCount(0);
 });
 
 test("Settings forge cards persist user host assignments without activating providers", {
@@ -107,8 +117,8 @@ test("Settings forge cards persist user host assignments without activating prov
     home,
     args: [`--user-data-dir=${userData}`],
   });
-  const page = await boardPage(app);
-  await openSettingsScreen(page);
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board);
   await page.getByRole("button", { name: "Forges", exact: true }).click();
   const github = page.getByRole("region", { name: "GitHub", exact: true });
   const custom = page.getByRole("region", { name: "Custom forge", exact: true });
@@ -158,8 +168,8 @@ test("Settings forge cards persist user host assignments without activating prov
     home,
     args: [`--user-data-dir=${userData}`],
   });
-  const restored = await boardPage(restarted);
-  await openSettingsScreen(restored);
+  const restoredBoard = await boardPage(restarted);
+  const restored = await openSettingsScreen(restoredBoard);
   await restored.getByRole("button", { name: "Forges", exact: true }).click();
   const restoredCustom = restored.getByRole("region", { name: "Custom forge", exact: true });
   await expect(restoredCustom.getByRole("switch")).not.toBeChecked();
@@ -172,8 +182,8 @@ test("Settings forge cards persist user host assignments without activating prov
 
 test("Settings session panel preview follows color and contrast; Environment links to Agents", async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
-  const page = await boardPage(app);
-  await openSettingsScreen(page);
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board);
   const navigation = page.getByRole("navigation", { name: "Settings sections" });
   await navigation.getByRole("button", { name: "Environment", exact: true }).click();
   await expect(
@@ -214,9 +224,10 @@ test("Settings session panel preview follows color and contrast; Environment lin
 test("Settings opens on General from the menu, sidebar and keyboard", async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
   const page = await boardPage(app);
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
-  await page.getByRole("button", { name: "Close settings (Esc)" }).click();
+  await page.evaluate(() => window.desktop.appMenu.execute("settings"));
+  const fromMenu = await waitForSettingsScreen(page);
+  await fromMenu.getByRole("button", { name: "Agents", exact: true }).click();
+  await closeSettingsScreen(fromMenu);
   await page.locator(".config-gear").click();
   const panel = page.getByRole("dialog", { name: "Foom config details and commands" });
   await expect(panel.getByRole("menuitem", { name: "Open Foom config settings" })).toHaveCount(0);
@@ -227,10 +238,12 @@ test("Settings opens on General from the menu, sidebar and keyboard", async (con
       animations: "disabled",
     });
   await panel.getByRole("menuitem", { name: /^Settings/ }).click();
-  await expect(page.getByRole("heading", { name: "General", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Close settings (Esc)" }).click();
+  const fromGear = await waitForSettingsScreen(page);
+  await expect(fromGear.getByRole("heading", { name: "General", exact: true })).toBeVisible();
+  await closeSettingsScreen(fromGear);
   await boardCommand(app, ",", process.platform !== "darwin");
-  await expect(page.getByRole("heading", { name: "General", exact: true })).toBeFocused();
+  const fromKeyboard = await waitForSettingsScreen(page);
+  await expect(fromKeyboard.getByRole("heading", { name: "General", exact: true })).toBeFocused();
 });
 
 test("nested repository names follow the General toggle and retain their identity", async (context) => {
@@ -263,7 +276,8 @@ test("nested repository names follow the General toggle and retain their identit
   await expect(page.getByRole("button", { name: "Add repository", exact: true })).toHaveText(
     "+ Add repo",
   );
-  await page.evaluate(
+  await evaluateSettings(
+    page,
     (codeFolder) => window.desktop.saveSetup({ codeFolder }),
     await realpath(root),
   );
@@ -275,25 +289,28 @@ test("nested repository names follow the General toggle and retain their identit
       });
   };
   await screenshot("nested-repo-off-add-label");
-  await openSettingsScreen(page);
-  const toggle = page.getByRole("checkbox", {
+  const settings = await openSettingsScreen(page);
+  const toggle = settings.getByRole("checkbox", {
     name: "Show repository paths relative to code folder",
   });
   await expect(toggle).not.toBeChecked();
   await toggle.check();
   await expect(row).toHaveText("work/foom");
-  await screenshot("settings-general-toggle");
-  await page.getByRole("button", { name: "Close settings (Esc)" }).click();
+  if (process.env.FOOM_UI_SCREENSHOTS)
+    await settings.screenshot({ path: evidencePath("ui_screenshots/settings-general-toggle.png") });
+  await closeSettingsScreen(settings);
   await screenshot("nested-repo-on");
   const before = await page.evaluate(() => window.desktop.workspace());
-  await openSettingsScreen(page);
-  await toggle.uncheck();
+  const reopened = await openSettingsScreen(page);
+  await reopened
+    .getByRole("checkbox", { name: "Show repository paths relative to code folder" })
+    .uncheck();
   await expect(row).toHaveText("foom");
   assert.deepEqual(
     (await page.evaluate(() => window.desktop.workspace())).repositories,
     before.repositories,
   );
-  await page.getByRole("button", { name: "Close settings (Esc)" }).click();
+  await closeSettingsScreen(reopened);
   await page.getByRole("button", { name: "Foom menu" }).click();
   await expect(page.getByRole("menuitem", { name: /^Via / })).toHaveCount(0);
   await expect(page.getByRole("menuitem", { name: /^Settings…/ })).toBeVisible();
@@ -306,8 +323,8 @@ test("nested repository names follow the General toggle and retain their identit
 
 test("General update opt-out persists; update notices and restart counts remain quiet", async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
-  const page = await boardPage(app);
-  await openSettingsScreen(page);
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board);
   const check = page.getByRole("checkbox", { name: "Check for updates", exact: true });
   // Fixture profiles explicitly opt out before launch; the product default is tested in SettingsStore.
   await expect(check).not.toBeChecked();
@@ -389,8 +406,8 @@ test("General close finished agents defaults on and saves immediately", {
   timeout: deadline(45000),
 }, async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
-  const page = await boardPage(app);
-  await openSettingsScreen(page);
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board);
   const control = page.getByRole("checkbox", { name: "Close finished agents", exact: true });
   await expect(control).toBeChecked();
   const folder = (await page.evaluate(() => window.desktop.configStatus())).folder;
@@ -450,8 +467,8 @@ test("General close finished agents defaults on and saves immediately", {
 
 test("General default agent starts unset and saves an explicit provider or None", async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
-  const page = await boardPage(app);
-  await openSettingsScreen(page);
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board);
   const control = page.getByRole("combobox", { name: "Default agent", exact: true });
   await expect(control).toHaveValue("");
   await control.selectOption("codex");

@@ -75,6 +75,7 @@ import { Hosts, hostsForStore } from "../../../../src/main/setup/hosts";
 import { UncertainEffect } from "../../../../src/main/workspace/worktree-outcome";
 let settings: Settings;
 const store = {
+  editSound: vi.fn(),
   get: () => settings,
   update: vi.fn((patch: Partial<Settings>) => {
     settings = { ...settings, ...patch };
@@ -360,7 +361,7 @@ test("destroying the IPC sender cancels setup SSH and prevents agent dispatch", 
   const launch = vi.fn<Parameters<Hosts["startSetupAgent"]>[1]>().mockResolvedValue(undefined);
   const place = vi.fn();
   const setup = new Setup({
-    store,
+    store: { ...store, editAgent: vi.fn() },
     hosts,
     apply: () => undefined,
     launchHostSetupAgent: launch,

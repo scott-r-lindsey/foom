@@ -21,11 +21,12 @@ const { deadline, expect } = require("./test-policy.js");
 const {
   boardPage,
   confirmationPage,
-  boardCommand,
   fixtureCleanup,
   launchApp,
   quitAndWait,
   openSettingsScreen,
+  closeSettingsScreen,
+  evaluateSettings,
   removeAfterApps,
   assertAccessible,
 } = require("./harness.js");
@@ -54,11 +55,14 @@ async function captureHosts(
   // Xvfb permits tall review crops; macOS constrains native windows to its display.
   const resizeForCapture = process.platform === "linux" && height > original.height;
   const resize = async (size) => {
-    await app.evaluate(({ BrowserWindow }, size) => {
-      BrowserWindow.getAllWindows()
-        .find((window) => window.webContents.getURL() === "app://bundle/index.html")
-        .setContentSize(size.width, size.height);
-    }, size);
+    await app.evaluate(
+      ({ BrowserWindow }, { size, url }) => {
+        BrowserWindow.getAllWindows()
+          .find((window) => window.webContents.getURL() === url)
+          .setContentSize(size.width, size.height);
+      },
+      { size, url: page.url() },
+    );
     await expect
       .poll(() => page.evaluate(() => ({ width: innerWidth, height: innerHeight })))
       .toEqual(size);
@@ -403,7 +407,7 @@ process.stdin.on('data', bytes => {
     });
   }
   const settleSidebar = async () => {
-    await page.evaluate(() => window.desktop.sidebarInventory());
+    await board.evaluate(() => window.desktop.sidebarInventory());
     if (trackSidebar) await settleFixtureSidebar(app);
   };
 
@@ -425,8 +429,8 @@ process.stdin.on('data', bytes => {
       globalThis.githubDeviceUrls.push(url);
     };
   });
-  const page = await boardPage(app);
-  const repository = await page.evaluate(
+  const board = await boardPage(app);
+  const repository = await board.evaluate(
     async () => (await window.desktop.workspace()).repositories[0].path,
   );
   gitSync(["remote", "add", "origin", "git@forge.test:team/project.git"], { cwd: repository });
@@ -444,13 +448,15 @@ process.stdin.on('data', bytes => {
       .split("\n")
       .map((line) => JSON.parse(line))
       .filter(({ message, phase }) => message.operation === "clone" && phase === "held").length;
-  await page.evaluate(() =>
+  await evaluateSettings(board, () =>
     window.desktop.saveSetup({
       agents: { claude: true, codex: true, agy: false, copilot: false, opencode: false, pi: false },
     }),
   );
   if (setupAgent) {
-    await page.evaluate(() => window.desktop.saveSetup({ defaultAgent: "codex", hooks: false }));
+    await evaluateSettings(board, () =>
+      window.desktop.saveSetup({ defaultAgent: "codex", hooks: false }),
+    );
     for (const name of ["app", "docs-site", "integration", "release-tools", "ui-library"]) {
       const directory = path.join(root, name);
       gitSync(["init", "-q", directory]);
@@ -458,10 +464,10 @@ process.stdin.on('data', bytes => {
       await app.evaluate(({ dialog }, repository) => {
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [repository] });
       }, directory);
-      assert.equal((await page.evaluate(() => window.desktop.addRepository())).name, name);
+      assert.equal((await board.evaluate(() => window.desktop.addRepository())).name, name);
     }
   }
-  await openSettingsScreen(page);
+  const page = await openSettingsScreen(board, "hosts");
   const navigation = page.getByRole("navigation", { name: "Settings sections" });
   await navigation.getByRole("button", { name: "Hosts", exact: true }).click();
   await expect(page.getByText("No hosts", { exact: true })).toBeVisible();
@@ -476,6 +482,7 @@ process.stdin.on('data', bytes => {
     await expect(card.getByText("Host key not trusted", { exact: true }).first()).toBeVisible();
     return {
       app,
+      board,
       page,
       card,
       navigation,
@@ -494,6 +501,7 @@ process.stdin.on('data', bytes => {
   if (captureEnrollment) await capture("partial-facts");
   return {
     app,
+    board,
     bin,
     page,
     card,
@@ -518,12 +526,8 @@ test("Hosts setup agent dialog launches locally, keeps Settings open and recheck
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { app, page, card, navigation, setupArguments, updateScenario, calls } = await hostsFixture(
-    context,
-    false,
-    {},
-    { setupAgent: true },
-  );
+  const { board, app, page, card, navigation, setupArguments, updateScenario, calls } =
+    await hostsFixture(context, false, {}, { setupAgent: true });
   const action = card.getByRole("button", { name: "Set up with an agent…" });
   const status = card.locator(".host-summary-row").getByRole("status");
   await card.getByRole("button", { name: "Collapse fixture-cloud" }).click();
@@ -631,14 +635,14 @@ test("Hosts setup agent dialog launches locally, keeps Settings open and recheck
   await captureHosts(app, page, "1263/setup-running", card);
 
   await show.click();
-  await expect(navigation).toBeHidden();
-  const tile = page
+  await expect(navigation).toBeVisible();
+  const tile = board
     .getByRole("group", { name: "Terminal tiles" })
     .locator('.terminal-tile[data-empty="false"]');
   await expect(tile).toHaveCount(1);
   await updateScenario({ askSetup: true });
   await expect(tile.getByRole("img", { name: "Needs you", exact: true })).toBeVisible();
-  await openSettingsScreen(page);
+  await openSettingsScreen(board, "hosts");
   await navigation.getByRole("button", { name: "Hosts", exact: true }).click();
   await expect(status).toHaveText("Setting up · Codex");
   await updateScenario({
@@ -652,21 +656,21 @@ test("Hosts setup agent dialog launches locally, keeps Settings open and recheck
   assert.match((await readFile(calls, "utf8")).slice(beforeCalls.length), /"operation":"inspect"/u);
   await expect
     .poll(() =>
-      page.evaluate(async () => {
+      board.evaluate(async () => {
         const { terminals } = await window.desktop.workspace();
         return terminals.find((terminal) => terminal.agent === "codex")?.exited;
       }),
     )
     .toBe(true);
-  await page.keyboard.press("Escape");
-  await expect(navigation).toBeHidden();
+  await page.bringToFront();
+  await expect(navigation).toBeVisible();
   await expect(
-    page
+    board
       .getByRole("group", { name: "Terminal tiles" })
       .locator('.terminal-tile[data-empty="false"]'),
   ).toHaveCount(1);
 
-  await openSettingsScreen(page);
+  await openSettingsScreen(board, "hosts");
   await navigation.getByRole("button", { name: "Hosts", exact: true }).click();
   await expect(card).toBeVisible();
   const expand = card.getByRole("button", { name: "Expand fixture-cloud" });
@@ -834,7 +838,7 @@ test("Hosts setup can start local Claude Code for an unavailable remote machine"
       })),
     },
   };
-  const { app, page, card, setupArguments, updateScenario } = await hostsFixture(
+  const { board, app, page, card, setupArguments, updateScenario } = await hostsFixture(
     context,
     false,
     {},
@@ -876,7 +880,7 @@ test("Hosts setup can start local Claude Code for an unavailable remote machine"
     card.locator(".host-check-row").filter({ hasText: "GitHub CLI" }).getByText("Not found"),
   ).toBeVisible();
   await expect(card.getByText("0 of 6 ready", { exact: true })).toBeVisible();
-  const inventory = await page.evaluate(() => window.desktop.sidebarInventory());
+  const inventory = await board.evaluate(() => window.desktop.sidebarInventory());
   assert.equal(inventory.machines.find(({ host }) => host === "fixture-cloud").available, false);
   const action = card.getByRole("button", { name: "Set up with an agent…" });
   const dialog = page.getByRole("dialog", { name: "Set up fixture-cloud with an agent" });
@@ -920,7 +924,7 @@ test("Hosts setup can start local Claude Code for an unavailable remote machine"
   await updateScenario({ ...scenario, finishSetup: true });
   await expect
     .poll(async () => {
-      const { terminals } = await page.evaluate(() => window.desktop.workspace());
+      const { terminals } = await board.evaluate(() => window.desktop.workspace());
       return terminals.find(({ agent }) => agent === "claude")?.exited;
     })
     .toBe(true);
@@ -976,7 +980,7 @@ test("first-use repository launch exposes each fixed clone failure and Settings 
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { page, card, cloneReason, calls, capture } = await hostsFixture(context);
+  const { board, page, card, cloneReason, calls, capture } = await hostsFixture(context);
   await expect(card.getByRole("button", { name: "Clone here", exact: true })).toHaveCount(0);
   await capture("no-clone-control");
   for (const reason of [
@@ -987,7 +991,7 @@ test("first-use repository launch exposes each fixed clone failure and Settings 
     "checkout-invalid",
   ]) {
     await writeFile(cloneReason, reason);
-    const message = await page.evaluate(async () => {
+    const message = await board.evaluate(async () => {
       const repository = (await window.desktop.workspace()).repositories[0].path;
       try {
         await window.desktop.sidebarCommand({
@@ -1009,41 +1013,42 @@ test("first-use repository launch exposes each fixed clone failure and Settings 
     .split("\n")
     .map((line) => JSON.parse(line));
   assert.equal(recorded.filter(({ message }) => message.operation === "clone").length, 5);
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Actions for shell-fixture", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New worktree", exact: true }).click();
-  await expect(page.getByRole("menuitem", { name: "fixture-cloud", exact: true })).toBeVisible();
+  await board.getByRole("button", { name: "Actions for shell-fixture", exact: true }).click();
+  await board.getByRole("menuitem", { name: "New worktree", exact: true }).click();
+  await expect(board.getByRole("menuitem", { name: "fixture-cloud", exact: true })).toBeVisible();
   for (const mode of ["light", "dark"]) {
     await page.evaluate(
       (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
       mode,
     );
     await expect
-      .poll(() => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
+      .poll(() => board.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
       .toBe(mode === "dark");
-    await page.screenshot({ path: evidencePath(`1074/sidebar-first-use-${mode}.png`) });
+    await board.screenshot({ path: evidencePath(`1074/sidebar-first-use-${mode}.png`) });
   }
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
+  await board.keyboard.press("Escape");
+  await board.keyboard.press("Escape");
+  await closeSettingsScreen(page);
   await writeFile(cloneReason, "origin-auth");
-  await page.getByRole("button", { name: "Actions for shell-fixture", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New agent", exact: true }).click();
-  await page.getByRole("menuitem", { name: "fixture-cloud", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
-  const failure = page.getByRole("region", { name: "Tile 1: Claude Code", exact: true });
+  await board.getByRole("button", { name: "Actions for shell-fixture", exact: true }).click();
+  await board.getByRole("menuitem", { name: "New agent", exact: true }).click();
+  await board.getByRole("menuitem", { name: "fixture-cloud", exact: true }).click();
+  await board.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
+  const failure = board.getByRole("region", { name: "Tile 1: Claude Code", exact: true });
   await expect(failure).toContainText(
     "Configure Git access on the host: HTTPS through gh, a deploy key, or ssh-agent.",
   );
   await expect(failure).not.toContainText("RAW GIT SECRET");
   for (const mode of ["light", "dark"]) {
-    await page.evaluate(
+    await evaluateSettings(
+      board,
       (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
       mode,
     );
     await expect
-      .poll(() => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
+      .poll(() => board.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
       .toBe(mode === "dark");
-    await page.screenshot({ path: evidencePath(`1074/origin-auth-hints-${mode}.png`) });
+    await board.screenshot({ path: evidencePath(`1074/origin-auth-hints-${mode}.png`) });
   }
 });
 
@@ -1239,7 +1244,7 @@ test("Hosts shows independent inspection and repository check progress", {
   await capture("progress-origin");
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
       .setContentSize(960, 960),
   );
   const progressBounds = await card.locator(".host-summary-row").evaluate((heading) => ({
@@ -1250,7 +1255,7 @@ test("Hosts shows independent inspection and repository check progress", {
   await capture("progress-origin-narrow");
   await app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows().find(
-      (window) => window.webContents.getURL() === "app://bundle/index.html",
+      (window) => window.webContents.getURL() === "app://bundle/settings.html",
     );
     window.setMinimumSize(600, 640);
     window.setContentSize(640, 960);
@@ -1259,7 +1264,7 @@ test("Hosts shows independent inspection and repository check progress", {
   await assertSpinnerCentered();
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
       .setContentSize(1280, 1200),
   );
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -1462,9 +1467,8 @@ test("Hosts shows readiness and read-only checkouts with explicit origin trust",
   await expect(terminal.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
   await expect(page.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
   await expect(page.locator(".terminal-tile[data-kind='shell']")).toHaveCount(0);
-  await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
-  const stop = page.getByRole("dialog", { name: "Stop the install?", exact: true });
-  await expect(stop).toBeVisible();
+  await page.keyboard.press("Escape");
+  const stop = await confirmationPage(app, "Stop the install?");
   await stop.getByRole("button", { name: "Keep open", exact: true }).click();
   await captureHosts(app, page, "1260/origin-trust", card.locator(".host-checks"));
   const beforeAnswer = (await readFile(calls, "utf8"))
@@ -1503,7 +1507,7 @@ test("Hosts shows readiness and read-only checkouts with explicit origin trust",
   await expect(card.getByText("Ready", { exact: true })).toBeVisible();
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
       .setContentSize(960, 960),
   );
   const dimensions = await card
@@ -1515,7 +1519,7 @@ test("Hosts shows readiness and read-only checkouts with explicit origin trust",
   await assertAccessible(page);
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
       .setContentSize(1280, 1200),
   );
   const recorded = (await readFile(calls, "utf8"))
@@ -1755,13 +1759,25 @@ test("Repositories lists existing checkouts and opens fixed repair recipes witho
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { app, page, card, navigation, calls, recipeCalls, capture, updateScenario } =
-    await hostsFixture(context);
-  await card.getByRole("button", { name: "Change folder", exact: true }).click();
-  await card.getByLabel("Code folder", { exact: true }).fill("~/new-code");
-  await card.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(card.getByRole("button", { name: "Check capabilities", exact: true })).toBeEnabled();
-  await navigation.getByRole("button", { name: "Repositories", exact: true }).click();
+  const {
+    app,
+    board,
+    page: initialPage,
+    calls,
+    recipeCalls,
+    capture,
+    updateScenario,
+  } = await hostsFixture(context);
+  let page = initialPage;
+  const card = () => page.getByRole("region", { name: "fixture-cloud", exact: true });
+  const navigation = () => page.getByRole("navigation", { name: "Settings sections" });
+  await card().getByRole("button", { name: "Change folder", exact: true }).click();
+  await card().getByLabel("Code folder", { exact: true }).fill("~/new-code");
+  await card().getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    card().getByRole("button", { name: "Check capabilities", exact: true }),
+  ).toBeEnabled();
+  await navigation().getByRole("button", { name: "Repositories", exact: true }).click();
   await expect(page.getByRole("region", { name: "Local", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Clone here", exact: true })).toHaveCount(0);
   await expect(page.getByText("Not checked out", { exact: true })).toHaveCount(0);
@@ -1774,29 +1790,27 @@ test("Repositories lists existing checkouts and opens fixed repair recipes witho
   ).toBeVisible();
   await capture("repositories-per-host");
   await assertAccessible(page);
-  await navigation.getByRole("button", { name: "Hosts", exact: true }).click();
-  await card.getByRole("button", { name: "Check capabilities", exact: true }).click();
-  await expect(card.getByRole("button", { name: "Install git", exact: true })).toBeEnabled();
+  await navigation().getByRole("button", { name: "Hosts", exact: true }).click();
+  await card().getByRole("button", { name: "Check capabilities", exact: true }).click();
+  await expect(card().getByRole("button", { name: "Install git", exact: true })).toBeEnabled();
   const beforeInstall = (await readFile(calls, "utf8")).trim().split("\n").length;
   const lastChecked = await page.evaluate(
     async () =>
       (await window.desktop.setupState()).settings.registeredHosts[0].observation.checkedAt,
   );
-  await card.getByRole("button", { name: "Install git", exact: true }).click();
+  await card().getByRole("button", { name: "Install git", exact: true }).click();
   await expect
     .poll(
       async () => (await readFile(recipeCalls, "utf8")).trim().split("\n").filter(Boolean).length,
     )
     .toBe(2);
-  await expect(card.getByRole("region", { name: "Install terminal" })).toBeVisible();
-  await expect
-    .poll(async () =>
-      page.evaluate(async () => {
-        const id = (await window.desktop.workspace()).terminals.at(-1)?.id;
-        return id ? (await window.desktop.tail(id, 40)).join("\n") : "";
-      }),
-    )
-    .toContain("FIXTURE_RECIPE_COMPLETE");
+  const installScreen = card()
+    .getByRole("region", { name: "Install terminal" })
+    .locator(".xterm-screen");
+  // xterm pauses painting when the terminal is below the Settings viewport.
+  await installScreen.scrollIntoViewIfNeeded();
+  await expect(installScreen).toBeInViewport();
+  await expect(installScreen).toContainText("FIXTURE_RECIPE_COMPLETE");
   await capture("fix-install-tile");
   const installed = {
     recipeExit: 0,
@@ -1809,28 +1823,24 @@ test("Repositories lists existing checkouts and opens fixed repair recipes witho
   };
   await updateScenario({ ...installed, hold: "inspect" });
   await expect(
-    card.getByRole("region", { name: "Install terminal" }).getByRole("status"),
+    card().getByRole("region", { name: "Install terminal" }).getByRole("status"),
   ).toHaveText("Done");
   await waitForHeldGitInspection(calls);
-  const gitRow = card
-    .locator(".host-check-row")
-    .filter({ has: page.getByRole("button", { name: "Reload git", exact: true }) });
-  await expect(gitRow).toContainText("Checking…");
-  await expect(gitRow.getByRole("button", { name: "Install git", exact: true })).toBeDisabled();
-  await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Settings", exact: true })).toHaveCount(0);
-  await openSettingsScreen(page);
-  await page
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Hosts", exact: true })
-    .click();
-  await expect(card).toBeVisible();
+  const gitRow = () =>
+    card()
+      .locator(".host-check-row")
+      .filter({ has: page.getByRole("button", { name: "Reload git", exact: true }) });
+  await expect(gitRow()).toContainText("Checking…");
+  await expect(gitRow().getByRole("button", { name: "Install git", exact: true })).toBeDisabled();
+  await closeSettingsScreen(page);
+  page = await openSettingsScreen(board, "hosts");
+  await expect(card()).toBeVisible();
   // The pending Git result leaves the card open. Once Git is ready, the card
   // collapses, so wait for its Expand button before checking the row.
   await updateScenario(installed);
-  await card.getByRole("button", { name: "Expand fixture-cloud", exact: true }).click();
-  await expect(gitRow).toContainText("Pass · Installed");
-  await expect(gitRow.getByRole("button", { name: "Install git", exact: true })).toHaveCount(0);
+  await card().getByRole("button", { name: "Expand fixture-cloud", exact: true }).click();
+  await expect(gitRow()).toContainText("Pass · Installed");
+  await expect(gitRow().getByRole("button", { name: "Install git", exact: true })).toHaveCount(0);
   const installChecks = (await readFile(calls, "utf8"))
     .trim()
     .split("\n")
@@ -1855,8 +1865,8 @@ test("Repositories lists existing checkouts and opens fixed repair recipes witho
     ),
     lastChecked,
   );
-  await expect(card.getByRole("button", { name: "Sign in gh", exact: true })).toBeEnabled();
-  await card.getByRole("button", { name: "Sign in gh", exact: true }).click();
+  await expect(card().getByRole("button", { name: "Sign in gh", exact: true })).toBeEnabled();
+  await card().getByRole("button", { name: "Sign in gh", exact: true }).click();
   await expect
     .poll(
       async () => (await readFile(recipeCalls, "utf8")).trim().split("\n").filter(Boolean).length,
@@ -1893,14 +1903,14 @@ test("Repositories lists existing checkouts and opens fixed repair recipes witho
     .getByRole("navigation", { name: "Settings sections" })
     .getByRole("button", { name: "Hosts", exact: true })
     .click();
-  await expect(card).toBeVisible();
-  const expandSignedIn = card.getByRole("button", { name: "Expand fixture-cloud", exact: true });
+  await expect(card()).toBeVisible();
+  const expandSignedIn = card().getByRole("button", { name: "Expand fixture-cloud", exact: true });
   if (await expandSignedIn.count()) await expandSignedIn.click();
-  await expect(card.getByRole("button", { name: "Remove", exact: true })).toBeEnabled();
-  await card.getByRole("button", { name: "Remove", exact: true }).click();
-  const removeRecipes = await confirmationPage(app);
+  await expect(card().getByRole("button", { name: "Remove", exact: true })).toBeEnabled();
+  await card().getByRole("button", { name: "Remove", exact: true }).click();
+  const removeRecipes = await confirmationPage(app, "Remove host and forget sessions?");
   await removeRecipes.getByRole("button", { name: "Remove and forget", exact: true }).click();
-  await expect(card).toHaveCount(0);
+  await expect(card()).toHaveCount(0);
   await expect(page.getByText("No hosts", { exact: true })).toBeVisible();
   await assert.rejects(page.evaluate(() => window.desktop.saveSetup({ registeredHosts: [] })));
   await expect(page.getByText("RAW GIT SECRET", { exact: true })).toHaveCount(0);
@@ -2031,9 +2041,9 @@ test("Hosts opens saved checks without SSH and keeps ready repositories compact"
     await expect(
       page.locator(".repository-row .tree-label").filter({ hasText: "project-0" }),
     ).toBeVisible();
-    await openSettingsScreen(page);
+    const settings = await openSettingsScreen(page, "hosts");
     await settleFixtureSidebar(app);
-    return { app, page, before: await readFile(calls, "utf8") };
+    return { app, page: settings, before: await readFile(calls, "utf8") };
   };
   const { app, page, before } = await openSavedBoard();
   const navigation = page.getByRole("navigation", { name: "Settings sections" });
@@ -2049,7 +2059,7 @@ test("Hosts opens saved checks without SSH and keeps ready repositories compact"
   await capture("collapsed");
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
       .setContentSize(1280, 800),
   );
 
@@ -2072,7 +2082,7 @@ test("Hosts opens saved checks without SSH and keeps ready repositories compact"
   for (const width of [900, 640]) {
     await app.evaluate(({ BrowserWindow }, width) => {
       const window = BrowserWindow.getAllWindows().find(
-        (window) => window.webContents.getURL() === "app://bundle/index.html",
+        (window) => window.webContents.getURL() === "app://bundle/settings.html",
       );
       window.setMinimumSize(600, 640);
       window.setContentSize(width, 1000);
@@ -2083,7 +2093,7 @@ test("Hosts opens saved checks without SSH and keeps ready repositories compact"
   }
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
       .setContentSize(1280, 800),
   );
   await card.getByText("Host facts", { exact: true }).click();
@@ -2134,7 +2144,7 @@ test("Hosts reloads individual rows and actions never trigger full capability ch
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { app, page, card, calls, updateScenario } = await hostsFixture(context);
+  const { board, app, page, card, calls, updateScenario } = await hostsFixture(context);
   const capabilityCalls = async () =>
     (await readFile(calls, "utf8"))
       .trim()
@@ -2156,7 +2166,7 @@ test("Hosts reloads individual rows and actions never trigger full capability ch
     );
   // Enrollment notifies the sidebar asynchronously. Finish that independent
   // checkout read before measuring the requests caused by a row action.
-  await page.evaluate(() => window.desktop.sidebarInventory());
+  await board.evaluate(() => window.desktop.sidebarInventory());
   const timestamp = await checkedAt();
   let before = (await capabilityCalls()).length;
   await updateScenario({
@@ -2214,7 +2224,7 @@ test("Hosts reloads individual rows and actions never trigger full capability ch
   assert.equal(await checkedAt(), timestamp);
   await expect(card.getByRole("button", { name: "Clone here", exact: true })).toHaveCount(0);
   // Finish the folder action's location reconciliation before measuring Refresh facts.
-  await page.evaluate(() => window.desktop.sidebarInventory());
+  await board.evaluate(() => window.desktop.sidebarInventory());
   await card.getByText("Host facts", { exact: true }).click();
   await updateScenario({ facts: { cores: 4 } });
   before = (await capabilityCalls()).length;
@@ -2245,7 +2255,7 @@ test("Hosts reloads individual rows and actions never trigger full capability ch
   await updateScenario({ inspectFailure: "facts-unavailable", factsFailure: "facts-unavailable" });
   await card.getByRole("button", { name: "Check capabilities", exact: true }).click();
   await expect(card.locator(".host-check-row").getByText(failure, { exact: true })).toBeVisible();
-  await page.evaluate(() => window.desktop.sidebarInventory());
+  await board.evaluate(() => window.desktop.sidebarInventory());
   const failedCheckTimestamp = await checkedAt();
   await expect(factsPanel.getByText(failure, { exact: true })).toHaveCount(0);
   before = (await capabilityCalls()).length;
@@ -2346,14 +2356,16 @@ test("Hosts loads saved rows and retries only persistence after queued profile w
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { app, page, card, calls, updateScenario } = await hostsFixture(context);
+  const { board, app, page: initialPage, calls, updateScenario } = await hostsFixture(context);
+  let page = initialPage;
+  const card = () => page.getByRole("region", { name: "fixture-cloud", exact: true });
   const profile = await app.evaluate(({ app }) => app.getPath("userData"));
   const before = await page.evaluate(
     async () =>
       (await window.desktop.setupState()).settings.registeredHosts[0].observation.checkedAt,
   );
-  await card.getByRole("button", { name: "Install git", exact: true }).click();
-  await expect(card.getByRole("region", { name: "Install terminal" })).toBeVisible();
+  await card().getByRole("button", { name: "Install git", exact: true }).click();
+  await expect(card().getByRole("region", { name: "Install terminal" })).toBeVisible();
   const inspectCount = async () =>
     (await readFile(calls, "utf8"))
       .trim()
@@ -2370,34 +2382,26 @@ test("Hosts loads saved rows and retries only persistence after queued profile w
   try {
     await chmod(profile, 0o555);
     await updateScenario({ recipeExit: 0 });
-    await expect(card.getByText("Unable to save", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
-    await expect(page.getByRole("region", { name: "Settings", exact: true })).toHaveCount(0);
+    await expect(card().getByText("Unable to save", { exact: true })).toBeVisible();
+    await closeSettingsScreen(page);
     for (let attempt = 0; attempt < 3; attempt++) {
-      await openSettingsScreen(page);
-      await page
-        .getByRole("navigation", { name: "Settings sections" })
-        .getByRole("button", { name: "Hosts", exact: true })
-        .click();
-      if (await card.getByRole("button", { name: "Expand fixture-cloud", exact: true }).count())
-        await card.getByRole("button", { name: "Expand fixture-cloud", exact: true }).click();
-      await expect(card.getByText("Unable to save", { exact: true })).toBeVisible();
+      page = await openSettingsScreen(board, "hosts");
+      if (await card().getByRole("button", { name: "Expand fixture-cloud", exact: true }).count())
+        await card().getByRole("button", { name: "Expand fixture-cloud", exact: true }).click();
+      await expect(card().getByText("Unable to save", { exact: true })).toBeVisible();
       await expect(page.getByText("Unable to load hosts", { exact: true })).toHaveCount(0);
       if (attempt === 0) await captureHosts(app, page, "1061/queued-save-failure");
-      await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
-      await expect(page.getByRole("region", { name: "Settings", exact: true })).toHaveCount(0);
+      await closeSettingsScreen(page);
     }
     assert.equal(await inspectCount(), initial + 1);
   } finally {
     await chmod(profile, 0o700);
   }
-  await openSettingsScreen(page);
-  await page
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Hosts", exact: true })
-    .click();
-  await expect(card.getByRole("button", { name: "Check capabilities", exact: true })).toBeEnabled();
-  await expect(card.getByText("Unable to save", { exact: true })).toHaveCount(0);
+  page = await openSettingsScreen(board, "hosts");
+  await expect(
+    card().getByRole("button", { name: "Check capabilities", exact: true }),
+  ).toBeEnabled();
+  await expect(card().getByText("Unable to save", { exact: true })).toHaveCount(0);
   assert.equal(await inspectCount(), initial + 1);
   assert.equal(
     await page.evaluate(
@@ -2413,23 +2417,18 @@ test("Hosts merges recipe rows with two Hosts windows already open", {
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { app, page, card, calls, updateScenario } = await hostsFixture(context);
-  await page.evaluate(() => window.desktop.appMenu.execute("new-window"));
+  const { board, app, page, card, calls, updateScenario } = await hostsFixture(context);
+  await board.evaluate(() => window.desktop.appMenu.execute("new-window"));
   await expect
     .poll(() => app.windows().filter((window) => window.url() === "app://bundle/index.html").length)
     .toBe(2);
   const other = app
     .windows()
-    .find((window) => window !== page && window.url() === "app://bundle/index.html");
+    .find((window) => window !== board && window.url() === "app://bundle/index.html");
   await expect(other.locator(".config-gear")).toBeVisible();
-  await other.locator(".config-gear").click();
-  await other.getByRole("menuitem", { name: /^Settings/u }).click();
-  await expect(other.getByRole("region", { name: "Settings" })).toBeVisible();
-  await other
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Hosts", exact: true })
-    .click();
-  const otherCard = other.getByRole("region", { name: "fixture-cloud", exact: true });
+  const sharedSettings = await openSettingsScreen(other, "hosts");
+  assert.equal(sharedSettings, page);
+  const otherCard = sharedSettings.getByRole("region", { name: "fixture-cloud", exact: true });
   await expect(otherCard.getByRole("button", { name: "Install git", exact: true })).toBeVisible();
   await card.getByRole("button", { name: "Sign in gh", exact: true }).click();
   await expect
@@ -2521,7 +2520,7 @@ test("Hosts embeds interactive installs, retains outcomes, and refreshes only th
   await captureHosts(app, page, "1062/install-prompt");
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
       .setContentSize(900, 760),
   );
   await expect.poll(() => page.evaluate(() => innerWidth)).toBe(900);
@@ -2941,41 +2940,37 @@ test("A duplicate Git install refusal leaves the other Hosts window's saved resu
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { app, page, card, recipeCalls, updateScenario } = await hostsFixture(context);
+  const { board, app, page, card, recipeCalls, updateScenario } = await hostsFixture(context);
   await card.getByRole("button", { name: "Install git", exact: true }).click();
   const terminal = card.getByRole("region", { name: "Install terminal" });
   await expect(terminal.locator(".xterm-screen")).toContainText("FIXTURE_RECIPE_COMPLETE");
   const originalSteps = await readFile(recipeCalls, "utf8");
-  await page.evaluate(() => window.desktop.appMenu.execute("new-window"));
+  await board.evaluate(() => window.desktop.appMenu.execute("new-window"));
   await expect
     .poll(() => app.windows().filter((window) => window.url() === "app://bundle/index.html").length)
     .toBe(2);
   const other = app
     .windows()
-    .find((window) => window !== page && window.url() === "app://bundle/index.html");
+    .find((window) => window !== board && window.url() === "app://bundle/index.html");
   assert.ok(other);
-  await other.locator(".config-gear").click();
-  await other.getByRole("menuitem", { name: /^Settings/u }).click();
-  await expect(other.getByRole("region", { name: "Settings" })).toBeVisible();
-  await other
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Hosts", exact: true })
-    .click();
-  const otherCard = other.getByRole("region", { name: "fixture-cloud", exact: true });
-  await otherCard.getByRole("button", { name: "Install git", exact: true }).click();
-  await expect(other.getByText("Recipe unavailable for this host", { exact: true })).toBeVisible();
+  const sharedSettings = await openSettingsScreen(other, "hosts");
+  assert.equal(sharedSettings, page);
+  const otherCard = sharedSettings.getByRole("region", { name: "fixture-cloud", exact: true });
+  await expect(otherCard.getByRole("button", { name: "Install git", exact: true })).toBeDisabled();
   await updateScenario({
     recipeExit: 0,
     facts: { tools: [{ id: "git", state: "ready", signIn: "unknown" }] },
   });
   await expect(terminal.getByRole("status")).toHaveText("Done");
   const gitRow = otherCard.locator(".host-check-row").filter({
-    has: other.getByRole("button", { name: "Reload git", exact: true }),
+    has: sharedSettings.getByRole("button", { name: "Reload git", exact: true }),
   });
   // The Install click pins this card open. Its saved checklist owns the row.
   await expect(otherCard.getByText("Ready", { exact: false })).toBeVisible();
   await expect(gitRow).toContainText("Pass · Installed");
-  await expect(other.getByText("Recipe unavailable for this host", { exact: true })).toHaveCount(0);
+  await expect(
+    sharedSettings.getByText("Recipe unavailable for this host", { exact: true }),
+  ).toHaveCount(0);
   assert.equal(await readFile(recipeCalls, "utf8"), originalSteps);
 });
 
@@ -3030,12 +3025,14 @@ test("Hosts refuses a second Git install before a running recipe exits", {
 });
 
 async function verifyGitReloadAfterSnapshotFailure(context, reopen) {
-  const { app, page, card, calls, updateScenario } = await hostsFixture(context);
+  const { board, app, page: initialPage, calls, updateScenario } = await hostsFixture(context);
+  let page = initialPage;
+  const card = () => page.getByRole("region", { name: "fixture-cloud", exact: true });
   const before = await page.evaluate(
     async () => (await window.desktop.hosts({ action: "list" })).viewRevision,
   );
-  await card.getByRole("button", { name: "Install git", exact: true }).click();
-  const terminal = card.getByRole("region", { name: "Install terminal" });
+  await card().getByRole("button", { name: "Install git", exact: true }).click();
+  const terminal = card().getByRole("region", { name: "Install terminal" });
   await expect(terminal.locator(".xterm-screen")).toContainText("FIXTURE_RECIPE_COMPLETE");
   const installed = {
     facts: {
@@ -3048,22 +3045,17 @@ async function verifyGitReloadAfterSnapshotFailure(context, reopen) {
   await updateScenario({ ...installed, hold: "inspect", recipeExit: 0 });
   await expect(terminal.getByRole("status")).toHaveText("Done");
   await waitForHeldGitInspection(calls);
-  const reload = card.getByRole("button", { name: "Reload git", exact: true });
-  const gitRow = card
-    .locator(".host-check-row")
-    .filter({ has: page.getByRole("button", { name: "Reload git", exact: true }) });
-  await expect(gitRow).toContainText("Checking…");
+  const reload = () => card().getByRole("button", { name: "Reload git", exact: true });
+  const gitRow = () =>
+    card()
+      .locator(".host-check-row")
+      .filter({ has: page.getByRole("button", { name: "Reload git", exact: true }) });
+  await expect(gitRow()).toContainText("Checking…");
   if (reopen) {
-    const settings = page.getByRole("region", { name: "Settings", exact: true });
-    await settings.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
-    await expect(settings).toHaveCount(0);
-    await openSettingsScreen(page);
-    await settings
-      .getByRole("navigation", { name: "Settings sections" })
-      .getByRole("button", { name: "Hosts", exact: true })
-      .click();
-    await expect(gitRow).toContainText("Not found");
-    await expect(reload).toBeDisabled();
+    await closeSettingsScreen(page);
+    page = await openSettingsScreen(board, "hosts");
+    await expect(gitRow()).toContainText("Not found");
+    await expect(reload()).toBeDisabled();
   }
   await app.evaluate(({ app }) => {
     const load = process
@@ -3094,16 +3086,22 @@ async function verifyGitReloadAfterSnapshotFailure(context, reopen) {
   } finally {
     await app.evaluate(() => globalThis.restoreFixtureHostsView());
   }
-  await card.getByRole("button", { name: "Collapse fixture-cloud", exact: true }).click();
-  await card.getByRole("button", { name: "Expand fixture-cloud", exact: true }).click();
+  await expect
+    .poll(() =>
+      app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL()),
+    )
+    .toBe(page.url());
+  await card().getByRole("button", { name: "Collapse fixture-cloud", exact: true }).click();
+  await expect(card().locator(".host-expand")).toHaveAttribute("aria-expanded", "false");
+  await card().getByRole("button", { name: "Expand fixture-cloud", exact: true }).click();
   await expect(loadError).toBeVisible();
-  await expect(reload).toBeEnabled();
-  await expect(gitRow).not.toContainText("Checking…");
-  await expect(gitRow.getByRole("button", { name: "Install git", exact: true })).toBeDisabled();
-  await reload.click();
+  await expect(reload()).toBeEnabled();
+  await expect(gitRow()).not.toContainText("Checking…");
+  await expect(gitRow().getByRole("button", { name: "Install git", exact: true })).toBeDisabled();
+  await reload().click();
   await expect(loadError).toHaveCount(0);
-  await expect(gitRow).toContainText("Pass · Installed");
-  await expect(card.getByRole("button", { name: "Install git", exact: true })).toHaveCount(0);
+  await expect(gitRow()).toContainText("Pass · Installed");
+  await expect(card().getByRole("button", { name: "Install git", exact: true })).toHaveCount(0);
 }
 
 test(
@@ -3160,13 +3158,57 @@ test("Hosts shows Add progress and fixed failures without a check output panel",
   await expect(page.getByRole("region", { name: "other-cloud", exact: true })).toBeVisible();
 });
 
+test("Settings recipe terminal copies its selection through the context menu", {
+  skip: process.platform === "win32",
+  timeout: deadline(60000),
+}, async (context) => {
+  const { app, page, card, updateScenario } = await hostsFixture(context);
+  await updateScenario({ recipeInteractive: true });
+  await card.getByRole("button", { name: "Install git", exact: true }).click();
+  const terminal = card.getByRole("region", { name: "Install terminal" });
+  await expect(terminal.locator(".xterm-screen")).toContainText("[sudo] password:");
+  assert.equal(await page.evaluate(() => typeof window.desktop.appMenu), "undefined");
+  await app.evaluate(({ clipboard }) => clipboard.writeText("before recipe copy"));
+  const openMenu = () => terminal.locator(".xterm-screen").click({ button: "right" });
+  const copy = page.getByRole("menuitem", { name: "Copy", exact: true });
+  await openMenu();
+  await expect(copy).toBeDisabled();
+  await page.getByRole("menuitem", { name: "Select all", exact: true }).click();
+  await openMenu();
+  await copy.click();
+  await expect
+    .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()))
+    .toContain("[sudo] password:");
+  if (process.platform === "linux") {
+    await app.evaluate(({ clipboard }) => clipboard.writeText("before recipe shortcut copy"));
+    await terminal.locator(".xterm-helper-textarea").focus();
+    await app.evaluate(({ BrowserWindow }, url) => {
+      const settings = BrowserWindow.getAllWindows().find(
+        (window) => window.webContents.getURL() === url,
+      );
+      settings.focus();
+      for (const type of ["keyDown", "keyUp"])
+        settings.webContents.sendInputEvent({
+          type,
+          keyCode: "C",
+          modifiers: ["control", "shift"],
+        });
+    }, page.url());
+    await expect
+      .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()))
+      .toContain("[sudo] password:");
+  }
+  await terminal.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(terminal.getByRole("button", { name: "Dismiss", exact: true })).toBeVisible();
+});
+
 test("Hosts confirms stopping a running install before Settings closes and closes exited installs directly", {
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { app, page, card, calls, updateScenario } = await hostsFixture(context);
+  const { app, board, page, card, calls, updateScenario } = await hostsFixture(context);
   const settings = page.getByRole("region", { name: "Settings", exact: true });
-  const dialog = page.getByRole("dialog", { name: "Stop the install?" });
+  const stop = () => confirmationPage(app, "Stop the install?");
   await updateScenario({ recipeInteractive: true });
   await card.getByRole("button", { name: "Install git", exact: true }).click();
   const terminal = card.getByRole("region", { name: "Install terminal" });
@@ -3174,21 +3216,16 @@ test("Hosts confirms stopping a running install before Settings closes and close
   const id = await page.evaluate(
     async () => (await window.desktop.workspace()).terminals.at(-1).id,
   );
-  await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Keep open" })).toBeFocused();
   for (const mode of ["light", "dark"]) {
-    await page.evaluate(
-      (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
-      mode,
-    );
-    await expect
-      .poll(() => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
-      .toBe(mode === "dark");
-    await page.screenshot({ path: evidencePath(`1062/stop-install-${mode}.png`) });
+    await selectTheme(page, mode);
+    await page.keyboard.press("Escape");
+    const dialog = await stop();
+    await expect(dialog.getByRole("button", { name: "Keep open" })).toBeFocused();
+    await dialog.screenshot({ path: evidencePath(`1062/stop-install-${mode}.png`) });
+    await assertAccessible(dialog);
+    await dialog.getByRole("button", { name: "Keep open" }).click();
+    await expect(dialog.getByRole("alertdialog")).toHaveCount(0);
   }
-  await assertAccessible(page);
-  await dialog.getByRole("button", { name: "Keep open" }).click();
   await expect(settings).toBeVisible();
   await expect(terminal.locator(".xterm-screen")).toContainText("[sudo] password:");
   assert.equal(
@@ -3215,31 +3252,21 @@ test("Hosts confirms stopping a running install before Settings closes and close
   await page.getByRole("tab", { name: "Machines", exact: true }).click();
   await expect(machineTerminal.locator(".xterm-screen")).toContainText("[sudo] password:");
   await page.keyboard.press("Escape");
-  await expect(dialog).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
+  let dialog = await stop();
+  await dialog.keyboard.press("Escape");
+  await expect(dialog.getByRole("alertdialog")).toHaveCount(0);
   await expect(settings).toBeVisible();
-  // The Settings shortcut and navigation away use the same gate.
-  await boardCommand(app, ",", process.platform !== "darwin");
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Keep open" }).click();
-  await page.getByRole("button", { name: "Open message board", exact: true }).click();
-  await expect(dialog).toBeVisible();
-  await expect(page.getByRole("region", { name: "Message board", exact: true })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Keep open" }).click();
-  await expect(page.locator(`[data-drag-session="${id}"]`)).toHaveCount(0);
-  await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
-  await expect(dialog).toBeVisible();
+  // The board can open its message board while the recipe stays in Settings.
+  const sameSettings = await openSettingsScreen(board);
+  assert.equal(sameSettings, page);
+  await board.getByRole("button", { name: "Open message board", exact: true }).click();
+  await expect(board.getByRole("region", { name: "Message board", exact: true })).toBeVisible();
+  await expect(board.locator(`[data-drag-session="${id}"]`)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  dialog = await stop();
   await dialog.getByRole("button", { name: "Stop", exact: true }).click();
-  await expect(settings).toHaveCount(0);
-  await expect(dialog).toHaveCount(0);
-  await expect
-    .poll(async () =>
-      (await page.evaluate(() => window.desktop.workspace())).terminals.some(
-        (row) => row.id === id,
-      ),
-    )
-    .toBe(false);
+  await expect.poll(() => page.isClosed()).toBe(true);
+  await expect.poll(() => dialog.isClosed()).toBe(true);
   await expect
     .poll(async () =>
       (await readFile(calls, "utf8"))
@@ -3249,31 +3276,242 @@ test("Hosts confirms stopping a running install before Settings closes and close
         .some((entry) => entry.closed === id),
     )
     .toBe(true);
-  await expect(page.locator(`[data-drag-session="${id}"]`)).toHaveCount(0);
-  await expect(page.locator(".terminal-tile[data-kind='shell']")).toHaveCount(0);
+  await expect(board.locator(`[data-drag-session="${id}"]`)).toHaveCount(0);
+  await expect(board.locator(".terminal-tile[data-kind='shell']")).toHaveCount(0);
   // Already-exited installs close immediately, without a stop dialog.
-  await openSettingsScreen(page);
-  await page
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Hosts", exact: true })
-    .click();
+  const reopened = await openSettingsScreen(board, "hosts");
+  const reopenedCard = reopened.getByRole("region", { name: "fixture-cloud", exact: true });
   await updateScenario({ recipeImmediateExit: true });
+  await reopenedCard.getByRole("button", { name: "Install git", exact: true }).click();
+  await expect(
+    reopenedCard.getByRole("region", { name: "Install terminal" }).getByRole("status"),
+  ).toHaveText("Done");
+  await closeSettingsScreen(reopened);
+  await expect.poll(() => dialog.isClosed()).toBe(true);
+});
+
+async function startInteractiveGitInstall(card, updateScenario) {
+  await updateScenario({ recipeInteractive: true });
   await card.getByRole("button", { name: "Install git", exact: true }).click();
-  await expect(terminal.getByRole("status")).toHaveText("Done");
-  const exitedId = await page.evaluate(
+  await expect(
+    card.getByRole("region", { name: "Install terminal" }).locator(".xterm-screen"),
+  ).toContainText("[sudo] password:");
+}
+
+async function closeNativeSettings(app) {
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
+      .close();
+  });
+  return confirmationPage(app, "Stop the install?");
+}
+
+test("confirmed Settings Stop completes after cancelling a queued quit", {
+  skip: process.platform === "win32",
+  timeout: deadline(60000),
+}, async (context) => {
+  const { app, board, page, card, calls, updateScenario } = await hostsFixture(context);
+  await startInteractiveGitInstall(card, updateScenario);
+  const id = await page.evaluate(
     async () => (await window.desktop.workspace()).terminals.at(-1).id,
   );
-  await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
-  await expect(settings).toHaveCount(0);
-  await expect(dialog).toHaveCount(0);
-  await expect
-    .poll(async () =>
-      (await page.evaluate(() => window.desktop.workspace())).terminals.some(
-        (row) => row.id === exitedId,
-      ),
-    )
-    .toBe(false);
+  const stop = await closeNativeSettings(app);
+  const stopButton = stop.getByRole("button", { name: "Stop", exact: true });
+  await expect(stopButton).toBeEnabled();
+  await app.evaluate(({ app }) => app.quit());
+  await stopButton.click();
+  const quit = await confirmationPage(app, "Quit with 1 terminal running?");
+  await quit.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.poll(() => page.isClosed()).toBe(true);
+  assert.equal(board.isClosed(), false);
+  const recipeCalls = (await readFile(calls, "utf8")).trim().split("\n").map(JSON.parse);
+  assert.ok(recipeCalls.some((entry) => entry.closed === id));
 });
+
+async function queueAlertVolumeEdit({ app, board, page, navigation }) {
+  await navigation.getByRole("button", { name: "Sound", exact: true }).click();
+  await app.evaluate(({ ipcMain }) => {
+    const channel = "setup:edit-sound";
+    const save = ipcMain._invokeHandlers.get(channel);
+    const gate = Promise.withResolvers();
+    globalThis.releaseSettingsSoundSave = gate.resolve;
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, ...args) => {
+      const result = await save(event, ...args);
+      if (args[0]?.alertVolume === 0) await gate.promise;
+      return result;
+    });
+  });
+  const alert = page.getByRole("slider", { name: "Alert volume", exact: true });
+  await alert.press("Home");
+  await expect(alert).toHaveValue("0");
+  await alert.press("ArrowRight");
+  await alert.press("ArrowRight");
+  await expect(alert).toHaveValue("2");
+  const savedAlertVolume = () =>
+    board.evaluate(async () => (await window.desktop.setupState()).settings.sound.alertVolume);
+  await expect.poll(savedAlertVolume).toBe(0);
+  return { alert, savedAlertVolume };
+}
+
+test("keeping Settings open during an install preserves a queued sound edit", {
+  skip: process.platform === "win32",
+  timeout: deadline(60000),
+}, async (context) => {
+  const fixture = await hostsFixture(context);
+  const { app, card, updateScenario } = fixture;
+  await startInteractiveGitInstall(card, updateScenario);
+  const { alert, savedAlertVolume } = await queueAlertVolumeEdit(fixture);
+  const dialog = await closeNativeSettings(app);
+  try {
+    await app.evaluate(() => globalThis.releaseSettingsSoundSave());
+    await expect.poll(savedAlertVolume).toBe(0.02);
+  } finally {
+    await dialog.getByRole("button", { name: "Keep open", exact: true }).click();
+  }
+  await expect(dialog.getByRole("alertdialog")).toHaveCount(0);
+  await expect(alert).toHaveValue("2");
+});
+
+async function holdSettingsTeardown(app, action) {
+  await app.evaluate(({ app }, action) => {
+    const load = process
+      .getBuiltinModule("node:module")
+      .createRequire(app.getAppPath() + "/package.json");
+    const gate = Promise.withResolvers();
+    globalThis.releaseSettingsTeardown = gate.resolve;
+    const hold = async () => {
+      globalThis.settingsTeardownStarted = true;
+      await gate.promise;
+    };
+    if (action === "Settings Stop") {
+      const { TerminalHostClient } = load("./build/main/terminals/terminal-host-client.js");
+      const stop = TerminalHostClient.prototype.stop;
+      TerminalHostClient.prototype.stop = async function (id) {
+        TerminalHostClient.prototype.stop = stop;
+        await hold();
+        return stop.call(this, id);
+      };
+    } else {
+      const placement = load("./build/main/window/window-placement.js");
+      const save = placement.savePlacements;
+      placement.savePlacements = async (...args) => {
+        if (args[2] === undefined) {
+          placement.savePlacements = save;
+          await hold();
+        }
+        return save(...args);
+      };
+    }
+  }, action);
+}
+
+async function confirmSettingsExit(app, page, action, whileTearingDown) {
+  const confirm = async () => {
+    try {
+      let dialog;
+      if (action === "Settings Stop") dialog = await closeNativeSettings(app);
+      else {
+        await app.evaluate(({ app, BrowserWindow }, action) => {
+          if (action === "app quit") app.quit();
+          else
+            BrowserWindow.getAllWindows()
+              .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+              .close();
+        }, action);
+        dialog = await confirmationPage(app, /^Quit with /u);
+      }
+      await dialog
+        .getByRole("button", {
+          name: action === "Settings Stop" ? "Stop" : "Stop all and quit",
+          exact: true,
+        })
+        .click();
+      await expect.poll(() => app.evaluate(() => globalThis.settingsTeardownStarted)).toBe(true);
+      await whileTearingDown();
+      assert.equal(page.isClosed(), false);
+    } finally {
+      await app.evaluate(() => {
+        globalThis.releaseSettingsSoundSave?.();
+        globalThis.releaseSettingsTeardown();
+      });
+    }
+  };
+  if (action === "Settings Stop") {
+    await confirm();
+    await expect.poll(() => page.isClosed()).toBe(true);
+  } else await quitAndWait(app, confirm);
+}
+
+for (const action of ["Settings Stop", "last board close", "app quit"]) {
+  const skip =
+    process.platform === "win32" ||
+    (action === "last board close" && process.platform === "darwin");
+
+  test(`${action} flushes queued Sound before teardown`, {
+    skip,
+    timeout: deadline(60000),
+  }, async (context) => {
+    const fixture = await hostsFixture(context);
+    const { app, page, card, updateScenario } = fixture;
+    await startInteractiveGitInstall(card, updateScenario);
+    const { savedAlertVolume } = await queueAlertVolumeEdit(fixture);
+    await holdSettingsTeardown(app, action);
+    await confirmSettingsExit(app, page, action, async () => {
+      await app.evaluate(() => globalThis.releaseSettingsSoundSave());
+      await expect.poll(savedAlertVolume).toBe(0.02);
+    });
+  });
+
+  test(`${action} cancels uncommitted host enrollment before teardown`, {
+    skip,
+    timeout: deadline(60000),
+  }, async (context) => {
+    const { app, board, page, card, calls, updateScenario } = await hostsFixture(context);
+    await startInteractiveGitInstall(card, updateScenario);
+    await app.evaluate(({ ipcMain }) => {
+      const channel = "setup:hosts";
+      const hosts = ipcMain._invokeHandlers.get(channel);
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, async (event, input) => {
+        try {
+          return await hosts(event, input);
+        } finally {
+          if (input?.action === "add" && input.host === "other-cloud")
+            globalThis.settingsEnrollmentFinished = true;
+        }
+      });
+    });
+    await updateScenario({ recipeInteractive: true, hold: "inspect", holdHost: "other-cloud" });
+    await page.getByRole("button", { name: "Add host", exact: true }).click();
+    const add = page.locator(".host-add");
+    await add.getByLabel("SSH host", { exact: true }).fill("other-cloud");
+    await add.getByRole("button", { name: "Add host", exact: true }).click();
+    await expect
+      .poll(async () =>
+        (await readFile(calls, "utf8"))
+          .trim()
+          .split("\n")
+          .some((line) => {
+            const call = JSON.parse(line);
+            return call.host === "other-cloud" && call.phase === "held";
+          }),
+      )
+      .toBe(true);
+    await holdSettingsTeardown(app, action);
+    await confirmSettingsExit(app, page, action, async () => {
+      await updateScenario({ recipeInteractive: true });
+      await expect.poll(() => app.evaluate(() => globalThis.settingsEnrollmentFinished)).toBe(true);
+      assert.deepEqual(
+        await board.evaluate(async () =>
+          (await window.desktop.setupState()).settings.registeredHosts.map(({ host }) => host),
+        ),
+        ["fixture-cloud"],
+      );
+    });
+  });
+}
 
 test("Hosts reports recipes that exit in the creation frame and refreshes their tool", {
   skip: process.platform === "win32",
@@ -3304,7 +3542,7 @@ test("Agents scopes use saved host observations and Global enablement without ch
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { app, page, card, calls, updateScenario } = await hostsFixture(context);
+  const { board, app, page, card, calls, updateScenario } = await hostsFixture(context);
   await updateScenario({
     facts: {
       agents: [
@@ -3326,7 +3564,7 @@ test("Agents scopes use saved host observations and Global enablement without ch
   await expect(card.getByRole("button", { name: "Check capabilities", exact: true })).toBeEnabled();
   await expect(card.getByText("1 of 2 ready", { exact: true })).toBeVisible();
   // Join the sidebar invalidation from the explicit check before observing navigation.
-  await page.evaluate(() => window.desktop.sidebarInventory());
+  await board.evaluate(() => window.desktop.sidebarInventory());
   const before = (await readFile(calls, "utf8")).split("\n").filter(Boolean).length;
   await card.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Machines", exact: true })).toHaveAttribute(
@@ -3525,7 +3763,7 @@ test("Origin trust stays off both boards and remains stoppable after host remova
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { app, page, card, navigation, calls, updateScenario } = await hostsFixture(context);
+  const { board, app, page, card, navigation, calls, updateScenario } = await hostsFixture(context);
   await updateScenario({
     origin: "origin-host-key",
     facts: { tools: [{ id: "git", state: "ready", signIn: "unknown" }] },
@@ -3539,13 +3777,13 @@ test("Origin trust stays off both boards and remains stoppable after host remova
     return snapshot.terminals.find((row) => row.recipe && !row.exited)?.id;
   });
   assert.ok(id);
-  await page.evaluate(() => window.desktop.appMenu.execute("new-window"));
+  await board.evaluate(() => window.desktop.appMenu.execute("new-window"));
   await expect
     .poll(() => app.windows().filter((window) => window.url() === "app://bundle/index.html").length)
     .toBe(2);
   const other = app
     .windows()
-    .find((window) => window !== page && window.url() === "app://bundle/index.html");
+    .find((window) => window !== board && window.url() === "app://bundle/index.html");
   assert.ok(other);
   await expect(other.locator(".config-gear")).toBeVisible();
   const testBoardRoutes = (board) =>
@@ -3557,27 +3795,40 @@ test("Origin trust stays off both boards and remains stoppable after host remova
       const views = await window.desktop.windows.snapshot();
       return { selected, reserved: views.some((view) => view.id === id) };
     }, id);
-  await expect(page.locator(`[data-drag-session="${id}"]`)).toHaveCount(0);
+  await expect(board.locator(`[data-drag-session="${id}"]`)).toHaveCount(0);
   await expect(other.locator(`[data-drag-session="${id}"]`)).toHaveCount(0);
-  assert.deepEqual(await testBoardRoutes(page), { selected: false, reserved: false });
+  assert.deepEqual(await testBoardRoutes(board), { selected: false, reserved: false });
   assert.deepEqual(await testBoardRoutes(other), { selected: false, reserved: false });
 
   // Leave Hosts so no terminal is attached. The other board still cannot claim it.
   await navigation.getByRole("button", { name: "General", exact: true }).click();
   await expect(terminal).toHaveCount(0);
   await page.evaluate((id) => window.desktop.detach(id), id);
+  const otherWindow = await app.browserWindow(other);
+  const otherWindowId = await otherWindow.evaluate((window) => window.id);
+  await otherWindow.dispose();
+  // Invoke the real handler with the other board's sender. This deliberate
+  // denial stays out of the harness's check for accidental stale terminal IDs.
   assert.equal(
-    await other.evaluate(
-      (id) =>
-        window.desktop.attach(id).then(
-          () => true,
-          () => false,
-        ),
-      id,
+    await app.evaluate(
+      async ({ BrowserWindow, ipcMain }, { id, otherWindowId }) => {
+        const sender = BrowserWindow.fromId(otherWindowId).webContents;
+        try {
+          await ipcMain._invokeHandlers.get("terminal:attach")(
+            { sender, senderFrame: sender.mainFrame },
+            id,
+          );
+          return true;
+        } catch (error) {
+          if (error.message === "Unknown or foreign terminal ID") return false;
+          throw error;
+        }
+      },
+      { id, otherWindowId },
     ),
     false,
   );
-  await other.evaluate(() => window.desktop.hosts({ action: "remove", host: "fixture-cloud" }));
+  await page.evaluate(() => window.desktop.hosts({ action: "remove", host: "fixture-cloud" }));
 
   await navigation.getByRole("button", { name: "Hosts", exact: true }).click();
   await expect(card).toHaveCount(0);
@@ -3604,20 +3855,20 @@ test("Closing the owner window stops a removed host's origin repair", {
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { app, page, card, calls, updateScenario } = await hostsFixture(context);
+  const { board, app, page, card, calls, updateScenario } = await hostsFixture(context);
   const owner = await app.evaluate(
     ({ BrowserWindow }) =>
       BrowserWindow.getAllWindows().find(
-        (window) => window.webContents.getURL() === "app://bundle/index.html",
+        (window) => window.webContents.getURL() === "app://bundle/settings.html",
       ).id,
   );
-  await page.evaluate(() => window.desktop.appMenu.execute("new-window"));
+  await board.evaluate(() => window.desktop.appMenu.execute("new-window"));
   await expect
     .poll(() => app.windows().filter((window) => window.url() === "app://bundle/index.html").length)
     .toBe(2);
   const other = app
     .windows()
-    .find((window) => window !== page && window.url() === "app://bundle/index.html");
+    .find((window) => window !== board && window.url() === "app://bundle/index.html");
   assert.ok(other);
   await app.evaluate(({ BrowserWindow }, id) => {
     const window = BrowserWindow.fromId(id);
@@ -3689,6 +3940,8 @@ test("Closing the owner window stops a removed host's origin repair", {
 
   const closed = page.waitForEvent("close");
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).close(), owner);
+  const stop = await confirmationPage(app, "Stop the install?");
+  await stop.getByRole("button", { name: "Stop", exact: true }).click();
   await closed;
   assert.ok(
     (await readFile(calls, "utf8"))
@@ -3738,7 +3991,7 @@ test("Agents scopes use trusted consent and fixed recipes for host plugin instal
     .selectOption("host:fixture-cloud");
   await page.getByRole("button", { name: "Re-check fixture-cloud", exact: true }).click();
   await page.getByRole("button", { name: "Install plugin", exact: true }).click();
-  let disclosure = await confirmationPage(app);
+  let disclosure = await confirmationPage(app, "Install Foom plugin on host?");
   await expect(disclosure.getByRole("alertdialog")).toHaveAccessibleName(
     "Install Foom plugin on host?",
   );
@@ -3754,7 +4007,7 @@ test("Agents scopes use trusted consent and fixed recipes for host plugin instal
     facts: { agents: [agent] },
   });
   await page.getByRole("button", { name: "Install plugin", exact: true }).click();
-  disclosure = await confirmationPage(app);
+  disclosure = await confirmationPage(app, "Install Foom plugin on host?");
   await disclosure.getByRole("button", { name: "Install plugin", exact: true }).click();
   const failure = page.getByRole("dialog", { name: "Action failed", exact: true });
   await expect(failure).toBeVisible();
@@ -3762,7 +4015,7 @@ test("Agents scopes use trusted consent and fixed recipes for host plugin instal
   await failure.getByRole("button", { name: "Dismiss", exact: true }).click();
   await updateScenario({ facts: { agents: [agent] } });
   await page.getByRole("button", { name: "Install plugin", exact: true }).click();
-  disclosure = await confirmationPage(app);
+  disclosure = await confirmationPage(app, "Install Foom plugin on host?");
   await disclosure.getByRole("button", { name: "Install plugin", exact: true }).click();
   await expect
     .poll(
@@ -3986,12 +4239,8 @@ test("Agents Global list and machine picker scale to twelve agents and twelve sa
     args: [`--user-data-dir=${profile}`],
     env: { HOME: home, PATH: bin },
   });
-  const page = await boardPage(app);
-  await openSettingsScreen(page);
-  await page
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Agents", exact: true })
-    .click();
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board, "agents");
   await expect(page.locator(".agent-global-row")).toHaveCount(12);
   await expect(page.getByRole("tab")).toHaveCount(2);
   await expect(page.locator(".agent-global-row textarea")).toHaveCount(12);
@@ -4001,7 +4250,7 @@ test("Agents Global list and machine picker scale to twelve agents and twelve sa
   const resize = async (width) => {
     await app.evaluate(({ BrowserWindow }, width) => {
       const window = BrowserWindow.getAllWindows().find(
-        (window) => window.webContents.getURL() === "app://bundle/index.html",
+        (window) => window.webContents.getURL() === "app://bundle/settings.html",
       );
       window.setMinimumSize(320, 400);
       window.setContentSize(width, 960);
@@ -4169,7 +4418,6 @@ test("Hosts accepts new SSH keys only through the trusted askpass dialog", {
   );
   const screenshots = process.env.FOOM_HOST_KEY_SCREENSHOTS === "1";
   if (screenshots) await capture("1059/round4-untrusted-card");
-  const dialog = await confirmationPage(app);
   for (const mode of ["light", "dark"]) {
     await page.evaluate(
       (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
@@ -4199,6 +4447,7 @@ test("Hosts accepts new SSH keys only through the trusted askpass dialog", {
       );
     }
     await trust.click();
+    const dialog = await confirmationPage(app, "Trust host key?");
     await expect(
       dialog.getByRole("heading", { name: "Trust host key?", exact: true }),
     ).toBeVisible();
@@ -4217,6 +4466,7 @@ test("Hosts accepts new SSH keys only through the trusted askpass dialog", {
     assert.equal(await readFile(knownHosts, "utf8"), "");
   }
   await trust.click();
+  const dialog = await confirmationPage(app, "Trust host key?");
   await dialog.getByRole("button", { name: "Trust host key", exact: true }).click();
   await expect(card.getByText("Pass · Host key trusted", { exact: true })).toBeVisible();
   assert.equal(await readFile(knownHosts, "utf8"), "fixture-cloud fixture-key\n");
@@ -4296,22 +4546,17 @@ test("Hosts orders SSH checks across two open Settings windows", {
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { app, page, card, updateScenario } = await hostsFixture(context);
-  await page.evaluate(() => window.desktop.appMenu.execute("new-window"));
+  const { board, app, page, card, updateScenario } = await hostsFixture(context);
+  await board.evaluate(() => window.desktop.appMenu.execute("new-window"));
   await expect
     .poll(() => app.windows().filter((window) => window.url() === "app://bundle/index.html").length)
     .toBe(2);
   const other = app
     .windows()
-    .find((window) => window !== page && window.url() === "app://bundle/index.html");
-  await other.locator(".config-gear").click();
-  await other.getByRole("menuitem", { name: /^Settings/u }).click();
-  await expect(other.getByRole("region", { name: "Settings" })).toBeVisible();
-  await other
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Hosts", exact: true })
-    .click();
-  const otherCard = other.getByRole("region", { name: "fixture-cloud", exact: true });
+    .find((window) => window !== board && window.url() === "app://bundle/index.html");
+  const sharedSettings = await openSettingsScreen(other, "hosts");
+  assert.equal(sharedSettings, page);
+  const otherCard = sharedSettings.getByRole("region", { name: "fixture-cloud", exact: true });
   const check = (hostCard) =>
     hostCard.getByRole("button", { name: "Check capabilities", exact: true });
   const ssh = (hostCard) =>
@@ -4348,10 +4593,10 @@ test("Hosts orders SSH checks across two open Settings windows", {
     await check(card).click();
     await expect(page.getByText("Unable to update hosts", { exact: true })).toBeVisible();
     await expect(ssh(card).getByText("Host key changed", { exact: true })).toBeVisible();
-    await expect(other.getByText("Unable to update hosts", { exact: true })).toBeVisible();
+    assert.equal(await openSettingsScreen(other, "hosts"), page);
+    await expect(sharedSettings.getByText("Unable to update hosts", { exact: true })).toBeVisible();
     await expect(ssh(otherCard).getByText("Host key changed", { exact: true })).toBeVisible();
     await expect(card.locator(".host-footer time")).toHaveAttribute("datetime", trustedAt);
-    await otherCard.getByText("Host facts", { exact: true }).click();
     const otherFacts = otherCard.locator(".host-details");
     await otherFacts.getByRole("button", { name: "Refresh facts", exact: true }).click();
     await expect(otherFacts.getByText("Host key changed", { exact: true })).toBeVisible();
@@ -4407,11 +4652,16 @@ test("Hosts reopening shows a failed SSH row write without a key classification"
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { app, page, card } = await hostsFixture(context);
+  const { board, app, page: initialPage } = await hostsFixture(context);
+  let page = initialPage;
+  const card = () => page.getByRole("region", { name: "fixture-cloud", exact: true });
   const profile = await app.evaluate(({ app }) => app.getPath("userData"));
-  const ssh = card.locator(".host-check-row").filter({
-    has: page.getByRole("button", { name: "Reload SSH", exact: true }),
-  });
+  const ssh = () =>
+    card()
+      .locator(".host-check-row")
+      .filter({
+        has: page.getByRole("button", { name: "Reload SSH", exact: true }),
+      });
   try {
     await chmod(profile, 0o555);
     await app.evaluate(({ app }) => {
@@ -4425,16 +4675,11 @@ test("Hosts reopening shows a failed SSH row write without a key classification"
           ? Promise.resolve({ ok: false, reason: "invalid-reply" })
           : manage(...args);
     });
-    await ssh.getByRole("button", { name: "Reload SSH", exact: true }).click();
-    await expect(ssh.getByText("Unable to check", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
-    await expect(page.getByRole("region", { name: "Settings", exact: true })).toHaveCount(0);
-    await openSettingsScreen(page);
-    await page
-      .getByRole("navigation", { name: "Settings sections" })
-      .getByRole("button", { name: "Hosts", exact: true })
-      .click();
-    await expect(ssh.getByText("Unable to save", { exact: true })).toBeVisible();
+    await ssh().getByRole("button", { name: "Reload SSH", exact: true }).click();
+    await expect(ssh().getByText("Unable to check", { exact: true })).toBeVisible();
+    await closeSettingsScreen(page);
+    page = await openSettingsScreen(board, "hosts");
+    await expect(ssh().getByText("Unable to save", { exact: true })).toBeVisible();
   } finally {
     await chmod(profile, 0o700);
   }
@@ -4569,7 +4814,8 @@ test("Hosts preload rejects an unversioned live SSH pass", {
   timeout: deadline(60000),
 }, async (context) => {
   const app = await launchApp(context, { fixture: "repository" });
-  const page = await boardPage(app);
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board, "general");
   await app.evaluate(({ ipcMain }) => {
     const preflight = {
       ssh: { state: "pass" },
@@ -4609,7 +4855,8 @@ test("Hosts preload carries the launch size refusal only in the setup action rep
   timeout: deadline(60000),
 }, async (context) => {
   const app = await launchApp(context, { fixture: "repository" });
-  const page = await boardPage(app);
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board, "general");
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("setup:hosts");
     ipcMain.handle("setup:hosts", () => ({
@@ -4680,7 +4927,7 @@ test("Hosts keeps an accepted key when the first recheck rejects login and offer
   await updateScenario({ sshFailure: "unknown", loginRejected: true });
   await card.getByRole("button", { name: "Reload SSH", exact: true }).click();
   await card.getByRole("button", { name: "Trust host key…", exact: true }).click();
-  const dialog = await confirmationPage(app);
+  const dialog = await confirmationPage(app, "Trust host key?");
   await dialog.getByRole("button", { name: "Trust host key", exact: true }).click();
   await expect(card.getByText("Login rejected", { exact: true }).first()).toBeVisible();
   assert.equal(await readFile(knownHosts, "utf8"), "fixture-cloud fixture-key\n");
@@ -4792,15 +5039,11 @@ test("Hosts removal prunes saved session rows and startup repairs already forgot
     page.evaluate(async () => (await window.desktop.workspace()).terminals.map((row) => row.id));
   await expect.poll(() => rows(page)).toEqual([saved.id]);
   await expect(page.locator(`[data-drag-session="${saved.id}"]`)).toBeVisible();
-  await openSettingsScreen(page);
-  await page
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Hosts", exact: true })
-    .click();
-  const card = page.getByRole("region", { name: "fixture-cloud", exact: true });
+  const settings = await openSettingsScreen(page, "hosts");
+  const card = settings.getByRole("region", { name: "fixture-cloud", exact: true });
   await expect(card.locator(".host-checks")).toHaveAttribute("aria-busy", "false");
   await card.getByRole("button", { name: "Remove", exact: true }).click();
-  const cancelledRemoval = await confirmationPage(app);
+  const cancelledRemoval = await confirmationPage(app, "Remove host and forget sessions?");
   await expect(cancelledRemoval.getByText("Dormant", { exact: true })).toBeVisible();
   await cancelledRemoval.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect.poll(() => rows(page)).toEqual([saved.id]);
@@ -4821,7 +5064,7 @@ test("Hosts removal prunes saved session rows and startup repairs already forgot
     )
     .toBe(true);
   await card.getByRole("button", { name: "Remove", exact: true }).click();
-  const removal = await confirmationPage(app);
+  const removal = await confirmationPage(app, "Remove host and forget sessions?");
   await removal.getByRole("button", { name: "Remove and forget", exact: true }).click();
   await expect.poll(() => rows(page)).toEqual([]);
   await expect(page.locator(`[data-drag-session="${saved.id}"]`)).toHaveCount(0);
@@ -5111,7 +5354,7 @@ test("Hosts real OpenSSH client shows a visible trust dialog for a disposable lo
   );
   const app = await launchApp(context, { fixture: "empty-board", env: { PATH: fixture.bin } });
   const page = await boardPage(app);
-  await page.evaluate(async () => {
+  await evaluateSettings(page, async () => {
     await window.desktop.hosts({ action: "add", host: "loopback-fixture", codeFolder: "/code" });
     await window.desktop.hosts({
       action: "preflight",
@@ -5119,23 +5362,22 @@ test("Hosts real OpenSSH client shows a visible trust dialog for a disposable lo
       codeFolder: "/code",
     });
   });
-  await openSettingsScreen(page);
-  await page
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Hosts", exact: true })
-    .click();
-  const card = page.getByRole("region", { name: "loopback-fixture", exact: true });
+  const settings = await openSettingsScreen(page, "hosts");
+  const card = settings.getByRole("region", { name: "loopback-fixture", exact: true });
   await expect(card.getByText("Host key not trusted", { exact: true }).first()).toBeVisible();
   await expect(card.locator(".host-check-row")).toHaveCount(1);
   await card.getByRole("button", { name: "Trust host key…", exact: true }).click();
-  const dialog = await confirmationPage(app);
+  const dialog = await confirmationPage(app, "Trust host key?");
   await expect(dialog.getByRole("heading", { name: "Trust host key?", exact: true })).toBeVisible();
   await expect(dialog.getByText(`[127.0.0.1]:${fixture.port}`, { exact: true })).toBeVisible();
   assert.equal(
     await app.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows()
-        .find((window) => window.webContents.getURL() === "app://confirmation/confirmation.html")
-        .isVisible(),
+      BrowserWindow.getAllWindows().some(
+        (window) =>
+          window.isVisible() &&
+          window.webContents.getURL() === "app://confirmation/confirmation.html" &&
+          window.getParentWindow()?.webContents.getURL() === "app://bundle/settings.html",
+      ),
     ),
     true,
   );
@@ -5167,10 +5409,12 @@ test("Hosts shows a fixed trust failure when askpass refuses an unrecognized pro
   await expect(ssh.getByText("Host key not trusted", { exact: true })).toBeVisible();
   await expect(card).not.toContainText("FIXTURE_PRIVATE_PROMPT");
   await captureHosts(app, page, "1259/trust-failed");
-  const dialog = await confirmationPage(app);
-  await expect(dialog.getByRole("heading", { name: "Trust host key?", exact: true })).toHaveCount(
-    0,
-  );
+  for (const dialog of app
+    .windows()
+    .filter((window) => window.url() === "app://confirmation/confirmation.html"))
+    await expect(dialog.getByRole("heading", { name: "Trust host key?", exact: true })).toHaveCount(
+      0,
+    );
   assert.equal(await readFile(knownHosts, "utf8"), "");
   await expect(card.getByRole("button", { name: "Trust host key…", exact: true })).toBeEnabled();
 });
@@ -5182,13 +5426,15 @@ test("Hosts reports dialog-unavailable when native trust presentation fails", {
   const { app, page, card, knownHosts } = await hostsFixture(context, false, {
     sshFailure: "unknown",
   });
-  await app.evaluate(({ BrowserWindow }) => {
-    const dialog = BrowserWindow.getAllWindows().find(
-      (window) => window.webContents.getURL() === "app://confirmation/confirmation.html",
-    );
-    dialog.show = () => {
-      throw new Error("Fixture native presentation failure");
+  await app.evaluate(({ app }) => {
+    const failPresentation = (_event, window) => {
+      if (window.getParentWindow()?.webContents.getURL() !== "app://bundle/settings.html") return;
+      app.removeListener("browser-window-created", failPresentation);
+      window.show = () => {
+        throw new Error("Fixture native presentation failure");
+      };
     };
+    app.on("browser-window-created", failPresentation);
   });
   await card.getByRole("button", { name: "Trust host key…", exact: true }).click();
   const ssh = card
@@ -5202,7 +5448,7 @@ test("Hosts reports dialog-unavailable when native trust presentation fails", {
   assert.equal(await readFile(knownHosts, "utf8"), "");
 });
 
-test("data views: host enrollment and removal update another open Agents machine picker", {
+test("data views: host enrollment and removal update the open Agents machine picker", {
   timeout: deadline(60_000),
 }, async (context) => {
   const app = await launchApp(context, { fixture: "repository" });
@@ -5233,8 +5479,8 @@ test("data views: host enrollment and removal update another open Agents machine
       return owner;
     };
   });
-  const page = await boardPage(app);
-  await openSettingsScreen(page);
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board, "hosts");
   const navigation = page.getByRole("navigation", { name: "Settings sections" });
   await navigation.getByRole("button", { name: "Hosts", exact: true }).click();
   await page.evaluate(() =>
@@ -5244,24 +5490,22 @@ test("data views: host enrollment and removal update another open Agents machine
       codeFolder: "/home/fixture/code",
     }),
   );
-  await page.evaluate(() => window.desktop.appMenu.execute("new-window"));
+  await board.evaluate(() => window.desktop.appMenu.execute("new-window"));
   let observer;
   await expect
     .poll(() => {
       observer = app
         .windows()
-        .find((candidate) => candidate !== page && candidate.url() === "app://bundle/index.html");
+        .find((candidate) => candidate !== board && candidate.url() === "app://bundle/index.html");
       return Boolean(observer);
     })
     .toBe(true);
   await expect(
     observer.getByRole("button", { name: "Actions for Main checkout", exact: true }),
   ).toBeVisible();
-  await openSettingsScreen(observer);
-  const settings = observer.getByRole("region", { name: "Settings" });
-  await settings.getByRole("button", { name: "Agents", exact: true }).click();
-  await observer.getByRole("tab", { name: "Machines", exact: true }).click();
-  const picker = observer.getByRole("combobox", { name: "Machine" });
+  assert.equal(await openSettingsScreen(observer, "agents"), page);
+  await page.getByRole("tab", { name: "Machines", exact: true }).click();
+  const picker = page.getByRole("combobox", { name: "Machine" });
   await expect(picker.getByRole("option", { name: "fixture-cloud", exact: true })).toHaveCount(1);
   await page.evaluate(() => window.desktop.hosts({ action: "remove", host: "fixture-cloud" }));
   await expect(picker.getByRole("option", { name: "fixture-cloud", exact: true })).toHaveCount(0);
@@ -5270,6 +5514,9 @@ test("data views: host enrollment and removal update another open Agents machine
   await page.getByRole("textbox", { name: "SSH host", exact: true }).fill("fixture-cloud");
   await page.getByRole("textbox", { name: "Code folder", exact: true }).fill("/home/fixture/code");
   await page.getByRole("button", { name: "Add host", exact: true }).click();
+  await expect(page.getByRole("region", { name: "fixture-cloud", exact: true })).toBeVisible();
+  await navigation.getByRole("button", { name: "Agents", exact: true }).click();
+  await page.getByRole("tab", { name: "Machines", exact: true }).click();
   await expect(picker.getByRole("option", { name: "fixture-cloud", exact: true })).toHaveCount(1);
   await picker.selectOption("host:fixture-cloud");
   await page.evaluate(() => window.desktop.hosts({ action: "remove", host: "fixture-cloud" }));
@@ -5281,7 +5528,7 @@ test("Hosts status classification stays consistent with sealed catalog omission"
   skip: process.platform === "win32",
   timeout: deadline(60000),
 }, async (context) => {
-  const { page, card, navigation, capture, calls, settleSidebar } = await hostsFixture(
+  const { board, page, card, navigation, capture, calls, settleSidebar } = await hostsFixture(
     context,
     false,
     {},
@@ -5294,7 +5541,7 @@ test("Hosts status classification stays consistent with sealed catalog omission"
   await page.evaluate(() => window.desktop.hosts({ action: "locations" }));
   await settleSidebar();
   const settled = await readFile(calls, "utf8");
-  await page.evaluate(() => window.desktop.sidebarInventory());
+  await board.evaluate(() => window.desktop.sidebarInventory());
   assert.equal(
     await readFile(calls, "utf8"),
     settled,

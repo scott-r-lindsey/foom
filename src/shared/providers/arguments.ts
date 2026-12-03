@@ -1,3 +1,5 @@
+import { ApplicationError } from "../application-errors";
+import type { ArgumentBaseline } from "../setup";
 import { bundledAgentData } from "../bundled-agent-data";
 import { parseAgentManifest } from "../agent-plugin-parser";
 import { argumentMatchIndex, matchesArguments } from "../agent-argument-matchers";
@@ -5,6 +7,18 @@ import { builtinAgent, validAgentId } from "./catalog";
 import type { AgentId, AgentValues } from "../agents";
 
 export const EMPTY_AGENT_ARGUMENTS: AgentValues<readonly string[]> = Object.freeze({});
+
+export function verifyArgumentBaseline(
+  current: AgentValues<readonly string[]> | undefined,
+  baseline: ArgumentBaseline,
+) {
+  const latest = current?.[baseline.id] ?? [];
+  if (
+    baseline.args.length !== latest.length ||
+    baseline.args.some((arg, index) => latest[index] !== arg)
+  )
+    throw new ApplicationError("settings-edit-conflict");
+}
 
 function bundledModel(agent: AgentId) {
   const data = bundledAgentData.find((entry) => entry.id === agent);

@@ -1,17 +1,24 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import type { WindowIpc } from "../window/window-ipc";
-import { ViewRegistry } from "./view-registry";
+import { ViewRegistry, viewRequest } from "./view-registry";
 import type { ViewReader } from "./view-registry";
+import type { ViewRequest } from "../../shared/data-views";
 import { viewChanges } from "./view-changes";
 
 /** A registry belongs to exactly one registered board main frame. */
-export function attachViews(window: BrowserWindow, ipc: WindowIpc, read: ViewReader): () => void {
+export function attachViews(
+  window: BrowserWindow,
+  ipc: WindowIpc,
+  read: ViewReader,
+  url = "app://bundle/index.html",
+  allowed: (request: ViewRequest) => boolean = () => true,
+): () => void {
   const contents = window.webContents;
   const trusted = (event: IpcMainInvokeEvent) =>
     event.sender === contents &&
     event.senderFrame !== null &&
     event.senderFrame === contents.mainFrame &&
-    event.senderFrame.url === "app://bundle/index.html";
+    event.senderFrame.url === url;
   const registry = new ViewRegistry(viewChanges, read);
   const clear = () => {
     registry.clear();
@@ -23,9 +30,10 @@ export function attachViews(window: BrowserWindow, ipc: WindowIpc, read: ViewRea
   contents.on("render-process-gone", clear);
   contents.on("did-start-navigation", navigate);
   ipc.handle("data:subscribe", (event, ...args) => {
-    if (!trusted(event) || args.length !== 1) throw new Error("Invalid view subscription");
+    if (!trusted(event) || args.length !== 1 || !viewRequest(args[0]) || !allowed(args[0]))
+      throw new Error("Invalid view subscription");
     registry.subscribe(args[0], (snapshot) => {
-      if (!contents.isDestroyed() && contents.mainFrame.url === "app://bundle/index.html")
+      if (!contents.isDestroyed() && contents.mainFrame.url === url)
         contents.send("data:snapshot", snapshot);
     });
   });

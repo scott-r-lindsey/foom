@@ -9,6 +9,10 @@ const { mkdir, mkdtemp, readFile, realpath, writeFile } = require("node:fs/promi
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  closeSettingsScreen,
+  boardCommand,
+  waitForSettingsScreen,
+  evaluateSettings,
   assertAccessible,
   boardPage,
   confirmationPage,
@@ -531,7 +535,7 @@ test("first run goes from no agents to go, launches by keyboard, and can be repl
   await page.locator(".launch canvas").click();
   await expect(page.getByRole("dialog", { name: "Launch", exact: true })).toHaveCount(0);
   await expect(page.locator("html")).toHaveCSS("background-color", "rgb(243, 240, 250)");
-  await page.evaluate(() => window.desktop.saveSetup({ interfaceTheme: "follow" }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ interfaceTheme: "follow" }));
   await expect(page.locator(".tile-title").filter({ hasText: "manual.html" })).toHaveCount(1);
   const firstManual = (await page.evaluate(() => window.desktop.sidebarInventory())).previews.find(
     (entry) => entry.worktree === "foom:manual",
@@ -555,7 +559,8 @@ test("first run goes from no agents to go, launches by keyboard, and can be repl
       return board.getNativeWindowHandle().readUInt32LE();
     });
     for (const mode of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (colorMode) =>
           window.desktop.saveSetup({
             interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -581,7 +586,7 @@ test("first run goes from no agents to go, launches by keyboard, and can be repl
         evidencePath(`screenshots-680/first-run-${mode}.png`),
       ]);
     }
-    await page.evaluate(() => window.desktop.saveSetup({ interfaceTheme: "follow" }));
+    await evaluateSettings(page, () => window.desktop.saveSetup({ interfaceTheme: "follow" }));
   }
 
   await page.evaluate((id) => window.desktop.previews.close(id), firstManual.id);
@@ -684,26 +689,19 @@ test("first run goes from no agents to go, launches by keyboard, and can be repl
     path.join(await realpath(created.root), "app", "first-run-default"),
   );
 
-  // Settings returns to the same sidebar row.
+  // Settings returns focus to the same sidebar row.
   await shellRow.focus();
-  await openSettingsScreen(page);
-  await page.getByRole("region", { name: "Settings" }).waitFor();
-  await expect(page.locator(".board-terminal")).toBeHidden();
-  // The opening helper observes mount focus, but later board updates can move it.
-  // Give this keyboard interaction a Settings target at dispatch, and wait for
-  // native document focus too: activeElement alone survives a window losing focus.
-  await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
-  await page
-    .getByRole("region", { name: "Settings" })
-    .getByRole("heading", { name: "General", exact: true })
-    .press("Escape");
+  await boardCommand(app, ",", process.platform !== "darwin");
+  const settings = await waitForSettingsScreen(page);
+  await expect(page.locator(".board-terminal")).toBeVisible();
+  await expect.poll(() => settings.evaluate(() => document.hasFocus())).toBe(true);
+  await settings.keyboard.press("Escape");
+  await expect.poll(() => settings.isClosed()).toBe(true);
   await expect(page.locator(".board-home")).toBeVisible();
-  // The board remains visible behind Settings, so it cannot acknowledge Escape.
-  await expect(page.getByRole("region", { name: "Settings" })).toBeHidden();
   await expect(shellRow).toBeFocused();
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "General", exact: true }).click();
-  await page.getByRole("radio", { name: /Put them next to/ }).check();
+  const general = await openSettingsScreen(page, "general");
+  await general.getByRole("radio", { name: /Put them next to/ }).check();
+  await closeSettingsScreen(general);
   await expect
     .poll(
       async () =>
@@ -729,12 +727,12 @@ test("first run goes from no agents to go, launches by keyboard, and can be repl
     0,
   );
 
-  await openSettingsScreen(reopenedPage);
-  await reopenedPage.getByRole("button", { name: "General", exact: true }).click();
-  await expect(reopenedPage.getByRole("radio", { name: /Put them next to/ })).toBeChecked();
+  const reopenedSettings = await openSettingsScreen(reopenedPage, "general");
+  await expect(reopenedSettings.getByRole("radio", { name: /Put them next to/ })).toBeChecked();
   await expect(
-    reopenedPage.getByText(`${await realpath(repo)}-feat/search`, { exact: true }),
+    reopenedSettings.getByText(`${await realpath(repo)}-feat/search`, { exact: true }),
   ).toBeVisible();
+  await closeSettingsScreen(reopenedSettings);
   const trees = await reopenedPage.evaluate(
     (repository) => window.desktop.worktrees(repository),
     await realpath(repo),

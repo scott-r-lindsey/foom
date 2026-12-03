@@ -11,6 +11,7 @@ const { FAKE_GH } = require("../helpers/forge-cli.js");
 const { deadline, expect } = require("./test-policy.js");
 const { waitForFixtureRecord } = require("./fixture-records.js");
 const {
+  evaluateSettings,
   FAKE_ORCHESTRATED_CLAUDE,
   boardPage,
   confirmationPage,
@@ -296,7 +297,8 @@ esac
     );
     await expect.poll(async () => (await call("whoami")).role).toBe("orchestrator");
     // This fixture explicitly chooses its reviewer; production starts with no provider default.
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (oneShot) =>
         window.desktop.saveSetup({
           defaultAgent: "claude",
@@ -577,7 +579,7 @@ esac
     };
     if (scenario === "codex-bypass") {
       await waitStep("build");
-      const save = page.evaluate(() =>
+      const save = evaluateSettings(page, () =>
         window.desktop.saveSetup({
           agentArguments: {
             codex: [
@@ -707,7 +709,7 @@ esac
         }),
       );
       await rename(`${forgeState}.tmp`, forgeState);
-      await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: true }));
+      await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: true }));
       phase("wait for retained checkout approvals");
       const confirmation = await approvalPage(app);
       // The previous dialog instance is reused. Wait for renderer focus before
@@ -889,7 +891,7 @@ esac
       // A repeated true setting is a no-op. Disable board observations first so
       // re-enabling after the fake merge requests a read even when the reviewer's
       // exit-triggered read already observed OPEN (settled polling takes 2 min).
-      await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: false }));
+      await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: false }));
       await writeFile(
         `${forgeState}.tmp`,
         JSON.stringify({
@@ -899,7 +901,7 @@ esac
       );
       await rename(`${forgeState}.tmp`, forgeState);
       // Reuse the existing tracker setting transition; no test-only main API.
-      await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: true }));
+      await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: true }));
       await expect
         .poll(async () => (await call("session_state", { id: authorId })).pullRequest?.state, {
           timeout: deadline(60000),

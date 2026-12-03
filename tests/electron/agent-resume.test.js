@@ -7,6 +7,7 @@ const { mkdir, mkdtemp, readFile, realpath, rename, writeFile } = require("node:
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   boardPage,
   confirmationPage,
   launchApp,
@@ -290,7 +291,8 @@ if (resumed) {
     if (wideHideHit) assert.ok(await wideHideHit());
     if (agent === "codex") {
       for (const theme of ["eclipse-light", "eclipse-dark"]) {
-        await restored.evaluate(
+        await evaluateSettings(
+          restored,
           (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
           theme,
         );
@@ -498,7 +500,8 @@ if (resumed) {
         )
         .toBe(true);
       for (const theme of ["eclipse-light", "eclipse-dark"]) {
-        await restored.evaluate(
+        await evaluateSettings(
+          restored,
           (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
           theme,
         );

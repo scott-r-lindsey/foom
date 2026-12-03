@@ -29,11 +29,11 @@ When on, sidebar repositories beneath the chosen code folder show relative paths
 (such as `work/foom`); repositories outside it keep their names.
 
 Open **Settings** from the board, or press ⌘, on macOS and Ctrl+Shift+, elsewhere.
-It replaces the terminal tiles beside the persistent sidebar in the same window.
-Esc returns to the tiles and restores the same focused sidebar row.
-Selecting a terminal in the sidebar also leaves Settings; ordinary board terminals
-keep running throughout. The Settings shortcut closes Settings when it is already
-open. Running installs use the Stop / Keep open decision below.
+Settings opens in its own window. The shortcut focuses that window when it is
+already open. Links to a section open it in the same Settings window. The board
+and its terminal tiles stay usable. Esc or the native close control closes
+Settings and restores focus to the board that opened it. Running installs use
+the Stop / Keep open decision below.
 
 General offers **Show pull requests and checks**, defaulting to on when an enabled forge for a selected repository is ready during first run. The [shared forge disclosure](orchestration.md#orchestration-and-privacy) explains the selected CLI login and read-only metadata requests. Turning it off stops non-orchestrator polling. Foom stores no tokens and makes no forge writes.
 
@@ -106,9 +106,11 @@ soon as Foom reads it. Both built-in and copy can remain on, or the built-in can
 Local machine cards retain attention, capability chips and their environment editor;
 Settings default arguments live in Global. Hooks/Screen rules
 appears only for agents with hook support; the global Attach hooks switch still
-wins. Per-agent attention preferences apply to future launches. Changes apply immediately and persist. A repository scan in Settings
-starts with the already-added repositories checked; toggling a selection saves it
-at once and reports any refusal.
+wins. Per-agent attention preferences apply to future launches. Changes apply immediately and persist.
+In Settings → Repositories, scanned checkboxes follow current registrations,
+including changes made on the board. Toggling a checkbox saves that repository's
+registration at once and reports any refusal. Select all and Select none apply
+to the scan results shown by the current filter.
 When agy is detected without its plugin and the user has never answered the offer,
 Settings → Agents shows a neutral **Plugin available** marker. There is no
 launch modal or toast. Answering the install confirmation, including **Not now**,
@@ -434,7 +436,7 @@ terminals immediately if they have exited. If an install is running, closing by
 any route shows **Stop the install?** with **Stop** and **Keep open**. Keep open
 is focused by default; Escape keeps Settings and the install open. Stop terminates
 the install and closes Settings, without moving it to the board or sidebar.
-Window close and quit keep their existing confirmation. gh Sign in stays in Settings: Foom copies the code and opens GitHub’s fixed device page, then the user pastes and authorizes. The panel shows Needs you, the code and browser/clipboard markers, fallback buttons and a Terminal toggle. Install & sign in installs first and stops on failure. A short note discloses possible plain-text token storage without a host keyring. On exit,
+A confirmed app quit stops Settings recipes before exiting. gh Sign in stays in Settings: Foom copies the code and opens GitHub’s fixed device page, then the user pastes and authorizes. The panel shows Needs you, the code and browser/clipboard markers, fallback buttons and a Terminal toggle. Install & sign in installs first and stops on failure. A short note discloses possible plain-text token storage without a host keyring. On exit,
 Install and Sign in refresh only their affected tool and sign-in rows. The
 terminal header shows Done or Failed with its exit code. Origin trust, the plugin
 installer and agent sign-in collapse their output on exit. For origin trust, the

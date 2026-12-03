@@ -8,12 +8,14 @@ const { mkdtemp, readFile, realpath, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   FAKE_CLAUDE,
   assertAccessible,
   boardCommand,
   boardPage,
   launchApp,
   openSettingsScreen,
+  closeSettingsScreen,
   removeAfterApps,
 } = require("./harness.js");
 
@@ -32,11 +34,11 @@ process.stdin.resume();
 `,
   });
   const directory = await realpath(root);
-  await page.evaluate((codeFolder) => window.desktop.saveSetup({ codeFolder }), directory);
-  await openSettingsScreen(page);
-  await expect(page.getByRole("heading", { name: "General", exact: true })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Source directory" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Close settings (Esc)" }).click();
+  await evaluateSettings(page, (codeFolder) => window.desktop.saveSetup({ codeFolder }), directory);
+  const settings = await openSettingsScreen(page);
+  await expect(settings.getByRole("heading", { name: "General", exact: true })).toBeVisible();
+  await expect(settings.getByRole("textbox", { name: "Source directory" })).toHaveCount(0);
+  await closeSettingsScreen(settings);
   const section = page.getByRole("treeitem", {
     name: `Source directory ${directory}`,
     exact: true,

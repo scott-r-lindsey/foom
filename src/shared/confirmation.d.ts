@@ -102,7 +102,7 @@ export interface DialogContent {
   feed?: CleanupFeed;
   title: string;
   accept: string;
-  cancel?: "Not now";
+  cancel?: "Not now" | "Keep open";
   detail?: string;
   quiet?: string;
   subject?: string;

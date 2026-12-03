@@ -1,3 +1,4 @@
+import type { SoundEdit } from "../../shared/sound-edit";
 import type { RepositoryRequirementsApi } from "../../shared/repository-requirements";
 import type { DataViewApi } from "../../shared/data-views";
 import type { TerminalViewSource } from "../terminal/terminal-view-source.d";
@@ -9,6 +10,7 @@ import type { AgyPluginAction } from "../../shared/agy-plugin";
 import type {
   CodeScan,
   CodeSuggestion,
+  LocalAgentInstallState,
   RepositoryUpdate,
   ScanProgress,
   SettingsPatch,
@@ -23,6 +25,13 @@ export type HostTerminalAction = Extract<HostsAction, { action: "recipe" | "trus
 
 /** What preflight needs from main. Components use this, never the bridge directly. */
 export interface SetupSource {
+  editAgent?(id: string, enabled: boolean): Promise<SetupState>;
+  editArguments?(
+    id: string,
+    expected: readonly string[],
+    args: readonly string[],
+  ): Promise<SetupState>;
+  editSound?(edit: SoundEdit): Promise<SetupState>;
   views?: DataViewApi;
   /** Embedded recipes started in this Settings window. */
   installs?: {
@@ -44,9 +53,7 @@ export interface SetupSource {
   copyHost?: HostsApi["copyHost"];
   hosts?: HostsApi["hosts"];
   repositoryRequirements?: RepositoryRequirementsApi["repositoryRequirements"];
-  localAgentInstall?: (
-    id?: string,
-  ) => Promise<{ available: readonly string[]; recipeSession?: string }>;
+  localAgentInstall?: (id?: string) => Promise<LocalAgentInstallState>;
   restartToUpdate?(): Promise<void>;
   dismissUpdateNotice?(notice: UpdateNotice): Promise<void>;
   checkReadiness?(): Promise<ReadinessReport>;
@@ -66,6 +73,7 @@ export interface SetupSource {
     onProgress: (progress: ScanProgress) => void,
   ): Promise<CodeScan | null>;
   apply(selected: readonly string[]): Promise<RepositoryUpdate>;
+  editRepositories?(paths: readonly string[], registered: boolean): Promise<RepositoryUpdate>;
   /** Settings → Environment; absent where main offers none, such as sample boards. */
   environment?: EnvironmentApi;
   config?: {

@@ -1,9 +1,8 @@
 import type { ActiveThemeBitmaps } from "../../shared/theme-bitmap";
 import { ThemeArtContext } from "./theme-art";
-import { ConfigThemeLauncherContext } from "../preflight/custom-theme-hint";
 import type { TerminalFocusRestoration } from "../terminal/terminal-view-source.d";
 import { restoreBoardFocus, captureTerminalFocusRestoration } from "./focus-restore";
-import type { ComponentProps, ReactNode, SetStateAction } from "react";
+import type { ComponentProps, SetStateAction } from "react";
 import {
   useCallback,
   useEffect,
@@ -128,19 +127,18 @@ function BoardContents({
   source,
   inactive = false,
   onSettings,
-  settingsView,
-  onCloseSettings,
+  onConfigLaunchers,
   soundSetup,
   updateSource,
 }: {
   source: BoardSource;
-  soundSetup?: Pick<SetupSource, "state" | "subscribe"> & Partial<Pick<SetupSource, "save">>;
+  soundSetup?: Pick<SetupSource, "state" | "subscribe"> &
+    Partial<Pick<SetupSource, "save" | "editSound">>;
   /** Preflight is covering the board; it stays mounted so terminals keep running. */
   inactive?: boolean;
   onSettings?: (section?: "config" | "hosts") => void;
-  settingsView?: ReactNode;
+  onConfigLaunchers?: ((listener: () => void) => () => void) | undefined;
   updateSource?: ComponentProps<typeof UpdateNotices>["source"];
-  onCloseSettings?: (proceed?: () => void) => void;
 }) {
   const [approvalCount, setApprovalCount] = useState(0);
   useEffect(() => source.confirmations?.onApprovals?.(setApprovalCount), [source]);
@@ -215,9 +213,9 @@ function BoardContents({
         document.querySelector<HTMLElement>(".message-board-toggle")?.focus();
     });
   };
-  const boardShown = boardOpen && !logOpen && !settingsView;
-  const settingsOpen = Boolean(settingsView) || logOpen || boardShown;
-  const paneInactive = inactive || settingsOpen;
+  const boardShown = boardOpen && !logOpen;
+  const overlayOpen = logOpen || boardShown;
+  const paneInactive = inactive || overlayOpen;
   const liveRows = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [startingRows, setStartingRows] = useState<BoardRow[]>([]);
   const pendingLaunchesRef = useRef(new Map<string, string>());
@@ -305,7 +303,7 @@ function BoardContents({
   const preferences = { ...sharedPreferences, expanded: layout.sidebarExpanded ?? {} };
   const revealRef = useRef<(row: BoardRow) => void>(undefined);
   const newWorktreeRef = useRef<(repository?: string) => boolean>(undefined);
-  const options = useBoardOptions(source, inactive, settingsOpen);
+  const options = useBoardOptions(source, inactive, overlayOpen);
   const save = (next: typeof preferences) => {
     try {
       if (next.expanded !== preferences.expanded) {
@@ -409,6 +407,13 @@ function BoardContents({
     else void source.windows?.audio?.refuse().catch(() => {});
   }, [audioEnabled, source]);
   const sidebarRef = useRef<HTMLElement>(null);
+  useEffect(
+    () =>
+      onConfigLaunchers?.(() => {
+        configPanelRef.current?.();
+      }),
+    [onConfigLaunchers],
+  );
   useBoardActivity(source, buttonsRef);
   const [restoreFocusRequest, setRestoreFocusRequest] = useState<TerminalFocusRestoration>();
   const wasInactiveRef = useRef(paneInactive);
@@ -511,25 +516,20 @@ function BoardContents({
         wasInactiveRef.current = false;
         source.markSeen(row.id);
       };
-      const navigate = () => {
-        if (row.recipe && !source.getSnapshot().some((current) => current.id === row.id)) return;
-        if (source.windows && !background && !row.startup) {
-          void source.windows
-            .select(row.id)
-            .then((selected) => {
-              if (selected) present();
-            })
-            .catch(() => {
-              setRemoveError("Unable to select terminal window.");
-            });
-        } else present();
-      };
-      if (!background && onCloseSettings) onCloseSettings(navigate);
-      else navigate();
+      if (row.recipe && !source.getSnapshot().some((current) => current.id === row.id)) return;
+      if (source.windows && !background && !row.startup) {
+        void source.windows
+          .select(row.id)
+          .then((selected) => {
+            if (selected) present();
+          })
+          .catch(() => {
+            setRemoveError("Unable to select terminal window.");
+          });
+      } else present();
     },
     [
       source,
-      onCloseSettings,
       changeLayout,
       placementOptions,
       layoutRef,
@@ -780,8 +780,7 @@ function BoardContents({
     selected,
     open,
     onSettings,
-    onCloseSettings,
-    settingsOpen,
+    overlayOpen,
     tileAction,
     changeLayout,
     layoutRef,
@@ -796,7 +795,7 @@ function BoardContents({
   useEffect(() => {
     void source.appMenu
       ?.setView({
-        available: !inactive && !settingsOpen,
+        available: !inactive && !overlayOpen,
         configAvailable: !inactive,
         maximized: Boolean(layout.maximized),
         sidebarCollapsed: sidebarCompact,
@@ -805,7 +804,7 @@ function BoardContents({
       .catch((error: unknown) => {
         console.error("Unable to update menu state:", error);
       });
-  }, [source, inactive, settingsOpen, layout, sidebarCompact]);
+  }, [source, inactive, overlayOpen, layout, sidebarCompact]);
   const arrivalsRef = useRef(new Map<string, boolean>());
   const placeArrivals = useEffectEvent(() => {
     for (const [id, background] of arrivalsRef.current) {
@@ -1016,12 +1015,8 @@ function BoardContents({
                   }
                   aria-pressed={boardShown}
                   onClick={() => {
-                    const show = () => {
-                      setLogOpen(false);
-                      setBoardOpen((value) => !value);
-                    };
-                    if (onCloseSettings) onCloseSettings(show);
-                    else show();
+                    setLogOpen(false);
+                    setBoardOpen((value) => !value);
                   }}
                 >
                   Board
@@ -1049,15 +1044,6 @@ function BoardContents({
           }
           footer={<SidebarControls source={soundSetup} />}
         />
-        {!logOpen && (
-          <ConfigThemeLauncherContext
-            value={() => {
-              configPanelRef.current?.();
-            }}
-          >
-            {settingsView}
-          </ConfigThemeLauncherContext>
-        )}
         {boardShown && source.messageBoard && (
           <MessageBoardPanel
             api={source.messageBoard}
@@ -1098,8 +1084,8 @@ function BoardContents({
           />
         )}
         <section
-          hidden={settingsOpen}
-          inert={settingsOpen}
+          hidden={overlayOpen}
+          inert={overlayOpen}
           className="board-terminal"
           aria-label="Terminal pane"
           tabIndex={-1}

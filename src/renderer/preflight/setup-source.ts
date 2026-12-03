@@ -5,6 +5,7 @@ import type { HostTerminalAction, SetupSource } from "./setup-source.d";
 export function createSetupSource(
   createView = createTerminalView,
   closeSession?: (id: string) => Promise<void>,
+  role: "preflight" | "settings" = "settings",
 ): SetupSource {
   const desktop = window.desktop;
   const ghSessions = new Map<string, boolean>();
@@ -34,9 +35,9 @@ export function createSetupSource(
   const settled = async () => {
     while (launches.size) await Promise.allSettled([...launches]);
   };
-  const trackInstall = <T extends { recipeSession?: string }>(
-    host: string,
+  const trackInstall = <T>(
     start: () => Promise<T>,
+    resolveSession: (state: T) => { id: string; host: string } | undefined,
   ): Promise<T> => {
     if (closing) return Promise.reject(new Error("Settings is closing"));
     launchVersion++;
@@ -51,9 +52,10 @@ export function createSetupSource(
       }
     });
     const work = start().then((state) => {
-      if (state.recipeSession) {
-        installs.set(state.recipeSession, host);
-        if (earlyExits.delete(state.recipeSession)) exited.add(state.recipeSession);
+      const session = resolveSession(state);
+      if (session) {
+        installs.set(session.id, session.host);
+        if (earlyExits.delete(session.id)) exited.add(session.id);
       }
       return state;
     });
@@ -68,6 +70,9 @@ export function createSetupSource(
   };
   return {
     views,
+    editAgent: (id, enabled) => desktop.editAgent(id, enabled),
+    editArguments: (id, expected, args) => desktop.editArguments(id, expected, args),
+    editSound: (edit) => desktop.editSound(edit),
     hostTerminal: {
       stop: async (id) => {
         await (closeSession?.(id) ?? desktop.kill(id));
@@ -155,20 +160,28 @@ export function createSetupSource(
     hosts: (action) => {
       if (action.action !== "recipe" && action.action !== "trust-origin")
         return desktop.hosts(action);
-      return trackInstall(action.host, async () => {
-        const state = await desktop.hosts(action);
-        if (state.recipeSession) {
-          hostActions.set(state.recipeSession, action);
+      return trackInstall(
+        () => desktop.hosts(action),
+        ({ recipeSession }) => {
+          if (!recipeSession) return undefined;
+          hostActions.set(recipeSession, action);
           if (action.action === "recipe" && action.tool === "gh" && action.operation !== "install")
-            ghSessions.set(state.recipeSession, action.operation === "install-sign-in");
-        }
-        return state;
-      });
+            ghSessions.set(recipeSession, action.operation === "install-sign-in");
+          return { id: recipeSession, host: action.host };
+        },
+      );
     },
     localAgentInstall: (id) =>
-      id === undefined
+      id === undefined && role === "settings"
         ? desktop.localAgentInstall()
-        : trackInstall(`local:${id}`, () => desktop.localAgentInstall(id)),
+        : trackInstall(
+            () => desktop.localAgentInstall(id),
+            ({ recipeSession, activeInstall }) => {
+              if (id && recipeSession) return { id: recipeSession, host: `local:${id}` };
+              if (activeInstall)
+                return { id: activeInstall.session, host: `local:${activeInstall.agent}` };
+            },
+          ),
     checkReadiness: () => desktop.checkReadiness(),
     listTerminalFonts: (refresh) => desktop.listTerminalFonts(refresh),
     openThemesFolder: (kind) => desktop.openThemesFolder(kind),
@@ -185,14 +198,24 @@ export function createSetupSource(
     suggestions: () => desktop.codeSuggestions(),
     scan: (id, folder, onProgress) => desktop.scanCode(id, folder, onProgress),
     apply: (selected) => desktop.applyRepositories(selected),
-    environment: {
-      views,
-      environmentState: () => desktop.environmentState(),
-      saveEnvironment: (change) => desktop.saveEnvironment(change),
-      removeEnvironment: (scope, name) => desktop.removeEnvironment(scope, name),
-      readShellEnvironment: () => desktop.readShellEnvironment(),
-      importEnvironment: (names) => desktop.importEnvironment(names),
-    },
+    ...(role === "settings"
+      ? {
+          editRepositories: (paths, registered) => desktop.editRepositories(paths, registered),
+          environment: {
+            views,
+            environmentState: () => desktop.environmentState(),
+            saveEnvironment: (change) => desktop.saveEnvironment(change),
+            removeEnvironment: (scope, name, revision) =>
+              desktop.removeEnvironment(
+                scope,
+                name,
+                ...(revision === undefined ? [] : ([revision] as const)),
+              ),
+            readShellEnvironment: () => desktop.readShellEnvironment(),
+            importEnvironment: (names) => desktop.importEnvironment(names),
+          },
+        }
+      : {}),
     config: {
       views,
       status: () => desktop.configStatus(),

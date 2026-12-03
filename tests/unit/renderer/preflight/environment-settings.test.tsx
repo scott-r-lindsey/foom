@@ -2,7 +2,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { EnvironmentApi, EnvironmentState } from "../../../../src/shared/environment";
-import { EnvironmentSettings } from "../../../../src/renderer/preflight/environment-settings";
+import {
+  EnvironmentSettings,
+  flushEnvironmentEdits,
+} from "../../../../src/renderer/preflight/environment-settings";
 
 afterEach(cleanup);
 
@@ -65,7 +68,9 @@ test("a new valid row saves when focus leaves it; invalid rows show reasons and 
   fireEvent.change(within(group).getByLabelText("CODEXHOME value"), {
     target: { value: "/home/me/.codex" },
   });
-  fireEvent.focusOut(within(group).getByLabelText("CODEXHOME value"));
+  fireEvent.focusOut(within(group).getByLabelText("CODEXHOME value"), {
+    relatedTarget: document.body,
+  });
   await waitFor(() => {
     expect(api.saveEnvironment).toHaveBeenCalledExactlyOnceWith({
       scope: "codex",
@@ -83,7 +88,9 @@ test("a new valid row saves when focus leaves it; invalid rows show reasons and 
   expect(within(refused).getByRole("alert").textContent).toBe(
     "LD_PRELOAD can't be set: it loads code into every process",
   );
-  fireEvent.focusOut(within(refused).getByLabelText("Variable name"));
+  fireEvent.focusOut(within(refused).getByLabelText("Variable name"), {
+    relatedTarget: document.body,
+  });
   expect(api.saveEnvironment).toHaveBeenCalledOnce();
   fireEvent.click(within(refused).getByRole("button", { name: "Remove LD_PRELOAD" }));
   expect(screen.queryByRole("group", { name: "LD_PRELOAD" })).toBeNull();
@@ -105,7 +112,7 @@ test("credentials in a URL force Secret; main's refusal is shown on the row", as
   const secret = within(group).getByRole("button", { name: "Secret" });
   expect(secret.getAttribute("aria-pressed")).toBe("true");
   expect(secret).toHaveProperty("disabled", true);
-  fireEvent.focusOut(value);
+  fireEvent.focusOut(value, { relatedTarget: document.body });
   await waitFor(() => {
     expect(within(group).getByRole("alert").textContent).toBe("Unable to update settings.");
   });
@@ -142,7 +149,7 @@ test("another row's autosave keeps the focused row mounted", async () => {
   const proxy = row("All sessions", "HTTPS_PROXY");
   const input = within(proxy).getByLabelText("HTTPS_PROXY value");
   fireEvent.change(input, { target: { value: "http://other:1" } });
-  fireEvent.focusOut(input);
+  fireEvent.focusOut(input, { relatedTarget: document.body });
   await waitFor(() => {
     expect(api.saveEnvironment).toHaveBeenCalledOnce();
   });
@@ -161,7 +168,7 @@ test("a save's reply keeps edits made to that row while it was in flight", async
   const proxy = await waitFor(() => row("All sessions", "HTTPS_PROXY"));
   const input = within(proxy).getByLabelText("HTTPS_PROXY value");
   fireEvent.change(input, { target: { value: "http://first:1" } });
-  fireEvent.focusOut(input);
+  fireEvent.focusOut(input, { relatedTarget: document.body });
   fireEvent.change(input, { target: { value: "http://newer:2" } });
   const first = state({
     all: [
@@ -175,7 +182,7 @@ test("a save's reply keeps edits made to that row while it was in flight", async
   });
   expect(input).toHaveProperty("value", "http://newer:2");
   api.saveEnvironment.mockResolvedValueOnce(first);
-  fireEvent.focusOut(input);
+  fireEvent.focusOut(input, { relatedTarget: document.body });
   await waitFor(() => {
     expect(api.saveEnvironment).toHaveBeenLastCalledWith({
       scope: "all",
@@ -185,6 +192,36 @@ test("a save's reply keeps edits made to that row while it was in flight", async
       secret: false,
     });
   });
+});
+
+test("a second blur uses the revision acknowledged by the first save", async () => {
+  const snapshot = (value: string, revision: number) =>
+    state({ all: [{ name: "PATH", value, revision, secret: false }] });
+  const api = source(snapshot("/initial", 1));
+  const first = Promise.withResolvers<EnvironmentState>();
+  api.saveEnvironment
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce(snapshot("/second", 3));
+  const input = await screen.findByLabelText("PATH value");
+  fireEvent.change(input, { target: { value: "/first" } });
+  fireEvent.focusOut(input, { relatedTarget: document.body });
+  fireEvent.change(input, { target: { value: "/second" } });
+  fireEvent.focusOut(input, { relatedTarget: document.body });
+  expect(api.saveEnvironment).toHaveBeenCalledOnce();
+  await act(async () => {
+    const flushed = flushEnvironmentEdits();
+    first.resolve(snapshot("/first", 2));
+    await flushed;
+  });
+  expect(api.saveEnvironment).toHaveBeenLastCalledWith({
+    scope: "all",
+    previous: "PATH",
+    revision: 2,
+    name: "PATH",
+    value: "/second",
+    secret: false,
+  });
+  expect(input).toHaveProperty("value", "/second");
 });
 
 test("import offers main's candidates and adds only the picked ones", async () => {
@@ -211,6 +248,40 @@ test("import offers main's candidates and adds only the picked ones", async () =
   api.readShellEnvironment.mockRejectedValueOnce(new Error("Unable to read the login shell"));
   fireEvent.click(screen.getByRole("button", { name: "Import from login shell" }));
   expect((await screen.findByRole("alert")).textContent).toBe("Unable to update settings.");
+});
+
+test("a dirty proxy uses the imported revision and refreshes again if removal conflicts", async () => {
+  const proxy = (value: string, revision: number) =>
+    state({ all: [{ name: "HTTP_PROXY", value, secret: false, revision }] });
+  const api = source(proxy("http://original.test", 1));
+  api.readShellEnvironment.mockResolvedValue([
+    { name: "HTTP_PROXY", display: "http://imported.test", status: "replaces" },
+  ]);
+  api.importEnvironment.mockResolvedValue(proxy("http://imported.test", 2));
+  const field = await screen.findByLabelText("HTTP_PROXY value");
+  fireEvent.change(field, { target: { value: "invalid proxy" } });
+  fireEvent.click(screen.getByRole("button", { name: "Import from login shell" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /HTTP_PROXY/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Add selected" }));
+  await waitFor(() => {
+    expect(screen.queryByRole("group", { name: "Import from login shell" })).toBeNull();
+  });
+  expect(field).toHaveProperty("value", "invalid proxy");
+
+  api.removeEnvironment.mockRejectedValueOnce(new Error("foom-error:settings-edit-conflict"));
+  api.environmentState.mockResolvedValue(proxy("http://latest.test", 3));
+  const remove = screen.getByRole("button", { name: "Remove HTTP_PROXY" });
+  fireEvent.click(remove);
+  expect(api.removeEnvironment).toHaveBeenLastCalledWith("all", "HTTP_PROXY", 2);
+  await screen.findByText(/Saved value: http:\/\/latest\.test/);
+  expect(field).toHaveProperty("value", "invalid proxy");
+
+  api.removeEnvironment.mockResolvedValueOnce(state());
+  fireEvent.click(remove);
+  expect(api.removeEnvironment).toHaveBeenLastCalledWith("all", "HTTP_PROXY", 3);
+  await waitFor(() => {
+    expect(screen.queryByLabelText("HTTP_PROXY value")).toBeNull();
+  });
 });
 
 test("reports a failed load and refuses secrets without a keychain", async () => {
@@ -263,7 +334,7 @@ test("an agent card edits a manifest-only scope with inherited overrides and no 
   const region = screen.getByRole("region", { name: "Fixture environment" });
   expect(within(region).getByText("overrides all")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("REGION value"), { target: { value: "local" } });
-  fireEvent.focusOut(screen.getByLabelText("REGION value"));
+  fireEvent.focusOut(screen.getByLabelText("REGION value"), { relatedTarget: document.body });
   await waitFor(() => {
     expect(api.saveEnvironment).toHaveBeenCalledWith({
       scope: "fixture",
@@ -305,3 +376,36 @@ test("the global context links to agent settings", async () => {
   fireEvent.click(link);
   expect(onAgents).toHaveBeenCalledOnce();
 });
+
+test.each([false, true])(
+  "a conflict keeps the draft and shows the saved value safely (secret=%s)",
+  async (secret) => {
+    const original = state({
+      all: [{ name: "REGION", value: "west", secret: false, revision: 1 }],
+    });
+    const api = source(original);
+    const current = state({
+      all: [{ name: "REGION", value: secret ? null : "south", secret, revision: 2 }],
+    });
+    api.environmentState.mockResolvedValue(current);
+    api.saveEnvironment.mockRejectedValueOnce(new Error("foom-error:settings-edit-conflict"));
+    const field = await screen.findByLabelText("REGION value");
+    expect(field).toHaveProperty("value", "west");
+    fireEvent.change(field, { target: { value: "east" } });
+    fireEvent.focusOut(field, { relatedTarget: document.body });
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      secret ? "Saved value is secret." : "Saved value: south",
+    );
+    expect(field).toHaveProperty("value", "east");
+    fireEvent.change(field, { target: { value: "north" } });
+    fireEvent.focusOut(field, { relatedTarget: document.body });
+    expect(api.saveEnvironment).toHaveBeenLastCalledWith({
+      scope: "all",
+      previous: "REGION",
+      revision: 2,
+      name: "REGION",
+      value: "north",
+      secret: false,
+    });
+  },
+);

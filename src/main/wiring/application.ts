@@ -1,3 +1,6 @@
+import { buildSettingsWindow } from "./settings-window";
+import { SETTINGS_URL } from "../../shared/settings-window";
+import type { SettingsSection } from "../../shared/settings-window";
 import { viewChanges } from "../data/view-changes";
 import { stat } from "node:fs/promises";
 import { readFileSync } from "node:fs";
@@ -91,19 +94,19 @@ export function runApplication() {
     forgeRuntime.configure();
     const next = settings.get();
     if (initialized) workspace.configure(next);
-    for (const entry of windows.values()) entry.applySettings(next);
+    for (const entry of windowEntries()) entry.applySettings(next);
     publishSettings();
   }
   /** Each setup owns its scan state; persisted choices are shared. */
   function publishSettings() {
     viewChanges.publish("settings");
     queueMicrotask(() => {
-      for (const entry of windows.values()) {
+      for (const entry of windowEntries()) {
         entry.updateBackground();
         void entry.setup
           .state()
           .then((state) => {
-            if (!entry.window.webContents.isDestroyed())
+            if (!entry.window.webContents.isDestroyed() && appPage(entry.window))
               entry.window.webContents.send("setup:changed", state);
           })
           .catch((error: unknown) => {
@@ -115,8 +118,8 @@ export function runApplication() {
   function configStatusChanged() {
     viewChanges.publish("config");
     const status = config.status();
-    for (const { window } of windows.values())
-      if (!window.webContents.isDestroyed() && window.webContents.mainFrame.url === APP_URL)
+    for (const { window } of windowEntries())
+      if (!window.webContents.isDestroyed() && appPage(window))
         window.webContents.send("config:changed", status);
   }
   function applyThemeSettings(next: Settings = settings.get()) {
@@ -135,15 +138,12 @@ export function runApplication() {
   function themesChanged() {
     viewChanges.publish("settings");
     applyThemeSettings();
-    for (const entry of windows.values()) {
+    for (const entry of windowEntries()) {
       entry.updateBackground();
       void entry.setup
         .state()
         .then((state) => {
-          if (
-            !entry.window.webContents.isDestroyed() &&
-            entry.window.webContents.mainFrame.url === APP_URL
-          )
+          if (!entry.window.webContents.isDestroyed() && appPage(entry.window))
             entry.window.webContents.send("setup:changed", state);
         })
         .catch(() => {});
@@ -185,6 +185,7 @@ export function runApplication() {
   let windowQueue: Promise<unknown> = Promise.resolve();
   let quitting = false;
   let quitPending = false;
+  let quitCommitted = false;
   let savingWindows = Promise.resolve();
   const windows = new Map<
     number,
@@ -194,6 +195,7 @@ export function runApplication() {
       confirmations: TrustedDialog;
       workspaceIpc: ReturnType<typeof attachWorkspace>;
       setup: Setup;
+      prepareToClose(): Promise<void>;
       beginSettingsStopping(): () => void;
       readonly settingsStop: Promise<void> | undefined;
       updateBackground(): void;
@@ -201,6 +203,52 @@ export function runApplication() {
       appMenu: ReturnType<typeof attachAppMenu>;
     }
   >();
+  let settingsEntry: Awaited<ReturnType<typeof buildSettingsWindow>> | undefined;
+  let openingSettings: Promise<Awaited<ReturnType<typeof buildSettingsWindow>>> | undefined;
+  const windowEntries = () =>
+    settingsEntry ? [...windows.values(), settingsEntry] : [...windows.values()];
+  const appPage = (window: BrowserWindow) =>
+    window.webContents.mainFrame.url ===
+    (window === settingsEntry?.window ? SETTINGS_URL : APP_URL);
+  let quickSettingsWrite: Promise<unknown> = Promise.resolve();
+  const settingsWrites = new Set<Promise<unknown>>();
+  function trackSettingsWrite<T>(work: () => Promise<T>): Promise<T> {
+    const pending = work().finally(() => {
+      settingsWrites.delete(pending);
+    });
+    settingsWrites.add(pending);
+    return pending;
+  }
+  function serializeSettings<T>(work: () => Promise<T>): Promise<T> {
+    const pending = trackSettingsWrite(() => quickSettingsWrite.catch(() => undefined).then(work));
+    quickSettingsWrite = pending;
+    return pending;
+  }
+  const drainSettings = () => Promise.allSettled([...settingsWrites]);
+  const canOpenSettings = () => initialized && !quitting && !quitPending;
+  async function openSettings(opener?: BrowserWindow, route?: SettingsSection): Promise<void> {
+    if (!canOpenSettings()) throw new Error("Unable to open Settings");
+    openingSettings ??= (async () => {
+      // A quit prompt can defer cleanup of a crashed Settings owner.
+      await settingsEntry?.closeCrashedWindow();
+      if (!canOpenSettings()) throw new Error("Unable to open Settings");
+      if (settingsEntry) return settingsEntry;
+      const entry = await buildSettingsWindow(wiring, opener, route ?? "general");
+      if (!entry.window.isDestroyed()) {
+        settingsEntry = entry;
+        entry.window.once("closed", () => {
+          if (settingsEntry === entry) settingsEntry = undefined;
+        });
+      }
+      return entry;
+    })().finally(() => {
+      // Share owner lookup and creation only. Showing the owner can wait on
+      // a decision after that owner has closed.
+      openingSettings = undefined;
+    });
+    const entry = await openingSettings;
+    await entry.open(opener, route);
+  }
   const publishViews = () => {
     const snapshot = views.snapshot();
     for (const { window } of windows.values())
@@ -391,8 +439,8 @@ export function runApplication() {
   });
   let quitRequest: Promise<void> | undefined;
   let quitConfirmation: Promise<boolean> | undefined;
-  function requestQuit(): Promise<void> {
-    quitRequest ??= performQuit().finally(() => {
+  function requestQuit(owner?: BrowserWindow): Promise<void> {
+    quitRequest ??= performQuit(owner).finally(() => {
       quitRequest = undefined;
     });
     return quitRequest;
@@ -410,7 +458,7 @@ export function runApplication() {
       () => {},
     );
   }
-  async function performQuit() {
+  async function performQuit(owner: BrowserWindow | undefined) {
     if (!initialized) {
       disposeThemes();
       quitting = true;
@@ -419,14 +467,19 @@ export function runApplication() {
     }
     try {
       let entry =
-        [...windows.values()].find(({ window }) => window.isFocused()) ??
-        windows.values().next().value;
+        windowEntries().find(({ window }) => window === owner) ??
+        windowEntries().find(
+          ({ window }) =>
+            window.isFocused() || BrowserWindow.getFocusedWindow()?.getParentWindow() === window,
+        ) ??
+        windows.values().next().value ??
+        settingsEntry;
       if (!entry) {
         await createWindow();
         entry = windows.values().next().value;
       }
       if (!entry) return;
-      const { window, confirmations } = entry;
+      const { confirmations } = entry;
       quitPending = true;
       const count = terminals.runningCount;
       if (count > 0) {
@@ -459,17 +512,25 @@ export function runApplication() {
         quitConfirmation = undefined;
         if (!accepted) return;
       }
-      await saveWindows().catch((error: unknown) => {
-        console.error("Unable to save windows:", error);
+      quitCommitted = true;
+      // Every owner cancels pending operations before any close work can yield.
+      await Promise.all(windowEntries().map((current) => current.prepareToClose()));
+      await drainSettings();
+      if (windows.size)
+        await saveWindows().catch((error: unknown) => {
+          console.error("Unable to save windows:", error);
+        });
+      await settingsEntry?.saveGeometry().catch(() => {
+        console.warn("Unable to save Settings window position");
       });
       await workspace.prepareQuit();
-      const boards = [...windows.values()];
-      const settingsStops = boards.flatMap(({ settingsStop }) =>
+      const owners = windowEntries();
+      const settingsStops = owners.flatMap(({ settingsStop }) =>
         settingsStop ? [settingsStop] : [],
       );
       const finishProgress =
         settingsStops.length || terminals.hasRunningSettingsRecipe
-          ? boards.map((board) => board.beginSettingsStopping())
+          ? owners.map((board) => board.beginSettingsStopping())
           : [];
       try {
         // A native close may already be stopping and disposing its own recipes.
@@ -485,13 +546,14 @@ export function runApplication() {
       await forgeRuntime.close();
       await workspace.dispose();
       await terminals.dispose();
+      const board = windows.values().next().value?.window;
       try {
-        await saveWindowSize(app.getPath("userData"), window.getNormalBounds());
+        if (board) await saveWindowSize(app.getPath("userData"), board.getNormalBounds());
       } catch (error) {
         console.error("Unable to save the window size:", error);
       }
       approvalDialog?.dispose();
-      for (const current of windows.values()) current.confirmations.dispose();
+      for (const current of windowEntries()) current.confirmations.dispose();
       for (const host of previewHosts.values()) await host.dispose(true);
       previewHosts.clear();
       await config.dispose();
@@ -508,7 +570,7 @@ export function runApplication() {
             // All main-owned shutdown work has completed. Persist the board's
             // DOM storage before releasing windows without a renderer unload.
             session.defaultSession.flushStorageData();
-            for (const { window: board } of windows.values()) board.destroy();
+            for (const { window: board } of windowEntries()) board.destroy();
             app.quit();
           }
           resolve();
@@ -520,6 +582,7 @@ export function runApplication() {
     } finally {
       quitConfirmation = undefined;
       quitPending = false;
+      quitCommitted = false;
     }
   }
 
@@ -553,6 +616,14 @@ export function runApplication() {
     },
     configStatusChanged,
     createWindow,
+    openSettings,
+    windowEntries,
+    serializeSettings,
+    drainSettings,
+    trackSettingsWrite,
+    get settingsEntry() {
+      return settingsEntry;
+    },
     set disposeThemes(value: typeof disposeThemes) {
       disposeThemes = value;
     },
@@ -578,6 +649,12 @@ export function runApplication() {
     publishViews,
     get quitPending() {
       return quitPending;
+    },
+    get pendingQuit() {
+      return quitRequest;
+    },
+    get quitCommitted() {
+      return quitCommitted;
     },
     get quitting() {
       return quitting;
@@ -820,6 +897,7 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
 const rendererDirectory = path.join(__dirname, "../../renderer");
 const assets = new Map([
   ["/index.html", "index.html"],
+  ["/settings.html", "settings.html"],
   ["/confirmation.html", "confirmation.html"],
   ["/confirmation.js", "confirmation.js"],
   ["/confirmation.css", "confirmation.css"],

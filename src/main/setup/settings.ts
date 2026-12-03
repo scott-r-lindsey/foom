@@ -1,3 +1,4 @@
+import { verifyArgumentBaseline } from "../../shared/providers/arguments";
 import { isDeepStrictEqual } from "node:util";
 import { validThemeFolder } from "../../shared/theme-validation";
 import type { ThemeApproval } from "../../shared/theme-bitmap";
@@ -25,14 +26,15 @@ import {
   isConfigSetting,
   parseConfigSettings,
 } from "../../shared/config-settings";
-import type { ConfigSettings } from "../../shared/config";
+import type { ConfigSettings, ConfigWrite } from "../../shared/config";
+import type { SoundUpdate } from "../../shared/sound";
 import { DEFAULT_SOUND, migrateSoundSettings } from "../../shared/sounds";
 import { randomUUID } from "node:crypto";
 import { renameSync } from "node:fs";
 import { link, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { validAgentId } from "../../shared/providers/catalog";
-import type { Settings, SettingsPatch } from "../../shared/setup";
+import type { ArgumentBaseline, Settings, SettingsPatch } from "../../shared/setup";
 
 /** Twice the theme folder limit, so renames settle before old entries are removed. */
 const MAX_THEME_DIGESTS = 100;
@@ -55,6 +57,10 @@ type RegisteredHostsPatch = {
 type AgentPermissionsPatch = {
   agentPermissions: NonNullable<Settings["agentPermissions"]>;
 } & { [Key in Exclude<keyof SettingsPatch, "agentPermissions">]?: never };
+
+type CodeFolderPatch = {
+  codeFolder: string;
+} & { [Key in Exclude<keyof SettingsPatch, "codeFolder">]?: never };
 
 function freezeSettings<T>(value: T): T {
   if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
@@ -251,7 +257,11 @@ export function parseSettingsPatch(value: unknown): SettingsPatch {
 }
 
 /** Writes the agent-editable part to `~/.foom/config/settings.json` once attached. */
-export type ConfigWriter = (patch: ConfigSettings, themeDigest?: string) => Promise<void>;
+export type ConfigWriter = (
+  patch: ConfigWrite,
+  themeDigest?: string,
+  baseline?: ArgumentBaseline,
+) => Promise<void>;
 
 const CONFIG_DEFAULTS: ConfigSettings = Object.fromEntries(
   CONFIG_SETTINGS.map((key) => [key, DEFAULT_SETTINGS[key]]),
@@ -539,13 +549,40 @@ export class SettingsStore {
     });
   }
 
-  /** Host observations and machine permission choices may be superseded before commit. */
-  update(patch: SettingsPatch, themeDigest?: string): Promise<Settings>;
+  async editSound(update: SoundUpdate): Promise<Settings> {
+    if (this.writer) await this.writer(update);
+    else
+      await this.write(() => {
+        this.settings = { ...this.settings, sound: update(this.settings.sound) };
+      });
+    return this.committedSettings;
+  }
+
+  async editAgent(id: string, enabled: boolean): Promise<Settings> {
+    if (this.writer) await this.writer({ agentEnablement: { id, enabled } });
+    else
+      await this.write(() => {
+        const agents = { ...this.settings.agents, [id]: enabled };
+        this.settings = { ...this.settings, ...parseConfigSettings({ agents }) };
+      });
+    return this.committedSettings;
+  }
+
+  /** Host observations, permission choices and scanned folders may be superseded before commit. */
+  update(
+    patch: SettingsPatch,
+    themeDigest?: string,
+    baseline?: ArgumentBaseline,
+  ): Promise<Settings>;
   update(patch: RegisteredHostsPatch, canCommit: (() => boolean) | undefined): Promise<Settings>;
-  update(patch: AgentPermissionsPatch, canCommit: () => boolean): Promise<Settings>;
+  update(
+    patch: AgentPermissionsPatch | CodeFolderPatch,
+    canCommit: () => boolean,
+  ): Promise<Settings>;
   async update(
     patch: SettingsPatch,
     themeDigestOrGuard?: string | (() => boolean),
+    baseline?: ArgumentBaseline,
   ): Promise<Settings> {
     const canCommit = typeof themeDigestOrGuard === "function" ? themeDigestOrGuard : undefined;
     const themeDigest = typeof themeDigestOrGuard === "string" ? themeDigestOrGuard : undefined;
@@ -561,24 +598,40 @@ export class SettingsStore {
         snapshot = { registeredHosts: value };
       else if (keys.length === 1 && key === "agentPermissions" && agentPermissions(value))
         snapshot = { agentPermissions: value };
+      else if (keys.length === 1 && key === "codeFolder" && typeof value === "string")
+        snapshot = parseSettingsPatch({ codeFolder: value });
       else
         throw new Error(
-          "A commit guard requires a registeredHosts-only or agentPermissions-only patch",
+          "A commit guard requires a registeredHosts-only, agentPermissions-only or codeFolder-only patch",
         );
     }
     const config: ConfigSettings = {};
     const profile: SettingsPatch = {};
     for (const [key, value] of Object.entries(structuredClone(snapshot)))
       Object.assign(this.writer && isConfigSetting(key) ? config : profile, { [key]: value });
-    if (this.writer && Object.keys(config).length)
-      await this.writer(config, ...(themeDigest ? [themeDigest] : []));
+    if (this.writer && Object.keys(config).length) {
+      if (baseline) await this.writer(config, themeDigest, baseline);
+      else await this.writer(config, ...(themeDigest ? [themeDigest] : []));
+    }
     if (Object.keys(config).length && !Object.keys(profile).length) return this.committedSettings;
     await this.write(() => {
       const argumentsPatch = profile.agentArguments;
+      if (baseline && argumentsPatch)
+        verifyArgumentBaseline(this.settings.agentArguments, baseline);
       const agentArguments = argumentsPatch
         ? parseStoredAgentDefaults({ ...this.settings.agentArguments, ...argumentsPatch })
         : this.settings.agentArguments;
       const next = { ...this.settings, ...profile, agentArguments };
+      if (profile.agentBypassAcknowledged)
+        next.agentBypassAcknowledged = {
+          ...this.settings.agentBypassAcknowledged,
+          ...profile.agentBypassAcknowledged,
+        };
+      if (profile.agentBypassIdentities)
+        next.agentBypassIdentities = {
+          ...this.settings.agentBypassIdentities,
+          ...profile.agentBypassIdentities,
+        };
       if (profile.registeredHosts) {
         const current = new Map(this.settings.registeredHosts?.map((host) => [host.host, host]));
         for (const host of profile.registeredHosts) {

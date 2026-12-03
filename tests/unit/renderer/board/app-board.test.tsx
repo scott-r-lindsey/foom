@@ -1,10 +1,11 @@
+import type { SettingsSection } from "../../../../src/shared/settings-window";
 import type { BoardDecision, MessageBoardApi } from "../../../../src/shared/message-board";
 import { agent, mock, settle, verdict } from "./app-board-fixture";
 // @vitest-environment jsdom
 import { act, fireEvent, render, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { Board } from "../../../../src/renderer/board/board-view";
-import { App } from "../../../../src/renderer/app";
+import { App, SettingsApp } from "../../../../src/renderer/app";
 import { createAppSource } from "../../../../src/renderer/board/live-board-source";
 import { setupState } from "../../../fixtures/setup";
 test("board starts empty, launches into a tile, and Settings keeps its view mounted", async () => {
@@ -23,26 +24,13 @@ test("board starts empty, launches into a tile, and Settings keeps its view moun
   const tile = screen.getByRole("region", { name: "Tile 1: Claude Code" });
   fireEvent.keyDown(tile, { key: "Escape" });
   expect(mock.kill).not.toHaveBeenCalled();
-  act(() => {
-    mock.command?.("settings");
-  });
+  act(() => mock.command?.("settings"));
   await settle();
-  expect(screen.getByRole("region", { name: "Settings" })).toBeTruthy();
+  expect(mock.openSettings).toHaveBeenCalledWith(undefined);
+  expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
+  expect(tile.hasAttribute("hidden")).toBe(false);
   expect(mock.dispose).not.toHaveBeenCalled();
-  act(() => {
-    mock.command?.("settings");
-  });
-  await settle();
-  expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
-  act(() => {
-    mock.command?.("settings");
-  });
-  await settle();
-  fireEvent.keyDown(screen.getByRole("region", { name: "Settings" }), { key: "Escape" });
-  await settle();
-  expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
-  expect(document.activeElement?.className).toBe("board-row");
-  mock.setupState.mockRejectedValueOnce(new Error("gone"));
+  mock.openSettings.mockRejectedValueOnce(new Error("gone"));
   fireEvent.click(screen.container.querySelector(".config-gear") ?? document.body);
   fireEvent.click(screen.getByRole("menuitem", { name: /^Settings/ }));
   await settle();
@@ -335,7 +323,7 @@ test.each([
   expect(off).toHaveBeenCalledOnce();
 });
 
-test("Settings queues terminal input focus after reattaching its original xterm", async () => {
+test("closing the independent Settings window restores the original terminal input", async () => {
   mock.workspace.mockResolvedValue({ repositories: [], terminals: [agent("a")] });
   const screen = render(<App />);
   await settle();
@@ -349,20 +337,8 @@ test("Settings queues terminal input focus after reattaching its original xterm"
   });
   act(() => mock.command?.("settings"));
   await settle();
-  input.hidden = true;
-  mock.focus.mockClear();
-  fireEvent.keyDown(screen.getByRole("region", { name: "Settings" }), { key: "Escape" });
-  await settle();
-  expect(mock.focus).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      from: screen.container.querySelector('.terminal-tile[data-focused="true"]'),
-    }),
-  );
-  // Reopen while the asynchronous view would still be hidden, then finish it.
-  act(() => mock.command?.("settings"));
-  await settle();
-  input.hidden = false;
-  fireEvent.keyDown(screen.getByRole("region", { name: "Settings" }), { key: "Escape" });
+  input.blur();
+  act(() => mock.settingsClosed?.());
   await settle();
   expect(document.activeElement).toBe(input);
 });
@@ -499,4 +475,78 @@ test("the tile and Board footer share decisions and Hide retains the draft", asy
       name: "Hide",
     }),
   );
+});
+
+function settingsBridge() {
+  const route = vi.fn<() => Promise<SettingsSection>>(() => Promise.resolve("general"));
+  const close = vi.fn<() => Promise<void>>(() => Promise.resolve());
+  const rememberSection = vi.fn<(_name: SettingsSection) => Promise<void>>(() => Promise.resolve());
+  const openConfigLaunchers = vi.fn<() => Promise<void>>(() => Promise.resolve());
+  const off = vi.fn();
+  let select: ((name: SettingsSection) => void) | undefined;
+  window.desktop.settingsWindow = {
+    open: mock.openSettings,
+    onClose: () => off,
+    onEditsFlush: () => off,
+    section: route,
+    close,
+    rememberSection,
+    openConfigLaunchers,
+    onSection: (listener) => {
+      select = listener;
+      return off;
+    },
+    onConfigLaunchers: () => off,
+  };
+  window.desktop.confirmations = {
+    onScrim: () => off,
+    confirm: vi.fn(() => Promise.resolve()),
+    cancel: vi.fn(() => Promise.resolve()),
+    subscribe: () => off,
+  };
+  return {
+    route,
+    close,
+    rememberSection,
+    openConfigLaunchers,
+    off,
+    select: (name: SettingsSection) => select?.(name),
+  };
+}
+
+test("Settings follows main's section links and asks its native owner to close", async () => {
+  const bridge = settingsBridge();
+  const screen = render(<SettingsApp />);
+  await settle();
+  expect(screen.getByRole("heading", { name: /^General$/ })).toBeTruthy();
+  act(() => bridge.select("appearance"));
+  await settle();
+  expect(screen.getByRole("heading", { name: /^Appearance$/ })).toBeTruthy();
+  fireEvent.click(
+    within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("button", {
+      name: /^General$/,
+    }),
+  );
+  expect(bridge.rememberSection).toHaveBeenCalledWith("general");
+  act(() => bridge.select("appearance"));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /^config agent$/ }));
+  expect(bridge.openConfigLaunchers).toHaveBeenCalledOnce();
+  bridge.close.mockRejectedValueOnce(new Error("refused"));
+  fireEvent.click(screen.getByRole("button", { name: "Close settings (Esc)" }));
+  await settle();
+  expect(bridge.close).toHaveBeenCalledOnce();
+  expect(screen.getByRole("alert").textContent).toBe("Unable to close Settings.");
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  screen.unmount();
+  expect(bridge.off).toHaveBeenCalled();
+});
+
+test("Settings shows a failure when main cannot provide initial state", async () => {
+  settingsBridge().route.mockRejectedValueOnce(new Error("unavailable"));
+  const screen = render(<SettingsApp />);
+  await settle();
+  expect(screen.getByRole("alert").textContent).toBe("Unable to open Settings.");
+  expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
 });

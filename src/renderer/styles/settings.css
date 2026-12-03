@@ -1331,3 +1331,81 @@
   outline: 2px solid var(--highlight);
   outline-offset: -2px;
 }
+
+.settings-window #root {
+  display: flex;
+  height: 100%;
+}
+.settings-window .settings-view {
+  grid-template-columns: 166px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  border-left: 0;
+}
+.settings-window .settings-close,
+.settings-window .settings-sections h2 {
+  display: none;
+}
+.settings-window .settings-sections {
+  grid-row: 1;
+  flex-flow: column nowrap;
+  background: var(--surface);
+  padding: 19px 10px;
+  gap: 3px;
+}
+.settings-window .settings-sections button[aria-current] {
+  background: color-mix(in srgb, var(--bg), var(--highlight) 12%);
+  box-shadow: inset 2px 0 var(--highlight);
+  border-color: var(--line);
+}
+.settings-window .settings-stage {
+  grid-column: 2;
+  grid-row: 1;
+  height: auto;
+  padding: 26px 28px;
+}
+.settings-window .settings-controls > h2 {
+  font: 660 calc(26px * var(--type-scale, 1)) / 1.2 var(--font-interface);
+  letter-spacing: -0.025em;
+}
+@media (max-width: 560px) {
+  .settings-window .settings-view {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: max-content minmax(0, 1fr);
+  }
+  .settings-window .settings-sections {
+    flex-flow: row wrap;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .settings-window .settings-stage {
+    grid-column: 1;
+    grid-row: 2;
+    padding: 18px;
+  }
+}
+
+.settings-window .appearance-group,
+.settings-window .appearance-panel-group {
+  max-width: none;
+  padding: 14px;
+  background: var(--surface);
+  border: var(--shape-border, 1px) solid var(--line);
+  border-radius: var(--shape-panel-radius, 8px);
+}
+.settings-window .appearance-panel-group {
+  margin-top: 0;
+  grid-template-columns: minmax(130px, 0.7fr) minmax(0, 1.3fr);
+  align-items: start;
+}
+.settings-window .interface-theme-preview {
+  padding: 12px;
+}
+.settings-window .theme-preview-row {
+  padding: 7px;
+  column-gap: 6px;
+}
+@media (max-width: 660px) {
+  .settings-window .appearance-panel-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
