@@ -342,14 +342,17 @@ esac
     await expect.poll(async () => (await call("whoami")).role).toBe("orchestrator");
     // This fixture explicitly chooses its reviewer; production starts with no provider default.
     await page.evaluate(
-      (oneShot) =>
+      (scenario) =>
         window.desktop.saveSetup({
           defaultAgent: "claude",
           // The detached review resolves its own PR. Start board observations
           // once the retained checkouts and their CLOSED fixture are ready.
-          ...(oneShot ? { showPullRequests: false } : {}),
+          ...(scenario === "one-shot" ? { showPullRequests: false } : {}),
+          // The fix case exercises resume and an explicit author Close. Keep
+          // automatic reviewer Close off their shared checkout; cap covers it.
+          ...(scenario === "fix" ? { closeFinishedAgents: false } : {}),
         }),
-      scenario === "one-shot",
+      scenario,
     );
 
     const tree = await call("create_worktree", {
@@ -931,41 +934,7 @@ esac
         await expect(row.locator('[data-review-phase="reviewing"]')).toHaveText("Reviewing 2/3");
         await shot("reviewing-2");
         assert.equal((await call("session_state", { id: authorId })).state, "exited");
-        const secondReviewer = (await call("sessions")).sessions.find(
-          (child) =>
-            child.id !== authorId &&
-            child.id !== firstReviewer.id &&
-            child.review?.authorId === authorId,
-        );
-        assert.ok(secondReviewer);
         await go("review-2", { review: { verdict: "clean" } });
-        // Automatic reviewer Close takes the same checkout lease that the
-        // manual author Close below needs. The sidebar hides closing rows
-        // early, so observe the authoritative workspace snapshot.
-        phase("wait for reviewer closure");
-        await page.evaluate(
-          async ({ ids, timeout }) => {
-            const { promise, resolve, reject } = Promise.withResolvers();
-            const checkClosed = () => {
-              void window.desktop.workspace().then(({ terminals }) => {
-                if (terminals.every((terminal) => !ids.includes(terminal.id))) resolve();
-              }, reject);
-            };
-            const unsubscribe = window.desktop.onWorkspaceChange(checkClosed);
-            const timer = setTimeout(
-              () => reject(new Error("Reviewer sessions did not finish closing")),
-              timeout,
-            );
-            try {
-              checkClosed();
-              await promise;
-            } finally {
-              clearTimeout(timer);
-              unsubscribe();
-            }
-          },
-          { ids: [firstReviewer.id, secondReviewer.id], timeout: deadline(10_000) },
-        );
       }
       phase("wait for final review phase");
       await expect
