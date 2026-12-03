@@ -931,7 +931,41 @@ esac
         await expect(row.locator('[data-review-phase="reviewing"]')).toHaveText("Reviewing 2/3");
         await shot("reviewing-2");
         assert.equal((await call("session_state", { id: authorId })).state, "exited");
+        const secondReviewer = (await call("sessions")).sessions.find(
+          (child) =>
+            child.id !== authorId &&
+            child.id !== firstReviewer.id &&
+            child.review?.authorId === authorId,
+        );
+        assert.ok(secondReviewer);
         await go("review-2", { review: { verdict: "clean" } });
+        // Automatic reviewer Close takes the same checkout lease that the
+        // manual author Close below needs. The sidebar hides closing rows
+        // early, so observe the authoritative workspace snapshot.
+        phase("wait for reviewer closure");
+        await page.evaluate(
+          async ({ ids, timeout }) => {
+            const { promise, resolve, reject } = Promise.withResolvers();
+            const checkClosed = () => {
+              void window.desktop.workspace().then(({ terminals }) => {
+                if (terminals.every((terminal) => !ids.includes(terminal.id))) resolve();
+              }, reject);
+            };
+            const unsubscribe = window.desktop.onWorkspaceChange(checkClosed);
+            const timer = setTimeout(
+              () => reject(new Error("Reviewer sessions did not finish closing")),
+              timeout,
+            );
+            try {
+              checkClosed();
+              await promise;
+            } finally {
+              clearTimeout(timer);
+              unsubscribe();
+            }
+          },
+          { ids: [firstReviewer.id, secondReviewer.id], timeout: deadline(10_000) },
+        );
       }
       phase("wait for final review phase");
       await expect
@@ -1013,10 +1047,8 @@ esac
           "fixture-private-answer",
         ),
       );
-      assert.equal(
-        (await call("close", { id: authorId, idempotencyKey: "close-author" })).status,
-        "succeeded",
-      );
+      const closed = await call("close", { id: authorId, idempotencyKey: "close-author" });
+      assert.equal(closed.status, "succeeded", JSON.stringify(closed));
       await expect.poll(story).toContain("close");
       await page.getByRole("button", { name: "Open message board" }).click();
       const panel = page.getByRole("region", { name: "Message board", exact: true });
