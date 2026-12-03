@@ -1,3 +1,4 @@
+import { countSpawn, runGitProcess } from "../process-spawns";
 import { validImage } from "./image";
 import fs from "node:fs";
 import { execFile } from "node:child_process";
@@ -76,26 +77,38 @@ const execute = promisify(execFile);
 const MAX_GIT_FILE_BYTES = 16 * 1024;
 
 function revParse(directory: string, metadata: string, ...args: string[]) {
-  return execute(
-    "git",
-    ["-C", directory, `--git-dir=${metadata}`, "-c", "core.fsmonitor=false", "rev-parse", ...args],
-    {
-      cwd: path.dirname(process.execPath),
-      env: {
-        ...Object.fromEntries(
-          Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("GIT_")),
-        ),
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_SYSTEM: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_TERMINAL_PROMPT: "0",
+  const deadline = performance.now() + 5000;
+  return runGitProcess(() => {
+    countSpawn("git", ["rev-parse"]);
+    return execute(
+      "git",
+      [
+        "-C",
+        directory,
+        `--git-dir=${metadata}`,
+        "-c",
+        "core.fsmonitor=false",
+        "rev-parse",
+        ...args,
+      ],
+      {
+        cwd: path.dirname(process.execPath),
+        env: {
+          ...Object.fromEntries(
+            Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("GIT_")),
+          ),
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_SYSTEM: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_TERMINAL_PROMPT: "0",
+        },
+        timeout: Math.max(1, Math.ceil(deadline - performance.now())),
+        maxBuffer: MAX_GIT_FILE_BYTES,
+        encoding: "utf8",
+        windowsHide: true,
       },
-      timeout: 5000,
-      maxBuffer: MAX_GIT_FILE_BYTES,
-      encoding: "utf8",
-      windowsHide: true,
-    },
-  );
+    );
+  }, AbortSignal.timeout(5000));
 }
 
 async function gitConfirmsCheckout(directory: string): Promise<boolean> {

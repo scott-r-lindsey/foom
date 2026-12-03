@@ -15,6 +15,7 @@ export interface Command {
 
 export interface ConfigDirectory {
   path: string;
+  parent?: ConfigDirectory;
   canonical: string;
   ino: number;
   dev: number;

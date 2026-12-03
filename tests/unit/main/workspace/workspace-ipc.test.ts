@@ -253,6 +253,9 @@ test("dispose removes every handler", () => {
 test("workspace invalidations go only to the app document", () => {
   attached.sendChanged();
   expect(contents.send).toHaveBeenCalledWith("workspace:changed");
+  const delta = { cause: "git" as const, repository: "/repo", generation: 1 };
+  attached.sendChanged(false, delta);
+  expect(contents.send).toHaveBeenLastCalledWith("workspace:changed", false, delta);
   attached.sendChanged(true);
   expect(contents.send).toHaveBeenLastCalledWith("workspace:changed", true);
   contents.send.mockClear();

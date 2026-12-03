@@ -283,8 +283,8 @@ test("artwork warning changes refresh the theme catalog and recheck known source
   expect(mock.reloadThemes).not.toHaveBeenCalled();
   mock.config.deps?.onArtworkWarningsChanged?.();
   expect(mock.reloadThemes).toHaveBeenCalledOnce();
-  expect(await mock.config.deps?.verifyArtworkWarnings?.(sources)).toEqual(warnings);
-  expect(verify).toHaveBeenCalledWith(sources);
+  expect(await mock.config.deps?.verifyArtworkWarnings?.("art", sources)).toEqual(warnings);
+  expect(verify).toHaveBeenCalledWith("art", sources);
 });
 
 test("a failed deferred bitmap refresh leaves the first window open", async () => {

@@ -98,14 +98,14 @@ test("Settings repository selection uses workspace lifecycle guards", async () =
   expect(mock.workspace.removeRepository).toHaveBeenCalledWith(repository.path);
 });
 
-test.each(["foom-dark", "user:term.json"] as const)(
+test.each(["foom-dark", "user:term"] as const)(
   "applies saved terminal palette %s before restoring sessions",
   async (terminalTheme) => {
     const settings = { ...mock.settingsStore.get(), terminalTheme };
     vi.spyOn(mock.settingsStore, "get").mockReturnValue(settings);
     mock.catalog = {
       interface: [],
-      terminal: [{ id: "user:term.json", name: "Custom", theme: terminalThemes.dracula }],
+      terminal: [{ id: "user:term", name: "Custom", theme: terminalThemes.dracula }],
       errors: [],
     };
     await start();
@@ -122,13 +122,13 @@ test("live theme catalog changes update native colors, terminal palettes and all
   await start();
   const settings = {
     ...mock.settingsStore.get(),
-    interfaceTheme: "user:custom.json" as const,
-    terminalTheme: "user:term.json" as const,
+    interfaceTheme: "user:custom" as const,
+    terminalTheme: "user:term" as const,
   };
   vi.spyOn(mock.settingsStore, "get").mockReturnValue(settings);
   mock.catalog = {
-    interface: [{ id: "user:custom.json", theme: interfaceThemes.moonlight }],
-    terminal: [{ id: "user:term.json", name: "Custom", theme: terminalThemes.dracula }],
+    interface: [{ id: "user:custom", theme: interfaceThemes.moonlight }],
+    terminal: [{ id: "user:term", name: "Custom", theme: terminalThemes.dracula }],
     errors: [],
   };
   expect(mock.setup.deps?.themes?.()).toEqual(mock.catalog);
@@ -414,14 +414,14 @@ test("theme catalog additions, edits and removals publish the subscribed setting
   const off = viewChanges.subscribe(changed);
   try {
     mock.catalog = {
-      interface: [{ id: "user:custom.json", theme: interfaceThemes.moonlight }],
+      interface: [{ id: "user:custom", theme: interfaceThemes.moonlight }],
       terminal: [],
       errors: [],
     };
     mock.themeChanged();
     mock.catalog = {
       ...mock.catalog,
-      interface: [{ id: "user:custom.json", theme: interfaceThemes["eclipse-dark"] }],
+      interface: [{ id: "user:custom", theme: interfaceThemes["eclipse-dark"] }],
     };
     mock.themeChanged();
     mock.catalog = { interface: [], terminal: [], errors: [] };
@@ -468,7 +468,7 @@ test.each(["hooks", "theme"] as const)(
     const proposal =
       kind === "hooks"
         ? '{ "kind": "settings", "interfaceTheme": "eclipse-dark", "hooks": false }\n'
-        : '{ "kind": "settings", "interfaceTheme": "user:warned.json" }\n';
+        : '{ "kind": "settings", "interfaceTheme": "user:warned" }\n';
     let config: InstanceType<typeof ConfigService> | undefined;
     let known: string | null = null;
     let replaced = false;
@@ -496,9 +496,10 @@ test.each(["hooks", "theme"] as const)(
             replaced = true;
             await mkdir(folder, { recursive: true });
             if (kind === "theme") {
+              await mkdir(join(folder, "themes", "warned"), { recursive: true });
               const palette = interfaceThemes["eclipse-dark"];
               await writeFile(
-                join(folder, "themes", "warned.json"),
+                join(folder, "themes", "warned", "theme.json"),
                 JSON.stringify({
                   kind: "theme",
                   name: "Warned",

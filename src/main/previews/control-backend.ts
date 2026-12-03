@@ -13,6 +13,7 @@ import { ControlError } from "../../shared/control-validation";
 import type { PreviewHost } from "./host";
 import type { PreviewPlacement } from "./placement";
 
+const DECISION_CAPTURE_RETRY_MS = 100;
 const DECISION_PNG_LIMIT = 2 * 1024 * 1024;
 // Leave room for RGBA pixels, PNG overhead and base64 at high image entropy.
 const DECISION_FALLBACK_PIXELS = 300_000;
@@ -108,6 +109,53 @@ export function decisionPreviewPlacement(
   };
 }
 
+async function captureDecisionFrame(
+  contents: Electron.WebContents,
+  signal: AbortSignal,
+): Promise<Electron.NativeImage | null> {
+  let wake: (() => void) | undefined;
+  const changed = () => wake?.();
+  let stopCopy: ((value: undefined) => void) | undefined;
+  const stopped = new Promise<undefined>((resolve) => {
+    stopCopy = resolve;
+  });
+  const stop = () => {
+    stopCopy?.(undefined);
+    changed();
+  };
+  contents.on("paint", changed);
+  contents.once("destroyed", stop);
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    let requestedPaint = false;
+    while (!signal.aborted && !contents.isDestroyed()) {
+      // Arm before copying: a compositor frame may arrive during the native call.
+      const nextAttempt = new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+      // Destroying the WebContents can leave a native copy pending indefinitely.
+      const image = await Promise.race([contents.capturePage().catch(() => null), stopped]);
+      if (image === undefined) break;
+      if (image && !image.isEmpty()) return image;
+      if (contents.isDestroyed()) break;
+      if (!requestedPaint) {
+        requestedPaint = true;
+        contents.invalidate();
+      }
+      // A paint can replay an old bitmap, so always recopy the surface.
+      // Static documents may never paint again after a failed copy.
+      const retry = setTimeout(changed, DECISION_CAPTURE_RETRY_MS);
+      await nextAttempt;
+      clearTimeout(retry);
+    }
+    return null;
+  } finally {
+    contents.off("paint", changed);
+    contents.off("destroyed", stop);
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 /** Only this raster leaves the preview partition. The board never embeds active content. */
 export function decisionPreview() {
   let pending = 0;
@@ -124,7 +172,11 @@ export function decisionPreview() {
         true,
       );
       let window: BrowserWindow | undefined;
-      const deadline = setTimeout(() => window?.destroy(), 5000);
+      const controller = new AbortController();
+      const deadline = setTimeout(() => {
+        controller.abort();
+        if (window && !window.isDestroyed()) window.destroy();
+      }, 5000);
       try {
         window = new BrowserWindow({
           show: false,
@@ -154,8 +206,8 @@ export function decisionPreview() {
         setDocumentUrl(url);
         await contents.loadURL(url);
         if (navigation.refused) return null;
-        const image = await contents.capturePage();
-        if (image.isEmpty()) return null;
+        const image = await captureDecisionFrame(contents, controller.signal);
+        if (!image) return null;
         const png = image.toDataURL();
         if (png.length <= DECISION_PNG_LIMIT) return png;
         const { width, height } = image.getSize();

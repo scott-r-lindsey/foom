@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import { watch } from "node:fs";
-import type { FSWatcher } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { hasThemeManifest, THEME_MANIFEST } from "../../node-common/theme-folder";
 import type {
   ParsedThemeFile,
   ThemeCatalog,
@@ -12,13 +11,24 @@ import type {
   UserThemeId,
 } from "../../shared/theme-file";
 import { parseThemeFile } from "../../shared/theme-files";
-import { ThemeValidationError, validThemeFile } from "../../shared/theme-validation";
+import {
+  displayThemeFilename,
+  flatThemeMessage,
+  ThemeValidationError,
+  validThemeFolder,
+} from "../../shared/theme-validation";
 import { interfaceThemes } from "../../shared/interface-themes";
 import { terminalThemeOptions } from "../../shared/terminal-themes";
-import { themeFolderLimit, validThemeBitmapFile } from "../../shared/theme-bitmaps";
 import type { ActiveThemeBitmaps } from "../../shared/theme-bitmap";
-import { readThemeDirectory } from "../theme-directory";
-import { readThemeFile } from "./files";
+import {
+  inspectThemeFolder,
+  readThemeCatalog,
+  readThemeManifest,
+  ThemeDirectoryWatchers,
+  ThemeFolderError,
+  themeDirectoryIdentity,
+} from "../theme-directory";
+import type { ThemeDirectoryIdentity } from "../theme-directory";
 export { ThemeBitmaps, themeBitmapResponse } from "./bitmaps";
 
 const kinds = ["theme", "terminal-theme"] as const;
@@ -26,17 +36,52 @@ const kinds = ["theme", "terminal-theme"] as const;
 // how many themes can each contribute warning details.
 const warningLimit = 100;
 type CatalogDiagnostic = ThemeCatalog["errors"][number];
-function imageError(file: string, fileId: string, diagnostic: ThemeDiagnostic): CatalogDiagnostic {
-  return { ...diagnostic, file, kind: "theme", fileId };
+type AdmittedFolder = { name: string; fileId: string; identity: ThemeDirectoryIdentity };
+function catalogError(kind: ThemeKind, error: unknown): CatalogDiagnostic {
+  const reason = error instanceof ThemeValidationError ? error.reason : "unreadable";
+  return { kind, file: "(folder)", path: "$", reason, folder: true };
+}
+
+function diagnosticFile(folder: string, file = ""): string {
+  return `${folder}/${displayThemeFilename(file || "theme.json")}`;
+}
+
+function imageRejections(
+  folder: string,
+  fileId: string,
+  diagnostics: readonly ThemeDiagnostic[],
+): CatalogDiagnostic[] {
+  const files = new Map<string, string>();
+  return diagnostics.map((diagnostic) => {
+    const file = diagnostic.file || THEME_MANIFEST;
+    let id = files.get(file);
+    if (id === undefined) {
+      id = file === THEME_MANIFEST ? fileId : `${fileId}-${String(files.size)}`;
+      files.set(file, id);
+    }
+    return { ...diagnostic, file: diagnosticFile(folder, file), kind: "theme", fileId: id };
+  });
+}
+
+function folderError(
+  kind: ThemeKind,
+  folder: string,
+  fileId: string,
+  error: unknown,
+): CatalogDiagnostic {
+  const reason = error instanceof ThemeValidationError ? error.reason : "unreadable";
+  const path = error instanceof ThemeValidationError ? error.path : "$";
+  const file = error instanceof ThemeFolderError ? error.file : THEME_MANIFEST;
+  return { kind, file: diagnosticFile(folder, file), path, reason, fileId };
 }
 
 function appendWarnings(
   errors: ThemeCatalog["errors"][number][],
-  file: string,
+  folder: string,
   warnings: readonly ThemeDiagnostic[],
 ): { warningCount?: number } {
   for (const warning of warnings.slice(0, warningLimit))
-    errors.push({ ...warning, file, kind: "theme" });
+    errors.push({ ...warning, file: diagnosticFile(folder, warning.file), kind: "theme" });
   return warnings.length > warningLimit ? { warningCount: warnings.length } : {};
 }
 
@@ -51,16 +96,18 @@ export class ThemeLibrary {
   private catalog: ThemeCatalog & {
     imageErrors: readonly CatalogDiagnostic[];
     interfaceFiles: readonly string[];
+    refusedInterfaceFolders: readonly string[];
   } = {
     interface: [],
     terminal: [],
     errors: [],
     imageErrors: [],
     interfaceFiles: [],
+    refusedInterfaceFolders: [],
   };
   private good = new Map<string, ThemeSnapshot>();
   private queue: Promise<void> = Promise.resolve();
-  private watchers: FSWatcher[] = [];
+  private readonly watchers?: ThemeDirectoryWatchers;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
   constructor(
@@ -81,31 +128,38 @@ export class ThemeLibrary {
           theme: ThemeCatalog["interface"][number]["theme"] | undefined;
         }
       | undefined,
-  ) {}
+    { watchFiles = true }: { watchFiles?: boolean } = {},
+  ) {
+    if (watchFiles)
+      this.watchers = new ThemeDirectoryWatchers(() => {
+        this.filesChanged();
+      });
+  }
   folder(kind: ThemeKind): string {
     return join(this.root, kind === "theme" ? "themes" : "terminal-themes");
   }
   snapshot(): ThemeCatalog {
-    const { imageErrors, interfaceFiles, ...catalog } = this.catalog;
+    const { imageErrors, interfaceFiles, refusedInterfaceFolders, ...catalog } = this.catalog;
     const active = this.activePalette?.();
-    if (!active)
+    if (!active || catalog.errors.some((entry) => entry.kind === "theme" && entry.folder))
       return structuredClone({ ...catalog, errors: [...catalog.errors, ...imageErrors] });
     // The independent catalog reload may still have an older inactive palette.
     // Always substitute the snapshot approved for the active selection.
     const entries = [...catalog.interface];
     const index = entries.findIndex(({ id }) => id === active.id);
     const file = active.id.slice("user:".length);
+    if (refusedInterfaceFolders.includes(file))
+      return structuredClone({ ...catalog, errors: [...catalog.errors, ...imageErrors] });
     const position = interfaceFiles.indexOf(file);
     const fileId = position === -1 ? "active" : String(position);
     const belongsToActive = (entry: CatalogDiagnostic) =>
       entry.kind === "theme" &&
       !entry.folder &&
-      (entry.fileId === undefined ? entry.file === file : entry.fileId === fileId);
+      (entry.fileId === undefined ? entry.file.startsWith(`${file}/`) : entry.fileId === fileId);
     const errors = catalog.errors.filter(
       (entry) => belongsToActive(entry) && entry.severity !== "warning",
     );
-    for (const diagnostic of active.imageErrors ?? [])
-      errors.push(imageError(file, fileId, diagnostic));
+    errors.push(...imageRejections(file, fileId, active.imageErrors ?? []));
     if (active.theme) {
       const entry = {
         id: active.id,
@@ -118,7 +172,7 @@ export class ThemeLibrary {
     } else if (index !== -1) entries.splice(index, 1);
     errors.push(
       ...catalog.errors.filter((entry) => !belongsToActive(entry)),
-      ...imageErrors.filter((entry) => !belongsToActive(entry)),
+      ...imageErrors.filter((entry) => !entry.file.startsWith(`${file}/`)),
     );
     return structuredClone({
       ...catalog,
@@ -138,30 +192,10 @@ export class ThemeLibrary {
     }
     await this.reload();
   }
-  private startWatching(): void {
-    if (this.isDisposed()) return;
-    for (const watcher of this.watchers) watcher.close();
-    this.watchers = [];
-    // Watching the parent also catches replacement/removal of a theme folder.
-    for (const directory of [this.root, ...kinds.map((kind) => this.folder(kind))]) {
-      try {
-        const watcher = watch(directory, () => {
-          this.schedule();
-        });
-        watcher.on("error", () => {
-          watcher.close();
-          this.schedule();
-        });
-        this.watchers.push(watcher);
-      } catch {
-        /* A later parent event or list request retries subscriptions. */
-      }
-    }
-  }
   private isDisposed(): boolean {
     return this.disposed;
   }
-  private schedule(): void {
+  filesChanged(): void {
     if (this.isDisposed()) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
@@ -171,119 +205,169 @@ export class ThemeLibrary {
   reload(): Promise<void> {
     this.queue = this.queue.then(async () => {
       if (this.isDisposed()) return;
-      // Reconnect before reading: closing a watcher after the read can discard
-      // an edit's queued notification and leave the published palette stale.
-      this.startWatching();
+      const watched = new Set<string>();
+      const observe = (identity: ThemeDirectoryIdentity) => {
+        watched.add(identity.path);
+        this.watchers?.ensure(identity);
+      };
       const next: {
         interface: ThemeCatalog["interface"][number][];
         terminal: ThemeCatalog["terminal"][number][];
         errors: CatalogDiagnostic[];
         imageErrors: CatalogDiagnostic[];
         interfaceFiles: string[];
-      } = { interface: [], terminal: [], errors: [], imageErrors: [], interfaceFiles: [] };
+        refusedInterfaceFolders: string[];
+      } = {
+        interface: [],
+        terminal: [],
+        errors: [],
+        imageErrors: [],
+        interfaceFiles: [],
+        refusedInterfaceFolders: [],
+      };
       const retained = new Map<string, ThemeSnapshot>();
-      for (const kind of kinds) {
-        let names: string[];
-        const regular = new Set<string>();
-        const aliases = new Set<string>();
-        try {
-          const entries = await readThemeDirectory(this.folder(kind));
-          for (const entry of entries) {
-            if (entry.isFile()) regular.add(entry.name);
-            else if (entry.isSymbolicLink()) aliases.add(entry.name);
-          }
-          names = entries
-            .map((entry) => entry.name)
-            .sort(
-              (a, b) =>
-                Number(regular.has(b)) - Number(regular.has(a)) ||
-                Number(this.good.has(`${kind}/${b}`)) - Number(this.good.has(`${kind}/${a}`)) ||
-                a.localeCompare(b),
-            );
-        } catch (error) {
-          const reason = error instanceof ThemeValidationError ? error.reason : "unreadable";
-          const file = "(folder)";
-          next.errors.push({ kind, file, path: "$", reason, folder: true });
-          // An inaccessible directory is not evidence that its files were deleted.
-          names = [...this.good.keys()]
-            .filter((key) => key.startsWith(`${kind}/`))
-            .map((key) => key.slice(kind.length + 1));
-          for (const file of names) regular.add(file);
+      const admitted = new Map<
+        ThemeKind,
+        {
+          identity: ThemeDirectoryIdentity;
+          folders: AdmittedFolder[];
         }
-        let count = kind === "theme" ? [...regular].filter(validThemeBitmapFile).length : 0;
-        // A last-good palette still occupies registry space after an unsafe
-        // replacement. This reservation is separate from the regular-file budget.
-        let admitted =
-          count +
-          names.filter((file) => !regular.has(file) && this.good.has(`${kind}/${file}`)).length;
-        if (kind === "theme") next.interfaceFiles = names;
-        for (const [position, file] of names.entries()) {
-          const key = `${kind}/${file}`;
-          // Bitmap diagnostics belong to fixed slots on their JSON theme. Do
-          // not publish names of artwork or any other non-theme files here.
-          if (kind === "theme" && !file.endsWith(".json")) continue;
+      >();
+      for (const kind of kinds) {
+        let catalog: Awaited<ReturnType<typeof readThemeCatalog>>;
+        try {
+          const config = await themeDirectoryIdentity(this.root);
+          observe(config);
+          const directory = await themeDirectoryIdentity(this.folder(kind), config);
+          observe(directory);
+          catalog = await readThemeCatalog(directory.path, directory);
+        } catch (error) {
+          next.errors.push(catalogError(kind, error));
+          continue;
+        }
+        const folders: AdmittedFolder[] = [];
+        admitted.set(kind, { identity: catalog.identity, folders });
+
+        const entries = catalog.entries.sort((a, b) => a.name.localeCompare(b.name));
+        if (kind === "theme") next.interfaceFiles = entries.map(({ name }) => name);
+        for (const [position, { name, dirent }] of entries.entries()) {
+          const key = `${kind}/${name}`;
           const fileId = String(position);
-          let snapshot: ThemeSnapshot | undefined;
-          let diagnostic: ThemeDiagnostic | undefined;
-          const isRegular = regular.has(file);
-          if (!validThemeFile(file) || (!isRegular && !aliases.has(file))) {
-            diagnostic = { file, path: "$", reason: "unsafe-file" };
-          } else if (
-            (isRegular && ++count > themeFolderLimit) ||
-            ((isRegular || !this.good.has(key)) && admitted >= themeFolderLimit)
-          )
-            diagnostic = { file, path: "$", reason: "too-many-files" };
-          else {
-            try {
-              snapshot = await this.read(kind, file);
-            } catch (error) {
-              diagnostic = {
-                file,
-                path: error instanceof ThemeValidationError ? error.path : "$",
-                reason: error instanceof ThemeValidationError ? error.reason : "unreadable",
-              };
-            }
-          }
-          if (diagnostic) {
-            // Diagnostic text is bounded too, even for enormous directories or unsafe names.
+          if (!dirent.isDirectory() || !validThemeFolder(name)) {
+            if (kind === "theme" && validThemeFolder(name)) next.refusedInterfaceFolders.push(name);
+            if (!dirent.isDirectory() && !dirent.isSymbolicLink() && !/\.json$/iu.test(name))
+              continue;
+            const reason = dirent.isFile() ? "theme-folder-required" : "unsafe-file";
             next.errors.push({
-              ...diagnostic,
-              file: file.replace(/[\p{Cc}\p{Cf}]/gu, "�").slice(0, 100),
-              fileId,
               kind,
+              file: displayThemeFilename(name),
+              path: "$",
+              reason,
+              fileId,
+              ...(reason === "theme-folder-required" && { detail: flatThemeMessage }),
             });
-            snapshot = this.good.get(key);
+            continue;
           }
+
+          const path = join(catalog.identity.path, name);
+          let snapshot: ThemeSnapshot | undefined;
+          let identity: ThemeDirectoryIdentity | undefined;
+          let inspected = false;
+          let rejected = false;
+          let refused = false;
+          try {
+            identity = await themeDirectoryIdentity(path, catalog.identity);
+            observe(identity);
+            const entries = await inspectThemeFolder(identity);
+            inspected = true;
+            const bytes = await readThemeManifest(identity, entries, 65536, true);
+            snapshot = await this.read(kind, name, bytes);
+          } catch (error) {
+            next.errors.push(folderError(kind, name, fileId, error));
+            rejected = true;
+            const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
+            refused = !inspected || missing || error instanceof ThemeFolderError;
+            if (kind === "theme" && refused) next.refusedInterfaceFolders.push(name);
+            if (!refused) snapshot = this.good.get(key);
+          }
+          if (identity && !refused) folders.push({ name, fileId, identity });
           if (!snapshot) continue;
-          if (isRegular || !this.good.has(key)) admitted++;
           retained.set(key, snapshot);
           const { parsed: theme, digest } = snapshot;
           if (theme.kind === "theme") {
-            const warnings = diagnostic ? [] : [...(theme.warnings ?? [])];
-            if (!diagnostic)
-              for (const image of snapshot.imageDiagnostics ?? []) {
-                if (image.severity === "warning") warnings.push(image);
-                else next.imageErrors.push(imageError(file, fileId, image));
-              }
+            const warnings = rejected ? [] : [...(theme.warnings ?? [])];
+            if (!rejected && snapshot.imageDiagnostics) {
+              warnings.push(
+                ...snapshot.imageDiagnostics.filter(({ severity }) => severity === "warning"),
+              );
+              next.imageErrors.push(
+                ...imageRejections(
+                  name,
+                  fileId,
+                  snapshot.imageDiagnostics.filter(({ severity }) => severity !== "warning"),
+                ),
+              );
+            }
             next.interface.push({
-              id: `user:${file}`,
+              id: `user:${name}`,
               theme: catalogTheme(theme.theme),
               digest,
-              ...appendWarnings(next.errors, file, warnings),
+              ...appendWarnings(next.errors, name, warnings),
             });
           } else {
             const collision = terminalThemeOptions.some(
               (builtin) => builtin.name.toLowerCase() === theme.name.toLowerCase(),
             );
             next.terminal.push({
-              id: `user:${file}`,
+              id: `user:${name}`,
               name: theme.name + (collision ? " (custom)" : ""),
               theme: theme.theme,
             });
           }
         }
       }
+      // Reviews can wait on the config queue while the catalog changes on disk.
+      // Recheck both the individual folders and catalog admission before publishing.
+      for (const [kind, { identity, folders }] of admitted) {
+        for (const folder of folders) {
+          const { name, fileId } = folder;
+          try {
+            if (!hasThemeManifest(await inspectThemeFolder(folder.identity)))
+              throw new ThemeFolderError(THEME_MANIFEST, "missing-key");
+          } catch (error) {
+            const id = `user:${name}`;
+            const inside = (entry: CatalogDiagnostic) => entry.file.startsWith(`${name}/`);
+            if (kind === "theme") {
+              next.interface = next.interface.filter((entry) => entry.id !== id);
+              next.imageErrors = next.imageErrors.filter((entry) => !inside(entry));
+              next.refusedInterfaceFolders.push(name);
+            } else next.terminal = next.terminal.filter((entry) => entry.id !== id);
+            next.errors = next.errors.filter((entry) => entry.kind !== kind || !inside(entry));
+            next.errors.push(folderError(kind, name, fileId, error));
+            retained.delete(`${kind}/${name}`);
+          }
+        }
+        try {
+          await readThemeCatalog(identity.path, identity);
+        } catch (error) {
+          if (kind === "theme") {
+            next.interface = [];
+            next.interfaceFiles = [];
+            next.refusedInterfaceFolders = [];
+            next.imageErrors = [];
+          } else next.terminal = [];
+          next.errors = next.errors.filter((entry) => entry.kind !== kind);
+          next.errors.push(catalogError(kind, error));
+          for (const key of retained.keys()) {
+            if (key.startsWith(`${kind}/`)) retained.delete(key);
+          }
+          for (const directory of watched) {
+            if (dirname(directory) === identity.path) watched.delete(directory);
+          }
+        }
+      }
       if (this.isDisposed()) return;
+      this.watchers?.retain(watched);
       const changed = JSON.stringify(next) !== JSON.stringify(this.catalog);
       this.catalog = next;
       this.good = retained;
@@ -291,8 +375,17 @@ export class ThemeLibrary {
     });
     return this.queue;
   }
-  private async read(kind: ThemeKind, name: string): Promise<ThemeSnapshot | undefined> {
-    const text = (await readThemeFile(this.folder(kind), name, 65536, true)).toString("utf8");
+  private async read(
+    kind: ThemeKind,
+    name: string,
+    bytes: Buffer,
+  ): Promise<ThemeSnapshot | undefined> {
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      throw new ThemeValidationError("$", "malformed-json");
+    }
     // Review joins the config service's queue, which may already contain a restore.
     // Never retain the target descriptor while waiting for that writer.
     const parsed = parseThemeFile(text, kind);
@@ -304,7 +397,6 @@ export class ThemeLibrary {
   dispose(): void {
     this.disposed = true;
     clearTimeout(this.timer);
-    for (const watcher of this.watchers) watcher.close();
-    this.watchers = [];
+    this.watchers?.dispose();
   }
 }

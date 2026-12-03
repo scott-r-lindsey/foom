@@ -487,6 +487,8 @@ process.stdout.write("FOOM_AGENT_READY`,
     ];
     const defaultSize = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
     const shortSize = [1280, 656];
+    const traceDecisions = process.env.FOOM_DECISION_TRACE === "1";
+    const { startPreviewTrace, startSubjectTrace } = require("./decision-trace.js");
     const captureReview = process.env.FOOM_SCREENSHOTS === "1";
     const captureNative = captureReview && process.platform === "linux";
     const contentSize = () =>
@@ -642,6 +644,7 @@ process.stdout.write("FOOM_AGENT_READY`,
     const previewThread = regressions.resultId;
     const previewPost = (await control("board_read", { thread: previewThread })).posts[0].id;
     const parentTile = page.locator('.terminal-tile[data-kind="agent"]');
+    const finishPreview = traceDecisions && (await startPreviewTrace(app, page));
     await parentTile.getByRole("button", { name: "Maximize tile" }).click();
     await expect(parentTile).toHaveAttribute("data-maximized", "true");
     const hide = dialog.getByRole("button", { name: "Hide", exact: true });
@@ -672,7 +675,11 @@ process.stdout.write("FOOM_AGENT_READY`,
     await pollPreviewContents(app, firstId, "window.attemptedPopup", {
       requireAttached: false,
     }).toBe(true);
-    await documentPreview.click();
+    try {
+      await documentPreview.click();
+    } finally {
+      if (finishPreview) await finishPreview(context);
+    }
     assert.equal(await page.evaluate(() => document.hasFocus()), true);
     await expect(documentPreview).toBeFocused();
     await expect(parentTile).toHaveAttribute("data-maximized", "false");
@@ -1017,6 +1024,22 @@ process.stdout.write("FOOM_AGENT_READY`,
       );
       await expect(pill(3)).not.toBeFocused();
       await screenshot("pill", base);
+      if (base === "light") {
+        // Exercise the missing-surface path against the known pixel below.
+        await app.evaluate(({ app }) => {
+          globalThis.refusedDecisionCopies = 0;
+          app.once("browser-window-created", (_event, window) => {
+            const contents = window.webContents;
+            if (!contents.isOffscreen()) return;
+            const capture = contents.capturePage;
+            contents.capturePage = () => {
+              globalThis.refusedDecisionCopies++;
+              if (globalThis.refusedDecisionCopies === 3) contents.capturePage = capture;
+              return Promise.reject(new Error("Current display surface not available for capture"));
+            };
+          });
+        });
+      }
       await pill(3).click();
       await expect(pill(3)).toBeHidden();
       await expect(
@@ -1064,6 +1087,8 @@ process.stdout.write("FOOM_AGENT_READY`,
         [38, 70, 120, 255],
         "Contained HTML stayed on the original page with JavaScript disabled",
       );
+      if (base === "light")
+        assert.equal(await app.evaluate(() => globalThis.refusedDecisionCopies), 3);
       await expect(dialog.locator("iframe, webview, a")).toHaveCount(0);
       await screenshot("preview", base);
       await dialog.getByRole("radio", { name: /Approve screenshots/ }).check();
@@ -1229,20 +1254,38 @@ process.stdout.write("FOOM_AGENT_READY`,
     await dialog.getByRole("button", { name: "Hide" }).click();
     await expect(pill(1)).toHaveCount(0);
 
-    assert.equal(
-      (
-        await control("board_post", {
-          thread,
-          kind: "question",
-          text: "New decision",
-          idempotencyKey: "stale-post",
-          questions: [{ title: "Approve the current draft head?", options, subject }],
-        })
-      ).status,
-      "succeeded",
-    );
-    await pill(1).click();
-    await dialog.getByRole("radio", { name: /Approve screenshots/ }).check();
+    // This PR subject has no preview or tracked checkout to wake an open dialog.
+    const decisionNotice = await page.evaluateHandle(() => {
+      const notice = { received: false };
+      const off = window.desktop.onWorkspaceChange((_localOnly, change) => {
+        if (change?.cause === "decisions") {
+          notice.received = true;
+          off();
+        }
+      });
+      return notice;
+    });
+    const finishSubject = traceDecisions && (await startSubjectTrace(app, page));
+    try {
+      assert.equal(
+        (
+          await control("board_post", {
+            thread,
+            kind: "question",
+            text: "New decision",
+            idempotencyKey: "stale-post",
+            questions: [{ title: "Approve the current draft head?", options, subject }],
+          })
+        ).status,
+        "succeeded",
+      );
+      await pill(1).click();
+      await dialog.getByRole("radio", { name: /Approve screenshots/ }).check();
+      await expect.poll(() => decisionNotice.evaluate((notice) => notice.received)).toBe(true);
+    } finally {
+      await decisionNotice.dispose();
+      if (finishSubject) await finishSubject(context);
+    }
     await decisionForge("b".repeat(64));
     await page.evaluate(async () => {
       await window.desktop.saveSetup({ forges: { github: false, gitlab: true } });
