@@ -1118,7 +1118,7 @@ it.each(["idle", "exited session", "changed during preview shutdown"])(
       },
     );
     await f.run();
-    expect(f.worktrees.cleanupStatus).toHaveBeenCalledTimes(scenario === "exited session" ? 3 : 2);
+    expect(f.worktrees.cleanupStatus).toHaveBeenCalledTimes(scenario === "exited session" ? 4 : 2);
     expect(f.deps.stop).toHaveBeenCalledTimes(scenario === "exited session" ? 1 : 0);
     if (scenario === "changed during preview shutdown") {
       expect(deleted).not.toHaveBeenCalled();
@@ -1129,6 +1129,23 @@ it.each(["idle", "exited session", "changed during preview shutdown"])(
     }
   },
 );
+
+it("keeps an exited session when the approved checkout changes during merge proof", async () => {
+  const f = fixture();
+  f.rows([row()]);
+  await f.scan();
+  f.worktrees.mergedCommit.mockImplementationOnce(() => {
+    f.worktrees.cleanupStatus.mockResolvedValue(" M saved.txt\0");
+    return Promise.resolve(true);
+  });
+  await f.run();
+  expect(f.deps.stop).not.toHaveBeenCalled();
+  expect(f.worktrees.removeWorktree).not.toHaveBeenCalled();
+  expect(f.inventory().cleanup?.items[0]).toMatchObject({
+    state: "kept",
+    reason: "worktree changed",
+  });
+});
 
 it.each([
   "clean",

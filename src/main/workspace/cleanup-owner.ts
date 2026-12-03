@@ -482,12 +482,15 @@ export class CleanupOwner {
       return confirm(name, status.changes, automatic, status.fileCount);
     };
     if (!(await present(automatic))) return false;
+    if (approvedSnapshot && (await readChanges()) !== changes)
+      throw new KeptWorktree("worktree changed");
     await revalidate?.();
-    if (!automatic && (await readChanges()) !== changes) {
-      if (approvedSnapshot) throw new KeptWorktree("worktree changed");
+    if (!approvedSnapshot && !automatic && (await readChanges()) !== changes)
       throw new RemovalError("changes_changed");
-    }
     const entries = this.deps.terminals().filter((item) => item.worktree === entry.worktree);
+    // Merge proof can await a forge lookup. Check again before stopping sessions.
+    if (approvedSnapshot && entries.length > 0 && (await readChanges()) !== changes)
+      throw new KeptWorktree("worktree changed");
     for (const item of entries) {
       if (item.remote) {
         const host = item.placement?.kind === "remote" ? item.placement.host : undefined;
@@ -717,8 +720,6 @@ export class CleanupOwner {
               throw new KeptWorktree("worktree changed");
             const reason = this.sessionSkip(tree.path);
             if (reason) throw new KeptWorktree(reason);
-            // Snapshot comparisons belong to the removal owner, after async proof
-            // work and at the final service boundary. Do not duplicate them here.
             // Re-read forge hints and local evidence; the displayed plan alone
             // never authorizes a later deletion.
             if (!(await this.deps.worktrees.mergedCommit(repository, current, base)))

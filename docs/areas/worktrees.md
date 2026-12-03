@@ -144,8 +144,9 @@ existing scans, including superseded scans whose results will be discarded, so
 Windows directory handles held by their Git processes cannot block removal.
 Four workers run the existing removal path. For an approved group cleanup,
 the first revalidation compares a fresh snapshot with the checklist's approved
-snapshot. It repeats after session shutdown if the checkout had sessions, and
-always repeats at the final service boundary after preview shutdown. Successful
+snapshot before refreshing merge proof. If the checkout has sessions, the
+comparison repeats before and after stopping them. It always repeats at the
+final service boundary after preview shutdown. Successful
 removals retain their branch launch locks through the ref transaction so Foom
 cannot recreate those branches while they are being deleted. Failed candidates
 release their locks immediately. Git removes
