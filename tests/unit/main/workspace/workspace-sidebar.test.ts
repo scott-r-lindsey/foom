@@ -637,6 +637,44 @@ test("sidebar sees detached HEAD changes for a worktree added during watch setup
   }
 });
 
+test("native worktree config changes invalidate watched sidebar rows", {
+  timeout: nativeDeadline(5000),
+}, async () => {
+  const fixture = createWorktreeFixture();
+  try {
+    await fixture.usingFixture(async () => {
+      const { repo, service } = await fixture.create();
+      await git(["config", "extensions.worktreeConfig", "true"], { cwd: repo });
+      const watcher = new InventoryWatch(
+        (repository, common) => service.watchPaths(repository, common),
+        (repository, refsOnly) => {
+          service.invalidateDisplay(repository, refsOnly);
+          workspace.refresh(repository);
+        },
+      );
+      const workspace = new Workspace({ ...deps, worktrees: service, watcher });
+      const displayRow = async () =>
+        (await workspace.sidebarInventory()).repositories[0]?.worktrees[0];
+      try {
+        expect(await displayRow()).toMatchObject({ bare: false, branch: "main" });
+        expect(watcher.isHealthy(repo)).toBe(true);
+        await git(["config", "--worktree", "core.bare", "true"], { cwd: repo });
+        expect((await service.listWorktrees(repo))[0]).toMatchObject({ bare: true, branch: null });
+        await vi.waitFor(
+          async () => {
+            expect(await displayRow()).toMatchObject({ bare: true, branch: null });
+          },
+          { timeout: nativeDeadline(2500) },
+        );
+      } finally {
+        await workspace.dispose();
+      }
+    })();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 test("a scoped sidebar refresh cannot reuse rows from before an overlapping Git snapshot refresh", {
   timeout: nativeDeadline(5000),
 }, async () => {

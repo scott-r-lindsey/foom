@@ -159,8 +159,8 @@ Directory discovery repeats after the initial handles are installed so newly
 created Git administration directories receive watches too. Events debounce for
 300 ms with a one-second maximum wait and invalidate the affected repository
 before publishing `workspace:changed`. Ref and worktree directory changes
-rebuild subscriptions. HEAD, packed refs, worktree locks and config changes
-refresh the snapshot directly. Index locks, fetch bookkeeping and reflogs do
+rebuild subscriptions. HEAD, packed refs, worktree locks and changes to shared
+or per-worktree Git config refresh the snapshot directly. Index locks, fetch bookkeeping and reflogs do
 not describe branch membership and do not trigger a sidebar refresh. The maximum wait prevents continuous rename events
 from deleted Windows directories from starving refresh. Rebuilds close old
 handles before discovery to stop that event stream.

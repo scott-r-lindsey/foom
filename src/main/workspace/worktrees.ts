@@ -1159,19 +1159,22 @@ export class WorktreeService {
     location: "root" | "adjacent" = "root",
     review = false,
   ): Promise<{ path: string; branch: string; identity: string }> {
-    return withGitMutation(async () => {
-      this.repository(repositoryPath);
-      return adoptWorktree(
-        this,
-        this.forgeProviderFor.bind(this),
-        repositoryPath,
-        number,
-        unused,
-        revalidate,
-        location,
-        review,
-      );
-    });
+    return withGitMutation(
+      async () => {
+        this.repository(repositoryPath);
+        return adoptWorktree(
+          this,
+          this.forgeProviderFor.bind(this),
+          repositoryPath,
+          number,
+          unused,
+          revalidate,
+          location,
+          review,
+        );
+      },
+      { network: true },
+    );
   }
 
   /** Create or reuse a checkout after validating the repository and branch. */

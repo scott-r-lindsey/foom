@@ -164,11 +164,11 @@ export class InventoryWatch {
           }
           if (name.endsWith(".lock")) return;
           if (target === common) {
-            if (["HEAD", "packed-refs", "config"].includes(name))
-              schedule(false, name !== "config");
+            if (["HEAD", "packed-refs", "config", "config.worktree"].includes(name))
+              schedule(false, name === "HEAD" || name === "packed-refs");
             else if (name === "refs" || name === "worktrees") schedule(true);
           } else if (dirname(target) === join(common, "worktrees")) {
-            if (["HEAD", "locked", "gitdir", "commondir"].includes(name))
+            if (["HEAD", "locked", "gitdir", "commondir", "config.worktree"].includes(name))
               schedule(false, name === "HEAD");
           } else if (target !== join(common, "refs") || name === "heads") {
             schedule(true, target !== join(common, "worktrees"));

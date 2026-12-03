@@ -87,6 +87,10 @@ test("ignores index, logs and temporary lock traffic and coalesces HEAD and ref 
   await vi.advanceTimersByTimeAsync(300);
   expect(f.paths).toHaveBeenCalledTimes(4);
   expect(f.changed).toHaveBeenLastCalledWith("/repo", true);
+  f.handles[6]?.change("config.worktree");
+  await vi.advanceTimersByTimeAsync(300);
+  expect(f.paths).toHaveBeenCalledTimes(4);
+  expect(f.changed).toHaveBeenLastCalledWith("/repo", false);
   f.watcher.dispose();
 });
 

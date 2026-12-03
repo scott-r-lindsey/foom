@@ -97,7 +97,7 @@ const gitNetworkSlots = new ProcessSlots(2);
 // reads share that one slot, even when validation uses Promise.all. At most two
 // reservations can wait on other services, leaving capacity for ordinary reads.
 const mutationSlots = new ProcessSlots(2);
-const reserved = new AsyncLocalStorage<{ slots: ProcessSlots; live: boolean }>();
+const reserved = new AsyncLocalStorage<{ slots: ProcessSlots; live: boolean; network: boolean }>();
 
 export function runGitProcess<T>(
   work: () => Promise<T>,
@@ -105,23 +105,34 @@ export function runGitProcess<T>(
   network = false,
 ): Promise<T> {
   const reservation = reserved.getStore();
-  if (reservation?.live) return reservation.slots.run(work, signal);
+  if (reservation?.live) {
+    if (network && !reservation.network)
+      return Promise.reject(new Error("Network Git requires a network mutation reservation"));
+    return reservation.slots.run(work, signal);
+  }
   const run = () => gitSlots.run(work, signal);
   return network ? gitNetworkSlots.run(run, signal) : run();
 }
 
-export function withGitMutation<T>(work: () => Promise<T>): Promise<T> {
+export function withGitMutation<T>(
+  work: () => Promise<T>,
+  { network = false }: { network?: boolean } = {},
+): Promise<T> {
   if (reserved.getStore()?.live) return work();
-  return mutationSlots.run(() =>
-    gitSlots.run(async () => {
-      const reservation = { slots: new ProcessSlots(1), live: true };
-      try {
-        return await reserved.run(reservation, work);
-      } finally {
-        reservation.live = false;
-        // A rejected Promise.all may leave sibling processes draining.
-        await reservation.slots.run(() => Promise.resolve());
-      }
-    }),
-  );
+  const mutate = () =>
+    mutationSlots.run(() =>
+      gitSlots.run(async () => {
+        const reservation = { slots: new ProcessSlots(1), live: true, network };
+        try {
+          return await reserved.run(reservation, work);
+        } finally {
+          reservation.live = false;
+          // A rejected Promise.all may leave sibling processes draining.
+          await reservation.slots.run(() => Promise.resolve());
+        }
+      }),
+    );
+  // Acquire permits in the same order as standalone network reads. Waiting for
+  // a network permit must not tie up a Git slot those reads might need.
+  return network ? gitNetworkSlots.run(mutate) : mutate();
 }

@@ -1,5 +1,10 @@
 import { expect, test, vi } from "vitest";
-import { gitSlots, forgeSlots } from "../../../src/main/process-spawns";
+import {
+  gitSlots,
+  forgeSlots,
+  runGitProcess,
+  withGitMutation,
+} from "../../../src/main/process-spawns";
 
 test("Git and forge slots bound concurrency and release capacity after cancellation and failure", async () => {
   const hold = Promise.withResolvers<boolean>();
@@ -20,6 +25,40 @@ test("Git and forge slots bound concurrency and release capacity after cancellat
   await expect(failed).rejects.toThrow("child failed");
   await Promise.all([...active, next]);
   expect(ran).toEqual([1, 2]);
+});
+
+test("network mutations waiting on background fetches leave Git slots for panel reads", async () => {
+  const release = Promise.withResolvers<undefined>();
+  const signal = new AbortController().signal;
+  const fetch = vi.fn(() => release.promise);
+  const background = Array.from({ length: 2 }, () => runGitProcess(fetch, signal, true));
+  const adopt = vi.fn(() => release.promise);
+  const adoptions = Array.from({ length: 2 }, () =>
+    withGitMutation(() => runGitProcess(adopt, signal, true), { network: true }),
+  );
+  const local = vi.fn(() => Promise.resolve());
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const panel = runGitProcess(local, signal);
+  try {
+    await vi.waitFor(() => {
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(local).toHaveBeenCalledOnce();
+    });
+    expect(adopt).not.toHaveBeenCalled();
+  } finally {
+    release.resolve(undefined);
+    await Promise.all([...background, ...adoptions, panel]);
+  }
+  expect(adopt).toHaveBeenCalledTimes(2);
+});
+
+test("a local mutation cannot start a network Git process", async () => {
+  const work = vi.fn(() => Promise.resolve());
+  const signal = new AbortController().signal;
+  await expect(withGitMutation(() => runGitProcess(work, signal, true))).rejects.toThrow(
+    "Network Git requires a network mutation reservation",
+  );
+  expect(work).not.toHaveBeenCalled();
 });
 
 test("debug counters contain only fixed spawn purposes", async () => {
