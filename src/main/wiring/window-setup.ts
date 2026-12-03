@@ -390,7 +390,7 @@ export function attachWindowSetup(
         ).state(undefined, true, true),
       agents: () => wiring.workspace.scanAgents(false),
       repositories: () => wiring.worktrees.listRepositories(),
-      worktrees: (repository) => wiring.workspace.worktrees(repository),
+      worktrees: (repository) => wiring.workspace.worktrees(repository, true),
       sessions: () =>
         wiring.workspace
           .snapshot()

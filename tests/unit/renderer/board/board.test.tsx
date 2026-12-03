@@ -1,5 +1,6 @@
 import { ApplicationError } from "../../../../src/shared/application-errors";
 import type { BoardCommand } from "../../../../src/shared/board-command";
+import type { BoardDecisions } from "../../../../src/shared/message-board";
 // @vitest-environment jsdom
 import { boardRows as sampleRows } from "../../../fixtures/board";
 import { act, cleanup, fireEvent, render, renderHook } from "@testing-library/react";
@@ -694,4 +695,70 @@ test("opens the local message board from the footer and restores the terminal ar
     await Promise.resolve();
   });
   expect(view.queryByRole("region", { name: "Message board" })).toBeNull();
+});
+
+test("reveals a placed decision preview by restoring the maximized board", async () => {
+  const [session] = sampleRows(Date.now());
+  if (!session) throw new Error("Missing sample session");
+  const source = createSampleSource([session]);
+  const snapshot: BoardDecisions = {
+    counts: { repo: 1 },
+    orchestrators: { [session.id]: "repo" },
+    questions: [
+      {
+        post: "review",
+        index: 0,
+        repository: "repo",
+        status: "open",
+        question: {
+          title: "Review the screenshot?",
+          options: [{ id: "approve", label: "Approve" }],
+          preview: { path: "review.png" },
+        },
+      },
+    ],
+  };
+  const openPreview = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const view = render(
+    <Board
+      source={{
+        ...source,
+        messageBoard: {
+          decisions: () => Promise.resolve(snapshot),
+          preview: () => Promise.resolve("data:image/png;base64,AA=="),
+          openPreview,
+          threads: vi.fn(),
+          read: vi.fn(),
+          post: vi.fn(),
+          resolve: vi.fn(),
+        },
+      }}
+    />,
+  );
+  const row = view.container.querySelector(".board-row");
+  if (!row) throw new Error("Missing session row");
+  await act(async () => {
+    fireEvent.click(row);
+    await Promise.resolve();
+  });
+  fireEvent.click(view.getByRole("button", { name: "Maximize tile" }));
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: "1 decision needed from you" }));
+    await Promise.resolve();
+  });
+  const open = view.getByRole("button", { name: "Open full-size preview of review.png" });
+  open.focus();
+  await act(async () => {
+    fireEvent.click(open);
+    await Promise.resolve();
+  });
+  expect(view.container.querySelector("[data-maximized=true]")).not.toBeNull();
+  await act(async () => {
+    fireEvent.click(open);
+    await Promise.resolve();
+  });
+  expect(openPreview).toHaveBeenCalledWith({ post: "review", index: 0 });
+  expect(view.container.querySelector("[data-maximized=true]")).toBeNull();
+  expect(document.activeElement).toBe(open);
+  expect(view.getByRole("dialog").hasAttribute("open")).toBe(true);
 });

@@ -67,6 +67,8 @@ activity rates never determine badge counts.
 
 Terminal view operations recheck current inventory when queued work executes.
 The validated `terminal:availability` notification carries terminal IDs in a batch.
+A host reset includes the main-owned launch version so a late reset cannot advance
+a row beyond its restored workspace snapshot.
 It revokes each ID locally on removal, before asynchronous inventory refresh, and
 suspends view work before shutdown. Preload acknowledges a subsequent ID-scoped
 flush after the current renderer turn; main validates sender, IDs and token and

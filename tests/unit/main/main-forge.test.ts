@@ -1,10 +1,26 @@
-import { forgeAvailable, forgeUi, forgeMock, mock, start } from "./main-fixture";
+import { forgeAvailable, forgeUi, forgeMock, mock, newWindow, start } from "./main-fixture";
 import type { WorkspaceTerminal } from "../../../src/shared/workspace";
 import { DEFAULT_SETTINGS } from "../../../src/main/setup/settings";
 
 import { join } from "node:path";
 
 import { expect, test, vi } from "vitest";
+
+test("a decision-only forge observation notifies each board without refreshing the workspace", async () => {
+  await start();
+  await newWindow();
+  await vi.waitFor(() => {
+    expect(mock.attachWorkspace).toHaveBeenCalledTimes(2);
+  });
+  mock.ipc.sendChanged.mockClear();
+  mock.workspace.refresh.mockClear();
+  forgeMock.open.mock.lastCall?.[2](null);
+  expect(mock.ipc.sendChanged.mock.calls).toEqual([
+    [true, { cause: "decisions" }],
+    [true, { cause: "decisions" }],
+  ]);
+  expect(mock.workspace.refresh).not.toHaveBeenCalled();
+});
 
 test("forge observations require registered, managed worktrees with matching branch and identity", async () => {
   const listRepositories = vi.fn(() => [{ path: "/repo", name: "Repo" }]);

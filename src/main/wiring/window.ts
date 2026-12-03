@@ -287,8 +287,10 @@ export async function buildWindow(
   );
   window.on("focus", () => {
     // A trusted dialog can return focus to a crashed board during quit.
-    if (!confirmations.consumeLocalFocusReturn() && !window.webContents.isCrashed())
+    if (!confirmations.consumeLocalFocusReturn() && !window.webContents.isCrashed()) {
+      wiring.worktrees.invalidateDisplay();
       wiring.workspace.refresh();
+    }
   });
   const windowScale = attachWindowScale(
     window,

@@ -36,11 +36,14 @@ test("an agent configures Foom in the config folder with validation and approval
     path.join(bin, "claude"),
     `#!/usr/bin/env node
 const { spawnSync } = require("node:child_process");
-const { readFileSync, writeFileSync } = require("node:fs");
+const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const args = process.argv.slice(2);
 if (args[0] === "--version") { console.log("2.1.300 (Claude Code)"); process.exit(0); }
 if (args[0] === "--help") { console.log("  --settings <file-or-json>  Load settings"); process.exit(0); }
-const theme = (value) => writeFileSync("themes/agent.json", JSON.stringify(value));
+const theme = (value) => {
+  mkdirSync("themes/agent", { recursive: true });
+  writeFileSync("themes/agent/theme.json", JSON.stringify(value));
+};
 writeFileSync(${JSON.stringify(path.join(root, "agent-cwd.txt"))}, process.cwd());
 process.stdout.write("FOOM_CONFIG_AGENT_READY\\r\\n");
 process.stdin.setRawMode(true);
@@ -112,7 +115,7 @@ process.stdin.on("data", (key) => {
   // 3. An invalid theme is rejected and the last good colors stay.
   await page.evaluate((id) => window.desktop.input(id, "i"), id);
   await sections.getByRole("button", { name: "Foom config", exact: true }).click();
-  const rejected = problems.getByRole("listitem").filter({ hasText: "themes/agent.json" });
+  const rejected = problems.getByRole("listitem").filter({ hasText: "themes/agent/theme.json" });
   await expect(rejected).toContainText("$.colors.accent: not-a-color");
   const catalog = await settings.evaluate(() => window.desktop.listThemes());
   assert.equal(
@@ -175,7 +178,7 @@ process.stdin.on("data", (key) => {
   // 5. A fixed theme clears its rejection; Foom never made the folder a git repository.
   await page.evaluate((id) => window.desktop.input(id, "g"), id);
   await expect
-    .poll(() => readFile(path.join(folder, "themes/agent.json"), "utf8"))
+    .poll(() => readFile(path.join(folder, "themes/agent/theme.json"), "utf8"))
     .toBe(JSON.stringify(good));
   await expect(
     reopened
@@ -424,11 +427,13 @@ test("fresh profiles adopt shared config without resetting a running profile", {
     "hooks: on → off",
   );
   // Wait for A's real scanner to process a later event before checking its theme.
-  await writeFile(path.join(home, ".foom", "config", "themes", "barrier.json"), "{}");
+  const barrier = path.join(home, ".foom", "config", "themes", "barrier");
+  await mkdir(barrier, { recursive: true });
+  await writeFile(path.join(barrier, "theme.json"), "{}");
   await expect
     .poll(async () =>
       (await pageA.evaluate(() => window.desktop.configStatus())).rejected.some(
-        (entry) => entry.file === "themes/barrier.json",
+        (entry) => entry.file === "themes/barrier/theme.json",
       ),
     )
     .toBe(true);

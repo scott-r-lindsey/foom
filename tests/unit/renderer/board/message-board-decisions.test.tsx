@@ -58,7 +58,10 @@ function subscription() {
   };
 }
 
-function setup(preview: MessageBoardApi["preview"] = vi.fn(() => Promise.resolve(null))) {
+function setup(
+  preview: MessageBoardApi["preview"] = vi.fn(() => Promise.resolve(null)),
+  openPreview?: MessageBoardApi["openPreview"],
+) {
   vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (
     this: HTMLDialogElement,
   ) {
@@ -80,6 +83,7 @@ function setup(preview: MessageBoardApi["preview"] = vi.fn(() => Promise.resolve
     decisions,
     answer,
     preview,
+    ...(openPreview ? { openPreview } : {}),
     threads: vi.fn(),
     read: vi.fn(),
     post: vi.fn(),
@@ -156,6 +160,33 @@ it("the decisions stepper has no artwork when board artwork is active", async ()
   const dialog = await view.findByRole("dialog");
   expect(dialog.querySelector("[data-theme-art]")).toBeNull();
   expect(dialog.outerHTML).not.toContain("foom-theme:");
+});
+
+it("keeps the current draft and lets the user retry a failed preview open", async () => {
+  const pending = Promise.withResolvers<boolean>();
+  const open = vi
+    .fn<NonNullable<MessageBoardApi["openPreview"]>>()
+    .mockReturnValueOnce(pending.promise)
+    .mockRejectedValueOnce(new Error("file moved"))
+    .mockResolvedValueOnce(true);
+  const h = setup(() => Promise.resolve("data:image/png;base64,AA=="), open);
+  const button = await h.findByRole("button", { name: "Open full-size preview of file.html" });
+  const other = h.getByLabelText("Other answer");
+  fireEvent.change(other, { target: { value: "Keep the draft" } });
+  button.focus();
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(open).toHaveBeenCalledExactlyOnceWith({ post: "one", index: 0 });
+  pending.resolve(false);
+  expect((await h.findByRole("alert")).textContent).toBe("Unable to open preview.");
+  await act(() => fireEvent.click(button));
+  expect((await h.findByRole("alert")).textContent).toBe("Unable to open preview.");
+  await act(() => fireEvent.click(button));
+  expect(h.queryByRole("alert")).toBeNull();
+  expect(document.activeElement).toBe(button);
+  expect(other).toHaveProperty("value", "Keep the draft");
+  expect(h.getByRole("dialog").hasAttribute("open")).toBe(true);
+  expect(h.close).not.toHaveBeenCalled();
 });
 
 it("reviews choices, keeps Skip pending and retries the same atomic submission", async () => {

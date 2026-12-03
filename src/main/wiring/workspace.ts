@@ -10,12 +10,18 @@ import { setupOffers } from "../agents/setup-offers";
 import { ForgeTracking } from "../control/forge-tracking";
 import { ControlRuntime } from "../control/runtime";
 import { VerdictLog } from "../evaluator/verdict-log";
-import { decisionPreview, previewBackend } from "../previews/control-backend";
+import {
+  decisionPreview,
+  decisionPreviewPlacement,
+  previewBackend,
+  resolveDecisionDocument,
+} from "../previews/control-backend";
 import { buildLaunchEnvironment, inheritedEnvironment } from "../setup/environment";
 import { attachTerminal } from "../terminals/terminal-ipc";
 import { InventoryWatch } from "../workspace/inventory-watch";
 import { SessionStore } from "../workspace/session-store";
 import { Workspace } from "../workspace/workspace";
+import type { SidebarChange } from "../../shared/workspace";
 import type { ApplicationWiring } from "./application-wiring";
 
 export async function initializeWorkspace(
@@ -108,6 +114,17 @@ export async function initializeWorkspace(
     }
     let controlRuntime: ControlRuntime | undefined;
     const renderDecisionPreview = decisionPreview();
+    const placeDecisionPreview = decisionPreviewPlacement(
+      wiring.previewHosts,
+      wiring.previewPlacements,
+    );
+    const notifyWindows = (localOnly?: boolean, change?: SidebarChange) => {
+      for (const entry of wiring.windows.values())
+        entry.workspaceIpc.sendChanged(localOnly, change);
+      if (change && change.cause !== "git") return;
+      const contents = wiring.settingsEntry?.window.webContents;
+      if (contents && !contents.isDestroyed()) contents.send("workspace:changed");
+    };
     const forge = await ForgeTracking.open(
       app.getPath("userData"),
       async (tree, orchestrator) => {
@@ -128,16 +145,19 @@ export async function initializeWorkspace(
           (orchestrator && !owned.managed) ||
           (wiring.worktrees.reviewBranch(tree.repository, tree.path) ?? owned.branch) !==
             tree.branch ||
-          (await wiring.worktrees.launchIdentity(tree.repository, tree.path)) !== tree.identity
+          (await wiring.worktrees.launchIdentity(tree.repository, tree.path, "forge")) !==
+            tree.identity
         )
           return undefined;
         const remote = await wiring.worktrees.forgeRemote(tree.repository);
         return remote && owned.head ? { remote, head: owned.head } : undefined;
       },
-      () => {
+      (tree) => {
         controlRuntime?.board?.observe();
         controlRuntime?.service.boardChanged();
-        wiring.workspace.refresh();
+        if (tree) wiring.workspace.forgeChanged(tree.repository, tree.path);
+        else if (tree === null) notifyWindows(true, { cause: "decisions" });
+        else wiring.workspace.refresh();
       },
       wiring.forgeRuntime.provider,
       async (id) => {
@@ -211,9 +231,15 @@ export async function initializeWorkspace(
       hosts,
       worktrees: wiring.worktrees,
       watcher: new InventoryWatch(
-        (repository) => wiring.worktrees.watchPaths(repository),
-        () => {
-          wiring.workspace.refresh();
+        (repository, common) => wiring.worktrees.watchPaths(repository, common),
+        (repository, refsOnly) => {
+          wiring.worktrees.invalidateDisplay(repository, refsOnly);
+          wiring.workspace.refresh(repository);
+        },
+        undefined,
+        (repository, refsOnly) => {
+          wiring.worktrees.invalidateDisplay(repository, refsOnly);
+          wiring.workspace.invalidateInventory(repository);
         },
       ),
       terminals: wiring.terminals,
@@ -281,16 +307,22 @@ export async function initializeWorkspace(
               const pr = forge?.readDecision(repository, number, after);
               return pr && { headSha: pr.headSha, checks: pr.requiredChecks };
             },
-            preview: async (preview) => {
+            preview: async (preview, windowId) => {
               const repo = wiring.worktrees
                 .listRepositories()
                 .find((row) => locationId(row.path) === preview.repository);
               if (!repo) return null;
-              if (preview.relativeTo === "repository")
-                return renderDecisionPreview(repo.path, preview.path);
-              const worktrees = await wiring.worktrees.listWorktrees(repo.path).catch(() => []);
-              const worktree = worktrees.find((row) => locationId(row.path) === preview.worktree);
-              return worktree ? renderDecisionPreview(worktree.path, preview.path) : null;
+              const root =
+                preview.relativeTo === "repository"
+                  ? repo.path
+                  : (await wiring.worktrees.listWorktrees(repo.path).catch(() => [])).find(
+                      (row) => locationId(row.path) === preview.worktree,
+                    )?.path;
+              if (!root) return null;
+              if (windowId === undefined) return renderDecisionPreview(root, preview.path);
+              const document = await resolveDecisionDocument(root, preview.path);
+              if (!document) return null;
+              return placeDecisionPreview(windowId, document.root, document.relative);
             },
           },
           wiring.workspace.dispatcherHost,
@@ -331,10 +363,9 @@ export async function initializeWorkspace(
           throw error;
         }
       },
-      onChange: (localOnly) => {
-        for (const entry of wiring.windows.values()) entry.workspaceIpc.sendChanged(localOnly);
-        const contents = wiring.settingsEntry?.window.webContents;
-        if (contents && !contents.isDestroyed()) contents.send("workspace:changed");
+      onChange: (localOnly, change) => {
+        notifyWindows(localOnly, change);
+        if (change?.cause === "forge") return;
         for (const host of wiring.previewHosts.values())
           void host.reconcile().catch(() => {
             console.warn("Unable to reconcile previews");

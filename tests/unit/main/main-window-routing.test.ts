@@ -408,7 +408,7 @@ test("terminal clipboard permission reads the current copy-on-select preference"
   expect(mock.copyOnSelect()).toBe(false);
 });
 
-test("install recipes stay in Settings and native exit refreshes their rows once", async () => {
+test("install recipes stay with their owner and native exit refreshes their rows once", async () => {
   await start();
   const off = vi.fn();
   mock.terminals.onExit.mockReturnValue(off);
@@ -426,6 +426,15 @@ test("install recipes stay in Settings and native exit refreshes their rows once
   expect(mock.window.webContents.send).not.toHaveBeenCalledWith("app-menu:session", "recipe");
   mock.workspace.isSettingsTerminal.mockImplementation((id) => id === "recipe");
   expect(mock.allowView(mock.window.webContents, "recipe")).toBe(true);
+  expect(mock.ownsInitialRecipe("recipe")).toBe(true);
+  expect(mock.ownsInitialRecipe("unregistered")).toBe(false);
+  await newWindow();
+  const addedBoard = mock.instances[1];
+  const registration = mock.terminals.addWindow.mock.calls.find(
+    ([window]) => window === addedBoard,
+  );
+  expect(registration?.[1]("recipe")).toBe(false);
+  expect(mock.allowView(addedBoard?.webContents, "recipe")).toBe(false);
   const listener = mock.terminals.onExit.mock.calls.at(-1)?.[0];
   listener?.("other", 0);
   expect(finished).not.toHaveBeenCalled();

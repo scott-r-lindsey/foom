@@ -271,6 +271,15 @@ before its clicks, including opaque row IDs, readiness, geometry revisions,
 button rectangles and native focus/bounds. These observations grant no consent,
 add no input retries or waits, and retain no disclosure or terminal content.
 
+## Decision pill diagnostics (#1434)
+
+Set `FOOM_DECISION_TRACE=1` on the Electron test runner to add two records to
+the decision scenario's JUnit report. `Document preview` records the pill's
+pointer events, decision query results, offscreen capture and final dialog state.
+`Decision subject` records the requested forge revision, poll result, decision
+status returned to the dialog and whether the option was disabled. Times are in
+milliseconds. The fixture uses its normal input, query and capture paths.
+
 ## Preview navigation focus ordering (#1133)
 
 The user-clicked preview navigation and stuck handoff cases record a test-only

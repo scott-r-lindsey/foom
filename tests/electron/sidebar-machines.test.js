@@ -892,12 +892,14 @@ wait();`,
   const themeFolder = path.join(
     await app.evaluate(({ app }) => app.getPath("home")),
     ".foom/config/themes",
+    "badge-header",
   );
+  await mkdir(themeFolder, { recursive: true });
   await require("sharp")({ create: { width: 8, height: 8, channels: 3, background: "#999999" } })
     .png()
     .toFile(path.join(themeFolder, "badge-header.png"));
   await writeFile(
-    path.join(themeFolder, "badge-header.json"),
+    path.join(themeFolder, "theme.json"),
     JSON.stringify({
       ...interfaceThemes["eclipse-dark"],
       version: 2,
@@ -910,7 +912,7 @@ wait();`,
       images: { "tile-header": { file: "badge-header.png" } },
     }),
   );
-  const badgeTheme = "user:badge-header.json";
+  const badgeTheme = "user:badge-header";
   const offeredDigest = () =>
     page.evaluate(
       async (id) =>

@@ -1163,7 +1163,14 @@ test("reports quiet, input, exit and removal for owned terminals and grants main
     expect(events.onRemoved).toHaveBeenCalledWith(id);
     expect(control.owns(id)).toBe(false);
     expect(window.webContents.send).toHaveBeenCalledWith("terminal:availability", [id], false);
-    const internalId = await control.create(spec);
+    const internalId = await control.create({ ...spec, launchVersion: 3 });
+    expect(window.webContents.send).toHaveBeenCalledWith(
+      "terminal:availability",
+      [internalId],
+      true,
+      true,
+      3,
+    );
     await control.kill(internalId);
     expect(control.owns(internalId)).toBe(false);
     expect(events.onRemoved).not.toHaveBeenCalledWith(internalId);

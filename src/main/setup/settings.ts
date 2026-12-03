@@ -1,5 +1,6 @@
 import { verifyArgumentBaseline } from "../../shared/providers/arguments";
 import { isDeepStrictEqual } from "node:util";
+import { validThemeFolder } from "../../shared/theme-validation";
 import type { ThemeApproval } from "../../shared/theme-bitmap";
 import { parseAgentDefaults as parseStoredAgentDefaults } from "../../shared/providers/arguments";
 import { agentPermissionLevel } from "../../shared/agent-permission-arguments";
@@ -400,10 +401,14 @@ export class SettingsStore {
           const themes = state["themeDigests"];
           if (record(themes)) {
             const kept: Record<string, ThemeApproval> = {};
-            for (const [file, value] of Object.entries(themes).slice(0, MAX_THEME_DIGESTS)) {
-              if (!/^themes\/[^/]{1,200}$/.test(file)) continue;
+            let count = 0;
+            for (const [file, value] of Object.entries(themes)) {
+              if (!file.startsWith("themes/") || !validThemeFolder(file.slice("themes/".length)))
+                continue;
               const approval = parseThemeApproval(value);
-              if (approval) kept[file] = approval;
+              if (!approval) continue;
+              kept[file] = approval;
+              if (++count === MAX_THEME_DIGESTS) break;
             }
             store.themeDigests = kept;
           }

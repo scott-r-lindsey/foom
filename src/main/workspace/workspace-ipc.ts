@@ -1,3 +1,4 @@
+import type { SidebarChange } from "../../shared/workspace";
 import { LaunchFailure } from "../../shared/launch-failure";
 import {
   isCopyableErrorId,
@@ -289,7 +290,7 @@ export function attachWorkspace(
 ): {
   sendExecution(event: ExecutionTransition): void;
   sendState(state: TerminalState): void;
-  sendChanged(localOnly?: boolean): void;
+  sendChanged(localOnly?: boolean, change?: SidebarChange): void;
   dispose(): void;
 } {
   const disposeAgents = attachAgentSettings(
@@ -627,6 +628,7 @@ export function attachWorkspace(
       (...args) => {
         if (args.length !== 2 || typeof args[0] !== "string")
           throw new Error("Invalid board request");
+        if (args[0] === "open-preview") return workspace.messageBoard(args[0], args[1], window.id);
         return workspace.messageBoard(args[0], args[1]);
       },
     ],
@@ -737,9 +739,10 @@ export function attachWorkspace(
       if (!contents.isDestroyed() && contents.mainFrame.url === APP_URL && owns(event.terminalId))
         contents.send("agent:execution", event);
     },
-    sendChanged(localOnly) {
+    sendChanged(localOnly, change) {
       if (!contents.isDestroyed() && contents.mainFrame.url === APP_URL) {
-        if (localOnly === true) contents.send("workspace:changed", true);
+        if (change) contents.send("workspace:changed", localOnly === true, change);
+        else if (localOnly === true) contents.send("workspace:changed", true);
         else contents.send("workspace:changed");
       }
     },

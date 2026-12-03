@@ -689,12 +689,12 @@ test("attaching Foom config moves agent-editable values out of the profile exact
   const reopened = await SettingsStore.open(dir);
   expect(reopened.legacyConfig()).toBeUndefined();
   expect(reopened.configDigest()).toBe("a".repeat(64));
-  // Theme baselines persist per file, and only valid entries survive a reopen.
-  await reopened.setThemeDigest("themes/mine.json", "b".repeat(64));
-  await reopened.setThemeDigest("themes/mine.json", "b".repeat(64));
-  expect((await SettingsStore.open(dir)).themeDigest("themes/mine.json")).toBe("b".repeat(64));
-  await reopened.setThemeDigest("themes/mine.json", null);
-  expect((await SettingsStore.open(dir)).themeDigest("themes/mine.json")).toBeNull();
+  // Theme baselines persist per folder, and only valid entries survive a reopen.
+  await reopened.setThemeDigest("themes/mine", "b".repeat(64));
+  await reopened.setThemeDigest("themes/mine", "b".repeat(64));
+  expect((await SettingsStore.open(dir)).themeDigest("themes/mine")).toBe("b".repeat(64));
+  await reopened.setThemeDigest("themes/mine", null);
+  expect((await SettingsStore.open(dir)).themeDigest("themes/mine")).toBeNull();
   const bitmapApproval = {
     decoded: true as const,
     digest: "a".repeat(64),
@@ -703,23 +703,23 @@ test("attaching Foom config moves agent-editable values out of the profile exact
   };
   const paletteApproval = { paletteDigest: "d".repeat(64) };
   await reopened.setConfigBaseline("a".repeat(64), '{"kind":"settings"}', {
-    file: "themes/art.json",
+    file: "themes/art",
     digest: paletteApproval,
   });
-  expect((await SettingsStore.open(dir)).themeDigest("themes/art.json")).toEqual(paletteApproval);
+  expect((await SettingsStore.open(dir)).themeDigest("themes/art")).toEqual(paletteApproval);
   const raw = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
   await writeFile(
     file,
     JSON.stringify({
       ...raw,
       themeDigests: {
-        "themes/ok.json": "c".repeat(64),
-        "themes/art.json": bitmapApproval,
-        "themes/bad-palette.json": { paletteDigest: "not-a-hash" },
-        "themes/extra-palette.json": { ...paletteApproval, extra: true },
-        "themes/bad-assets.json": { ...bitmapApproval, sources: { sidebar: "not-a-hash" } },
-        "themes/bad-slot.json": { ...bitmapApproval, sources: { terminal: "a".repeat(64) } },
-        "themes/old-bitmap.json": {
+        "themes/ok": "c".repeat(64),
+        "themes/art": bitmapApproval,
+        "themes/bad-palette": { paletteDigest: "not-a-hash" },
+        "themes/extra-palette": { ...paletteApproval, extra: true },
+        "themes/bad-assets": { ...bitmapApproval, sources: { sidebar: "not-a-hash" } },
+        "themes/bad-slot": { ...bitmapApproval, sources: { terminal: "a".repeat(64) } },
+        "themes/old-bitmap": {
           digest: bitmapApproval.digest,
           jsonDigest: bitmapApproval.jsonDigest,
           sources: bitmapApproval.sources,
@@ -731,13 +731,13 @@ test("attaching Foom config moves agent-editable values out of the profile exact
     }),
   );
   const filtered = await SettingsStore.open(dir);
-  expect(filtered.themeDigest("themes/ok.json")).toBe("c".repeat(64));
-  expect(filtered.themeDigest("themes/art.json")).toBe(bitmapApproval.jsonDigest);
-  expect(filtered.themeDigest("themes/bad-palette.json")).toBeNull();
-  expect(filtered.themeDigest("themes/extra-palette.json")).toBeNull();
-  expect(filtered.themeDigest("themes/bad-assets.json")).toBeNull();
-  expect(filtered.themeDigest("themes/bad-slot.json")).toBeNull();
-  expect(filtered.themeDigest("themes/old-bitmap.json")).toBeNull();
+  expect(filtered.themeDigest("themes/ok")).toBe("c".repeat(64));
+  expect(filtered.themeDigest("themes/art")).toBe(bitmapApproval.jsonDigest);
+  expect(filtered.themeDigest("themes/bad-palette")).toBeNull();
+  expect(filtered.themeDigest("themes/extra-palette")).toBeNull();
+  expect(filtered.themeDigest("themes/bad-assets")).toBeNull();
+  expect(filtered.themeDigest("themes/bad-slot")).toBeNull();
+  expect(filtered.themeDigest("themes/old-bitmap")).toBeNull();
   // Plugin approvals were removed in #539; their old digests are dropped.
   expect(filtered.themeDigest("agents/old.json")).toBeNull();
   expect(filtered.themeDigest("../x")).toBeNull();
@@ -1207,7 +1207,7 @@ test.each([
   [{}, "follow"],
   [{ interfaceTheme: "follow" }, "follow"],
   [{ interfaceTheme: "moonlight", colorMode: "dark" }, "moonlight"],
-  [{ interfaceTheme: "user:custom.json", colorMode: "light" }, "user:custom.json"],
+  [{ interfaceTheme: "user:custom", colorMode: "light" }, "user:custom"],
   [{ interfaceTheme: interfaceThemes.graphite, colorMode: "light" }, interfaceThemes.graphite],
 ])(
   "migrates profile appearance %j and never stores the retired mode",
@@ -1463,4 +1463,29 @@ test("concurrent permission edits cannot commit a scope the profile parser rejec
     "fixture-overflow",
     level,
   );
+});
+
+test("legacy flat approvals leave room for folder approvals when a profile reopens", async () => {
+  const dir = await directory();
+  const themeDigests = Object.fromEntries(
+    Array.from({ length: 100 }, (_, index) => [`themes/old-${String(index)}.json`, "a".repeat(64)]),
+  );
+  const existing = { paletteDigest: "b".repeat(64) };
+  await writeFile(
+    path.join(dir, "settings.json"),
+    JSON.stringify({
+      version: 2,
+      settings: {},
+      themeDigests: { ...themeDigests, "themes/existing": existing },
+    }),
+  );
+  const store = await SettingsStore.open(dir);
+  const approved = { paletteDigest: "c".repeat(64) };
+  const config = JSON.stringify({ kind: "settings", interfaceTheme: "user:sky" });
+  await store.setConfigBaseline("d".repeat(64), config, { file: "themes/sky", digest: approved });
+  const reopened = await SettingsStore.open(dir);
+  expect(reopened.configText()).toBe(config);
+  expect(reopened.themeDigest("themes/sky")).toEqual(approved);
+  expect(reopened.themeDigest("themes/existing")).toEqual(existing);
+  expect(reopened.themeDigest("themes/old-0.json")).toBeNull();
 });

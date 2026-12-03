@@ -31,7 +31,7 @@ const mock = vi.hoisted(() => ({
   changed: undefined as ((localOnly?: boolean) => void) | undefined,
   exit: undefined as ((id: string, code: number) => void) | undefined,
   availability: undefined as
-    | ((id: string, available: boolean, reset?: boolean) => void)
+    | ((id: string, available: boolean, reset?: boolean, launchVersion?: number) => void)
     | undefined,
   activity: undefined as ((batch: TerminalActivity[]) => void) | undefined,
   workspace: vi.fn<() => Promise<WorkspaceSnapshot>>(),
@@ -229,7 +229,7 @@ beforeEach(() => {
         return mock.off;
       },
       onTerminalAvailability: (
-        listener: (id: string, available: boolean, reset?: boolean) => void,
+        listener: (id: string, available: boolean, reset?: boolean, launchVersion?: number) => void,
       ) => {
         mock.availability = listener;
         return mock.off;

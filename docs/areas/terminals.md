@@ -333,12 +333,14 @@ inside ASAR, independently of the unpacked catalog; missing or malformed revisio
 are refused. Both compressed and expanded hashes and sizes are checked before
 upload. Missing or mismatched artifacts fail closed. Bootstrap rechecks uname on
 every connection, including reconnects, before touching the cache or uploading.
-Main retains one content-addressed artifact verification, sharing its expanded
-and upload buffers across connections. Every request still rereads bounded,
-non-symlink artifact and manifest files and hashes their current contents along
-with the expected revision and compression mode. Only identical content reuses
-verification; changed bytes or metadata are fully verified again, and failures
-are not retained. Paths and timestamps never establish artifact trust.
+One worker serializes artifact reads, hashing, and compression or expansion. Every
+request rereads and hashes the bounded, non-symlink artifact and manifest files.
+An identical content key, including the expected revision and compression mode,
+reuses the completed verification. Main retains one verified upload and its
+metadata per supported platform and architecture. The worker hashes expanded
+bytes as they stream. Changed bytes or metadata are fully verified again, and
+failures never populate the cache. Paths and timestamps never establish artifact
+trust.
 
 For native development, `node scripts/build-remote-host.mjs` with Node 24 on
 Linux/macOS produces `build/remote-host/foom-host`, `foom-host.gz` and

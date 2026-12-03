@@ -93,8 +93,8 @@ export function createSetupSource(
               ...(row.exitCode === undefined ? {} : { code: row.exitCode }),
             });
         };
-        const off = desktop.onWorkspaceChange(() => {
-          void refresh();
+        const off = desktop.onWorkspaceChange((_localOnly, change) => {
+          if (!change || change.cause === "git") void refresh();
         });
         const offExit = desktop.onExit((exitedId, code) => {
           if (exitedId !== id || !active) return;

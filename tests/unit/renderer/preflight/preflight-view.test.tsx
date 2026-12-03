@@ -457,7 +457,7 @@ test("appearance applies at once, follows shortcuts from main, and stays within 
     themes: {
       interface: [
         {
-          id: "user:personal.json" as const,
+          id: "user:personal" as const,
           theme: { ...interfaceThemes["eclipse-dark"], name: "Personal" },
           digest,
         },
@@ -474,7 +474,7 @@ test("appearance applies at once, follows shortcuts from main, and stays within 
   expect(source.save).toHaveBeenCalledWith({ interfaceTheme: "eclipse-dark" });
   fireEvent.click(screen.getByRole("button", { name: /^Theme / }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Personal" }));
-  expect(source.save).toHaveBeenLastCalledWith({ interfaceTheme: "user:personal.json" }, digest);
+  expect(source.save).toHaveBeenLastCalledWith({ interfaceTheme: "user:personal" }, digest);
   fireEvent.click(button("Larger"));
   expect(source.save).toHaveBeenLastCalledWith({ interfaceScale: 300 });
   expect(screen.getByText("300%")).toBeTruthy();

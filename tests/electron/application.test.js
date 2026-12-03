@@ -7,13 +7,156 @@ const { readFile, mkdir, mkdtemp, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  approvalPage,
   evaluateSettings,
   assertAccessible,
   boardPage,
+  fixtureCleanup,
   launchApp,
   launchCheckoutShell,
   removeAfterApps,
 } = require("./harness.js");
+
+test("closed output pipes leave the control API responsive without a main error dialog", {
+  timeout: deadline(45_000),
+}, async (context) => {
+  const app = await launchApp(context, { fixture: "repository" });
+  const page = await boardPage(app);
+  const repository = await page.evaluate(
+    async () => (await window.desktop.workspace()).repositories[0].path,
+  );
+  const profile = await app.evaluate(({ app, dialog }) => {
+    globalThis.outputErrorDialogs = [];
+    dialog.showErrorBox = (title) => globalThis.outputErrorDialogs.push(title);
+    return app.getPath("userData");
+  });
+  const child = app.process();
+  await Promise.all(
+    [child.stdout, child.stderr].map(
+      (pipe) =>
+        new Promise((resolve) => {
+          pipe.once("close", resolve);
+          pipe.destroy();
+        }),
+    ),
+  );
+
+  const errors = await app.evaluate(async () => {
+    // Exercise the same console path as the host warning, then confirm both
+    // descriptors really lost their readers. Callbacks observe individual writes.
+    console.warn("Fixture host warning");
+    console.info("Fixture host information");
+    return Promise.all(
+      [process.stdout, process.stderr].map(
+        (stream) =>
+          new Promise((resolve) =>
+            stream.write("Fixture diagnostic\n", (error) => resolve(error?.code)),
+          ),
+      ),
+    );
+  });
+  for (const code of errors) assert.equal(typeof code, "string", "closed descriptor write failed");
+  await app.evaluate(() => console.warn("Repeated fixture host warning"));
+  // Pair an actual read-only CLI and complete whoami and sessions over HTTP.
+  await require("./cli-checks.js").assertCliPairing(
+    context,
+    path.join(__dirname, "../../build/console", process.platform === "win32" ? "foom.exe" : "foom"),
+    profile,
+    repository,
+    () => approvalPage(app),
+  );
+  assert.deepEqual(await app.evaluate(() => globalThis.outputErrorDialogs), []);
+});
+
+test("closed stderr PTY leaves the board responsive without a main error dialog", {
+  skip: process.platform !== "linux" && "Linux returns EIO after the PTY master closes",
+  timeout: deadline(45_000),
+}, async (context) => {
+  const { constants } = require("node:fs");
+  const { open } = require("node:fs/promises");
+  const { spawn } = require("node:child_process");
+  const { once } = require("node:events");
+  const { isolatedEnvironment } = require("./agent-isolation.js");
+  const { fixtureEnvironment } = require("../helpers/environment.js");
+  const { electronLaunch } = require("./display-isolation.js");
+  const cleanup = fixtureCleanup(context);
+  const home = await mkdtemp(path.join(tmpdir(), "foom-stderr-pty-"));
+  removeAfterApps(context, home);
+  const profile = path.join(home, "profile");
+  await mkdir(profile);
+  await writeFile(
+    path.join(profile, "settings.json"),
+    JSON.stringify({
+      version: 1,
+      settings: { setupComplete: true, checkForUpdates: false },
+    }),
+  );
+  const probes = path.join(home, "probes.log");
+  await writeFile(probes, "");
+  cleanup.probeLogs.push(probes);
+  cleanup.audit = await require("./process-audit.js").auditProcesses(context);
+  cleanup.audit.forbidAgentsOutside(cleanup.directories);
+  const { args, env } = electronLaunch({
+    args: [
+      "-r",
+      require.resolve("./stderr-pty-fixture.js"),
+      path.join(__dirname, "../.."),
+      `--user-data-dir=${profile}`,
+      "--mute-audio",
+      "--disable-gpu",
+    ],
+    env: { ...fixtureEnvironment(), HOME: home, ...(await isolatedEnvironment(home)) },
+  });
+  // Playwright always launches Electron on pipes. Pass a fresh slave as fd 2.
+  const holder = spawn(
+    "/usr/bin/python3",
+    [
+      "-c",
+      [
+        "import os, sys",
+        "master, slave = os.openpty()",
+        "print(os.ttyname(slave), flush=True)",
+        "sys.stdin.buffer.read()",
+      ].join("\n"),
+    ],
+    { env, stdio: ["pipe", "pipe", "inherit"] },
+  );
+  const holderExited = once(holder, "exit");
+  let child;
+  let exited;
+  cleanup.apps.push(async () => {
+    holder.stdin.end();
+    if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await Promise.all([exited, holderExited]);
+  });
+  const [slavePath] = await once(holder.stdout, "data");
+  const slave = await open(slavePath.toString().trim(), constants.O_WRONLY | constants.O_NOCTTY);
+  try {
+    child = spawn(require("electron"), args, { env, stdio: ["pipe", "pipe", slave.fd] });
+    exited = once(child, "exit");
+  } finally {
+    await slave.close();
+  }
+  cleanup.audit.add(child.pid);
+  const output = [];
+  const lines = require("node:readline").createInterface({ input: child.stdout });
+  for await (const line of lines) {
+    if (line === "close PTY") {
+      holder.stdin.end();
+      assert.deepEqual(await holderExited, [0, null]);
+      child.stdin.end("closed\n");
+    } else {
+      output.push(line);
+    }
+  }
+  assert.deepEqual(await exited, [0, null], output.join("\n"));
+  assert.deepEqual(JSON.parse(output.at(-1)), {
+    tty: true,
+    code: "EIO",
+    terminals: 0,
+    dialogs: [],
+  });
+});
 
 test("shared board startup restores a native-hidden CDP-visible board and delivers frames", {
   timeout: deadline(45_000),
@@ -351,8 +494,10 @@ test("About and launch replay keep Eclipse Dark while the board and legal dialog
   for (const base of ["dark", "light"]) {
     const theme = interfaceThemes[`eclipse-${base}`];
     const ink = base === "dark" ? "#ddf5ff" : "#18252f";
+    const folder = path.join(home, ".foom/config/themes", `art-${base}`);
+    await mkdir(folder, { recursive: true });
     await writeFile(
-      path.join(home, ".foom/config/themes", `art-${base}.json`),
+      path.join(folder, "theme.json"),
       JSON.stringify({
         ...theme,
         version: 2,
@@ -443,8 +588,8 @@ test("About and launch replay keep Eclipse Dark while the board and legal dialog
   for (const [id, background] of [
     ["eclipse-dark", "rgb(5, 4, 10)"],
     ["eclipse-light", "rgb(243, 240, 250)"],
-    ["user:art-dark.json", "rgb(5, 4, 10)"],
-    ["user:art-light.json", "rgb(243, 240, 250)"],
+    ["user:art-dark", "rgb(5, 4, 10)"],
+    ["user:art-light", "rgb(243, 240, 250)"],
     ["follow", "rgb(243, 240, 250)"],
   ]) {
     await select(id, background);

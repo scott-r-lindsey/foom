@@ -7,6 +7,8 @@ in production until phases B–D migrate them.
 
 Decided implementation and security rules for this area. Read the [file map](../map.md) to locate related owners. User-visible rules: [behavior](../behavior/tiles.md).
 
+Forge status changes carry the repository, worktree, publication generation and current PR summary to every board window. A window updates the matching checkout immediately and preserves newer deltas when an older inventory finishes. A numeric PR observation for a decision wakes board subscribers in every window so the dialog can read its current status. Neither update requests inventory or host scans. Structural refreshes join the active inventory read. If membership changes during that read, main discards it and reads the latest generation before publishing.
+
 Main sidebar inventory and command dispatch live in `main/workspace/sidebar-commands.ts`; `workspace-context.ts` owns shared snapshots, refresh and owner lifecycle behind the public Workspace facade.
 
 ## Board
@@ -109,7 +111,9 @@ The live source discards execution, verdict, exit and activity evidence after a
 successful Close and when inventory removes a previously listed session. Events
 waiting for their first inventory are retained for at most 256 session IDs,
 evicting the oldest pending ID first. Unrelated or delayed inventories preserve
-that pending evidence; host-reset and launch-version ordering remain authoritative.
+that pending evidence. A snapshot that advances a known launch clears the previous
+launch’s cached exit and verdict. A later reset for the same version preserves
+evidence already received for the replacement.
 Each controller retains exit and availability evidence only for its active,
 pending or suspended selection, pruning prior selections when it switches.
 
@@ -150,9 +154,14 @@ The first board opens the bundled manual after setup, with no terminal running. 
 Main's inventory watcher derives the common Git directory with `rev-parse`, validates
 its canonical path, and watches metadata directories for `HEAD`, `packed-refs`,
 `refs/heads` (including nested branch names) and linked `worktrees` metadata.
-Directory watches survive Git's atomic file replacements. Events debounce for
-300 ms with a one-second maximum wait, rebuild the directory subscriptions and
-reuse `workspace:changed`. The maximum wait prevents continuous rename events
+Directory watches survive Git's atomic file replacements.
+Directory discovery repeats after the initial handles are installed so newly
+created Git administration directories receive watches too. Events debounce for
+300 ms with a one-second maximum wait and invalidate the affected repository
+before publishing `workspace:changed`. Ref and worktree directory changes
+rebuild subscriptions. HEAD, packed refs, worktree locks and changes to shared
+or per-worktree Git config refresh the snapshot directly. Index locks, fetch bookkeeping and reflogs do
+not describe branch membership and do not trigger a sidebar refresh. The maximum wait prevents continuous rename events
 from deleted Windows directories from starving refresh. Rebuilds close old
 handles before discovery to stop that event stream.
 Repository removal and workspace shutdown close subscriptions and timers. Watch
