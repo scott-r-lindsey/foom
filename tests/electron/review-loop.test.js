@@ -47,6 +47,11 @@ if (isChild) {
   const fixtureError = error => { record("fixture-error", error instanceof Error ? error.message : String(error)); process.exit(2); };
   process.on("uncaughtException", fixtureError);
   process.on("unhandledRejection", fixtureError);
+  if (process.env.TEST_REVIEW_READY_URL) {
+    fetch(process.env.TEST_REVIEW_READY_URL + "/" + step, { method: "POST" })
+      .then(response => { if (response.status !== 204) throw new Error("Fixture readiness rejected"); })
+      .catch(fixtureError);
+  }
   if (process.env.TEST_REVIEW_OUTPUT === "1") {
     const outputGate = path.join(process.env.TEST_REVIEW_ROOT, "output.go");
     let bytes = 0;
@@ -106,6 +111,44 @@ if (process.env.TEST_REVIEW_RESTORE === "1") {
 }
 `;
 
+async function reviewReadiness(context) {
+  const { randomUUID } = require("node:crypto");
+  const { EventEmitter, once } = require("node:events");
+  const { createServer } = require("node:http");
+  const events = new EventEmitter();
+  const ready = new Set();
+  const prefix = "/" + randomUUID();
+  const steps = new Set(["build", "review-1", "fix", "review-2"]);
+  const server = createServer((request, response) => {
+    const step = request.url?.startsWith(prefix + "/") && request.url.slice(prefix.length + 1);
+    if (request.method !== "POST" || !steps.has(step)) {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(204, { Connection: "close" }).end();
+    ready.add(step);
+    events.emit(step);
+  });
+  context.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening", { signal: context.signal });
+  return {
+    url: `http://127.0.0.1:${server.address().port}${prefix}`,
+    async wait(step) {
+      // The resumed author shares the original handoff's ten-second rate limit.
+      // Allow that interval before budgeting the second reviewer's startup.
+      const timeout = deadline(step === "review-2" ? 20_000 : 10_000);
+      if (!ready.has(step))
+        await once(events, step, {
+          signal: AbortSignal.any([context.signal, AbortSignal.timeout(timeout)]),
+        });
+    },
+  };
+}
+
 for (const scenario of [
   "clean",
   "fix",
@@ -137,7 +180,7 @@ for (const scenario of [
     const { existsSync } = require("node:fs");
     const started = performance.now();
     const phase = (name) => {
-      if (scenario === "one-shot" || scenario === "concurrent") {
+      if (["one-shot", "concurrent", "fix"].includes(scenario)) {
         // Node buffers context.diagnostic until the case finishes. Keep the
         // current phase in the job log even if the worker watchdog fires.
         console.info(
@@ -210,6 +253,7 @@ esac
       }),
     );
     const credentials = path.join(root, "credentials.json");
+    const readiness = scenario === "fix" ? await reviewReadiness(context) : undefined;
     const options = {
       fixture: "agent",
       args: [`--user-data-dir=${profile}`],
@@ -220,6 +264,7 @@ esac
         TEST_FAKE_CREDENTIALS: credentials,
         TEST_FORGE_STATE: forgeState,
         TEST_REVIEW_ROOT: root,
+        ...(readiness ? { TEST_REVIEW_READY_URL: readiness.url } : {}),
         TEST_REVIEW_ALLOW_INPUT: scenario === "fix" ? "1" : "0",
         TEST_REVIEW_BLOCK: scenario === "blocked" ? "1" : "0",
         TEST_REVIEW_OUTPUT: scenario === "concurrent" ? "1" : "0",
@@ -543,6 +588,22 @@ esac
     };
     const waitStep = async (step) => {
       phase(`wait for fixture ${step}`);
+      if (readiness) {
+        const file = `${credentials}.${step}`;
+        // The fixture signals after the atomic rename. Read the argv only
+        // after receiving that acknowledgement.
+        try {
+          await readiness.wait(step);
+          assert.ok(existsSync(file), `Fixture must publish ${step}`);
+        } catch (error) {
+          const review = await state().catch(() => undefined);
+          phase(`fixture ${step} failed; author review: ${JSON.stringify(review)}`);
+          assert.deepEqual(await fixtureErrors(), []);
+          throw new Error(`Fixture must publish ${step}`, { cause: error });
+        }
+        phase(`observed fixture ${step}`);
+        return;
+      }
       if (scenario === "one-shot") {
         // These records are durable and atomically published. Observe their
         // state under the assertion deadline so progress cannot depend on a
@@ -741,6 +802,7 @@ esac
     await expect(row.locator('[data-review-phase="building"]')).toHaveText("Building");
     await shot("building");
     await waitStep("build");
+    phase("wait for required checks");
     await expect
       .poll(
         async () => (await call("session_state", { id: authorId })).pullRequest?.requiredChecks,
@@ -852,17 +914,20 @@ esac
         (child) => child.id !== authorId && child.review?.authorId === authorId,
       );
       assert.ok(firstReviewer);
+      phase("release first reviewer");
       await go("review-1", {
         review: ["fix", "cap"].includes(scenario) ? findings : { verdict: "clean" },
         edit: scenario === "edit",
       });
       if (scenario === "fix") {
         await waitStep("fix");
+        phase("wait for fixing phase");
         await expect(row.locator('[data-review-phase="fixing"]')).toHaveText("Fixing 1/3");
         await shot("fixing");
         const resumed = JSON.parse(await readFile(`${credentials}.fix`, "utf8"));
         assert.equal(resumed.args[resumed.args.indexOf("--resume") + 1], "author-conversation");
         assert.ok(resumed.args.at(-1).includes("Quoted review notes (JSON)"));
+        phase("release fix worker");
         await go("fix");
         await waitStep("review-2");
         await expect(row.locator('[data-review-phase="reviewing"]')).toHaveText("Reviewing 2/3");
@@ -870,6 +935,7 @@ esac
         assert.equal((await call("session_state", { id: authorId })).state, "exited");
         await go("review-2", { review: { verdict: "clean" } });
       }
+      phase("wait for final review phase");
       await expect
         .poll(async () => (await state())?.phase)
         .toBe(["edit", "cap"].includes(scenario) ? "escalated" : "clean");
@@ -949,10 +1015,18 @@ esac
           "fixture-private-answer",
         ),
       );
-      assert.equal(
-        (await call("close", { id: authorId, idempotencyKey: "close-author" })).status,
-        "succeeded",
-      );
+      // Sidebar rows hide at Close start. Use control state to observe both
+      // reviewer removals before the explicit author Close takes the lease.
+      phase("wait for automatic reviewer closure");
+      await expect
+        .poll(async () =>
+          (await call("sessions")).sessions.some(
+            (child) => child.id !== authorId && child.review?.authorId === authorId,
+          ),
+        )
+        .toBe(false);
+      const closed = await call("close", { id: authorId, idempotencyKey: "close-author" });
+      assert.equal(closed.status, "succeeded", JSON.stringify(closed));
       await expect.poll(story).toContain("close");
       await page.getByRole("button", { name: "Open message board" }).click();
       const panel = page.getByRole("region", { name: "Message board", exact: true });
