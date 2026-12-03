@@ -1,3 +1,4 @@
+import { ControlError, isAttentionWaitCommand } from "../../shared/control-validation";
 import { guardStandardOutput } from "../../shared/stdio-errors";
 import { record } from "../../shared/remote-agent-protocol";
 import { isSea } from "node:sea";
@@ -50,12 +51,33 @@ export async function runHost(argv: readonly string[] = process.argv): Promise<v
   if (argv[2] === "--observe" || argv[2] === "--mcp" || argv[2] === "--cli") {
     const { observeRemote, remoteCli, remoteMcp } = await import("./agent-helper.js");
     const mode = argv[2];
+    const args = argv.slice(3);
+    if (mode === "--cli" && isAttentionWaitCommand(args)) {
+      const value = await remoteCli(args).catch((failure: unknown) => ({
+        error: failure instanceof ControlError ? failure.code : "unavailable",
+      }));
+      const error = record(value) ? value["error"] : undefined;
+      if (typeof error === "string") {
+        process.stderr.write(`${JSON.stringify({ error })}\n`);
+        process.exitCode =
+          error === "invalid_request"
+            ? 2
+            : ["unauthorized", "forbidden", "no_parent"].includes(error)
+              ? 3
+              : 4;
+      } else {
+        process.stdout.write(`${JSON.stringify(value)}\n`);
+        const result = record(value) ? value["result"] : undefined;
+        process.exitCode = record(result) && result["timedOut"] === true ? 5 : 0;
+      }
+      return;
+    }
     const work =
       mode === "--observe"
-        ? observeRemote(argv.slice(3))
+        ? observeRemote(args)
         : mode === "--mcp"
           ? remoteMcp()
-          : remoteCli(argv.slice(3)).then((value) => {
+          : remoteCli(args).then((value) => {
               process.stdout.write(`${JSON.stringify(value)}\n`);
               if (record(value) && typeof value["error"] === "string")
                 setExitCode(value["error"] === "no_parent" ? 3 : 1);

@@ -960,33 +960,56 @@ test.each(["left", "up", "right", "down"] as const)(
   },
 );
 
-test("tile removal offers Hide and Close together only for exited resumable agents", () => {
+test("tile removal keeps Hide and Close slots with state-specific enabled actions", () => {
   const row = boardRows(100)[0];
   if (!row) throw new Error("Missing fixture row");
-  const actions = (session: typeof row | undefined, preview = false) =>
-    tileRemovalControls(session, preview).map(({ action }) => action);
-  expect(actions(undefined)).toEqual(["hide"]);
-  expect(actions(undefined, true)).toEqual(["close"]);
-  expect(actions({ ...row, startup: { label: "Starting", remote: false, since: 0 } })).toEqual([
-    "close",
-  ]);
-  expect(
-    tileRemovalControls({
-      ...row,
-      kind: "agent",
-      exited: true,
-      dormant: true,
-      unavailable: true,
-      conversationId: "saved",
-    }),
-  ).toEqual([{ action: "close", label: "Close", glyph: "×", menuLabel: "Forget…" }]);
-  for (const kind of ["agent", "shell"] as const) {
-    expect(actions({ ...row, kind, exited: false, conversationId: "saved" })).toEqual(["hide"]);
-    expect(actions({ ...row, kind, exited: true, conversationId: undefined })).toEqual(["close"]);
-    expect(actions({ ...row, kind, exited: true, conversationId: "saved" })).toEqual(
-      kind === "agent" ? ["hide", "close"] : ["close"],
-    );
-    expect(actions({ ...row, kind, exited: true, conversationId: "--unsafe" })).toEqual(["close"]);
+  const cases: {
+    session: typeof row | undefined;
+    preview?: boolean;
+    enabled: string[];
+    hideReason?: string;
+    closeLabel?: string;
+  }[] = [
+    { session: undefined, enabled: ["hide"] },
+    { session: undefined, preview: true, enabled: ["close"], hideReason: "previews" },
+    {
+      session: { ...row, startup: { label: "Starting", remote: false, since: 0 } },
+      enabled: ["close"],
+      hideReason: "only started sessions",
+    },
+    {
+      session: { ...row, kind: "agent", exited: true, unavailable: true, conversationId: "saved" },
+      enabled: ["close"],
+      closeLabel: "Forget…",
+      hideReason: "host is unavailable",
+    },
+    { session: { ...row, kind: "shell", exited: false }, enabled: ["hide"] },
+    { session: { ...row, kind: "shell", exited: true }, enabled: ["close"] },
+    {
+      session: { ...row, kind: "agent", exited: false, conversationId: "saved" },
+      enabled: ["hide"],
+    },
+    { session: { ...row, kind: "agent", exited: true }, enabled: ["close"] },
+    {
+      session: { ...row, kind: "agent", exited: true, conversationId: "saved" },
+      enabled: ["hide", "close"],
+    },
+    {
+      session: { ...row, kind: "agent", exited: true, conversationId: "--unsafe" },
+      enabled: ["close"],
+    },
+  ];
+  for (const { session, preview, enabled, closeLabel, hideReason } of cases) {
+    const controls = tileRemovalControls(session, preview);
+    const [hide, close] = controls;
+    expect([hide.glyph, close.glyph]).toEqual(["−", "×"]);
+    expect(
+      controls.filter((control) => !control.disabledReason).map(({ action }) => action),
+    ).toEqual(enabled);
+    expect(close.label).toBe(closeLabel ?? "Close");
+    if (hideReason) expect(hide.disabledReason).toContain(hideReason);
+    if (!enabled.includes("close"))
+      expect(close.disabledReason).toBe("Close: stop the session first");
   }
 });
 
@@ -995,12 +1018,12 @@ test("config tiles close after exit even with a saved conversation for every age
   if (!row) throw new Error("Missing fixture row");
   for (const agent of ["claude", "codex", "agy", "copilot", "opencode", "pi"]) {
     const config = { ...row, kind: "agent" as const, agent, config: true, conversationId: "saved" };
-    expect(tileRemovalControls({ ...config, exited: false })).toEqual([
-      { action: "hide", label: "Hide", glyph: "−" },
-    ]);
-    expect(tileRemovalControls({ ...config, exited: true })).toEqual([
-      { action: "close", label: "Close", glyph: "×" },
-    ]);
+    const enabled = (exited: boolean) =>
+      tileRemovalControls({ ...config, exited })
+        .filter((control) => !control.disabledReason)
+        .map(({ action }) => action);
+    expect(enabled(false)).toEqual(["hide"]);
+    expect(enabled(true)).toEqual(["close"]);
   }
 });
 

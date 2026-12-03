@@ -1038,14 +1038,39 @@ for (const location of ["home", "config", "checkout"]) {
       assert.ok(session);
       await row.click();
       await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+      const tile = page.locator('.terminal-tile[data-empty="false"]');
+      const hide = tile.getByRole("button", { name: "Hide", exact: true });
+      const close = tile.getByRole("button", { name: "Close", exact: true });
+      const headerGeometry = () =>
+        tile.locator(".tile-title").evaluate((header) => ({
+          width: header.getBoundingClientRect().width,
+          controls: Array.from(header.querySelectorAll(".tile-controls button"), (button) => ({
+            label: button.getAttribute("aria-label"),
+            x: button.getBoundingClientRect().x,
+          })),
+        }));
+      let runningHeader;
       if (surface === "tile") {
-        // A running tile offers Hide: closing its view must keep the shell alive.
-        await page.getByRole("button", { name: "Hide", exact: true }).click();
+        await expect(hide).toBeEnabled();
+        await expect(close).toBeDisabled();
+        await expect(close).toHaveAttribute("title", "Close: stop the session first");
+        await close.click({ force: true });
+        await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+        await expect(tile).toBeVisible();
+        // Hide clears the view and keeps the process running.
+        await hide.click();
         await expect(page.locator('.terminal-tile[data-empty="false"]')).toHaveCount(0);
         const running = (await page.evaluate(() => window.desktop.workspace())).terminals;
         assert.equal(running.find((entry) => entry.id === session.id)?.exited, false);
         await row.click();
         await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+        await hide.focus();
+        runningHeader = await headerGeometry();
+        assert.deepEqual(
+          runningHeader.controls.map(({ label }) => label),
+          ["Maximize tile", "Hide", "Close"],
+        );
+        assert.equal(new Set(runningHeader.controls.map(({ x }) => x)).size, 3);
       }
       await page.evaluate((id) => window.desktop.input(id, "exit\r"), session.id);
       await expect
@@ -1058,7 +1083,10 @@ for (const location of ["home", "config", "checkout"]) {
         )
         .toBe(true);
       if (surface === "tile") {
-        await page.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(hide).toBeDisabled();
+        await expect(close).toBeFocused();
+        assert.deepEqual(await headerGeometry(), runningHeader);
+        await close.press("Enter");
       } else {
         await page.getByRole("button", { name: /Actions for Shell in/ }).press("Enter");
         await page.getByRole("menuitem", { name: "Close", exact: true }).press("Enter");

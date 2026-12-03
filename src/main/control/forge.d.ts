@@ -23,7 +23,11 @@ export interface ForgeMatch {
   branch: string;
   number?: number;
 }
-export interface ForgeObservation extends PullRequest {
+export interface AttentionCheckObservation {
+  /** Opaque identity of the terminal conclusions. Main only. */
+  conclusionSet?: string;
+}
+export interface ForgeObservation extends PullRequest, AttentionCheckObservation {
   board: BoardPullRequest;
 }
 export interface ForgeProvider {
@@ -37,6 +41,8 @@ export interface ForgeProvider {
   minimumIntervalMs?: number;
   /** Main-owned request sizing; never executes commands. */
   batchSize?(matches: readonly ForgeMatch[]): number;
+  /** Bound reads verify configured policy before authorizing green. */
+  readsRequiredCheckPolicy?: boolean;
   batch?(
     matches: readonly ForgeMatch[],
   ): Promise<ReadonlyMap<string, ForgeObservation> | undefined>;
@@ -73,7 +79,7 @@ export interface ForgeResponse {
 /** Main supplies bounded execFile-style execution; the interpreter never spawns. */
 export type ForgeTransport = (
   argv: readonly string[],
-  optionalDisplay?: boolean,
+  optional?: boolean | "check-identity",
 ) => Promise<ForgeResponse>;
 export interface ForgeRemote {
   host: string;

@@ -41,7 +41,11 @@ export class Approvals {
   private visible = false;
   private run: { controller: AbortController } | undefined;
   constructor(
-    private readonly present: (content: DialogContent, signal: AbortSignal) => Promise<boolean>,
+    private readonly present: (
+      content: DialogContent,
+      signal: AbortSignal,
+      source: DialogContent["approval"],
+    ) => Promise<boolean>,
     private readonly theme: () => InterfaceTheme,
     private readonly now = () => performance.now(),
   ) {}
@@ -240,6 +244,7 @@ export class Approvals {
       void this.present(
         { title: "Approvals waiting", accept: "Approve", approvalFeed: this.feed },
         run.controller.signal,
+        approval,
       )
         .catch(() => false)
         .finally(() => {

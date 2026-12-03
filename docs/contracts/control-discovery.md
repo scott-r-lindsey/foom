@@ -43,10 +43,11 @@ The [exact server/tool wording](../orchestration.md#pinned-server-and-tool-wordi
 Orchestrator discovery points to `manual({section: "orchestrator-playbook"})`;
 follow `nextPage` through the complete section. The bundled guide owns detailed
 launch/wait/CI/cleanup advice. Short server/tool/CLI pointers must not assume
-background-command completion wakes every client. Use one all-child watcher,
-re-armed after each wake. Without client exit notifications, repeat bounded MCP
-`wait_for` calls; when MCP is unavailable, use foreground bounded CLI waits. `wait_for` observes required-check revisions;
-children hand off PR/head and validation rather than polling CI in parallel.
+background-command completion wakes every client. Repeat one bounded MCP
+`wait_for` call in attention mode, or use bounded `foom wait-for --attention`
+when MCP is unavailable. Use the returned cursors and let the wait follow child
+membership. Children hand off PR/head and validation rather than polling CI in
+parallel.
 See [waiting evidence and gaps](../agents.md#orchestrator-waiting-1201).
 
 ### Dispatchers (#1300)

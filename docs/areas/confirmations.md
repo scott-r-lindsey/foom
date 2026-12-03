@@ -47,11 +47,19 @@ restores Hide if native WebContents focus arrives late and resets DOM focus to
 the body; it leaves a surviving control and unfocused terminal input alone. Renderer loss or presentation failure declines
 remaining callers without granting anything.
 
-Unlike action dialogs, queue presentation does not install a scrim, board input
-guards, focus recovery or native parent disabling. It begins hidden. Only the
-explicit open command presents/focuses it; new rows never show, raise or focus it.
-Hide, native close/minimize and Escape preserve requests. The amber labelled
-sidebar count remains available. Bounds retain a fixed top edge while height grows,
+The shared window begins hidden. Main anchors a new queue presentation to the
+currently focused board, then the requesting board if its main-owned origin
+identifies one, then the first board. Only the explicit open command shows and
+focuses it, using the validated sender's board as the parent. New rows never show,
+raise or focus it. Moving the queue hides the child, releases the old board's
+scrim and input guards, and re-arms the geometry delay before reparenting the
+same trusted window. Its rows and callers survive the move.
+The visible queue scrims and blocks input over the current board only. Other boards
+remain interactive and can open the same queue. The queue does not change the
+parent's native enabled or focusable state. Hide, native close/minimize and Escape
+release the board and preserve requests. Closing its current owner cancels the
+pending presentation, while closing a former owner leaves it intact. The amber
+labelled sidebar count remains available. Bounds retain a fixed top edge while height grows,
 so append-only keyed rows do not move existing decisions. Content caps at 720 CSS
 pixels and scrolls within native work-area/parent clamps. Theme/scale refreshes
 use the same measurement and native geometry checks as other trusted windows.

@@ -708,7 +708,7 @@ for (const { front, queued, sameBoard, checking, background, removeError } of [
           confirm,
           revalidate,
           autoApprove,
-          readSnapshot,
+          approvedSnapshot,
         ) {
           const target = basename(worktree);
           return removeReservedTree.call(
@@ -719,7 +719,10 @@ for (const { front, queued, sameBoard, checking, background, removeError } of [
             confirm,
             revalidate && (() => timed("revalidation", target, revalidate)),
             autoApprove && (() => timed("automatic eligibility", target, autoApprove)),
-            readSnapshot && (() => timed("snapshot revalidation", target, readSnapshot)),
+            approvedSnapshot && {
+              ...approvedSnapshot,
+              read: () => timed("snapshot revalidation", target, approvedSnapshot.read),
+            },
           );
         };
         const git = operations.git;
@@ -979,6 +982,10 @@ for (const { front, queued, sameBoard, checking, background, removeError } of [
       await expect(frontButton).toBeDisabled();
       await expect(frontPage.getByRole("list", { name: "Checking worktrees" })).toBeVisible();
     } else await expect(frontButton).toBeEnabled();
+    if (background) {
+      await frontPage.getByRole("button", { name: "Hide", exact: true }).click();
+      await expect(first.locator(".board-confirmation-scrim")).toHaveCount(0);
+    }
     await start(queued, second);
     // Flush main's queued continuations, then inspect actual active presentations.
     // On the old implementation both boards had a pending, eventually visible child.

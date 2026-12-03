@@ -153,9 +153,9 @@ export function TileMenu({
             ]
           : []),
         null,
-        ...tileRemovalControls(row, Boolean(preview)).map((control) =>
-          item(control.action, "menuLabel" in control ? control.menuLabel : control.label),
-        ),
+        ...tileRemovalControls(row, Boolean(preview))
+          .filter((control) => !control.disabledReason)
+          .map((control) => item(control.action, control.label)),
       ]}
       onAction={(selected) => {
         void selected.run();

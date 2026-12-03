@@ -1,5 +1,5 @@
 import { forgeSlots } from "../process-spawns";
-import { manifestBatchSize } from "./forge-manifest-batch";
+import { manifestBatchSize, readsRequiredCheckPolicy } from "./forge-manifest-batch";
 import { inheritedEnvironment } from "../setup/environment";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,8 +17,9 @@ import type {
   ForgeLifecycleOptions,
   ForgeSelection,
 } from "./forge-lifecycle-types";
+import type { ForgeAppIdentities } from "./forge-required-contexts";
 import { manifestForgeProvider } from "./forge-interpreter";
-import { expandForgeArguments } from "./forge-execution";
+import { expandForgeArguments, ForgeOutputLimitError } from "./forge-execution";
 import { executeForge, ForgeExecutionError, resolveForgeExecutable } from "./forge-process";
 
 function authFailure(stdout: string, stderr: string): boolean {
@@ -42,6 +43,7 @@ export class ForgeLifecycle {
     string,
     { until: number; value: ReadonlyMap<string, ForgeObservation> | undefined }
   >();
+  private appIdentities: ForgeAppIdentities = new Map();
   private readonly auth = new Map<string, number>();
   private closed = false;
   private currentState: ForgeExecutionState = "unavailable";
@@ -66,6 +68,7 @@ export class ForgeLifecycle {
     this.lookups.clear();
     this.resolutions.clear();
     this.batches.clear();
+    this.appIdentities = new Map();
     this.auth.clear();
     for (const controller of this.running) controller.abort();
   }
@@ -80,6 +83,7 @@ export class ForgeLifecycle {
       cache: Map<string, { until: number; value: T }>,
       read: (provider: ForgeProvider) => Promise<T>,
       branches?: readonly string[],
+      propagateBatchOverflow = false,
     ): Promise<T | undefined> => {
       const completion: { finish?: () => void } = {};
       const finished = new Promise<void>((resolve) => {
@@ -94,10 +98,15 @@ export class ForgeLifecycle {
       if (selection.signal?.aborted) cancel();
       this.running.add(controller);
       const generation = this.generation;
+      const appIdentities = this.appIdentities;
       const { plugin, remote, context } = selection;
       let directory: string | undefined;
       let remainingMs = this.timeoutMs;
-      const execution: { expired: boolean; failure?: ForgeExecutionError } = { expired: false };
+      let reading = false;
+      const execution: {
+        expired: boolean;
+        failure?: ForgeExecutionError | ForgeOutputLimitError;
+      } = { expired: false };
       const assertCurrent = () => {
         if (controller.signal.aborted)
           throw new ForgeExecutionError(execution.expired ? "timeout" : "cancelled");
@@ -143,17 +152,19 @@ export class ForgeLifecycle {
         }
         directory = await mkdtemp(join(tmpdir(), "foom-forge-"));
         const cwd = directory;
-        const transport: ForgeTransport = async (argv, optionalDisplay = false) => {
+        const transport: ForgeTransport = async (argv, optional = false) => {
           if (execution.failure) throw execution.failure;
-          const displayController = new AbortController();
-          const cancelDisplay = () => {
-            displayController.abort();
+          const optionalDisplay = optional === true;
+          if (!optionalDisplay && remainingMs <= 0) throw new ForgeExecutionError("unavailable");
+          const commandController = new AbortController();
+          const cancelCommand = () => {
+            commandController.abort();
           };
           let commandTimeout: ReturnType<typeof setTimeout> | undefined;
           let startedAt: number | undefined;
-          if (optionalDisplay) {
-            // Display has its own bounded deadline; losing it cannot erase status.
-            controller.signal.addEventListener("abort", cancelDisplay, { once: true });
+          if (optional) {
+            // Losing optional identity or display data cannot erase the primary read.
+            controller.signal.addEventListener("abort", cancelCommand, { once: true });
           }
           try {
             // Remote checkout validation has its own bounded SSH/Git reads. It
@@ -162,8 +173,8 @@ export class ForgeLifecycle {
               await revalidate();
               startedAt = performance.now();
               commandTimeout = setTimeout(
-                optionalDisplay
-                  ? cancelDisplay
+                optional
+                  ? cancelCommand
                   : () => {
                       execution.expired = true;
                       controller.abort();
@@ -179,22 +190,24 @@ export class ForgeLifecycle {
                   PATH: this.options.path,
                   ...plugin.manifest.environment,
                 },
-                optionalDisplay ? displayController.signal : controller.signal,
+                optional ? commandController.signal : controller.signal,
               );
               if (authFailure(response.code === 0 ? "" : response.stdout, response.stderr))
                 throw new ForgeExecutionError("unauthenticated");
               return response;
             }, controller.signal);
           } catch (error) {
-            if (optionalDisplay) throw error;
+            if (optional) throw error;
             execution.failure =
-              error instanceof ForgeExecutionError ? error : new ForgeExecutionError("unavailable");
+              error instanceof ForgeExecutionError || error instanceof ForgeOutputLimitError
+                ? error
+                : new ForgeExecutionError("unavailable");
             throw execution.failure;
           } finally {
             if (commandTimeout) clearTimeout(commandTimeout);
             if (startedAt !== undefined && !optionalDisplay)
               remainingMs = Math.max(0, remainingMs - (performance.now() - startedAt));
-            controller.signal.removeEventListener("abort", cancelDisplay);
+            controller.signal.removeEventListener("abort", cancelCommand);
           }
         };
         const authKey = JSON.stringify([plugin.digest, remote.host, resolved.identity]);
@@ -211,8 +224,16 @@ export class ForgeLifecycle {
           if (this.auth.size >= 1000) this.auth.clear();
           this.auth.set(authKey, Date.now() + this.cacheMs);
         }
+        reading = true;
         const value = await read(
-          manifestForgeProvider(plugin.manifest, remote, transport, selection.defaultBranch),
+          manifestForgeProvider(
+            plugin.manifest,
+            remote,
+            transport,
+            selection.defaultBranch,
+            appIdentities,
+            authKey,
+          ),
         );
         if (execution.failure) throw execution.failure;
         // Finish asynchronous cleanup before the final publication checks.
@@ -237,6 +258,8 @@ export class ForgeLifecycle {
             : error instanceof ForgeExecutionError
               ? error.state
               : "unavailable";
+        if (propagateBatchOverflow && reading && error instanceof ForgeOutputLimitError)
+          throw error;
         return undefined;
       } finally {
         selection.signal?.removeEventListener("abort", cancel);
@@ -256,6 +279,7 @@ export class ForgeLifecycle {
           Promise.resolve({}),
         )) !== undefined,
       minimumIntervalMs: selection.plugin.manifest.minimumIntervalSeconds * 1000,
+      readsRequiredCheckPolicy: readsRequiredCheckPolicy(selection.plugin.manifest),
       batchSize: (matches) =>
         manifestBatchSize(selection.plugin.manifest, selection.remote, matches),
       lookup: (branch, number, state) =>
@@ -275,6 +299,7 @@ export class ForgeLifecycle {
           this.batches,
           async (p) => p.batch?.(matches),
           matches.map((match) => match.branch),
+          true,
         ),
     };
   }

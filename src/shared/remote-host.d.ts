@@ -77,7 +77,7 @@ export type RemoteRequest =
   | RemoteInventory
   | ImagePut
   | HostManagement
-  | { type: "hello"; build: string; inventoryPermissions?: 1 }
+  | { type: "hello"; build: string; inventoryPermissions?: 1; agentWaitCancel?: 1 }
   | {
       type: "open";
       machine?: MachineLaunch;
@@ -161,6 +161,7 @@ export type RemoteResponse =
   | { type: "agent-prepared"; id: string; pressure?: HostPressure }
   | { type: "agent-ready"; id: string; ready: RemoteAgentReady; imageOwner?: string }
   | { type: "agent-hook"; id: string; signal: HookSignal }
+  | { type: "agent-wait-cancel"; id: string; call: number }
   | {
       type: "agent-call";
       id: string;

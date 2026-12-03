@@ -176,11 +176,16 @@ test("remote launch keeps hub identity and credentials out of process data and b
   await binding.hook(signal);
   expect(vi.mocked(f.observer.signal).mock.calls[0]?.[0].terminalId).not.toBe(request.terminalId);
   expect(vi.mocked(f.observer.signal).mock.calls[0]?.[0].action).toBe("working");
-  expect(await binding.call("handoff", { status: "done" })).toEqual({
+  const cancellation = new AbortController();
+  expect(await binding.call("handoff", { status: "done" }, cancellation.signal)).toEqual({
     type: "error",
     error: "no_parent",
   });
-  expect(f.control.remoteCall).toHaveBeenCalledWith("handoff", { status: "done" });
+  expect(f.control.remoteCall).toHaveBeenCalledWith(
+    "handoff",
+    { status: "done" },
+    cancellation.signal,
+  );
   expect(() => {
     void binding.hook({ ...signal, conversationId: "foreign" });
   }).toThrow("Invalid");

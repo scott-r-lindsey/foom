@@ -170,6 +170,7 @@ export function serveHost(
     }
   >();
   const timedOutCalls = new WeakMap<Socket, Map<number, number>>();
+  const waitCancellationSockets = new WeakSet<Socket>();
   const rememberTimeout = (socket: Socket, call: number) => {
     const pending = timedOutCalls.get(socket) ?? new Map<number, number>();
     timedOutCalls.set(socket, pending);
@@ -441,6 +442,7 @@ export function serveHost(
         }
         negotiated = true;
         permissionMetadata = message.inventoryPermissions === 1;
+        if (message.agentWaitCancel === 1) waitCancellationSockets.add(socket);
         await send(socket, {
           type: "hello",
           build,
@@ -803,13 +805,14 @@ export function serveHost(
                     if ((owned.hooks?.length ?? 0) > 64) owned.hooks?.shift();
                   }
                 },
-                (method, params) =>
+                (method, params, signal) =>
                   new Promise<RemoteControlResult>((resolve) => {
                     const connection = owned.connection;
                     if (
                       owned.human ||
                       !connection ||
                       connection.destroyed ||
+                      signal.aborted ||
                       !record(params) ||
                       owned.exited !== undefined ||
                       owned.removing
@@ -818,15 +821,28 @@ export function serveHost(
                       return;
                     }
                     const call = ++sequence;
+                    const abandon = () => {
+                      clearTimeout(timer);
+                      calls.delete(call);
+                      rememberTimeout(connection, call);
+                      finish({ type: "error", error: "unavailable" });
+                      void send(connection, { type: "agent-wait-cancel", id: sessionId, call });
+                    };
+                    const finish = (result: RemoteControlResult) => {
+                      signal.removeEventListener("abort", abandon);
+                      resolve(result);
+                    };
                     const timer = setTimeout(
                       () => {
                         calls.delete(call);
                         rememberTimeout(connection, call);
-                        resolve({ type: "error", error: "unavailable" });
+                        finish({ type: "error", error: "unavailable" });
                       },
                       remoteControlDeadline(method, params),
                     );
-                    calls.set(call, { id: sessionId, socket: connection, resolve, timer });
+                    calls.set(call, { id: sessionId, socket: connection, resolve: finish, timer });
+                    if (method === "wait_for" && waitCancellationSockets.has(connection))
+                      signal.addEventListener("abort", abandon, { once: true });
                     void send(connection, {
                       type: "agent-call",
                       id: sessionId,

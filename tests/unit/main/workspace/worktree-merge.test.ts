@@ -3,6 +3,7 @@ import { mkdir, readFile, realpath, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupReady } from "../../../helpers/cleanup-feed";
+import type { CleanupFeed } from "../../../../src/shared/cleanup";
 import { Workspace } from "../../../../src/main/workspace/workspace";
 import type { WorkspaceDependencies } from "../../../../src/main/workspace/workspace-types";
 import { manifestForgeProvider } from "../../../../src/main/control/forge-interpreter";
@@ -814,27 +815,28 @@ describe("merged worktree containment", () => {
   });
 });
 
-it.each(["untracked", "commit", "forge"])(
+it.each(["untracked", "commit", "forge", "tracked edit"])(
   "merged cleanup preserves a real worktree gaining %s after confirmation",
   async (change) => {
     let merged = true;
     let prHead = "";
     let mergeCommit = "";
-    if (change === "forge") {
-      service = new WorktreeService(root, () => ({
-        lookup: () =>
-          Promise.resolve({
-            number: 579,
-            headSha: prHead,
-            mergeCommit,
-            state: merged ? "MERGED" : "CLOSED",
-            requiredChecks: "none",
-          }),
-      }));
+    const lookup = vi.fn(() =>
+      Promise.resolve({
+        number: 579,
+        headSha: prHead,
+        mergeCommit,
+        state: merged ? ("MERGED" as const) : ("CLOSED" as const),
+        requiredChecks: "none" as const,
+      }),
+    );
+    const verifiesPullRequest = change === "forge" || change === "tracked edit";
+    if (verifiesPullRequest) {
+      service = new WorktreeService(root, () => ({ lookup }));
       await service.addRepository(repo);
     }
     const tree = (await service.createWorktree(repo, "changed")).path;
-    if (change === "forge") {
+    if (verifiesPullRequest) {
       const commit = async (cwd: string) => {
         await execute(["add", "."], { cwd });
         await execute(
@@ -865,23 +867,9 @@ it.each(["untracked", "commit", "forge"])(
     const upstream = join(temporary, "remote.git");
     await git("clone", "--bare", repo, upstream);
     await git("remote", "add", "origin", upstream);
-    const workspace = new Workspace({
-      worktrees: service,
-      terminals: {
-        create: () => Promise.reject(new Error("No launch expected")),
-        kill: () => Promise.resolve(),
-        stop: () => Promise.resolve(true),
-        tail: () => Promise.resolve([]),
-      },
-      verdicts: {
-        forget: vi.fn(),
-        classify: () => Promise.reject(new Error("No verdict expected")),
-        commit: () => Promise.resolve(),
-        recordAction: () => Promise.resolve(),
-      },
-      receiver: () => Promise.reject(new Error("No hooks expected")),
-      onState: () => {},
-    });
+    const workspace = cleanupWorkspace();
+    const changedFile = join(tree, verifiesPullRequest ? "feature.txt" : "new.txt");
+    let feed: CleanupFeed | undefined;
     try {
       await expect(
         workspace.sidebarCommand(
@@ -889,9 +877,17 @@ it.each(["untracked", "commit", "forge"])(
           async (request) => {
             if (request.kind !== "merged-worktrees" || !request.feed)
               throw new Error("Missing cleanup");
-            await cleanupReady(request.feed);
+            feed = request.feed;
+            await cleanupReady(feed);
+            if (change === "tracked edit") {
+              expect(lookup).toHaveBeenCalled();
+              expect(feed.current().progress.items).toContainEqual(
+                expect.objectContaining({ branch: "changed", state: "queued" }),
+              );
+              lookup.mockClear();
+            }
             if (change === "forge") merged = false;
-            else await writeFile(join(tree, "new.txt"), "must survive");
+            else await writeFile(changedFile, "must survive");
             if (change === "commit") {
               await execute(["add", "."], { cwd: tree });
               await execute(
@@ -911,9 +907,15 @@ it.each(["untracked", "commit", "forge"])(
           },
         ),
       ).resolves.toBeUndefined();
-      expect(
-        await readFile(join(tree, change === "forge" ? "feature.txt" : "new.txt"), "utf8"),
-      ).toBe(change === "forge" ? "feature" : "must survive");
+      expect(await readFile(changedFile, "utf8")).toBe(
+        change === "forge" ? "feature" : "must survive",
+      );
+      if (change === "tracked edit") {
+        expect(feed?.current().progress.items).toContainEqual(
+          expect.objectContaining({ branch: "changed", state: "kept", reason: "worktree changed" }),
+        );
+        expect(lookup).not.toHaveBeenCalled();
+      }
       expect(await git("branch", "--list", "changed")).toContain("changed");
       await expect(realpath(removed)).rejects.toThrow();
       expect(await git("branch", "--list", "safe")).toBe("");

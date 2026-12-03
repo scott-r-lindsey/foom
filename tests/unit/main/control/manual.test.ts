@@ -132,12 +132,11 @@ it("publishes the complete bundled orchestrator playbook through paginated manua
   }
   expect(page).toBeGreaterThan(0);
   for (const phrase of [
-    "same turn as each launch",
-    "covering all owned children",
+    'wait_for({mode: "attention", timeoutMs: 25000})',
+    "follows all your children and reviewers",
+    "foom wait-for --attention --timeout 25 --json",
     "foreground blocking shell call",
-    "Claude Code",
-    "Codex",
-    "Antigravity",
+    "Foom remembers reads across reconnects",
     "orchestrator owns CI",
     "check whether its child is still running",
     "Verify each handoff against the diff or checks",

@@ -26,6 +26,7 @@ retry with the same key returns that record.
 | `read_handoff` (orchestrator only) | `id`, optional `seq` | Bounded report with `untrusted: true` |
 | `tail` | `id`, optional `lines` 1–40 | `{ id, revision, timestamp, lines, truncated, untrusted: true, notice }` |
 | `wait_for` | `ids` (0–configured child limit with the board), optional `after` map of ID → revision, `boardAfter`, `timeoutMs` 0–30000 | `{ sessions, changed, timedOut, board }`; see the [board cursor](#local-message-board-973) |
+| `wait_for` (attention mode) | `mode: "attention"`, optional `cursor`, `boardAfter`, `timeoutMs` 0–30000 | `{ events, cursor, overflow, timedOut, board? }`; see [attention waits](#attention-waits-1396) |
 
 Initial launch prompts and branch names reject control characters other than newline and tab,
 Unicode format characters, and a leading `-`, so they cannot become options.
@@ -279,6 +280,56 @@ match the bound PR before launch. Posting defaults to false. Usual capacity,
 takeover, identity, unused-worktree budget and cleanup rules apply. The composite
 returns a launch operation whose `resultId` is the reviewer ID; query the caller's
 key after a lost response. Closed reports survive only while their checkout does.
+
+### Attention waits (#1396)
+
+`wait_for({ mode: "attention", timeoutMs: 25000 })` observes all children
+owned by the current live orchestrator grant, including reviewers and retained
+exited children. Launch, close, takeover and ownership changes take effect during
+an armed wait. Attention mode accepts neither `ids` nor `after` and is independent
+of the concurrent-child limit. Dispatcher waits keep their existing schema.
+
+Each event contains a child `id`, a `kind` and a short server-generated `reason`.
+`handoff` includes `seq` and uses its status as the reason. Use `read_handoff` for
+the report. No names, terminal contents, verdict text, reports or links appear
+in the result.
+
+| Kind | Delivery condition |
+| --- | --- |
+| `needs_input`, `permission` | A current verdict classifies a new input or permission episode. Execution identifies a fresh block even when working and blocked updates are coalesced. |
+| `handoff` | A new unread handoff arrives outside an active review loop |
+| `review_escalated`, `review_clean` | The author's loop escalates or approves changes |
+| `waiting_on_parent` | The author's loop requests its parent's help |
+| `stall` | An author stays idle or exited in building or fixing for five minutes without advancing its phase, turn, invocation or handoff. A live reviewer who stays idle in reviewing for five minutes without a handoff also qualifies. A participant waiting for an available slot does not qualify. For a done author, missing, unsettled, unknown or `none` checks get a specific reason (#1395). |
+| `checks_failed` | A settled forge observation shows a failure after all required checks on an idle or exited child's open PR have finished. The grant deduplicates by child, head and terminal conclusion set while that identity is retained. Within an automatic loop this is attributed to the author. |
+
+Every result supplies a `cursor`. Start without a cursor and pass each returned
+cursor into the next call, including after a timeout. If a response is lost,
+retry with the last cursor you received. The in-memory journal observes changes
+between waits and replays unacknowledged events in order, up to 100 per response.
+It keeps up to 4096 events per grant. If the cursor is older than the retained
+window or an unread handoff notification loses its report to the 20-report
+retention limit, the response omits the unavailable report and signals
+`overflow: true`. The grant retains up to 4096 failure identities and continues
+delivering new failures when older identities expire. Expiring a failure
+identity also signals `overflow: true`; an older failure can be reported again
+if it returns after its identity expires. Inspect your current children before
+continuing.
+Events for a child leave the journal when it leaves the caller's ownership or is
+closed. An armed wait continues to follow the remaining children. Successful `read_handoff` removes handoff
+notifications through the read sequence, including reads that complete while a
+wait is preparing its response. If the read clears the only event, the wait
+continues until another event arrives or its original deadline expires.
+Journal and handoff read state survive MCP and CLI reconnects to the same grant.
+A new grant or app restart rejects an old attention cursor and replays retained
+unread reports for each restored child outside an active review loop, oldest
+sequence first. A gap before the oldest retained report sets `overflow: true`.
+See [handoff read lifetime](control-handoffs.md#child-handoffs-514).
+
+Addressed board posts use the existing separate `board.event` / `boardAfter`
+cursor. A board wake contains no post text. Use one bounded wait at a time.
+The default is 25 seconds and the maximum is 30 seconds. `timedOut` is true
+when the deadline arrives without attention, an overflow, or a board change.
 
 ### Local message board (#973)
 

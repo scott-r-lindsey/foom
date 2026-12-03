@@ -21,6 +21,24 @@ export function metadataName(name: string): string {
     .slice(0, 160);
 }
 
+export function sessionExecution(row: WorkspaceTerminal) {
+  const execution = row.execution;
+  const fresh =
+    (row.state?.outputRevision ?? 0) === (row.outputRevision ?? 0) &&
+    (row.state?.inputRevision ?? 0) === (row.inputRevision ?? 0);
+  const current =
+    fresh &&
+    (!execution ||
+      (row.state?.execution?.launch === execution.launch &&
+        row.state.execution.revision === execution.revision));
+  let state = current ? (row.state?.state ?? "quiet_ok") : "quiet_ok";
+  if (execution?.phase === "working") state = "working";
+  else if (execution?.phase === "blocked" && !current) state = "needs_input";
+  else if ((execution?.phase === "starting" || execution?.phase === "idle") && state === "working")
+    state = "quiet_ok";
+  return { execution, current, reported: row.exited ? "exited" : state };
+}
+
 export class SessionMetadata {
   constructor(
     private readonly source: () => readonly WorkspaceTerminal[],
@@ -89,24 +107,7 @@ export class SessionMetadata {
     const review = savedReview ? { ...savedReview } : undefined;
     if (review && (!contents || !this.reviewContents(row, actor))) delete review.lastVerdict;
     const pr = pullRequest(this.forge(row));
-    const execution = row.execution;
-    const fresh =
-      (row.state?.outputRevision ?? 0) === (row.outputRevision ?? 0) &&
-      (row.state?.inputRevision ?? 0) === (row.inputRevision ?? 0);
-    const current =
-      fresh &&
-      (!execution ||
-        (row.state?.execution?.launch === execution.launch &&
-          row.state.execution.revision === execution.revision));
-    let state = current ? (row.state?.state ?? "quiet_ok") : "quiet_ok";
-    if (execution?.phase === "working") state = "working";
-    else if (execution?.phase === "blocked" && !current) state = "needs_input";
-    else if (
-      (execution?.phase === "starting" || execution?.phase === "idle") &&
-      state === "working"
-    )
-      state = "quiet_ok";
-    const reported = row.exited ? "exited" : state;
+    const { execution, current, reported } = sessionExecution(row);
     return {
       ...(handoff === undefined ? {} : { handoff }),
       ...(pr === undefined ? {} : { pullRequest: pr }),

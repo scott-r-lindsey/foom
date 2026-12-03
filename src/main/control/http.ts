@@ -153,7 +153,12 @@ export class ControlHttp {
           // Leave room for the CLI's 60-second mutation deadline as well as bounded waits.
           request.socket.setTimeout(65000);
           if (mcp) {
-            const result = await this.mcp.dispatch(actor, request.headers, value);
+            const result = await this.mcp.dispatch(
+              actor,
+              request.headers,
+              value,
+              disconnected.signal,
+            );
             this.service.mcpConnected(actor);
             if (!response.writableEnded) end(result.status, result.body, result.sessionId);
           } else {

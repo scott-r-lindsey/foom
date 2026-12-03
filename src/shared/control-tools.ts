@@ -367,14 +367,15 @@ const orchestration = (childLimit: number, agents: readonly string[]) =>
     {
       name: "wait_for",
       description:
-        "Wait up to 30 seconds for a new post addressed to your repository (boardAfter cursor) or until a child's state, handoff or PR required-check revision differs from the one given in after. The ID count follows the configured concurrent child limit. Metadata only. Use one CLI watcher, foom wait-for --until-event [--timeout SECONDS], if your client wakes on background exit; otherwise repeat bounded wait_for calls. Cover all children and re-arm after each wake; CLI exit 5 means timeout. Read read_handoff when a report arrives; quiet is not proof of completion.",
+        "Use mode attention to wait for actionable child events and addressed board posts. It follows all your children and reviewers automatically. Repeat one bounded call at a time, passing cursor and boardAfter from the previous response. Read handoff text with read_handoff. CLI fallback: foom wait-for --attention. For raw child revisions supply ids and after instead.",
       properties: {
+        mode: { type: "string", enum: ["attention"] },
+        cursor: id,
         ids: { type: "array", items: id, minItems: 0, maxItems: childLimit },
         boardAfter: id,
         after: { type: "object", additionalProperties: { type: "string", maxLength: 200 } },
         timeoutMs: { type: "integer", minimum: 0, maximum: 30000 },
       },
-      required: ["ids"],
       readOnly: true,
       destructive: false,
     },
@@ -394,6 +395,20 @@ const orchestration = (childLimit: number, agents: readonly string[]) =>
       properties: tool.properties,
       additionalProperties: false,
       required: "required" in tool ? tool.required : [],
+      ...(tool.name === "wait_for"
+        ? {
+            oneOf: [
+              {
+                required: ["mode"],
+                not: { anyOf: [{ required: ["ids"] }, { required: ["after"] }] },
+              },
+              {
+                required: ["ids"],
+                not: { anyOf: [{ required: ["mode"] }, { required: ["cursor"] }] },
+              },
+            ],
+          }
+        : {}),
       ...(tool.name === "create_worktree"
         ? { oneOf: [{ required: ["branch"] }, { required: ["pullRequest"] }] }
         : {}),

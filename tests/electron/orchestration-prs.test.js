@@ -450,7 +450,80 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
   git("commit", "-q", "--allow-empty", "-m", "init");
   git("remote", "add", "origin", "https://github.com/fixture/offline.git");
   const forgeState = path.join(root, "forge.json");
-  await writeFile(forgeState, JSON.stringify({ checks: [{ bucket: "pending" }], exitCode: 8 }));
+  const completed = (name) => ({
+    __typename: "CheckRun",
+    name,
+    isRequired: true,
+    status: "COMPLETED",
+    conclusion: "SUCCESS",
+  });
+  const foomRequiredCheckPolicy = {
+    refUpdateRule: null,
+    branchProtectionRule: {
+      requiresStatusChecks: true,
+      requiredStatusChecks: [
+        { context: "build", app: null },
+        { context: "verify", app: { databaseId: 42, slug: "fixture-ci" } },
+      ],
+    },
+    rules: {
+      pageInfo: { hasNextPage: false },
+      nodes: [
+        {
+          type: "REQUIRED_STATUS_CHECKS",
+          parameters: {
+            requiredStatusChecks: [
+              { context: "verify", integrationId: 43 },
+              { context: "publish", integrationId: 97978 },
+            ],
+          },
+        },
+      ],
+    },
+  };
+  const publishChecks = (verified) =>
+    writeFile(
+      forgeState,
+      JSON.stringify({
+        pr: { foomRequiredCheckPolicy },
+        apps: { "ruleset-ci": { id: 43, slug: "ruleset-ci" } },
+        contexts: [
+          completed("build"),
+          {
+            __typename: "StatusContext",
+            context: "publish",
+            isRequired: true,
+            state: "SUCCESS",
+            creator: { __typename: "Bot", login: "publish-ci[bot]" },
+          },
+          {
+            __typename: "StatusContext",
+            context: "optional",
+            isRequired: false,
+            state: "EXPECTED",
+          },
+          {
+            __typename: "StatusContext",
+            context: "verify",
+            isRequired: true,
+            state: "SUCCESS",
+            creator: { __typename: "Bot", login: "fixture-ci[bot]" },
+          },
+          ...(verified
+            ? [
+                {
+                  __typename: "StatusContext",
+                  context: "verify",
+                  isRequired: true,
+                  state: "SUCCESS",
+                  creator: { __typename: "Bot", login: "ruleset-ci[bot]" },
+                },
+              ]
+            : []),
+        ],
+      }),
+    );
+  await publishChecks(false);
   const credentials = path.join(root, "credentials.json");
   const { app, page, parent } = await launchTrustedParent(context, {
     repo,
@@ -506,7 +579,7 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
   const before = await call("session_state", { id: childId });
   let cursor = before.revision;
   let changed;
-  await writeFile(forgeState, JSON.stringify({ checks: [{ bucket: "pass" }] }));
+  await publishChecks(true);
   // Settled verdict revisions may precede the forge sample. Advance only the
   // Foom API cursor; the orchestrator makes no forge calls or terminal writes.
   await expect
@@ -597,13 +670,45 @@ test("board pull requests show running failed and passed checks through fixture 
   await expect
     .poll(() => app.evaluate(() => globalThis.forgeOpened))
     .toEqual(["https://github.com/fixture/offline/pull/340"]);
-  const transition = async (bucket) => {
+  const transition = async (fixture) => {
     await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: false }));
     await expect(page.locator(".pull-request")).toHaveCount(0);
-    await writeFile(state, JSON.stringify({ checks: [{ bucket }] }));
+    await writeFile(state, JSON.stringify(fixture));
     await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: true }));
   };
-  await transition("fail");
+  const base = "b".repeat(40);
+  await transition({
+    checks: [{ bucket: "pass" }],
+    pr: {
+      foomRequiredCheckPolicy: {
+        target: { oid: base },
+        refUpdateRule: null,
+        branchProtectionRule: {
+          requiresStatusChecks: true,
+          requiredStatusChecks: [{ context: "fixture-check-0", app: null }],
+        },
+        rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+      },
+      foomTestMergeCommit: {
+        oid: "c".repeat(40),
+        parents: { totalCount: 2, nodes: [{ oid: base }, { oid: "a".repeat(40) }] },
+        statusCheckRollup: {
+          contexts: {
+            pageInfo: { hasNextPage: false },
+            nodes: [
+              {
+                __typename: "CheckRun",
+                isRequired: true,
+                name: "fixture-check-0",
+                status: "COMPLETED",
+                conclusion: "FAILURE",
+              },
+            ],
+          },
+        },
+      },
+    },
+  });
   await expect(
     page.getByRole("button", { name: "Pull request #340 · failed", exact: true }),
   ).toBeVisible();
@@ -612,7 +717,22 @@ test("board pull requests show running failed and passed checks through fixture 
     .toEqual([{ title: "Pull request #340", body: "1 checks failed" }]);
   await app.evaluate(() => globalThis.lastForgeNotice.emit("click"));
   await expect(page.locator(".worktree-row .tree-name:focus")).toContainText("child-one");
-  await transition("pass");
+  const contexts = Array.from({ length: 53 }, (_, index) => ({
+    __typename: "StatusContext",
+    context: `check-${index}`,
+    isRequired: true,
+    state: "SUCCESS",
+  }));
+  await transition({
+    contexts,
+    pr: {
+      foomRequiredCheckPolicy: {
+        refUpdateRule: { requiredStatusCheckContexts: contexts.map((check) => check.context) },
+        branchProtectionRule: null,
+        rules: { pageInfo: { hasNextPage: false }, nodes: [{ type: "WORKFLOWS" }] },
+      },
+    },
+  });
   await expect(
     page.getByRole("button", { name: "Pull request #340 · passed", exact: true }),
   ).toBeVisible();
@@ -622,7 +742,7 @@ test("board pull requests show running failed and passed checks through fixture 
     .getByRole("button", { name: /^Actions for/ })
     .click();
   await expect(page.getByText("#340 · Fixture pull request", { exact: true })).toBeVisible();
-  await expect(page.getByText("1 passed · 0 failed · 0 running", { exact: true })).toBeVisible();
+  await expect(page.getByText("53 passed · 0 failed · 0 running", { exact: true })).toBeVisible();
   await expect(page.getByText("Required checks", { exact: true })).toBeVisible();
   await expect(page.getByText("success", { exact: true })).toBeVisible();
   if (process.env.FOOM_FORGE_SCREENSHOTS) {

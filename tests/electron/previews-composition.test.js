@@ -123,8 +123,9 @@ test("short preview tiles keep their native views attached when zoom wraps the h
       .toBe(true);
     await expectTileHeaderHitTargets(tile, [
       `Tile ${index + 1} menu`,
-      "Maximize tile",
       "Reload",
+      "Maximize tile",
+      "Hide",
       "Close",
     ]);
   }

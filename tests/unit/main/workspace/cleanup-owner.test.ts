@@ -112,7 +112,7 @@ function fixture() {
         revalidate,
         retainBranchLock,
         autoApprove,
-        readSnapshot,
+        approvedSnapshot,
       ]: Parameters<CleanupOwnerDependencies["withWorktreeRemoval"]>
     ): Promise<boolean> => {
       const branch = trees.find((tree) => tree.path === worktree)?.branch ?? null;
@@ -126,7 +126,7 @@ function fixture() {
           confirm,
           revalidate,
           autoApprove,
-          readSnapshot,
+          approvedSnapshot,
         );
         return removed;
       } finally {
@@ -1095,6 +1095,56 @@ it("refuses an untracked snapshot that changes before group approval", async () 
     return Promise.resolve(true);
   });
   expect(f.worktrees.removeWorktree).not.toHaveBeenCalled();
+});
+
+it.each(["idle", "exited session", "changed during preview shutdown"])(
+  "checks the approved group cleanup snapshot at each removal boundary: %s",
+  async (scenario) => {
+    const f = fixture();
+    if (scenario === "exited session") f.rows([row()]);
+    await f.scan();
+    f.worktrees.cleanupStatus.mockClear();
+    if (scenario === "changed during preview shutdown") {
+      f.deps.prepareWorktreeRemoval.mockImplementationOnce(() => {
+        f.worktrees.cleanupStatus.mockResolvedValue(" M saved.txt\0");
+        return Promise.resolve(() => {});
+      });
+    }
+    const deleted = vi.fn();
+    f.worktrees.removeWorktree.mockImplementation(
+      async (_repo, _path, _force, _identity, beforeRemove) => {
+        await beforeRemove?.();
+        deleted();
+      },
+    );
+    await f.run();
+    expect(f.worktrees.cleanupStatus).toHaveBeenCalledTimes(scenario === "exited session" ? 4 : 2);
+    expect(f.deps.stop).toHaveBeenCalledTimes(scenario === "exited session" ? 1 : 0);
+    if (scenario === "changed during preview shutdown") {
+      expect(deleted).not.toHaveBeenCalled();
+      expect(f.inventory().cleanup?.items[0]).toMatchObject({ state: "error" });
+    } else {
+      expect(deleted).toHaveBeenCalledOnce();
+      expect(f.inventory().cleanup?.items[0]).toMatchObject({ state: "removed" });
+    }
+  },
+);
+
+it("keeps an exited session when the approved checkout changes during merge proof", async () => {
+  const f = fixture();
+  f.rows([row()]);
+  await f.scan();
+  f.worktrees.mergedCommit.mockImplementationOnce(() => {
+    f.worktrees.cleanupStatus.mockResolvedValue(" M saved.txt\0");
+    return Promise.resolve(true);
+  });
+  await f.run();
+  expect(f.deps.stop).not.toHaveBeenCalled();
+  expect(f.worktrees.removeWorktree).not.toHaveBeenCalled();
+  expect(f.inventory().cleanup?.items[0]).toMatchObject({
+    state: "kept",
+    reason: "worktree changed",
+  });
 });
 
 it.each([

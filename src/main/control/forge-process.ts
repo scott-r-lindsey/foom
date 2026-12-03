@@ -6,6 +6,8 @@ import { delimiter, isAbsolute, join } from "node:path";
 import type { ForgeResponse } from "./forge.d";
 import type { ForgeExecutionState } from "./forge-lifecycle-types";
 
+import { FORGE_OUTPUT_LIMIT, ForgeOutputLimitError } from "./forge-execution";
+
 export class ForgeExecutionError extends Error {
   constructor(readonly state: Exclude<ForgeExecutionState, "ready">) {
     super(`Forge ${state}`);
@@ -62,6 +64,7 @@ export function executeForge(
     let stopped = false;
     let cleanup: Promise<void> | undefined;
     let bytes = 0;
+    let outputLimited = false;
     let stdout = "";
     let stderr = "";
     let failed = false;
@@ -81,8 +84,9 @@ export function executeForge(
       signal.removeEventListener("abort", abort);
       void (async () => {
         await cleanup;
-        if (stopped || failed || code === null)
-          reject(new ForgeExecutionError(signal.aborted ? "cancelled" : "unavailable"));
+        if (signal.aborted) reject(new ForgeExecutionError("cancelled"));
+        else if (outputLimited) reject(new ForgeOutputLimitError());
+        else if (stopped || failed || code === null) reject(new ForgeExecutionError("unavailable"));
         else resolve({ code, stdout, stderr });
       })();
     });
@@ -120,9 +124,12 @@ export function executeForge(
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     const collect = (chunk: string, output: "stdout" | "stderr") => {
+      if (stopped) return;
       bytes += Buffer.byteLength(chunk);
-      if (bytes > 256 * 1024) stop();
-      else if (output === "stdout") stdout += chunk;
+      if (bytes > FORGE_OUTPUT_LIMIT) {
+        outputLimited = true;
+        stop();
+      } else if (output === "stdout") stdout += chunk;
       else stderr += chunk;
     };
     child.stdout.on("data", (chunk: string) => {

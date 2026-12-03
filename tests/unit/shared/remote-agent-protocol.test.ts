@@ -1,3 +1,4 @@
+import { remoteControlDeadline } from "../../../src/shared/remote-agent-deadline";
 import { CHILD_GUIDANCE } from "../../../src/shared/control-guidance";
 import { dispatcherLaunch } from "../../../src/shared/dispatcher-validation";
 import { expect, test } from "vitest";
@@ -383,4 +384,20 @@ test("remote review evidence is bounded, closed and requires a checkout identity
   ]) {
     expect(remoteAgentSpec({ ...bound, reviewSnapshot: evidence })).toBe(false);
   }
+});
+
+test("gives a remote attention wait its default deadline plus relay time", () => {
+  expect(remoteControlDeadline("wait_for", { mode: "attention" })).toBe(30000);
+  expect(remoteControlDeadline("wait_for", { mode: "attention", timeoutMs: 30000 })).toBe(35000);
+  expect(remoteControlDeadline("wait_for", { mode: "attention", timeoutMs: 0 })).toBe(10000);
+  expect(remoteControlDeadline("wait_for", {})).toBe(10000);
+  expect(remoteControlDeadline("wait_for", null)).toBe(10000);
+  expect(remoteControlDeadline("wait_for", { timeoutMs: 30001 })).toBe(10000);
+  expect(remoteControlDeadline("wait_for", { timeoutMs: -1 })).toBe(10000);
+  expect(remoteControlDeadline("wait_for", { timeoutMs: 1.5 })).toBe(10000);
+  expect(remoteControlDeadline("wait_for", { timeoutMs: "5000" })).toBe(10000);
+  expect(remoteControlDeadline("create_worktree", {})).toBeGreaterThan(35000);
+  expect(remoteControlDeadline("launch", {})).toBeGreaterThan(
+    remoteControlDeadline("create_worktree", {}),
+  );
 });

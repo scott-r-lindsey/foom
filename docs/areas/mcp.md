@@ -98,12 +98,11 @@ unchanged.
 
 `whoami` and the short startup/CLI guidance point orchestrators to the bundled
 `orchestrator-playbook` manual section. Keep the playbook there rather than
-copying its workflow into role instruction text. Arm one wait covering all
-children in the launch turn and re-arm after each wake; concurrent long-polls
-consume control capacity. Background waiting is conditional on client exit
-notifications; otherwise repeat bounded MCP `wait_for` calls, or use a bounded
-foreground CLI wait if MCP is unavailable, collecting yielded shell results
-explicitly. MCP remains capped at 30 seconds. Client limits and
+copying its workflow into role instruction text. Re-arm one bounded
+`wait_for` call in attention mode after each result. Concurrent long-polls
+consume control capacity. If MCP is unavailable, use `foom wait-for --attention`.
+Background waiting is conditional on client exit notifications. Collect yielded
+shell results explicitly. MCP remains capped at 30 seconds. Client limits and
 qualification gaps are recorded in [agent evidence](../agents.md#orchestrator-waiting-1201).
 The orchestrator owns shared CI observation, handoff verification and cleanup.
 Children report the PR/head and validation, avoid CI polling loops, rerun a

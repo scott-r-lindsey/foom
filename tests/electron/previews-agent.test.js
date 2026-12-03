@@ -168,7 +168,7 @@ test("a narrow agent-opened preview shows its enabled network indicator", {
     )
     .toBe(true);
   const tileWidth = () => tile.evaluate((element) => element.offsetWidth);
-  const controls = ["Tile 2 menu", "Maximize tile", "Reload", "Close"];
+  const controls = ["Tile 2 menu", "Reload", "Maximize tile", "Hide", "Close"];
   await expectTileHeaderHitTargets(tile, controls);
   for (let step = 0; step < 4; step++) {
     const previous = await tileWidth();
@@ -199,10 +199,11 @@ test("a narrow agent-opened preview shows its enabled network indicator", {
   await expect(tile.getByRole("button", { name: "Back", exact: true })).toBeEnabled();
   await expectTileHeaderHitTargets(tile, [
     "Tile 2 menu",
-    "Maximize tile",
     "Back",
     "Forward",
     "Reload",
+    "Maximize tile",
+    "Hide",
     "Close",
   ]);
 
@@ -226,10 +227,11 @@ test("a narrow agent-opened preview shows its enabled network indicator", {
   await expect.poll(tileWidth).toBeLessThan(80);
   await expectTileHeaderHitTargets(tile, [
     "Tile 2 menu",
-    "Maximize tile",
     "Back",
     "Forward",
     "Reload",
+    "Maximize tile",
+    "Hide",
     "Close",
   ]);
 
