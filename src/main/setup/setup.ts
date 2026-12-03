@@ -10,7 +10,7 @@ import { LaunchFailure, LocalLaunchRefusal } from "../../shared/launch-failure";
 import { LaunchArgumentSizeError } from "../../shared/agent-launch-values";
 import { AgentArgumentsError } from "../../shared/providers/arguments";
 import type { HostSetupFailureReason } from "../../shared/registered-hosts.d";
-import type { UpdateState } from "../../shared/updates";
+import type { UpdateNotice, UpdateState } from "../../shared/updates";
 import type { ReadinessReport } from "../../shared/readiness";
 import { ApplicationError } from "../../shared/application-errors";
 import { ControlError } from "../../shared/control-validation";
@@ -53,6 +53,7 @@ export interface SetupDependencies {
   confirmRemoteSessions?: (content: DialogContent, signal?: AbortSignal) => Promise<boolean>;
   updates?: () => UpdateState;
   restartToUpdate?: () => Promise<void>;
+  dismissUpdateNotice?: (notice: UpdateNotice) => void;
   gitReadiness?: () => Promise<ReadinessReport>;
   readiness?: () => Promise<ReadinessReport>;
   themes?: () => ThemeCatalog;
@@ -273,6 +274,10 @@ export class Setup {
 
   restartToUpdate(): Promise<void> {
     return this.deps.restartToUpdate?.() ?? Promise.resolve();
+  }
+
+  dismissUpdateNotice(notice: UpdateNotice): void {
+    this.deps.dismissUpdateNotice?.(notice);
   }
 
   state(): Promise<SetupState> {

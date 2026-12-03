@@ -716,18 +716,39 @@
   min-width: min(250px, calc(100vw - 16px));
 }
 
-.tile-paste-result {
-  position: absolute;
-  bottom: 12px;
-  left: 12px;
-  right: 12px;
+.tile-paste-result,
+.board-update-notice {
   padding: 8px 12px;
   background: var(--surface);
   color: var(--ink);
   border: 1px solid var(--line);
   border-radius: 4px;
+}
+.tile-paste-result {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  right: 12px;
   pointer-events: none;
   z-index: 2;
+}
+.board-update-notices {
+  display: grid;
+  gap: 4px;
+  padding: 4px 4px 0;
+}
+.board-update-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.board-update-notice [role="status"] {
+  margin-inline-end: auto;
+}
+.board-update-notice button {
+  min-height: 28px;
+  padding: 3px 10px;
 }
 
 .space-splits {

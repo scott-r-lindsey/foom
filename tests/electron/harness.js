@@ -832,6 +832,11 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
               `require(${JSON.stringify(path.join(__dirname, "restore-fixture.js"))}).install(${JSON.stringify(entry)}, ${JSON.stringify(options.restoreFixture)});`,
             ]
           : []),
+        ...(options.updateFixture
+          ? [
+              `require(${JSON.stringify(path.join(__dirname, "update-fixture.js"))}).install(${JSON.stringify(entry)}, ${JSON.stringify(options.updateFixture)});`,
+            ]
+          : []),
         `require(${JSON.stringify(path.join(entry, "build/main/main.js"))});`,
       ].join("\n"),
     );

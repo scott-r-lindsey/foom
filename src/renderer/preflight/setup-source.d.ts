@@ -17,6 +17,7 @@ import type {
 import type { AgentReport } from "../../shared/workspace";
 import type { Repository } from "../../shared/worktrees";
 import type { ConfigStatus } from "../../shared/foom-config";
+import type { UpdateNotice } from "../../shared/updates";
 
 export type HostTerminalAction = Extract<HostsAction, { action: "recipe" | "trust-origin" }>;
 
@@ -47,6 +48,7 @@ export interface SetupSource {
     id?: string,
   ) => Promise<{ available: readonly string[]; recipeSession?: string }>;
   restartToUpdate?(): Promise<void>;
+  dismissUpdateNotice?(notice: UpdateNotice): Promise<void>;
   checkReadiness?(): Promise<ReadinessReport>;
   listTerminalFonts?(refresh?: boolean): Promise<readonly string[]>;
   openThemesFolder(kind: ThemeKind): Promise<void>;
