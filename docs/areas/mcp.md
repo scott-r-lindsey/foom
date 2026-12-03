@@ -150,7 +150,9 @@ whose tools list contains only `manual` and rejects `whoami` and other tools.
 ## Remote per-launch stdio (#755)
 
 The host helper terminates MCP over the agent's private stdio child process.
-Each newline-delimited request or unfinished line is limited to 64 KiB of UTF-8.
+Each newline-delimited request or unfinished line is limited to 64 KiB of raw UTF-8,
+including a leading BOM. The helper checks the unfinished line in each chunk before
+dispatching requests or waiting for reply writes.
 It waits for each reply write to finish before dispatching the next request.
 Any reply write failure ends the helper quietly, even with buffered requests or open stdin.
 Its tools list is exactly `handoff`, `manual`, and sanitized `whoami`, using the

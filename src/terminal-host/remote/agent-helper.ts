@@ -201,7 +201,8 @@ export async function remoteMcp(
   output: NodeJS.WritableStream = process.stdout,
 ): Promise<void> {
   const maxRequestBytes = 64 * 1024;
-  let buffered = "";
+  const buffered: Buffer[] = [];
+  let bufferedBytes = 0;
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let initialized = false;
   let ready = false;
@@ -344,12 +345,24 @@ export async function remoteMcp(
   for await (const chunk of input) {
     if (!(typeof chunk === "string" || Buffer.isBuffer(chunk)))
       throw new Error("Invalid MCP input");
-    buffered += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
+    const data = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    const tailStart = data.lastIndexOf(0x0a) + 1;
+    const tailBytes = data.length - tailStart;
+    // Check the unfinished line in this chunk before dispatch or a stalled reply write.
+    if (tailBytes + (tailStart === 0 ? bufferedBytes : 0) > maxRequestBytes)
+      throw new Error("MCP input too large");
+    let start = 0;
     let end: number;
-    while ((end = buffered.indexOf("\n")) >= 0) {
-      const line = buffered.slice(0, end);
-      if (Buffer.byteLength(line) > maxRequestBytes) throw new Error("MCP input too large");
-      buffered = buffered.slice(end + 1);
+    while ((end = data.indexOf(0x0a, start)) >= 0) {
+      const lineBytes = bufferedBytes + end - start;
+      if (lineBytes > maxRequestBytes) throw new Error("MCP input too large");
+      const frame = data.subarray(start, end + 1);
+      const bytes = bufferedBytes ? Buffer.concat([...buffered, frame], lineBytes + 1) : frame;
+      // Decode through LF so the decoder consumes a BOM only at the start of the stream.
+      const line = decoder.decode(bytes, { stream: true }).slice(0, -1);
+      buffered.length = 0;
+      bufferedBytes = 0;
+      start = end + 1;
       if (!line.length) continue;
       const reply = await dispatch(line);
       if (!reply) continue;
@@ -366,7 +379,10 @@ export async function remoteMcp(
       });
       if (!delivered) return;
     }
-    if (Buffer.byteLength(buffered) > maxRequestBytes) throw new Error("MCP input too large");
+    if (tailBytes) {
+      buffered.push(data.subarray(tailStart));
+      bufferedBytes += tailBytes;
+    }
   }
-  if (decoder.decode() || buffered.length) throw new Error("Truncated MCP input");
+  if (bufferedBytes) throw new Error("Truncated MCP input");
 }

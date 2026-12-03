@@ -258,6 +258,37 @@ test.each(["", "\n"])(
   },
 );
 
+test("MCP rejects an oversized partial line before waiting for an earlier reply", async () => {
+  const replies = new Writable({
+    write() {
+      // Leave the write callback pending.
+    },
+  });
+  const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" });
+  try {
+    const helper = remoteMcp(input(`${request}\n${"x".repeat(65537)}`), replies);
+    const turn = new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    await expect(Promise.race([helper, turn])).rejects.toThrow("MCP input too large");
+  } finally {
+    replies.destroy();
+  }
+});
+
+test("MCP includes a split leading UTF-8 BOM in the raw request limit", async () => {
+  const out = output();
+  const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" });
+  const atLimit = Buffer.from(`\uFEFF${request}`.padEnd(65534));
+  const splitRequest = (suffix: string) =>
+    Readable.from([atLimit.subarray(0, 1), atLimit.subarray(1), Buffer.from(suffix)]);
+
+  await expect(remoteMcp(splitRequest("   \n"), out.pipe)).rejects.toThrow("MCP input too large");
+  expect(out.text()).toBe("");
+  await remoteMcp(splitRequest("\n"), out.pipe);
+  expect(out.text()).toContain('"id":1');
+});
+
 test("MCP serves requests queued while a reply is blocked on stdout", async () => {
   const requests = new PassThrough();
   const releaseFirstReply = Promise.withResolvers<() => void>();
