@@ -74,13 +74,13 @@ test("custom terminal palettes select by file ID and preview parsed colors", () 
   const catalog = {
     interface: [],
     terminal: [
-      { id: "user:term.json" as const, name: "Terminal custom", theme: terminalThemes.dracula },
+      { id: "user:term" as const, name: "Terminal custom", theme: terminalThemes.dracula },
     ],
     errors: [],
   };
   render(
     <TerminalThemePicker
-      settings={setupState({ terminalTheme: "user:term.json" }).settings}
+      settings={setupState({ terminalTheme: "user:term" }).settings}
       catalog={catalog}
       onChange={onChange}
     />,
@@ -90,7 +90,7 @@ test("custom terminal palettes select by file ID and preview parsed colors", () 
   expect(custom.getAttribute("aria-checked")).toBe("true");
   expect(custom.parentElement?.querySelector("hr")?.tagName).toBe("HR");
   fireEvent.click(custom);
-  expect(onChange).toHaveBeenCalledWith({ terminalTheme: "user:term.json" });
+  expect(onChange).toHaveBeenCalledWith({ terminalTheme: "user:term" });
   expect(screen.getByLabelText("Terminal theme preview").style.backgroundColor).toBe(
     "rgb(40, 42, 54)",
   );

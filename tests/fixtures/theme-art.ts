@@ -4,6 +4,6 @@ const first = { id: "a".repeat(64), opacity: 0.25, fit: "tile", anchor: "top-lef
 const second = { id: "b".repeat(64), opacity: 0.6, fit: "cover", anchor: "bottom" } as const;
 
 export const artFixture: ActiveThemeBitmaps = {
-  theme: "user:fixture.json",
+  theme: "user:fixture",
   slots: { empty: [first, second], sidebar: [first], "tile-header": [second] },
 };

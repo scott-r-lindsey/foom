@@ -79,7 +79,7 @@ export class ForgeTracking {
       tree: ForgeWorktree,
       orchestrator?: boolean,
     ) => Promise<string | ForgeInspection | undefined>,
-    private readonly changed: () => void,
+    private readonly changed: (tree?: ForgeWorktree | null) => void,
     private readonly provider: ForgeProviderFactory = () => undefined,
     private readonly now: () => number = Date.now,
     private readonly decisionRemote?: (repository: string) => Promise<string | undefined>,
@@ -91,7 +91,7 @@ export class ForgeTracking {
       tree: ForgeWorktree,
       orchestrator?: boolean,
     ) => Promise<string | ForgeInspection | undefined>,
-    changed: () => void,
+    changed: (tree?: ForgeWorktree | null) => void,
     provider: ForgeProviderFactory = () => undefined,
     decisionRemote?: (repository: string) => Promise<string | undefined>,
   ): Promise<ForgeTracking> {
@@ -254,7 +254,7 @@ export class ForgeTracking {
       delete bound.routedHost;
       delete bound.batchOutputLimited;
       this.entries.set(path, bound);
-      this.changed();
+      this.changed(bound);
       await this.save();
     } catch (error) {
       if (error instanceof ControlError) throw error;
@@ -540,7 +540,7 @@ export class ForgeTracking {
       after < watch.after && observation <= watch.after
         ? 0
         : this.now() + Math.max(interval, minimum);
-    if (watch.pr || hadObservation) this.changed();
+    if (watch.pr || hadObservation) this.changed(null);
   }
 
   /** Main-only request clock for consumers that require a subsequent observation. */
@@ -697,7 +697,7 @@ export class ForgeTracking {
           refreshed ||
           previous !== (current === undefined ? undefined : JSON.stringify(current))
         )
-          this.changed();
+          this.changed(entry);
         await this.save();
       })
       .catch(() => undefined);
@@ -734,7 +734,7 @@ export class ForgeTracking {
           entry.available = false;
           entry.due = this.now() + forgeDelay(++entry.failures);
         } else this.entries.delete(entry.path);
-        this.changed();
+        this.changed(entry);
         continue;
       }
       if (entry.remote !== undefined && entry.remote !== remote) {
@@ -924,7 +924,7 @@ export class ForgeTracking {
         : undefined;
       const settled = this.settleWaiters(entry);
       if (settled || refreshed || previous !== current || decisionWatched || (superseded && pr))
-        this.changed();
+        this.changed(entry);
     }
     await this.save();
   }

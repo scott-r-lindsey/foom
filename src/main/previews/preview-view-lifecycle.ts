@@ -12,12 +12,14 @@ const EMPTY_BOUNDS: PreviewBounds = { x: 0, y: 0, width: 0, height: 0, visible: 
 /** Native generation creation, loading, replacement, scroll and watch lifetime. */
 interface LifecycleState {
   cleanup: () => void;
+  readonly documentUrl: string;
   navigated: boolean;
   previouslyLoaded: boolean;
   replacementTimer?: ReturnType<typeof setTimeout>;
   nextReplacementAt: number;
   scroll: [number, number] | undefined;
   readingScroll?: boolean;
+  pendingVisit?: string | undefined;
   capturedNavigation?: string | undefined;
   history: {
     pages: { url: string; scroll?: [number, number] | undefined }[];
@@ -41,7 +43,11 @@ export class PreviewViewLifecycle {
     private readonly closed: () => boolean,
     private readonly detach: (entry: HostedPreview) => void,
     private readonly apply: (entry: HostedPreview) => void,
-    private readonly external: (record: PreviewRecord, url: string) => Promise<void>,
+    private readonly external: (
+      record: PreviewRecord,
+      entry: HostedPreview,
+      url: string,
+    ) => Promise<void>,
     private readonly focus: PreviewFocus,
     private readonly snapshots: PreviewSnapshots,
   ) {}
@@ -55,6 +61,7 @@ export class PreviewViewLifecycle {
     if (!entry) return;
     this.retired.add(entry);
     clearTimeout(this.state(entry).replacementTimer);
+    delete this.state(entry).replacementTimer;
     this.snapshots.cancel(entry);
     this.focus.unbind(entry);
     this.state(entry).cleanup();
@@ -104,6 +111,19 @@ export class PreviewViewLifecycle {
     const { pages, index } = this.state(entry).history;
     return { id, back: index > 0, forward: index < pages.length - 1 };
   }
+  showsUrl(entry: HostedPreview, url: string): boolean {
+    const { documentUrl, history, pendingVisit, capturedNavigation, replacementTimer } =
+      this.state(entry);
+    const destination = pendingVisit ?? capturedNavigation ?? history.pages[history.index]?.url;
+    // A throttled replacement still owns the tile until the timer runs or is cancelled.
+    return (
+      (this.current(entry) ||
+        (replacementTimer !== undefined && this.hosted.get(entry.id) === entry)) &&
+      documentUrl.split("#", 1)[0] === url &&
+      history.pages[history.index]?.url.split("#", 1)[0] === url &&
+      destination?.split("#", 1)[0] === url
+    );
+  }
   async travel(id: string, direction: "back" | "forward"): Promise<void> {
     const entry = this.hosted.get(id);
     if (!entry) return;
@@ -117,6 +137,7 @@ export class PreviewViewLifecycle {
     const state = this.state(entry);
     if (state.readingScroll || !this.current(entry)) return;
     state.readingScroll = true;
+    state.pendingVisit = url;
     const contents = entry.view.webContents;
     this.focus.beginHandoff(contents);
     this.detach(entry);
@@ -130,6 +151,7 @@ export class PreviewViewLifecycle {
       // An unloading page may no longer have an execution context.
     } finally {
       state.readingScroll = false;
+      state.pendingVisit = undefined;
     }
     if (!this.current(entry) || this.closed() || contents.isDestroyed()) return;
     state.history.target = target;
@@ -165,6 +187,7 @@ export class PreviewViewLifecycle {
       id: record.id,
       view,
       partition,
+      root: session.root,
       bounds,
       loaded: false,
       attached: false,
@@ -174,6 +197,7 @@ export class PreviewViewLifecycle {
       cleanup: () => {
         for (const remove of listeners.splice(0)) remove();
       },
+      documentUrl: url,
       navigated: false,
       previouslyLoaded: false,
       nextReplacementAt,
@@ -236,7 +260,7 @@ export class PreviewViewLifecycle {
       contents.removeListener("input-event", activity);
     });
     contents.setWindowOpenHandler(({ url }) => {
-      void this.external(record, url);
+      void this.external(record, entry, url);
       return { action: "deny" };
     });
     const attachWebview = (event: Electron.Event) => {
@@ -252,9 +276,9 @@ export class PreviewViewLifecycle {
       if (pendingLoading) detachForLoad();
       if (!navigationAllowed(event.url, origin, event.isMainFrame)) {
         event.preventDefault();
-        void this.external(record, event.url);
         entry.loaded ||= this.state(entry).previouslyLoaded;
         this.apply(entry);
+        void this.external(record, entry, event.url);
       } else if (event.isMainFrame) {
         event.preventDefault();
         void this.visit(entry, event.url);
@@ -266,7 +290,7 @@ export class PreviewViewLifecycle {
     });
     const redirect = (event: Electron.Event<Electron.WebContentsWillRedirectEventParams>) => {
       event.preventDefault();
-      void this.external(record, event.url);
+      void this.external(record, entry, event.url);
     };
     contents.on("will-redirect", redirect);
     listeners.push(() => {

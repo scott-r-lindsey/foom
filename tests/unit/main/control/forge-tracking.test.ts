@@ -2425,7 +2425,7 @@ it("samples a decision PR separately from checkout tracking and retires its obse
     headSha = "b".repeat(40);
     await tracker.poll();
     expect(tracker.readDecision(repo, 340)).toMatchObject({ headSha });
-    expect(changed).toHaveBeenCalledTimes(2);
+    expect(changed.mock.calls).toEqual([[null], [null]]);
     tracker.invalidate();
     expect(tracker.readDecision(repo, 340)).toBeUndefined();
     tracker.watchDecisions([]);

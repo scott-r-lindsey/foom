@@ -54,7 +54,7 @@ export function ConfigControls({ config }: { config: ConfigSource }) {
       {status?.rejected.length ? (
         <ul className="config-changes" aria-label="Rejected files">
           {status.rejected.map((entry) => (
-            <li key={entry.file} className="config-change">
+            <li key={entry.fileId ?? entry.file} className="config-change">
               <span className="config-change-text">
                 {entry.file}
                 <small>{entry.reason}</small>

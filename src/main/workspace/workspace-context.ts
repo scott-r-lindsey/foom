@@ -1,3 +1,5 @@
+import { countSidebar } from "../process-spawns";
+import type { SidebarChange, SidebarInventory } from "../../shared/workspace";
 import { viewChanges } from "../data/view-changes";
 import { remoteAgentTarget, remoteSpikeTarget } from "../terminals/remote-bootstrap";
 import { CheckoutHolds, worktreeReservation } from "./worktree-reservations";
@@ -77,7 +79,13 @@ export class WorkspaceContext {
   readonly launched = new Map<string, WorkspaceTerminal>();
   readonly executionOwner: ExecutionOwner;
   readonly lifecycle: SessionLifecycle;
-  private sidebarRead: ReturnType<WorkspaceMethods["sidebarInventory"]> | undefined;
+  private changeGeneration = 0;
+  private inventoryGeneration = 0;
+  private previousSidebar: SidebarInventory | undefined;
+  private previousDisplayRows = new Map<string, readonly Worktree[]>();
+  private readonly dirtyRepositories = new Set<string>();
+  private publishedGeneration = -1;
+  private sidebarRead: { epoch: number; result: Promise<SidebarInventory> } | undefined;
   readonly agyPlugin = new AgyPlugin();
   readonly hookKeys = new Map<string, string>();
   readonly queues = new Map<string, Promise<void>>();
@@ -212,7 +220,7 @@ export class WorkspaceContext {
     if (!control?.dispatcher) throw new ControlError("unavailable");
     await control.dispatcher.demote(id, control.setRole.bind(control));
   }
-  async messageBoard(method: string, input: unknown): Promise<unknown> {
+  async messageBoard(method: string, input: unknown, windowId?: number): Promise<unknown> {
     await this.initializeControl();
     const runtime = await this.control;
     const board = runtime?.board;
@@ -225,6 +233,12 @@ export class WorkspaceContext {
     if (method === "preview") {
       const request = board.preview(input);
       return request ? ((await runtime.decisionPreview?.(request)) ?? null) : null;
+    }
+    if (method === "open-preview") {
+      const request = board.preview(input);
+      return Boolean(
+        request && windowId !== undefined && (await runtime.decisionPreview?.(request, windowId)),
+      );
     }
     if (method === "resolve") return board.resolve("human", input);
     throw new Error("Invalid board method");
@@ -613,7 +627,10 @@ export class WorkspaceContext {
         >
       >,
   ): void {
-    this.sidebarRead = undefined;
+    this.inventoryGeneration++;
+    this.previousSidebar = undefined;
+    this.previousDisplayRows.clear();
+    this.dirtyRepositories.clear();
     this.deps.forge?.setEnabled(settings.showPullRequests === true);
     this.sessions.configure(settings.restoreSessions ?? true);
     this.concurrentChildren = settings.concurrentChildren ?? 4;
@@ -667,7 +684,11 @@ export class WorkspaceContext {
       pause = this.sessions.restoreSpawnPause(spec.id);
     }
     if (this.closed) throw new Error("Workspace is closed");
-    return this.deps.terminals.create(spec);
+    return this.deps.terminals.create(
+      spec.id && this.launched.has(spec.id)
+        ? { ...spec, ...this.replacementVersion(spec.id) }
+        : spec,
+    );
   }
 
   /** Freeze the pre-shutdown state, before stopping PTYs reports their exits. */
@@ -741,15 +762,68 @@ export class WorkspaceContext {
     if (this.orchestration.unreadChildren.read(id)) this.refresh();
   }
 
-  refresh(): void {
+  forgeChanged(repository: string, worktree: string): void {
+    const { forge, dialog } = this.deps;
+    if (
+      this.closed ||
+      !forge ||
+      !this.deps.worktrees.listRepositories().some((repo) => repo.path === repository)
+    )
+      return;
+    const pullRequest = forge.readBoard(repository, worktree) ?? null;
+    const change: SidebarChange = {
+      cause: "forge",
+      repository,
+      worktree,
+      generation: ++this.changeGeneration,
+      pullRequest,
+    };
+    this.deps.onChange?.(true, change);
+    if (
+      pullRequest &&
+      pullRequest.state !== "OPEN" &&
+      dialog &&
+      this.deps.worktrees.reviewIdentity(repository, worktree)
+    ) {
+      void this.deps.worktrees
+        .displayWorktrees(repository)
+        .then((trees) => {
+          this.cleanup.offerClosedReviews(
+            repository,
+            trees.filter((tree) => tree.path === worktree),
+            (path) => forge.readBoard(repository, path),
+            dialog,
+          );
+        })
+        .catch(() => {});
+    }
+  }
+
+  invalidateInventory(repository?: string): void {
+    this.inventoryGeneration++;
+    if (repository) this.dirtyRepositories.add(repository);
+    else {
+      this.previousSidebar = undefined;
+      this.previousDisplayRows.clear();
+      this.dirtyRepositories.clear();
+    }
+  }
+
+  refresh(repository?: string): void {
     this.deps.terminals.recheckWake?.();
     if (this.closed) return;
-    this.sidebarRead = undefined;
+    if (!this.localOnlyChange) this.invalidateInventory(repository);
     this.orchestration.syncUnreadChildEvents();
     this.orchestration.childEvents.publish();
     this.deps.watcher?.sync(this.deps.worktrees.listRepositories());
     viewChanges.publish("sessions", "worktrees");
-    this.deps.onChange?.(this.localOnlyChange || undefined);
+    if (repository)
+      this.deps.onChange?.(false, {
+        cause: "git",
+        repository,
+        generation: ++this.changeGeneration,
+      });
+    else this.deps.onChange?.(this.localOnlyChange || undefined);
   }
 
   known(repository: string): void {
@@ -792,9 +866,20 @@ export class WorkspaceContext {
     };
   }
 
-  async worktrees(repository: string): Promise<readonly Worktree[]> {
+  async worktrees(
+    repository: string,
+    display = false,
+    recordDisplayRows?: (rows: readonly Worktree[]) => void,
+  ): Promise<readonly Worktree[]> {
     this.known(repository);
-    const local = await this.deps.worktrees.listWorktrees(repository);
+    if (display) await this.deps.watcher?.whenSettled(repository);
+    const local = display
+      ? await this.deps.worktrees.displayWorktrees(
+          repository,
+          !this.deps.watcher?.isHealthy(repository),
+        )
+      : await this.deps.worktrees.listWorktrees(repository);
+    if (display) recordDisplayRows?.(local);
     const discovered = await this.deps.hosts?.worktrees?.(repository);
     const retained = [
       ...new Map(
@@ -884,7 +969,6 @@ export class WorkspaceContext {
   async removeTree(
     repository: string,
     worktree: string,
-    branch: string | null,
     confirm: (
       branch: string,
       changes: string,
@@ -928,26 +1012,32 @@ export class WorkspaceContext {
       if (removed) await this.orchestration.worktreeRemoved(worktree);
       return removed;
     }
-    const key = worktreeReservation(repository, worktree, branch);
-    if (this.busyWorktrees.has(key)) throw new RemovalError("busy", "This worktree is busy");
     const hold = this.checkoutHolds.acquire(worktree, parentHold);
     if (!hold) throw new RemovalError("busy", "This worktree is busy");
-    this.busyWorktrees.add(key);
+    let reservedKey: string | undefined;
     // This capability belongs to this acquisition, not to whichever operation
     // happens to own the same branch key when a delayed release runs.
     let released = false;
     const release = () => {
       if (released) return;
       released = true;
-      this.busyWorktrees.delete(key);
+      if (reservedKey !== undefined) this.busyWorktrees.delete(reservedKey);
       hold.release();
     };
     let removed = false;
     try {
+      // Confirmation and the branch lock both refer to the checkout observed under this lease.
+      const trees = await this.deps.worktrees.listWorktrees(repository);
+      const tree = trees.find((row) => row.path === worktree);
+      if (!tree) throw new RemovalError("not_found");
+      const key = worktreeReservation(repository, worktree, tree.branch);
+      if (this.busyWorktrees.has(key)) throw new RemovalError("busy", "This worktree is busy");
+      this.busyWorktrees.add(key);
+      reservedKey = key;
       removed = await this.cleanup.removeReservedTree(
         repository,
         worktree,
-        branch,
+        tree.branch,
         confirm,
         revalidate,
         autoApprove,
@@ -1104,13 +1194,80 @@ export class WorkspaceContext {
   );
 
   sidebarInventory: WorkspaceMethods["sidebarInventory"] = () => {
-    if (this.sidebarRead) return this.sidebarRead;
-    // Several windows and preview placement can request the same expensive inventory.
-    // Share only work in flight; refresh/configure invalidate it for later callers.
-    const pending = sidebarCommands.sidebarInventory.call(this.features.sidebarCommands);
-    this.sidebarRead = pending;
+    if (this.closed)
+      return Promise.resolve({
+        shell: this.previousSidebar?.shell ?? "Shell",
+        repositories: this.deps.worktrees
+          .listRepositories()
+          .map((repository) => ({ ...repository, worktrees: [], canDeleteMerged: false })),
+      });
+    const closingRepositories = new Set(
+      [...this.launched.values()]
+        .filter(
+          (entry) =>
+            entry.closeState === "closing" && !entry.remote && !entry.home && !entry.config,
+        )
+        .map((entry) => entry.repository),
+    );
+    // Git may change under a closing checkout before the filesystem watcher delivers the event.
+    if (closingRepositories.size && this.sidebarRead?.epoch === this.inventoryGeneration)
+      this.inventoryGeneration++;
+    const epoch = this.inventoryGeneration;
+    if (this.sidebarRead?.epoch === epoch) {
+      countSidebar("joined");
+      return this.sidebarRead.result;
+    }
+    const generation = this.changeGeneration;
+    const previousDisplayRows = this.previousDisplayRows;
+    const current = () => this.inventoryGeneration === epoch && !this.closed;
+    const read = async () => {
+      countSidebar("started");
+      try {
+        const displayRows = new Map<string, readonly Worktree[]>();
+        const inventory = await sidebarCommands.sidebarInventory.call(
+          this.features.sidebarCommands,
+          current,
+          closingRepositories,
+          async (repository) => {
+            const previous = previousDisplayRows.get(repository);
+            if (
+              !previous ||
+              !this.deps.watcher?.isHealthy(repository) ||
+              !(await this.deps.worktrees.validateDisplaySnapshot(repository, previous))
+            )
+              return false;
+            displayRows.set(repository, previous);
+            return true;
+          },
+          displayRows,
+          this.dirtyRepositories.size
+            ? this.previousSidebar?.repositories.filter(
+                (row) => !row.unavailable && !this.dirtyRepositories.has(row.path),
+              )
+            : undefined,
+        );
+        if (current()) {
+          this.previousSidebar = { ...inventory, generation };
+          this.previousDisplayRows = displayRows;
+          this.publishedGeneration = epoch;
+          this.dirtyRepositories.clear();
+          countSidebar("published");
+          return this.previousSidebar;
+        }
+      } catch (error) {
+        if (current()) throw error;
+      }
+      if (this.closed) throw new Error("Workspace closed");
+      countSidebar("superseded");
+      if (this.publishedGeneration === this.inventoryGeneration && this.previousSidebar)
+        return this.previousSidebar;
+      if (this.sidebarRead?.epoch === this.inventoryGeneration) return this.sidebarRead.result;
+      return this.sidebarInventory();
+    };
+    const pending = read();
+    this.sidebarRead = { epoch, result: pending };
     const clear = () => {
-      if (this.sidebarRead === pending) this.sidebarRead = undefined;
+      if (this.sidebarRead?.result === pending) this.sidebarRead = undefined;
     };
     void pending.then(clear, clear);
     return pending;

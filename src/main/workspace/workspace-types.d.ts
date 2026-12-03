@@ -1,3 +1,4 @@
+import type { SidebarChange } from "../../shared/workspace";
 import type { WakeInput } from "../../shared/agent-wake";
 import type { CheckoutHold } from "./worktree-reservations";
 import type { ParentIdentity } from "../control/orchestration.d";
@@ -196,7 +197,11 @@ export interface WorkspaceMethods {
   ): Promise<string>;
   known(repository: string): void;
   reserveRepositoryRemoval(repository: string, validate: () => void): () => void;
-  worktrees(repository: string): Promise<readonly Worktree[]>;
+  worktrees(
+    repository: string,
+    display?: boolean,
+    recordDisplayRows?: (rows: readonly Worktree[]) => void,
+  ): Promise<readonly Worktree[]>;
   branches(repository: string): Promise<BranchInventory>;
   createWorktree(
     repository: string,
@@ -216,7 +221,6 @@ export interface WorkspaceMethods {
   removeTree(
     repository: string,
     worktree: string,
-    branch: string | null,
     confirm: (
       branch: string,
       changes: string,
@@ -265,6 +269,9 @@ export interface WorkspaceDependencies {
     WorktreeService,
     | "listRepositories"
     | "addRepository"
+    | "displayWorktrees"
+    | "validateDisplaySnapshot"
+    | "displayIdentity"
     | "listWorktrees"
     | "branches"
     | "createWorktree"
@@ -292,7 +299,7 @@ export interface WorkspaceDependencies {
     | "panelFacts"
   >;
   terminals: {
-    create(spec: TerminalSpec): Promise<string>;
+    create(spec: TerminalSpec & { launchVersion?: number }): Promise<string>;
     kill(id: string, remoteHost?: string): Promise<void>;
     setClosing?(id: string, closing: boolean): void;
     stop(id: string): Promise<boolean>;
@@ -332,8 +339,8 @@ export interface WorkspaceDependencies {
   focused?(id: string): boolean;
   onExecution?(event: ExecutionTransition): void;
   onState(state: TerminalState): void;
-  onChange?(localOnly?: boolean): void;
-  watcher?: Pick<InventoryWatch, "sync" | "dispose">;
+  onChange?(localOnly?: boolean, change?: SidebarChange): void;
+  watcher?: Pick<InventoryWatch, "sync" | "dispose" | "whenSettled" | "isHealthy">;
   acknowledgeAgyPluginOffer?(): Promise<void>;
   forge?: ForgeTracking;
   openExternal?: (url: string) => Promise<void>;

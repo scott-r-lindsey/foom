@@ -309,12 +309,14 @@ test("preview manual reload controls preserve focus and shortcut targets only th
   const themes = path.join(
     await app.evaluate(({ app }) => app.getPath("home")),
     ".foom/config/themes",
+    "reload-header",
   );
+  await mkdir(themes, { recursive: true });
   await require("sharp")({ create: { width: 8, height: 8, channels: 3, background: "#999999" } })
     .png()
     .toFile(path.join(themes, "reload-header.png"));
   await writeFile(
-    path.join(themes, "reload-header.json"),
+    path.join(themes, "theme.json"),
     JSON.stringify({
       ...interfaceThemes["eclipse-dark"],
       version: 2,
@@ -322,7 +324,7 @@ test("preview manual reload controls preserve focus and shortcut targets only th
       images: { "tile-header": { file: "reload-header.png" } },
     }),
   );
-  const artworkTheme = "user:reload-header.json";
+  const artworkTheme = "user:reload-header";
   const offeredDigest = () =>
     page.evaluate(
       async (id) =>

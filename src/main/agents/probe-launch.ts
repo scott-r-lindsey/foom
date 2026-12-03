@@ -1,3 +1,4 @@
+import { gitSlots, countSpawn } from "../process-spawns";
 import { HookReceiver } from "./hook-receiver";
 import { ProbeMcp } from "./probe-mcp";
 import type { ProbeHookEvent } from "./probe-events";
@@ -79,10 +80,17 @@ export function isolatedGitEnvironment(
 export async function scratchRepository(): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), "foom-agent-probe-"));
   try {
-    await readLoginShell("git", ["-c", "init.templateDir=", "init", "--quiet", "--", directory], {
-      ...options,
-      cwd: directory,
-      env: isolatedGitEnvironment(process.env),
+    await gitSlots.run(() => {
+      countSpawn("git", ["init"]);
+      return readLoginShell(
+        "git",
+        ["-c", "init.templateDir=", "init", "--quiet", "--", directory],
+        {
+          ...options,
+          cwd: directory,
+          env: isolatedGitEnvironment(process.env),
+        },
+      );
     });
     return directory;
   } catch (error) {

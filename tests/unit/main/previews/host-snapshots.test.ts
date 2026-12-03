@@ -77,6 +77,35 @@ test("cover bounds failed or missing captures, discards closed captures and canc
   f.window.webContents.isDestroyed.mockReturnValue(true);
   await f.host.cover(false);
 });
+test("the decision cover gives only already-visible native views a snapshot grace period", async () => {
+  const f = await fixture();
+  vi.useFakeTimers();
+  const bounds = { x: 0, y: 0, width: 100, height: 80, visible: true };
+  const existing = await f.open();
+  existing.view.webContents.capturePage.mockRejectedValue(new Error("capture failed"));
+  f.host.bounds(existing.id, bounds);
+  existing.view.webContents.emit("did-finish-load");
+
+  await f.host.cover("decisions");
+  expect(existing.view.getVisible()).toBe(true);
+  const opened = await f.open();
+  f.host.bounds(opened.id, bounds);
+  opened.view.webContents.emit("did-finish-load");
+  expect(opened.view.setVisible).not.toHaveBeenCalledWith(true);
+  expect(f.window.contentView.addChildView.mock.calls).toEqual([[existing.view]]);
+
+  await vi.advanceTimersByTimeAsync(250);
+  expect(existing.view.getVisible()).toBe(false);
+  await f.host.cover("decisions");
+  expect(existing.view.getVisible()).toBe(false);
+  expect(opened.view.setVisible).not.toHaveBeenCalledWith(true);
+
+  await f.host.cover(false);
+  expect(existing.view.getVisible()).toBe(true);
+  expect(opened.view.getVisible()).toBe(true);
+  expect(f.window.contentView.addChildView.mock.calls).toEqual([[existing.view], [opened.view]]);
+  await f.host.dispose(false);
+});
 test("snapshots refresh after load and resize or native input settles, never periodically", async () => {
   const f = await fixture();
   const { id, view } = await f.open();

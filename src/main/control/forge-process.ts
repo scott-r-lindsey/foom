@@ -1,3 +1,4 @@
+import { countSpawn } from "../process-spawns";
 import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
@@ -67,6 +68,7 @@ export function executeForge(
     let stdout = "";
     let stderr = "";
     let failed = false;
+    countSpawn("forge");
     const child = spawn(executable, [...argv], {
       cwd,
       env,

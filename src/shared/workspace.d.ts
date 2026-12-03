@@ -1,3 +1,4 @@
+import type { BoardPullRequest } from "./forge";
 import type { AgentPermissionLevel } from "./agent-permissions";
 import type { CopyableErrorId } from "./application-error";
 
@@ -188,7 +189,7 @@ export interface WorkspaceApi {
   /** Main confirms removal, including any uncommitted changes. */
   removeWorktree(id: string): Promise<boolean>;
   workspace(): Promise<WorkspaceSnapshot>;
-  onWorkspaceChange(callback: (localOnly?: boolean) => void): () => void;
+  onWorkspaceChange(callback: (localOnly?: boolean, change?: SidebarChange) => void): () => void;
   /** Main shows the directory picker; resolves null when the user cancels. */
   addRepository(): Promise<Repository | null>;
   worktrees(repository: string): Promise<readonly Worktree[]>;
@@ -222,7 +223,19 @@ export interface SidebarMachine {
   repositories?: readonly string[];
 }
 
+export type SidebarChange =
+  | { cause: "decisions" }
+  | { cause: "git"; repository: string; generation: number }
+  | {
+      cause: "forge";
+      repository: string;
+      worktree: string;
+      generation: number;
+      pullRequest: BoardPullRequest | null;
+    };
+
 export interface SidebarInventory {
+  generation?: number;
   machines?: readonly SidebarMachine[];
   previewActions?: readonly PreviewOpenAction[];
   previews?: readonly PreviewSummary[];
