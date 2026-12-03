@@ -390,10 +390,8 @@ for (const scenario of [
     let close;
     if (showNewChildren) {
       await writeFile(forgeState, JSON.stringify({ pr: { state: "MERGED" }, checks: [] }));
-      // The review flow outlasts discovery's short follow-up. Request a fresh
-      // observation instead of depending on the normal two-minute poll cadence.
-      if (scenario.review)
-        await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: false }));
+      // Toggle the already-enabled setting to request a fresh forge observation.
+      await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: false }));
       await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: true }));
       await expect
         .poll(
