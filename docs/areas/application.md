@@ -35,7 +35,9 @@ stream for the rest of the process, including when a disconnected terminal retur
 `EIO`. Later writes drop their output and report the failure to any write callback.
 The other stream continues independently.
 `foom-host` also sets exit status 1 after either stream fails, so a command whose
-output could not be written never reports success.
+output could not be written never reports success. The failure is sticky: a recipe,
+daemon shutdown or other path that later finishes with status 0 still exits 1, while
+a path's own nonzero status is kept.
 
 Registered-host checks return their reason on every failure. A running Hosts
 service logs each distinct reason and step only once across all registrations,

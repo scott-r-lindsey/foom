@@ -131,13 +131,77 @@ test("the relay does not initialize daemon modules", async () => {
     vi.resetModules();
   }
 });
-test("failed host output stays nonzero without crashing on the stream error", () => {
-  expect(mock.guarded.length).toBeGreaterThan(0);
-  for (const [stdout, stderr, onFailure] of mock.guarded as [unknown, unknown, () => void][]) {
-    expect([stdout, stderr]).toEqual([process.stdout, process.stderr]);
+async function freshHost() {
+  vi.resetModules();
+  mock.guarded.length = 0;
+  const host = await import("../../../../src/terminal-host/remote/main");
+  const [stdout, stderr, fail] = mock.guarded[0] as [unknown, unknown, () => void];
+  expect([stdout, stderr]).toEqual([process.stdout, process.stderr]);
+  return { runHost: host.runHost, fail };
+}
+test("failed host output stays nonzero without crashing on the stream error", async () => {
+  const host = await freshHost();
+  process.exitCode = 0;
+  host.fail();
+  expect(process.exitCode).toBe(1);
+  process.exitCode = 2;
+  host.fail();
+  expect(process.exitCode).toBe(2);
+});
+test("a successful recipe cannot erase an earlier output failure", async () => {
+  const host = await freshHost();
+  mock.recipe.mockResolvedValueOnce(0);
+  host.fail();
+  await host.runHost(["node", "host", "--recipe", "install-plugin"]);
+  await vi.waitFor(() => {
+    expect(mock.recipe).toHaveBeenCalled();
+  });
+  await Promise.resolve();
+  expect(process.exitCode).toBe(1);
+  mock.recipe.mockResolvedValueOnce(5);
+  await host.runHost(["node", "host", "--recipe", "install-plugin"]);
+  await vi.waitFor(() => {
+    expect(process.exitCode).toBe(5);
+  });
+});
+test("an output failure after a recipe resolves still fails the process", async () => {
+  const host = await freshHost();
+  mock.recipe.mockResolvedValueOnce(0);
+  await host.runHost(["node", "host", "--recipe", "install-plugin"]);
+  await vi.waitFor(() => {
+    expect(process.exitCode).toBe(0);
+  });
+  host.fail();
+  expect(process.exitCode).toBe(1);
+});
+test("daemon shutdown after an output failure exits nonzero", async () => {
+  const host = await freshHost();
+  await host.runHost(["node", "host", "--daemon"]);
+  host.fail();
+  const term = process.listeners("SIGTERM").at(-1);
+  if (!term) throw new Error("No signal handler");
+  term("SIGTERM");
+  await Promise.resolve();
+  expect(close).toHaveBeenCalled();
+  expect(process.exitCode).toBe(1);
+});
+test("cli replies keep their own failure status, and success becomes failure, after output fails", async () => {
+  const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  try {
+    const host = await freshHost();
     process.exitCode = 0;
-    onFailure();
+    host.fail();
+    mock.cli.mockResolvedValueOnce({ error: "no_parent" });
+    await host.runHost(["host", "entry", "--cli", "whoami"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(process.exitCode).toBe(3);
+    process.exitCode = 0;
+    mock.cli.mockResolvedValueOnce({ error: "denied" });
+    await host.runHost(["host", "entry", "--cli", "whoami"]);
+    await vi.advanceTimersByTimeAsync(0);
     expect(process.exitCode).toBe(1);
+  } finally {
+    output.mockRestore();
   }
 });
 test("invalid argv never starts a daemon or relay", async () => {
