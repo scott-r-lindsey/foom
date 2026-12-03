@@ -342,17 +342,14 @@ esac
     await expect.poll(async () => (await call("whoami")).role).toBe("orchestrator");
     // This fixture explicitly chooses its reviewer; production starts with no provider default.
     await page.evaluate(
-      (scenario) =>
+      (oneShot) =>
         window.desktop.saveSetup({
           defaultAgent: "claude",
           // The detached review resolves its own PR. Start board observations
           // once the retained checkouts and their CLOSED fixture are ready.
-          ...(scenario === "one-shot" ? { showPullRequests: false } : {}),
-          // The fix case exercises resume and an explicit author Close. Keep
-          // automatic reviewer Close off their shared checkout; cap covers it.
-          ...(scenario === "fix" ? { closeFinishedAgents: false } : {}),
+          ...(oneShot ? { showPullRequests: false } : {}),
         }),
-      scenario,
+      scenario === "one-shot",
     );
 
     const tree = await call("create_worktree", {
@@ -1016,6 +1013,16 @@ esac
           "fixture-private-answer",
         ),
       );
+      // Sidebar rows hide at Close start. Use control state to observe both
+      // reviewer removals before the explicit author Close takes the lease.
+      phase("wait for automatic reviewer closure");
+      await expect
+        .poll(async () =>
+          (await call("sessions")).sessions.some(
+            (child) => child.id !== authorId && child.review?.authorId === authorId,
+          ),
+        )
+        .toBe(false);
       const closed = await call("close", { id: authorId, idempotencyKey: "close-author" });
       assert.equal(closed.status, "succeeded", JSON.stringify(closed));
       await expect.poll(story).toContain("close");

@@ -53,6 +53,7 @@ export function automationFixture() {
   const reservation = { release: vi.fn(), exited: vi.fn(), attach: vi.fn() };
   const authority = {
     authorize: vi.fn(() => owned),
+    withCheckout: <T>(_path: string, work: () => Promise<T>) => work(),
     capacity: vi.fn(() => true),
     reserve: vi.fn<ReviewAuthority["reserve"]>(() => reservation),
     changed: vi.fn(),
