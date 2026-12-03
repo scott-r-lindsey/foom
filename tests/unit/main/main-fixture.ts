@@ -22,6 +22,9 @@ const updateMock = vi.hoisted(() => ({
   ),
 }));
 
+// Each simulated process entry shares the runner's actual output streams.
+vi.mock("../../../src/shared/stdio-errors", () => ({ guardStandardOutput: vi.fn() }));
+
 vi.mock("../../../src/main/update-package", async (original) => ({
   ...(await original<typeof UpdatePackageModule>()),
   prepareLocalUpdate: updateMock.prepareUpdate,
@@ -96,7 +99,7 @@ const forgeMock = vi.hoisted(() => ({
         tree: ForgeWorktree,
         orchestrator?: boolean,
       ) => Promise<string | ForgeInspection | undefined>,
-      changed: () => void,
+      changed: (tree?: ForgeWorktree | null) => void,
       provider?: ForgeProviderFactory,
       decisionRemote?: (repository: string) => Promise<string | undefined>,
     ) => Promise<unknown>
@@ -892,6 +895,7 @@ beforeEach(() => {
     invalidate: vi.fn(),
   });
   mock.openWorktrees.mockResolvedValue({
+    invalidateDisplay: vi.fn(),
     worktreeRoot: "/home/.foom/worktrees",
     listRepositories: () => [],
     managesPath: mock.managesPath,

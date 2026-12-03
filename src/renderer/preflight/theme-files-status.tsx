@@ -25,7 +25,7 @@ export function ThemeFilesStatus({
     <div className="theme-files-status">
       {themes?.map(({ id, theme, warningCount }) => {
         const file = id.slice("user:".length);
-        const entries = warnings.filter((entry) => entry.file === file);
+        const entries = warnings.filter((entry) => entry.file.startsWith(`${file}/`));
         const count = warningCount ?? entries.length;
         const omitted = count - entries.length;
         return (
@@ -36,7 +36,7 @@ export function ThemeFilesStatus({
                 {count} {count === 1 ? "warning" : "warnings"}
               </summary>
               <ul>
-                {entries.map(({ path, reason }, index) => (
+                {entries.map(({ file, path, reason }, index) => (
                   <li key={`${path}:${reason}:${String(index)}`}>
                     <code>{file}</code> <code>{path}</code> ·{" "}
                     <span className="theme-warning-reason">{reason}</span>
@@ -83,10 +83,10 @@ export function ThemeFilesStatus({
           <ul>
             {rejections
               .slice(0, rejectionDetailLimit)
-              .map(({ file, fileId, path, reason }, index) => (
+              .map(({ file, fileId, path, reason, detail }, index) => (
                 <li key={`${fileId ?? ""}-${String(index)}`}>
                   <code>{file}</code> <code>{path}</code> ·{" "}
-                  <span className="theme-warning-reason">{reason}</span>
+                  <span className="theme-warning-reason">{detail ?? reason}</span>
                 </li>
               ))}
             {omittedRejections > 0 && <li>and {omittedRejections} more</li>}

@@ -1,5 +1,7 @@
 /** A config file rejected whole by validation; the previous version stays in effect. */
 export interface ConfigRejection {
+  /** Stable identity when the displayed filename is sanitized or truncated. */
+  fileId?: string;
   file: string;
   /** Fixed reason: a JSON path and reason code, never file text. */
   reason: string;

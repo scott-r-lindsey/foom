@@ -1,3 +1,4 @@
+import { forgeSlots } from "../../../../src/main/process-spawns";
 import type * as Fs from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -254,6 +255,28 @@ async function assertDead(pids: number[]) {
     for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
   });
 }
+
+posix("cancelling queued process admission reports cancelled without executing forge", async () => {
+  const { lifecycle, selection } = await fixture();
+  const gate = Promise.withResolvers<undefined>();
+  const occupants = [forgeSlots.run(() => gate.promise), forgeSlots.run(() => gate.promise)];
+  const admission = vi.spyOn(forgeSlots, "run");
+  const execute = vi.spyOn(forgeProcess, "executeForge");
+  const controller = new AbortController();
+  const pending = lifecycle.provider({ ...selection, signal: controller.signal }).available?.();
+  try {
+    await vi.waitFor(() => {
+      expect(admission).toHaveBeenCalledOnce();
+    });
+    controller.abort();
+    expect(await pending).toBe(false);
+    expect(lifecycle.state()).toBe("cancelled");
+    expect(execute).not.toHaveBeenCalled();
+  } finally {
+    gate.resolve(undefined);
+    await Promise.all(occupants);
+  }
+});
 
 posix("cancellation kills the fixture child process tree and returns no result", async () => {
   const { root, lifecycle, selection, update } = await fixture();

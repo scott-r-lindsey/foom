@@ -59,8 +59,8 @@ test("commit subjects name the change", () => {
   expect(describe(base, effective(base, { interfaceScale: 120 }))).toBe("Interface size 120%");
   expect(describe(base, effective(base, { hooks: false }))).toBe("Hooks off");
   expect(describe(effective(base, { hooks: false }), base)).toBe("Hooks on");
-  expect(describe(base, effective(base, { interfaceTheme: "user:a.json" }))).toBe(
-    "Interface theme user:a.json",
+  expect(describe(base, effective(base, { interfaceTheme: "user:a" }))).toBe(
+    "Interface theme user:a",
   );
   expect(describe(base, effective(base, { sound: { ...base.sound, working: true } }))).toBe(
     "Sound",

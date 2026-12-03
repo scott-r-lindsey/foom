@@ -469,6 +469,14 @@ IPC, never SSH output. An explicit native artifact override still undergoes
 runtime platform, version and byte verification. A complete supplied catalog must
 pass the same checks as CI.
 
+Runtime verification runs on one worker thread. Fixture checks cover same-size
+content changes, source revision changes, and alternating architecture entries.
+The remote Electron suite uses fake SSH to exercise strict capability checks and
+session reconnect. Full checks already reuse one connection for platform discovery,
+bootstrap, inspection, and origin and inventory requests within the check's
+registration and deadline. Standalone probes and mutations keep their existing
+connection policy.
+
 Besides `pnpm run start:hosts`, developers can place all four same-revision
 artifacts in `.cache/remote-hosts/TARGET/`, or run
 `FOOM_REMOTE_HOST_ARTIFACTS=/absolute/catalog pnpm start`. Rebuild after replacing

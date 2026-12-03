@@ -872,7 +872,7 @@ test("windows share a profile's readiness probe and changed explicit recheck res
 });
 
 test("custom theme saves require a digest for the offered palette", async () => {
-  const interfaceTheme = "user:personal.json";
+  const interfaceTheme = "user:personal";
   const digest = "a".repeat(64);
   deps.themes = () => ({
     interface: [{ id: interfaceTheme, theme: interfaceThemes["eclipse-dark"], digest }],

@@ -59,6 +59,7 @@ import type {
   OrchestrationView,
   PreviewSummary,
   SidebarInventory,
+  SidebarChange,
   TerminalState,
   WorkspaceSnapshot,
   WorkspaceTerminal,
@@ -182,8 +183,12 @@ function both<A, B>(first: Validator<A>, second: Validator<B>): Validator<A & B>
     },
   );
 }
+// Mirrors userThemeIdPattern in the sandboxed preload.
 const userThemeId: Validator<`user:${string}`> = (value): value is `user:${string}` =>
-  typeof value === "string" && /^user:.+$/u.test(value);
+  typeof value === "string" &&
+  /^user:(?!.*(?:[. ]|\.(?!json$)[jJ][sSſ][oO][nN])$)[\p{L}\p{N}_-][\p{L}\p{N} ._-]{0,99}$/u.test(
+    value,
+  );
 
 const bytes: Validator<Uint8Array> = copying(
   (value): value is Uint8Array =>
@@ -372,6 +377,8 @@ const validThemeReason: Validator<ThemeReason> = literal(
   "too-large",
   "unsafe-file",
   "too-many-files",
+  "too-many-themes",
+  "theme-folder-required",
   "invalid-value",
   "unreadable",
   "image-unavailable",
@@ -382,8 +389,11 @@ const validThemeReason: Validator<ThemeReason> = literal(
 
 const validThemeKind: Validator<ThemeKind> = literal("theme", "terminal-theme");
 
+const sha256: Validator<string> = (value): value is string =>
+  text(value) && /^[a-f0-9]{64}$/u.test(value);
+
 const bitmapPaint = shape({
-  id: (value): value is string => text(value) && /^[a-f0-9]{64}$/u.test(value),
+  id: sha256,
   opacity: range(0.05, 0.6),
   fit: literal("cover", "contain", "tile", "none"),
   size: either(absent, range(5, 100)),
@@ -446,7 +456,8 @@ const validThemeCatalog: Validator<ThemeCatalog> = shape({
       file: text,
       fileId: either(
         absent,
-        (value): value is string => text(value) && /^(?:active|0|[1-9][0-9]{0,2})$/u.test(value),
+        (value): value is string =>
+          text(value) && /^(?:active|0|[1-9][0-9]{0,2})(?:-(?:0|[1-9][0-9]?))?$/u.test(value),
       ),
       folder: either(absent, literal(true)),
       path: text,
@@ -926,6 +937,7 @@ const validConfigPending: Validator<ConfigPending> = shape({
 } satisfies Contract<ConfigPending>);
 
 const validConfigRejection: Validator<ConfigRejection> = shape({
+  fileId: either(absent, sha256),
   file: text,
   reason: text,
 } satisfies Contract<ConfigRejection>);
@@ -1214,6 +1226,19 @@ const validBoardPullRequest: Validator<BoardPullRequest> = shape({
   ),
 } satisfies Contract<BoardPullRequest>);
 
+const validSidebarChange: Validator<SidebarChange> = either(
+  (value): value is { cause: "decisions" } =>
+    object(value) && value["cause"] === "decisions" && Object.keys(value).length === 1,
+  shape({ cause: literal("git"), repository: nonempty, generation: count }),
+  shape({
+    cause: literal("forge"),
+    repository: nonempty,
+    worktree: nonempty,
+    generation: count,
+    pullRequest: either(nil, validBoardPullRequest),
+  }),
+);
+
 const validWorktree: Validator<Worktree> = shape({
   removalFailed: either(absent, boolean),
   host: either(absent, hostAlias),
@@ -1268,6 +1293,7 @@ const validHomeShellFacts: Validator<HomeShellFacts> = shape({
 } satisfies Contract<HomeShellFacts>);
 
 const validSidebarInventory: Validator<SidebarInventory> = shape({
+  generation: either(absent, count),
   machines: either(
     absent,
     array(
@@ -2413,7 +2439,12 @@ const desktop: DesktopApi = {
   actionLog: (query) => reply("workspace:action-log", validActionLogPage, query),
   clearActionLog: () => invokeVoid("workspace:clear-action-log"),
   onWorkspaceChange(callback) {
-    const listener = (_event: Electron.IpcRendererEvent, localOnly: unknown) => {
+    const listener = (_event: Electron.IpcRendererEvent, localOnly: unknown, change: unknown) => {
+      if (change !== undefined) {
+        if (validSidebarChange(change) && localOnly === (change.cause !== "git"))
+          callback(localOnly, change);
+        return;
+      }
       if (localOnly === true) callback(true);
       else callback();
     };
@@ -2640,11 +2671,13 @@ const desktop: DesktopApi = {
       ids: unknown,
       available: unknown,
       reset?: unknown,
+      launchVersion?: unknown,
     ) => {
       if (
         !Array.isArray(ids) ||
         typeof available !== "boolean" ||
-        (reset !== undefined && typeof reset !== "boolean")
+        (reset !== undefined && typeof reset !== "boolean") ||
+        (launchVersion !== undefined && (!count(launchVersion) || reset !== true || !available))
       )
         return;
       const values: unknown[] = ids;
@@ -2656,7 +2689,8 @@ const desktop: DesktopApi = {
         return;
       for (const id of values)
         if (typeof id === "string") {
-          if (reset === true) callback(id, available, true);
+          if (launchVersion !== undefined) callback(id, available, true, launchVersion);
+          else if (reset === true) callback(id, available, true);
           else callback(id, available);
         }
     };

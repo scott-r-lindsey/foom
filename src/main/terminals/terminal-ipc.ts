@@ -39,7 +39,7 @@ export interface TerminalControl
   > {
   runningSessions(): readonly RunningTerminal[];
   /** Main-only launch: the window may use the new terminal like one it created. */
-  create(spec: TerminalSpec): Promise<string>;
+  create(spec: TerminalSpec & { launchVersion?: number }): Promise<string>;
   kill(id: string, remoteHost?: string): Promise<void>;
   setClosing(id: string, closing: boolean): void;
   suspendViews(contents: WebContents, ids: string[]): Promise<() => void>;
@@ -562,7 +562,7 @@ export function attachTerminal(
     get hasRunningSettingsRecipe() {
       return manager.hasRunningSettingsRecipe;
     },
-    async create(spec: TerminalSpec) {
+    async create({ launchVersion = 0, ...spec }: TerminalSpec & { launchVersion?: number }) {
       const id = await manager.create(
         spec.remote && remoteProfile
           ? { ...spec, remote: { ...spec.remote, profile: remoteProfile } }
@@ -574,7 +574,7 @@ export function attachTerminal(
         imageSessions.set(id, randomUUID());
       }
       running.set(id, { id, command: spec.command, cwd: spec.cwd });
-      broadcast("terminal:availability", [id], true, true);
+      broadcast("terminal:availability", [id], true, true, launchVersion);
       return id;
     },
     setClosing(id: string, value: boolean) {
