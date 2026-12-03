@@ -494,6 +494,9 @@ export async function buildWindow(
           ).length,
       ),
     restartToUpdate: () => wiring.updates.restartToUpdate(),
+    dismissUpdateNotice: (notice) => {
+      wiring.updates.dismissNotice(notice);
+    },
     readiness: () =>
       checkReadiness(
         wiring.worktrees.listRepositories().map((repo) => repo.path),

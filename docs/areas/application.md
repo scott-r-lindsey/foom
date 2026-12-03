@@ -84,6 +84,20 @@ can call the native `quitAndInstall` only after confirmation, window/session sav
 PTY shutdown and service disposal succeed. Cancelled/failed quit never installs
 through that explicit path. No Windows native updater is configured.
 
+The board shows **Update ready** when macOS finishes staging a version. It uses
+the running-agent count and existing **Restart to update** action from Settings.
+Dismissal applies to that staged version across boards for the current launch.
+
+On packaged macOS startup, main atomically records the running version in
+`last-launched-version.json` in the active profile. It publishes an installed
+version only after saving and only when a valid previous version was older.
+Stable and CI-stamped nightly versions compare numerically by base version.
+Nightlies with the same base compare by stamp date, then by CI commit timestamp
+when two different commits share a stamp date. Stable follows nightly at the
+same base. Installed notices are independent of the update-check preference
+and can be dismissed across boards. The existing setup bridge validates and
+projects the fixed facts. The board shows the full version without moving focus.
+
 Foom fetches macOS metadata before invoking the updater, checks the version from
 its repository-bound ZIP path, and downloads the ZIP through the constrained
 adapter in `update-package.ts`. Only the exact GitHub repository download path
