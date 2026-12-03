@@ -3,7 +3,7 @@ const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const path = require("node:path");
 const { evidencePath } = require("../helpers/evidence.js");
-const { tmpdir } = require("node:os");
+const { homedir, tmpdir } = require("node:os");
 const { chmod, mkdir, mkdtemp, realpath, readFile, writeFile } = require("node:fs/promises");
 const { gitSync } = require("../helpers/git.js");
 const { test } = require("./test-shard.js");
@@ -23,7 +23,10 @@ const { waitForFixtureRecord } = require("./fixture-records.js");
 async function fixture(context, capture = false) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "d-")));
   removeAfterApps(context, root);
-  const source = path.join(root, "src");
+  // Use real, isolated Git checkouts with a workspace path suitable for the screenshot.
+  const projectsRoot = capture ? await mkdtemp(path.join(homedir(), "Projects-")) : root;
+  if (capture) removeAfterApps(context, projectsRoot);
+  const source = path.join(projectsRoot, capture ? "commerce-platform" : "src");
   const creds = path.join(root, "credentials");
   const bin = path.join(root, "bin");
   const home = path.join(root, "home");
@@ -68,7 +71,7 @@ process.stdout.write("FOOM_AGENT_READY`,
       args: [`--user-data-dir=${profile}`, ...(capture ? ["--force-device-scale-factor=2"] : [])],
       env: { HOME: home, PATH: bin, TEST_FAKE_CREDENTIALS: creds },
     });
-  const credentials = async (repo = "src") => {
+  const credentials = async (repo = path.basename(source)) => {
     const file = `${creds}.${repo}`;
     await waitForFixtureRecord(file, [], context.signal);
     return JSON.parse(await readFile(file, "utf8"));
@@ -111,8 +114,10 @@ process.stdout.write("FOOM_AGENT_READY`,
   await expect(sourceLabel).toHaveCSS("text-overflow", "ellipsis");
   await section.getByRole("button", { name: "Actions for source directory" }).click();
   await page.getByRole("menuitem", { name: "New Claude Code" }).click();
-  const row = section.locator(".board-row");
-  await expect(row).toHaveCount(1);
+  const sourceRows = section.locator(".board-row");
+  await expect(sourceRows).toHaveCount(1);
+  const id = await sourceRows.getAttribute("data-drag-session");
+  const row = section.locator(`[data-drag-session="${id}"]`);
   if (capture) {
     for (const [name, repository] of Object.entries(projects)) {
       const branch = `${name}/verify-quarter-end-settlement-and-reconciliation-reports`;
@@ -202,10 +207,16 @@ async function captureThemes(board, view, name) {
   }
 }
 
-async function elevate(app, page, row, takeScreenshot) {
+async function openElevation(app, page, row) {
   await row.getByRole("button", { name: /Actions for/ }).click();
   await page.getByRole("menuitem", { name: "Elevate to dispatcher…" }).click();
-  const confirm = await confirmationPage(app, "Elevate to dispatcher");
+  return confirmationPage(app, "Elevate to dispatcher");
+}
+
+async function elevate(app, page, row, takeScreenshot) {
+  const confirm = await openElevation(app, page, row);
+  const id = await row.getAttribute("data-drag-session");
+  await expect(confirm.getByText(`Claude Code · ${id}`, { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /approvals? waiting$/ })).toHaveCount(0);
   const glyph = await confirm.locator(".glyph svg path").getAttribute("d");
   assert.ok(glyph);
@@ -258,6 +269,20 @@ test("dispatcher elevation, pre-approved launch, launch grants and live demotion
     true,
   );
   await assert.rejects(consoleCall(sourceGrant, "elevate-dispatcher"), { code: 2 });
+  const second = await page.evaluate(() =>
+    window.desktop.sidebarCommand({ kind: "machine-launch", host: null, run: "claude" }),
+  );
+  assert.ok(second?.terminalId && second.terminalId !== identity.terminalId);
+  const otherDialog = await openElevation(
+    app,
+    page,
+    page.locator(`[data-drag-session="${second.terminalId}"]`),
+  );
+  await expect(
+    otherDialog.getByText(`Claude Code · ${second.terminalId}`, { exact: true }),
+  ).toBeVisible();
+  await otherDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(otherDialog.getByRole("alertdialog")).toBeHidden();
   await elevate(app, page, row, async (confirm) => {
     if (capture) captureConfirmationDesktop("1306-elevate-to-dispatcher");
     await captureThemes(page, confirm, "elevate");

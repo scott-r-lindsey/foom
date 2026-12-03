@@ -2,6 +2,7 @@ import type { ConfirmWorkspace, DialogContent } from "../../../../src/shared/con
 import { beforeEach, expect, test, vi } from "vitest";
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import type { Workspace } from "../../../../src/main/workspace/workspace";
+import type { WorkspaceTerminal } from "../../../../src/shared/workspace";
 
 const mock = vi.hoisted(() => ({
   handle:
@@ -44,7 +45,10 @@ const workspace = {
     (_id: string, confirm: (branch: string, changes: string) => Promise<boolean>) =>
       confirm("feature", "?? notes.txt\0"),
   ),
-  snapshot: vi.fn(() => ({ repositories: [], terminals: [] })),
+  snapshot: vi.fn(() => ({
+    repositories: [],
+    terminals: [] as Pick<WorkspaceTerminal, "id" | "agent">[],
+  })),
   addRepository: vi.fn((path: string) => Promise.resolve({ path, name: "app" })),
   worktrees: vi.fn(() => Promise.resolve([])),
   createWorktree: vi.fn(() => Promise.resolve({ path: "/t" })),
@@ -452,6 +456,7 @@ test.each(["trusted", "destroyed", "navigated"])(
       expect(requestDialog).toHaveBeenCalledWith({
         ...orchestratorDisclosure("codex"),
         userAction: true,
+        facts: [{ label: "Session", value: "Codex · t1", mono: true }],
         approval: {
           kind: "Authority",
           key: "captured-checkout",
@@ -461,6 +466,28 @@ test.each(["trusted", "destroyed", "navigated"])(
     else expect(requestDialog).not.toHaveBeenCalled();
   },
 );
+
+test("orchestrator disclosures distinguish two Claude Code sessions on the same branch", async () => {
+  Object.assign(workspace, {
+    sidebarCommand: (_command: unknown, confirm: ConfirmWorkspace) =>
+      confirm({
+        kind: "orchestrator",
+        agent: "claude",
+        subject: "app · main",
+        approvalKey: "captured-checkout",
+      }),
+  });
+  requestDialog.mockResolvedValue(false);
+  for (const id of ["t1", "restored"]) {
+    await invoke("workspace:sidebar-command", [{ kind: "make-orchestrator", id }]);
+    expect(requestDialog).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        subject: "app · main",
+        facts: [{ label: "Session", value: `Claude Code · ${id}`, mono: true }],
+      }),
+    );
+  }
+});
 
 test("orchestrator commands name only an owned terminal; the disclosure names a transfer", () => {
   const command = vi.fn(async () => {});
@@ -1187,6 +1214,14 @@ test("dispatcher elevation stays on the requesting board and rejects foreign or 
   );
   const demote = vi.fn();
   Object.assign(workspace, { elevateDispatcher: elevation, demoteDispatcher: demote });
+  const snapshot = {
+    repositories: [],
+    terminals: [
+      { id: "t1", agent: "claude" },
+      { id: "restored", agent: "claude" },
+    ],
+  } satisfies ReturnType<typeof workspace.snapshot>;
+  workspace.snapshot.mockReturnValueOnce(snapshot).mockReturnValueOnce(snapshot);
   const channel = "workspace:sidebar-command";
   expect(() => invoke(channel, [{ kind: "elevate-dispatcher", id: "foreign" }])).toThrow();
   expect(() => invoke(channel, [{ kind: "elevate-dispatcher", id: "t1", repos: [] }])).toThrow();
@@ -1200,12 +1235,23 @@ test("dispatcher elevation stays on the requesting board and rejects foreign or 
     expect.objectContaining({
       userAction: true,
       glyph: "dispatcher",
+      subject: "/fixture/source",
+      facts: [{ label: "Session", value: "Claude Code · t1", mono: true }],
       dispatcherRepositories: [
         { path: "/fixture/source/team/project", name: "team/project", running: true },
       ],
     }),
   );
   expect(select).toHaveBeenLastCalledWith(["/fixture/source/team/project"]);
+  requestDialog.mockResolvedValueOnce(false);
+  await invoke(channel, [{ kind: "elevate-dispatcher", id: "restored" }]);
+  expect(requestDialog).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      subject: "/fixture/source",
+      facts: [{ label: "Session", value: "Claude Code · restored", mono: true }],
+    }),
+  );
+  expect(select).toHaveBeenLastCalledWith(undefined);
   requestDialog.mockImplementationOnce((content) => {
     content.selectDispatcherRepositories?.(["/fixture/source/team/project"]);
     contents.isDestroyed.mockReturnValue(true);

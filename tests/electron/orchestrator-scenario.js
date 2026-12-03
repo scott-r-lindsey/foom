@@ -446,9 +446,9 @@ process.stdout.write("FOOM_AGENT_READY`,
   const parentRow = page
     .locator(".session-entry")
     .filter({ has: page.locator(`[data-drag-session="${parentId}"]`) });
-  const openGrant = async () => {
-    await parentRow
-      .locator(":scope > .board-row")
+  const openGrant = async (id = parentId) => {
+    await page
+      .locator(`[data-drag-session="${id}"]`)
       .getByRole("button", { name: /^Actions for/ })
       .click();
     await page.getByRole("menuitem", { name: "Make orchestrator…" }).click();
@@ -478,6 +478,36 @@ process.stdout.write("FOOM_AGENT_READY`,
   }
   const waitingChip = page.getByRole("button", { name: /approvals? waiting$/ });
   if (phase === "grant-dialog") {
+    const second = await page.evaluate(async (checkout) => {
+      const confirmations = window.desktop.confirmations;
+      const armed = new Promise((resolve) => {
+        const unsubscribe = confirmations.subscribe((arm) => {
+          if (!arm) return;
+          unsubscribe();
+          resolve(arm);
+        });
+      });
+      const launch = window.desktop.sidebarCommand({
+        kind: "launch",
+        repository: checkout,
+        worktree: checkout,
+        run: "claude",
+      });
+      const arm = await Promise.race([armed, launch.then(() => null)]);
+      if (!arm) throw new Error("Shared checkout launch did not arm");
+      // Main requires a 300 ms interval between arming and confirming.
+      await new Promise((resolve) => setTimeout(resolve, 310));
+      await confirmations.confirm(arm);
+      return launch;
+    }, repository);
+    assert.ok(second?.terminalId && second.terminalId !== parentId);
+    const otherDialog = await openGrant(second.terminalId);
+    await expect(
+      otherDialog.getByText(`Claude Code · ${second.terminalId}`, { exact: true }),
+    ).toBeVisible();
+    await otherDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(otherDialog.getByRole("alertdialog")).toBeHidden();
+
     const refused = await directCall(parent.controlToken, "make_orchestrator", {
       id: parentId,
       userAction: true,
@@ -488,6 +518,7 @@ process.stdout.write("FOOM_AGENT_READY`,
     await nativeBoard.dispose();
     for (const dismiss of ["cancel", "close", "accept"]) {
       const dialog = await openGrant();
+      await expect(dialog.getByText(`Claude Code · ${parentId}`, { exact: true })).toBeVisible();
       const native = await app.browserWindow(dialog);
       try {
         await expect

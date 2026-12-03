@@ -39,7 +39,8 @@ User-action preview and workspace confirmations retain their existing availabili
 Confirmation buttons use solid ink; amber and magenta retain their status meanings.
 
 Choosing **Make orchestrator…** or **Elevate to dispatcher…** opens the trusted
-dialog in that board immediately. Cancel, Escape or closing the dialog leaves
+dialog in that board immediately. Both dialogs show the target agent and its Foom
+session ID. Cancel, Escape or closing the dialog leaves
 the role unchanged. Neither menu action adds to the waiting count.
 
 Folder pickers stay native. The New worktree branch field collects input and does not
