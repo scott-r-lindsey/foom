@@ -4,6 +4,8 @@ export interface SoundChoice {
   file: string;
 }
 export type SoundChoices = Record<SoundKind, SoundChoice>;
+export type SoundUpdate = (current: SoundSettings) => SoundSettings;
+
 export interface SoundSettings {
   choices: SoundChoices;
   volume: number;

@@ -6,6 +6,7 @@ const { mkdtemp, readFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   assertAccessible,
   boardPage,
   fixtureCleanup,
@@ -185,7 +186,7 @@ test("multiple windows restore independent layouts, bounds and interface size", 
   await expect(first.getByRole("button", { name: "Foom config", exact: true })).toBeVisible();
   await first.evaluate(() => window.desktop.appMenu.execute("split-down"));
   await expect(first.locator(".terminal-tile")).toHaveCount(2);
-  await first.evaluate(() => window.desktop.saveSetup({ interfaceScale: 110 }));
+  await evaluateSettings(first, () => window.desktop.saveSetup({ interfaceScale: 110 }));
   await first.evaluate(() => window.desktop.appMenu.execute("new-window"));
   let second;
   await expect
@@ -202,7 +203,7 @@ test("multiple windows restore independent layouts, bounds and interface size", 
   await expect(second.locator(".terminal-tile")).toHaveCount(2);
   await second.evaluate(() => window.desktop.appMenu.execute("split-down"));
   await expect(second.locator(".terminal-tile")).toHaveCount(3);
-  await second.evaluate(() => window.desktop.saveSetup({ interfaceScale: 90 }));
+  await evaluateSettings(second, () => window.desktop.saveSetup({ interfaceScale: 90 }));
   assert.equal(
     (await first.evaluate(() => window.desktop.setupState())).settings.interfaceScale,
     90,

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { WindowIpc } from "./window-ipc";
 import { app, Menu, ipcMain, shell } from "electron";
-import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
+import type { BrowserWindow, IpcMainInvokeEvent, MenuItemConstructorOptions } from "electron";
 import {
   createCommands,
   createShortcuts,
@@ -227,7 +227,23 @@ export function attachAppMenu(
 }
 
 /** Native accelerators remain available when macOS has no board to receive keys. */
-export function showWindowlessMenu(openWindow: (about?: boolean | "manual") => void): void {
+export function showWindowlessMenu(
+  openWindow: (about?: boolean | "manual") => void,
+  openSettings: () => Promise<void> = () => Promise.resolve(),
+  editing = false,
+): void {
+  const edit: MenuItemConstructorOptions = {
+    label: "Edit",
+    submenu: [
+      { role: "undo" },
+      { role: "redo" },
+      { type: "separator" },
+      { role: "cut" },
+      { role: "copy" },
+      { role: "paste" },
+      { role: "selectAll" },
+    ],
+  };
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       {
@@ -241,6 +257,17 @@ export function showWindowlessMenu(openWindow: (about?: boolean | "manual") => v
             },
           },
           {
+            id: "settings",
+            label: "Settings…",
+            accelerator: "Command+,",
+            registerAccelerator: true,
+            click: () => {
+              void openSettings().catch(() => {
+                console.warn("Unable to open Settings");
+              });
+            },
+          },
+          {
             id: "quit",
             label: "Quit Foom",
             accelerator: "Command+Q",
@@ -251,6 +278,7 @@ export function showWindowlessMenu(openWindow: (about?: boolean | "manual") => v
           },
         ],
       },
+      ...(editing ? [edit] : []),
       {
         label: "Help",
         submenu: [

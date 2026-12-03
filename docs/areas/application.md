@@ -34,6 +34,10 @@ standalone `foom-host` attach error listeners to stdout and stderr. A write fail
 stream for the rest of the process, including when a disconnected terminal returns
 `EIO`. Later writes drop their output and report the failure to any write callback.
 The other stream continues independently.
+`foom-host` also sets exit status 1 after either stream fails, so a command whose
+output could not be written never reports success. The failure is sticky: a recipe,
+daemon shutdown or other path that later finishes with status 0 still exits 1, while
+a path's own nonzero status is kept.
 
 Registered-host checks return their reason on every failure. A running Hosts
 service logs each distinct reason and step only once across all registrations,
@@ -42,8 +46,10 @@ including checks triggered by sidebar reads and remote pull request tracking.
 ## Normal quit
 
 Quit shares the pending request across native and in-app entry points. After any
-required terminal confirmation, main saves window placements, prepares session
-restore, stops terminals and disposes services. On the next event-loop turn,
+required terminal confirmation, main immediately cancels pending enrollment
+and repository scans, flushes the Settings Sound queue and drains accepted
+settings writes. It then saves window placements, prepares session restore,
+stops terminals and disposes services. On the next event-loop turn,
 normal quit requests a flush of board DOM storage and destroys the board windows
 before calling Electron's `app.quit()`. This lets Electron reach `will-quit` even
 if a board renderer cannot complete its unload. Explicit update restart follows
@@ -79,6 +85,20 @@ never quits, relaunches or kills a PTY. Explicit restart enters `requestQuit` an
 can call the native `quitAndInstall` only after confirmation, window/session save,
 PTY shutdown and service disposal succeed. Cancelled/failed quit never installs
 through that explicit path. No Windows native updater is configured.
+
+The board shows **Update ready** when macOS finishes staging a version. It uses
+the running-agent count and existing **Restart to update** action from Settings.
+Dismissal applies to that staged version across boards for the current launch.
+
+On packaged macOS startup, main atomically records the running version in
+`last-launched-version.json` in the active profile. It publishes an installed
+version only after saving and only when a valid previous version was older.
+Stable and CI-stamped nightly versions compare numerically by base version.
+Nightlies with the same base compare by stamp date, then by CI commit timestamp
+when two different commits share a stamp date. Stable follows nightly at the
+same base. Installed notices are independent of the update-check preference
+and can be dismissed across boards. The existing setup bridge validates and
+projects the fixed facts. The board shows the full version without moving focus.
 
 Foom fetches macOS metadata before invoking the updater, checks the version from
 its repository-bound ZIP path, and downloads the ZIP through the constrained

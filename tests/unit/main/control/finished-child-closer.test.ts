@@ -30,7 +30,11 @@ function fixture() {
   };
   const metadata = vi.fn(() => h.row.review);
   const closer = new FinishedChildCloser(
-    { children: () => [{ parentId: "parent", id: "author" }], authorize: h.authority.authorize },
+    {
+      children: () => [{ parentId: "parent", id: "author" }],
+      authorize: h.authority.authorize,
+      withCheckout: h.authority.withCheckout,
+    },
     host,
     reviews,
     metadata,
@@ -89,6 +93,18 @@ describe("isolated finished-child closer", () => {
     await h.sync();
     expect(h.host.close).not.toHaveBeenCalled();
     expect(h.owned.note).toHaveBeenCalledWith(expect.objectContaining({ status: "cancelled" }));
+  });
+
+  it("discards a queued close whose authority disappeared before intent", async () => {
+    const h = fixture();
+    vi.spyOn(h.owned, "closeScope").mockImplementationOnce(() => {
+      throw new Error("No live owner");
+    });
+    await h.sync();
+    expect(h.persist).not.toHaveBeenCalled();
+    expect(h.host.close).not.toHaveBeenCalled();
+    await h.sync();
+    expect(h.host.close).toHaveBeenCalledOnce();
   });
 
   it("retains the final loop participant through the review retention capability", async () => {

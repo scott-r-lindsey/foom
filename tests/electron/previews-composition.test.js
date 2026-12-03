@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { writeFile } = require("node:fs/promises");
 const { expect } = require("./test-policy.js");
-const { boardPage, confirmationPage, launchApp } = require("./harness.js");
+const { evaluateSettings, boardPage, confirmationPage, launchApp } = require("./harness.js");
 const {
   composedPreview,
   pickPreviewFile,
@@ -92,7 +92,7 @@ test("short preview tiles keep their native views attached when zoom wraps the h
   const network = first.getByRole("img", { name: "Network enabled", exact: true });
   await expect(network).toBeVisible();
   const initialPixelRatio = await page.evaluate(() => devicePixelRatio);
-  await page.evaluate(() =>
+  await evaluateSettings(page, () =>
     window.desktop.saveSetup({ interfaceScale: 250, terminalFontSize: 10 }),
   );
   await expect

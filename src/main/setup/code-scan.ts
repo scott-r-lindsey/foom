@@ -27,6 +27,7 @@ export interface ScanOptions {
   /** Folders to leave out entirely, such as Foom's own worktree folder. */
   exclude?: readonly string[];
   onProgress?: (progress: ScanProgress) => void;
+  signal?: AbortSignal;
 }
 
 /** The branch HEAD points at, read from the file; null when detached or unreadable. */
@@ -72,6 +73,8 @@ export async function scanCodeFolder(
   truncated: boolean;
 }> {
   if (!isAbsolute(folder) || folder.includes("\0")) throw new Error("Invalid folder");
+  const { signal } = options;
+  signal?.throwIfAborted();
   const root = await realpath(folder);
   if (!(await stat(root)).isDirectory()) throw new Error("Not a folder");
   const maxDepth = options.maxDepth ?? 3;
@@ -90,6 +93,7 @@ export async function scanCodeFolder(
   for (let depth = 0; depth <= maxDepth && level.length && !truncated; depth++) {
     const next: string[] = [];
     for (const directory of level) {
+      signal?.throwIfAborted();
       if (folders >= maxFolders) {
         truncated = true;
         break;
@@ -102,6 +106,7 @@ export async function scanCodeFolder(
       } catch {
         continue; // Unreadable folders are skipped.
       }
+      signal?.throwIfAborted();
       const git = entries.find((entry) => entry.name === ".git");
       if (git?.isDirectory()) {
         const gitDirectory = join(directory, ".git");
@@ -124,6 +129,7 @@ export async function scanCodeFolder(
     }
     level = next;
   }
+  signal?.throwIfAborted();
   report(true);
   repositories.sort((a, b) => a.relative.localeCompare(b.relative));
   return { folder: root, repositories, folders, truncated };

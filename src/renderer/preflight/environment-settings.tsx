@@ -1,3 +1,4 @@
+import { applicationErrorCode } from "../../shared/application-errors";
 import { useEnvironmentView } from "../data/view-hooks";
 import { builtinAgent } from "../../shared/providers/catalog";
 import { useEffect, useRef, useState } from "react";
@@ -33,10 +34,18 @@ interface Draft {
   /** Null while a saved secret stays masked. */
   value: string | null;
   secret: boolean;
+  revision?: number | undefined;
   dirty: boolean;
   error: string;
 }
 type Drafts = Record<"all", Draft[]> & Record<EnvironmentScope, Draft[]>;
+type SavedRow = Pick<Draft, "saved" | "revision">;
+const submittedEdits = new Set<Promise<unknown>>();
+
+export async function flushEnvironmentEdits(): Promise<void> {
+  await Promise.allSettled([...submittedEdits]);
+}
+
 /** What a save sent, so its reply keeps edits made while it was in flight. */
 function rowsFor<T>(lists: Readonly<Record<string, readonly T[]>>, scope: string): readonly T[] {
   return lists[scope] ?? [];
@@ -105,6 +114,7 @@ export function EnvironmentSettings({
   const [candidates, setCandidates] = useState<readonly EnvironmentCandidate[] | "reading">();
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const statusTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const rowWrites = useRef(new Map<number, Promise<SavedRow | undefined>>()).current;
 
   // A reference marks which snapshot the editable drafts were reconciled against.
   const [draftBaseline, setDraftBaseline] = useState(state);
@@ -114,15 +124,23 @@ export function EnvironmentSettings({
       const next = drafts(state);
       if (selectedScope && !next[selectedScope]) next[selectedScope] = [];
       if (!previous) return next;
-      for (const scope of Object.keys(next)) {
+      const savedName = (row: Draft) =>
+        row.saved === null ? null : foldName(row.saved, state.windows);
+      for (const scope of new Set([...Object.keys(next), ...Object.keys(previous)])) {
         const savedRows = rowsFor(next, scope);
         const oldRows = rowsFor(previous, scope);
+        const savedNames = new Set(savedRows.map(savedName));
         next[scope] = [
           ...savedRows.map((row) => {
-            const old = oldRows.find((entry) => entry.saved === row.saved);
-            return old?.dirty ? old : old ? { ...row, key: old.key } : row;
+            const old = oldRows.find((entry) => savedName(entry) === savedName(row));
+            if (!old) return row;
+            return old.dirty
+              ? { ...old, saved: row.saved, revision: row.revision }
+              : { ...row, key: old.key };
           }),
-          ...oldRows.filter((row) => row.saved === null),
+          ...oldRows.filter(
+            (row) => row.saved === null || (row.dirty && !savedNames.has(savedName(row))),
+          ),
         ];
       }
       return next;
@@ -181,7 +199,12 @@ export function EnvironmentSettings({
    * Takes main's rows for a scope, keeping unsaved edits, including edits made to the saving
    * row after its save was sent.
    */
-  const accept = (reply: EnvironmentState, scope: EnvironmentScope, sent?: Sent) => {
+  const accept = (
+    reply: EnvironmentState,
+    scope: EnvironmentScope,
+    sent?: Sent,
+    removed?: number,
+  ) => {
     // Live command replies acknowledge only the sent draft. Reconcile against the
     // latest ordered snapshot, including publications that arrived while awaiting.
     const next = source.views ? query.getData() : reply;
@@ -190,7 +213,7 @@ export function EnvironmentSettings({
     setState(next);
     setLists((current) => {
       if (!current) return drafts(next);
-      const kept = rowsFor(current, scope);
+      const kept = rowsFor(current, scope).filter((entry) => entry.key !== removed);
       const rows = rowsFor(next.lists, scope).map((row) => {
         if (sent && fold(row.name) === fold(sent.name)) {
           const entry = kept.find((candidate) => candidate.key === sent.key);
@@ -199,7 +222,9 @@ export function EnvironmentSettings({
             entry.name.trim() !== sent.name ||
             entry.value !== sent.value ||
             entry.secret !== sent.secret;
-          return newer ? { ...entry, saved: row.name } : { ...draft(row), key: entry.key };
+          return newer
+            ? { ...entry, saved: row.name, revision: row.revision }
+            : { ...draft(row), key: entry.key };
         }
         const existing = kept.find(
           (entry) =>
@@ -208,7 +233,7 @@ export function EnvironmentSettings({
             entry.saved !== null &&
             fold(entry.saved) === fold(row.name),
         );
-        if (existing) return existing;
+        if (existing) return { ...existing, saved: row.name, revision: row.revision };
         // Keep keys, so a focused row is not remounted when another row saves.
         const same = kept.find(
           (entry) =>
@@ -216,7 +241,12 @@ export function EnvironmentSettings({
         );
         return same ? { ...draft(row), key: same.key } : draft(row);
       });
-      const unsaved = kept.filter((entry) => entry.saved === null && entry.key !== key);
+      const savedNames = new Set(rows.map((row) => row.saved));
+      const unsaved = kept.filter(
+        (entry) =>
+          entry.key !== key &&
+          (entry.saved === null || (entry.dirty && !savedNames.has(entry.saved))),
+      );
       return { ...current, [scope]: [...rows, ...unsaved] };
     });
   };
@@ -238,7 +268,30 @@ export function EnvironmentSettings({
     return "";
   };
 
-  const commit = async (scope: EnvironmentScope, row: Draft) => {
+  const reportRowError = async (scope: EnvironmentScope, row: Draft, caught: unknown) => {
+    if (applicationErrorCode(caught) === "settings-edit-conflict") {
+      const latest = await source.environmentState().catch(() => undefined);
+      if (latest) {
+        const current = rowsFor(latest.lists, scope).find(
+          (entry) => row.saved !== null && fold(entry.name) === fold(row.saved),
+        );
+        const savedValue = current
+          ? current.secret
+            ? "Saved value is secret."
+            : `Saved value: ${current.value ?? ""}`
+          : "The saved variable was removed.";
+        update(scope, row.key, {
+          saved: current?.name ?? null,
+          revision: current?.revision,
+          error: `${message(caught)} ${savedValue}`,
+        });
+        return;
+      }
+    }
+    update(scope, row.key, { error: message(caught) });
+  };
+
+  const saveRow = async (scope: EnvironmentScope, row: Draft): Promise<SavedRow | undefined> => {
     const name = row.name.trim();
     if (!name && !row.value) {
       if (row.saved === null) {
@@ -246,35 +299,62 @@ export function EnvironmentSettings({
         return;
       }
       try {
-        accept(await source.removeEnvironment(scope, row.saved), scope);
+        accept(
+          await source.removeEnvironment(
+            scope,
+            row.saved,
+            ...(row.revision === undefined ? [] : ([row.revision] as const)),
+          ),
+          scope,
+          undefined,
+          row.key,
+        );
         saved();
       } catch (caught) {
-        update(scope, row.key, { error: message(caught) });
+        await reportRowError(scope, row, caught);
       }
       return;
     }
-    const index = rowsFor(lists, scope).findIndex((entry) => entry.key === row.key);
-    if (!row.dirty || problem(scope, row, index)) return;
     try {
       const sent = { key: row.key, name, value: row.value, secret: row.secret };
       const next = await source.saveEnvironment({
         scope,
         previous: row.saved,
+        ...(row.revision === undefined ? {} : { revision: row.revision }),
         name,
         value: row.value,
         secret: row.secret,
       });
       accept(next, scope, sent);
       saved();
+      const savedRow = rowsFor(next.lists, scope).find((entry) => fold(entry.name) === fold(name));
+      return savedRow && { saved: savedRow.name, revision: savedRow.revision };
     } catch (caught) {
-      update(scope, row.key, { error: message(caught) });
+      await reportRowError(scope, row, caught);
     }
+  };
+
+  const commit = (scope: EnvironmentScope, row: Draft) => {
+    const index = rowsFor(lists, scope).findIndex((entry) => entry.key === row.key);
+    if ((row.name.trim() || row.value) && (!row.dirty || problem(scope, row, index))) return;
+    const previous = rowWrites.get(row.key);
+    const pending = previous
+      ? previous.then((baseline) => baseline && saveRow(scope, { ...row, ...baseline }))
+      : saveRow(scope, row);
+    rowWrites.set(row.key, pending);
+    const finish = () => {
+      if (rowWrites.get(row.key) === pending) rowWrites.delete(row.key);
+      submittedEdits.delete(pending);
+    };
+    submittedEdits.add(pending);
+    void pending.then(finish, finish);
   };
 
   const leave = (scope: EnvironmentScope, key: number) => (event: FocusEvent<HTMLDivElement>) => {
     if (event.currentTarget.contains(event.relatedTarget)) return;
+    if (!event.relatedTarget && !document.hasFocus()) return;
     const row = rowsFor(lists, scope).find((entry) => entry.key === key);
-    if (row) void commit(scope, row);
+    if (row) commit(scope, row);
   };
 
   const proxied = Object.values(lists).some((rows) =>
@@ -370,7 +450,7 @@ export function EnvironmentSettings({
             // A masked secret is never read back; making it plain needs a new value.
             edit(row.value === null ? { secret, value: "" } : { secret });
             if (row.saved !== null && row.value !== null && !reason)
-              void commit(scope, { ...row, secret, dirty: true });
+              commit(scope, { ...row, secret, dirty: true });
           }}
         >
           <LockIcon />
@@ -381,8 +461,7 @@ export function EnvironmentSettings({
           aria-label={`Remove ${label}`}
           title="Remove"
           onClick={() => {
-            if (row.saved === null) drop(scope, row.key);
-            else void commit(scope, { ...row, name: "", value: "" });
+            commit(scope, { ...row, name: "", value: "" });
           }}
         >
           <CrossIcon />

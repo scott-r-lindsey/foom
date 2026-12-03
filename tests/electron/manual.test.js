@@ -4,7 +4,14 @@ const assert = require("node:assert/strict");
 const { mkdir, readFile, writeFile } = require("node:fs/promises");
 const { execFileSync } = require("node:child_process");
 const { deadline, expect } = require("./test-policy.js");
-const { launchApp, boardPage, launchCheckoutShell } = require("./harness.js");
+const {
+  evaluateSettings,
+  launchApp,
+  boardPage,
+  launchCheckoutShell,
+  openSettingsScreen,
+  closeSettingsScreen,
+} = require("./harness.js");
 
 test("blank-window manual and terminals share the leftmost column geometry", async (context) => {
   const app = await launchApp(context, { fixture: "repository" });
@@ -44,7 +51,8 @@ test("blank-window manual and terminals share the leftmost column geometry", asy
         .readUInt32LE(),
     );
     for (const mode of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (colorMode) =>
           window.desktop.saveSetup({
             interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -159,11 +167,12 @@ test("Help Manual opens a contained offline guide and focuses the existing tile"
     id,
   );
   assert.equal(blocked, true);
-  await page.evaluate(() => window.desktop.appMenu.execute("settings"));
-  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+  const settings = await openSettingsScreen(page);
+  await expect(settings.getByRole("region", { name: "Settings" })).toBeVisible();
   await openMenu();
   await page.getByRole("menuitem", { name: "Manual", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Settings" })).toBeHidden();
+  await expect(settings.getByRole("region", { name: "Settings" })).toBeVisible();
+  await closeSettingsScreen(settings);
   await page.evaluate(() => window.desktop.appMenu.execute("split-right"));
   await openMenu();
   await page.getByRole("menuitem", { name: "Manual", exact: true }).click();
@@ -183,7 +192,8 @@ test("Help Manual opens a contained offline guide and focuses the existing tile"
   }
   await page.evaluate(() => window.desktop.appMenu.execute("maximize"));
   for (const mode of ["light", "dark"]) {
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (colorMode) =>
         window.desktop.saveSetup({
           interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -342,7 +352,8 @@ test("bundled manual search supports keyboard navigation and section jumps", asy
     await key("/");
     await type("worktree");
     for (const mode of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (colorMode) =>
           window.desktop.saveSetup({
             interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,

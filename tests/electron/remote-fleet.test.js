@@ -23,6 +23,9 @@ const { gitSync } = require("../helpers/git.js");
 const { launchTrustedParent } = require("./agent-fixture.js");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  closeSettingsScreen,
+
+  evaluateSettings,
   FAKE_ORCHESTRATED_CLAUDE,
   boardPage,
   launchApp,
@@ -477,7 +480,8 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
   const call = (method, params) => controlCall(parent, method, params);
   if (attentionCase) await installSoundSink(page);
   const parentId = (await call("whoami")).terminalId;
-  await page.evaluate(
+  await evaluateSettings(
+    page,
     (attentionCase) =>
       window.desktop.saveSetup({
         closeFinishedAgents: false,
@@ -499,7 +503,8 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
   // Draft origin preflight runs before enrollment below; exercise it once rather than
   // repeating its SSH/bootstrap work in every provider and review scenario.
   if (agents.length === 1 && agents[0] === "codex" && !restart && !reviewLoop) {
-    const preflight = await page.evaluate(
+    const preflight = await evaluateSettings(
+      page,
       (codeFolder) =>
         window.desktop.hosts({ action: "draft-preflight", host: "fleet-worker", codeFolder }),
       folder,
@@ -512,7 +517,8 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
       [{ origin: { state: "pass" }, state: "clean" }],
     );
     await writeFile(gitState, JSON.stringify({ originFailure: true }));
-    const failed = await page.evaluate(
+    const failed = await evaluateSettings(
+      page,
       (codeFolder) =>
         window.desktop.hosts({ action: "draft-preflight", host: "fleet-worker", codeFolder }),
       folder,
@@ -527,7 +533,8 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
     assert.ok(!JSON.stringify(failed).includes("private fixture"));
     await writeFile(gitState, "{}");
   }
-  const registration = await page.evaluate(
+  const registration = await evaluateSettings(
+    page,
     (folder) => window.desktop.hosts({ action: "add", host: "fleet-worker", codeFolder: folder }),
     folder,
   );
@@ -550,7 +557,7 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
     assert.equal(tree.status, "succeeded", JSON.stringify(tree));
     await rename(path.join(remoteBin, "codex"), path.join(remoteBin, "codex-hidden"));
     // Refresh facts only reads resources; explicitly reload the changed agent row.
-    await page.evaluate(() =>
+    await evaluateSettings(page, () =>
       window.desktop.hosts({
         action: "reload",
         host: "fleet-worker",
@@ -570,7 +577,7 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
     assert.equal(missing.reason, "remote_agent_unavailable");
     assert.equal(await readFile(launchCalls, "utf8"), before);
     await rename(path.join(remoteBin, "codex-hidden"), path.join(remoteBin, "codex"));
-    await page.evaluate(() =>
+    await evaluateSettings(page, () =>
       window.desktop.hosts({
         action: "reload",
         host: "fleet-worker",
@@ -722,7 +729,7 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
     const initialSnapshots = reviewLoop ? await snapshots() : 0;
     reviewTiming("author ready with green checks");
     if (reviewLoop) {
-      const saving = page.evaluate(() =>
+      const saving = evaluateSettings(page, () =>
         window.desktop.saveSetup({
           agentPermissions: { global: { codex: { level: "full" } } },
         }),
@@ -1105,7 +1112,9 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
   assert.equal(recovered.host, "fleet-worker");
   assert.ok(!restoredTrees.some((tree) => /other-profile|untagged/.test(tree.branch || "")));
   restartTiming("checkout inventory recovered");
-  const savedHosts = await restored.evaluate(() => window.desktop.hosts({ action: "list" }));
+  const savedHosts = await evaluateSettings(restored, () =>
+    window.desktop.hosts({ action: "list" }),
+  );
   assert.equal(
     savedHosts.hosts.find((host) => host.host === "fleet-worker").foreignWorktrees,
     undefined,
@@ -1116,7 +1125,8 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
     ),
   );
   for (const theme of ["eclipse-light", "eclipse-dark"]) {
-    await restored.evaluate(
+    await evaluateSettings(
+      restored,
       (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
       theme,
     );
@@ -1246,37 +1256,33 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
   const removedWorktree = `worktree ${expectedCheckout}`;
   const beforeRemoval = listedWorktrees();
   assert.ok(beforeRemoval.includes(removedWorktree));
-  await openSettingsScreen(restored);
-  await restored
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Hosts", exact: true })
-    .click();
-  await restored.getByRole("button", { name: "Expand fleet-worker", exact: true }).click();
+  const settings = await openSettingsScreen(restored, "hosts");
+  await settings.getByRole("button", { name: "Expand fleet-worker", exact: true }).click();
   // Check while the recovered checkout still exists so counting it as
   // foreign would change the saved and rendered totals.
-  const checkCapabilities = restored.getByRole("button", {
+  const checkCapabilities = settings.getByRole("button", {
     name: "Check capabilities",
     exact: true,
   });
   await checkCapabilities.click();
   await expect(checkCapabilities).toBeEnabled();
   const checked = (
-    await restored.evaluate(() => window.desktop.hosts({ action: "list" }))
+    await evaluateSettings(restored, () => window.desktop.hosts({ action: "list" }))
   ).hosts.find((host) => host.host === "fleet-worker");
   assert.equal(checked.observation?.preflight.result.ok, true, JSON.stringify(checked.observation));
   assert.equal(checked.foreignWorktrees, 2);
   restartTiming("host inventory refreshed");
-  await restored.locator(".host-details > summary").click();
-  await expect(restored.getByText("2 other worktrees", { exact: true })).toBeVisible();
+  await settings.locator(".host-details > summary").click();
+  await expect(settings.getByText("2 other worktrees", { exact: true })).toBeVisible();
   for (const theme of ["eclipse-light", "eclipse-dark"]) {
-    await restored.evaluate(
+    await evaluateSettings(
+      restored,
       (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
       theme,
     );
-    await restored.screenshot({ path: path.resolve(`test-results/941-hosts-${theme}.png`) });
+    await settings.screenshot({ path: path.resolve(`test-results/941-hosts-${theme}.png`) });
   }
-  await restored.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
-  await expect(restored.getByRole("region", { name: "Settings" })).toBeHidden();
+  await closeSettingsScreen(settings);
   const deleting = restored.evaluate(
     ({ repository, worktree }) =>
       window.desktop.sidebarCommand({ kind: "remove-worktree", repository, worktree }),

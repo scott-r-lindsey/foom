@@ -1,6 +1,6 @@
 import type { RepositoryRequirementsApi } from "./repository-requirements";
 import type { RegisteredHost, HostsApi } from "./registered-hosts.d";
-import type { UpdateState } from "./updates";
+import type { UpdateNotice, UpdateState } from "./updates";
 import type { ReadinessReport } from "./readiness";
 import type { ThemeCatalog, ThemeKind } from "./theme-file";
 import type { InterfaceThemeChoice } from "./interface-theme";
@@ -9,6 +9,11 @@ import type { TerminalThemeChoice } from "./terminal-theme";
 import type { AgentPermissionSettings } from "./agent-permissions";
 import type { AgentValues } from "./agents";
 import type { Repository } from "./worktrees";
+/** The launch arguments displayed when the user began editing one agent. */
+export interface ArgumentBaseline {
+  readonly id: string;
+  readonly args: readonly string[];
+}
 /** Everything first-run setup decides. Stored in main; the renderer holds only a copy. */
 export interface Settings {
   /** Main-owned host authorizations, never agent-editable config. */
@@ -126,9 +131,16 @@ export interface SetupState {
   worktreeRoot: string;
 }
 
+export interface LocalAgentInstallState {
+  available: readonly string[];
+  recipeSession?: string;
+  activeInstall?: { agent: string; session: string };
+}
+
 export interface SetupApi extends HostsApi, RepositoryRequirementsApi {
-  localAgentInstall(id?: string): Promise<{ available: readonly string[]; recipeSession?: string }>;
+  localAgentInstall(id?: string): Promise<LocalAgentInstallState>;
   restartToUpdate(): Promise<void>;
+  dismissUpdateNotice(notice: UpdateNotice): Promise<void>;
   checkReadiness(): Promise<ReadinessReport>;
   listTerminalFonts(refresh?: boolean): Promise<readonly string[]>;
   listThemes(): Promise<ThemeCatalog>;
@@ -149,8 +161,10 @@ export interface SetupApi extends HostsApi, RepositoryRequirementsApi {
     onProgress: (progress: ScanProgress) => void,
   ): Promise<CodeScan | null>;
   /**
-   * Makes the added repositories among the last scan's results exactly `selected`.
+   * Preflight makes the added repositories among the last scan's results exactly `selected`.
    * Paths must come from that scan.
    */
   applyRepositories(selected: readonly string[]): Promise<RepositoryUpdate>;
+  /** Settings adds or removes only the given paths from its latest scan. */
+  editRepositories(paths: readonly string[], registered: boolean): Promise<RepositoryUpdate>;
 }

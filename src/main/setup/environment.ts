@@ -1,3 +1,4 @@
+import { ApplicationError } from "../../shared/application-errors";
 import type { SecretCipher } from "../../shared/secret-cipher";
 import { viewChanges } from "../data/view-changes";
 import { validAgentId } from "../../shared/providers/catalog";
@@ -58,6 +59,7 @@ interface Row {
   secret: boolean;
   /** Reuse unchanged ciphertext when persisting unrelated edits. */
   encrypted?: string | undefined;
+  revision?: number;
 }
 type Lists = Record<"all", Row[]> & Record<EnvironmentScope, Row[]>;
 
@@ -79,9 +81,20 @@ function text(value: unknown, limit: number): string {
 export function parseEnvironmentChange(value: unknown): EnvironmentChange {
   if (!record(value)) throw new Error("Invalid environment");
   const keys = Object.keys(value).sort().join();
-  if (keys !== "name,previous,scope,secret,value") throw new Error("Invalid environment");
+  if (
+    keys !== "name,previous,scope,secret,value" &&
+    keys !== "name,previous,revision,scope,secret,value"
+  )
+    throw new Error("Invalid environment");
   if (typeof value["secret"] !== "boolean") throw new Error("Invalid environment");
+  const revision = value["revision"];
+  if (
+    revision !== undefined &&
+    (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0)
+  )
+    throw new Error("Invalid environment revision");
   return {
+    ...(revision === undefined ? {} : { revision }),
     scope: scope(value["scope"]),
     previous: value["previous"] === null ? null : text(value["previous"], ENVIRONMENT_NAME_LIMIT),
     name: text(value["name"], ENVIRONMENT_NAME_LIMIT),
@@ -227,7 +240,8 @@ export function buildLaunchEnvironment({
  */
 export class EnvironmentStore {
   private lists: Lists = { all: [] };
-  private pending: Promise<void> = Promise.resolve();
+  private revision = 0;
+  private pending: Promise<unknown> = Promise.resolve();
   private candidates = new Map<string, string>();
 
   private constructor(
@@ -296,7 +310,7 @@ export class EnvironmentStore {
     return store;
   }
 
-  state(): EnvironmentState {
+  state(withRevisions = false): EnvironmentState {
     const lists: EnvironmentState["lists"] extends Readonly<infer T> ? T : never = {
       all: [],
     };
@@ -305,6 +319,7 @@ export class EnvironmentStore {
         name: row.name,
         value: row.secret ? null : row.value,
         secret: row.secret,
+        ...(withRevisions ? { revision: row.revision ?? 0 } : {}),
       }));
     return { lists, windows: this.windows, secrets: this.cipher.supported() };
   }
@@ -341,7 +356,7 @@ export class EnvironmentStore {
     return [...values];
   }
 
-  async save(input: unknown): Promise<EnvironmentState> {
+  async save(input: unknown, withRevisions = false): Promise<EnvironmentState> {
     const change = parseEnvironmentChange(input);
     return this.write((lists) => {
       const rows = (lists[change.scope] ??= []);
@@ -350,13 +365,18 @@ export class EnvironmentStore {
         change.previous === null
           ? -1
           : rows.findIndex((row) => fold(row.name) === fold(change.previous ?? ""));
+      const existing = rows[index];
+      if (
+        change.revision !== undefined &&
+        (!existing || change.revision !== (existing.revision ?? 0))
+      )
+        throw new ApplicationError("settings-edit-conflict");
       if (change.previous !== null && index < 0)
         throw new Error(`${change.previous} is no longer in this list`);
       if (index < 0 && rows.length >= ENVIRONMENT_ROW_LIMIT)
         throw new Error("Lists hold at most 64 variables");
       if (rows.some((row, other) => other !== index && fold(row.name) === fold(change.name)))
         throw new Error(`${change.name} is already in this list`);
-      const existing = rows[index];
       let value: string;
       if (change.value !== null) value = change.value;
       else if (existing?.secret && change.secret) value = existing.value;
@@ -368,16 +388,33 @@ export class EnvironmentStore {
         value,
         secret: change.secret || hasUrlCredentials(value),
         encrypted: existing?.secret && existing.value === value ? existing.encrypted : undefined,
+        revision: ++this.revision,
       };
       if (index < 0) rows.push(row);
       else rows[index] = row;
-    });
+    }, withRevisions);
   }
 
-  async remove(scopeValue: unknown, nameValue: unknown): Promise<EnvironmentState> {
+  async remove(
+    scopeValue: unknown,
+    nameValue: unknown,
+    revision?: unknown,
+  ): Promise<EnvironmentState> {
     const id = scope(scopeValue);
     const name = text(nameValue, ENVIRONMENT_NAME_LIMIT);
+    if (
+      revision !== undefined &&
+      (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0)
+    )
+      throw new Error("Invalid environment revision");
     return this.write((lists) => {
+      if (revision !== undefined) {
+        const row = lists[id]?.find(
+          (item) => foldName(item.name, this.windows) === foldName(name, this.windows),
+        );
+        if (!row || (row.revision ?? 0) !== revision)
+          throw new ApplicationError("settings-edit-conflict");
+      }
       lists[id] = (lists[id] ?? []).filter(
         (row) => foldName(row.name, this.windows) !== foldName(name, this.windows),
       );
@@ -435,7 +472,7 @@ export class EnvironmentStore {
         if (index < 0) {
           if (lists.all.length >= ENVIRONMENT_ROW_LIMIT)
             throw new Error("Lists hold at most 64 variables");
-          lists.all.push({ name, value, secret });
+          lists.all.push({ name, value, secret, revision: ++this.revision });
         } else {
           const existing = lists.all[index];
           lists.all[index] = {
@@ -443,6 +480,7 @@ export class EnvironmentStore {
             value,
             secret,
             encrypted: existing?.value === value ? existing.encrypted : undefined,
+            revision: ++this.revision,
           };
         }
       }
@@ -452,7 +490,10 @@ export class EnvironmentStore {
   }
 
   /** Applies a change to a copy and persists it; a failure leaves the lists unchanged. */
-  private async write(change: (lists: Lists) => void): Promise<EnvironmentState> {
+  private async write(
+    change: (lists: Lists) => void,
+    withRevisions = false,
+  ): Promise<EnvironmentState> {
     const write = this.pending
       .catch(() => undefined)
       .then(async () => {
@@ -492,9 +533,9 @@ export class EnvironmentStore {
         }
         this.lists = next;
         viewChanges.publish("environment");
+        return this.state(withRevisions);
       });
     this.pending = write;
-    await write;
-    return this.state();
+    return write;
   }
 }

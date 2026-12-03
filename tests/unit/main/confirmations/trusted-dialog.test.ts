@@ -947,6 +947,64 @@ test("one aborted removal rotates the answer ID while peers stay under review", 
   dialog.dispose();
 });
 
+test("restoring an already presented confirmation raises and focuses it without activating the app", async () => {
+  const dialog = setup("darwin");
+  expect(dialog.restorePresentedFocus()).toBe(false);
+  const pending = dialog.request(content, undefined, { activate: true });
+  const id = await shown();
+  mock.activate.mockClear();
+  // Cocoa can report the child as key before it is ordered above the board.
+  expect(dialog.restorePresentedFocus()).toBe(true);
+  expect(window().moveTop).toHaveBeenCalledTimes(2);
+  expect(window().focus).toHaveBeenCalledTimes(2);
+  expect(window().webContents.focus).toHaveBeenCalledTimes(2);
+  expect(mock.activate).not.toHaveBeenCalled();
+  answer(id, false);
+  await expect(pending).resolves.toBe(false);
+  expect(dialog.restorePresentedFocus()).toBe(false);
+  dialog.dispose();
+});
+
+test("waiting for a pending decision also waits for a queued confirmation", async () => {
+  const dialog = setup();
+  expect(dialog.pendingDecision).toBeUndefined();
+  const first = dialog.request(content);
+  const firstDecision = dialog.pendingDecision;
+  expect(firstDecision).toBeDefined();
+  const second = dialog.request(content);
+  const queuedDecision = dialog.pendingDecision;
+  expect(queuedDecision).not.toBe(firstDecision);
+  answer(await shown(), false);
+  await expect(first).resolves.toBe(false);
+  expect(dialog.pendingDecision).toBe(queuedDecision);
+  await vi.waitFor(() => {
+    expect(window().show).toHaveBeenCalledTimes(2);
+  });
+  answer(await shown(), true);
+  await expect(queuedDecision).resolves.toBe(true);
+  await expect(second).resolves.toBe(true);
+  expect(dialog.pendingDecision).toBeUndefined();
+  dialog.dispose();
+});
+
+test("an on-demand owner creates its trusted child on the first request", async () => {
+  const dialog = new TrustedDialog(
+    parent as unknown as BrowserWindow,
+    {} as Session,
+    () => theme,
+    "linux",
+    undefined,
+    false,
+  );
+  expect(mock.construct).not.toHaveBeenCalled();
+  const pending = dialog.request(content);
+  const id = await shown();
+  expect(mock.construct).toHaveBeenCalledOnce();
+  answer(id, false);
+  await expect(pending).resolves.toBe(false);
+  dialog.dispose();
+});
+
 test("macOS blocks board input and native focus without a disabling sheet, then restores them", async () => {
   parent.isFocusable.mockReturnValue(false);
   const dialog = setup("darwin");

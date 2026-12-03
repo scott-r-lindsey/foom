@@ -1,4 +1,3 @@
-import { CustomThemeHint } from "../../../../src/renderer/preflight/custom-theme-hint";
 import type { LaunchOptions } from "../../../../src/renderer/board/board-source.d";
 import type { BoardCommand } from "../../../../src/shared/board-command";
 // @vitest-environment jsdom
@@ -98,7 +97,7 @@ test("audio focus failures leave terminal selection usable and later focus updat
   });
   expect(view.container.querySelectorAll(".terminal-tile[data-empty=false]")).toHaveLength(1);
   expect(focus).toHaveBeenLastCalledWith(f.rows[0].id);
-  view.rerender(<Board source={source} settingsView={<div>Settings</div>} />);
+  view.rerender(<Board source={source} inactive />);
   await act(async () => {});
   expect(focus).toHaveBeenLastCalledWith(null);
 });
@@ -376,13 +375,24 @@ test("launch menus follow catalog publications and discard stale loads", async (
   expect(off).toHaveBeenCalledOnce();
 });
 
-test("a Settings custom-theme hint opens the same config panel as the gear", async () => {
+test("a Settings config shortcut opens the same config panel as the gear", async () => {
   const { source } = fixture();
-  const view = render(<Board source={source} settingsView={<CustomThemeHint />} />);
+  let open: (() => void) | undefined;
+  const off = vi.fn();
+  const view = render(
+    <Board
+      source={source}
+      onConfigLaunchers={(listener) => {
+        open = listener;
+        return off;
+      }}
+    />,
+  );
   await act(async () => {});
-  const hint = view.getByRole("button", { name: "config agent" });
-  fireEvent.click(hint);
+  act(() => open?.());
   expect(view.getByRole("dialog", { name: "Foom config details and commands" })).toBeTruthy();
+  view.unmount();
+  expect(off).toHaveBeenCalledOnce();
 });
 
 test("existing window layouts migrate shared expansion once and new windows use defaults", () => {

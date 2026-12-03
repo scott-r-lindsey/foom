@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { writeFile } = require("node:fs/promises");
 const { expect } = require("./test-policy.js");
-const { boardPage, confirmationPage, launchApp } = require("./harness.js");
+const { evaluateSettings, boardPage, confirmationPage, launchApp } = require("./harness.js");
 const { pollPreviewContents, previewViewState, movePreviewTile } = require("./preview-fixture.js");
 
 async function movedPreviewPixels(app, id) {
@@ -47,7 +47,9 @@ for (const kind of ["html", "markdown"]) {
   test(`user ${kind} preview moves to a fresh window, resets network and keeps live reload`, async (context) => {
     const app = await launchApp(context, { fixture: "repository" });
     const page = await boardPage(app);
-    await page.evaluate(() => window.desktop.saveSetup({ interfaceTheme: "eclipse-dark" }));
+    await evaluateSettings(page, () =>
+      window.desktop.saveSetup({ interfaceTheme: "eclipse-dark" }),
+    );
     const root = (await page.evaluate(() => window.desktop.workspace())).repositories[0].path;
     const file = kind === "html" ? "move.html" : "move.md";
     const document = (text) =>

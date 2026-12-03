@@ -1,6 +1,10 @@
+import { DEFAULT_SOUND } from "../../../../src/shared/sounds";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { BrowserWindow } from "electron";
-import type { Setup } from "../../../../src/main/setup/setup";
+import { join } from "node:path";
+import { Setup } from "../../../../src/main/setup/setup";
+import { SettingsStore } from "../../../../src/main/setup/settings";
+import { fixture } from "../config/service-fixture";
 
 const mock = vi.hoisted(() => ({
   handle:
@@ -26,14 +30,21 @@ const window = { webContents: contents } as unknown as BrowserWindow;
 const trusted = { sender: contents, senderFrame: frame };
 const setup = {
   cancelHostTrust: vi.fn(),
+  cancelCodeScan: vi.fn(),
   localAgentInstall: vi.fn(() => "installer"),
   githubSignIn: vi.fn(() => "device-state"),
   copyHost: vi.fn(),
   hosts: vi.fn(() => "hosts"),
   repositoryRequirements: vi.fn(() => null),
   restartToUpdate: vi.fn(() => Promise.resolve()),
+  dismissUpdateNotice: vi.fn(),
   readiness: vi.fn(() => "readiness"),
-  state: vi.fn(() => ({ settings: { interfaceScale: 100 } })),
+  state: vi.fn<() => { settings: { interfaceScale: number; sound?: typeof DEFAULT_SOUND } }>(
+    () => ({ settings: { interfaceScale: 100 } }),
+  ),
+  editArguments: vi.fn(() => "edited"),
+  editAgent: vi.fn(() => Promise.resolve("edited")),
+  editSound: vi.fn(() => Promise.resolve("edited")),
   save: vi.fn<(_patch?: unknown) => unknown>(() => "saved"),
   codeSuggestions: vi.fn(() => "suggestions"),
   scanCode: vi.fn((_folder: unknown, onProgress: (progress: unknown) => void) => {
@@ -41,6 +52,7 @@ const setup = {
     return "scanned";
   }),
   applyRepositories: vi.fn(() => "applied"),
+  editRepositories: vi.fn(() => Promise.resolve("edited")),
 };
 let attached: ReturnType<typeof attachSetup>;
 
@@ -61,6 +73,9 @@ function invoke(channel: string, args: unknown[] = [], event: unknown = trusted)
 test("every channel rejects untrusted senders", () => {
   const channels = mock.handle.mock.calls.map(([name]) => name);
   expect(channels).toEqual([
+    "setup:edit-agent",
+    "setup:edit-arguments",
+    "setup:edit-sound",
     "setup:terminal-fonts",
     "setup:readiness",
     "setup:copy-host",
@@ -70,10 +85,12 @@ test("every channel rejects untrusted senders", () => {
     "setup:repository-requirements",
     "setup:hosts",
     "setup:restart-update",
+    "setup:dismiss-update-notice",
     "setup:save",
     "setup:code-suggestions",
     "setup:scan-code",
     "setup:apply-repositories",
+    "setup:edit-repositories",
   ]);
   for (const channel of channels)
     for (const event of [
@@ -102,8 +119,13 @@ test("passes payloads to Setup, which validates them, and never offers a key rea
   });
   contents.send.mockClear();
   expect(invoke("setup:code-suggestions")).toBe("suggestions");
+  expect(() => invoke("setup:code-suggestions", [{}])).toThrow("Invalid code suggestions request");
+  expect(() => invoke("setup:scan-code", ["s1"])).toThrow("Invalid code scan request");
+  await expect(invoke("setup:apply-repositories", [[], []])).rejects.toThrow(
+    "Invalid repository selection request",
+  );
   expect(invoke("setup:scan-code", ["s1", "/code"])).toBe("scanned");
-  expect(setup.scanCode).toHaveBeenCalledWith("/code", expect.any(Function));
+  expect(setup.scanCode).toHaveBeenCalledWith("/code", expect.any(Function), expect.any(Function));
   expect(contents.send).toHaveBeenLastCalledWith("setup:scan-progress", "s1", {
     folders: 1,
     repositories: 0,
@@ -112,6 +134,9 @@ test("passes payloads to Setup, which validates them, and never offers a key rea
   await expect(invoke("setup:apply-repositories", [["/code/a"]])).resolves.toBe("applied");
   expect(contents.send).toHaveBeenLastCalledWith("workspace:changed");
   expect(setup.applyRepositories).toHaveBeenCalledWith(["/code/a"]);
+  expect(() => invoke("setup:edit-repositories", [["/code/a"]])).toThrow("Invalid repository edit");
+  await expect(invoke("setup:edit-repositories", [["/code/a"], false])).resolves.toBe("edited");
+  expect(setup.editRepositories).toHaveBeenCalledWith(["/code/a"], false);
   expect(mock.handle.mock.calls.some(([name]) => /get-key|read-key/.test(name))).toBe(false);
 });
 
@@ -197,6 +222,15 @@ test("update restart validates arguments before entering the normal quit path", 
   expect(setup.restartToUpdate).toHaveBeenCalledOnce();
 });
 
+test("only fixed update notice kinds can be dismissed", () => {
+  const channel = "setup:dismiss-update-notice";
+  for (const args of [[], ["error"], [null], ["ready", "installed"]])
+    expect(() => invoke(channel, args)).toThrow("Invalid update notice");
+  invoke(channel, ["ready"]);
+  invoke(channel, ["installed"]);
+  expect(setup.dismissUpdateNotice.mock.calls).toEqual([["ready"], ["installed"]]);
+});
+
 test("host management requires one payload and the trusted setup sender", () => {
   expect(invoke("setup:hosts", [{ action: "list" }])).toBe("hosts");
   expect(setup.hosts).toHaveBeenCalledWith({ action: "list" });
@@ -221,19 +255,20 @@ test("host copy accepts exactly one validated command and routes no raw text", (
     expect(() => invoke("setup:copy-host", args)).toThrow();
 });
 
-test("navigation, renderer loss and disposal cancel only the window's host trust run", () => {
+test("navigation, renderer loss and disposal cancel the window's host trust and repository scan", () => {
   for (const event of ["destroyed", "render-process-gone"]) {
     const listener = contents.on.mock.calls.find(([name]) => name === event)?.[1];
     listener?.();
   }
   const navigate = contents.on.mock.calls.find(([name]) => name === "did-start-navigation")?.[1];
-  navigate?.({}, "app://bundle/index.html", true, true);
-  navigate?.({}, "other", false, false);
+  navigate?.({ isSameDocument: true, isMainFrame: true });
+  navigate?.({ isSameDocument: false, isMainFrame: false });
   expect(setup.cancelHostTrust).toHaveBeenCalledTimes(2);
-  navigate?.({}, "other", false, true);
+  navigate?.({ isSameDocument: false, isMainFrame: true });
   expect(setup.cancelHostTrust).toHaveBeenCalledTimes(3);
   attached.dispose();
   expect(setup.cancelHostTrust).toHaveBeenCalledTimes(4);
+  expect(setup.cancelCodeScan).toHaveBeenCalledTimes(4);
 });
 
 test("local installer IPC accepts exactly one payload and delegates validation", () => {
@@ -289,4 +324,132 @@ test("native zoom failure is contained and the listener is disposed", async () =
   });
   attached.dispose();
   expect(contents.removeListener).toHaveBeenCalledWith("zoom-changed", native);
+});
+
+test("native zoom and shortcuts honor the write guard before joining the save queue", async () => {
+  const allowed = vi.fn(() => false);
+  const admitted = vi.fn();
+  const serialize = <T>(work: () => Promise<T>) => {
+    admitted();
+    return work();
+  };
+  const owner = attachSetup(window, setup as unknown as Setup, undefined, undefined, {
+    url: frame.url,
+    board: false,
+    allowed,
+    serialize,
+    track: serialize,
+  });
+  const native = contents.on.mock.calls.findLast(([name]) => name === "zoom-changed")?.[1];
+  await owner.zoom("in");
+  native?.({}, "out");
+  expect(allowed.mock.calls).toEqual([
+    ["setup:zoom", []],
+    ["setup:zoom", []],
+  ]);
+  expect(admitted).not.toHaveBeenCalled();
+  expect(setup.save).not.toHaveBeenCalled();
+
+  allowed.mockReturnValue(true);
+  await owner.zoom("in");
+  expect(admitted).toHaveBeenCalledOnce();
+  expect(setup.save).toHaveBeenCalledWith({ interfaceScale: 110 });
+});
+
+test("Settings uses the registered role URL and serializes scoped edits", async () => {
+  mock.handle.mockClear();
+  const event = trusted;
+  const queue = vi.fn();
+  const track = vi.fn();
+  attachSetup(
+    window,
+    setup as unknown as Setup,
+    undefined,
+    { handle: mock.handle, removeHandler: mock.removeHandler },
+    {
+      url: "app://bundle/settings.html",
+      board: false,
+      allowed: (channel) => channel === "setup:edit-sound" || channel === "setup:edit-arguments",
+      serialize: (work) => {
+        queue();
+        return work();
+      },
+      track: (work) => {
+        track();
+        return work();
+      },
+    },
+  );
+  expect(() => invoke("setup:edit-sound", [{ volume: 0.5 }], event)).toThrow(
+    "Untrusted IPC sender",
+  );
+  frame.url = "app://bundle/settings.html";
+  expect(() => invoke("setup:state", [], event)).toThrow("Untrusted IPC sender");
+  expect(() => invoke("setup:edit-sound", [], event)).toThrow("Invalid sound edit");
+  expect(() => invoke("setup:edit-arguments", ["codex", []], event)).toThrow(
+    "Invalid arguments edit",
+  );
+  expect(invoke("setup:edit-arguments", ["codex", [], ["--model", "fixture"]], event)).toBe(
+    "edited",
+  );
+  expect(track).toHaveBeenCalledOnce();
+  expect(setup.editArguments).toHaveBeenCalledWith("codex", [], ["--model", "fixture"]);
+  await invoke("setup:edit-sound", [{ alertVolume: 0.2 }], event);
+  expect(setup.editSound).toHaveBeenCalledWith({ alertVolume: 0.2 }, false);
+  expect(queue).toHaveBeenCalledOnce();
+  frame.url = "app://bundle/index.html";
+});
+
+test.each([false, true])(
+  "a sound edit preserves concurrent config changes (held mute: %s)",
+  async (muted) => {
+    const f = await fixture({
+      apply: (values) => {
+        store.setConfig(values);
+      },
+    });
+    const store = await SettingsStore.open(join(f.root, "profile"));
+    await store.attachConfig(
+      async (...args) => {
+        await f.settings({ sound: { ...DEFAULT_SOUND, volume: 0.75, muted } });
+        await f.service.refresh();
+        expect(store.get().sound.volume).toBe(muted ? 1 : 0.75);
+        await f.service.write(...args);
+      },
+      await f.service.initialize(),
+      null,
+    );
+    const owner = new Setup({
+      store,
+      worktreeRoot: join(f.root, "worktrees"),
+      apply: vi.fn(),
+      code: {
+        home: f.root,
+        worktrees: { listRepositories: vi.fn(), addRepository: vi.fn(), removeRepository: vi.fn() },
+        pickFolder: vi.fn(),
+      },
+    });
+    mock.handle.mockClear();
+    attachSetup(window, owner);
+    await invoke("setup:edit-sound", [{ alertVolume: 0.2 }]);
+    expect(JSON.parse(await f.read("settings.json"))).toMatchObject({
+      sound: { volume: 0.75, alertVolume: 0.2, muted },
+    });
+    expect(store.get().sound).toMatchObject({ volume: 0.75, alertVolume: 0.2, muted: false });
+    expect(f.service.status().pending?.detail).toBe(muted ? "sound.muted: off → on" : undefined);
+  },
+);
+
+test("preflight and Settings agent toggles submit only the validated provider and choice", async () => {
+  for (const args of [[], ["claude", null], ["bad agent", true], [true]])
+    expect(() => invoke("setup:edit-agent", args)).toThrow("Invalid agent setting");
+  await Promise.all([
+    invoke("setup:edit-agent", ["claude", false]),
+    invoke("setup:edit-agent", ["codex", true]),
+  ]);
+  expect(setup.editAgent.mock.calls).toEqual([
+    ["claude", false],
+    ["codex", true],
+  ]);
+  expect(setup.save).not.toHaveBeenCalled();
 });

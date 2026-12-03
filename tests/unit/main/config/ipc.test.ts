@@ -73,3 +73,35 @@ test("routes valid requests, opens only the fixed folder and disposes", async ()
   dispose();
   expect(mock.removeHandler).toHaveBeenCalledTimes(3);
 });
+
+test("scoped config decisions check owner availability before admitting a write", async () => {
+  mock.handle.mockClear();
+  let available = false;
+  const confirmation = vi.fn(() => Promise.resolve(false));
+  const argumentConfirmation = vi.fn(() => confirmation);
+  const write = vi.fn();
+  attachConfig(
+    { webContents: contents } as unknown as BrowserWindow,
+    service as unknown as Parameters<typeof attachConfig>[1],
+    undefined,
+    undefined,
+    undefined,
+    {
+      acceptsDecision: () => available,
+      argumentConfirmation,
+      write: (work) => {
+        write();
+        return work();
+      },
+    },
+  );
+  const id = "f".repeat(64);
+  await expect(invoke("config:decide", ["keep", id])).rejects.toThrow("unavailable");
+  expect(write).not.toHaveBeenCalled();
+  expect(argumentConfirmation).not.toHaveBeenCalled();
+  expect(service.decide).not.toHaveBeenCalled();
+  available = true;
+  await expect(invoke("config:decide", ["keep", id])).resolves.toBe(status);
+  expect(write).toHaveBeenCalledOnce();
+  expect(service.decide).toHaveBeenCalledWith("keep", id, confirmation);
+});

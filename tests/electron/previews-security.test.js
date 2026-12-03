@@ -5,6 +5,7 @@ const { mkdtemp, readFile, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   boardPage,
   confirmationPage,
   launchApp,
@@ -109,7 +110,7 @@ test("preview host isolates hostile pages, blocks network and navigation, scales
     width: 250,
     height: 180,
   });
-  await page.evaluate(() => window.desktop.saveSetup({ interfaceScale: 150 }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ interfaceScale: 150 }));
   await expect
     .poll(async () => (await previewViewState(app, id)).bounds)
     .toEqual({ x: 600, y: 150, width: 375, height: 270 });

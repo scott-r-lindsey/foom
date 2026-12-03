@@ -8,9 +8,9 @@ import type { RepositoryRequirementsStore } from "./repository-requirements";
 import { type Hosts, HostSetupRefusal } from "./hosts";
 import { LaunchFailure, LocalLaunchRefusal } from "../../shared/launch-failure";
 import { LaunchArgumentSizeError } from "../../shared/agent-launch-values";
-import { AgentArgumentsError } from "../../shared/providers/arguments";
+import { AgentArgumentsError, parseAgentDefaults } from "../../shared/providers/arguments";
 import type { HostSetupFailureReason } from "../../shared/registered-hosts.d";
-import type { UpdateState } from "../../shared/updates";
+import type { UpdateNotice, UpdateState } from "../../shared/updates";
 import type { ReadinessReport } from "../../shared/readiness";
 import { ApplicationError } from "../../shared/application-errors";
 import { ControlError } from "../../shared/control-validation";
@@ -21,11 +21,15 @@ import { agentProviders } from "../agents/providers/registry";
 import { bypassConsentIdentity, hasBypassArgument } from "../agents/default-arguments";
 import type { AgentId } from "../../shared/agents";
 import { isRecent, scanCodeFolder, suggestCodeFolders } from "./code-scan";
+import { verifyArgumentBaseline } from "../../shared/providers/arguments";
 import { hostRegistrationIdentity, parseSettingsPatch } from "./settings";
 import type { SettingsStore } from "./settings";
+import type { ArgumentBaseline } from "../../shared/setup";
+import { applySoundEdit } from "../../shared/sound-edit";
 import type {
   CodeScan,
   CodeSuggestion,
+  LocalAgentInstallState,
   RepositoryUpdate,
   ScanProgress,
   Settings,
@@ -42,9 +46,7 @@ export interface SetupDependencies {
   repositoryRequirements?: RepositoryRequirementsStore;
   hostsChanged?: () => void;
   hostSessions?: () => readonly WorkspaceTerminal[];
-  localAgentInstall?: (
-    id: unknown,
-  ) => Promise<{ available: readonly string[]; recipeSession?: string }>;
+  localAgentInstall?: (id: unknown) => Promise<LocalAgentInstallState>;
   launchHostRecipe?: (target: RemoteTarget, finished?: () => void) => Promise<unknown>;
   launchHostSetupAgent?: Parameters<Hosts["startSetupAgent"]>[1];
   placeHostSetupAgent?: (id: string, background: boolean) => void;
@@ -53,12 +55,14 @@ export interface SetupDependencies {
   confirmRemoteSessions?: (content: DialogContent, signal?: AbortSignal) => Promise<boolean>;
   updates?: () => UpdateState;
   restartToUpdate?: () => Promise<void>;
+  completePreflight?: (save: () => Promise<SetupState>) => Promise<SetupState>;
+  dismissUpdateNotice?: (notice: UpdateNotice) => void;
   gitReadiness?: () => Promise<ReadinessReport>;
   readiness?: () => Promise<ReadinessReport>;
   themes?: () => ThemeCatalog;
   /** IDs from the validated main-owned catalog, never manifest host declarations. */
   forgeIds?: () => readonly string[];
-  store: Pick<SettingsStore, "get" | "update">;
+  store: Pick<SettingsStore, "get" | "update" | "editSound" | "editAgent">;
   worktreeRoot: string;
   /** Pushes hook and agent settings into the running services. */
   apply(settings: Settings): void;
@@ -117,6 +121,7 @@ export class Setup {
   private suggested: readonly string[] = [];
   /** Paths from the latest scan: the only ones the renderer may add or remove. */
   private scanned = new Set<string>();
+  private codeScan: AbortController | undefined;
 
   private readonly readinessOwner: ReadinessOwner;
   constructor(private readonly deps: SetupDependencies) {
@@ -275,6 +280,10 @@ export class Setup {
     return this.deps.restartToUpdate?.() ?? Promise.resolve();
   }
 
+  dismissUpdateNotice(notice: UpdateNotice): void {
+    this.deps.dismissUpdateNotice?.(notice);
+  }
+
   state(): Promise<SetupState> {
     return Promise.resolve({
       ...(this.deps.themes ? { themes: this.deps.themes() } : {}),
@@ -284,7 +293,35 @@ export class Setup {
     });
   }
 
-  async save(value: unknown, themeDigest?: unknown): Promise<SetupState> {
+  editArguments(id: unknown, expected: unknown, args: unknown): Promise<SetupState> {
+    if (typeof id !== "string") throw new Error("Invalid agent");
+    const current = parseAgentDefaults({ [id]: expected })[id];
+    if (!current) throw new Error("Invalid prior arguments");
+    return this.save({ agentArguments: { [id]: args } }, undefined, { id, args: current });
+  }
+
+  editSound(edit: unknown, masterOnly?: boolean): Promise<SetupState> {
+    return this.queueSave(async () => {
+      const settings = await this.deps.store.editSound((current) =>
+        applySoundEdit(current, edit, masterOnly),
+      );
+      this.deps.apply(settings);
+      return this.state();
+    });
+  }
+
+  editAgent(id: string, enabled: boolean): Promise<SetupState> {
+    return this.queueSave(async () => {
+      this.deps.apply(await this.deps.store.editAgent(id, enabled));
+      return this.state();
+    });
+  }
+
+  async save(
+    value: unknown,
+    themeDigest?: unknown,
+    baseline?: ArgumentBaseline,
+  ): Promise<SetupState> {
     const patch = parseSettingsPatch(value);
     if (
       patch.registeredHosts !== undefined ||
@@ -302,15 +339,24 @@ export class Setup {
       )
         throw new Error("Choose one agent permission level in Settings.");
     }
-    const saving = this.saving
-      .catch(() => undefined)
-      .then(() => this.savePatch(patch, themeDigest));
+    const save = () => this.savePatch(patch, themeDigest, baseline);
+    const complete = patch.setupComplete === true ? this.deps.completePreflight : undefined;
+    return this.queueSave(() => (complete ? complete(save) : save()));
+  }
+
+  private queueSave<T>(work: () => Promise<T>): Promise<T> {
+    const saving = this.saving.catch(() => undefined).then(work);
     this.saving = saving;
     return saving;
   }
 
-  private async savePatch(patch: SettingsPatch, themeDigest: unknown): Promise<SetupState> {
+  private async savePatch(
+    patch: SettingsPatch,
+    themeDigest: unknown,
+    baseline?: ArgumentBaseline,
+  ): Promise<SetupState> {
     const before = this.deps.store.get();
+    if (baseline) verifyArgumentBaseline(before.agentArguments, baseline);
     if (isUserThemeId(patch.interfaceTheme) && patch.interfaceTheme !== before.interfaceTheme) {
       const offered = this.deps.themes?.().interface.find(({ id }) => id === patch.interfaceTheme);
       if (typeof themeDigest !== "string" || offered?.digest !== themeDigest)
@@ -368,27 +414,34 @@ export class Setup {
       }
     }
     if (patch.agentArguments) {
-      const acknowledged = { ...before.agentBypassAcknowledged };
-      const identities = { ...before.agentBypassIdentities };
+      const acknowledged: Record<string, boolean> = {};
+      const identities: Record<string, string> = {};
       for (const [agent, args] of Object.entries(patch.agentArguments)) {
         const identity = bypassConsentIdentity(agent);
-        if (identity && hasBypassArgument(agent, args) && identities[agent] !== identity) {
+        if (
+          identity &&
+          hasBypassArgument(agent, args) &&
+          before.agentBypassIdentities?.[agent] !== identity
+        ) {
           if (!(await this.deps.confirmBypass?.(agent, args)))
             throw new Error("Default arguments were not saved. Bypass disclosure was cancelled.");
           acknowledged[agent] = true;
           identities[agent] = identity;
         }
       }
-      patch.agentBypassAcknowledged = acknowledged;
-      patch.agentBypassIdentities = identities;
+      if (Object.keys(acknowledged).length) patch.agentBypassAcknowledged = acknowledged;
+      if (Object.keys(identities).length) patch.agentBypassIdentities = identities;
     }
+    if (baseline) verifyArgumentBaseline(this.deps.store.get().agentArguments, baseline);
     const settings =
       machineCurrent && patch.agentPermissions
         ? await this.deps.store.update({ agentPermissions: patch.agentPermissions }, machineCurrent)
-        : await this.deps.store.update(
-            patch,
-            ...(typeof themeDigest === "string" ? [themeDigest] : []),
-          );
+        : baseline
+          ? await this.deps.store.update(patch, undefined, baseline)
+          : await this.deps.store.update(
+              patch,
+              ...(typeof themeDigest === "string" ? [themeDigest] : []),
+            );
     this.deps.apply(settings);
     return this.state();
   }
@@ -417,69 +470,118 @@ export class Setup {
     return suggestions;
   }
 
+  cancelCodeScan(): void {
+    this.codeScan?.abort();
+    this.codeScan = undefined;
+  }
+
   /**
-   * Scans a suggested folder, the saved one, or (for null) one the user picks. The
-   * folder is saved, and its repositories become the only paths `applyRepositories`
-   * accepts.
+   * Scans a suggested folder, the saved one, or (for null) one the user picks.
+   * Only the latest live scan may save its folder and authorize repository paths.
    */
   async scanCode(
     folder: unknown,
     onProgress: (progress: ScanProgress) => void,
+    commit: (work: () => Promise<void>) => Promise<void> = (work) => work(),
   ): Promise<CodeScan | null> {
-    let target: string;
-    if (folder === null) {
-      const picked = await this.deps.code.pickFolder();
-      if (picked === null) return null;
-      target = picked;
-    } else if (
-      typeof folder === "string" &&
-      (this.suggested.includes(folder) || folder === this.deps.store.get().codeFolder)
-    )
-      target = folder;
-    else throw new Error("Unknown code folder");
-    const scan = await (this.deps.code.scan ?? scanCodeFolder)(target, {
-      exclude: [this.deps.worktreeRoot],
-      onProgress,
-    });
-    await this.save({ codeFolder: scan.folder });
-    this.scanned = new Set(scan.repositories.map((repository) => repository.path));
-    const added = new Set(this.deps.code.worktrees.listRepositories().map((entry) => entry.path));
-    const now = (this.deps.code.now ?? Date.now)();
-    return {
-      folder: scan.folder,
-      folders: scan.folders,
-      truncated: scan.truncated,
-      repositories: scan.repositories.map((repository) => ({
-        ...repository,
-        recent: isRecent(repository.lastActive, now, this.deps.store.get().recentRepositoryDays),
-        added: added.has(repository.path),
-      })),
-    };
+    this.cancelCodeScan();
+    const controller = new AbortController();
+    this.codeScan = controller;
+    const { signal } = controller;
+    try {
+      let target: string;
+      if (folder === null) {
+        const picked = await this.deps.code.pickFolder();
+        if (picked === null || signal.aborted) return null;
+        target = picked;
+      } else if (
+        typeof folder === "string" &&
+        (this.suggested.includes(folder) || folder === this.deps.store.get().codeFolder)
+      )
+        target = folder;
+      else throw new Error("Unknown code folder");
+      const scan = await (this.deps.code.scan ?? scanCodeFolder)(target, {
+        exclude: [this.deps.worktreeRoot],
+        onProgress,
+        signal,
+      });
+      signal.throwIfAborted();
+      await commit(async () => {
+        if (signal.aborted) return;
+        await this.queueSave(async () => {
+          signal.throwIfAborted();
+          const settings = await this.deps.store.update(
+            { codeFolder: scan.folder },
+            () => !signal.aborted,
+          );
+          this.deps.apply(settings);
+        });
+      });
+      signal.throwIfAborted();
+      this.scanned = new Set(scan.repositories.map((repository) => repository.path));
+      const added = new Set(this.deps.code.worktrees.listRepositories().map((entry) => entry.path));
+      const now = (this.deps.code.now ?? Date.now)();
+      return {
+        folder: scan.folder,
+        folders: scan.folders,
+        truncated: scan.truncated,
+        repositories: scan.repositories.map((repository) => ({
+          ...repository,
+          recent: isRecent(repository.lastActive, now, this.deps.store.get().recentRepositoryDays),
+          added: added.has(repository.path),
+        })),
+      };
+    } catch (error: unknown) {
+      if (signal.aborted) return null;
+      throw error;
+    } finally {
+      if (this.codeScan === controller) this.codeScan = undefined;
+    }
   }
 
   /** Adds and removes scanned repositories so that exactly `selected` are added. */
   async applyRepositories(selected: unknown): Promise<RepositoryUpdate> {
-    if (
-      !Array.isArray(selected) ||
-      !selected.every((path): path is string => typeof path === "string" && this.scanned.has(path))
-    )
+    if (!this.scannedPaths(selected)) throw new Error("Choose repositories from the latest scan");
+    const wanted = new Set(selected);
+    return this.updateRepositories(this.scanned, wanted, selected);
+  }
+
+  async editRepositories(paths: unknown, registered: unknown): Promise<RepositoryUpdate> {
+    if (typeof registered !== "boolean" || !this.scannedPaths(paths))
       throw new Error("Choose repositories from the latest scan");
-    if (selected.length && this.deps.gitReadiness) {
+    const targets = new Set(paths);
+    const current = new Set(this.deps.code.worktrees.listRepositories().map((entry) => entry.path));
+    const additions = registered ? [...targets].filter((path) => !current.has(path)) : [];
+    return this.updateRepositories(targets, registered ? targets : new Set(), additions);
+  }
+
+  private scannedPaths(paths: unknown): paths is string[] {
+    return (
+      Array.isArray(paths) &&
+      Array.from(paths).every((path: unknown) => typeof path === "string" && this.scanned.has(path))
+    );
+  }
+
+  private async updateRepositories(
+    paths: Iterable<string>,
+    wanted: ReadonlySet<string>,
+    additions: readonly string[],
+  ): Promise<RepositoryUpdate> {
+    if (additions.length && this.deps.gitReadiness) {
       const report = await this.deps.gitReadiness();
       if (report.git !== "ready")
         return {
           repositories: this.deps.code.worktrees.listRepositories(),
-          failures: selected.map((path: string) => ({
+          failures: additions.map((path) => ({
             path,
             message: "Git is unavailable. Install Git and recheck on Go / no-go.",
           })),
         };
     }
-    const wanted = new Set<string>(selected);
     const { worktrees } = this.deps.code;
     const added = new Set(worktrees.listRepositories().map((entry) => entry.path));
     const failures: { path: string; message: string }[] = [];
-    for (const path of this.scanned) {
+    for (const path of paths) {
       try {
         if (wanted.has(path) && !added.has(path)) await worktrees.addRepository(path);
         else if (!wanted.has(path) && added.has(path)) await worktrees.removeRepository(path);

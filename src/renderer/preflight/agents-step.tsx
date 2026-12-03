@@ -23,16 +23,19 @@ function LocalInstall({
   source,
   scan,
   disabled,
+  trackedSession,
 }: {
   id: string;
   source: SetupSource;
   scan: (refresh: boolean, agent?: string) => Promise<unknown>;
   disabled: boolean;
+  trackedSession: string | undefined;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [running, setRunning] = useState(false);
-  const [session, setSession] = useState(() => source.installs?.sessions().get(`local:${id}`));
+  const [running, setRunning] = useState<boolean>();
+  const [launchedSession, setLaunchedSession] = useState<string>();
+  const session = launchedSession ?? trackedSession;
   useEffect(() => {
     if (session && source.hostTerminal)
       return source.hostTerminal.observe(session, (exit) => {
@@ -47,7 +50,7 @@ function LocalInstall({
     <>
       <button
         type="button"
-        disabled={disabled || pending || running}
+        disabled={disabled || pending || (!!session && running !== false)}
         onClick={() => {
           setPending(true);
           setError("");
@@ -56,7 +59,7 @@ function LocalInstall({
             .then(
               (result) => {
                 setRunning(!!result.recipeSession);
-                setSession(result.recipeSession);
+                setLaunchedSession(result.recipeSession);
               },
               () => {
                 setError("Unable to start installer");
@@ -107,7 +110,11 @@ export function AgentsStep({
     scan: (refresh: boolean, agent?: string) => Promise<void>;
     source?: SetupSource | undefined;
     permissionControl?: (id: string, name: string) => React.ReactNode;
-    saveArguments: (id: string, args: readonly string[]) => Promise<void>;
+    saveArguments: (
+      id: string,
+      args: readonly string[],
+      expected?: readonly string[],
+    ) => Promise<void>;
   }) {
   const { report: reportFailure, clear } = useBackgroundErrors();
   const [installable, setInstallable] = useState<readonly string[]>([]);
@@ -222,6 +229,8 @@ export function AgentsStep({
             const blocked = Boolean(plugin);
             const missing = !installed && !blocked;
             const enabled = !blocked && state.settings.agents[id] === true;
+            const canInstall = enabled && installable.includes(id);
+            const trackedSession = source?.installs?.sessions().get(`local:${id}`);
             const policy = builtinAgent(id);
             const sourceFile = plugin?.file ?? agent?.source;
             const capabilities = [
@@ -305,18 +314,15 @@ export function AgentsStep({
                   </div>
                   <code className="agent-path">{agent?.path ?? command}</code>
                 </div>
-                {source &&
-                  installable.includes(id) &&
-                  !blocked &&
-                  state.settings.agents[id] === true &&
-                  (missing || source.installs?.sessions().has(`local:${id}`)) && (
-                    <LocalInstall
-                      id={id}
-                      source={source}
-                      scan={scan}
-                      disabled={actionsDisabled || scanning}
-                    />
-                  )}
+                {source && (trackedSession || (canInstall && missing)) && (
+                  <LocalInstall
+                    id={id}
+                    trackedSession={trackedSession}
+                    source={source}
+                    scan={scan}
+                    disabled={!canInstall || actionsDisabled || scanning}
+                  />
+                )}
                 {machine && !blocked && permissionControl?.(id, name)}
                 {machine && installed && (
                   <div className="agent-setting">
@@ -492,8 +498,8 @@ export function AgentsStep({
                             name={name}
                             value={state.settings.agentArguments[id] ?? []}
                             bypass={agent?.bypassArguments ?? []}
-                            save={async (args) => {
-                              await saveArguments(id, args);
+                            save={async (args, expected) => {
+                              await saveArguments(id, args, expected);
                             }}
                           />
                         </div>

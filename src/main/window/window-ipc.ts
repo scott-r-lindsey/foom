@@ -10,9 +10,12 @@ export interface WindowIpc {
 
 /** One app-level dispatcher per channel; registration never grants frame/page trust. */
 export class WindowIpcRouter {
-  private readonly channels = new Map<string, Map<WebContents, Handler>>();
+  private readonly channels = new Map<
+    string,
+    Map<WebContents, { handler: Handler; url: string }>
+  >();
 
-  forWindow(contents: WebContents): WindowIpc {
+  forWindow(contents: WebContents, url = "app://bundle/index.html"): WindowIpc {
     return {
       handle: (channel, handler) => {
         let handlers = this.channels.get(channel);
@@ -29,10 +32,10 @@ export class WindowIpcRouter {
                 !target ||
                 !event.senderFrame ||
                 event.senderFrame !== event.sender.mainFrame ||
-                event.senderFrame.url !== "app://bundle/index.html"
+                event.senderFrame.url !== target.url
               )
                 throw new Error("Untrusted IPC sender");
-              const result = target(event, ...args);
+              const result = target.handler(event, ...args);
               return result instanceof Promise ? result.catch(reject) : result;
             } catch (error) {
               return reject(error);
@@ -40,7 +43,7 @@ export class WindowIpcRouter {
           });
         }
         if (handlers.has(contents)) throw new Error("Duplicate window IPC registration");
-        handlers.set(contents, handler);
+        handlers.set(contents, { handler, url });
       },
       removeHandler: (channel) => {
         const handlers = this.channels.get(channel);

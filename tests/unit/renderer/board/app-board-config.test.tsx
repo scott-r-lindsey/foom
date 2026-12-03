@@ -58,13 +58,8 @@ test("the Foom config dock contains its sessions, shows chips, launches there an
   fireEvent.click(screen.container.querySelector(".config-gear") ?? document.body);
   fireEvent.click(screen.getByRole("menuitem", { name: /^Settings/ }));
   await settle();
-  expect(screen.getByRole("heading", { name: "General" })).toBeTruthy();
-  const sections = screen.getByRole("navigation", { name: "Settings sections" });
-  expect(
-    [...sections.querySelectorAll("button")]
-      .find((button) => button.textContent === "General")
-      ?.getAttribute("aria-current"),
-  ).toBe("page");
+  expect(mock.openSettings).toHaveBeenCalledWith(undefined);
+  expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
 });
 
 test.each(["via-claude", "via-codex", "via-agy", "via-new-provider"] as const)(
@@ -76,7 +71,7 @@ test.each(["via-claude", "via-codex", "via-agy", "via-new-provider"] as const)(
       mock.command?.("settings");
     });
     await settle();
-    expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
+    expect(mock.openSettings).toHaveBeenCalledWith(undefined);
     const configured = {
       ...agent("cfg"),
       config: true,
@@ -133,11 +128,11 @@ test("failed and cancelled menu config launches leave Settings available", async
   });
   await settle();
   expect(screen.getByText("Unable to launch Foom config.")).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
+  expect(mock.openSettings).toHaveBeenCalledWith(undefined);
   act(() => {
     mock.command?.("via-codex");
   });
   await settle();
   expect(mock.open).not.toHaveBeenCalled();
-  expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
+  expect(mock.openSettings).toHaveBeenCalledWith(undefined);
 });

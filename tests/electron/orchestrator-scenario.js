@@ -15,6 +15,7 @@ const {
 } = require("./preview-fixture.js");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   FAKE_ORCHESTRATED_CLAUDE,
   assertAccessible,
   boardPage,
@@ -23,6 +24,7 @@ const {
   confirmationPage,
   launchApp,
   openSettingsScreen,
+  closeSettingsScreen,
   removeAfterApps,
 } = require("./harness.js");
 
@@ -520,7 +522,8 @@ process.stdout.write("FOOM_AGENT_READY`,
         .toBe(true);
     };
     const theme = async (base) => {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
         base,
       );
@@ -793,7 +796,7 @@ process.stdout.write("FOOM_AGENT_READY`,
     const previousFontSize = await page.evaluate(
       async () => (await window.desktop.setupState()).settings.terminalFontSize,
     );
-    await page.evaluate(() => window.desktop.saveSetup({ terminalFontSize: 32 }));
+    await evaluateSettings(page, () => window.desktop.saveSetup({ terminalFontSize: 32 }));
     await expect(parentTile.locator(".xterm-rows")).toHaveCSS("font-size", "32px");
     await resize([900, shortSize[1]]);
     const tileArea = page.locator(".tile-area");
@@ -936,7 +939,8 @@ process.stdout.write("FOOM_AGENT_READY`,
     await denseTile.getByRole("button", { name: "Close", exact: true }).click();
     await originalDocument.getByRole("button", { name: "Close", exact: true }).click();
     await expect(documentTiles).toHaveCount(0);
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (terminalFontSize) => window.desktop.saveSetup({ terminalFontSize }),
       previousFontSize,
     );
@@ -1287,7 +1291,7 @@ process.stdout.write("FOOM_AGENT_READY`,
       if (finishSubject) await finishSubject(context);
     }
     await decisionForge("b".repeat(64));
-    await page.evaluate(async () => {
+    await evaluateSettings(page, async () => {
       await window.desktop.saveSetup({ forges: { github: false, gitlab: true } });
       await window.desktop.saveSetup({ forges: { github: true, gitlab: true } });
     });
@@ -1383,20 +1387,23 @@ process.stdout.write("FOOM_AGENT_READY`,
     assert.equal(launched.body.result.status, "succeeded");
     await expect.poll(() => existsSync(`${credentials}.child-wake`)).toBe(true);
     const child = await read("child-wake");
-    await openSettingsScreen(page);
-    const toggle = page.getByRole("checkbox", { name: "Wake idle orchestrators on child events" });
+    const settings = await openSettingsScreen(page, "general");
+    const toggle = settings.getByRole("checkbox", {
+      name: "Wake idle orchestrators on child events",
+    });
     await expect(toggle).not.toBeChecked();
     await toggle.check();
     for (const base of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (base) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${base}` }),
         base,
       );
       await expect
-        .poll(() => page.evaluate(() => document.documentElement.style.colorScheme))
+        .poll(() => settings.evaluate(() => document.documentElement.style.colorScheme))
         .toBe(base);
       await toggle.evaluate((node) => node.parentElement.scrollIntoView({ block: "start" }));
-      await page
+      await settings
         .getByRole("region", { name: "Settings" })
         .screenshot({ path: evidencePath(`548/wake-settings-${base}.png`) });
     }
@@ -1406,6 +1413,7 @@ process.stdout.write("FOOM_AGENT_READY`,
           (await page.evaluate(() => window.desktop.setupState())).settings.wakeOrchestrator,
       )
       .toBe(true);
+    await closeSettingsScreen(settings);
     let report = 0;
     const handoff = () =>
       call(child.controlToken, "handoff", {
@@ -1657,7 +1665,8 @@ process.stdout.write("FOOM_AGENT_READY`,
       "Decision needed",
     );
     for (const base of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (base) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${base}` }),
         base,
       );
@@ -1669,7 +1678,8 @@ process.stdout.write("FOOM_AGENT_READY`,
     await panel.getByRole("button", { name: /Stable nightly release/ }).click();
     await expect(panel.getByText("The existing URL is stable.", { exact: false })).toBeVisible();
     for (const base of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (base) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${base}` }),
         base,
       );
@@ -1792,9 +1802,8 @@ process.stdout.write("FOOM_AGENT_READY`,
 
   if (phase !== "attachment") {
     if (phase === "children") {
-      await openSettingsScreen(page);
-      await page.getByRole("button", { name: "General", exact: true }).click();
-      const limit = page.getByRole("spinbutton", { name: "Concurrent children per orchestrator" });
+      const view = await openSettingsScreen(page, "general");
+      const limit = view.getByRole("spinbutton", { name: "Concurrent children per orchestrator" });
       await expect(limit).toHaveValue("4");
       await limit.fill("1");
       await expect
@@ -1803,14 +1812,14 @@ process.stdout.write("FOOM_AGENT_READY`,
             (await page.evaluate(() => window.desktop.setupState())).settings.concurrentChildren,
         )
         .toBe(1);
-      await page.screenshot({
+      await view.screenshot({
         path: evidencePath(`child-limit-${cliOnly ? "agy" : "claude"}.png`),
       });
-      await assertAccessible(page);
-      await page.keyboard.press("Escape");
+      await assertAccessible(view);
+      await closeSettingsScreen(view);
     }
     if (phase === "children")
-      await page.evaluate(() =>
+      await evaluateSettings(page, () =>
         window.desktop.saveSetup({
           agentArguments: {
             claude: [
@@ -1990,9 +1999,8 @@ process.stdout.write("FOOM_AGENT_READY`,
       await childTile.getByRole("button", { name: "Hide", exact: true }).click();
       await page.evaluate(() => window.desktop.appMenu.execute("tidy-tiles"));
       await expect(childTile).toHaveCount(0);
-      await openSettingsScreen(page);
-      await page.getByRole("button", { name: "General", exact: true }).click();
-      const reminder = page.getByRole("spinbutton", {
+      const view = await openSettingsScreen(page, "general");
+      const reminder = view.getByRole("spinbutton", {
         name: "Unread child reminder (minutes; 0 turns off)",
       });
       await expect(reminder).toHaveValue("5");
@@ -2003,7 +2011,7 @@ process.stdout.write("FOOM_AGENT_READY`,
             (await page.evaluate(() => window.desktop.setupState())).settings.unreadChildMinutes,
         )
         .toBe(1);
-      await page.keyboard.press("Escape");
+      await closeSettingsScreen(view);
       await expect
         .poll(
           async () => (await page.evaluate(() => window.desktop.windows.audio.state())).focusedId,
@@ -2300,12 +2308,11 @@ process.stdout.write("FOOM_AGENT_READY`,
       });
       assert.equal(refusedLaunch.status, 400);
       assert.equal(refusedLaunch.body.error, "capacity");
-      await openSettingsScreen(page);
-      await page.getByRole("button", { name: "General", exact: true }).click();
+      const view = await openSettingsScreen(page, "general");
       await expect(
-        page.getByRole("spinbutton", { name: "Concurrent children per orchestrator" }),
+        view.getByRole("spinbutton", { name: "Concurrent children per orchestrator" }),
       ).toHaveValue("1");
-      await page.keyboard.press("Escape");
+      await closeSettingsScreen(view);
       await expect.poll(() => existsSync(`${credentials}.child-one`)).toBe(true);
       const child = await read("child-one");
       assert.deepEqual(child.args.slice(0, 9), [
@@ -2466,7 +2473,8 @@ process.stdout.write("FOOM_AGENT_READY`,
               colorScheme === "light" ? "rgb(91, 43, 217)" : "rgb(155, 107, 255)",
             );
             for (const scale of [80, 100, 150]) {
-              await page.evaluate(
+              await evaluateSettings(
+                page,
                 (interfaceScale) => window.desktop.saveSetup({ interfaceScale }),
                 scale,
               );
@@ -2478,7 +2486,7 @@ process.stdout.write("FOOM_AGENT_READY`,
                   animations: "disabled",
                 });
             }
-            await page.evaluate(() => window.desktop.saveSetup({ interfaceScale: 100 }));
+            await evaluateSettings(page, () => window.desktop.saveSetup({ interfaceScale: 100 }));
             await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
             await expect(childMark).toBeVisible();
             await expect(parentMark).toBeVisible();
@@ -2557,13 +2565,12 @@ process.stdout.write("FOOM_AGENT_READY`,
       const remote = path.join(root, "remote.git");
       git("clone", "--bare", repo, remote);
       git("remote", "add", "origin", remote);
-      await openSettingsScreen(page);
-      await page.getByRole("button", { name: "Repositories", exact: true }).click();
+      const policy = await openSettingsScreen(page, "repositories");
       await expect(
-        page.getByRole("checkbox", { name: /Auto-remove merged worktrees/ }),
+        policy.getByRole("checkbox", { name: /Auto-remove merged worktrees/ }),
       ).toHaveCount(0);
-      await page.getByRole("button", { name: "General", exact: true }).click();
-      const autoRemove = page.getByRole("checkbox", { name: "Auto-remove merged worktrees" });
+      await policy.getByRole("button", { name: "General", exact: true }).click();
+      const autoRemove = policy.getByRole("checkbox", { name: "Auto-remove merged worktrees" });
       await expect(autoRemove).not.toBeChecked();
       await autoRemove.check();
       await expect
@@ -2573,8 +2580,8 @@ process.stdout.write("FOOM_AGENT_READY`,
               .autoRemoveMergedWorktrees,
         )
         .toBe(true);
-      await assertAccessible(page);
-      await page.keyboard.press("Escape");
+      await assertAccessible(policy);
+      await closeSettingsScreen(policy);
       await expect(confirmation.locator(".approval-row")).toHaveCount(1);
       const automaticTree = await call(parent.controlToken, "create_worktree", {
         idempotencyKey: "auto-tree",
@@ -2648,10 +2655,10 @@ process.stdout.write("FOOM_AGENT_READY`,
             ).body.result.status,
         )
         .toBe("succeeded");
-      await openSettingsScreen(page);
-      await page.getByRole("button", { name: "General", exact: true }).click();
-      await expect(autoRemove).toBeChecked();
-      await autoRemove.uncheck();
+      const view = await openSettingsScreen(page, "general");
+      const toggle = view.getByRole("checkbox", { name: "Auto-remove merged worktrees" });
+      await expect(toggle).toBeChecked();
+      await toggle.uncheck();
       await expect
         .poll(
           async () =>
@@ -2659,7 +2666,7 @@ process.stdout.write("FOOM_AGENT_READY`,
               .autoRemoveMergedWorktrees,
         )
         .toBe(false);
-      await page.keyboard.press("Escape");
+      await closeSettingsScreen(view);
       // With the policy off, clean merged branches still join the review batch.
       const extraTrees = [];
       for (const branch of ["batch-selected", "batch-declined"]) {
@@ -3017,7 +3024,8 @@ process.stdout.write("FOOM_AGENT_READY`,
       );
       if (!cliOnly) {
         for (const theme of ["eclipse-light", "eclipse-dark"]) {
-          await page.evaluate(
+          await evaluateSettings(
+            page,
             (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
             theme,
           );

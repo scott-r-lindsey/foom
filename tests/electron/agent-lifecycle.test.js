@@ -186,16 +186,10 @@ process.stdin.on('data', data => {
   await expect
     .poll(() => page.evaluate((id) => window.desktop.tail(id, 40), later))
     .toContain("USER NOTIFIER PRESERVED");
-  await openSettingsScreen(page);
-  await page
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Agents", exact: true })
-    .click();
-  await page.getByRole("tab", { name: "Machines", exact: true }).click();
-  await expect(page.getByText(/Trusted · observed working/)).toBeVisible();
-  await page.screenshot({
-    path: evidencePath("codex-hook-setup.png"),
-  });
+  const settings = await openSettingsScreen(page, "agents");
+  await settings.getByRole("tab", { name: "Machines", exact: true }).click();
+  await expect(settings.getByText(/Trusted · observed working/)).toBeVisible();
+  await settings.screenshot({ path: evidencePath("codex-hook-setup.png") });
 });
 
 for (const reply of ["typing", "focusing click"]) {

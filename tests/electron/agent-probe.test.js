@@ -7,6 +7,7 @@ const { mkdir, mkdtemp, readFile, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   assertAccessible,
   boardPage,
   confirmationPage,
@@ -193,7 +194,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
     env: { HOME: home, PATH: bin },
   });
   const page = await boardPage(app);
-  await page.evaluate(async () => {
+  await evaluateSettings(page, async () => {
     const { settings } = await window.desktop.setupState();
     await window.desktop.saveSetup({
       agents: { ...settings.agents, "config-driver": true, fixturecode: true },
@@ -484,12 +485,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   await writeFile(settingsFile, JSON.stringify(settings));
   await expect(decision).toBeVisible();
   await page.keyboard.press("Escape");
-  await openSettingsScreen(page);
-  await page
-    .getByRole("region", { name: "Settings" })
-    .getByRole("button", { name: "Foom config", exact: true })
-    .click();
-  await page
+  const view = await openSettingsScreen(page, "config");
+  await view
     .getByRole("region", { name: "Change waiting for approval" })
     .getByRole("button", { name: "Keep it on" })
     .click();
@@ -547,7 +544,7 @@ test("config guide add-agent workflow verifies captures resume hooks and MCP wit
     env: { HOME: home, PATH: bin },
   });
   const page = await boardPage(app);
-  await page.evaluate(async () => {
+  await evaluateSettings(page, async () => {
     const { settings } = await window.desktop.setupState();
     await window.desktop.saveSetup({ agents: { ...settings.agents, "config-driver": true } });
   });

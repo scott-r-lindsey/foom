@@ -527,3 +527,26 @@ test.each(["claude", "codex", "agy", "copilot", "opencode", "pi", "custom-agent"
     expect(reopened.layers(id)).toEqual(store.layers(id));
   },
 );
+
+test("row revisions reject stale edits and removals without affecting other rows", async () => {
+  const store = await EnvironmentStore.open(await directory(), cipher);
+  await store.save(change("REGION", "west"));
+  await store.save(change("SERVICE_TOKEN", "fixture-secret", { secret: true }));
+  const [region, secret] = store.state(true).lists.all;
+  if (region?.revision === undefined || secret?.revision === undefined)
+    throw new Error("Expected revisions for both saved rows");
+  expect(secret).toMatchObject({ value: null, secret: true });
+  expect(store.state().lists.all[0]).not.toHaveProperty("revision");
+  const first = store.save(
+    change("REGION", "east", { previous: "REGION", revision: region.revision }),
+  );
+  const stale = store.remove("all", "REGION", region.revision);
+  await expect(stale).rejects.toThrow("foom-error:settings-edit-conflict");
+  await first;
+  await store.remove("all", "SERVICE_TOKEN", secret.revision);
+  await expect(store.remove("all", "REGION", -1)).rejects.toThrow("Invalid environment revision");
+  await expect(
+    store.save(change("REGION", "north", { previous: "REGION", revision: -1 })),
+  ).rejects.toThrow("Invalid environment revision");
+  expect(store.state().lists.all).toEqual([{ name: "REGION", value: "east", secret: false }]);
+});

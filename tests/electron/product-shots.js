@@ -6,7 +6,7 @@ const { mkdir, mkdtemp, readFile, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { git } = require("../helpers/git.js");
-const { launchApp, boardPage, removeAfterApps } = require("./harness.js");
+const { evaluateSettings, launchApp, boardPage, removeAfterApps } = require("./harness.js");
 const { expect } = require("./test-policy.js");
 
 const directory = evidencePath("screenshots-582");
@@ -54,9 +54,13 @@ for (const [theme, background] of [
       window.setContentSize(1440, 900);
       window.webContents.setZoomFactor(1);
     });
-    await page.evaluate(async (interfaceTheme) => {
-      await window.desktop.saveSetup({ interfaceTheme, interfaceScale: 100 });
-    }, theme);
+    await evaluateSettings(
+      page,
+      async (interfaceTheme) => {
+        await window.desktop.saveSetup({ interfaceTheme, interfaceScale: 100 });
+      },
+      theme,
+    );
     const layout = {
       version: 2,
       tree: {

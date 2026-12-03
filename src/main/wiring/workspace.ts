@@ -68,7 +68,13 @@ export async function initializeWorkspace(
         const entry = [...wiring.windows.values()].find(
           (entry) => entry.window.webContents === contents,
         );
-        if (!entry) return false;
+        if (!entry) {
+          const settings = wiring.settingsEntry;
+          return (
+            settings?.window.webContents === contents &&
+            wiring.views.ownsSettings(id, settings.window.id)
+          );
+        }
         if (wiring.workspace.isSettingsTerminal(id))
           return wiring.views.ownsSettings(id, entry.window.id);
         const accepted = wiring.views.claim(id, entry.window.id);
@@ -83,8 +89,9 @@ export async function initializeWorkspace(
       () => wiring.settings.get().copyOnSelect,
       wiring.settings.profileTag(),
       () => wiring.settings.get().terminalClipboardWrites,
+      (id) => wiring.views.ownsSettings(id, window.id),
     );
-  else wiring.terminals.addWindow(window);
+  else wiring.terminals.addWindow(window, (id) => wiring.views.ownsSettings(id, window.id));
   if (!wiring.initialized) {
     // A process can exit before its creation reply registers workspace ownership.
     wiring.terminals.onExit((id) => {
@@ -114,6 +121,9 @@ export async function initializeWorkspace(
     const notifyWindows = (localOnly?: boolean, change?: SidebarChange) => {
       for (const entry of wiring.windows.values())
         entry.workspaceIpc.sendChanged(localOnly, change);
+      if (change && change.cause !== "git") return;
+      const contents = wiring.settingsEntry?.window.webContents;
+      if (contents && !contents.isDestroyed()) contents.send("workspace:changed");
     };
     const forge = await ForgeTracking.open(
       app.getPath("userData"),

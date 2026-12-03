@@ -10,12 +10,17 @@ test("preflight reaches main only through the setup bridge", async () => {
     listTerminalFonts: vi.fn(() => Promise.resolve(["Mono"])),
     openThemesFolder: vi.fn(async () => {}),
     restartToUpdate: vi.fn(async () => {}),
+    dismissUpdateNotice: vi.fn(() => Promise.resolve()),
     setupState: vi.fn(() => Promise.resolve("state")),
     saveSetup: vi.fn(() => Promise.resolve("saved")),
+    editAgent: vi.fn(() => Promise.resolve("agent saved")),
+    editArguments: vi.fn(() => Promise.resolve("arguments saved")),
+    editSound: vi.fn(() => Promise.resolve("sound saved")),
     onSetupChange: vi.fn(() => "off"),
     codeSuggestions: vi.fn(() => Promise.resolve(["/code"])),
     scanCode: vi.fn(() => Promise.resolve("scan")),
     applyRepositories: vi.fn(() => Promise.resolve("applied")),
+    editRepositories: vi.fn(() => Promise.resolve("edited")),
     changeAgentSetup: vi.fn(() => Promise.resolve("plugin")),
     changeAgyPlugin: vi.fn(() => Promise.resolve("plugin")),
     scanAgents: vi.fn(() => Promise.resolve("scan")),
@@ -31,6 +36,8 @@ test("preflight reaches main only through the setup bridge", async () => {
   await expect(source.hosts?.({ action: "list" })).resolves.toEqual({ hosts: [], locations: [] });
   await source.restartToUpdate?.();
   expect(desktop.restartToUpdate).toHaveBeenCalledOnce();
+  await source.dismissUpdateNotice?.("installed");
+  expect(desktop.dismissUpdateNotice).toHaveBeenCalledWith("installed");
   await expect(source.checkReadiness?.()).resolves.toBe("readiness");
   await expect(source.listTerminalFonts?.()).resolves.toEqual(["Mono"]);
   await source.listTerminalFonts?.(true);
@@ -39,6 +46,12 @@ test("preflight reaches main only through the setup bridge", async () => {
   expect(desktop.openThemesFolder).toHaveBeenCalledWith("theme");
   await expect(source.state()).resolves.toBe("state");
   await expect(source.save({ hooks: false })).resolves.toBe("saved");
+  await expect(source.editAgent?.("codex", true)).resolves.toBe("agent saved");
+  expect(desktop.editAgent).toHaveBeenCalledWith("codex", true);
+  await expect(source.editArguments?.("codex", [], ["--verbose"])).resolves.toBe("arguments saved");
+  expect(desktop.editArguments).toHaveBeenCalledWith("codex", [], ["--verbose"]);
+  await expect(source.editSound?.({ muted: true })).resolves.toBe("sound saved");
+  expect(desktop.editSound).toHaveBeenCalledWith({ muted: true });
   const listener = vi.fn();
   expect(source.subscribe(listener)).toBe("off");
   expect(desktop.onSetupChange).toHaveBeenCalledWith(listener);
@@ -46,8 +59,11 @@ test("preflight reaches main only through the setup bridge", async () => {
   const onProgress = vi.fn();
   await expect(source.scan("s1", null, onProgress)).resolves.toBe("scan");
   expect(desktop.scanCode).toHaveBeenCalledWith("s1", null, onProgress);
-  await expect(source.apply(["/code/a"])).resolves.toBe("applied");
+  const preflight = createSetupSource(undefined, undefined, "preflight");
+  await expect(preflight.apply(["/code/a"])).resolves.toBe("applied");
   expect(desktop.applyRepositories).toHaveBeenCalledWith(["/code/a"]);
+  await expect(source.editRepositories?.(["/code/a"], false)).resolves.toBe("edited");
+  expect(desktop.editRepositories).toHaveBeenCalledWith(["/code/a"], false);
   await expect(source.changeAgentSetup?.("fixture", "install")).resolves.toBe("plugin");
   expect(desktop.changeAgentSetup).toHaveBeenCalledWith("fixture", "install");
   await expect(source.changeAgyPlugin("install")).resolves.toBe("plugin");
@@ -405,6 +421,34 @@ test("local installs share Settings ownership and cannot escape Stop/Keep open",
   await expect(source.installs?.running()).resolves.toBe(true);
   await source.installs?.close();
   expect(kill).toHaveBeenCalledExactlyOnceWith("local-install");
+});
+
+test("a fresh first-run source restores the active local install and can stop it", async () => {
+  const kill = vi.fn(() => Promise.resolve());
+  Object.defineProperty(window, "desktop", {
+    configurable: true,
+    value: {
+      localAgentInstall: vi
+        .fn()
+        .mockResolvedValueOnce({ available: ["claude"] })
+        .mockResolvedValueOnce({
+          available: [],
+          activeInstall: { agent: "claude", session: "local-install" },
+        }),
+      kill,
+      workspace: () => Promise.resolve({ terminals: [{ id: "local-install" }] }),
+      onExit: () => () => {},
+    },
+  });
+  const source = createSetupSource(undefined, undefined, "preflight");
+  await source.localAgentInstall?.();
+  expect(source.installs?.hasSessions()).toBe(false);
+  await source.localAgentInstall?.();
+  expect(source.installs?.sessions()).toEqual(new Map([["local:claude", "local-install"]]));
+  await expect(source.installs?.running()).resolves.toBe(true);
+  await source.hostTerminal?.stop?.("local-install");
+  expect(kill).toHaveBeenCalledExactlyOnceWith("local-install");
+  expect(source.installs?.hasSessions()).toBe(false);
 });
 
 test("gh embedded recipes retain sign-in metadata across section changes and share exit ownership", async () => {

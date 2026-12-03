@@ -18,6 +18,7 @@ import { BOARD_ACTIONS } from "../../../src/shared/board-commands";
 import { createCommands } from "../../../src/main/window/commands";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { DesktopApi } from "../../../src/shared/desktop";
+import type { SetupState } from "../../../src/shared/setup";
 const mock = vi.hoisted(() => ({
   expose: vi.fn<(name: string, api: DesktopApi) => void>(),
   invoke: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
@@ -31,18 +32,43 @@ vi.mock("electron", () => ({
 }));
 beforeEach(() => {
   vi.resetModules();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
   mock.invoke.mockImplementation((channel) =>
     Promise.resolve(typeof channel === "string" ? replies[channel] : undefined),
   );
 });
-async function bridge(keepListeners = false) {
+async function bridge(keepListeners = false, settings = false) {
+  vi.stubGlobal("FOOM_SETTINGS_PRELOAD", settings);
   await import("../../../src/preload/preload");
-  const api = mock.expose.mock.calls[0]?.[1];
+  const api = mock.expose.mock.calls.at(-1)?.[1];
   if (!api) throw new Error("Missing bridge");
   if (!keepListeners) mock.on.mockClear();
   return api;
 }
+const settingsBridge = () => bridge(false, true);
+
+test("preload exposes only the role's Settings window capabilities", async () => {
+  const board = await bridge();
+  expect(typeof board.settingsWindow?.open).toBe("function");
+  expect(typeof board.settingsWindow?.close).toBe("undefined");
+  expect(typeof board.hosts).toBe("undefined");
+  expect(typeof board.saveEnvironment).toBe("undefined");
+  expect(typeof board.listThemes).toBe("undefined");
+  expect(typeof board.editRepositories).toBe("undefined");
+  expect(typeof board.applyRepositories).toBe("function");
+  vi.resetModules();
+  const settings = await settingsBridge();
+  expect(typeof settings.settingsWindow?.close).toBe("function");
+  expect(typeof settings.settingsWindow?.open).toBe("undefined");
+  expect(typeof settings.create).toBe("undefined");
+  expect(typeof settings.previews).toBe("undefined");
+  expect(typeof settings.hosts).toBe("function");
+  expect(typeof settings.listThemes).toBe("function");
+  expect(typeof settings.editRepositories).toBe("function");
+  expect(typeof settings.applyRepositories).toBe("undefined");
+});
+
 test("starts through the dedicated channel and validates the response", async () => {
   const api = await bridge();
   mock.invoke.mockResolvedValue({ id: "one", title: "bash" });
@@ -52,6 +78,24 @@ test("starts through the dedicated channel and validates the response", async ()
   await expect(api.create(80, 24)).rejects.toThrow("Invalid terminal response");
   mock.invoke.mockRejectedValue(new Error("spawn failed"));
   await expect(api.create(80, 24)).rejects.toThrow("spawn failed");
+});
+
+test("a new board receives the config launcher request sent before its renderer subscribes", async () => {
+  const api = await bridge(true);
+  const handler = mock.on.mock.calls.find(
+    ([channel]) => channel === "settings:config-launchers",
+  )?.[1];
+  handler?.({});
+  const open = vi.fn();
+  const stop = api.settingsWindow?.onConfigLaunchers(open);
+  expect(open).toHaveBeenCalledOnce();
+  handler?.({});
+  handler?.({}, "unexpected");
+  expect(open).toHaveBeenCalledTimes(2);
+  stop?.();
+  const reopened = vi.fn();
+  api.settingsWindow?.onConfigLaunchers(reopened);
+  expect(reopened).not.toHaveBeenCalled();
 });
 test("chunks large pastes and forwards resize and flow control", async () => {
   const api = await bridge();
@@ -199,7 +243,7 @@ test("workspace requests use their own channels", async () => {
   ]);
 });
 test("setup requests use their own channels and never read a key back", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   await expect(api.listTerminalFonts()).resolves.toEqual(replies["setup:terminal-fonts"]);
   await expect(api.listTerminalFonts(true)).resolves.toEqual(replies["setup:terminal-fonts"]);
   await expect(api.listThemes()).resolves.toEqual(replies["theme:list"]);
@@ -210,6 +254,7 @@ test("setup requests use their own channels and never read a key back", async ()
     worktreeRoot: "/fixture",
   });
   await api.saveSetup({ hooks: false });
+  await api.editAgent("codex", true);
   const digest = "a".repeat(64);
   await api.saveSetup({ interfaceTheme: "user:custom" }, digest);
   expect(mock.invoke.mock.calls).toEqual([
@@ -219,12 +264,13 @@ test("setup requests use their own channels and never read a key back", async ()
     ["theme:open-folder", "theme"],
     ["setup:state"],
     ["setup:save", { hooks: false }],
+    ["setup:edit-agent", "codex", true],
     ["setup:save", { interfaceTheme: "user:custom" }, digest],
   ]);
   expect(Object.keys(api).some((key) => /get.*key|read.*key/i.test(key))).toBe(false);
 });
 test("environment requests use their own channels and copy import names", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const change = { scope: "all", previous: null, name: "A", value: "1", secret: false } as const;
   const names = ["HTTPS_PROXY"];
   await expect(api.environmentState()).resolves.toEqual(replies["environment:state"]);
@@ -513,7 +559,7 @@ test.each([false, true])(
 );
 
 test("sound capabilities send only typed requests and unsubscribe refresh events", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   await api.sounds.list();
   const request = { kind: "done", source: "user", file: "bell.wav" } as const;
   await api.sounds.read(request);
@@ -1019,31 +1065,53 @@ test("legal bridge validates fixed IDs, bounded text, notifications and disposal
   expect(mock.removeListener).toHaveBeenCalledWith("app-menu:legal", listener);
 });
 
-test("update status rejects remote text and malformed agent counts", async () => {
+test("update status validates and projects fixed local facts", async () => {
   const api = await bridge();
-  const changed = vi.fn();
+  const changed = vi.fn<(state: SetupState) => void>();
   api.onSetupChange(changed);
   const listener = mock.on.mock.calls.find(([name]) => name === "setup:changed")?.[1];
   for (const updates of [
-    { status: "downloaded", runningAgents: 2 },
+    { status: "downloaded", runningAgents: 2, readyNotice: true, remote: "release notes" },
     { status: "idle", runningAgents: 0 },
+    { status: "idle", runningAgents: 0, installedVersion: "0.2.0-nightly.20261201+abcdef0" },
   ])
     listener?.({}, { settings: setup.settings, worktreeRoot: "/fixture", updates });
   for (const updates of [
     { status: "remote message", runningAgents: 0 },
     { status: "downloaded", runningAgents: -1 },
     { status: "idle", runningAgents: 0.5 },
+    { status: "idle", runningAgents: 0, installedVersion: "https://example.com/" },
+    { status: "idle", runningAgents: 0, installedVersion: "0.2.0\n" },
+    { status: "downloaded", runningAgents: 0, readyNotice: "true" },
     null,
     { status: "error", runningAgents: "3" },
   ])
     listener?.({}, { settings: setup.settings, worktreeRoot: "/fixture", updates });
-  expect(changed).toHaveBeenCalledTimes(2);
+  expect(changed).toHaveBeenCalledTimes(3);
+  expect(changed.mock.calls[0]?.[0].updates).toEqual({
+    status: "downloaded",
+    runningAgents: 2,
+    readyNotice: true,
+  });
+  await api.dismissUpdateNotice("ready");
+  expect(mock.invoke).toHaveBeenCalledWith("setup:dismiss-update-notice", "ready");
+});
+
+test("update restart requires transient user activation", async ({ onTestFinished }) => {
+  const api = await bridge();
+  vi.stubGlobal("navigator", { userActivation: { isActive: false } });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  await api.restartToUpdate();
+  expect(mock.invoke).not.toHaveBeenCalled();
+  vi.stubGlobal("navigator", { userActivation: { isActive: true } });
   await api.restartToUpdate();
   expect(mock.invoke).toHaveBeenCalledWith("setup:restart-update");
 });
 
 test("initial and saved setup responses validate update facts too", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   mock.invoke.mockResolvedValue({
     settings: setup.settings,
     worktreeRoot: "/fixture",
@@ -1097,6 +1165,7 @@ const invokeReply: Record<string, (api: DesktopApi) => Promise<unknown>> = {
   "setup:scan-code": (api) => api.scanCode("scan", "/code", vi.fn()),
   "setup:code-suggestions": (api) => api.codeSuggestions(),
   "setup:apply-repositories": (api) => api.applyRepositories(["/repo"]),
+  "setup:edit-repositories": (api) => api.editRepositories(["/repo"], false),
   "sound:list": (api) => api.sounds.list(),
   "sound:read": (api) => api.sounds.read({ kind: "done", source: "builtin", file: "bell.ogg" }),
   "sound:notices": (api) => api.sounds.notices(),
@@ -1111,7 +1180,13 @@ const invokeReply: Record<string, (api: DesktopApi) => Promise<unknown>> = {
 test.each(Object.entries(invokeReply))(
   "%s checks every nested reply field before resolving",
   async (channel, call) => {
-    const api = await bridge();
+    const api = await (channel.startsWith("environment:") ||
+    channel === "setup:edit-repositories" ||
+    channel === "setup:terminal-fonts" ||
+    channel === "theme:list" ||
+    channel === "sound:notices"
+      ? settingsBridge()
+      : bridge());
     const valid = replies[channel];
     mock.invoke.mockResolvedValue(valid);
     await expect(call(api)).resolves.toEqual(valid);
@@ -1303,7 +1378,7 @@ test("nullable replies and alternate union branches remain valid", async () => {
 test("rejects sparse arrays and malformed optional event flags", async () => {
   const api = await bridge();
   mock.invoke.mockResolvedValue(new Array(1));
-  await expect(api.listTerminalFonts()).rejects.toThrow(/Invalid/);
+
   await expect(api.tail("one", 1)).rejects.toThrow(/Invalid/);
   const changed = vi.fn();
   api.onTerminalAvailability(changed);
@@ -1337,7 +1412,7 @@ test("bounded sound bytes and window IDs reject malformed data", async () => {
 });
 
 test("a secret row carrying plaintext cannot cross the environment response boundary", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const value = {
     ...environment,
     lists: {
@@ -1368,7 +1443,13 @@ test("sound replies cannot claim both the byte and error branches", async () => 
 test.each(Object.entries(invokeReply))(
   "%s reconstructs validated replies without undeclared nested data",
   async (channel, call) => {
-    const api = await bridge();
+    const api = await (channel.startsWith("environment:") ||
+    channel === "setup:edit-repositories" ||
+    channel === "setup:terminal-fonts" ||
+    channel === "theme:list" ||
+    channel === "sound:notices"
+      ? settingsBridge()
+      : bridge());
     const dictionaries = new Set([
       "$.settings.agentHooks",
       "$.settings.forges",
@@ -1414,6 +1495,22 @@ test("terminal selection copy exposes a write-only ID-scoped bridge", async () =
   mock.invoke.mockResolvedValue(undefined);
   await api.copyTerminalSelection("one", "selected");
   expect(mock.invoke).toHaveBeenCalledExactlyOnceWith("terminal:copy-selection", "one", "selected");
+});
+
+test("Settings alone exposes the explicit recipe selection copy capability", async () => {
+  const board = await bridge();
+  expect(board).not.toHaveProperty("copyRecipeSelection");
+  vi.resetModules();
+  const settings = await settingsBridge();
+  expect(settings).not.toHaveProperty("appMenu");
+  mock.invoke.mockResolvedValue(undefined);
+  expect(settings.copyRecipeSelection).toBeTypeOf("function");
+  await settings.copyRecipeSelection?.("recipe", "selected");
+  expect(mock.invoke).toHaveBeenCalledExactlyOnceWith(
+    "terminal:copy-recipe-selection",
+    "recipe",
+    "selected",
+  );
 });
 
 test("retired colorMode is not exposed in validated setup replies", async () => {
@@ -1462,7 +1559,7 @@ test("sidebar repository unavailability is validated and preserved", async () =>
 const hostRegistrationId = "00000000-0000-4000-8000-000000000001";
 
 test("only the setup-agent reply admits a validated, fixed refusal reason", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const request = {
     action: "setup-agent" as const,
     host: "worker",
@@ -1497,7 +1594,7 @@ test("only the setup-agent reply admits a validated, fixed refusal reason", asyn
 });
 
 test("host bridge validates every nested fact and strips undeclared host data", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const facts = {
     codeFolder: "/home/worker/foom",
     version: "0.1.0-nightly.20261028+abcdef0",
@@ -1522,7 +1619,7 @@ test("host bridge validates every nested fact and strips undeclared host data", 
       {
         host: "worker",
         registrationId: hostRegistrationId,
-        nickname: "Build box",
+        nickname: "Build/gpu 👩🏽‍💻",
         codeFolder: facts.codeFolder,
         setupAgent: { id: "setup-id", name: "Codex" },
         result,
@@ -1566,17 +1663,19 @@ test("host bridge validates every nested fact and strips undeclared host data", 
         { repository: "/local/repo", host: "git@forge.test", protocol: "ssh", port: 22 },
       ],
     },
-    {
-      ...value,
-      hosts: [
-        {
-          host: "worker",
-          registrationId: hostRegistrationId,
-          codeFolder: facts.codeFolder,
-          nickname: "<invalid>",
-        },
-      ],
-    },
+    ...["a\u202eb", "a\u200db", "🦖  build", "👩🏽‍💻".repeat(41), `a${"\u0301".repeat(1024)}`].map(
+      (nickname) => ({
+        ...value,
+        hosts: [
+          {
+            host: "worker",
+            registrationId: hostRegistrationId,
+            codeFolder: facts.codeFolder,
+            nickname,
+          },
+        ],
+      }),
+    ),
     {
       ...value,
       hosts: [
@@ -1715,7 +1814,7 @@ test("window moves validate and project tokens, destinations and placement event
 });
 
 test("host copies discard reply contents and expose no clipboard text capability", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   mock.invoke.mockResolvedValueOnce({ secret: "must not escape" });
   await expect(api.copyHost({ kind: "copy-host-alias", host: "worker" })).resolves.toBeUndefined();
   expect(mock.invoke).toHaveBeenCalledWith("setup:copy-host", {
@@ -1808,14 +1907,14 @@ test.each([
   "timed-out",
   "checkout-invalid",
 ])("host bridge preserves the fixed %s failure reason", async (reason) => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const value = { hosts: [], locations: [], result: { ok: false, reason } };
   mock.invoke.mockResolvedValue(withUndeclaredFields(value));
   await expect(api.hosts({ action: "list" })).resolves.toEqual(value);
 });
 
 test("preflight bridge validates and rebuilds every partial observation", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const result = { ok: false, reason: "folder-refused" };
   const check = { state: "fail", reason: "artifact-unavailable" };
   const value = {
@@ -1935,7 +2034,7 @@ test("machine inventory and session markers are validated and projected without 
 });
 
 test("host progress is projected and rejects malformed steps and observations", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const progress = {
     host: "worker",
     phase: "origin",
@@ -2029,7 +2128,7 @@ test("terminal link bridge exposes only ID-scoped void open and copy capabilitie
 });
 
 test("host row failures are validated and projected without raw errors", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const value = {
     hosts: [
       {
@@ -2069,7 +2168,7 @@ test("host row failures are validated and projected without raw errors", async (
 });
 
 test("agent display details are bounded, copied and never expose undeclared metadata", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const details = {
     path: "/usr/bin/agy",
     version: "1.4.12",
@@ -2133,7 +2232,7 @@ test("agent display details are bounded, copied and never expose undeclared meta
 });
 
 test("host setup validates fixed host failure reasons and bounded recipe IDs", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const host = {
     host: "worker",
     registrationId: hostRegistrationId,
@@ -2178,14 +2277,26 @@ test("local installer bridge validates availability and terminal IDs", async () 
   });
   mock.invoke.mockResolvedValue({ available: [], secret: "no" });
   await expect(api.localAgentInstall()).resolves.toEqual({ available: [] });
-  for (const reply of [{}, { available: [3] }, { available: [], recipeSession: 3 }]) {
+  const activeInstall = { agent: "claude", session: "fixture-install" };
+  mock.invoke.mockResolvedValue({
+    available: [],
+    activeInstall: { ...activeInstall, secret: "no" },
+  });
+  await expect(api.localAgentInstall()).resolves.toEqual({ available: [], activeInstall });
+  for (const reply of [
+    {},
+    { available: [3] },
+    { available: [], recipeSession: 3 },
+    { available: [], activeInstall: { agent: "claude", session: "" } },
+    { available: [], activeInstall: { session: "fixture-install" } },
+  ]) {
     mock.invoke.mockResolvedValue(reply);
     await expect(api.localAgentInstall()).rejects.toThrow();
   }
 });
 
 test("GitHub sign-in bridge projects ephemeral fields and rejects malformed replies", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const state = { phase: "waiting", code: "ABCD-1234", copied: true, opened: false };
   mock.invoke.mockResolvedValue({ ...state, url: "https://evil.test/", token: "private" });
   await expect(api.githubSignIn("gh", "copy")).resolves.toEqual(state);
@@ -2285,7 +2396,7 @@ test("view subscription requests reject malformed params and failed admission is
 test.each(["claude", "codex", "agy", "copilot", "opencode", "pi", "custom-agent"])(
   "bridge accepts settings and Environment containing only %s",
   async (id) => {
-    const api = await bridge();
+    const api = await settingsBridge();
     const settings = {
       ...setup.settings,
       agents: { [id]: true },
@@ -2387,7 +2498,7 @@ test("preview history bridge validates navigation facts and forwards ID-scoped t
 });
 
 test("validates and projects recorded host requirements", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const action = { action: "read", repository: "/fixture/repo" } as const;
   const note = {
     markdown: "# Requirements",
@@ -2524,7 +2635,7 @@ test("theme bitmap projection copies only fixed paint fields and rejects arbitra
 });
 
 test("theme catalog accepts only a validated user theme ID for the active interface theme", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const themes = { interface: [], terminal: [], errors: [] };
   mock.invoke.mockResolvedValueOnce({ ...themes, activeInterfaceTheme: "user:gallery" });
   expect((await api.listThemes()).activeInterfaceTheme).toBe("user:gallery");
@@ -2543,7 +2654,7 @@ test("theme catalog accepts only a validated user theme ID for the active interf
 });
 
 test("theme catalog validates and projects full warning counts", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const entry = { id: "user:gallery", theme: interfaceThemes.graphite };
   const response = (warningCount: unknown) => ({
     interface: [{ ...entry, warningCount }],
@@ -2559,7 +2670,7 @@ test("theme catalog validates and projects full warning counts", async () => {
 });
 
 test("theme catalog validates scan identities and folder diagnostics", async () => {
-  const api = await bridge();
+  const api = await settingsBridge();
   const response = (fileId: unknown, folder?: unknown) => ({
     interface: [],
     terminal: [],
@@ -2577,4 +2688,46 @@ test("theme catalog validates scan identities and folder diagnostics", async () 
   }
   mock.invoke.mockResolvedValueOnce(response(undefined, "true"));
   await expect(api.listThemes()).rejects.toThrow();
+});
+
+test("the Settings preload accepts only fixed section names in replies and notifications", async () => {
+  const { settingsWindow } = await settingsBridge();
+  if (!settingsWindow) throw new Error("Missing Settings routes");
+  mock.invoke.mockResolvedValueOnce("appearance");
+  await expect(settingsWindow.section()).resolves.toBe("appearance");
+  mock.invoke.mockResolvedValueOnce("arbitrary");
+  await expect(settingsWindow.section()).rejects.toThrow();
+  const receive = vi.fn();
+  const remove = settingsWindow.onSection(receive);
+  const handler = mock.on.mock.lastCall?.[1];
+  handler?.({}, "terminal");
+  handler?.({}, "constructor");
+  handler?.({}, { name: "hosts" });
+  expect(receive).toHaveBeenCalledExactlyOnceWith("terminal");
+  remove();
+  expect(mock.removeListener).toHaveBeenCalledWith("settings:section", handler);
+});
+
+test("the Settings preload acknowledges the edit flush after queued work settles", async () => {
+  const { settingsWindow } = await settingsBridge();
+  if (!settingsWindow) throw new Error("Missing Settings routes");
+  const pending = Promise.withResolvers<undefined>();
+  const flush = vi.fn(() => pending.promise);
+  const remove = settingsWindow.onEditsFlush(flush);
+  const handler = mock.on.mock.lastCall?.[1];
+  if (!handler) throw new Error("Missing edit flush listener");
+  handler({}, "1");
+  handler({}, 1.5);
+  await Promise.resolve();
+  expect(flush).not.toHaveBeenCalled();
+  handler({}, 1);
+  await Promise.resolve();
+  expect(flush).toHaveBeenCalledOnce();
+  expect(mock.invoke).not.toHaveBeenCalled();
+  pending.resolve(undefined);
+  await vi.waitFor(() => {
+    expect(mock.invoke).toHaveBeenCalledExactlyOnceWith("settings:edits-flushed", 1);
+  });
+  remove();
+  expect(mock.removeListener).toHaveBeenCalledWith("settings:flush-edits", handler);
 });

@@ -11,7 +11,8 @@ export function terminalContextMenu(
   target: () => string | undefined,
   open: (menu: TerminalContextMenu) => void,
   desktop: {
-    appMenu: Pick<DesktopApi["appMenu"], "execute">;
+    appMenu?: Pick<DesktopApi["appMenu"], "execute">;
+    copyRecipeSelection?: DesktopApi["copyRecipeSelection"];
     paste?: () => Promise<void>;
   } = window.desktop,
   platform = navigator.platform,
@@ -46,12 +47,14 @@ export function terminalContextMenu(
       copy: text
         ? run(() => {
             terminal.focus();
-            return desktop.appMenu.execute("copy");
+            return desktop.copyRecipeSelection
+              ? desktop.copyRecipeSelection(id, text).catch(() => {})
+              : desktop.appMenu?.execute("copy");
           })
         : undefined,
       paste: run(() => {
         terminal.focus();
-        return desktop.paste ? desktop.paste() : desktop.appMenu.execute("paste");
+        return desktop.paste ? desktop.paste() : desktop.appMenu?.execute("paste");
       }),
       selectAll: run(() => {
         terminal.selectAll();

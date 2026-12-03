@@ -58,12 +58,11 @@ export class FinishedChildCloser {
     if (actor.role === "orchestrator") this.automation.set(actor.terminalId, { actor, operations });
   }
 
-  private finishedChild(owned: AuthorizedChild, id: string, allowClosing = false): boolean {
+  private finishedChild(owned: AuthorizedChild, id: string, allowClosing = false) {
     const row = this.host.terminals().find((entry) => entry.id === id);
     const review = row && this.reviewMetadata(row);
     const after = this.exitObservations.get(id);
-    return (
-      this.closeFinished &&
+    return this.closeFinished &&
       owned.active() &&
       owned.exited() &&
       row?.exited === true &&
@@ -79,7 +78,8 @@ export class FinishedChildCloser {
           this.reviews.unread(id) === undefined &&
           after !== undefined &&
           ["MERGED", "CLOSED"].includes(this.finishedPullRequest(row, after)?.state ?? ""))
-    );
+      ? row
+      : undefined;
   }
 
   private finishedPullRequest(row: WorkspaceTerminal, after: number) {
@@ -109,21 +109,27 @@ export class FinishedChildCloser {
       } catch {
         continue;
       }
-      if (!this.finishedChild(owned, id)) continue;
+      const row = this.finishedChild(owned, id);
+      if (!row) continue;
+      const { worktree } = row;
       this.closing.add(id);
-      void this.closeFinishedChild(owned, id, run.actor, run.operations);
+      void this.authority.withCheckout(worktree, () =>
+        this.closeFinishedChild(owned, id, worktree, run.actor, run.operations),
+      );
     }
   }
 
   private async closeFinishedChild(
     owned: AuthorizedChild,
     id: string,
+    worktree: string,
     actor: Principal,
     operations: Operations,
   ): Promise<void> {
     let operation: Operation | undefined;
-    const scope = owned.closeScope();
+    let scope: ReturnType<AuthorizedChild["closeScope"]> | undefined;
     try {
+      scope = owned.closeScope();
       operation = await operations.begin(
         actor,
         "close",
@@ -132,7 +138,7 @@ export class FinishedChildCloser {
         id,
       );
       operations.lookup(actor, { operationId: operation.operationId });
-      if (!owned.valid() || !this.finishedChild(owned, id)) {
+      if (!owned.valid() || this.finishedChild(owned, id)?.worktree !== worktree) {
         const record = await operations.finish(
           actor,
           operation.operationId,
@@ -148,7 +154,7 @@ export class FinishedChildCloser {
       const closed = await this.host.close(
         id,
         () => {
-          if (!owned.valid() || !this.finishedChild(owned, id, true))
+          if (!owned.valid() || this.finishedChild(owned, id, true)?.worktree !== worktree)
             throw new Error("Child close eligibility changed");
         },
         scope.signal,
@@ -171,9 +177,11 @@ export class FinishedChildCloser {
     } catch {
       if (operation)
         await this.finish(owned, actor, operations, operation, "failed", id).catch(() => undefined);
+      // Authority may have disappeared before this checkout reached its turn.
+      if (!scope) this.closing.delete(id);
       // Retain the final screen on failure, without a self-sustaining retry loop.
     } finally {
-      scope.release();
+      scope?.release();
     }
   }
 

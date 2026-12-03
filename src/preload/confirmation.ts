@@ -342,7 +342,7 @@ const dialogFields = {
   cleanup: either(absent, validCleanupDialog),
   title: nonempty,
   accept: nonempty,
-  cancel: either(absent, literal("Not now")),
+  cancel: either(absent, literal("Not now", "Keep open")),
   detail: either(absent, text),
   quiet: either(absent, text),
   subject: either(absent, text),

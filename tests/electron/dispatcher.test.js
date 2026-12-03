@@ -9,6 +9,7 @@ const { gitSync } = require("../helpers/git.js");
 const { test } = require("./test-shard.js");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   boardPage,
   confirmationPage,
   FAKE_ORCHESTRATED_CLAUDE,
@@ -76,10 +77,11 @@ process.stdout.write("FOOM_AGENT_READY`,
   await app.evaluate(({ dialog }, directory) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
   }, source);
-  await page.evaluate(
+  await evaluateSettings(
+    page,
     async (paths) => {
       await window.desktop.scanCode("dispatcher-fixture", null, () => {});
-      await window.desktop.applyRepositories(paths);
+      await window.desktop.editRepositories(paths, true);
     },
     [projects.billing, projects.ledger, projects.tools],
   );
@@ -160,7 +162,8 @@ function consoleCall(credentials, ...args) {
 async function captureThemes(board, view, name) {
   if (!process.env.FOOM_UI_SCREENSHOTS) return;
   for (const theme of ["light", "dark"]) {
-    await board.evaluate(
+    await evaluateSettings(
+      board,
       (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
       `eclipse-${theme}`,
     );
