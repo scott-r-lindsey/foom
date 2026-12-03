@@ -5,7 +5,7 @@ import { access, stat } from "node:fs/promises";
 import type * as Os from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, vi } from "vitest";
-import { AgentService } from "../../../../src/main/agents/agents";
+import { AgentService, invalidateLoginPath } from "../../../../src/main/agents/agents";
 import {
   agentProviders,
   replaceConfigProviders,
@@ -102,6 +102,7 @@ export const agentFixture = {
 };
 
 beforeEach(() => {
+  invalidateLoginPath();
   vi.clearAllMocks();
   binding.v2?.channels.clear();
   create.mockReset().mockImplementation(() => "terminal-id");

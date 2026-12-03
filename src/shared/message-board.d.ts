@@ -95,6 +95,7 @@ export interface MessageBoardApi {
   decisions?: (query: { repository?: string; watch: DecisionAddress[] }) => Promise<BoardDecisions>;
   answer?: (input: BoardAnswerBatch) => Promise<BoardMutation>;
   preview?: (input: DecisionAddress) => Promise<string | null>;
+  openPreview?: (input: DecisionAddress) => Promise<boolean>;
   threads: (query: {
     repository?: string;
     category?: "topics" | "children";

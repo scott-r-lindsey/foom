@@ -47,6 +47,7 @@ export function createPartition(
   record: PreviewRecord,
   root: CanonicalRoot,
   watcher?: PreviewWatcher,
+  captureImage = false,
 ) {
   const origin = `foom-preview://${record.id}`;
   const partition = session.fromPartition(`preview-${record.id}`, { cache: false });
@@ -89,7 +90,7 @@ export function createPartition(
       const valid = RASTER_TYPE.test(result.type) && (await validImage(result.body, result.type));
       return new Response(
         valid
-          ? imagePage(result.body, result.type)
+          ? imagePage(result.body, result.type, captureImage)
           : "Invalid or oversized image. PNG, JPEG and WebP only (16 MiB, 16 million pixels).",
         {
           status: valid ? 200 : 400,
@@ -117,7 +118,7 @@ export function createPartition(
       headers: { ...responseHeaders("text/markdown"), "content-type": "text/html; charset=utf-8" },
     });
   });
-  return { partition, setDocumentUrl };
+  return { partition, root, setDocumentUrl };
 }
 
 export function previewPreferences(partition: Electron.Session): WebPreferences {

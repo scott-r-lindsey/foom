@@ -11,7 +11,7 @@ const base: ConfigStatus = {
   folder: "/home/me/.foom/config",
   available: true,
   pending: null,
-  rejected: [{ file: "terminal-themes/gruvbox.json", reason: "$.ansi[9]: not-a-color" }],
+  rejected: [{ file: "terminal-themes/gruvbox/theme.json", reason: "$.ansi[9]: not-a-color" }],
 };
 
 function source(status: ConfigStatus) {
@@ -34,7 +34,7 @@ function source(status: ConfigStatus) {
 test("lists rejected files with their reasons and opens the folder", async () => {
   const config = source(base);
   render(<ConfigControls config={config} />);
-  expect(await screen.findByText("terminal-themes/gruvbox.json")).toBeTruthy();
+  expect(await screen.findByText("terminal-themes/gruvbox/theme.json")).toBeTruthy();
   expect(screen.getByText("/home/me/.foom/config")).toBeTruthy();
   expect(screen.getByText("Rejected")).toBeTruthy();
   expect(screen.getByText("$.ansi[9]: not-a-color")).toBeTruthy();

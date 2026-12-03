@@ -7,7 +7,7 @@ import type { HostedPreview } from "./hosted-preview";
 import { join } from "node:path";
 import { shell } from "electron";
 import type { BrowserWindow, WebContents } from "electron";
-import type { PreviewBounds, PreviewRecord } from "../../shared/previews";
+import type { PreviewBounds, PreviewCover, PreviewRecord } from "../../shared/previews";
 import {
   canonicalRoot,
   documentWithin,
@@ -37,6 +37,7 @@ export class PreviewHost {
   private readonly focus: PreviewFocus;
   private readonly snapshots: PreviewSnapshots;
   private readonly board: WebContents;
+  private decisionsCovered = false;
   private disposed = false;
   constructor(
     private readonly window: BrowserWindow,
@@ -81,7 +82,7 @@ export class PreviewHost {
       (entry) => {
         this.applyBounds(entry);
       },
-      (record, url) => this.openExternal(record, url),
+      (record, entry, url) => this.openExternal(record, entry, url),
       this.focus,
       this.snapshots,
     );
@@ -142,26 +143,54 @@ export class PreviewHost {
   }
 
   async open(
-    worktree: string,
+    worktree: string | CanonicalRoot,
     relativePath: string,
-    agent?: { id: string; openedBy?: PreviewRecord["openedBy"] },
+    source?: "decision" | { id: string; openedBy?: PreviewRecord["openedBy"] },
   ): Promise<string> {
     if (!previewPath(relativePath)) throw new Error("Invalid preview path");
     if (this.closed()) throw new Error("Preview host closed");
-    const root = canonicalRoot(worktree);
+    const root = typeof worktree === "string" ? canonicalRoot(worktree) : worktree;
     const file = await openDocument(root, documentPathname(relativePath));
     if (file.status !== 200) this.refuseOpen(file, relativePath);
-    return this.register(root, relativePath, agent);
+    return this.register(root, relativePath, source);
+  }
+
+  decisionEntry(root: CanonicalRoot, relativePath: string): string | undefined {
+    for (const record of this.registry.records.values()) {
+      if (
+        this.transfer.isMoving(record.id) ||
+        record.worktree !== root.path ||
+        record.relativePath !== relativePath ||
+        record.agentOpened ||
+        record.network
+      )
+        continue;
+      const entry = this.hosted.get(record.id);
+      if (
+        entry &&
+        entry.root.path === root.path &&
+        entry.root.dev === root.dev &&
+        entry.root.ino === root.ino &&
+        this.lifecycle.showsUrl(
+          entry,
+          `foom-preview://${record.id}${documentPathname(relativePath)}`,
+        )
+      )
+        return record.id;
+    }
+    return undefined;
   }
 
   private async register(
     root: CanonicalRoot,
     relativePath: string,
-    agent?: { id: string; openedBy?: PreviewRecord["openedBy"] },
+    source?: "decision" | { id: string; openedBy?: PreviewRecord["openedBy"] },
   ): Promise<string> {
     await this.validateRoot(root.path, relativePath);
     if (this.closed()) throw new Error("Preview host closed");
+    const agent = typeof source === "object" ? source : undefined;
     const record = this.registry.add(root.path, relativePath, agent?.id);
+    if (source === "decision") record.decisionOpened = true;
     if (agent) {
       record.agentOpened = true;
       if (agent.openedBy) record.openedBy = agent.openedBy;
@@ -247,7 +276,10 @@ export class PreviewHost {
     };
     entry.view.setBounds(bounds);
     entry.view.webContents.setZoomFactor(zoom);
-    const obscured = this.snapshots.obscured(entry);
+    // The decision stepper grants snapshot grace only to a live native child.
+    const obscured =
+      (this.decisionsCovered && (!entry.attached || !entry.view.getVisible())) ||
+      this.snapshots.obscured(entry);
     const visible = !obscured && entry.bounds.visible && bounds.width > 0 && bounds.height > 0;
     entry.view.setVisible(visible);
     if (!visible) {
@@ -308,8 +340,9 @@ export class PreviewHost {
   painted(id: string, version: number): void {
     this.snapshots.painted(id, version);
   }
-  cover(covered: boolean): Promise<void> {
-    return this.snapshots.cover(covered);
+  cover(covered: PreviewCover): Promise<void> {
+    this.decisionsCovered = covered === "decisions";
+    return this.snapshots.cover(Boolean(covered));
   }
   private async review(record: PreviewRecord, content: DialogContent): Promise<boolean> {
     if (this.disposed || !this.registry.records.has(record.id) || this.confirmations.has(record.id))
@@ -329,8 +362,21 @@ export class PreviewHost {
       if (this.confirmations.get(record.id) === controller) this.confirmations.delete(record.id);
     }
   }
-  private async openExternal(record: PreviewRecord, url: string): Promise<void> {
-    if (!externalLink(url)) return;
+  private canReviewExternal(entry: HostedPreview, decision: boolean): boolean {
+    return !this.decisionsCovered && this.lifecycle.current(entry) && (!decision || entry.attached);
+  }
+  private async openExternal(
+    record: PreviewRecord,
+    entry: HostedPreview,
+    url: string,
+  ): Promise<void> {
+    const decision = record.decisionOpened === true;
+    if (
+      !this.canReviewExternal(entry, decision) ||
+      (decision && !entry.view.getVisible()) ||
+      !externalLink(url)
+    )
+      return;
     if (
       (await this.review(record, {
         title: "Open this link?",
@@ -340,7 +386,8 @@ export class PreviewHost {
         facts: [{ label: "URL", value: url, mono: true }],
       })) &&
       this.registry.records.get(record.id) === record &&
-      !this.closed()
+      !this.closed() &&
+      this.canReviewExternal(entry, decision)
     ) {
       await shell.openExternal(url).catch(() => {});
     }

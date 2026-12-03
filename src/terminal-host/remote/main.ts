@@ -1,3 +1,4 @@
+import { guardStandardOutput } from "../../shared/stdio-errors";
 import { record } from "../../shared/remote-agent-protocol";
 import { isSea } from "node:sea";
 import { spawn } from "node:child_process";
@@ -6,6 +7,8 @@ import { readFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { checkSocket, hostSocket } from "./private-path";
+
+guardStandardOutput(process.stdout, process.stderr);
 
 export async function runHost(argv: readonly string[] = process.argv): Promise<void> {
   if (argv[2] === "--recipe" || argv[2] === "--trust-origin") {

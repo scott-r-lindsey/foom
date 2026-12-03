@@ -396,7 +396,7 @@ export class RemoteTransport extends EventEmitter {
       this.target.host,
       artifact.version,
       artifact.sha256,
-      artifact.bytes.length,
+      artifact.size,
       artifact.upload.length,
       artifact.platform,
       artifact.arch,

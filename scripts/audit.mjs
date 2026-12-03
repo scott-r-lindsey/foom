@@ -1,6 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
+import { findPackageJSON } from "node:module";
 import { pathToFileURL } from "node:url";
+
+import semver from "semver";
+import { parse } from "yaml";
+
+const repository = new URL("../", import.meta.url);
 
 const fail = (message) => {
   throw new Error(message);
@@ -53,14 +59,340 @@ function findings(report) {
   return entries;
 }
 
-export function validateAudit(all, production, exceptions, now = new Date()) {
+const hasKeys = (entry, keys) =>
+  object(entry) &&
+  Object.keys(entry).length === keys.length &&
+  keys.every((key) => Object.hasOwn(entry, key));
+const isoDate = (value) =>
+  typeof value === "string" &&
+  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  Number.isFinite(Date.parse(value)) &&
+  new Date(value).toISOString().slice(0, 10) === value;
+const packageName = (name) =>
+  typeof name === "string" && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name);
+const range = (value) => nonempty(value) && semver.validRange(value) !== null;
+
+function validateCompatibility(entry, today) {
+  const parent = entry.blockingParent;
+  if (
+    !hasKeys(parent, ["package", "version", "range", "upstreamTracking"]) ||
+    !packageName(parent.package) ||
+    !packageName(entry.package) ||
+    !semver.valid(parent.version) ||
+    !range(parent.range) ||
+    !range(entry.vulnerableVersions) ||
+    !range(entry.patchedVersions) ||
+    entry.patchedVersions === "<0.0.0" ||
+    !isoDate(entry.userApprovedOn) ||
+    entry.userApprovedOn > today ||
+    entry.userApprovedOn > entry.expires ||
+    Date.parse(entry.expires) - Date.parse(entry.userApprovedOn) > 14 * 86_400_000 ||
+    typeof parent.upstreamTracking !== "string" ||
+    !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(?:issues|pull)\/[1-9]\d*$/.test(
+      parent.upstreamTracking,
+    )
+  )
+    fail("Audit failed: malformed exception.");
+}
+
+function rangesOverlap(declared, patched) {
+  const parent = new semver.Range(declared);
+  const fix = new semver.Range(patched);
+  const core = ({ major, minor, patch }) => `${major}.${minor}.${patch}`;
+  const candidates = new Set(["0.0.0"]);
+  // If two comparator sets overlap, their lowest common stable version
+  // comes from a lower bound or exact comparator. A common prerelease
+  // starts at the first prerelease on a named tuple or at a lower bound.
+  for (const { operator, semver: version, value } of [...parent.set, ...fix.set].flat()) {
+    if (version.prerelease?.length) candidates.add(`${core(version)}-0`);
+    if (!value || operator.startsWith("<")) continue;
+    if (operator === ">" && version.prerelease.length === 0) {
+      candidates.add(semver.inc(version, "patch"));
+      continue;
+    }
+    candidates.add(core(version));
+    candidates.add(operator === ">" ? `${version.version}.0` : version.version);
+  }
+  const matches = (version) => parent.test(version) && fix.test(version);
+  return [...candidates].some(matches);
+}
+
+function readLockfile(rootManifest) {
+  try {
+    const lock = parse(readFileSync(new URL("pnpm-lock.yaml", rootManifest), "utf8"));
+    if (
+      lock?.lockfileVersion === "9.0" &&
+      hasKeys(lock.importers, ["."]) &&
+      object(lock.importers["."]) &&
+      object(lock.packages) &&
+      object(lock.snapshots)
+    )
+      return lock;
+  } catch {
+    // Missing and unparseable lockfiles both invalidate the evidence.
+  }
+  fail("Audit failed: invalid pnpm lockfile.");
+}
+
+const declarationFields = ["dependencies", "optionalDependencies", "peerDependencies"];
+const declarations = (manifest, name) =>
+  declarationFields
+    .map((field) => manifest?.[field])
+    .filter((dependencies) => Object.hasOwn(dependencies ?? {}, name))
+    .map((dependencies) => dependencies[name]);
+
+function readResolutionSettings(rootManifest, lock) {
+  const pnpmfile = new URL(".pnpmfile.cjs", rootManifest);
+  if (lstatSync(pnpmfile, { throwIfNoEntry: false }) || lock.pnpmfileChecksum)
+    fail("Audit failed: pnpmfile prevents validating a blocking parent.");
+  const workspaceFile = new URL("pnpm-workspace.yaml", rootManifest);
+  const workspace = lstatSync(workspaceFile, { throwIfNoEntry: false })
+    ? parse(readFileSync(workspaceFile, "utf8"))
+    : undefined;
+  const manifest = JSON.parse(readFileSync(rootManifest, "utf8"));
+  const overrides = { ...manifest.resolutions, ...manifest.pnpm?.overrides };
+  const direct = {
+    ...manifest.devDependencies,
+    ...manifest.dependencies,
+    ...manifest.optionalDependencies,
+  };
+  const configs = [lock, { ...manifest.pnpm, overrides }, workspace];
+  const patches = configs.flatMap((config) =>
+    Object.keys(config?.patchedDependencies ?? {}).map(packageSelector),
+  );
+  return { configs, direct, patches };
+}
+
+function packageSelector(selector) {
+  const at = selector.indexOf("@", 1);
+  return at < 0 ? [selector] : [selector.slice(0, at), selector.slice(at + 1)];
+}
+
+function checkPatchedDependency(patches, name, version) {
+  if (
+    patches.some(
+      ([target, specifier]) =>
+        target === name &&
+        (!specifier || specifier.trim() === "*" || semver.satisfies(version, specifier)),
+    )
+  )
+    fail("Audit failed: patched dependency prevents validating a blocking parent.");
+}
+
+function checkResolutionSettings(entry, { configs, direct }) {
+  const parent = entry.blockingParent;
+  const matchesParent = (selector) => {
+    const [name, specifier] = packageSelector(selector);
+    return name === parent.package && (!specifier || semver.satisfies(parent.version, specifier));
+  };
+  const checkRange = (specifier) => {
+    if (!range(specifier) || !semver.subset(specifier, parent.range))
+      fail("Audit failed: pnpm resolution exceeds the blocking parent's declared range.");
+  };
+  for (const config of configs) {
+    for (const [selector, specifier] of Object.entries(config?.overrides ?? {})) {
+      // Match pnpm's delimiter, which skips the > in a selector like tar@>=7.
+      const separator = selector.search(/[^ |@]>/) + 1;
+      const target = separator ? selector.slice(separator + 1) : selector;
+      if (
+        packageSelector(target)[0] === entry.package &&
+        (!separator || matchesParent(selector.slice(0, separator)))
+      ) {
+        const reference = typeof specifier === "string" && specifier.startsWith("$");
+        checkRange(reference ? direct[specifier.slice(1)] : specifier);
+      }
+    }
+    for (const [selector, extension] of Object.entries(config?.packageExtensions ?? {})) {
+      if (matchesParent(selector))
+        for (const specifier of declarations(extension, entry.package)) checkRange(specifier);
+    }
+  }
+}
+
+function dependencyGraph(lock) {
+  const graph = new Map([[".", { parents: new Set() }]]);
+  for (const [key, node] of graph) {
+    const root = key === ".";
+    const snapshot = root ? lock.importers["."] : lock.snapshots[key];
+    const dependencies = {
+      ...(root ? snapshot.devDependencies : undefined),
+      ...snapshot?.dependencies,
+      ...snapshot?.optionalDependencies,
+    };
+    node.edges = [];
+    for (const [alias, ref] of Object.entries(dependencies)) {
+      const resolved = root ? ref?.version : ref;
+      const base = typeof resolved === "string" ? resolved.split("(", 1)[0] : "";
+      const at = base.indexOf("@", 1);
+      const protocol = base.indexOf(":");
+      const separator = protocol < 0 || at < protocol ? at : -1;
+      const name = separator < 0 ? alias : base.slice(0, separator);
+      const version = base.slice(separator + 1);
+      const child =
+        typeof resolved !== "string"
+          ? undefined
+          : separator < 0
+            ? `${alias}@${resolved}`
+            : resolved;
+      const valid =
+        packageName(alias) &&
+        packageName(name) &&
+        semver.valid(version) !== null &&
+        object(lock.packages[`${name}@${version}`]) &&
+        object(lock.snapshots[child]);
+      const optional = Object.hasOwn(snapshot.optionalDependencies ?? {}, alias);
+      // Retain incomplete resolutions so reported paths and affected
+      // descendants still require complete lockfile evidence.
+      node.edges.push({ alias, name, version, key: child, optional, valid });
+      if (!child) continue;
+      if (!graph.has(child)) graph.set(child, { parents: new Set() });
+      graph.get(child).parents.add(key);
+    }
+  }
+  return graph;
+}
+
+function checkReportedPaths(entry, finding, graph) {
+  for (const path of finding.paths) {
+    const [root, ...packages] = path.split(">");
+    if (
+      root !== "." ||
+      packages.at(-1) !== entry.package ||
+      packages.at(-2) !== entry.blockingParent.package ||
+      !packages.every(packageName)
+    )
+      fail("Audit failed: unexcepted dependency path.");
+    let keys = new Set([root]);
+    let edges;
+    for (const name of packages) {
+      edges = [...keys].flatMap((key) =>
+        graph.get(key).edges.filter((edge) => edge.name === name && edge.valid),
+      );
+      if (edges.length === 0) fail("Audit failed: missing dependency in pnpm lockfile.");
+      keys = new Set(edges.map((edge) => edge.key));
+    }
+    if (!edges.some((edge) => edge.version === finding.version))
+      fail("Audit failed: advisory finding disagrees with pnpm lockfile.");
+  }
+}
+
+function installedDependency(edge, parentManifest) {
+  let manifest;
+  let installed;
+  try {
+    manifest = pathToFileURL(findPackageJSON(edge.alias, parentManifest));
+    installed = JSON.parse(readFileSync(manifest, "utf8"));
+  } catch {
+    fail("Audit failed: missing installed dependency.");
+  }
+  if (installed?.name !== edge.name || installed.version !== edge.version)
+    fail("Audit failed: installed dependency disagrees with pnpm lockfile.");
+  return { key: edge.key, manifest, installed };
+}
+
+function checkBlockingParent(entry, edge, installed, lock) {
+  const parent = entry.blockingParent;
+  if (installed?.name !== parent.package) fail("Audit failed: unexcepted dependency path.");
+  // The snapshot stores resolved versions. Match the recorded declaration
+  // against the manifest, and check every range, including lockfile peer metadata.
+  const optional = Object.hasOwn(installed.optionalDependencies ?? {}, edge.alias);
+  const declared = optional
+    ? installed.optionalDependencies[edge.alias]
+    : (installed.dependencies?.[edge.alias] ?? installed.peerDependencies?.[edge.alias]);
+  const lockedParent = lock.packages[`${installed.name}@${installed.version}`];
+  if (
+    installed.version !== parent.version ||
+    edge.alias !== entry.package ||
+    optional !== edge.optional ||
+    declared !== parent.range ||
+    !semver.satisfies(edge.version, declared) ||
+    [...declarations(installed, edge.alias), ...declarations(lockedParent, edge.alias)].some(
+      (specifier) => !range(specifier) || rangesOverlap(specifier, entry.patchedVersions),
+    )
+  )
+    fail("Audit failed: stale blocking parent or compatible patched release.");
+  const repo =
+    typeof installed.repository === "string" ? installed.repository : installed.repository?.url;
+  const slug =
+    /^(?:(?:git\+)?https?:\/\/github\.com\/|git:\/\/github\.com\/|github:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(
+      repo,
+    )?.[1];
+  if (!slug || !parent.upstreamTracking.startsWith(`https://github.com/${slug}/`))
+    fail("Audit failed: tracking link must belong to the blocking parent.");
+}
+
+function checkLockedParents(entry, findings, rootManifest, graph, lock, patches) {
+  checkPatchedDependency(patches, entry.blockingParent.package, entry.blockingParent.version);
+  const versions = new Set(findings.map((finding) => finding.version));
+  for (const finding of findings) checkReportedPaths(entry, finding, graph);
+  const affected = (edge) =>
+    edge.name === entry.package &&
+    (!semver.valid(edge.version) ||
+      versions.has(edge.version) ||
+      semver.satisfies(edge.version, entry.vulnerableVersions, { includePrerelease: true }));
+
+  // An audit report can omit an incoming edge when several parents share a
+  // snapshot. Find all affected parents and their ancestors in the lockfile.
+  const relevant = new Set();
+  for (const [key, node] of graph) {
+    if (node.edges.some(affected)) relevant.add(key);
+  }
+  for (const key of relevant) {
+    for (const parent of graph.get(key).parents) relevant.add(parent);
+  }
+
+  // Hoisting can resolve the same snapshot to different installation locations.
+  // Visit each snapshot and manifest pair once, including in cyclic graphs.
+  const visited = new Set();
+  const pending = [{ key: ".", manifest: rootManifest }];
+  while (pending.length > 0) {
+    const { key, manifest, installed } = pending.pop();
+    const id = `${key}>${manifest.href}`;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    for (const edge of graph.get(key).edges) {
+      const target = affected(edge);
+      if (target || relevant.has(edge.key)) {
+        if (!edge.valid) fail("Audit failed: missing dependency in pnpm lockfile.");
+        if (target) {
+          checkPatchedDependency(patches, edge.name, edge.version);
+          checkBlockingParent(entry, edge, installed, lock);
+        }
+        const child = installedDependency(edge, manifest);
+        if (relevant.has(edge.key)) pending.push(child);
+      }
+    }
+  }
+}
+
+const commonKeys = [
+  "cve",
+  "expires",
+  "ghsa",
+  "issue",
+  "justification",
+  "package",
+  "upstreamFix",
+  "vulnerableVersions",
+];
+export function validateAudit(
+  all,
+  production,
+  exceptions,
+  now = new Date(),
+  rootManifest = new URL("package.json", repository),
+) {
   if (!Array.isArray(exceptions)) fail("Audit failed: malformed exception.");
   const ids = new Set();
   for (const entry of exceptions) {
+    const compatible = object(entry) && Object.hasOwn(entry, "blockingParent");
     if (
-      !object(entry) ||
-      Object.keys(entry).sort().join(",") !==
-        "cve,expires,ghsa,issue,justification,package,upstreamFix,vulnerableVersions" ||
+      !hasKeys(
+        entry,
+        compatible
+          ? [...commonKeys, "blockingParent", "userApprovedOn", "patchedVersions"]
+          : commonKeys,
+      ) ||
       !/^GHSA-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}$/.test(
         entry.ghsa,
       ) ||
@@ -74,10 +406,7 @@ export function validateAudit(all, production, exceptions, now = new Date()) {
       !nonempty(entry.justification) ||
       !Number.isSafeInteger(entry.issue) ||
       entry.issue <= 0 ||
-      typeof entry.expires !== "string" ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(entry.expires) ||
-      !Number.isFinite(Date.parse(entry.expires)) ||
-      new Date(entry.expires).toISOString().slice(0, 10) !== entry.expires ||
+      !isoDate(entry.expires) ||
       ids.has(entry.ghsa)
     )
       fail("Audit failed: malformed exception.");
@@ -85,23 +414,35 @@ export function validateAudit(all, production, exceptions, now = new Date()) {
     // The date is inclusive in UTC; fail closed if the clock is invalid.
     if (!Number.isFinite(now.getTime()) || now.toISOString().slice(0, 10) > entry.expires)
       fail("Audit failed: expired exception.");
+    if (compatible) validateCompatibility(entry, now.toISOString().slice(0, 10));
   }
   const allFindings = findings(all);
   const prodFindings = findings(production);
+  let lock;
+  let settings;
+  let graph;
   for (const entry of exceptions) {
     if (prodFindings.some((finding) => finding.github_advisory_id === entry.ghsa))
       fail("Audit failed: exception found in production.");
     const matches = allFindings.filter((finding) => finding.github_advisory_id === entry.ghsa);
     if (matches.length === 0) fail("Audit failed: stale exception.");
-    if (
-      matches.some(
-        (finding) =>
-          finding.module_name !== entry.package ||
-          finding.vulnerable_versions !== entry.vulnerableVersions ||
-          finding.patched_versions !== "<0.0.0",
+    for (const finding of matches) {
+      if (
+        finding.module_name !== entry.package ||
+        finding.vulnerable_versions !== entry.vulnerableVersions ||
+        !Array.isArray(finding.cves) ||
+        !finding.cves.includes(entry.cve) ||
+        finding.patched_versions !== (entry.patchedVersions ?? "<0.0.0")
       )
-    )
-      fail("Audit failed: exception does not match an unpatched advisory.");
+        fail("Audit failed: exception does not match advisory.");
+      if (entry.blockingParent) {
+        lock ??= readLockfile(rootManifest);
+        settings ??= readResolutionSettings(rootManifest, lock);
+        graph ??= dependencyGraph(lock);
+        checkResolutionSettings(entry, settings);
+        checkLockedParents(entry, finding.findings, rootManifest, graph, lock, settings.patches);
+      }
+    }
   }
   if ([...allFindings, ...prodFindings].some((finding) => !ids.has(finding.github_advisory_id)))
     fail("Audit failed: unexcepted advisory.");
@@ -115,7 +456,12 @@ export function readAudit(args, execute = execFileSync, executable = process.env
     output = execute(
       isScript ? process.execPath : executable,
       [...(isScript ? [executable] : []), "audit", "--json", "--audit-level=low", ...args],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024 },
+      {
+        cwd: repository,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        maxBuffer: 16 * 1024 * 1024,
+      },
     );
   } catch (error) {
     if (error.status !== 1 || typeof error.stdout !== "string")
@@ -137,10 +483,13 @@ export function readAudit(args, execute = execFileSync, executable = process.env
   }
 }
 
-export function runAudit(read = readAudit, now = new Date()) {
-  const exceptions = JSON.parse(
+export function runAudit(
+  read = readAudit,
+  now = new Date(),
+  exceptions = JSON.parse(
     readFileSync(new URL("./audit-exceptions.json", import.meta.url), "utf8"),
-  );
+  ),
+) {
   validateAudit(read([]), read(["--prod"]), exceptions, now);
 }
 

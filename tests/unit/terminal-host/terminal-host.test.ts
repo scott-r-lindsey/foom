@@ -23,6 +23,9 @@ const mock = vi.hoisted(() => {
     onExit: vi.fn<(id: string, code: number) => void>(),
   };
 });
+// Each simulated process entry shares the runner's actual output streams.
+vi.mock("../../../src/shared/stdio-errors", () => ({ guardStandardOutput: vi.fn() }));
+
 vi.mock("../../../src/terminal-host/terminal-manager", () => ({
   TerminalManager: class {
     create = mock.create;

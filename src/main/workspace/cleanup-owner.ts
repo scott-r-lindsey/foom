@@ -48,7 +48,6 @@ export interface CleanupOwnerDependencies {
   withWorktreeRemoval: (
     repository: string,
     worktree: string,
-    branch: string | null,
     confirm: (
       branch: string,
       changes: string,
@@ -180,7 +179,6 @@ export class CleanupOwner {
         .withWorktreeRemoval(
           repository,
           tree.path,
-          tree.branch,
           async (branch, changes, _automatic, fileCount) => {
             await validate();
             offered = true;
@@ -339,7 +337,6 @@ export class CleanupOwner {
       const removed = await this.deps.withWorktreeRemoval(
         repository,
         worktree,
-        tree.branch,
         async (branch, changes, automatic = false, fileCount) => {
           await available();
           if (!automatic) outcome.reviewed = true;
@@ -439,14 +436,12 @@ export class CleanupOwner {
   async removeIdleTree(
     repository: string,
     worktree: string,
-    branch: string | null,
     confirm: (branch: string, changes: string) => Promise<boolean>,
   ): Promise<boolean> {
     this.requireIdleWorktree(worktree);
     return this.deps.withWorktreeRemoval(
       repository,
       worktree,
-      branch,
       (name, changes) => {
         this.requireIdleWorktree(worktree);
         return confirm(name, changes);
@@ -732,7 +727,6 @@ export class CleanupOwner {
           await this.deps.withWorktreeRemoval(
             repository,
             tree.path,
-            tree.branch,
             // The trusted checklist already approved the captured snapshot.
             () => Promise.resolve(true),
             revalidate,

@@ -161,3 +161,56 @@ it("reports unavailable history when the control service is absent", async () =>
   await expect(workspace.actionLog({})).rejects.toThrow("Action log unavailable");
   await expect(workspace.clearActionLog()).rejects.toThrow("Action log unavailable");
 });
+
+it("resolves preview activation from the stored decision and the requesting window", async () => {
+  const board = new MessageBoard(
+    () => Promise.resolve(),
+    () => [{ id: "a", name: "App" }],
+  );
+  const question = await board.append("orchestrator:a", "a", {
+    to: ["a"],
+    title: "Screenshots",
+    kind: "question",
+    text: "Review",
+    idempotencyKey: "preview",
+    questions: [
+      {
+        title: "Approve?",
+        options: [
+          { id: "yes", label: "Yes" },
+          { id: "no", label: "No" },
+        ],
+        preview: { path: "file.png", relativeTo: "repository" },
+      },
+    ],
+  });
+  const decisionPreview = vi.fn(() => Promise.resolve("preview"));
+  const original = deps.control;
+  if (!original) throw new Error("Missing control");
+  deps.control = async () => ({ ...(await original()), board, decisionPreview });
+  const workspace = createWorkspace(deps);
+  const address = { post: question.post, index: 0 };
+  expect(await workspace.messageBoard("preview", address, 17)).toBe("preview");
+  expect(decisionPreview).toHaveBeenLastCalledWith({
+    repository: "a",
+    path: "file.png",
+    relativeTo: "repository",
+    worktree: undefined,
+  });
+  expect(await workspace.messageBoard("open-preview", address)).toBe(false);
+  expect(await workspace.messageBoard("open-preview", { ...address, index: 1 }, 17)).toBe(false);
+  await expect(
+    workspace.messageBoard("open-preview", { ...address, path: "extra.png" }, 17),
+  ).rejects.toThrow();
+  expect(decisionPreview).toHaveBeenCalledOnce();
+  expect(await workspace.messageBoard("open-preview", address, 17)).toBe(true);
+  expect(decisionPreview).toHaveBeenLastCalledWith(
+    {
+      repository: "a",
+      path: "file.png",
+      relativeTo: "repository",
+      worktree: undefined,
+    },
+    17,
+  );
+});

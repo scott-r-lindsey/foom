@@ -25,7 +25,8 @@ test("board forge inventory validates checkout identity and opens only main-owne
   const readUrl = vi.spyOn(forge, "readUrl").mockReturnValue(board.url);
   const open = vi.fn(() => Promise.resolve());
   deps.openExternal = open;
-  const workspace = new Workspace(deps);
+  const onChange = vi.fn();
+  const workspace = new Workspace({ ...deps, onChange });
   workspace.configure({ hooks: true, agents: ENABLED_AGENTS });
   try {
     vi.mocked(deps.worktrees.launchIdentity).mockClear();
@@ -43,6 +44,24 @@ test("board forge inventory validates checkout identity and opens only main-owne
     expect(sync).toHaveBeenCalledWith(repo.path, [
       { repository: repo.path, path: tree.path, branch: tree.branch, identity: "identity" },
     ]);
+    const membership = vi.mocked(deps.worktrees.listWorktrees);
+    membership.mockClear();
+    workspace.forgeChanged(repo.path, tree.path);
+    expect(onChange).toHaveBeenLastCalledWith(true, {
+      cause: "forge",
+      repository: repo.path,
+      worktree: tree.path,
+      generation: 1,
+      pullRequest: board,
+    });
+    read.mockReturnValueOnce(undefined);
+    workspace.forgeChanged(repo.path, tree.path);
+    expect(onChange).toHaveBeenLastCalledWith(
+      true,
+      expect.objectContaining({ pullRequest: null, generation: 2 }),
+    );
+    workspace.forgeChanged("/removed", tree.path);
+    expect(membership).not.toHaveBeenCalled();
     await workspace.sidebarCommand(
       { kind: "open-pull-request", repository: repo.path, worktree: tree.path },
       () => Promise.resolve(false),
