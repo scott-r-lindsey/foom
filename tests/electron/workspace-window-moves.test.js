@@ -643,6 +643,10 @@ test("previews move to existing boards at drop edges with identity, network rese
     (preview) => preview.id === id,
   );
   assert.equal(moved.network, false);
+  // A reserved tile can appear before the new view has loaded and subscribed to file changes.
+  await pollPreviewContents(app, id, "document.querySelector('h1')?.textContent").toBe(
+    "Before transfer",
+  );
   await writeFile(file, "<!doctype html><h1>After transfer</h1>");
   await pollPreviewContents(app, id, "document.querySelector('h1')?.textContent").toBe(
     "After transfer",

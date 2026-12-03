@@ -815,6 +815,7 @@ test("terminal runs an interactive shell behind an isolated bridge", {
           "openThemesFolder",
           "checkReadiness",
           "restartToUpdate",
+          "dismissUpdateNotice",
           "setupState",
           "saveSetup",
           "environmentState",
