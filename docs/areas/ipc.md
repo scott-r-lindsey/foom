@@ -91,6 +91,10 @@ main frame. It returns only that window's existing registry record as validated
 preview display facts, with an empty repository association until sidebar inventory
 resolves it. Closed and foreign IDs refuse; no filesystem or host read runs.
 
+`preview:cover` accepts a single boolean or the fixed `decisions` mode from
+the owning board frame. The decisions mode covers previews and drops their
+external link requests while the stepper is open.
+
 `preview:place` validates its UUID request, 128-bit hex preview ID and positive
 safe-integer expiry before buffering or dispatch. Expired requests are discarded;
 human moves retain main's existing maximum-safe-integer expiry. The existing

@@ -1,3 +1,4 @@
+import { countSpawn } from "../process-spawns";
 import { ApplicationError } from "../../shared/application-errors";
 import { imagePasteRecipient } from "../../shared/image-paste";
 import {
@@ -50,29 +51,62 @@ import type { WorktreeService } from "../workspace/worktrees";
 
 const probeOptions = { encoding: "utf8", timeout: 5000, maxBuffer: 256 * 1024 } as const;
 
-/** Fixed shell program only: no executable paths, arguments, or agent output interpolated. */
-export async function loginPath(
-  signal?: AbortSignal,
-): Promise<{ path: string; warning: string | null }> {
+type LoginPath = { path: string; warning: string | null };
+let cachedPath: { key: string; expires: number; result: Promise<LoginPath> } | undefined;
+
+export function invalidateLoginPath(): void {
+  cachedPath = undefined;
+}
+
+/** Fixed shell program only. The bounded probe belongs to main, so one cancelled
+ * waiter cannot cancel a host check or discovery scan sharing the same shell. */
+export async function loginPath(signal?: AbortSignal): Promise<LoginPath> {
   const inherited = process.env["PATH"] ?? "";
   if (process.platform === "win32") return { path: inherited, warning: null };
+  const fallback = {
+    path: inherited,
+    warning: "Login shell PATH unavailable; using the inherited PATH.",
+  };
+  if (signal?.aborted) return fallback;
   try {
     const shell = userInfo().shell;
-    if (!shell || !isAbsolute(shell)) throw new Error("No login shell");
-    const { stdout } = await readLoginShell(
-      shell,
-      ["-ilc", 'printf "\\000FOOM_PATH\\000%s\\000" "$PATH"'],
-      {
-        ...probeOptions,
-        ...(signal ? { signal } : {}),
-        cwd: homedir(),
-      },
-    );
-    const path = stdout.split("\0FOOM_PATH\0")[1]?.split("\0")[0];
-    if (!path) throw new Error("Empty login PATH");
-    return { path, warning: null };
+    if (!shell || !isAbsolute(shell)) return fallback;
+    const cwd = homedir();
+    const key = JSON.stringify([shell, cwd, inherited, process.env["SHELL"]]);
+    if (!cachedPath || cachedPath.key !== key || cachedPath.expires <= Date.now()) {
+      countSpawn("login-PATH");
+      const result = readLoginShell(
+        shell,
+        ["-ilc", 'printf "\\000FOOM_PATH\\000%s\\000" "$PATH"'],
+        {
+          ...probeOptions,
+          cwd,
+        },
+      )
+        .then(({ stdout }) => {
+          const path = stdout.split("\0FOOM_PATH\0")[1]?.split("\0")[0];
+          return path ? { path, warning: null } : fallback;
+        })
+        .catch(() => fallback);
+      cachedPath = { key, expires: Date.now() + 60_000, result };
+      void result.then((value) => {
+        if (value.warning && cachedPath?.result === result) invalidateLoginPath();
+      });
+    }
+    const result = cachedPath.result;
+    if (!signal) return await result;
+    return await new Promise<LoginPath>((resolve) => {
+      const abort = () => {
+        resolve(fallback);
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      void result.then((value) => {
+        signal.removeEventListener("abort", abort);
+        resolve(value);
+      });
+    });
   } catch {
-    return { path: inherited, warning: "Login shell PATH unavailable; using the inherited PATH." };
+    return fallback;
   }
 }
 

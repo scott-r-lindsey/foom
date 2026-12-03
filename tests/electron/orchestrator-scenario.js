@@ -7,6 +7,12 @@ const path = require("node:path");
 const { mkdtemp, rename } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { waitForFixtureRecord } = require("./fixture-records.js");
+const {
+  movePreviewTile,
+  pollPreviewContents,
+  previewContents,
+  previewViewState,
+} = require("./preview-fixture.js");
 const { deadline, expect } = require("./test-policy.js");
 const {
   FAKE_ORCHESTRATED_CLAUDE,
@@ -14,6 +20,7 @@ const {
   boardPage,
   approvalPage,
   clickApproval,
+  confirmationPage,
   launchApp,
   openSettingsScreen,
   removeAfterApps,
@@ -478,13 +485,66 @@ process.stdout.write("FOOM_AGENT_READY`,
       { id: "approve", label: "Approve screenshots", hint: "Use the current draft assets" },
       { id: "revise", label: "Request changes" },
     ];
-    await app.evaluate(({ BrowserWindow }) => {
-      const window = BrowserWindow.getAllWindows().find(
-        (window) => window.webContents.getURL() === "app://bundle/index.html",
+    const defaultSize = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
+    const shortSize = [1280, 656];
+    const traceDecisions = process.env.FOOM_DECISION_TRACE === "1";
+    const { startPreviewTrace, startSubjectTrace } = require("./decision-trace.js");
+    const captureReview = process.env.FOOM_SCREENSHOTS === "1";
+    const captureNative = captureReview && process.platform === "linux";
+    const contentSize = () =>
+      app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()
+          .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+          .getContentSize(),
       );
-      window.setContentSize(1280, 900);
-    });
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280);
+    const resize = async (size) => {
+      await app.evaluate(
+        ({ BrowserWindow }, { size: [width, height], captureNative }) => {
+          const window = BrowserWindow.getAllWindows().find(
+            (window) => window.webContents.getURL() === "app://bundle/index.html",
+          );
+          if (captureNative) window.setPosition(0, 0);
+          window.setContentSize(width, height);
+        },
+        { size, captureNative },
+      );
+      // A native window can be clamped to the display's work area.
+      await expect
+        .poll(async () => {
+          const native = await contentSize();
+          const viewport = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
+          return viewport.every(
+            (length, index) => length === native[index] && length <= size[index],
+          );
+        })
+        .toBe(true);
+    };
+    const theme = async (base) => {
+      await page.evaluate(
+        (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
+        base,
+      );
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.style.colorScheme))
+        .toBe(base);
+    };
+    await resize(shortSize);
+    await parentRow.locator(":scope > .board-row").click();
+    await expect(page.locator(".tile-terminal")).toBeVisible();
+    const sharp = require("sharp");
+    const panels = [];
+    for (const base of ["dark", "light"]) {
+      await theme(base);
+      const input = await sharp(await page.screenshot())
+        .resize(870, 880, { fit: "cover", position: "left" })
+        .png()
+        .toBuffer();
+      panels.push({ input, left: panels.length * 870, top: 0 });
+    }
+    await sharp({ create: { width: 1740, height: 880, channels: 3, background: "black" } })
+      .composite(panels)
+      .png()
+      .toFile(path.join(repo, "board-comparison.png"));
     const summary = page.locator(".board-summary");
     const boardButton = (count) =>
       page.getByRole("button", {
@@ -539,6 +599,356 @@ process.stdout.write("FOOM_AGENT_READY`,
       await expect(summary).toContainText("1 need you");
       assert.deepEqual(await footerWidths(), baseline);
     };
+    const pill = (count) =>
+      page.getByRole("button", {
+        name: `${count} ${count === 1 ? "decision" : "decisions"} needed from you`,
+        exact: true,
+      });
+    const dialog = page.getByRole("dialog", { name: / · decisions/ });
+    const dense = require("node:crypto").randomBytes(1200 * 607 * 3);
+    await sharp(dense, { raw: { width: 1200, height: 607, channels: 3 } })
+      .png()
+      .toFile(path.join(repo, "dense.png"));
+    await writeFile(
+      path.join(repo, "document.html"),
+      `<a href="/escape.html">Related page</a>
+      <a id="external" href="https://example.invalid/decision-link">External page</a>
+      <script>
+        window.open("https://example.invalid/decision-startup");
+        window.attemptedPopup = true;
+      </script>`,
+    );
+    const regressions = await control("board_post", {
+      to: [repositoryId],
+      title: "Preview files",
+      text: "Review both files",
+      kind: "question",
+      idempotencyKey: "decision-preview-files",
+      questions: [
+        { title: "Review the document?", options, preview: { path: "document.html" } },
+        {
+          title: "Review the screenshot?",
+          detail:
+            "Compare the preview with the approved layout. Check that the labels remain readable, " +
+            "the selected state is clear, and the navigation controls are visible. ".repeat(9),
+          options: [
+            ...options,
+            { id: "defer", label: "Review later" },
+            { id: "replace", label: "Use another screenshot" },
+          ],
+          preview: { path: "dense.png" },
+        },
+      ],
+    });
+    assert.equal(regressions.status, "succeeded");
+    const previewThread = regressions.resultId;
+    const previewPost = (await control("board_read", { thread: previewThread })).posts[0].id;
+    const parentTile = page.locator('.terminal-tile[data-kind="agent"]');
+    const finishPreview = traceDecisions && (await startPreviewTrace(app, page));
+    await parentTile.getByRole("button", { name: "Maximize tile" }).click();
+    await expect(parentTile).toHaveAttribute("data-maximized", "true");
+    const hide = dialog.getByRole("button", { name: "Hide", exact: true });
+    const documentPreview = dialog.getByRole("button", {
+      name: "Open full-size preview of document.html",
+    });
+    await pill(2).click();
+    const documentTiles = page.locator("[data-preview-id]").filter({ hasText: "document.html" });
+    await expect(documentTiles).toHaveCount(0);
+    const concurrentOpens = await page.evaluate(
+      (post) =>
+        Promise.all([
+          window.desktop.messageBoard.openPreview({ post, index: 0 }),
+          window.desktop.messageBoard.openPreview({ post, index: 0 }),
+        ]),
+      previewPost,
+    );
+    assert.deepEqual(concurrentOpens, [true, true]);
+    await expect(documentTiles).toHaveCount(1);
+    const firstTile = documentTiles.first();
+    const firstId = await firstTile.getAttribute("data-preview-id");
+    const registeredIds = await page.evaluate(async () =>
+      (await window.desktop.sidebarInventory()).previews
+        .filter((preview) => preview.relativePath === "document.html")
+        .map((preview) => preview.id),
+    );
+    assert.deepEqual(registeredIds, [firstId]);
+    await pollPreviewContents(app, firstId, "window.attemptedPopup", {
+      requireAttached: false,
+    }).toBe(true);
+    try {
+      await documentPreview.click();
+    } finally {
+      if (finishPreview) await finishPreview(context);
+    }
+    assert.equal(await page.evaluate(() => document.hasFocus()), true);
+    await expect(documentPreview).toBeFocused();
+    await expect(parentTile).toHaveAttribute("data-maximized", "false");
+    await expect(documentTiles).toHaveCount(1);
+    await app.evaluate(({ webContents }, id) => {
+      const contents = webContents
+        .getAllWebContents()
+        .find((entry) => entry.getURL() === `foom-preview://${id}/document.html`);
+      const execute = contents.executeJavaScriptInIsolatedWorld;
+      contents.executeJavaScriptInIsolatedWorld = function (world, scripts, ...args) {
+        if (world !== 999 || scripts[0]?.code !== "[window.scrollX, window.scrollY]")
+          return execute.call(this, world, scripts, ...args);
+        contents.executeJavaScriptInIsolatedWorld = execute;
+        return new Promise((resolve) => {
+          globalThis.releaseDecisionScroll = () => resolve([0, 0]);
+        });
+      };
+    }, firstId);
+    const reloading = page.evaluate((id) => window.desktop.previews.reload(id), firstId);
+    try {
+      await expect
+        .poll(() => app.evaluate(() => Boolean(globalThis.releaseDecisionScroll)))
+        .toBe(true);
+      assert.equal(
+        await page.evaluate(
+          (post) => window.desktop.messageBoard.openPreview({ post, index: 0 }),
+          previewPost,
+        ),
+        true,
+      );
+      await expect(documentTiles).toHaveCount(1);
+      await expect(firstTile).toHaveAttribute("data-preview-id", firstId);
+    } finally {
+      await app.evaluate(() => {
+        globalThis.releaseDecisionScroll?.();
+        delete globalThis.releaseDecisionScroll;
+      });
+      await reloading;
+    }
+    await hide.click();
+    await expect(dialog).toBeHidden();
+    await expect(firstTile).toHaveAttribute("data-behind", "false");
+    await pollPreviewContents(app, firstId, "location.pathname").toBe("/document.html");
+    // Let the composition frame send its uncover IPC before scripting a link click.
+    await page.evaluate(async (id) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await window.desktop.previews.describe(id);
+    }, firstId);
+    await previewContents(app, firstId, "document.querySelector('#external').click()");
+    const popup = await confirmationPage(app, /^Open this link/);
+    await expect(
+      popup.getByText("https://example.invalid/decision-link", { exact: true }),
+    ).toBeVisible();
+    await popup.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(page.locator(".board-confirmation-scrim:popover-open")).toHaveCount(0);
+    await previewContents(app, firstId, "document.querySelector('a').click()");
+    await pollPreviewContents(app, firstId, "location.pathname").toBe("/escape.html");
+    await previewContents(app, firstId, 'history.replaceState(null, "", "/document.html")');
+    await pollPreviewContents(
+      app,
+      firstId,
+      "[location.pathname, document.body.textContent.trim()]",
+    ).toEqual(["/document.html", "Navigated"]);
+
+    await pill(2).click();
+    await expect(dialog).toBeVisible();
+    // Record native attachment synchronously so a snapshot arriving between
+    // Playwright calls cannot hide a brief live view above the stepper.
+    await app.evaluate(({ BrowserWindow }) => {
+      const { contentView } = BrowserWindow.getAllWindows().find(
+        (window) => window.webContents.getURL() === "app://bundle/index.html",
+      );
+      const addChildView = contentView.addChildView;
+      const visibleAttachments = [];
+      contentView.addChildView = function (view, ...args) {
+        const result = addChildView.call(this, view, ...args);
+        if (view.getVisible()) visibleAttachments.push(view.webContents?.getURL());
+        return result;
+      };
+      globalThis.finishDecisionPreviewTrace = () => {
+        contentView.addChildView = addChildView;
+        delete globalThis.finishDecisionPreviewTrace;
+        return visibleAttachments;
+      };
+    });
+    await documentPreview.click();
+    await expect(documentTiles).toHaveCount(2);
+    const reopenedId = await documentTiles.last().getAttribute("data-preview-id");
+    assert.notEqual(reopenedId, firstId);
+    // The tile can appear before its document attempts the startup popup.
+    await pollPreviewContents(app, reopenedId, "window.attemptedPopup", {
+      requireAttached: false,
+    }).toBe(true);
+    const visibleAttachments = await app.evaluate(() => globalThis.finishDecisionPreviewTrace());
+    assert.ok(
+      !visibleAttachments.includes(`foom-preview://${reopenedId}/document.html`),
+      "The new native preview must never attach visibly while the stepper is open",
+    );
+    assert.notEqual((await previewViewState(app, reopenedId)).visible, true);
+    await expect(documentPreview).toBeFocused();
+    await hide.click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(async () => (await previewViewState(app, reopenedId)).visible).toBe(true);
+    await pollPreviewContents(app, reopenedId, "location.pathname").toBe("/document.html");
+    await pollPreviewContents(app, firstId, "document.body.textContent.trim()").toBe("Navigated");
+    await movePreviewTile(app, page, reopenedId, async (target) => {
+      await pollPreviewContents(app, reopenedId, "window.attemptedPopup").toBe(true);
+      await expect(target.locator(".board-confirmation-scrim:popover-open")).toHaveCount(0);
+    });
+
+    const previousFontSize = await page.evaluate(
+      async () => (await window.desktop.setupState()).settings.terminalFontSize,
+    );
+    await page.evaluate(() => window.desktop.saveSetup({ terminalFontSize: 32 }));
+    await expect(parentTile.locator(".xterm-rows")).toHaveCSS("font-size", "32px");
+    await resize([900, shortSize[1]]);
+    const tileArea = page.locator(".tile-area");
+    await expect.poll(() => tileArea.evaluate((area) => area.clientWidth)).toBe(599);
+    const tidy = async () => {
+      await page.evaluate(() => window.desktop.appMenu.execute("tidy-tiles"));
+      await expect(tileArea.locator('[data-empty="true"]')).toHaveCount(0);
+    };
+    await tidy();
+    const originalDocument = page.locator(`[data-preview-id="${firstId}"]`);
+    await expect(tileArea.locator("[data-tile]")).toHaveCount(2);
+    await expect(parentTile).toBeVisible();
+    await expect(originalDocument).toBeVisible();
+    const densePreview = dialog.getByRole("button", {
+      name: "Open full-size preview of dense.png",
+    });
+    const denseTile = page.locator("[data-preview-id]").filter({ hasText: "dense.png" });
+    const skip = dialog.getByRole("button", { name: "Skip", exact: true });
+    await boardButton(2).click();
+    const messageBoard = page.getByRole("region", { name: "Message board" });
+    await expect(tileArea).toBeHidden();
+    await resize([1264, shortSize[1]]);
+    await messageBoard.getByRole("button", { name: / · 2 decisions$/ }).click();
+    await skip.click();
+    const capture = await densePreview.getByRole("img").evaluate(async (image) => {
+      await image.decode();
+      return { bytes: image.src.length, width: image.naturalWidth };
+    });
+    assert.ok(capture.bytes <= 2 * 1024 * 1024);
+    assert.ok(capture.width > 0);
+    // Use exact renderer sizes even when the native display clamps the board window.
+    const metrics = await page.context().newCDPSession(page);
+    const decisionFooter = dialog.locator("footer");
+    try {
+      for (const height of [1200, 1000, 800]) {
+        await metrics.send("Emulation.setDeviceMetricsOverride", {
+          width: 1620,
+          height,
+          deviceScaleFactor: 0,
+          mobile: false,
+        });
+        await expect
+          .poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight]))
+          .toEqual([1620, height]);
+        const bottom = await decisionFooter.evaluate(
+          (element) => element.getBoundingClientRect().bottom,
+        );
+        assert.ok(
+          bottom <= height,
+          `Decision footer ends at ${bottom}px in a ${height}px viewport`,
+        );
+        for (const button of await decisionFooter.getByRole("button").all()) {
+          await expect(button).toBeInViewport({ ratio: 1 });
+        }
+      }
+      assert.ok(
+        await dialog
+          .locator(".decisions-body")
+          .evaluate((body) => body.scrollHeight > body.clientHeight),
+        "The decision body can scroll at 800px",
+      );
+    } finally {
+      await metrics.send("Emulation.clearDeviceMetricsOverride");
+      await metrics.detach();
+    }
+    await app.evaluate(({ BrowserWindow }) => {
+      const { webContents } = BrowserWindow.getAllWindows().find(
+        (window) => window.webContents.getURL() === "app://bundle/index.html",
+      );
+      const send = webContents.send;
+      webContents.send = function (channel, ...args) {
+        if (channel !== "preview:place") return send.call(this, channel, ...args);
+        // Drop this request as if the renderer reloaded before it could acknowledge.
+        webContents.send = send;
+        globalThis.unplacedDecisionId = args[1];
+      };
+    });
+    assert.equal(
+      await page.evaluate(
+        (post) => window.desktop.messageBoard.openPreview({ post, index: 1 }),
+        previewPost,
+      ),
+      false,
+    );
+    const unplacedId = await app.evaluate(() => {
+      const id = globalThis.unplacedDecisionId;
+      delete globalThis.unplacedDecisionId;
+      return id;
+    });
+    assert.ok(unplacedId);
+    assert.equal(
+      await page.evaluate(
+        async (id) =>
+          (await window.desktop.sidebarInventory()).previews.some((preview) => preview.id === id),
+        unplacedId,
+      ),
+      false,
+    );
+    assert.equal((await previewViewState(app, unplacedId)).contentsId, undefined);
+    await densePreview.click();
+    await expect(denseTile).toHaveCount(1);
+    await expect(originalDocument).toHaveCount(1);
+    await hide.click();
+    await messageBoard.getByRole("button", { name: "Close board" }).click();
+    await expect.poll(() => tileArea.evaluate((area) => area.clientWidth)).toBe(963);
+    await expect(originalDocument).toBeVisible();
+    const tileColumns = () =>
+      Promise.all(
+        [parentTile, originalDocument, denseTile].map((tile) =>
+          tile.evaluate((element) => [element.style.left, element.style.width]),
+        ),
+      );
+    const boardColumns = await tileColumns();
+    const denseId = await denseTile.getAttribute("data-preview-id");
+    await pollPreviewContents(app, denseId, 'document.querySelector("img")?.naturalWidth').toBe(
+      1200,
+    );
+    await movePreviewTile(app, page, denseId, async (source) => {
+      const [destination] = await source.evaluate(() => window.desktop.windows.moves.list());
+      await pill(2).click();
+      await expect(dialog).toBeVisible();
+      await assert.rejects(
+        source.evaluate(
+          ({ id, target }) => window.desktop.windows.moves.move({ kind: "preview", id }, target),
+          { id: denseId, target: destination.id },
+        ),
+      );
+      await expect(source.locator(`[data-preview-id="${denseId}"]`)).toBeVisible();
+      await expect(denseTile).toHaveCount(0);
+      await hide.click();
+    });
+    await tidy();
+
+    await pill(2).click();
+    await densePreview.click();
+    await expect(denseTile).toHaveCount(1);
+    await hide.click();
+    await expect(originalDocument).toBeVisible();
+    await expect.poll(tileColumns).toEqual(boardColumns);
+    await denseTile.getByRole("button", { name: "Close", exact: true }).click();
+    await originalDocument.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(documentTiles).toHaveCount(0);
+    await page.evaluate(
+      (terminalFontSize) => window.desktop.saveSetup({ terminalFontSize }),
+      previousFontSize,
+    );
+    await resize(shortSize);
+
+    await control("board_resolve", {
+      thread: previewThread,
+      post: previewPost,
+      idempotencyKey: "preview-regressions-withdraw",
+    });
+    await expect(pill(2)).toHaveCount(0);
+
     const posted = await control("board_post", {
       to: [repositoryId],
       title: "Approvals review",
@@ -554,7 +964,11 @@ process.stdout.write("FOOM_AGENT_READY`,
           subject,
         },
         { title: "Ship the site update?", options, preview: { path: "outside.html" } },
-        { title: "How should I handle the draft?", options },
+        {
+          title: "How should I handle the draft?",
+          options,
+          preview: { path: "board-comparison.png" },
+        },
       ],
     });
     assert.equal(posted.status, "succeeded");
@@ -570,21 +984,6 @@ process.stdout.write("FOOM_AGENT_READY`,
     await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
     await expect(page.locator(".rail-needs")).toHaveText("1 need you");
     await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
-    const pill = (count) =>
-      page.getByRole("button", {
-        name: `${count} ${count === 1 ? "decision" : "decisions"} needed from you`,
-        exact: true,
-      });
-    const dialog = page.getByRole("dialog", { name: / · decisions/ });
-    const theme = async (base) => {
-      await page.evaluate(
-        (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
-        base,
-      );
-      await expect
-        .poll(() => page.evaluate(() => document.documentElement.style.colorScheme))
-        .toBe(base);
-    };
     const screenshot = (name, base) =>
       page.screenshot({ path: evidencePath(`decisions-1297/${name}-${base}.png`) });
     const checkBadgeAlignment = async () => {
@@ -625,6 +1024,22 @@ process.stdout.write("FOOM_AGENT_READY`,
       );
       await expect(pill(3)).not.toBeFocused();
       await screenshot("pill", base);
+      if (base === "light") {
+        // Exercise the missing-surface path against the known pixel below.
+        await app.evaluate(({ app }) => {
+          globalThis.refusedDecisionCopies = 0;
+          app.once("browser-window-created", (_event, window) => {
+            const contents = window.webContents;
+            if (!contents.isOffscreen()) return;
+            const capture = contents.capturePage;
+            contents.capturePage = () => {
+              globalThis.refusedDecisionCopies++;
+              if (globalThis.refusedDecisionCopies === 3) contents.capturePage = capture;
+              return Promise.reject(new Error("Current display surface not available for capture"));
+            };
+          });
+        });
+      }
       await pill(3).click();
       await expect(pill(3)).toBeHidden();
       await expect(
@@ -672,13 +1087,128 @@ process.stdout.write("FOOM_AGENT_READY`,
         [38, 70, 120, 255],
         "Contained HTML stayed on the original page with JavaScript disabled",
       );
+      if (base === "light")
+        assert.equal(await app.evaluate(() => globalThis.refusedDecisionCopies), 3);
       await expect(dialog.locator("iframe, webview, a")).toHaveCount(0);
       await screenshot("preview", base);
       await dialog.getByRole("radio", { name: /Approve screenshots/ }).check();
       await dialog.getByRole("button", { name: "Next" }).click();
       await expect(dialog.getByText("Preview unavailable", { exact: true })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: /Open full-size preview/ })).toHaveCount(0);
+      assert.equal(
+        await page.evaluate(
+          (post) => window.desktop.messageBoard.openPreview({ post, index: 1 }),
+          post,
+        ),
+        false,
+      );
+      await assert.rejects(
+        page.evaluate(
+          (post) => window.desktop.messageBoard.openPreview({ post, index: 1, path: "shots.html" }),
+          post,
+        ),
+      );
       await dialog.getByRole("button", { name: "Skip" }).click();
-      await dialog.getByLabel("Other answer").fill("Keep it in draft for now");
+      await resize(base === "light" ? defaultSize : shortSize);
+      const other = dialog.getByLabel("Other answer");
+      await other.fill("Keep it in draft for now");
+      await expect(other).toBeInViewport({ ratio: 1 });
+      const open = dialog.getByRole("button", {
+        name: "Open full-size preview of board-comparison.png",
+      });
+      await expect(open).toBeVisible();
+      const inline = open.getByRole("img");
+      const dimensions = await inline.evaluate(async (image) => {
+        await image.decode();
+        const { width, height } = image.getBoundingClientRect();
+        const body = image.closest(".decisions-body");
+        const style = getComputedStyle(body);
+        const contentWidth =
+          body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0);
+        const sample = (x) =>
+          context.getImageData(Math.floor(canvas.width * x), Math.floor(canvas.height * 0.75), 1, 1)
+            .data[0];
+        return {
+          width,
+          height,
+          contentWidth,
+          viewportHeight: window.innerHeight,
+          heightCap: Math.min(600, window.innerHeight * 0.64),
+          naturalWidth: canvas.width,
+          contrast: sample(0.58) - sample(0.08),
+        };
+      });
+      if (captureReview) {
+        await dialog.locator(".decisions-body").evaluate((body) => {
+          body.scrollTop = 0;
+        });
+        await page.screenshot({ path: evidencePath(`review-1394/dialog-${base}.png`) });
+      }
+      assert.ok(
+        Math.abs(dimensions.width - dimensions.contentWidth) <= 1,
+        JSON.stringify(dimensions),
+      );
+      if (base === "dark") assert.ok(dimensions.viewportHeight <= shortSize[1]);
+      assert.ok(dimensions.height <= dimensions.heightCap + 1, JSON.stringify(dimensions));
+      assert.ok(dimensions.naturalWidth >= dimensions.width);
+      assert.ok(
+        dimensions.contrast >= 150,
+        `Expected both screenshot panels: ${JSON.stringify(dimensions)}`,
+      );
+      await inline.scrollIntoViewIfNeeded();
+      await expect(inline).toBeInViewport({ ratio: 0.99 });
+      for (const name of ["Hide", "Back", "Skip", "Next"]) {
+        await expect(dialog.getByRole("button", { name, exact: true })).toBeInViewport({
+          ratio: 1,
+        });
+      }
+      if (base === "light") await open.click();
+      else {
+        await dialog.getByRole("button", { name: "Hide", exact: true }).focus();
+        await page.keyboard.press("Tab");
+        await expect(open).toBeFocused();
+        await page.keyboard.press("Enter");
+      }
+      const tile = page.locator("[data-preview-id]").filter({ hasText: "board-comparison.png" });
+      await expect(tile).toHaveCount(1);
+      await expect(open).toBeFocused();
+      await expect(dialog.getByText("3 / 3")).toBeVisible();
+      await expect(dialog.getByLabel("Other answer")).toHaveValue("Keep it in draft for now");
+      await dialog.getByRole("button", { name: "Hide", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await resize(shortSize);
+      await tile.getByRole("button", { name: "Maximize tile" }).click();
+      await expect(tile.getByRole("button", { name: "Restore tile" })).toBeVisible();
+      await tile.evaluate((element) =>
+        Promise.all(element.getAnimations().map((animation) => animation.finished)),
+      );
+      const id = await tile.getAttribute("data-preview-id");
+      await pollPreviewContents(app, id, 'document.querySelector("img")?.naturalWidth').toBe(1740);
+      await pollPreviewContents(app, id, 'document.querySelector("img")?.naturalHeight').toBe(880);
+      await pollPreviewContents(app, id, "window.innerWidth").toBeGreaterThanOrEqual(900);
+      if (captureNative) {
+        const handle = await app.evaluate(({ BrowserWindow }) => {
+          const window = BrowserWindow.getAllWindows().find(
+            (window) => window.webContents.getURL() === "app://bundle/index.html",
+          );
+          return window.getNativeWindowHandle().readUInt32LE();
+        });
+        require("node:child_process").execFileSync("import", [
+          "-window",
+          String(handle),
+          evidencePath(`review-1394/tile-${base}.png`),
+        ]);
+      }
+      await tile.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(tile).toHaveCount(0);
+      await pill(3).click();
+      await expect(dialog.getByText("3 / 3")).toBeVisible();
+      await expect(dialog.getByLabel("Other answer")).toHaveValue("Keep it in draft for now");
       await dialog.getByRole("button", { name: "Next" }).click();
       await expect(dialog.getByText("Skipped · stays open")).toBeVisible();
       await expect(dialog.getByText("Keep it in draft for now")).toBeVisible();
@@ -724,20 +1254,38 @@ process.stdout.write("FOOM_AGENT_READY`,
     await dialog.getByRole("button", { name: "Hide" }).click();
     await expect(pill(1)).toHaveCount(0);
 
-    assert.equal(
-      (
-        await control("board_post", {
-          thread,
-          kind: "question",
-          text: "New decision",
-          idempotencyKey: "stale-post",
-          questions: [{ title: "Approve the current draft head?", options, subject }],
-        })
-      ).status,
-      "succeeded",
-    );
-    await pill(1).click();
-    await dialog.getByRole("radio", { name: /Approve screenshots/ }).check();
+    // This PR subject has no preview or tracked checkout to wake an open dialog.
+    const decisionNotice = await page.evaluateHandle(() => {
+      const notice = { received: false };
+      const off = window.desktop.onWorkspaceChange((_localOnly, change) => {
+        if (change?.cause === "decisions") {
+          notice.received = true;
+          off();
+        }
+      });
+      return notice;
+    });
+    const finishSubject = traceDecisions && (await startSubjectTrace(app, page));
+    try {
+      assert.equal(
+        (
+          await control("board_post", {
+            thread,
+            kind: "question",
+            text: "New decision",
+            idempotencyKey: "stale-post",
+            questions: [{ title: "Approve the current draft head?", options, subject }],
+          })
+        ).status,
+        "succeeded",
+      );
+      await pill(1).click();
+      await dialog.getByRole("radio", { name: /Approve screenshots/ }).check();
+      await expect.poll(() => decisionNotice.evaluate((notice) => notice.received)).toBe(true);
+    } finally {
+      await decisionNotice.dispose();
+      if (finishSubject) await finishSubject(context);
+    }
     await decisionForge("b".repeat(64));
     await page.evaluate(async () => {
       await window.desktop.saveSetup({ forges: { github: false, gitlab: true } });

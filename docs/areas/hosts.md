@@ -66,6 +66,13 @@ SSH connection. SSH client diagnostics
 retain their separate private bounded file and host-key classification boundary;
 unknown/failed SSH stops before any dependent request.
 
+The [local artifact worker](terminals.md#remote-shell-spike-754) shares completed
+verification across checks and launches for the same content. Cancelling a check
+closes its stream and stops waiting for verification. Any verification already in
+progress may finish for subsequent callers. The cache grants no registration or
+SSH trust. Standalone strict checks, mutations, and session reconnects retain their
+own streams and authorization boundaries.
+
 Protocol-3 hello advertises `hostCheckConnection: 1`. A compatible older daemon
 without this capability reports version-mismatch before management dispatch;
 existing sessions remain untouched and the ordinary idle upgrade remains available.

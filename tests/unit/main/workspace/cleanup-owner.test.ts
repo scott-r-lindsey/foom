@@ -108,7 +108,6 @@ function fixture() {
       ...[
         repository,
         worktree,
-        branch,
         confirm,
         revalidate,
         retainBranchLock,
@@ -116,6 +115,7 @@ function fixture() {
         readSnapshot,
       ]: Parameters<CleanupOwnerDependencies["withWorktreeRemoval"]>
     ): Promise<boolean> => {
+      const branch = trees.find((tree) => tree.path === worktree)?.branch ?? null;
       const release = acquireWorktree(repository, branch ?? worktree);
       let removed = false;
       try {
@@ -220,9 +220,7 @@ function fixture() {
 it("stops exited terminal resources, removes Git worktree, then revokes capabilities; dormant rows need no PTY", async () => {
   const f = fixture();
   f.rows([row(), row("saved", { dormant: true })]);
-  await expect(f.owner.removeIdleTree(repository, tree().path, "feature", accept)).resolves.toBe(
-    true,
-  );
+  await expect(f.owner.removeIdleTree(repository, tree().path, accept)).resolves.toBe(true);
   expect(f.events).toEqual([
     "stop",
     "exit",
@@ -258,7 +256,7 @@ it.each(["cancel", "dirty", "running", "stop", "prepare", "remove", "kill"] as c
       f.deps.prepareWorktreeRemoval.mockRejectedValueOnce(new Error("prepare"));
     if (failure === "remove") f.worktrees.removeWorktree.mockRejectedValueOnce(new Error("remove"));
     if (failure === "kill") f.deps.kill.mockRejectedValueOnce(new Error("kill"));
-    const operation = f.owner.removeIdleTree(repository, tree().path, "feature", confirm);
+    const operation = f.owner.removeIdleTree(repository, tree().path, confirm);
     if (failure === "cancel") await expect(operation).resolves.toBe(false);
     else await expect(operation).rejects.toThrow();
     expect(f.locks.size).toBe(0);
@@ -273,16 +271,14 @@ it("checks running/restoring sessions before confirmation and dirty status again
   const f = fixture();
   f.rows([row()]);
   f.deps.running.mockReturnValue(true);
-  await expect(f.owner.removeIdleTree(repository, tree().path, "feature", accept)).rejects.toThrow(
-    "running",
-  );
+  await expect(f.owner.removeIdleTree(repository, tree().path, accept)).rejects.toThrow("running");
   expect(f.acquireWorktree).not.toHaveBeenCalled();
   f.deps.running.mockReturnValue(false);
   f.deps.stop.mockImplementationOnce(() => {
     f.worktrees.changes.mockResolvedValue("new file");
     return Promise.resolve();
   });
-  await expect(f.owner.removeIdleTree(repository, tree().path, "feature", accept)).rejects.toThrow(
+  await expect(f.owner.removeIdleTree(repository, tree().path, accept)).rejects.toThrow(
     "changes have changed",
   );
   expect(f.worktrees.removeWorktree).not.toHaveBeenCalled();
@@ -292,18 +288,14 @@ it("keeps shared branch reservations across confirmation and allows retry after 
   const f = fixture();
   const answer = Promise.withResolvers<boolean>();
   const confirm = vi.fn(() => answer.promise);
-  const first = f.owner.removeIdleTree(repository, tree().path, "feature", confirm);
+  const first = f.owner.removeIdleTree(repository, tree().path, confirm);
   await vi.waitFor(() => {
     expect(confirm).toHaveBeenCalledOnce();
   });
-  await expect(f.owner.removeIdleTree(repository, tree().path, "feature", accept)).rejects.toThrow(
-    "busy",
-  );
+  await expect(f.owner.removeIdleTree(repository, tree().path, accept)).rejects.toThrow("busy");
   answer.resolve(false);
   await first;
-  await expect(f.owner.removeIdleTree(repository, tree().path, "feature", accept)).resolves.toBe(
-    true,
-  );
+  await expect(f.owner.removeIdleTree(repository, tree().path, accept)).resolves.toBe(true);
 });
 
 it("rechecks repository sessions around confirmation and clears eligibility only on successful forgetting", async () => {
@@ -1185,7 +1177,7 @@ it("removes a dormant remote child's process before deleting its local worktree"
       placement: { kind: "remote", host: "saved-host" },
     }),
   ]);
-  expect(await f.owner.removeIdleTree(repository, tree().path, "feature", accept)).toBe(true);
+  expect(await f.owner.removeIdleTree(repository, tree().path, accept)).toBe(true);
   expect(f.deps.kill).toHaveBeenCalledWith("remote", "saved-host");
   expect(f.events.indexOf("kill")).toBeLessThan(f.events.indexOf("remove"));
 });
@@ -1203,9 +1195,9 @@ it.each([true, false])(
     f.rows([remote]);
     f.deps.kill.mockRejectedValueOnce(new Error("private stderr"));
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    await expect(
-      f.owner.removeIdleTree(repository, tree().path, "feature", accept),
-    ).rejects.toMatchObject({ reason: "remote_host_unreachable" });
+    await expect(f.owner.removeIdleTree(repository, tree().path, accept)).rejects.toMatchObject({
+      reason: "remote_host_unreachable",
+    });
     expect(remote.remoteCleanup).toBe("unreachable");
     expect(f.events).not.toContain("remove");
     expect(f.events).not.toContain("forget");
@@ -1282,9 +1274,9 @@ it.each(["confirmation", "post-confirmation", "final deletion"])(
       if (stage === "post-confirmation") close();
       return Promise.resolve(true);
     });
-    await expect(
-      f.owner.removeIdleTree(repository, tree().path, tree().branch, confirm),
-    ).rejects.toMatchObject({ reason: "busy" });
+    await expect(f.owner.removeIdleTree(repository, tree().path, confirm)).rejects.toMatchObject({
+      reason: "busy",
+    });
     expect(effect).not.toHaveBeenCalled();
     if (stage === "confirmation") expect(confirm).not.toHaveBeenCalled();
   },

@@ -79,7 +79,8 @@ export class FakeContents extends EventEmitter {
 export class FakeView {
   webContents = new FakeContents();
   setBounds = vi.fn();
-  setVisible = vi.fn();
+  setVisible = vi.fn<(visible: boolean) => void>();
+  getVisible = () => this.setVisible.mock.lastCall?.[0] ?? true;
   constructor(readonly options: unknown) {
     fake.views.push(this);
   }

@@ -10,23 +10,23 @@ for (const code of ["EPERM", "EBUSY"]) {
     await f.service.initialize();
     const original = theme("Personal");
     const proposed = theme("Personal", { ...palette.colors, ink: "#ffb23e" });
-    await f.write("themes/personal.json", original);
+    await f.write("themes/personal", original);
     await f.service.refresh();
-    await f.selectTheme("personal.json");
-    await f.write("themes/personal.json", proposed);
+    await f.selectTheme("personal");
+    await f.write("themes/personal", proposed);
     await f.service.refresh();
     const pending = f.service.status().pending;
-    const baseline = f.themeBaselines.get("themes/personal.json");
+    const baseline = f.themeBaselines.get("themes/personal");
     replace.mockClear();
     replace.mockImplementationOnce(async () => {
-      expect(await f.read("themes/personal.json")).toBe(proposed);
+      expect(await f.read("themes/personal")).toBe(proposed);
       expect(f.service.status().pending).toEqual(pending);
-      expect(f.themeBaselines.get("themes/personal.json")).toBe(baseline);
+      expect(f.themeBaselines.get("themes/personal")).toBe(baseline);
       throw Object.assign(new Error("sharing violation"), { code });
     });
     await f.decide("keep");
     expect(replace).toHaveBeenCalledTimes(2);
-    expect(await f.read("themes/personal.json")).toBe(original);
+    expect(await f.read("themes/personal")).toBe(original);
     expect(f.service.status().pending).toBeNull();
     expect(
       (await readdir(path.join(f.folder, "themes"))).filter((name) => name.startsWith(".foom-")),
@@ -75,28 +75,28 @@ test("persistent Windows theme lock preserves the held palette and can be decide
   await f.service.initialize();
   const original = theme("Personal");
   const proposed = theme("Personal", { ...palette.colors, ink: "#ffb23e" });
-  await f.write("themes/personal.json", original);
+  await f.write("themes/personal", original);
   await f.service.refresh();
-  await f.selectTheme("personal.json");
-  await f.write("themes/personal.json", proposed);
+  await f.selectTheme("personal");
+  await f.write("themes/personal", proposed);
   await f.service.refresh();
   const status = f.service.status();
-  const baseline = f.themeBaselines.get("themes/personal.json");
+  const baseline = f.themeBaselines.get("themes/personal");
   replace.mockClear();
   replace.mockRejectedValue(Object.assign(new Error("locked"), { code: "EPERM" }));
   await expect(f.decide("keep")).rejects.toThrow(
-    "Unable to replace themes/personal.json. The change was not applied.",
+    "Unable to replace themes/personal/theme.json. The change was not applied.",
   );
   expect(replace).toHaveBeenCalledTimes(5);
-  expect(await f.read("themes/personal.json")).toBe(proposed);
+  expect(await f.read("themes/personal")).toBe(proposed);
   expect(f.service.status()).toEqual(status);
-  expect(f.themeBaselines.get("themes/personal.json")).toBe(baseline);
+  expect(f.themeBaselines.get("themes/personal")).toBe(baseline);
   expect(
     (await readdir(path.join(f.folder, "themes"))).filter((name) => name.startsWith(".foom-")),
   ).toEqual([]);
   replace.mockImplementation(rename);
   await f.decide("keep");
-  expect(await f.read("themes/personal.json")).toBe(original);
+  expect(await f.read("themes/personal")).toBe(original);
 });
 
 test("failed Settings save leaves the held proposal and its event unchanged", async () => {

@@ -82,6 +82,29 @@ test("cancelled or stale dirty-file confirmations never kill or remove", async (
   await workspace.dispose();
 });
 
+test("terminal removal reviews current branch and dirty files after the displayed checkout changed", async () => {
+  const workspace = new Workspace(deps);
+  workspace.configure({ hooks: true, agents: ENABLED_AGENTS });
+  await workspace.startWorktree(start);
+  await workspace.exited("t1", 0);
+  const display = vi.spyOn(deps.worktrees, "displayWorktrees").mockResolvedValue([tree]);
+  expect((await workspace.sidebarInventory()).repositories[0]?.worktrees[0]?.branch).toBe(
+    tree.branch,
+  );
+  display.mockClear();
+  vi.mocked(deps.worktrees.listWorktrees).mockResolvedValue([{ ...tree, branch: "renamed" }]);
+  vi.mocked(deps.worktrees.changes).mockResolvedValue("?? new.txt\0");
+  const decline = vi.fn(() => Promise.resolve(false));
+  try {
+    expect(await workspace.removeWorktree("t1", decline)).toBe(false);
+    expect(decline).toHaveBeenCalledWith("renamed", "?? new.txt\0");
+    expect(display).not.toHaveBeenCalled();
+    expect(deps.worktrees.removeWorktree).not.toHaveBeenCalled();
+  } finally {
+    await workspace.dispose();
+  }
+});
+
 test.each(["", "?? file.txt\0"])(
   "confirmed removal clears the exited terminal and removes only its owned worktree (%s)",
   async (changes) => {

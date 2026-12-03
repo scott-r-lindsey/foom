@@ -25,28 +25,39 @@ before inherited control credentials or pairing; it never opens discovery, keys,
 worktree state or userData. The standalone Node executable needs neither Foom nor
 a display, and also works while Foom is running. There is no config mutation.
 
-The path names one file, a config root, `themes`, `terminal-themes`, `agents`,
-`forges`, `sounds`, or one sound-kind folder. JSON files select their parser with
-`kind`; folder validation also checks placement (`settings.json`, `themes/*.json`,
-`terminal-themes/*.json`, `agents/<id>.json`, `forges/<id>.json`). Agent and forge
-manifest filenames must match their validated IDs. Agent validation also replays
-saved screen captures; config-root traversal checks the supported built-in captures.
-See [capture/replay](../contracts/agent-report.md#saved-screen-rule-regressions-592).
+The path names one non-theme config file, a config root, one theme folder,
+`themes`, `terminal-themes`, `agents`, `forges`, `sounds`, or one sound-kind
+folder. Use `foom config validate themes/<folder>` to check a whole theme,
+including the files named by its artwork slots. Theme catalogs expect
+`themes/<folder>/theme.json` and `terminal-themes/<folder>/theme.json`.
+Standalone theme folders follow the same naming rules as folders inside a catalog.
+Outside a theme catalog, `agents`, `forges`, `sounds` and the sound-kind
+directories keep their config roles when validated directly. In other directories,
+a direct `theme.json` identifies a standalone theme, including directories named
+`themes` or `terminal-themes`. Validate the enclosing config root to check either
+named theme catalog when it contains a stray manifest.
+Flat theme JSON files report `theme-folder-required` with a fixed message.
+Other JSON files select their parser with `kind`; folder validation checks
+placement and matches agent and forge filenames with their validated IDs.
+Agent validation also replays saved screen captures. Config-root traversal
+checks the supported built-in captures. See [capture/replay](../contracts/agent-report.md#saved-screen-rule-regressions-592).
+
 Only the documented config layout is walked. Root traversal skips Foom's Settings
 lock, recovery locks and UUID-named temporary files so live writes can overlap
 validation. The validator checks these names with `lstat` and skips only regular
-files. These entries still count toward the traversal bound. Unexpected
-entries, symlinks (including in-folder links), nonregular files and redirected
-directories are rejected. Reads
-use capped open descriptors, carry the validated parent identity through each read,
-and check it again after opening and before/after reading. JSON is
-limited to 64 KiB and theme folders to 50 entries; sound kind folders to 100 entries,
-with 8 MiB Working files and 2 MiB other files. Invalid entries count toward these
-offline traversal bounds so hostile directories cannot force unbounded work.
-Theme bitmaps count toward the same limit. Theme folder validation checks each
-declared file for direct placement, link refusal, the 4 MiB bound, and a PNG,
-JPEG or WebP signature. Single JSON file validation checks the declaration only. Foom decodes the image and checks pixel bounds and dominant
-colors when loading the theme.
+files. These entries still count toward the traversal bound. Unexpected entries,
+symlinks (including in-folder links), nonregular files and redirected directories
+are rejected. Reads use capped open descriptors and recheck the validated
+directory identities before and after reading. JSON is limited to 64 KiB.
+Each theme catalog admits up to 50 theme folders and inspects up to 512 entries.
+Each theme folder admits up to 50 entries, including the manifest and bitmaps.
+Exceeding a theme limit refuses the whole theme folder or catalog. Sound-kind
+folders allow 100 entries, with 8 MiB Working files and 2 MiB other files.
+Invalid entries still count toward these limits. Theme validation checks each
+theme folder entry for file links, including unreferenced hard links. It checks
+each declared bitmap for direct placement, file link refusal, a 4 MiB limit, and a
+PNG, JPEG or WebP signature. Foom checks decoding, pixel bounds and dominant
+colors when loading the artwork.
 
 Diagnostics contain a filename, JSON path and fixed reason from the validation
 vocabulary, with optional warning severity and fixed detail. Text prints one

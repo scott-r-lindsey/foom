@@ -18,6 +18,8 @@ export type ThemeReason =
   | "too-large"
   | "unsafe-file"
   | "too-many-files"
+  | "too-many-themes"
+  | "theme-folder-required"
   | "invalid-value"
   | "unreadable"
   | "image-unavailable"
