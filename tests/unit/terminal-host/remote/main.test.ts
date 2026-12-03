@@ -14,6 +14,10 @@ const mock = vi.hoisted(() => ({
   stage: vi.fn(),
   recipe: vi.fn(),
   trust: vi.fn(),
+  guarded: [] as unknown[],
+}));
+vi.mock("../../../../src/shared/stdio-errors", () => ({
+  guardStandardOutput: (...args: unknown[]) => mock.guarded.push(args),
 }));
 vi.mock("../../../../src/terminal-host/remote/agent-helper", () => ({
   observeRemote: mock.observe,
@@ -125,6 +129,15 @@ test("the relay does not initialize daemon modules", async () => {
       remoteShell: () => "/fixture/shell",
     }));
     vi.resetModules();
+  }
+});
+test("failed host output stays nonzero without crashing on the stream error", () => {
+  expect(mock.guarded.length).toBeGreaterThan(0);
+  for (const [stdout, stderr, onFailure] of mock.guarded as [unknown, unknown, () => void][]) {
+    expect([stdout, stderr]).toEqual([process.stdout, process.stderr]);
+    process.exitCode = 0;
+    onFailure();
+    expect(process.exitCode).toBe(1);
   }
 });
 test("invalid argv never starts a daemon or relay", async () => {

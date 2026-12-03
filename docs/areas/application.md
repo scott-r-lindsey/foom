@@ -34,6 +34,8 @@ standalone `foom-host` attach error listeners to stdout and stderr. A write fail
 stream for the rest of the process, including when a disconnected terminal returns
 `EIO`. Later writes drop their output and report the failure to any write callback.
 The other stream continues independently.
+`foom-host` also sets exit status 1 after either stream fails, so a command whose
+output could not be written never reports success.
 
 Registered-host checks return their reason on every failure. A running Hosts
 service logs each distinct reason and step only once across all registrations,

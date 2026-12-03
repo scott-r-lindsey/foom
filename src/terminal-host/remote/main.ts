@@ -8,7 +8,10 @@ import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { checkSocket, hostSocket } from "./private-path";
 
-guardStandardOutput(process.stdout, process.stderr);
+// Unwritable output must not crash the host, but a command whose output fails still fails.
+guardStandardOutput(process.stdout, process.stderr, () => {
+  process.exitCode = 1;
+});
 
 export async function runHost(argv: readonly string[] = process.argv): Promise<void> {
   if (argv[2] === "--recipe" || argv[2] === "--trust-origin") {
