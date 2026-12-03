@@ -116,6 +116,15 @@ function fake(initial: SetupState, scan: AgentReport = all) {
       );
       return Promise.resolve<RepositoryUpdate>({ repositories: [...repositories], failures: [] });
     }),
+    editRepositories: vi.fn((paths: readonly string[], registered: boolean) => {
+      const selected = new Set(paths);
+      const kept = repositories.filter((repo) => !selected.has(repo.path));
+      const added = registered
+        ? codeScan.repositories.filter((repo) => selected.has(repo.path))
+        : [];
+      repositories.splice(0, repositories.length, ...kept, ...added);
+      return Promise.resolve<RepositoryUpdate>({ repositories: [...repositories], failures: [] });
+    }),
   } satisfies SetupSource;
 }
 
@@ -635,7 +644,7 @@ test("Settings shares setup controls, saves immediately and exposes planned sect
   await screen.findByText("0 of 2 selected");
   fireEvent.click(screen.getByRole("checkbox", { name: /app/ }));
   await waitFor(() => {
-    expect(source.apply).toHaveBeenCalledWith(["/home/me/code/app"]);
+    expect(source.editRepositories).toHaveBeenCalledWith(["/home/me/code/app"], true);
   });
   await waitFor(() => {
     expect(button("General")).toHaveProperty("disabled", false);
@@ -774,7 +783,7 @@ test("Settings rolls back refused repository changes and prevents leaving during
   fireEvent.click(button("Repositories"));
   await screen.findByText("0 of 2 selected");
   let finish: (value: RepositoryUpdate) => void = () => {};
-  source.apply.mockImplementationOnce(
+  source.editRepositories.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         finish = resolve;
@@ -795,10 +804,10 @@ test("Settings rolls back refused repository changes and prevents leaving during
   });
   expect(screen.getByRole("alert").textContent).toBe("Unable to update repositories.");
   expect(screen.getByRole("checkbox", { name: /app/ })).toHaveProperty("checked", false);
-  source.apply.mockRejectedValueOnce(new Error("Cannot write"));
+  source.editRepositories.mockRejectedValueOnce(new Error("Cannot write"));
   fireEvent.click(screen.getByRole("checkbox", { name: /app/ }));
   await screen.findByText("Unable to update settings.");
-  expect(source.apply).toHaveBeenLastCalledWith(["/home/me/code/app"]);
+  expect(source.editRepositories).toHaveBeenLastCalledWith(["/home/me/code/app"], true);
   expect(screen.getByRole("checkbox", { name: /app/ })).toHaveProperty("checked", false);
   fireEvent.click(button("Close settings (Esc)"));
   expect(close).toHaveBeenCalledOnce();

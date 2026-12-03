@@ -238,9 +238,9 @@ test("Global owns enablement and defaults; navigation and cached machine reads n
   fireEvent.click(screen.getByRole("checkbox", { name: "Enable Claude Code" }));
   const input = screen.getByLabelText("Claude Code default arguments");
   fireEvent.change(input, { target: { value: "--model=example" } });
-  fireEvent.blur(input);
+  fireEvent.blur(input, { relatedTarget: screen.getByRole("tab", { name: "Global" }) });
   await waitFor(() => {
-    expect(f.args).toHaveBeenCalledWith("claude", ["--model=example"]);
+    expect(f.args).toHaveBeenCalledWith("claude", ["--model=example"], []);
   });
   fireEvent.click(screen.getByRole("button", { name: "Open config folder" }));
   expect(f.openFolder).toHaveBeenCalledOnce();

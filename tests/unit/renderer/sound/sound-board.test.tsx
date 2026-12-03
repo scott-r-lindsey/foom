@@ -56,9 +56,7 @@ test("board uses the displayed terminal and window focus for muting and disposes
   });
   expect(sink.alert).toHaveBeenCalledOnce();
   focused.mockReturnValue(true);
-  view.rerender(
-    <Board source={source} soundSetup={soundSetup} settingsView={<div>Settings</div>} />,
-  );
+  view.rerender(<Board source={source} soundSetup={soundSetup} inactive />);
   act(() => {
     source.update("a", {
       state: "done",

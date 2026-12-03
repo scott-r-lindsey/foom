@@ -12,6 +12,7 @@ const {
   confirmationPage,
   launchApp,
   openSettingsScreen,
+  closeSettingsScreen,
   removeAfterApps,
   stopSession,
 } = require("./harness.js");
@@ -131,21 +132,20 @@ if(process.argv.includes('--help')){console.log('--standalone --session --prompt
     0,
   );
   await assert.rejects(readFile(report));
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
-  await page.getByRole("tab", { name: "Machines", exact: true }).click();
-  const card = page.locator("#agent-card-opencode");
+  const settings = await openSettingsScreen(page, "agents");
+  await settings.getByRole("tab", { name: "Machines", exact: true }).click();
+  const card = settings.locator("#agent-card-opencode");
   await expect(card).toContainText("OpenCode");
   await expect(card).toContainText("2.0.32");
-  await page.getByRole("tab", { name: "Global", exact: true }).click();
-  const defaults = page.getByRole("textbox", { name: "OpenCode default arguments" });
+  await settings.getByRole("tab", { name: "Global", exact: true }).click();
+  const defaults = settings.getByRole("textbox", { name: "OpenCode default arguments" });
   await expect(defaults).toHaveValue("--auto");
   await defaults.fill("--dangerouslySkipPermissions\n--model\nreviewed");
   await expect(
-    page.locator(".agent-global-row").filter({ has: defaults }).locator(".agent-bypass"),
+    settings.locator(".agent-global-row").filter({ has: defaults }).locator(".agent-bypass"),
   ).toContainText("Bypass approvals");
   await defaults.blur();
-  const disclosure = await confirmationPage(app);
+  const disclosure = await confirmationPage(app, "Save bypass defaults for OpenCode?");
   await expect(disclosure.getByRole("alertdialog")).toHaveAccessibleName(
     "Save bypass defaults for OpenCode?",
   );
@@ -168,7 +168,7 @@ if(process.argv.includes('--help')){console.log('--standalone --session --prompt
       (plugin) => plugin.id === "opencode" && plugin.state === "rejected",
     ),
   );
-  await page.keyboard.press("Escape");
+  await closeSettingsScreen(settings);
   await page.evaluate(
     (repository) =>
       window.desktop.sidebarCommand({

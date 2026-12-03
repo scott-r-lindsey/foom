@@ -131,7 +131,7 @@ if(args.includes('logged-out.example')&&JSON.parse(fs.readFileSync(${JSON.string
   );
 });
 
-test("readiness views share probes across windows and follow repository commits without reopening", {
+test("readiness views share probes across subscriptions and follow repository commits without reopening", {
   timeout: deadline(60_000),
 }, async (context) => {
   const { gitSync } = require("../helpers/git.js");
@@ -175,22 +175,25 @@ test("readiness views share probes across windows and follow repository commits 
       };
     };
   });
-  await writer.evaluate(async (folder) => {
-    await window.desktop.saveSetup({ codeFolder: folder });
-    await window.desktop.scanCode("readiness-remove", folder, () => {});
-    await window.desktop.applyRepositories([]);
-  }, path.dirname(repository));
-  await openSettingsScreen(writer);
-  await writer
+  const settings = await openSettingsScreen(writer);
+  await settings.evaluate(
+    async ({ folder, repository }) => {
+      await window.desktop.saveSetup({ codeFolder: folder });
+      await window.desktop.scanCode("readiness-remove", folder, () => {});
+      await window.desktop.editRepositories([repository], false);
+    },
+    { folder: path.dirname(repository), repository },
+  );
+  await settings
     .getByRole("navigation", { name: "Settings sections" })
     .getByRole("button", { name: "Forges", exact: true })
     .click();
-  await writer.evaluate(() => {
+  await settings.evaluate(() => {
     window.offReadiness = window.desktop.subscribeView("readiness", {}, (snapshot) => {
       window.readinessSnapshot = snapshot;
     });
   });
-  await writer.waitForFunction(() => window.readinessSnapshot?.data?.git === "ready");
+  await settings.waitForFunction(() => window.readinessSnapshot?.data?.git === "ready");
   assert.deepEqual(await app.evaluate(() => globalThis.readinessProbeCalls), [0]);
   await writer.evaluate(() => window.desktop.appMenu.execute("new-window"));
   let observer;
@@ -204,33 +207,31 @@ test("readiness views share probes across windows and follow repository commits 
     .toBe(true);
   await observer.waitForLoadState("domcontentloaded");
   await expect(observer.getByRole("button", { name: "Foom menu", exact: true })).toBeVisible();
-  await openSettingsScreen(observer);
-  await observer
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Forges", exact: true })
-    .click();
-  await observer.evaluate(() => {
-    window.offReadiness = window.desktop.subscribeView("readiness", {}, (snapshot) => {
-      window.readinessSnapshot = snapshot;
+  assert.equal(await openSettingsScreen(observer, "forges"), settings);
+  await settings.evaluate(() => {
+    window.offOtherReadiness = window.desktop.subscribeView("readiness", {}, (snapshot) => {
+      window.otherReadinessSnapshot = snapshot;
     });
   });
-  await observer.waitForFunction(() => window.readinessSnapshot?.data?.git === "ready");
+  await settings.waitForFunction(() => window.otherReadinessSnapshot?.data?.git === "ready");
   assert.deepEqual(
     await app.evaluate(() => globalThis.readinessProbeCalls),
     [0],
     "Opening another window reuses the profile probe",
   );
-  await writer.evaluate(
+  await settings.evaluate(
     async ({ folder, repository }) => {
       await window.desktop.scanCode("readiness-add", folder, () => {});
-      await window.desktop.applyRepositories([repository]);
+      await window.desktop.editRepositories([repository], true);
     },
     { folder: path.dirname(repository), repository },
   );
-  for (const page of [writer, observer]) {
-    await expect(page.getByText("new-forge.test", { exact: true })).toBeVisible();
-    await page.waitForFunction(() => window.readinessSnapshot?.data?.forges[0]?.status === "ready");
-  }
+  await expect(settings.getByText("new-forge.test", { exact: true })).toBeVisible();
+  await settings.waitForFunction(() =>
+    [window.readinessSnapshot, window.otherReadinessSnapshot].every(
+      (snapshot) => snapshot?.data?.forges[0]?.status === "ready",
+    ),
+  );
   // Registration's Git-only guard plus exactly one new shared readiness probe.
   assert.deepEqual(await app.evaluate(() => globalThis.readinessProbeCalls), [0, 0, 1]);
   await writer.evaluate(
@@ -245,18 +246,20 @@ test("readiness views share probes across windows and follow repository commits 
   await app.evaluate(() => {
     globalThis.fixtureForgeStatus = "not-signed-in";
   });
-  await observer.getByRole("button", { name: "Recheck", exact: true }).click();
-  for (const page of [writer, observer]) {
-    await page.waitForFunction(
-      () => window.readinessSnapshot?.data?.forges[0]?.status === "not-signed-in",
-    );
-    await expect(page.getByText("Not signed in", { exact: false })).toBeVisible();
-  }
+  await settings.getByRole("button", { name: "Recheck", exact: true }).click();
+  await settings.waitForFunction(() =>
+    [window.readinessSnapshot, window.otherReadinessSnapshot].every(
+      (snapshot) => snapshot?.data?.forges[0]?.status === "not-signed-in",
+    ),
+  );
+  await expect(settings.getByText("Not signed in", { exact: false })).toBeVisible();
   assert.deepEqual(
     await app.evaluate(() => globalThis.readinessProbeCalls),
     [0, 0, 1, 1],
     "A changed recheck is shared without probes from other windows",
   );
-  await writer.evaluate(() => window.offReadiness());
-  await observer.evaluate(() => window.offReadiness());
+  await settings.evaluate(() => {
+    window.offReadiness();
+    window.offOtherReadiness();
+  });
 });

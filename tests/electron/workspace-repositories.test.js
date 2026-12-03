@@ -7,13 +7,16 @@ const { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } = require("n
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   FAKE_CLAUDE,
   assertAccessible,
   boardCommand,
   boardPage,
   captureConfirmationDesktop,
+  closeSettingsScreen,
   confirmationPage,
   launchApp,
+  openSettingsAndRefocusBoard,
   removeAfterApps,
   stopSession,
   tabTo,
@@ -90,7 +93,7 @@ test("the branch field creates a worktree by keyboard without launching; dirty r
   const page = await boardPage(app);
   await page.getByRole("button", { name: "Add repository", exact: true }).waitFor();
   await expect(page.locator(".board-row")).toHaveCount(0);
-  await page.evaluate(() => window.desktop.saveSetup({ worktreeLocation: "adjacent" }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ worktreeLocation: "adjacent" }));
   await app.evaluate(({ dialog }, repo) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [repo] });
   }, repo);
@@ -169,6 +172,7 @@ test("the branch field creates a worktree by keyboard without launching; dirty r
   await stopSession(page, terminal.id);
   const dirty = path.join(terminal.worktree, "unsaved.txt");
   await writeFile(dirty, "preserve unless confirmed");
+  const settings = await openSettingsAndRefocusBoard(app, page);
   await page.getByRole("button", { name: "Actions for feature/ui", exact: true }).click();
   await page.getByRole("menuitem", { name: "Delete worktree…" }).click();
   const confirmation = await confirmationPage(app);
@@ -192,7 +196,7 @@ test("the branch field creates a worktree by keyboard without launching; dirty r
   await confirmation.getByRole("button", { name: "Cancel", exact: true }).focus();
   await expect(page.locator(".board-confirmation-scrim")).toBeVisible();
   for (const colorMode of ["light", "dark"]) {
-    await page.evaluate(
+    await settings.evaluate(
       (colorMode) =>
         window.desktop.saveSetup({
           interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -202,6 +206,11 @@ test("the branch field creates a worktree by keyboard without launching; dirty r
     await expect
       .poll(() => confirmation.evaluate(() => document.documentElement.style.colorScheme))
       .toBe(colorMode);
+    await expect
+      .poll(() =>
+        app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL()),
+      )
+      .toBe(confirmation.url());
     await mkdir("test-results", { recursive: true });
     await confirmation.screenshot({
       path: evidencePath(`confirmation-dirty-${colorMode}.png`),
@@ -216,6 +225,7 @@ test("the branch field creates a worktree by keyboard without launching; dirty r
   await confirmation.keyboard.press("Enter");
   await expect(page.locator(".board-confirmation-scrim")).toHaveCount(0);
   await expect(confirmation.getByRole("alertdialog")).toHaveCount(0);
+  await closeSettingsScreen(settings);
   assert.equal(await readFile(dirty, "utf8"), "preserve unless confirmed");
   await expect(row).toBeVisible();
   await page.getByRole("button", { name: "Actions for feature/ui", exact: true }).click();
@@ -928,7 +938,8 @@ test("broken checkout shows Clean up directly and refuses uninspectable leftover
   }
   await mkdir(evidencePath("screenshots-729"), { recursive: true });
   for (const colorMode of ["light", "dark"]) {
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (colorMode) =>
         window.desktop.saveSetup({
           interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,

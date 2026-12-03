@@ -13,6 +13,12 @@ export interface CodeSelection {
   selected: ReadonlySet<string>;
 }
 
+export type SelectRepositories = (
+  selection: CodeSelection,
+  paths: readonly string[],
+  registered: boolean,
+) => void;
+
 const DAY = 86_400_000;
 
 export function ago(time: number | null, now: number): string {
@@ -93,7 +99,7 @@ export function RepositoryPicker({
   progress: Scanning | undefined;
   /** Scan a folder; null opens the folder picker. */
   onScan: (folder: string | null) => void;
-  onSelection: (selection: CodeSelection) => void;
+  onSelection: SelectRepositories;
 }) {
   // Undefined while main is still looking.
   const [suggestions, setSuggestions] = useState<readonly CodeSuggestion[]>();
@@ -190,19 +196,13 @@ export function RepositoryPicker({
   const shown = found.repositories.filter(
     (repo) => !query || repo.relative.toLowerCase().includes(query),
   );
-  const toggle = (path: string) => {
+  const select = (paths: readonly string[], registered: boolean) => {
     const next = new Set(selected);
-    if (next.has(path)) next.delete(path);
-    else next.add(path);
-    onSelection({ scan: found, selected: next });
-  };
-  const setAll = (value: boolean) => {
-    const next = new Set(selected);
-    for (const repo of shown) {
-      if (value) next.add(repo.path);
-      else next.delete(repo.path);
+    for (const path of paths) {
+      if (registered) next.add(path);
+      else next.delete(path);
     }
-    onSelection({ scan: found, selected: next });
+    onSelection({ scan: found, selected: next }, paths, registered);
   };
   const groups: [string, FoundRepository[]][] = [
     [
@@ -260,7 +260,10 @@ export function RepositoryPicker({
               type="button"
               className="link"
               onClick={() => {
-                setAll(true);
+                select(
+                  shown.map((repo) => repo.path),
+                  true,
+                );
               }}
             >
               Select all
@@ -269,7 +272,10 @@ export function RepositoryPicker({
               type="button"
               className="link"
               onClick={() => {
-                setAll(false);
+                select(
+                  shown.map((repo) => repo.path),
+                  false,
+                );
               }}
             >
               Select none
@@ -304,7 +310,7 @@ export function RepositoryPicker({
                       checked={selected.has(repo.path)}
                       now={now}
                       onToggle={() => {
-                        toggle(repo.path);
+                        select([repo.path], !selected.has(repo.path));
                       }}
                     />
                   ))}

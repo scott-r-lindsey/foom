@@ -54,6 +54,7 @@ type Session = {
   alive: boolean;
   available: boolean;
   settingsRecipe: boolean;
+  removal?: Promise<void>;
   view?: string;
   send?: (token: string, data: string) => void;
 };
@@ -638,13 +639,23 @@ export class TerminalHostClient {
       this.remotes.delete(id);
       return;
     }
-    if (!this.sessions.has(id)) return;
+    const session = this.sessions.get(id);
+    if (!session) return;
+    session.removal ??= this.removeSession(id, session).finally(() => {
+      delete session.removal;
+    });
+    await session.removal;
+  }
+
+  private async removeSession(id: string, session: Session): Promise<void> {
+    // Local recipes release their reservation on exit. Stop preserves that
+    // notification and waits for termination before removing the host session.
+    if (!this.remote && session.alive && session.settingsRecipe) await this.stop(id);
     // A failed host has no remaining screen to remove. Allow the renderer to restart.
-    if (this.child && this.sessions.get(id)?.available) await this.request({ type: "kill", id });
-    const removed = this.sessions.get(id);
+    if (this.child && session.available) await this.request({ type: "kill", id });
     this.sessions.delete(id);
     // Successful recipe removal can dispose the PTY before a native exit arrives.
-    if (removed?.alive && this.remote?.recipe) this.onExit(id, -1);
+    if (session.alive && this.remote?.recipe) this.onExit(id, -1);
   }
   get runningCount(): number {
     const remoteCount = [...this.remotes.values()].reduce(

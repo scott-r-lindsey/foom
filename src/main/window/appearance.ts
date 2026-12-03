@@ -68,8 +68,9 @@ export function scaledBounds(
   area: Rect,
   origin: Point = bounds,
   frame: Size = { width: 0, height: 0 },
+  minimumSize = MINIMUM_SIZE,
 ): Rect {
-  const minimum = scaledSize(MINIMUM_SIZE, scale, area);
+  const minimum = scaledSize(minimumSize, scale, area);
   const content = scaledSize(base, scale, {
     width: area.width - frame.width,
     height: area.height - frame.height,

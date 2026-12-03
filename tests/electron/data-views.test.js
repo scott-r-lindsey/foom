@@ -4,7 +4,13 @@ const { writeFile } = require("node:fs/promises");
 const path = require("node:path");
 const { gitSync } = require("../helpers/git.js");
 const { deadline, expect } = require("./test-policy.js");
-const { launchApp, boardPage, openSettingsScreen, stopSession } = require("./harness.js");
+const {
+  evaluateSettings,
+  launchApp,
+  boardPage,
+  openSettingsScreen,
+  stopSession,
+} = require("./harness.js");
 
 async function twoBoards(context) {
   const app = await launchApp(context, { fixture: "repository" });
@@ -22,8 +28,14 @@ async function twoBoards(context) {
   await expect(
     observer.getByRole("button", { name: "Actions for Main checkout", exact: true }),
   ).toBeVisible();
-  await openSettingsScreen(observer);
-  return { app, writer, observer, nav: observer.getByRole("region", { name: "Settings" }) };
+  const settings = await openSettingsScreen(observer);
+  return {
+    app,
+    writer,
+    board: observer,
+    observer: settings,
+    nav: settings.getByRole("region", { name: "Settings" }),
+  };
 }
 for (const [tab, patch, label] of [
   ["General", { showNestedRepositoryNames: true }, "Show repository paths relative to code folder"],
@@ -38,7 +50,7 @@ for (const [tab, patch, label] of [
     const control = observer.getByRole("checkbox", { name: label, exact: true });
     await expect(control).toBeVisible();
     const checked = tab !== "Agents";
-    await writer.evaluate((patch) => window.desktop.saveSetup(patch), patch);
+    await evaluateSettings(writer, (patch) => window.desktop.saveSetup(patch), patch);
     if (checked) await expect(control).toBeChecked();
     else await expect(control).not.toBeChecked();
   });
@@ -53,18 +65,23 @@ test("data views: Appearance and Sound update from another board", {
     observer.getByRole("group", { name: "Interface size" }).locator("output"),
   ).toHaveText("110%");
   await nav.getByRole("button", { name: "Sound", exact: true }).click();
-  await writer.evaluate(async () => {
-    const { settings } = await window.desktop.setupState();
-    await window.desktop.saveSetup({ sound: { ...settings.sound, workingVolume: 0.23 } });
-  });
-  await expect(observer.getByRole("slider", { name: "Working volume" })).toHaveValue("23");
+  await writer.evaluate(() => window.desktop.editSound({ volume: 0.23 }));
+  await expect
+    .poll(() =>
+      writer.evaluate(async () => (await window.desktop.setupState()).settings.sound.volume),
+    )
+    .toBe(0.23);
+  await expect(observer.getByRole("slider", { name: "Volume", exact: true })).toHaveAttribute(
+    "aria-valuetext",
+    "23%",
+  );
 });
 test("data views: Environment changes and masked secrets update another open editor", {
   timeout: deadline(45_000),
 }, async (context) => {
   const { writer, observer, nav } = await twoBoards(context);
   await nav.getByRole("button", { name: "Environment", exact: true }).click();
-  await writer.evaluate(() =>
+  await evaluateSettings(writer, () =>
     window.desktop.saveEnvironment({
       scope: "all",
       previous: null,
@@ -75,7 +92,7 @@ test("data views: Environment changes and masked secrets update another open edi
   );
   await expect(observer.locator('input[value="VIEW_TEST"]')).toBeVisible();
   await expect(observer.locator('input[value="published"]')).toBeVisible();
-  await writer.evaluate(() => window.desktop.removeEnvironment("all", "VIEW_TEST"));
+  await evaluateSettings(writer, () => window.desktop.removeEnvironment("all", "VIEW_TEST"));
   await expect(observer.locator('input[value="VIEW_TEST"]')).toHaveCount(0);
 });
 test("data views: config rejection updates open Config and Forges tabs", {
@@ -89,7 +106,7 @@ test("data views: config rejection updates open Config and Forges tabs", {
     "settings.json",
   );
   await nav.getByRole("button", { name: "Forges", exact: true }).click();
-  await writer.evaluate(() =>
+  await evaluateSettings(writer, () =>
     window.desktop.saveSetup({ forges: { github: false, gitlab: true } }),
   );
   await expect(observer.getByRole("switch", { name: "GitHub", exact: true })).not.toBeChecked();
@@ -101,11 +118,15 @@ test("data views: repository removal reaches an already open Settings inventory"
   const repository = (await writer.evaluate(() => window.desktop.workspace())).repositories[0];
   await nav.getByRole("button", { name: "Repositories", exact: true }).click();
   await expect(observer.getByText(repository.name, { exact: true }).last()).toBeVisible();
-  await writer.evaluate(async (folder) => {
-    await window.desktop.saveSetup({ codeFolder: folder });
-    await window.desktop.scanCode("view-repositories", folder, () => {});
-    await window.desktop.applyRepositories([]);
-  }, path.dirname(repository.path));
+  await evaluateSettings(
+    writer,
+    async ({ folder, repository }) => {
+      await window.desktop.saveSetup({ codeFolder: folder });
+      await window.desktop.scanCode("view-repositories", folder, () => {});
+      await window.desktop.editRepositories([repository], false);
+    },
+    { folder: path.dirname(repository.path), repository: repository.path },
+  );
   await expect(
     observer.locator(".repository-hosts").getByText(repository.name, { exact: true }),
   ).toHaveCount(0);
@@ -115,7 +136,7 @@ test("data views: main write-to-push latency is measured with the real sandboxed
 }, async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
   const page = await boardPage(app);
-  const timings = await page.evaluate(async () => {
+  const timings = await evaluateSettings(page, async () => {
     let observed;
     let wake = () => {};
     const off = window.desktop.subscribeView("settings", {}, (snapshot) => {
@@ -149,7 +170,7 @@ test("data views: main write-to-push latency is measured with the real sandboxed
 test("data views: checkout, session and agent lifecycle changes publish across boards", {
   timeout: deadline(60_000),
 }, async (context) => {
-  const { writer, observer } = await twoBoards(context);
+  const { writer, board: observer } = await twoBoards(context);
   const repository = (await writer.evaluate(() => window.desktop.workspace())).repositories[0].path;
   // Older system Git cannot add a worktree from an unborn repository. Give
   // this lifecycle fixture a HEAD before testing checkout publication.

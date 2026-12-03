@@ -22,9 +22,17 @@ function handleOutputError(this: OutputStream, error: Error): void {
   };
 }
 
-/** Stop writing to a failed process output while leaving the other stream live. */
-export function guardStandardOutput(stdout: OutputStream, stderr: OutputStream): void {
+/**
+ * Stop writing to a failed process output while leaving the other stream live.
+ * `onFailure` lets a command-line process keep a failed delivery visible in its exit status.
+ */
+export function guardStandardOutput(
+  stdout: OutputStream,
+  stderr: OutputStream,
+  onFailure?: () => void,
+): void {
   for (const stream of [stdout, stderr]) {
     if (!stream.listenerCount("error", handleOutputError)) stream.on("error", handleOutputError);
+    if (onFailure && !stream.listenerCount("error", onFailure)) stream.on("error", onFailure);
   }
 }

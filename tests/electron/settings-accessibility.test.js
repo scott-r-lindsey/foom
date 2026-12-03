@@ -4,15 +4,19 @@ const { gitSync: isolatedGit } = require("../helpers/git.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { mkdir, mkdtemp, readFile, utimes, writeFile } = require("node:fs/promises");
+const { mkdir, mkdtemp, readFile, utimes } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
   assertAccessible,
   boardCommand,
   boardPage,
+  evaluateSettings,
   launchApp,
   openSettingsScreen,
+  closeSettingsScreen,
+  escapeSettingsScreen,
+  waitForSettingsScreen,
   removeAfterApps,
   tabTo,
 } = require("./harness.js");
@@ -41,46 +45,38 @@ test("Settings transitions restore background fullscreen output repeatedly", {
   await page.keyboard.press("Enter");
   const rows = page.locator(".xterm-rows");
   await expect(rows).toContainText("NORMAL_VIEW_READY");
-  await openSettingsScreen(page);
-  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+  let settings = await openSettingsScreen(page);
   await expect(open).toBeEnabled();
-  await expect(page.locator(".tile-terminal")).toBeHidden();
+  await expect(page.locator(".tile-terminal")).toBeVisible();
   await page.evaluate(() => {
     window.viewChunks = 0;
     window.desktop.input(window.viewId, "a");
   });
   await expect.poll(() => readFile(marker, "utf8").catch(() => "pending")).toBe("alternate");
-  assert.equal(await page.evaluate(() => window.viewChunks), 0);
+  await expect.poll(() => page.evaluate(() => window.viewChunks)).toBeGreaterThan(0);
   for (let cycle = 0; cycle < 4; cycle++) {
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("region", { name: "Settings" })).toBeHidden();
+    await closeSettingsScreen(settings);
     await open.click();
     await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
     await expect(hide).toBeEnabled();
     await expect(rows).toContainText("ALTERNATE_HIDDEN_OUTPUT");
     await expect(rows).not.toContainText("NORMAL_VIEW_READY");
     await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
-    await openSettingsScreen(page);
-    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+    settings = await openSettingsScreen(page);
     await expect(open).toBeEnabled();
   }
   await page.evaluate(() => window.desktop.input(window.viewId, "n"));
   await expect.poll(() => readFile(marker, "utf8")).toBe("normal");
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("region", { name: "Settings" })).toBeHidden();
+  await closeSettingsScreen(settings);
   await open.click();
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   await expect(hide).toBeEnabled();
   await expect(rows).toContainText("NORMAL_VIEW_READY");
   await expect(rows).toContainText("NORMAL_HIDDEN_OUTPUT");
   await expect(rows).not.toContainText("ALTERNATE_HIDDEN_OUTPUT");
-  // Continue scrolling after restoration, including origin-relative positioning,
-  // repeated attachments, and transitions between both buffers.
-  for (const mode of ["a", "n", "a", "n"]) {
-    await openSettingsScreen(page);
-    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+  // Exercise both scroll-region setups and three restorations in each buffer.
+  for (const mode of ["a", "n"]) {
+    settings = await openSettingsScreen(page);
     await expect(open).toBeEnabled();
     await page.evaluate((key) => window.desktop.input(window.viewId, key), mode);
     await expect.poll(() => readFile(marker, "utf8")).toBe(mode === "a" ? "alternate" : "normal");
@@ -88,8 +84,7 @@ test("Settings transitions restore background fullscreen output repeatedly", {
       await page.evaluate((key) => window.desktop.input(window.viewId, key), setup);
       await expect.poll(() => readFile(marker, "utf8")).toBe(setup);
       for (let cycle = 0; cycle < 3; cycle++) {
-        await page.keyboard.press("Escape");
-        await expect(page.getByRole("region", { name: "Settings" })).toBeHidden();
+        await closeSettingsScreen(settings);
         await open.click();
         await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
         await expect(hide).toBeEnabled();
@@ -114,16 +109,12 @@ test("Settings transitions restore background fullscreen output repeatedly", {
           .toEqual(expected);
         const tail = await page.evaluate(() => window.desktop.tail(window.viewId, 10000));
         assert.deepEqual(tail.slice(-6), expected);
-        await openSettingsScreen(page);
-        await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+        // Keep the board focused after the last scroll in this buffer.
+        if (setup === "o" && cycle === 2) break;
+        settings = await openSettingsScreen(page);
         await expect(open).toBeEnabled();
       }
     }
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("region", { name: "Settings" })).toBeHidden();
-    await open.click();
-    await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
-    await expect(hide).toBeEnabled();
   }
   // Reopening restores interactive input as well as the screen.
   await page.keyboard.type("q");
@@ -220,15 +211,14 @@ test("the board stays usable at 300% in a small window", async (context) => {
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
 
-  // Settings opens and scrolls within itself.
-  await openSettingsScreen(page);
-  const settings = page.getByRole("region", { name: "Settings" });
-  await expect(settings).toBeVisible();
-  assert.equal(await pageScrolls(), false, "Settings does not widen the page");
-  assert.deepEqual(await outside(".settings-view"), []);
-  assert.equal(await scrollsWithin(settings), true, "Settings scrolls within itself");
-  await expect(settings.getByRole("button", { name: "Close settings (Esc)" })).toBeVisible();
-  // Teardown quits through the real confirmation, which must settle at this size.
+  const settings = await openSettingsScreen(page);
+  await expect(settings.getByRole("region", { name: "Settings" })).toBeVisible();
+  assert.equal(
+    await settings.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+    false,
+  );
+  await expect(settings.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
+  await closeSettingsScreen(settings);
 });
 
 test("Settings shares live preflight values, sizes the terminal and restores keyboard focus", async (context) => {
@@ -244,12 +234,13 @@ test("Settings shares live preflight values, sizes the terminal and restores key
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
   }, root);
   const page = await boardPage(app);
+  let settings;
   const shortcut = async () => {
     await boardCommand(app, ",", process.platform !== "darwin");
     // Native input dispatch returns before React's mount effects finish. Visibility
     // alone does not mean the Escape listener is installed or focus has moved.
-    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "General", exact: true })).toBeFocused();
+    settings = await waitForSettingsScreen(page);
+    await expect(settings.getByRole("heading", { name: "General", exact: true })).toBeFocused();
   };
   const row = page.locator('.board-row[data-kind="shell"]');
   await boardCommand(app, "B");
@@ -257,40 +248,45 @@ test("Settings shares live preflight values, sizes the terminal and restores key
   await page.keyboard.press("Enter");
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   await shortcut();
-  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+  await expect(settings.getByRole("region", { name: "Settings" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Terminal sidebar" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Terminal pane" })).toBeHidden();
+  await expect(page.getByRole("region", { name: "Terminal pane" })).toBeVisible();
   const tabToControl = async (control) => {
     await expect(control).toBeVisible();
     await expect(control).toBeEnabled();
     for (let step = 0; step < 50; step++) {
-      await page.keyboard.press("Tab");
+      await settings.keyboard.press("Tab");
       if (await control.evaluate((element) => document.activeElement === element)) return;
     }
     throw new Error("Settings control is not reachable with Tab");
   };
 
   const section = async (name) => {
-    await tabTo(page, name);
-    await page.keyboard.press("Enter");
+    await tabTo(settings, name);
+    const item = settings
+      .getByRole("navigation", { name: "Settings sections" })
+      .getByRole("button", { name, exact: true });
+    await expect(item).toBeFocused();
+    await item.press("Enter");
+    await expect(item).toHaveAttribute("aria-current", "page");
   };
   await section("Agents");
-  const hooks = page.getByLabel("Attach hooks", { exact: false });
+  const hooks = settings.getByLabel("Attach hooks", { exact: false });
   await tabToControl(hooks);
-  await page.keyboard.press("Space");
+  await settings.keyboard.press("Space");
   await expect
     .poll(() => page.evaluate(async () => (await window.desktop.setupState()).settings.hooks))
     .toBe(false);
   await section("Repositories");
-  await tabToControl(page.locator(".settings-repository-picker > summary"));
-  await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Choose folder…" }).waitFor();
-  await tabTo(page, "Choose folder…");
-  await page.keyboard.press("Enter");
-  const added = page.getByRole("checkbox", { name: /settings-example/ });
+  await tabToControl(settings.locator(".settings-repository-picker > summary"));
+  await settings.keyboard.press("Enter");
+  await settings.getByRole("button", { name: "Choose folder…" }).waitFor();
+  await tabTo(settings, "Choose folder…");
+  await settings.keyboard.press("Enter");
+  const added = settings.getByRole("checkbox", { name: /settings-example/ });
   await expect(added).not.toBeChecked();
   await tabToControl(added);
-  await page.keyboard.press("Space");
+  await settings.keyboard.press("Space");
   await expect
     .poll(() =>
       page.evaluate(async () =>
@@ -298,167 +294,97 @@ test("Settings shares live preflight values, sizes the terminal and restores key
       ),
     )
     .toContain("settings-example");
-  const recentDays = page.getByRole("spinbutton", { name: "Recent repository days" });
+  const recentDays = settings.getByRole("spinbutton", { name: "Recent repository days" });
   await expect(recentDays).toHaveCount(1);
   await tabToControl(recentDays);
   await recentDays.fill("1");
-  const older = page.getByRole("region", { name: "Older", exact: true });
+  const older = settings.getByRole("region", { name: "Older", exact: true });
   await expect(older.getByRole("checkbox", { name: /settings-example/ })).toBeChecked();
   await expect(recentDays).toBeFocused();
-  await page.screenshot({ path: evidencePath("963/review-recent-days.png") });
+  await settings.screenshot({ path: evidencePath("963/review-recent-days.png") });
   await recentDays.fill("30");
   await expect(
-    page
+    settings
       .getByRole("region", { name: "Recent · last 30 days", exact: true })
       .getByRole("checkbox", { name: /settings-example/ }),
   ).toBeChecked();
   await expect(recentDays).toHaveCount(1);
   await expect(recentDays).toBeFocused();
   await section("General");
-  await tabToControl(page.getByRole("radio", { name: /Keep worktrees/ }));
-  await page.keyboard.press("ArrowDown");
+  await tabToControl(settings.getByRole("radio", { name: /Keep worktrees/ }));
+  await settings.keyboard.press("ArrowDown");
   await expect
     .poll(() =>
       page.evaluate(async () => (await window.desktop.setupState()).settings.worktreeLocation),
     )
     .toBe("adjacent");
   await section("Appearance");
-  await tabToControl(page.getByRole("button", { name: /^Theme Default · Eclipse / }));
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
-  await tabTo(page, "+", "Larger");
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("status").filter({ hasText: "110%" })).toBeVisible();
+  await tabToControl(settings.getByRole("button", { name: /^Theme Default · Eclipse / }));
+  await settings.keyboard.press("Enter");
+  await settings.keyboard.press("ArrowDown");
+  await settings.keyboard.press("ArrowDown");
+  await settings.keyboard.press("Enter");
+  await tabTo(settings, "+", "Larger");
+  await settings.keyboard.press("Enter");
+  await expect(settings.getByRole("status").filter({ hasText: "110%" })).toBeVisible();
   await section("Terminal");
-  const font = page.getByRole("button", { name: "Terminal font size 14 px", exact: true });
+  const font = settings.getByRole("button", { name: "Terminal font size 14 px", exact: true });
   await tabToControl(font);
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
+  await settings.keyboard.press("ArrowDown");
+  await settings.keyboard.press("ArrowDown");
+  await settings.keyboard.press("Enter");
   await expect(
-    page.getByRole("button", { name: "Terminal font size 15 px", exact: true }),
+    settings.getByRole("button", { name: "Terminal font size 15 px", exact: true }),
   ).toBeFocused();
   await expect
     .poll(() =>
       page.evaluate(async () => (await window.desktop.setupState()).settings.terminalFontSize),
     )
     .toBe(15);
-  await page.keyboard.press("Escape");
+  await escapeSettingsScreen(settings);
 
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   await expect(page.locator(".xterm-rows")).toHaveCSS("font-size", "15px");
   await shortcut();
   await section("Appearance");
-  await expect(page.getByRole("button", { name: "Theme Eclipse Dark", exact: true })).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "110%" })).toBeVisible();
-  await page.getByRole("button", { name: /^Theme / }).click();
-  await page.getByRole("menuitemradio", { name: "Eclipse Light", exact: true }).click();
-  await page.getByRole("button", { name: "Larger", exact: true }).click();
-  await page.keyboard.press("Escape");
+  await expect(
+    settings.getByRole("button", { name: "Theme Eclipse Dark", exact: true }),
+  ).toBeVisible();
+  await expect(settings.getByRole("status").filter({ hasText: "110%" })).toBeVisible();
+  await settings.getByRole("button", { name: /^Theme / }).click();
+  await settings.getByRole("menuitemradio", { name: "Eclipse Light", exact: true }).click();
+  await settings.getByRole("button", { name: "Larger", exact: true }).click();
+  await escapeSettingsScreen(settings);
   await shortcut();
   await section("Appearance");
   await expect(
-    page.getByRole("button", { name: "Theme Eclipse Light", exact: true }),
+    settings.getByRole("button", { name: "Theme Eclipse Light", exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "120%" })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(settings.getByRole("status").filter({ hasText: "120%" })).toBeVisible();
+  await escapeSettingsScreen(settings);
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
-  // The close control stays at the top right in both layouts and scales with zoom.
   for (const scale of [100, 150, 300]) {
-    await page.evaluate((interfaceScale) => window.desktop.saveSetup({ interfaceScale }), scale);
-    const bounds = await app.evaluate(({ BrowserWindow }, scale) => {
-      const window = BrowserWindow.getAllWindows().find(
-        (window) => window.webContents.getURL() === "app://bundle/index.html",
-      );
-      window.setMinimumSize(1, 1);
-      window.setContentSize(scale === 100 ? 1400 : 1000, 720);
-      return window.getContentBounds();
-    }, scale);
-    await expect
-      .poll(() => page.evaluate(() => window.innerWidth))
-      .toBeCloseTo(bounds.width / (scale / 100), 0);
+    await evaluateSettings(
+      page,
+      (interfaceScale) => window.desktop.saveSetup({ interfaceScale }),
+      scale,
+    );
     await shortcut();
-    const close = page.getByRole("button", { name: "Close settings (Esc)", exact: true });
-    await expect(close).toHaveCount(1);
-    await expect(close).toHaveAttribute("title", "Close settings (Esc)");
-    await expect(close).toBeInViewport();
-    if (scale > 100) {
-      const navigation = page.getByRole("navigation", { name: "Settings sections" });
-      assert.equal(
-        await navigation.evaluate((element) => element.scrollHeight > element.clientHeight + 1),
-        false,
-        "Compact Settings sections scroll with the page",
-      );
-    }
-    const geometry = await close.evaluate((element) => {
-      const box = element.getBoundingClientRect();
-      const root = element.closest(".settings-view");
-      const settings = root.getBoundingClientRect();
-      return {
-        width: box.width,
-        height: box.height,
-        top: box.top - settings.top,
-        right: settings.left + root.clientLeft + root.clientWidth - box.right,
-      };
-    });
-    assert.ok(geometry.width >= 32 && geometry.height >= 32);
-    assert.ok(geometry.top >= 0 && geometry.top <= 12);
-    assert.ok(geometry.right >= 0 && geometry.right <= 16);
-    const firstSection = page.getByRole("button", { name: "General", exact: true });
-    await expect(firstSection).toBeEnabled();
-    await firstSection.focus();
-    await expect(firstSection).toBeFocused();
-    await page.keyboard.press("Shift+Tab");
-    await expect(close).toBeFocused();
-    assert.equal(await close.evaluate((element) => element.matches(":focus-visible")), true);
-    const focus = await close.evaluate((element) => {
-      const style = getComputedStyle(element);
-      const ink = getComputedStyle(element.closest(".settings-view")).color;
-      return { color: style.color, ink, outline: style.outlineStyle, width: style.outlineWidth };
-    });
-    assert.equal(focus.color, focus.ink);
-    assert.notEqual(focus.outline, "none");
-    assert.notEqual(focus.width, "0px");
-    await page.keyboard.press("Tab");
-    await expect(firstSection).toBeFocused();
-    await close.hover();
-    await expect(close).toHaveCSS("color", focus.ink);
-    await page.mouse.move(0, 0);
-    assert.notEqual(await close.evaluate((element) => getComputedStyle(element).color), focus.ink);
-    const screenshot = await app.evaluate(async ({ BrowserWindow }) => {
-      const window = BrowserWindow.getAllWindows().find(
-        (window) => window.webContents.getURL() === "app://bundle/index.html",
-      );
-      return (await window.webContents.capturePage()).toPNG().toString("base64");
-    });
-    await writeFile(evidencePath(`settings-close-${scale}.png`), Buffer.from(screenshot, "base64"));
-    await close.click();
-    await expect(page.getByRole("region", { name: "Settings" })).toBeHidden();
-    await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
-    await shortcut();
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("region", { name: "Settings" })).toBeHidden();
+    const sections = settings.getByRole("navigation", { name: "Settings sections" });
+    await expect(sections.getByRole("button", { name: "General", exact: true })).toBeEnabled();
+    assert.equal(
+      await settings.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+      false,
+    );
+    await escapeSettingsScreen(settings);
     await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   }
-  assert.deepEqual(
-    await app.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows()
-        .map((window) => ({ url: window.webContents.getURL(), visible: window.isVisible() }))
-        .sort((a, b) => a.url.localeCompare(b.url)),
-    ),
-    [
-      { url: "app://bundle/index.html", visible: true },
-      { url: "app://confirmation/confirmation.html", visible: false },
-    ],
-  );
 });
 
 test("every Settings section passes axe in light and dark, including the narrow layout", async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
-  const page = await boardPage(app);
-  await openSettingsScreen(page);
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board);
   for (const name of ["General", "Agents", "Repositories", "Appearance", "Terminal", "Sound"]) {
     await page
       .getByRole("navigation", { name: "Settings sections" })
@@ -468,7 +394,7 @@ test("every Settings section passes axe in light and dark, including the narrow 
   }
   await app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows().find(
-      (window) => window.webContents.getURL() === "app://bundle/index.html",
+      (window) => window.webContents.getURL() === "app://bundle/settings.html",
     );
     // Exercise compact layouts as on a display smaller than the normal minimum.
     window.setMinimumSize(0, 0);

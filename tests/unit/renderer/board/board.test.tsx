@@ -450,7 +450,7 @@ test("opens the action log from the app command and restores the terminal pane o
     command?.("settings");
     await Promise.resolve();
   });
-  expect(view.queryByRole("heading", { name: "Action log" })).toBeNull();
+  expect(view.getByRole("heading", { name: "Action log" })).toBeTruthy();
   await act(async () => {
     command?.("action-log");
     command?.("manual");
@@ -675,32 +675,20 @@ test("opens the local message board from the footer and restores the terminal ar
       notice: "Untrusted data",
     }),
   );
-  let proceed: (() => void) | undefined;
-  const closeSettings = vi.fn((next?: () => void) => {
-    proceed = next;
-  });
   const view = render(
     <Board
       source={{
         ...source,
         messageBoard: { threads, read: vi.fn(), post: vi.fn(), resolve: vi.fn() },
       }}
-      onCloseSettings={closeSettings}
     />,
   );
   await act(async () => {
     fireEvent.click(view.getByRole("button", { name: "Open message board" }));
     await Promise.resolve();
   });
-  expect(view.queryByRole("region", { name: "Message board" })).toBeNull();
-  expect(threads).not.toHaveBeenCalled();
-  await act(async () => {
-    proceed?.();
-    await Promise.resolve();
-  });
   expect(view.getByRole("region", { name: "Message board" })).toBeTruthy();
   expect(threads).toHaveBeenCalledWith({ category: "topics" });
-  expect(closeSettings).toHaveBeenCalledOnce();
   expect(view.getByText("No threads")).toBeTruthy();
   await act(async () => {
     fireEvent.click(view.getByRole("button", { name: "Close board" }));

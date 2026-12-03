@@ -147,35 +147,37 @@ export class ReviewEffects {
         authorId,
       );
       await this.host.saveHandoffs?.();
-      validate();
-      const resume = reviewer
-        ? undefined
-        : { id: authorId, conversationId: author.conversationId ?? "" };
-      if (!reviewer) {
-        reservation.exited(false);
-        this.authority.resumed(authorId);
-      }
-      const id = await this.host.launch(
-        actor.terminalId,
-        owned.repository,
-        tree.path,
-        tree.identity,
-        agent,
-        prompt,
-        {
-          ...(resume ? { resume } : {}),
-          ...(reviewer ? { reviewer: true } : {}),
-          selection: reviewer
-            ? {
-                ...(state.model === undefined ? {} : { model: state.model }),
-                ...(state.effort === undefined ? {} : { effort: state.effort }),
-              }
-            : author.selection,
-          loop: state,
-          ...(snapshot ? { snapshot } : {}),
-          validate,
-        },
-      );
+      const id = await this.authority.withCheckout(tree.path, () => {
+        validate();
+        const resume = reviewer
+          ? undefined
+          : { id: authorId, conversationId: author.conversationId ?? "" };
+        if (!reviewer) {
+          reservation.exited(false);
+          this.authority.resumed(authorId);
+        }
+        return this.host.launch(
+          actor.terminalId,
+          owned.repository,
+          tree.path,
+          tree.identity,
+          agent,
+          prompt,
+          {
+            ...(resume ? { resume } : {}),
+            ...(reviewer ? { reviewer: true } : {}),
+            selection: reviewer
+              ? {
+                  ...(state.model === undefined ? {} : { model: state.model }),
+                  ...(state.effort === undefined ? {} : { effort: state.effort }),
+                }
+              : author.selection,
+            loop: state,
+            ...(snapshot ? { snapshot } : {}),
+            validate,
+          },
+        );
+      });
       reservation.attach(id, reviewer);
       this.reviews().attach(id, authorId);
       await this.record(id, reviewer ? "launch" : "prompt", { prompt, automatic: true });

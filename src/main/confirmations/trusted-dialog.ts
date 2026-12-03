@@ -79,6 +79,7 @@ export class TrustedDialog {
     private readonly theme: () => InterfaceTheme,
     private readonly platform = process.platform,
     private readonly removalPresentations = new RemovalPresentations(),
+    prewarm = true,
   ) {
     this.parentContents = parent.webContents;
     this.parent.once("closed", this.ownerClosed);
@@ -89,11 +90,20 @@ export class TrustedDialog {
     ipcMain.on("confirmation:hide-approvals", this.hideApprovals);
     ipcMain.on("confirmation:size", this.resize);
     ipcMain.on("confirmation:copy-path", this.copyPath);
-    this.prepare();
+    if (prewarm) this.prepare();
   }
   private readonly ownerClosed = () => {
     this.dispose();
   };
+  /** Includes admitted decisions that are still preparing or queued. */
+  get pendingDecision(): Promise<unknown> | undefined {
+    return this.admissions.size ? this.queue : undefined;
+  }
+  /** Revoke unanswered owner actions while the owner is closing or reloading. */
+  cancelOwnerActions(): void {
+    this.cancelQueued();
+    if (this.pluginFeed?.current()?.phase !== "running") this.finish(false, false, "cancelled");
+  }
   private readonly cancelQueued = () => {
     this.cancelAdmissions("cancelled");
   };
@@ -726,9 +736,16 @@ export class TrustedDialog {
       this.unavailableDuringPresentation = true;
       return;
     }
-    if (!this.parent.isVisible() || this.parent.isMinimized()) this.finish(false);
+    if (this.parent.isMinimized() || !this.parent.isVisible()) this.finish(false);
   };
-  private present(): void {
+  /** Return to a decision already shown over the board when Settings closes. */
+  restorePresentedFocus(): boolean {
+    if (!this.pending?.request.presented || this.approvalFeed) return false;
+    // Cocoa may report key focus before the child is back above the board.
+    this.present(false);
+    return true;
+  }
+  private present(allowAppActivation = true): void {
     const window = this.window;
     if (!window || !this.pending || !this.settled || !this.size || this.presenting) return;
     if (this.approvalFeed && !this.approvalsOpened) return;
@@ -739,7 +756,8 @@ export class TrustedDialog {
       this.syncBounds();
       // On macOS, window.focus() cannot activate an app behind another app.
       // Only steal activation for a measured request a person started.
-      if (this.platform === "darwin" && this.pending.activate) app.focus({ steal: true });
+      if (allowAppActivation && this.platform === "darwin" && this.pending.activate)
+        app.focus({ steal: true });
       window.show();
       // Some window managers place a child when mapping it. Reapply after show
       // only if native geometry changed; an already-correct map needs no move.

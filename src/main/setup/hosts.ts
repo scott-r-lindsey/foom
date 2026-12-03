@@ -2147,15 +2147,21 @@ export class Hosts {
             if (error) throw new Error(error);
           };
           validateName(hosts);
-          const result = await this.run(input.host, {
-            type: "manage",
-            operation: "inspect",
-            readOnly: true,
-            partial: true,
-            codeFolder: input.codeFolder,
-          });
+          if (trustSignal?.aborted) return this.state();
+          const result = await this.run(
+            input.host,
+            {
+              type: "manage",
+              operation: "inspect",
+              readOnly: true,
+              partial: true,
+              codeFolder: input.codeFolder,
+            },
+            { signal: trustSignal },
+          );
           if (
             input.action === "add" &&
+            !trustSignal?.aborted &&
             !(
               !result.ok &&
               ["cancelled", "invalid-reply", "provider-invalid", "configuration-changed"].includes(
@@ -2163,17 +2169,20 @@ export class Hosts {
               )
             )
           ) {
-            await this.updateRegistrations((hosts) => {
-              validateName(hosts);
-              return [
-                ...hosts,
-                {
-                  host: input.host,
-                  codeFolder: result.ok ? result.facts.codeFolder : input.codeFolder,
-                  ...(nickname ? { nickname } : {}),
-                },
-              ];
-            });
+            await this.updateRegistrations(
+              (hosts) => {
+                validateName(hosts);
+                return [
+                  ...hosts,
+                  {
+                    host: input.host,
+                    codeFolder: result.ok ? result.facts.codeFolder : input.codeFolder,
+                    ...(nickname ? { nickname } : {}),
+                  },
+                ];
+              },
+              () => !trustSignal?.aborted,
+            );
             this.resourceResults.delete(input.host);
             this.results.set(input.host, result);
           }
@@ -2339,6 +2348,7 @@ export class Hosts {
       currentObservation?: () => boolean;
       beforeDispatch?: () => boolean | Promise<boolean>;
       connection?: RemoteCheckConnection | undefined;
+      signal?: AbortSignal | undefined;
     } = {},
   ): Promise<HostResult> {
     const currentObservation = options.currentObservation ?? (() => true);
@@ -2353,7 +2363,10 @@ export class Hosts {
       }
       return { ok: false, reason };
     };
-    const cancelled = () => this.cancellation.signal.aborted;
+    const signal = options.signal
+      ? AbortSignal.any([this.cancellation.signal, options.signal])
+      : this.cancellation.signal;
+    const cancelled = () => signal.aborted;
     for (let attempt = 0; ; attempt++) {
       if (cancelled()) return failed("cancelled", "cancellation");
       const revision = providerRevision();
@@ -2397,12 +2410,7 @@ export class Hosts {
           ? await this.execute(host, requestWithAgents)
           : await (connection
               ? connection.manage(requestWithAgents)
-              : remoteManagement(
-                  { host },
-                  this.version,
-                  requestWithAgents,
-                  this.cancellation.signal,
-                ));
+              : remoteManagement({ host }, this.version, requestWithAgents, signal));
       } catch {
         return cancelled()
           ? failed("cancelled", "cancellation")

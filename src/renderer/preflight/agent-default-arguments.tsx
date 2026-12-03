@@ -1,3 +1,4 @@
+import { applicationErrorCode } from "../../shared/application-errors";
 import { hasBypassArgument } from "../../shared/providers/arguments";
 import { useState } from "react";
 import type { AgentId } from "../../shared/agents";
@@ -21,8 +22,10 @@ export function AgentArguments({
   name: string;
   value: readonly string[];
   bypass?: readonly string[];
-  save: (args: readonly string[]) => Promise<void>;
+  save: (args: readonly string[], expected: readonly string[]) => Promise<void>;
 }) {
+  const [baseline, setBaseline] = useState<readonly string[]>();
+  const [conflict, setConflict] = useState(false);
   const [draft, setDraft] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -38,20 +41,28 @@ export function AgentArguments({
         value={text}
         disabled={busy}
         onChange={(event) => {
+          if (draft === undefined) setBaseline(value);
           setDraft(event.target.value);
           setError("");
         }}
-        onBlur={() => {
+        onBlur={(event) => {
+          if (!event.relatedTarget && !document.hasFocus()) return;
           if (draft === undefined || text === value.join("\n")) return;
           setError("");
           setBusy(true);
-          void save(args)
+          setConflict(false);
+          void save(args, baseline ?? value)
             .then(
               () => {
                 setDraft(undefined);
+                setBaseline(undefined);
               },
               (caught: unknown) => {
                 setError(message(caught));
+                if (applicationErrorCode(caught) === "settings-edit-conflict") {
+                  setConflict(true);
+                  setBaseline(undefined);
+                }
               },
             )
             .finally(() => {
@@ -65,6 +76,12 @@ export function AgentArguments({
       {error && (
         <p className="preflight-error" role="alert">
           {error}
+          {conflict && (
+            <>
+              {" "}
+              Saved arguments: <code>{value.join(" ") || "None"}</code>
+            </>
+          )}
         </p>
       )}
     </div>

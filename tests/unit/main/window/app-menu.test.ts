@@ -6,7 +6,7 @@ import type { BrowserWindow, MenuItemConstructorOptions } from "electron";
 const mock = vi.hoisted(() => ({
   read: vi.fn(() => Promise.resolve("Bundled license text")),
   handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
-  menu: vi.fn(),
+  menu: vi.fn<(_items: MenuItemConstructorOptions[] | null) => void>(),
   quit: vi.fn(),
   about: vi.fn(),
   hide: vi.fn(),
@@ -249,7 +249,7 @@ test("packaged execution rejects developer commands and validates view state bef
   await expect(f.call("execute", "tile-1")).rejects.toThrow("Unavailable");
   f.invoke("view", { available: true, maximized: true, tiles: 2, sidebarCollapsed: true });
   // The macOS menu bar still carries the board commands the wordmark menu leaves out.
-  const bar = (mock.menu.mock.lastCall?.[0] ?? []) as MenuItemConstructorOptions[];
+  const bar = mock.menu.mock.lastCall?.[0] ?? [];
   const native = bar.flatMap((section) => (Array.isArray(section.submenu) ? section.submenu : []));
   expect(native).toEqual(
     expect.arrayContaining([
@@ -279,14 +279,15 @@ test("a background macOS board cannot replace the focused window's native menu",
 
 test("windowless macOS menu keeps native New Window and Quit accelerators without stale board callbacks", () => {
   const open = vi.fn();
-  showWindowlessMenu(open);
-  const sections: MenuItemConstructorOptions[] = mock.menu.mock
-    .lastCall?.[0] as MenuItemConstructorOptions[];
+  const openSettings = vi.fn(() => Promise.resolve());
+  showWindowlessMenu(open, openSettings);
+  const sections = mock.menu.mock.lastCall?.[0] ?? [];
   const items = sections.flatMap((section) =>
     Array.isArray(section.submenu) ? section.submenu : [],
   );
   expect(items.map((item) => item.label)).toEqual([
     "About Foom",
+    "Settings…",
     "Quit Foom",
     "Manual",
     "New Window",
@@ -294,6 +295,7 @@ test("windowless macOS menu keeps native New Window and Quit accelerators withou
   for (const item of items) item.click?.({} as Electron.MenuItem, undefined, {});
   expect(mock.about).not.toHaveBeenCalled();
   expect(mock.quit).toHaveBeenCalledOnce();
+  expect(openSettings).toHaveBeenCalledOnce();
   expect(open).toHaveBeenCalledTimes(3);
   expect(open).toHaveBeenCalledWith("manual");
   expect(
@@ -301,6 +303,7 @@ test("windowless macOS menu keeps native New Window and Quit accelerators withou
       .filter((item) => item.accelerator)
       .map((item) => [item.accelerator, item.registerAccelerator]),
   ).toEqual([
+    ["Command+,", true],
     ["Command+Q", true],
     ["Command+N", true],
   ]);
@@ -368,4 +371,18 @@ test("legal reads accept only fixed bundled IDs and propagate unavailable files"
   mock.read.mockRejectedValueOnce(new Error("missing"));
   await expect(f.call("legal", "notices")).rejects.toThrow("missing");
   f.attached.dispose();
+});
+
+test("the focused Settings menu exposes native text-edit commands", () => {
+  showWindowlessMenu(vi.fn(), () => Promise.resolve(), true);
+  const edit = mock.menu.mock.lastCall?.[0]?.find((item) => item.label === "Edit");
+  const actions = Array.isArray(edit?.submenu) ? edit.submenu : [];
+  expect(actions.flatMap(({ role }) => (role ? [role] : []))).toEqual([
+    "undo",
+    "redo",
+    "cut",
+    "copy",
+    "paste",
+    "selectAll",
+  ]);
 });

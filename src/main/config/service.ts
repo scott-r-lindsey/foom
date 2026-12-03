@@ -1,3 +1,5 @@
+import { verifyArgumentBaseline } from "../../shared/providers/arguments";
+import type { ArgumentBaseline } from "../../shared/setup";
 import { ApplicationError } from "../../shared/application-errors";
 import { ConfigCatalog } from "./catalog";
 import { ConfigFiles, decode, ignore, MAX_CONFIG_FILE_BYTES, settle } from "./files";
@@ -22,7 +24,7 @@ import {
   recoverAgentDefaults,
 } from "../agents/default-arguments";
 import type { DialogContent } from "../../shared/confirmation";
-import type { ConfigSettings } from "../../shared/config";
+import type { ConfigSettings, ConfigWrite } from "../../shared/config";
 import { parseSettingsFile } from "../../shared/config-files";
 import type { ConfigStatus } from "../../shared/foom-config";
 import { SOUND_KINDS } from "../../shared/sounds";
@@ -83,7 +85,7 @@ export interface ConfigServiceDependencies {
   applyPlugins?(providers: readonly AgentProvider[]): void;
   /** Catalog only: loading grants no enablement, executable or host authority. */
   applyForges?(plugins: readonly LoadedForgeManifest[]): void;
-  confirmArguments?(content: DialogContent): Promise<boolean>;
+  confirmArguments?: (content: DialogContent) => Promise<boolean>;
   acknowledgeBypass?(agents: readonly string[]): Promise<void>;
   onStatus?(status: ConfigStatus): void;
   onThemeDecision?(): void;
@@ -1211,10 +1213,13 @@ export class ConfigService {
   }
 
   /** Settings UI writes go through the same file. */
-  write(patch: ConfigSettings, themeDigest?: string): Promise<void> {
+  write(patch: ConfigWrite, themeDigest?: string, baseline?: ArgumentBaseline): Promise<void> {
     return this.serial(async () => {
       const before = effective(this.deps.defaults, this.applied.values);
-      const requested = patch.interfaceTheme;
+      const requested =
+        typeof patch !== "function" && !("agentEnablement" in patch)
+          ? patch.interfaceTheme
+          : undefined;
       const explicit = requested !== undefined;
       const offered = explicit ? (themeDigest ?? null) : undefined;
       const chosen = explicit
@@ -1227,6 +1232,9 @@ export class ConfigService {
         const proposal = current ? await this.inspectSettings(current) : null;
         const committed = await this.files.withSettingsLock(async () => {
           if (current && !(await this.matchesSettings(current, proposal?.selection))) return false;
+          // The editor displays the applied arguments. A held file proposal
+          // can be replaced for this provider by an explicit Settings save.
+          if (baseline) verifyArgumentBaseline(this.liveValues?.agentArguments, baseline);
           await this.writeSettingsLocked(
             patch,
             proposal,
@@ -1246,7 +1254,7 @@ export class ConfigService {
   }
 
   private async writeSettingsLocked(
-    patch: ConfigSettings,
+    patch: ConfigWrite,
     proposal: Pending | null,
     selection?: Selection,
     offered?: string | null,
@@ -1261,7 +1269,8 @@ export class ConfigService {
     let next: Applied;
     let approved: Applied;
     try {
-      if (patch.agentArguments) parseAgentDefaults(patch.agentArguments);
+      if (typeof patch !== "function" && !("agentEnablement" in patch) && patch.agentArguments)
+        parseAgentDefaults(patch.agentArguments);
       next = this.settingsFile(this.mergeSettings(proposal.values, patch));
       approved = proposal.weak.length ? this.approvedSettings(proposal, patch) : next;
     } catch {
@@ -1280,20 +1289,34 @@ export class ConfigService {
     }
   }
 
-  private mergeSettings(values: ConfigSettings, patch: ConfigSettings): ConfigSettings {
+  private mergeSettings(values: ConfigSettings, patch: ConfigWrite): ConfigSettings {
+    if (typeof patch === "function")
+      return { ...values, sound: patch(values.sound ?? this.deps.defaults.sound) };
+    if ("agentEnablement" in patch) {
+      const { id, enabled } = patch.agentEnablement;
+      return {
+        ...values,
+        agents: { ...(values.agents ?? this.deps.defaults.agents), [id]: enabled },
+      };
+    }
     const merged = { ...values, ...patch };
     if (patch.agentArguments)
       merged.agentArguments = { ...values.agentArguments, ...patch.agentArguments };
     return merged;
   }
 
-  private approvedSettings(proposal: Pending, patch: ConfigSettings = {}): Applied {
+  private approvedSettings(proposal: Pending, patch: ConfigWrite = {}): Applied {
     const baseline = this.applied.values;
     const approved = retainApproved(this.deps.defaults, baseline, proposal.values, proposal.weak);
     try {
       return this.settingsFile(this.mergeSettings(approved, patch));
     } catch (error) {
-      if (patch.agents !== undefined || !proposal.weak.some(({ field }) => field[0] === "agents"))
+      if (
+        (typeof patch !== "function" &&
+          !("agentEnablement" in patch) &&
+          patch.agents !== undefined) ||
+        !proposal.weak.some(({ field }) => field[0] === "agents")
+      )
         throw error;
       // Restoring enabled entries can exceed the provider map limit.
       if (baseline.agents === undefined) delete approved.agents;
@@ -1354,14 +1377,18 @@ export class ConfigService {
   }
 
   /** Decisions name the exact settings and palette snapshot shown for review. */
-  decide(decision: unknown, id: unknown): Promise<ConfigStatus> {
+  decide(
+    decision: unknown,
+    id: unknown,
+    confirmArguments = this.deps.confirmArguments,
+  ): Promise<ConfigStatus> {
     if (decision !== "allow" && decision !== "keep")
       return Promise.reject(new Error("Invalid decision"));
     return this.serial(async () => {
       const pending = this.pending;
       if (pending) {
         if (id !== pending.id) throw new Error("The change was replaced. Review it again.");
-        await this.decideSettings(decision, pending);
+        await this.decideSettings(decision, pending, confirmArguments);
       } else {
         await this.decideTheme(decision, id);
         this.deps.onThemeDecision?.();
@@ -1371,7 +1398,11 @@ export class ConfigService {
     });
   }
 
-  private async decideSettings(decision: "allow" | "keep", pending: Pending): Promise<void> {
+  private async decideSettings(
+    decision: "allow" | "keep",
+    pending: Pending,
+    confirmArguments: ConfigServiceDependencies["confirmArguments"],
+  ): Promise<void> {
     const before = effective(this.deps.defaults, this.applied.values);
     const after = effective(this.deps.defaults, pending.values);
     const confirm = decision === "allow" && argumentChanges(before, after).length > 0;
@@ -1382,7 +1413,7 @@ export class ConfigService {
         !(await this.files.withSettingsLock(() => this.matchesSettings(current, current.selection)))
       )
         await this.changedProposal();
-      if (!(await this.deps.confirmArguments?.(argumentDisclosure(before, after)))) return;
+      if (!(await confirmArguments?.(argumentDisclosure(before, after)))) return;
     }
     const current = await this.matchSettings(pending);
     const committed = await this.files.withSettingsLock(async () => {
