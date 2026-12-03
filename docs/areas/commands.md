@@ -80,6 +80,12 @@ its view before revoking the capability. A hidden controller never detaches a
 later owner's attachment. View queue failures become status text and cleanup
 still disposes controllers. Main continues to reject unknown and foreign IDs.
 
+Settings opens or focuses a separate window through a section-validated
+request from the board. With no board on macOS, the app menu handles ⌘,
+directly. Escape in Settings requests close after any active popup or dialog
+handles it. Settings receives the app Quit, Copy and interface-size shortcuts
+while focused. Interface-size shortcuts include their keypad equivalents.
+
 About dispatches the validated `about` board action, including from the macOS
 menu; windowless macOS About opens a board first. The app-menu bridge also
 provides `version()` via trusted `app-menu:version`, returning only bounded app

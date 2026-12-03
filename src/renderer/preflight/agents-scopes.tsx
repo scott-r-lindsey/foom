@@ -363,8 +363,8 @@ export function AgentsScopes(
                         name={choice.name}
                         value={state.settings.agentArguments[choice.id] ?? []}
                         bypass={agent?.bypassArguments ?? []}
-                        save={async (args) => {
-                          await saveArguments(choice.id, args);
+                        save={async (args, expected) => {
+                          await saveArguments(choice.id, args, expected);
                         }}
                       />
                       {!plugin?.reason &&

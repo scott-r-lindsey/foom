@@ -2,7 +2,6 @@ const path = require("node:path");
 const { writeFile } = require("node:fs/promises");
 const { sizeTileBoard } = require("./tile-fixture.js");
 const { expect } = require("./test-policy.js");
-const { openSettingsScreen } = require("./harness.js");
 
 async function observeResize(app) {
   await app.evaluate(({ app }) => {
@@ -79,9 +78,8 @@ process.stdin.on("data", (data) => {
       if (terminalId === id) window.rawResizeTokens.add(token);
     });
   }, id);
-  await openSettingsScreen(page);
-  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(page.locator(".xterm")).toBeHidden();
   await page.locator(`[data-drag-session="${id}"]`).click();
   await expect.poll(() => page.evaluate(() => window.rawResizeTokens.size)).toBeGreaterThan(0);
   const input = page.locator(".xterm-helper-textarea");

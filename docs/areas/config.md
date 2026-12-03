@@ -82,8 +82,8 @@ Settings saves split
 the patch: config keys are written to the file atomically and applied; profile
 keys go to the profile. Settings saves prepare the working settings and any
 selected palette before acquiring the exclusive `.foom-settings.lock` shared by
-all profiles. Under the lock they recheck those inputs, merge only the patched
-keys and replace the settings file atomically. Contention waits at most 20
+all profiles. Under the lock they recheck those inputs, verify any launch-argument
+edit baseline, merge only the patched keys and replace the settings file atomically. Contention waits at most 20
 intervals of 25 ms, then refuses
 the save; the caller can retry the unchanged patch. No stale-baseline fallback is
 allowed. The lock is published exclusively by hard-linking a complete, fsynced private
@@ -176,6 +176,8 @@ dialog containing literal before/after lists and known bypass flags, then reacqu
 the lock and rechecks both the settings and palette before applying. Accepted bypass changes persist per-agent
 acknowledgement in the profile. Argument text never enters board status metadata.
 Settings UI edits use the config writer directly and retain their bypass dialog.
+An agent enablement toggle edits one provider in both the working file and the
+approved baseline under the shared lock, so other providers' held edits stay pending.
 Each argument editor submits only its provider's list, which main merges under
 the shared lock. A manifest reservation masks a saved list at runtime while
 preserving the approved bytes for later use.

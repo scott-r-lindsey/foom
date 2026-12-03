@@ -251,6 +251,7 @@ vi.mock("../../../src/main/config/ipc", () => ({ attachConfig: mock.attachConfig
 import type { WindowPlacement } from "../../../src/main/window/window-placement";
 
 import type { ConfigServiceDependencies } from "../../../src/main/config/service";
+import type { attachConfig } from "../../../src/main/config/ipc";
 
 import type * as SettingsModule from "../../../src/main/setup/settings";
 
@@ -301,7 +302,12 @@ vi.mock("../../../src/main/confirmations/approvals", () => ({
 vi.mock("../../../src/main/confirmations/trusted-dialog", () => ({
   TrustedDialog: class {
     refresh = vi.fn();
+    cancelOwnerActions = vi.fn();
     consumeLocalFocusReturn = mock.confirmLocalFocusReturn;
+    restorePresentedFocus = mock.restorePresentedFocus;
+    get pendingDecision() {
+      return mock.pendingDecision();
+    }
     openApprovals = mock.openApprovals;
     request: (content: unknown, signal?: AbortSignal) => Promise<boolean>;
     requestOutcome = async (content: unknown, signal?: AbortSignal): Promise<DialogOutcome> =>
@@ -332,6 +338,7 @@ import type { ConfigSettings } from "../../../src/shared/config";
 import type { BrowserWindowConstructorOptions, Input } from "electron";
 
 import type * as setupModule from "../../../src/main/setup/setup";
+import type { attachSetup } from "../../../src/main/setup/setup-ipc";
 
 import { beforeEach, expect, vi } from "vitest";
 
@@ -344,11 +351,13 @@ vi.mock("../../../src/main/terminals/terminal-ipc", () => ({
     copyOnSelect: () => boolean,
     _remoteProfile: string | undefined,
     clipboardWrites: () => boolean,
+    ownsInitialRecipe: (id: string) => boolean,
   ) => {
     mock.allowView = allow;
     mock.shellEnvironment = shellEnvironment;
     mock.copyOnSelect = copyOnSelect;
     mock.clipboardWrites = clipboardWrites;
+    mock.ownsInitialRecipe = ownsInitialRecipe;
     mock.terminalEvents = events;
     return mock.terminals;
   },
@@ -419,6 +428,7 @@ vi.mock("../../../src/main/workspace/workspace", () => ({
 
 vi.mock("../../../src/main/workspace/workspace-ipc", () => ({
   attachWorkspace: mock.attachWorkspace,
+  attachAgentSettings: vi.fn(() => vi.fn()),
 }));
 
 vi.mock("../../../src/main/agents/hook-receiver", () => ({
@@ -444,6 +454,8 @@ vi.mock("../../../src/main/setup/setup", async (original) => ({
     readiness = () => Promise.resolve({ git: "ready", platform: "linux", forges: [] });
     readinessView = this.readiness;
     refresh = mock.setupRefresh;
+    cancelHostTrust = vi.fn();
+    cancelCodeScan = vi.fn();
     constructor(deps: ConstructorParameters<typeof setupModule.Setup>[0]) {
       mock.setup.deps = deps;
     }
@@ -477,6 +489,9 @@ const mock = vi.hoisted(() => {
       send: vi.fn(),
       copy: vi.fn(),
       paste: vi.fn(),
+      focus: vi.fn(),
+      reload: vi.fn(),
+      reloadIgnoringCache: vi.fn(),
       setZoomFactor: vi.fn(),
       setWindowOpenHandler: vi.fn<(handler: () => { action: "deny" }) => void>(),
       on: vi.fn(
@@ -560,10 +575,18 @@ const mock = vi.hoisted(() => {
     setBackgroundColor = window.setBackgroundColor;
     loadURL = window.loadURL;
     constructor(options: BrowserWindowConstructorOptions) {
-      if (this.id > 1)
-        this.webContents = { ...window.webContents, mainFrame: { url: "app://bundle/index.html" } };
+      if (this.id > 1) {
+        const url =
+          options.title === "Foom Settings"
+            ? "app://bundle/settings.html"
+            : "app://bundle/index.html";
+        this.webContents = { ...window.webContents, mainFrame: { url }, getURL: () => url };
+      }
       instances.push(this);
       construct(options);
+    }
+    static getFocusedWindow() {
+      return undefined;
     }
     static getAllWindows() {
       return state.windows;
@@ -630,7 +653,15 @@ const mock = vi.hoisted(() => {
       recheckWake: vi.fn(),
       onExit: vi.fn<(listener: (id: string, code: number) => void) => () => void>(() => () => {}),
       dispose: vi.fn(() => Promise.resolve()),
-      addWindow: vi.fn(),
+      addWindow:
+        vi.fn<
+          (
+            window: unknown,
+            ownsRecipe: (id: string) => boolean,
+            url?: string,
+            recipesOnly?: boolean,
+          ) => void
+        >(),
       setLinkConfirmation:
         vi.fn<
           (
@@ -655,6 +686,7 @@ const mock = vi.hoisted(() => {
     shellEnvironment: undefined as (() => Record<string, string>) | undefined,
     copyOnSelect: (): boolean => false,
     clipboardWrites: (): boolean => false,
+    ownsInitialRecipe: (_id: string): boolean => false,
     environmentChanged: undefined as (() => void) | undefined,
     terminalEvents: {},
     workspace,
@@ -674,7 +706,7 @@ const mock = vi.hoisted(() => {
     reloadThemes: vi.fn(() => Promise.resolve()),
     catalog,
     setupIpc: { dispose: vi.fn(), zoom: vi.fn<(direction: string) => Promise<void>>() },
-    attachSetup: vi.fn<(...args: unknown[]) => unknown>(),
+    attachSetup: vi.fn<typeof attachSetup>(),
     loadPlacements: vi.fn<() => Promise<WindowPlacement[]>>(() => Promise.resolve([])),
     savePlacements: vi.fn<
       (_userData: string, placements: readonly WindowPlacement[]) => Promise<void>
@@ -692,7 +724,7 @@ const mock = vi.hoisted(() => {
       write: vi.fn<(patch: unknown) => Promise<void>>(() => Promise.resolve()),
       status: { folder: "/home/.foom/config", available: true, changes: [] },
     },
-    attachConfig: vi.fn(() => vi.fn()),
+    attachConfig: vi.fn<typeof attachConfig>(() => vi.fn()),
     setupRefresh: vi.fn(),
     setupState: vi.fn<() => Promise<{ settings: Partial<Settings> }>>(),
     managesPath: vi.fn(() => Promise.resolve(false)),
@@ -741,8 +773,10 @@ const mock = vi.hoisted(() => {
     },
     confirmParent: vi.fn(),
     openApprovals: vi.fn(),
-    confirmSignal: vi.fn(),
+    confirmSignal: vi.fn<(signal: AbortSignal | undefined) => void>(),
     confirmLocalFocusReturn: vi.fn(() => false),
+    restorePresentedFocus: vi.fn(() => false),
+    pendingDecision: vi.fn<() => Promise<unknown> | undefined>(),
     message: vi.fn<(content?: unknown) => Promise<{ response: number }>>(),
     errorBox: vi.fn(),
     openDialog: vi.fn<() => Promise<{ canceled: boolean; filePaths: string[] }>>(),

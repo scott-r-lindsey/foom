@@ -4,6 +4,9 @@ import {
   gitOriginEndpoint,
   hostAlias,
   codeFolder,
+  hostDisplayName,
+  hostNickname,
+  hostNicknameError,
   registeredHosts,
   gitOrigin,
   hostManagement,
@@ -460,40 +463,95 @@ test("partial preflight requests, observations and explicit folder actions have 
   expect(remoteResponse({ type: "hello", build: "a".repeat(64), hostPreflight: 2 })).toBe(false);
 });
 
-test("host nicknames validate literal bounded names, unique labels and legacy defaults", async () => {
-  const { hostDisplayName, hostNickname, hostNicknameError } = await import(
-    "../../../src/shared/registered-hosts"
-  );
-  for (const value of ["Dozer", "Équipe 2._-", "a".repeat(40)])
-    expect(hostNickname(value)).toBe(true);
-  for (const value of [
-    undefined,
-    "",
-    "a".repeat(41),
-    " a",
-    "a ",
-    "a\nb",
-    "a\u202eb",
-    "$(x)",
-    "<b>",
-    "a/b",
-    "😀",
-  ])
-    expect(hostNickname(value)).toBe(false);
-  expect(hostDisplayName({ host: "slindsey@dozer.local" })).toBe("dozer");
+test.each([
+  "Dozer",
+  "Équipe 2._-",
+  "Mac (work)",
+  "dozer/gpu",
+  "build #2",
+  "Ana's box",
+  "<build>",
+  "¥ ±",
+  "🦖 dozer",
+  "日本語 · محطة",
+  "👩🏽‍💻 ❤️ 1️⃣ 🇨🇦",
+  "e\u0301".repeat(40),
+  "👩🏽‍💻".repeat(40),
+  `a${"\u0301".repeat(1023)}`,
+])("accepts a visible and bounded host nickname %#", (nickname) => {
+  expect(hostNickname(nickname)).toBe(true);
+  expect(hostsAction({ action: "rename", host: "worker", nickname })).toBe(true);
+  expect(registeredHosts([{ host: "worker", codeFolder: "~/code", nickname }])).toBe(true);
+});
+
+test.each([
+  ["empty", ""],
+  ["41 graphemes", "👩🏽‍💻".repeat(41)],
+  ["over the UTF-16 cap in one grapheme", `a${"\u0301".repeat(1024)}`],
+  ["leading space", " a"],
+  ["trailing space", "a "],
+  ["repeated space", "a  b"],
+  ["control", "a\u0000b"],
+  ["newline", "a\nb"],
+  ["tab", "a\tb"],
+  ["format", "a\u00adb"],
+  ["bidi override", "a\u202eb"],
+  ["bidi isolate", "a\u2067b"],
+  ["zero-width space", "a\u200bb"],
+  ["zero-width non-joiner", "a\u200cb"],
+  ["joiner between letters", "a\u200db"],
+  ["joiner in an unrecognized emoji sequence", "🦖‍🦕"],
+  ["trailing joiner after emoji", "🦖\u200d"],
+  ["variation selector after letters", "a\ufe0f"],
+  ["variation selector alone", "\ufe0f"],
+  ["ideographic variation selector", "字\u{e0100}"],
+  ["emoji format tag", "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}"],
+  ["combining grapheme joiner", "a\u034fb"],
+  ["invisible filler letter", "a\u3164b"],
+  ["Braille blank", "a\u2800b"],
+  ["non-breaking space", "a\u00a0b"],
+  ["line separator", "a\u2028b"],
+  ["paragraph separator", "a\u2029b"],
+  ["private use", "a\ue000b"],
+  ["unassigned", "a\u0378b"],
+  ["lone surrogate", "a\ud800b"],
+])("refuses a host nickname containing %s", (_reason, nickname) => {
+  expect(hostNickname(nickname)).toBe(false);
+});
+
+test.each([
+  ["Ｄｏｚｅｒ", "dozer"],
+  ["①", "1"],
+  ["Straße", "STRASSE"],
+  ["Straẞe", "strasse"],
+  ["ΟΣ", "ος"],
+  ["Ꭰ", "ꭰ"],
+  ["İ", "i\u0307"],
+  ["Équipe", "e\u0301quipe"],
+  ["❤️", "❤"],
+])("nickname uniqueness folds %s and %s", (nickname, candidate) => {
+  const entries = [{ host: "worker", codeFolder: "~/code", nickname }];
+  expect(hostNicknameError(entries, "other", candidate)).toBe("Name already used");
+});
+
+test("host nicknames preserve legacy names and check new names against existing display names", () => {
+  expect(hostNickname(undefined)).toBe(false);
+  expect(hostDisplayName({ host: "me@dozer.local" })).toBe("dozer");
   expect(hostDisplayName({ host: "me@127.0.0.1" })).toBe("127.0.0.1");
   expect(hostDisplayName({ host: "worker" })).toBe("worker");
   expect(hostDisplayName({ host: "me@dozer.local", nickname: "Build box" })).toBe("Build box");
   const entries = [
     { host: "me@one.local", codeFolder: "~/code", nickname: "Dozer" },
     { host: "two.local", codeFolder: "~/code" },
-  ];
+  ] as const;
   expect(registeredHosts(entries)).toBe(true);
   expect(hostNicknameError(entries, "two.local", "dozer")).toBe("Name already used");
   expect(hostNicknameError(entries, "me@one.local", "TWO")).toBe("Name already used");
+  expect(hostNicknameError(entries, "me@one.local", "ＴＷＯ")).toBe("Name already used");
   expect(hostNicknameError(entries, "me@one.local", "Dozer")).toBeUndefined();
+  expect(hostNicknameError([{ ...entries[0], nickname: "I" }], "other", "ı")).toBeUndefined();
   expect(hostNicknameError(entries, "two.local", "")).toBeUndefined();
-  expect(hostNicknameError(entries, "two.local", "<x>")).toMatch(/1–40/);
+  expect(hostNicknameError(entries, "two.local", "a\u202eb")).toMatch(/1–40/);
   expect(registeredHosts([{ ...entries[0], nickname: "" }])).toBe(false);
   expect(
     registeredHosts([...entries, { host: "three", codeFolder: "~/code", nickname: "dozer" }]),
@@ -504,17 +562,31 @@ test("host nicknames validate literal bounded names, unique labels and legacy de
       { host: "b@one.local", codeFolder: "~/code" },
     ]),
   ).toBe(true);
+  expect(
+    registeredHosts([
+      ...entries,
+      { host: "three", codeFolder: "~/code", nickname: "Ｄｏｚｅｒ" },
+      { host: "four", codeFolder: "~/code", nickname: "Build  box" },
+    ]),
+  ).toBe(true);
+  expect(registeredHosts([{ ...entries[0], nickname: "a\u3164b" }])).toBe(false);
+  expect(registeredHosts([{ ...entries[0], nickname: "⚒  build" }])).toBe(false);
+  expect(
+    registeredHosts([
+      { ...entries[0], nickname: "🦖 dozer" },
+      { host: "three", codeFolder: "~/code", nickname: "🦖 ｄｏｚｅｒ" },
+    ]),
+  ).toBe(false);
   for (const nickname of ["", "Dozer"])
     expect(hostsAction({ action: "rename", host: "worker", nickname })).toBe(true);
-  for (const nickname of [null, "<x>", "x".repeat(41)])
+  for (const nickname of [null, "x\u202ey", "x  y", "x".repeat(41)])
     expect(hostsAction({ action: "rename", host: "worker", nickname })).toBe(false);
   expect(hostsAction({ action: "rename", host: "worker", nickname: "Box", command: "x" })).toBe(
     false,
   );
 });
 
-test("clearing nicknames checks the effective default against other nicknames, preserving legacy default duplicates", async () => {
-  const { hostNicknameError } = await import("../../../src/shared/registered-hosts");
+test("clearing nicknames checks the effective default against other nicknames, preserving legacy default duplicates", () => {
   const entries = [
     { host: "me@one.local", codeFolder: "~/code", nickname: "Build box" },
     { host: "two.local", codeFolder: "~/code", nickname: "ONE" },
@@ -751,11 +823,11 @@ test("row selectors are closed and contain only bounded row identifiers", () => 
 });
 
 test("add accepts only optional valid nicknames on its closed payload", () => {
-  for (const nickname of [undefined, "", "Build box"])
+  for (const nickname of [undefined, "", "🦖 dozer/gpu"])
     expect(hostsAction({ action: "add", host: "worker", codeFolder: "~/code", nickname })).toBe(
       true,
     );
-  for (const nickname of [null, 5, "<invalid>", " padded ", "x".repeat(41)])
+  for (const nickname of [null, 5, "a\u2067b", " padded ", "x".repeat(41)])
     expect(hostsAction({ action: "add", host: "worker", codeFolder: "~/code", nickname })).toBe(
       false,
     );

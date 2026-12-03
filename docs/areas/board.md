@@ -104,8 +104,8 @@ individual tile. View operations share a serialized queue and a terminal ownersh
 map: transferring an already-visible session hides its old controller before its
 new one opens it. Disposing a detached controller cannot detach another tile's
 current attachment. Within each controller, switching still serializes detach,
-drain, reset, fit and attach. Settings detaches views without destroying their
-controllers. Hidden terminals keep consuming output in the host.
+drain, reset, fit and attach. Board tiles stay attached while Settings is open.
+Hidden terminals keep consuming output in the host.
 
 The live source discards execution, verdict, exit and activity evidence after a
 successful Close and when inventory removes a previously listed session. Events

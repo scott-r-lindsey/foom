@@ -9,24 +9,41 @@ Decided implementation and security rules for this area. Read the [file map](../
 
 ## IPC contract
 
-Every channel checks the sender (a registered app window, its main frame, `app://bundle/index.html`) and validates every payload at runtime. Every terminal-scoped message carries a terminal ID. Creation returns the new ID; it accepts only dimensions, with shell and working directory selected in main. Worktree launch remains a main-only capability.
+Each route authorizes its registered WebContents, its main frame and the exact
+URL for its role. Board routes use `app://bundle/index.html`, Settings routes
+use `app://bundle/settings.html` and trusted confirmation answers use the
+owning dialog at `app://confirmation/confirmation.html`. Main validates every
+payload at runtime. The preloads expose only the matching capabilities. Every terminal-scoped message carries a terminal ID. Creation returns the new ID; it accepts only dimensions, with shell and working directory selected in main. Worktree launch remains a main-only capability.
 
 | Channel | Direction | Payload |
 |---|---|---|
 | `app-menu:legal` | renderer → main (invoke) / main → renderer | fixed `licenses` or `notices` ID → bundled text (1–1,048,576 UTF-16 code units); trusted board frame, preload validates IDs and text |
 | `app-menu:version` | renderer → main (invoke) | no payload → `{ app, electron }`; trusted board frame, preload validates bounded version strings |
+| `settings:open` | board → main | Optional allowlisted section ID. Opens or focuses the singleton. |
+| `settings:route` / `settings:section` | Settings → main / main → Settings | Initial section read and subsequent section selection. |
+| `settings:remember-section` | Settings → main | One allowlisted section ID. Retains the active section across reload. |
+| `settings:config-launchers` | Settings → main → board | No arguments. Focuses the target board and opens its Foom config panel. The board preload holds one open request until the renderer subscribes. |
+| `settings:close` | Settings → main | No arguments. Requests normal Settings close. |
+| `settings:flush-edits` | main → Settings | Request token. The renderer submits queued Sound edits and waits for submitted Environment row edits through their scoped routes. |
+| `settings:edits-flushed` | Settings → main | Acknowledges the matching token when the renderer's flush finishes. Only the registered Settings main frame can acknowledge it. |
+| `settings:recipes` | Settings → main | No arguments. Only the owner's recipe terminal rows and the repository list used by shared controls. |
+| `settings:closed` | main → opener board | Focus return signal only. |
+| `setup:edit-agent` | Settings or active preflight → main | One agent ID and a boolean. Main merges that key against the current enablement map. |
+| `setup:edit-arguments` | Settings or active preflight → main | One known agent, the displayed argument list and its proposed replacement. Main compares the baseline before requesting consent and again inside the serialized config or profile write. |
+| `setup:edit-sound` | board or Settings → main | Validated sound field edits. Board may edit master volume and mute. Settings may also edit individual controls and recording choices. |
 | `approval:count` | board → main (invoke) / main → board | no arguments → nonnegative safe-integer app-wide pending count; registered board frame only |
 | `approval:open` | board → main (invoke) | no arguments; explicitly open/focus the shared trusted queue; grants no decision capability |
 | `confirmation:hide-approvals` | trusted page → main | no arguments; exact queue window/main frame/origin only; hides without answering |
 | `board:command` | main → renderer | registry board actions (including Tidy tiles and new worktree); preload rejects unknown commands, covered boards ignore them |
-| `terminal:create` | renderer → main (invoke) | `cols`, `rows` → `{ id, title }` |
+| `terminal:create` | board → main (invoke) | `cols`, `rows` → `{ id, title }` |
 | `terminal:attach` / `terminal:detach` | renderer → main | `id` → snapshot via `terminal:data` on attach; attach optionally accepts the fixed `refresh` mode, which only replays the caller’s existing, non-closing attachment and quietly does nothing after detach or revocation; malformed modes/IDs and untrusted senders still reject |
 | `terminal:kill` | renderer → main (invoke) | `id` |
 | `terminal:input` | renderer → main | `id`, `data` (≤ 64 KB; chunked on code-point boundaries) |
 | `terminal:write-clipboard` | renderer → main (invoke) | owned attached `id`, bounded OSC 52 body; main validates base64/UTF-8 and profile consent before writing at most 65,536 bytes of text; no reads |
 | `terminal:copy-selection` | renderer → main (invoke) | owned attached `id`, nonempty text ≤65,536 UTF-16 units; writes clipboard only on macOS/Windows while Copy on select is enabled; no read capability |
+| `terminal:copy-recipe-selection` | Settings → main (invoke) | owned attached recipe `id`, nonempty text ≤65,536 UTF-16 units; explicit context-menu Copy on every platform; no read capability |
 | `terminal:copy-link` | renderer → main (invoke) | owned attached `id`, exact canonical printable-ASCII HTTP(S) target without userinfo, ≤16,384 UTF-16 units; main parses and validates it before a write-only clipboard operation |
-| `terminal:open-link` | renderer → main (invoke) | owned attached `id`, canonical printable-ASCII HTTP(S) target without userinfo (≤16,384 UTF-16 units); every activation requires the owning board's trusted confirmation showing the actual host and full URL; attachment is rechecked after approval |
+| `terminal:open-link` | renderer → main (invoke) | owned attached `id`, canonical printable-ASCII HTTP(S) target without userinfo (≤16,384 UTF-16 units); every activation requires the owning window's trusted confirmation showing the actual host and full URL; attachment is rechecked after approval |
 | `terminal:paste` | renderer → main (invoke) | owned attached live `id` → one validated `text` insertion or fixed `unsupported` / `empty` / `failed` / `cancelled` result; main captures clipboard on the gesture, binds work to the attachment generation and serializes a bounded FIFO; image bytes never reach renderer |
 | `terminal:resize` | renderer → main | `id`, `cols`, `rows` |
 | `terminal:ack` | renderer → main | `id`, attachment token, `count` (attached terminals only) |
@@ -54,7 +71,11 @@ Every channel checks the sender (a registered app window, its main frame, `app:/
 | `workspace:remove` | renderer → main (invoke) | terminal ID → boolean; main owns confirmation and dirty-file inspection |
 | `agents:scan` | renderer → main (invoke) | `refresh` → `{ warning, agents }` (no PATH) |
 | `agents:launch` | renderer → main (invoke) | `{ agent, repository, worktree, cols, rows }` → `{ id, attention }` or null on cancellation |
+| `setup:local-agent-install` | Settings or first-run board → main (invoke) | A bundled agent ID starts its installer and returns the recipe terminal ID. An omitted ID reads availability and, for the owning first-run board, the active installer’s agent and terminal IDs. |
 | `setup:readiness` | renderer → main (invoke) | no arguments → fixed Git/forge readiness and platform enums plus selected repository DNS hostnames; no CLI output or paths |
+| `setup:scan-code` | Settings or first-run board → main (invoke) | Scan ID and a suggested or saved folder, or null for the native picker. Progress goes to the requesting document. Main cancels an unfinished scan when that document leaves, and serializes the completed scan's folder write with other settings writes. |
+| `setup:apply-repositories` | first-run board → main (invoke) | Apply a selection from the latest scan before leaving the step. |
+| `setup:edit-repositories` | Settings → main (invoke) | Paths from the latest scan and a registration boolean. A checkbox sends one path, and bulk actions send the visible paths. Main applies those changes against current registrations. |
 | `setup:github-sign-in` | renderer → main (invoke) | requesting window’s gh recipe ID and `read` / `copy` / `open` / `cancel`; main derives a strict device code and opens only the fixed GitHub device URL; returns validated ephemeral state, never clipboard reads |
 | `setup:repository-requirements` | renderer → main (invoke) | `window.desktop.repositoryRequirements` sends one closed read, edit or clear request for a registered repository. Edit and clear carry the visible note revision. Preload validates the bounded note or null reply. |
 | `setup:hosts` | renderer → main (invoke) | one closed host action. Main owns registration, approved folders, origin and destination selection. Replies carry typed host/repository states and display-only origin endpoints with host, protocol and port. See [Hosts](hosts.md) |
@@ -62,8 +83,8 @@ Every channel checks the sender (a registered app window, its main frame, `app:/
 | `setup:save` | renderer → main (invoke) | settings patch (known fields only), optional offered custom interface palette digest → state |
 | `setup:changed` | main → renderer | setup state after a successful settings save or zoom shortcut |
 | `environment:state` | renderer → main (invoke) | → `{ lists, windows, secrets }`; saved secrets have a null value |
-| `environment:save` | renderer → main (invoke) | exactly `{ scope, previous, name, value, secret }`; a null value keeps a saved secret → state |
-| `environment:remove` | renderer → main (invoke) | scope, name → state |
+| `environment:save` | renderer → main (invoke) | `{ scope, previous, name, value, secret }` and optional displayed row revision; a null value keeps a saved secret → state |
+| `environment:remove` | renderer → main (invoke) | scope, name and optional displayed row revision → state |
 | `environment:read-shell` | renderer → main (invoke) | → importable candidates with masked credentials; values stay in main |
 | `environment:import` | renderer → main (invoke) | names from the last read → state |
 
@@ -108,9 +129,12 @@ main-side sender/payload validation changes.
 Capability rejections and their fixed renderer messages follow the [coded error contract](errors.md#coded-capability-errors). `workspace:sidebar-command` additionally accepts `prune-worktree` with exactly `kind`, `repository` and `worktree`; main owns its [filesystem checks](worktrees.md#pruning-stale-worktrees).
 
 `setup:restart-update` accepts no arguments from a registered board main frame.
-It enters normal quit only when a stable macOS update is downloaded and checking
-is enabled. `SetupState.updates` carries a fixed status enum and nonnegative
-running-agent count, validated by preload; it never contains remote text or URLs.
+Preload requires transient user activation to invoke it. It enters normal quit
+only when a macOS update is downloaded and checking is enabled.
+`setup:dismiss-update-notice` accepts one fixed notice kind (`ready` or `installed`)
+from the same frame. Preload validates the fixed status enum, nonnegative
+running-agent count, optional ready flag and local installed version in
+`SetupState.updates`.
 
 ## Window move IPC (#950)
 

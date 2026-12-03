@@ -1,3 +1,8 @@
+import type { SoundRequest } from "../shared/sound";
+import type { SettingsSection } from "../shared/settings-window";
+
+declare const FOOM_SETTINGS_PRELOAD: boolean;
+
 import type { ThemeBitmapPaint } from "../shared/theme-bitmap";
 import type { RepositoryRequirements } from "../shared/repository-requirements";
 import type { DataView, DataViews, ViewParams, ViewSnapshot } from "../shared/data-views";
@@ -225,6 +230,15 @@ function partial<T extends Record<string, Validator<unknown>>>(
 const validUpdateState: Validator<UpdateState> = shape({
   status: literal("idle", "checking", "available", "downloaded", "error"),
   runningAgents: count,
+  readyNotice: either(absent, literal(true)),
+  installedVersion: either(
+    absent,
+    (value): value is string =>
+      text(value) &&
+      /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}(?:-nightly\.\d{8}\+[a-f0-9]{7})?$/.exec(
+        value,
+      )?.[0] === value,
+  ),
 } satisfies Contract<UpdateState>);
 
 const interfaceColorFields = {
@@ -538,12 +552,34 @@ const hostVersion: Validator<string> = (value): value is string =>
   value.length <= 128;
 const hostAgentId: Validator<string> = (value): value is string =>
   typeof value === "string" && !/\p{Cc}/u.test(value) && /^[a-z][a-z0-9-]{0,63}$/u.test(value);
-const hostNickname: Validator<string> = (value): value is string =>
-  typeof value === "string" &&
-  value.length >= 1 &&
-  value.length <= 40 &&
-  value === value.trim() &&
-  /^[\p{L}\p{N} ._-]+$/u.test(value);
+// Match the stored nickname rules in shared/registered-hosts.ts. The sandboxed
+// bridge validates replies inline and leaves nickname writes to main.
+const nicknameGraphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
+const nicknameEmoji = new RegExp(
+  String.raw`^(?:\p{Basic_Emoji}|\p{Emoji_Keycap_Sequence}|\p{RGI_Emoji_ZWJ_Sequence})$`,
+  "v",
+);
+const hostNickname: Validator<string> = (value): value is string => {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 1024 ||
+    value !== value.trim() ||
+    (value.includes("  ") && !(value.length <= 40 && /^[\p{L}\p{N} ._-]+$/u.test(value)))
+  )
+    return false;
+  let count = 0;
+  for (const { segment } of nicknameGraphemes.segment(value)) {
+    if (++count > 40) return false;
+    if (
+      /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]+$/u.test(segment) &&
+      !/[\p{Default_Ignorable_Code_Point}\u2800]/u.test(segment)
+    )
+      continue;
+    if (!nicknameEmoji.test(segment)) return false;
+  }
+  return true;
+};
 const validHostFailure = literal(
   "unreachable",
   "host-key-unknown",
@@ -1572,6 +1608,7 @@ const validAgentLaunched: Validator<AgentLaunched> = shape({
 } satisfies Contract<AgentLaunched>);
 
 const environmentRow = shape({
+  revision: either(absent, count),
   name: text,
   value: either(nil, text),
   secret: boolean,
@@ -1926,7 +1963,84 @@ function validViewSnapshot<K extends DataView>(value: unknown, view: K): value i
   return viewValidators[view](value["data"]);
 }
 
-const desktop: DesktopApi = {
+const validSettingsSection: Validator<SettingsSection> = literal(
+  "general",
+  "agents",
+  "forges",
+  "environment",
+  "hosts",
+  "repositories",
+  "appearance",
+  "terminal",
+  "sound",
+  "config",
+);
+const settingsPreload = typeof FOOM_SETTINGS_PRELOAD !== "undefined" && FOOM_SETTINGS_PRELOAD;
+const configLauncherListeners = new Set<() => void>();
+let configLaunchersPending = false;
+if (!settingsPreload) {
+  ipcRenderer.on("settings:config-launchers", (_event, ...args: unknown[]) => {
+    if (args.length) return;
+    if (configLauncherListeners.size === 0) configLaunchersPending = true;
+    else for (const listener of configLauncherListeners) listener();
+  });
+}
+
+const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWindow"]> } = {
+  editAgent: (id, enabled) => reply("setup:edit-agent", validSetupState, id, enabled),
+  editArguments: (id, expected, args) =>
+    reply("setup:edit-arguments", validSetupState, id, expected, args),
+  editSound: (edit) => reply("setup:edit-sound", validSetupState, edit),
+  settingsWindow: {
+    open: (section) =>
+      section === undefined ? invokeVoid("settings:open") : invokeVoid("settings:open", section),
+    close: () => invokeVoid("settings:close"),
+    openConfigLaunchers: () => invokeVoid("settings:config-launchers"),
+    onConfigLaunchers(callback) {
+      configLauncherListeners.add(callback);
+      if (configLaunchersPending) {
+        configLaunchersPending = false;
+        callback();
+      }
+      return () => {
+        configLauncherListeners.delete(callback);
+      };
+    },
+    section: () => reply("settings:route", validSettingsSection),
+    rememberSection: (section) => invokeVoid("settings:remember-section", section),
+    onSection(callback) {
+      const listener = (_event: IpcRendererEvent, value: unknown) => {
+        if (validSettingsSection(value)) callback(value);
+      };
+      ipcRenderer.on("settings:section", listener);
+      return () => {
+        ipcRenderer.removeListener("settings:section", listener);
+      };
+    },
+    onEditsFlush(callback) {
+      const listener = (_event: IpcRendererEvent, token: unknown) => {
+        if (typeof token !== "number" || !Number.isSafeInteger(token)) return;
+        void Promise.resolve()
+          .then(callback)
+          .catch(() => undefined)
+          .then(() => invokeVoid("settings:edits-flushed", token))
+          .catch(() => undefined);
+      };
+      ipcRenderer.on("settings:flush-edits", listener);
+      return () => {
+        ipcRenderer.removeListener("settings:flush-edits", listener);
+      };
+    },
+    onClose(callback) {
+      const listener = () => {
+        callback();
+      };
+      ipcRenderer.on("settings:closed", listener);
+      return () => {
+        ipcRenderer.removeListener("settings:closed", listener);
+      };
+    },
+  },
   subscribeView<K extends DataView>(
     view: K,
     params: ViewParams,
@@ -2501,7 +2615,8 @@ const desktop: DesktopApi = {
     }
     await invokeVoid("workspace:sidebar-command", command);
   },
-  workspace: () => reply("workspace:snapshot", validWorkspaceSnapshot),
+  workspace: () =>
+    reply(settingsPreload ? "settings:recipes" : "workspace:snapshot", validWorkspaceSnapshot),
   addRepository: () => reply("workspace:add-repository", either(nil, validRepository)),
   worktrees: (repository) => reply("workspace:worktrees", array(validWorktree), repository),
   branches: (repository) => reply("workspace:branches", validBranchInventory, repository),
@@ -2532,7 +2647,11 @@ const desktop: DesktopApi = {
   localAgentInstall: (id) =>
     reply(
       "setup:local-agent-install",
-      shape({ available: array(text), recipeSession: either(absent, text) }),
+      shape({
+        available: array(text),
+        recipeSession: either(absent, nonempty),
+        activeInstall: either(absent, shape({ agent: nonempty, session: nonempty })),
+      }),
       id,
     ),
   githubSignIn: (id, action) =>
@@ -2583,7 +2702,9 @@ const desktop: DesktopApi = {
       forges: value.forges.map(({ host, status }) => ({ host, status })),
     };
   },
-  restartToUpdate: () => invokeVoid("setup:restart-update"),
+  restartToUpdate: () =>
+    navigator.userActivation.isActive ? invokeVoid("setup:restart-update") : Promise.resolve(),
+  dismissUpdateNotice: (notice) => invokeVoid("setup:dismiss-update-notice", notice),
   setupState: async () => {
     const value: unknown = await ipcRenderer.invoke("setup:state");
     if (!validSetupState(value)) throw new Error("Invalid setup response");
@@ -2604,8 +2725,14 @@ const desktop: DesktopApi = {
   },
   environmentState: () => reply("environment:state", validEnvironmentState),
   saveEnvironment: (change) => reply("environment:save", validEnvironmentState, change),
-  removeEnvironment: (scope, name) =>
-    reply("environment:remove", validEnvironmentState, scope, name),
+  removeEnvironment: (scope, name, revision) =>
+    reply(
+      "environment:remove",
+      validEnvironmentState,
+      scope,
+      name,
+      ...(revision === undefined ? [] : [revision]),
+    ),
   readShellEnvironment: () => reply("environment:read-shell", array(validEnvironmentCandidate)),
   importEnvironment: (names) => reply("environment:import", validEnvironmentState, [...names]),
   codeSuggestions: () => reply("setup:code-suggestions", array(validCodeSuggestion)),
@@ -2626,9 +2753,13 @@ const desktop: DesktopApi = {
   },
   applyRepositories: (selected) =>
     reply("setup:apply-repositories", validRepositoryUpdate, selected),
+  editRepositories: (paths, registered) =>
+    reply("setup:edit-repositories", validRepositoryUpdate, paths, registered),
   onSetupChange(callback) {
     const listener = (_event: IpcRendererEvent, state: unknown) => {
-      if (validSetupState(state)) callback(state);
+      if (!validSetupState(state)) return;
+      const clean = project(validSetupState, state);
+      if (validSetupState(clean)) callback(clean);
     };
     ipcRenderer.on("setup:changed", listener);
     return () => {
@@ -2710,4 +2841,111 @@ const desktop: DesktopApi = {
     };
   },
 };
-contextBridge.exposeInMainWorld("desktop", desktop);
+if (settingsPreload) {
+  const keys = [
+    "subscribeView",
+    "editSound",
+    "editArguments",
+    "editAgent",
+    "attach",
+    "detach",
+    "kill",
+    "input",
+    "resize",
+    "acknowledge",
+    "onData",
+    "onExit",
+    "onTerminalAvailability",
+    "pasteTerminal",
+    "copyTerminalSelection",
+    "writeTerminalClipboard",
+    "openTerminalLink",
+    "copyTerminalLink",
+    "isDevelopment",
+    "workspace",
+    "onWorkspaceChange",
+    "sounds",
+    "configStatus",
+    "decideConfig",
+    "openConfigFolder",
+    "onConfigChange",
+    "checkReadiness",
+    "setupState",
+    "saveSetup",
+    "onSetupChange",
+    "listTerminalFonts",
+    "listThemes",
+    "openThemesFolder",
+    "restartToUpdate",
+    "copyHost",
+    "localAgentInstall",
+    "githubSignIn",
+    "repositoryRequirements",
+    "hosts",
+    "changeAgentSetup",
+    "changeAgyPlugin",
+    "scanAgents",
+    "codeSuggestions",
+    "scanCode",
+    "editRepositories",
+    "environmentState",
+    "saveEnvironment",
+    "removeEnvironment",
+    "readShellEnvironment",
+    "importEnvironment",
+  ] satisfies (keyof DesktopApi)[];
+  contextBridge.exposeInMainWorld("desktop", {
+    ...Object.fromEntries(keys.map((key) => [key, desktop[key]])),
+    copyRecipeSelection: (id: string, text: string) =>
+      invokeVoid("terminal:copy-recipe-selection", id, text),
+    windows: {
+      onSettingsStopping: (callback: (stopping: boolean) => void) =>
+        desktop.windows?.onSettingsStopping?.(callback),
+    },
+    confirmations: {
+      onScrim: (callback: (visible: boolean) => void) => desktop.confirmations.onScrim?.(callback),
+    },
+    settingsWindow: {
+      close: () => desktop.settingsWindow.close(),
+      onEditsFlush: (callback: () => void | Promise<void>) =>
+        desktop.settingsWindow.onEditsFlush(callback),
+      openConfigLaunchers: () => desktop.settingsWindow.openConfigLaunchers(),
+      section: () => desktop.settingsWindow.section(),
+      rememberSection: (section: SettingsSection) =>
+        desktop.settingsWindow.rememberSection(section),
+      onSection: (callback: (section: SettingsSection) => void) =>
+        desktop.settingsWindow.onSection(callback),
+    },
+  });
+} else {
+  const settingsOnly: ReadonlySet<string> = new Set([
+    "editRepositories",
+    "hosts",
+    "copyHost",
+    "githubSignIn",
+    "repositoryRequirements",
+    "listTerminalFonts",
+    "listThemes",
+    "openThemesFolder",
+    "environmentState",
+    "saveEnvironment",
+    "removeEnvironment",
+    "readShellEnvironment",
+    "importEnvironment",
+  ]);
+  contextBridge.exposeInMainWorld("desktop", {
+    ...Object.fromEntries(Object.entries(desktop).filter(([key]) => !settingsOnly.has(key))),
+    sounds: {
+      list: () => desktop.sounds.list(),
+      read: (sound: SoundRequest) => desktop.sounds.read(sound),
+      onChange: (callback: () => void) => desktop.sounds.onChange(callback),
+    },
+    settingsWindow: {
+      open: (...args: Parameters<NonNullable<DesktopApi["settingsWindow"]>["open"]>) =>
+        desktop.settingsWindow.open(...args),
+      onClose: (callback: () => void) => desktop.settingsWindow.onClose(callback),
+      onConfigLaunchers: (callback: () => void) =>
+        desktop.settingsWindow.onConfigLaunchers(callback),
+    },
+  });
+}

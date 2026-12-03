@@ -242,6 +242,60 @@ describe("close finished agents", () => {
     expect(h.orchestration.reviews.view("child-2")?.reason).toBe("missing verdict");
   });
 
+  it("resumes an author after automatic reviewer Close releases the shared checkout", async () => {
+    const h = fixture();
+    const author = await h.loop();
+    const closeStarted = Promise.withResolvers<undefined>();
+    const releaseClose = Promise.withResolvers<undefined>();
+    const launch = h.host.launch.getMockImplementation();
+    if (!launch) throw new Error("Missing fixture launcher");
+    let checkoutHeld = false;
+    h.host.close.mockImplementation(async (id) => {
+      checkoutHeld = true;
+      closeStarted.resolve(undefined);
+      await releaseClose.promise;
+      checkoutHeld = false;
+      h.rows.delete(id);
+      h.orchestration.removed(id);
+      return true;
+    });
+    h.host.launch.mockImplementation((...args) => {
+      if (checkoutHeld) throw new Error("Checkout is held by reviewer Close");
+      return launch(...args);
+    });
+    // Give the eligible reviewer Close the checkout while resume saves intent.
+    Object.assign(h.host, { saveHandoffs: () => closeStarted.promise });
+    try {
+      h.report("child-2", {
+        verdict: "findings",
+        findings: [{ file: "a.ts", line: 1, summary: "Bug", scenario: "Zero" }],
+      });
+      h.exit("child-2");
+      await h.sync();
+      expect(checkoutHeld).toBe(true);
+      expect(h.host.launch).toHaveBeenCalledTimes(2);
+      expect(h.orchestration.reviews.view(author)).toMatchObject({
+        phase: "fixing",
+        waiting: true,
+      });
+      releaseClose.resolve(undefined);
+      await h.sync();
+      expect(h.host.launch).toHaveBeenCalledTimes(3);
+      expect(h.host.launch.mock.lastCall?.[6]?.resume).toEqual({
+        id: author,
+        conversationId: "conversation",
+      });
+      expect(h.orchestration.reviews.view(author)).toMatchObject({
+        phase: "fixing",
+        waiting: false,
+      });
+    } finally {
+      releaseClose.resolve(undefined);
+      await h.sync();
+      h.orchestration.disposeUnreadChildren();
+    }
+  });
+
   it.each(["building", "reviewing", "fixing", "waiting-on-parent", "clean", "escalated"] as const)(
     "protects resumable author phase %s",
     async (phase) => {

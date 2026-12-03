@@ -120,3 +120,33 @@ test("container is the fallback anchor", () => {
   expect(open.mock.calls[0]?.[0].anchor).toBe(container);
   off();
 });
+
+test("Settings copies the captured recipe selection without an application menu", async () => {
+  const container = document.createElement("div");
+  const open = vi.fn<(menu: TerminalContextMenu) => void>();
+  const copyRecipeSelection = vi.fn(() => Promise.resolve());
+  let session = "first";
+  let selection = "selected recipe output";
+  const terminal = {
+    modes: { mouseTrackingMode: "none" as const },
+    textarea: undefined,
+    getSelection: () => selection,
+    selectAll: vi.fn(),
+    clear: vi.fn(),
+    focus: vi.fn(),
+  };
+  const off = terminalContextMenu(container, terminal, () => session, open, {
+    copyRecipeSelection,
+  });
+  container.dispatchEvent(new MouseEvent("contextmenu", { button: 2 }));
+  const menu = open.mock.calls[0]?.[0];
+  selection = "";
+  await menu?.copy?.();
+  session = "second";
+  await menu?.copy?.();
+  expect(copyRecipeSelection).toHaveBeenCalledExactlyOnceWith("first", "selected recipe output");
+  session = "first";
+  copyRecipeSelection.mockRejectedValueOnce(new Error("Detached terminal"));
+  await expect(menu?.copy?.()).resolves.toBeUndefined();
+  off();
+});

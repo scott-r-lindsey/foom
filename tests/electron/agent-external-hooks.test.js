@@ -6,7 +6,14 @@ const { mkdir, mkdtemp, readFile, writeFile, copyFile, chmod } = require("node:f
 const { tmpdir } = require("node:os");
 const { gitSync } = require("../helpers/git.js");
 const { deadline, expect } = require("./test-policy.js");
-const { boardPage, launchApp, removeAfterApps, stopSession, quitAndWait } = require("./harness.js");
+const {
+  evaluateSettings,
+  boardPage,
+  launchApp,
+  removeAfterApps,
+  stopSession,
+  quitAndWait,
+} = require("./harness.js");
 
 test("a user-authored code extension reports external hooks through the CLI and resumes on close", {
   timeout: deadline(60000),
@@ -91,7 +98,7 @@ console.log('Extension ready');`,
     path.join(home, ".foom/config/agents/foom-test-agent.json"),
     JSON.stringify(manifest),
   );
-  await page.evaluate(async () => {
+  await evaluateSettings(page, async () => {
     const { settings } = await window.desktop.setupState();
     await window.desktop.saveSetup({ agents: { ...settings.agents, "foom-test-agent": true } });
   });

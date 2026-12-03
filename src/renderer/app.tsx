@@ -1,3 +1,5 @@
+import { ConfigThemeLauncherContext } from "./preflight/custom-theme-hint";
+import type { SettingsSection } from "../shared/settings-window";
 import type { BoardSource } from "./board/board-source.d";
 import { attachTerminalSelectionBuffer } from "./terminal/middle-click";
 import { restoreBoardFocus } from "./board/focus-restore";
@@ -14,7 +16,7 @@ import { Board } from "./board/board-view";
 import { createSampleSource } from "./board/sample-board-source";
 import { createAppSource } from "./board/live-board-source";
 import { Preflight } from "./preflight/preflight-view";
-import { SettingsStoppingDialog, useSettingsExit } from "./preflight/use-settings-exit";
+import { SettingsStoppingDialog } from "./preflight/use-settings-exit";
 import { createSetupSource } from "./preflight/setup-source";
 
 function showConfirmationScrim(element: HTMLDivElement | null): void {
@@ -23,7 +25,7 @@ function showConfirmationScrim(element: HTMLDivElement | null): void {
 
 /**
  * Preflight runs until setup is complete; later changes live in Settings.
- * Once mounted, the board stays mounted underneath so its shell keeps running.
+ * The board remains active while the independently owned Settings window is open.
  */
 export function App() {
   const [source] = useState(() =>
@@ -86,28 +88,24 @@ function AppContents({ source }: { source: BoardSource }) {
       showing = visible;
     });
   }, [source]);
-  const [setup] = useState(() => createSetupSource(source.createHostView, source.closeHostSession));
+  const [setup] = useState(() =>
+    createSetupSource(source.createHostView, source.closeHostSession, "preflight"),
+  );
   useEffect(() => () => setup.installs?.dispose(), [setup]);
   const [art, setArt] = useState<ActiveThemeBitmaps>();
   useEffect(() => attachInterfaceTheme(setup, undefined, undefined, setArt), [setup]);
   useEffect(() => attachTerminalSelectionBuffer(setup), [setup]);
   const [state, setState] = useState<SetupState>();
   const [preflight, setPreflight] = useState(false);
-  const [settings, setSettings] = useState(false);
-  const settingsExit = useSettingsExit(setup.installs);
-  const closeSettings = (proceed?: () => void) => {
-    if (!settings) {
-      proceed?.();
-      return;
-    }
-    settingsExit.leave(() => {
-      setSettings(false);
-      proceed?.();
-    });
-  };
-  const [section, setSection] = useState<{ name?: "config" | "hosts"; version: number }>({
-    version: 0,
-  });
+  const settingsOpenerRef = useRef<Element | null>(null);
+  useEffect(
+    () =>
+      window.desktop.settingsWindow?.onClose(() => {
+        restoreBoardFocus(settingsOpenerRef.current);
+        settingsOpenerRef.current = null;
+      }),
+    [],
+  );
   const [board, setBoard] = useState(false);
   useEffect(() => {
     setup.state().then(
@@ -123,15 +121,6 @@ function AppContents({ source }: { source: BoardSource }) {
       },
     );
   }, [setup]);
-  const reopen = async (name?: "config" | "hosts") => {
-    setSection((current) => ({ ...(name ? { name } : {}), version: current.version + 1 }));
-    try {
-      setState(await setup.state());
-      setSettings(true);
-    } catch {
-      setActionError(true);
-    }
-  };
   return (
     <>
       {about && (
@@ -176,33 +165,99 @@ function AppContents({ source }: { source: BoardSource }) {
           art={art}
           source={source}
           soundSetup={setup}
+          onConfigLaunchers={window.desktop.settingsWindow?.onConfigLaunchers}
+          updateSource={setup}
           inactive={preflight}
           onSettings={(name) => {
-            if (!settings) void reopen(name);
-            else if (name) void reopen(name);
-            else closeSettings();
+            settingsOpenerRef.current = document.activeElement;
+            void window.desktop.settingsWindow?.open(name).catch(() => {
+              setActionError(true);
+            });
           }}
-          onCloseSettings={closeSettings}
-          settingsView={
-            settings && state ? (
-              <Preflight
-                key={section.version}
-                source={setup}
-                initial={state}
-                settingsMode
-                {...(section.name ? { initialSection: section.name } : {})}
-                onLaunched={setState}
-                onClose={() => {
-                  closeSettings();
-                }}
-              />
-            ) : undefined
-          }
         />
       )}
-      {settingsExit.dialog}
       <SettingsStoppingDialog />
       {scrim.visible && (
+        <div
+          className="board-confirmation-scrim"
+          aria-hidden="true"
+          popover="manual"
+          ref={showConfirmationScrim}
+        />
+      )}
+    </>
+  );
+}
+
+export function SettingsApp() {
+  const [setup] = useState(() => {
+    const terminals = createAppSource();
+    return createSetupSource(terminals.createHostView, terminals.closeHostSession);
+  });
+  const [state, setState] = useState<SetupState>();
+  const [section, setSection] = useState<{ name: SettingsSection; sequence: number }>();
+  const [scrim, setScrim] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  useEffect(() => () => setup.installs?.dispose(), [setup]);
+  useEffect(() => attachInterfaceTheme(setup), [setup]);
+  useEffect(() => attachTerminalSelectionBuffer(setup), [setup]);
+  useEffect(() => window.desktop.confirmations.onScrim?.(setScrim), []);
+  useEffect(() => {
+    const api = window.desktop.settingsWindow;
+    if (!api) return;
+    const off = api.onSection((name) => {
+      setSection((current) => ({ name, sequence: (current?.sequence ?? 0) + 1 }));
+    });
+    void Promise.all([setup.state(), api.section()]).then(
+      ([initial, route]) => {
+        setState(initial);
+        setSection((current) => current ?? { name: route, sequence: 0 });
+      },
+      () => {
+        setFailure("Unable to open Settings.");
+      },
+    );
+    return off;
+  }, [setup]);
+  return (
+    <>
+      {state && section && (
+        <ConfigThemeLauncherContext
+          value={() => {
+            void window.desktop.settingsWindow?.openConfigLaunchers().catch(() => {
+              setFailure("Unable to open the Foom config panel.");
+            });
+          }}
+        >
+          <Preflight
+            source={setup}
+            initial={state}
+            settingsMode
+            initialSection={section.name}
+            sectionSequence={section.sequence}
+            onEditsFlush={window.desktop.settingsWindow?.onEditsFlush}
+            rememberSection={(name) => {
+              void window.desktop.settingsWindow?.rememberSection(name).catch(() => undefined);
+            }}
+            onLaunched={setState}
+            onClose={() => {
+              void window.desktop.settingsWindow?.close().catch(() => {
+                setFailure("Unable to close Settings.");
+              });
+            }}
+          />
+        </ConfigThemeLauncherContext>
+      )}
+      {failure && (
+        <ActionError
+          message={failure}
+          close={() => {
+            setFailure(undefined);
+          }}
+        />
+      )}
+      <SettingsStoppingDialog />
+      {scrim && (
         <div
           className="board-confirmation-scrim"
           aria-hidden="true"

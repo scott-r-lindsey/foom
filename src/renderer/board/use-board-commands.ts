@@ -12,8 +12,7 @@ export function useBoardCommands({
   selected,
   open,
   onSettings,
-  onCloseSettings,
-  settingsOpen,
+  overlayOpen,
   tileAction,
   changeLayout,
   layoutRef,
@@ -30,31 +29,20 @@ export function useBoardCommands({
     () =>
       source.subscribeCommands?.((command) => {
         if (inactive || command === "about") return;
-        const leave = (proceed: () => void) => {
-          if (onCloseSettings) onCloseSettings(proceed);
-          else proceed();
-        };
         if (command.startsWith("via-")) {
           void runSidebarCommand({ kind: "config-launch", run: command.slice(4) });
         } else if (command === "manual") {
-          leave(() => {
-            setLogOpen(false);
-          });
+          setLogOpen(false);
         } else if (command === "toggle-sidebar") {
           toggleSidebarRef.current?.();
         } else if (command === "action-log") {
-          if (source.actionLog) {
-            leave(() => {
-              setLogOpen(true);
-            });
-          }
+          if (source.actionLog) setLogOpen(true);
         } else if (command === "settings") {
-          setLogOpen(false);
           onSettings?.();
         } else if (
           command === "add-repository" ||
           (command === "new-worktree" &&
-            !settingsOpen &&
+            !overlayOpen &&
             // The focused tile's repository, else the sidebar's top one; else add one.
             !newWorktreeRef.current?.(
               focusedRow && !focusedRow.home && !focusedRow.config
@@ -71,7 +59,7 @@ export function useBoardCommands({
         } else if (command === "next-waiting") {
           const next = nextWaiting(source.getSnapshot());
           if (next) open(next, true);
-        } else if (!settingsOpen) {
+        } else if (!overlayOpen) {
           const current = layoutRef.current;
           if (command === "tidy-tiles") {
             changeLayout(tidyTiles(current));
@@ -133,8 +121,7 @@ export function useBoardCommands({
       selected,
       open,
       onSettings,
-      onCloseSettings,
-      settingsOpen,
+      overlayOpen,
       tileAction,
       changeLayout,
       layoutRef,

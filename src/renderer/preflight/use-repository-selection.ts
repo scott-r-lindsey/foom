@@ -1,6 +1,7 @@
 import { useRepositoriesView, useViewState } from "../data/view-hooks";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Repository } from "../../shared/worktrees";
+import type { RepositoryUpdate } from "../../shared/setup";
 import { useBackgroundErrors } from "../board/error-presentation";
 import type { SetupSource } from "./setup-source.d";
 import type { CodeSelection, Scanning } from "./repository-picker";
@@ -9,15 +10,25 @@ import { message } from "./message";
 
 const EMPTY_REPOSITORIES: readonly Repository[] = [];
 export function useRepositorySelection(
-  source: Pick<SetupSource, "repositories" | "scan" | "apply" | "views">,
+  source: Pick<SetupSource, "repositories" | "scan" | "apply" | "editRepositories" | "views">,
   settingsMode: boolean,
   setError: (error: string | undefined) => void,
 ) {
   const query = useRepositoriesView(source, () => source.repositories());
   const [repositories, setRepositories] = useViewState(query, EMPTY_REPOSITORIES);
-  const [code, setCode] = useState<CodeSelection>();
+  const [selection, setSelection] = useState<CodeSelection>();
+  const code = useMemo(() => {
+    if (!settingsMode || !selection) return selection;
+    const added = new Set(repositories.map((repo) => repo.path));
+    return {
+      scan: selection.scan,
+      selected: new Set(
+        selection.scan.repositories.filter((repo) => added.has(repo.path)).map((repo) => repo.path),
+      ),
+    };
+  }, [repositories, selection, settingsMode]);
   const [codeScanning, setCodeScanning] = useState<Scanning>();
-  const [applying, setApplying] = useState(false);
+  const [writes, setWrites] = useState(0);
   const { report: reportFailure, clear } = useBackgroundErrors();
   useEffect(() => {
     if (query.isError) reportFailure("setup-repositories", "Unable to load repositories.");
@@ -33,11 +44,9 @@ export function useRepositorySelection(
       .then(
         (result) => {
           if (result)
-            setCode({
+            setSelection({
               scan: result,
-              selected: settingsMode
-                ? new Set(result.repositories.filter((repo) => repo.added).map((repo) => repo.path))
-                : defaultSelection(result),
+              selected: defaultSelection(result),
             });
         },
         (caught: unknown) => {
@@ -48,22 +57,11 @@ export function useRepositorySelection(
         setCodeScanning(undefined);
       });
   };
-  const applySelection = async (selection: CodeSelection) => {
-    setApplying(true);
+  const saveSelection = async (write: () => Promise<RepositoryUpdate>) => {
+    setWrites((count) => count + 1);
     setError(undefined);
-    const restoreSelection = (added: readonly Repository[]) => {
-      if (settingsMode)
-        setCode({
-          ...selection,
-          selected: new Set(
-            selection.scan.repositories
-              .filter((repo) => added.some((entry) => entry.path === repo.path))
-              .map((repo) => repo.path),
-          ),
-        });
-    };
     try {
-      const update = await source.apply([...selection.selected]);
+      const update = await write();
       setRepositories(update.repositories);
       if (update.failures.length) {
         setError(
@@ -74,7 +72,6 @@ export function useRepositorySelection(
             ? "Git is unavailable. Install Git and recheck on Go / no-go."
             : "Unable to update repositories.",
         );
-        restoreSelection(update.repositories);
         return update.failures.every(
           (failure) =>
             failure.message === "Git is unavailable. Install Git and recheck on Go / no-go.",
@@ -83,22 +80,30 @@ export function useRepositorySelection(
       return true;
     } catch (caught) {
       setError(message(caught));
-      restoreSelection(repositories);
       return false;
     } finally {
-      setApplying(false);
+      setWrites((count) => count - 1);
     }
   };
-  const selectRepositories = (selection: CodeSelection) => {
-    setCode(selection);
-    if (settingsMode) void applySelection(selection);
+  const applySelection = (selection: CodeSelection) =>
+    saveSelection(() => source.apply([...selection.selected]));
+  const selectRepositories = (
+    selection: CodeSelection,
+    paths: readonly string[],
+    registered: boolean,
+  ) => {
+    if (!settingsMode) setSelection(selection);
+    else {
+      const edit = source.editRepositories;
+      if (edit) void saveSelection(() => edit(paths, registered));
+    }
   };
 
   return {
     repositories,
     code,
     codeScanning,
-    applying,
+    applying: writes > 0,
     scanCode,
     applySelection,
     selectRepositories,

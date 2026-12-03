@@ -304,6 +304,36 @@ test("reports a Settings recipe from admission through exit even before create i
   child.emit("message", { type: "exit", id: regular, code: 0 });
 });
 
+test("local recipe removal waits for exit, shares in-flight removal and allows retry after stop fails", async () => {
+  const creating = client.create({ ...spec, settingsRecipe: true });
+  child.reply();
+  const id = await creating;
+
+  const failed = client.kill(id);
+  expect(child.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "stop", id }));
+  child.reply(undefined, { type: "error" });
+  await expect(failed).rejects.toThrow("operation failed");
+  expect(client.hasRunningSettingsRecipe).toBe(true);
+  expect(exited).not.toHaveBeenCalled();
+
+  child.postMessage.mockClear();
+  const removing = [client.kill(id), client.kill(id)];
+  expect(child.postMessage).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ type: "stop", id }),
+  );
+  child.emit("message", { type: "exit", id, code: 129 });
+  expect(exited).toHaveBeenCalledExactlyOnceWith(id, 129);
+  expect(client.hasRunningSettingsRecipe).toBe(false);
+  child.reply(undefined, { signaled: true });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(child.postMessage).toHaveBeenCalledTimes(2);
+  expect(child.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "kill", id }));
+  child.reply();
+  await Promise.all(removing);
+  await client.kill(id);
+  expect(child.postMessage).toHaveBeenCalledTimes(2);
+});
+
 test("confirmed shutdown blocks new terminals, waits for the host and permits retry after failure", async () => {
   const id = await create();
   expect(client.runningCount).toBe(1);
