@@ -1,7 +1,8 @@
 import type { PluginSetupProgress } from "../../../../src/shared/confirmation";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import type { BrowserWindow, Session, BrowserWindowConstructorOptions } from "electron";
+import { BrowserWindow } from "electron";
+import type { Session, BrowserWindowConstructorOptions } from "electron";
 import { resolveInterfaceTheme } from "../../../../src/shared/interface-themes";
 const mock = vi.hoisted(() => ({
   copy: vi.fn<() => Promise<void>>().mockResolvedValue(),
@@ -39,6 +40,7 @@ class FakeWindow extends EventEmitter {
     this.bounds = bounds;
   });
   getBounds = vi.fn(() => this.bounds);
+  getContentBounds = vi.fn(() => this.bounds);
   setBackgroundColor = vi.fn();
   show = vi.fn();
   restore = vi.fn();
@@ -1996,6 +1998,70 @@ test("an explicitly opened queue fails closed when its trusted page never become
   expect(await result).toBe(false);
   expect(window().show).not.toHaveBeenCalled();
   dialog.dispose();
+});
+
+test("moving the visible queue releases the former board and revokes decision readiness", async () => {
+  vi.useFakeTimers();
+  const approve = vi.fn();
+  const presented = vi.fn();
+  const row = {
+    kind: "Background" as const,
+    origin: "Fixture",
+    repeats: 1,
+    request: { ...content, id: "row", presented: true, theme },
+  };
+  const second = new BrowserWindow();
+  const secondMock = window();
+  secondMock.getContentBounds.mockReturnValue(parent.getContentBounds());
+  const dialog = setup();
+  // Identical bounds still require a new decision delay when the owner changes.
+  const result = dialog.request({
+    title: "Approvals",
+    accept: "Approve",
+    approvalFeed: {
+      current: () => [row],
+      subscribe: () => () => {},
+      answer: approve,
+      presented,
+    },
+  });
+  dialog.openApprovals();
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(parent.webContents.listenerCount("before-input-event")).toBe(1);
+  expect(parent.webContents.send).toHaveBeenLastCalledWith("confirmation:scrim", true);
+  parent.webContents.send.mockClear();
+  parent.webContents.emit("did-finish-load");
+  expect(parent.webContents.send.mock.calls).toEqual([["confirmation:scrim", true]]);
+  dialog.openApprovals(second);
+  expect(mock.windows).toHaveLength(2);
+  expect(window().setParentWindow).toHaveBeenLastCalledWith(second);
+  expect(parent.webContents.listenerCount("before-input-event")).toBe(0);
+  expect(parent.webContents.send).toHaveBeenLastCalledWith("confirmation:scrim", false);
+  expect(secondMock.webContents.listenerCount("before-input-event")).toBe(1);
+  expect(secondMock.webContents.send).toHaveBeenLastCalledWith("confirmation:scrim", true);
+  parent.webContents.send.mockClear();
+  parent.webContents.emit("did-finish-load");
+  expect(parent.webContents.send).not.toHaveBeenCalled();
+  secondMock.webContents.send.mockClear();
+  secondMock.webContents.emit("render-process-gone");
+  secondMock.webContents.emit("did-finish-load");
+  expect(secondMock.webContents.send.mock.calls).toEqual([["confirmation:scrim", true]]);
+  parent.emit("closed");
+  expect(dialog.isDisposed).toBe(false);
+  answer("row", true);
+  expect(approve).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(900);
+  answer("row", true);
+  expect(approve).toHaveBeenCalledWith("row", true);
+  second.emit("closed");
+  expect(dialog.isDisposed).toBe(true);
+  expect(secondMock.webContents.listenerCount("before-input-event")).toBe(0);
+  expect(secondMock.webContents.send).toHaveBeenLastCalledWith("confirmation:scrim", false);
+  secondMock.webContents.send.mockClear();
+  secondMock.webContents.emit("did-finish-load");
+  expect(secondMock.webContents.send).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(0);
+  await expect(result).resolves.toBe(false);
 });
 
 test("dispatcher elevation accepts only a unique selection displayed by the trusted dialog", async () => {

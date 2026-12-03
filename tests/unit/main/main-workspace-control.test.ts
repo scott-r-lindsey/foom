@@ -151,7 +151,7 @@ test("control startup publishes private discovery and binds trusted pairing call
     mock.window.isFocused.mockReturnValue(false);
     second.isFocused = vi.fn(() => true);
     await pairing?.approve("/repo", "NEXT1234", new AbortController().signal, Date.now() + 60000);
-    expect(mock.confirmParent).toHaveBeenLastCalledWith(mock.instances[0]);
+    expect(mock.confirmParent).toHaveBeenLastCalledWith(second);
     mock.readyEvents.get("closed")?.();
     const cancelled = new AbortController();
     cancelled.abort();
@@ -195,7 +195,7 @@ test("routes output, evidence and shell state into app-owned workspace", async (
   expect(mock.workspace.shellState).toHaveBeenCalledWith("t1", "ready");
 });
 
-test("the one app-wide approval window keeps its anchor across actors and focus changes", async () => {
+test("a new queue presentation prefers the focused board, then the requesting board", async () => {
   await start();
   await newWindow();
   const firstBoard = mock.instances[0];
@@ -217,19 +217,30 @@ test("the one app-wide approval window keeps its anchor across actors and focus 
         resolve = answer;
       }),
   );
-  const first = request(content("one"), new AbortController().signal);
+  const initial = request(content("one"), new AbortController().signal);
   expect(mock.confirmParent).toHaveBeenLastCalledWith(second);
+  await invokeWindow(0, "approval:open");
+  expect(mock.openApprovals).toHaveBeenLastCalledWith(firstBoard);
+  await invokeWindow(1, "approval:open");
+  expect(mock.openApprovals).toHaveBeenLastCalledWith(second);
+  resolve({ response: 0 });
+  await initial;
   second.isFocused = vi.fn(() => false);
   mock.window.isFocused.mockReturnValue(true);
-  mock.message.mockResolvedValueOnce({ response: 1 });
-  await request(content("two"), new AbortController().signal);
+  const fromSecond = {
+    ...content("two"),
+    approval: { kind: "Worktree removal" as const, origin: "second board", windowId: second.id },
+  };
+  await request(fromSecond, new AbortController().signal);
+  expect(mock.confirmParent).toHaveBeenLastCalledWith(firstBoard);
+  mock.window.isFocused.mockReturnValue(false);
+  await request(fromSecond, new AbortController().signal);
   expect(mock.confirmParent).toHaveBeenLastCalledWith(second);
-  await request(content("foreign", "other"), new AbortController().signal);
-  expect(mock.confirmParent).toHaveBeenLastCalledWith(second);
-  resolve({ response: 1 });
-  await first;
-  // The app-wide window keeps its anchor even as requests or actors change.
-  await request(content("fresh"), new AbortController().signal);
+  await invokeWindow(1, "windows:sync", ["t1"]);
+  await request(
+    content("three", JSON.stringify(["t1", "generation"])),
+    new AbortController().signal,
+  );
   expect(mock.confirmParent).toHaveBeenLastCalledWith(second);
 });
 

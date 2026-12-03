@@ -84,7 +84,7 @@ export interface DialogContent {
   approvalFeed?: ApprovalFeed;
   approvals?: readonly ApprovalRow[];
   /** Main-owned attribution and semantic identity, stripped before rendering. */
-  approval?: { kind: ApprovalKind; origin: string; key?: string };
+  approval?: { kind: ApprovalKind; origin: string; key?: string; windowId?: number };
   /** Main-only lifecycle; stripped before rendering. */
   pluginFeed?: PluginSetupFeed;
   pluginSetup?: PluginSetupProgress;

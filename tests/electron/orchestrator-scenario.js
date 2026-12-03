@@ -2556,6 +2556,10 @@ process.stdout.write("FOOM_AGENT_READY`,
     }
 
     if (phase === "cleanup") {
+      const hideApprovals = async () => {
+        await confirmation.getByRole("button", { name: "Hide", exact: true }).click();
+        await expect(page.locator(".board-confirmation-scrim")).toHaveCount(0);
+      };
       // Both transports exercise profile opt-in, real Git proofs and automatic completion.
       // Keep an unrelated review pending: automatic policy must not wait behind it
       // or treat that queue's existing consent as its own approval.
@@ -2565,6 +2569,7 @@ process.stdout.write("FOOM_AGENT_READY`,
       });
       assert.equal(pendingReview.body.result.status, "pending_confirmation");
       await expect(confirmation.locator(".approval-row")).toHaveCount(1);
+      await hideApprovals();
       const remote = path.join(root, "remote.git");
       git("clone", "--bare", repo, remote);
       git("remote", "add", "origin", remote);
@@ -2658,6 +2663,7 @@ process.stdout.write("FOOM_AGENT_READY`,
             ).body.result.status,
         )
         .toBe("succeeded");
+      await hideApprovals();
       const view = await openSettingsScreen(page, "general");
       const toggle = view.getByRole("checkbox", { name: "Auto-remove merged worktrees" });
       await expect(toggle).toBeChecked();

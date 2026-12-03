@@ -771,17 +771,24 @@ test("main-generated window arguments scope metadata without exposing paths", as
   }
 });
 
-test("scrim notifications carry only validated visibility and unsubscribe", async () => {
-  const api = await bridge();
+test("scrim subscriptions replay validated visibility received before the renderer subscribes", async () => {
+  const api = await bridge(true);
+  const listener = mock.on.mock.calls.find(([channel]) => channel === "confirmation:scrim")?.[1];
+  listener?.({}, true);
+  listener?.({}, { title: "untrusted" });
   const receive = vi.fn();
   const off = api.confirmations.onScrim?.(receive);
-  const listener = mock.on.mock.calls.at(-1)?.[1];
-  listener?.({}, true);
+  expect(receive.mock.calls).toEqual([[true]]);
   listener?.({}, false);
   listener?.({}, { title: "untrusted" });
   expect(receive.mock.calls).toEqual([[true], [false]]);
   off?.();
-  expect(mock.removeListener).toHaveBeenCalledWith("confirmation:scrim", listener);
+  listener?.({}, true);
+  listener?.({}, false);
+  expect(receive.mock.calls).toEqual([[true], [false]]);
+  api.confirmations.onScrim?.(receive);
+  expect(receive).toHaveBeenLastCalledWith(false);
+  expect(receive).toHaveBeenCalledTimes(3);
 });
 test("Foom config calls pass fixed channels and status events are validated", async () => {
   const api = await bridge();

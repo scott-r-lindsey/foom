@@ -221,7 +221,7 @@ export async function buildWindow(
   });
   ipc.handle("approval:open", (_event, ...args) => {
     if (args.length) throw new Error("Invalid approval open request");
-    wiring.openApprovals();
+    wiring.openApprovals(window);
   });
   window.once("closed", () => {
     unsubscribeApprovals();
@@ -277,7 +277,10 @@ export async function buildWindow(
     (id) => wiring.terminals.owns(id) && maySeeTerminal(id),
     (content) =>
       content.approval
-        ? wiring.requestTrusted(content, new AbortController().signal)
+        ? wiring.requestTrusted(
+            { ...content, approval: { ...content.approval, windowId: window.id } },
+            new AbortController().signal,
+          )
         : confirmations.request(content),
     ipc,
     () => [...previewHost.registry.records.values()],

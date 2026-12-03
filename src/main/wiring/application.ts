@@ -311,22 +311,19 @@ export function runApplication() {
       nativeTheme.shouldUseDarkColors,
       themes.snapshot(),
     );
-  const approvals = new Approvals(async (content, signal) => {
+  const approvals = new Approvals(async (content, signal, source) => {
     const entry =
       [...windows.values()].find(({ window }) => window.isFocused()) ??
+      (source?.windowId === undefined ? undefined : windows.get(source.windowId)) ??
       windows.values().next().value;
-    if (!entry) return Promise.resolve(false);
-    if (!approvalDialog) {
-      const current = new TrustedDialog(
+    if (!entry) return false;
+    if (!approvalDialog || approvalDialog.isDisposed)
+      approvalDialog = new TrustedDialog(
         entry.window,
         session.fromPartition("confirmation"),
         approvalTheme,
       );
-      approvalDialog = current;
-      entry.window.once("closed", () => {
-        if (approvalDialog === current) approvalDialog = undefined;
-      });
-    }
+    else approvalDialog.setApprovalParent(entry.window);
     return approvalDialog.request(content, signal);
   }, approvalTheme);
   /** All boards share one main-owned queue, regardless of the requesting window. */
@@ -345,11 +342,13 @@ export function runApplication() {
         /* Background cleanup has no agent principal. */
       }
       const terminal = workspace.snapshot().terminals.find((row) => row.id === actor);
+      const windowId = terminal && views.owner(terminal.id);
       origin = {
         kind: "Worktree removal",
         origin: terminal
           ? `${builtinAgent(terminal.agent)?.name ?? terminal.agent} · Tile/session ${terminal.id} · ${terminal.repository}`
           : "Background cleanup",
+        ...(windowId === undefined ? {} : { windowId }),
       };
     }
     if (!origin)
@@ -660,7 +659,9 @@ export function runApplication() {
       return quitting;
     },
     approvals,
-    openApprovals: () => approvalDialog?.openApprovals(),
+    openApprovals: (window: BrowserWindow) => {
+      if (approvals.feed.current().length) approvalDialog?.openApprovals(window);
+    },
     refreshApprovals: () => approvalDialog?.refresh(),
     reportOwnerCloseFailure,
     requestApprovalOutcome,
