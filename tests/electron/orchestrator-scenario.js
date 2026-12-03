@@ -244,7 +244,9 @@ process.stdout.write("FOOM_AGENT_READY`,
       await native.dispose();
     }
     await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(2);
-    await page.evaluate(() => window.desktop.saveSetup({ interfaceTheme: "eclipse-dark" }));
+    await evaluateSettings(page, () =>
+      window.desktop.saveSetup({ interfaceTheme: "eclipse-dark" }),
+    );
   }
   if (compactCleanup) {
     await app.evaluate(({ BrowserWindow }) => {

@@ -79,27 +79,17 @@ process.stdout.write("FOOM_AGENT_READY`,
   };
   const app = await launch();
   const page = await boardPage(app);
-  if (capture) {
-    await sizeTileBoard(app, page, 1500, 950);
-    const native = await app.browserWindow(page);
-    try {
-      await native.evaluate((window) => window.center());
-    } finally {
-      await native.dispose();
-    }
-    await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(2);
-    await page.evaluate(() => window.desktop.saveSetup({ interfaceTheme: "eclipse-light" }));
-  }
   await app.evaluate(({ dialog }, directory) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
   }, source);
   await evaluateSettings(
     page,
-    async (paths) => {
+    async ({ paths, capture }) => {
+      if (capture) await window.desktop.saveSetup({ interfaceTheme: "eclipse-light" });
       await window.desktop.scanCode("dispatcher-fixture", null, () => {});
       await window.desktop.editRepositories(paths, true);
     },
-    [projects.billing, projects.ledger, projects.tools],
+    { paths: [projects.billing, projects.ledger, projects.tools], capture },
   );
   await app.evaluate(({ dialog }, checkout) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [checkout] });
@@ -108,6 +98,24 @@ process.stdout.write("FOOM_AGENT_READY`,
     await page.evaluate(async () => (await window.desktop.addRepository())?.path),
     projects.infra,
   );
+  if (capture) {
+    // Apply the capture geometry after Settings and repository setup have finished.
+    await sizeTileBoard(app, page, 1500, 950);
+    // Centering on the default Xvfb screen shrinks the board into its narrow layout.
+    const fitsDisplay = await page.evaluate(
+      () => screen.availWidth >= outerWidth && screen.availHeight >= outerHeight,
+    );
+    if (fitsDisplay) {
+      const native = await app.browserWindow(page);
+      try {
+        await native.evaluate((window) => window.center());
+      } finally {
+        await native.dispose();
+      }
+    }
+    await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(2);
+    await expect(page.getByRole("button", { name: "Collapse sidebar", exact: true })).toBeVisible();
+  }
   const section = page.getByRole("treeitem", { name: `Source directory ${source}`, exact: true });
   const sourceName = section.getByRole("button", { name: source, exact: true });
   await expect(sourceName).toHaveAttribute("title", source);
