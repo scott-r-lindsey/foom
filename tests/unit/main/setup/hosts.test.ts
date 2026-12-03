@@ -2273,10 +2273,10 @@ test("rename is profile-only, rejects collisions and preserves labels across fol
     hosts.action({ action: "rename", host: "missing", nickname: "Box" }),
   ).rejects.toThrow();
   await expect(
-    hosts.action({ action: "rename", host: "worker", nickname: "OTHER BOX" }),
+    hosts.action({ action: "rename", host: "worker", nickname: "ＯＴＨＥＲ BOX" }),
   ).rejects.toThrow("Name already used");
   await expect(
-    hosts.action({ action: "rename", host: "worker", nickname: "<x>" }),
+    hosts.action({ action: "rename", host: "worker", nickname: "a\u202eb" }),
   ).rejects.toThrow();
   const renamed = await hosts.action({ action: "rename", host: "worker", nickname: "Build box" });
   expect(renamed.hosts[0]).toMatchObject({ host: "worker", nickname: "Build box" });
@@ -2308,11 +2308,12 @@ test("a colliding nickname reset leaves the profile valid and survives reopening
   const directory = await mkdtemp(join(tmpdir(), "host-nickname-reset-"));
   const persisted = await SettingsStore.open(directory);
   const service = new Hosts(persisted, () => [], "0.1.0", run);
+  const nickname = "Build/gpu 👩🏽‍💻";
   try {
     await persisted.update({ setupComplete: true, hooks: false });
     for (const host of ["one.local", "two.local"])
       await service.action({ action: "add", host, codeFolder: "~/code" });
-    await service.action({ action: "rename", host: "one.local", nickname: "Build box" });
+    await service.action({ action: "rename", host: "one.local", nickname });
     await service.action({ action: "rename", host: "two.local", nickname: "ONE" });
     expect(registeredHosts(persisted.get().registeredHosts)).toBe(true);
     const before = await readFile(join(directory, "settings.json"), "utf8");
@@ -2326,7 +2327,7 @@ test("a colliding nickname reset leaves the profile valid and survives reopening
       setupComplete: true,
       hooks: false,
       registeredHosts: [
-        { host: "one.local", nickname: "Build box" },
+        { host: "one.local", nickname },
         { host: "two.local", nickname: "ONE" },
       ],
     });

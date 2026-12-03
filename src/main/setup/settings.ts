@@ -3,11 +3,14 @@ import { validThemeFolder } from "../../shared/theme-validation";
 import type { ThemeApproval } from "../../shared/theme-bitmap";
 import { parseAgentDefaults as parseStoredAgentDefaults } from "../../shared/providers/arguments";
 import { agentPermissionLevel } from "../../shared/agent-permission-arguments";
-import { hostAlias } from "../../shared/registered-hosts";
+import {
+  hostAlias,
+  recoverStoredHostNicknames,
+  registeredHosts,
+} from "../../shared/registered-hosts";
 import type { RegisteredHost } from "../../shared/registered-hosts.d";
 import type { AgentPermissionSettings } from "../../shared/agent-permissions";
 import { settingsChanged } from "../data/settings-changes";
-import { registeredHosts } from "../../shared/registered-hosts";
 import { parseForgeEnablement, parseForgeHosts } from "./forge-settings";
 import { legacyBypassIdentities } from "../agents/providers/bundled";
 import { DEFAULT_TERMINAL_FONT } from "../../shared/terminal-fonts";
@@ -355,6 +358,10 @@ export class SettingsStore {
             throw new Error("Invalid settings");
           kept["autoRemoveMergedWorktrees"] = autoRemove.length > 0;
         }
+        const storedHosts = kept["registeredHosts"];
+        const recoveredHosts = recoverStoredHostNicknames(storedHosts);
+        const recoveredHostNicknames = storedHosts !== recoveredHosts;
+        if (recoveredHostNicknames) kept["registeredHosts"] = recoveredHosts;
         const parsed = parseSettingsPatch(kept);
         store.settings = {
           ...DEFAULT_SETTINGS,
@@ -420,7 +427,7 @@ export class SettingsStore {
         delete original["inferenceTimeoutMs"];
         backup = JSON.stringify({ ...state, settings: original });
         droppedSourceDirectory = legacySource;
-        migrated ||= legacy || legacyAutoRemove || legacySource;
+        migrated ||= legacy || legacyAutoRemove || legacySource || recoveredHostNicknames;
       }
     } catch {
       // Defaults.

@@ -11,11 +11,23 @@ Each registration may have a profile-only nickname (#1027). Click its title in
 Settings → Hosts to edit; expanded editable titles show a pencil, while collapsed
 titles expand the row. Renaming remains available during remote checks; Save name or Enter commits, Cancel or Escape discards,
 and an empty name restores the default unless another host has claimed it as a
-nickname. A refused reset preserves the saved name and profile. Nicknames use 1–40 Unicode letters,
-numbers, spaces, dots, hyphens or underscores, without surrounding whitespace.
-A nickname must differ from every other registered host's display name ignoring
-case. Legacy registrations without nicknames remain valid, including duplicate
-short names. The default is the SSH hostname's first component, without the
+nickname. A refused reset preserves the saved name and profile. Nicknames accept
+visible Unicode letters, marks, numbers, punctuation, symbols and emoji, with
+single interior ASCII spaces. Names must contain 1–40 graphemes and at most 1,024
+UTF-16 code units. Controls, bidi controls, other format and default-ignorable
+characters, separators, private-use and unassigned code points are refused.
+ZWJ and emoji variation selectors are accepted within recognized emoji sequences.
+Main revalidates saved nicknames before displaying them, including in trusted
+confirmation text. On profile load, a nickname that fails character or length
+validation is dropped and the host uses its default name. If another host has
+claimed that name, Foom saves a numbered variant such as `worker (2)`. The
+registration, its observations, and other profile settings are preserved.
+
+New names must differ from every other registered host's display name after
+Unicode NFKC case folding. Profiles retain previously valid visible nicknames
+that used repeated spaces or that now collide under compatibility folding.
+Legacy registrations without nicknames remain valid, including duplicate short
+names. The default is the SSH hostname's first component, without the
 account or domain; IPv4 addresses retain all components. The full SSH selector
 remains visible and copyable on the card.
 
