@@ -225,6 +225,15 @@ function partial<T extends Record<string, Validator<unknown>>>(
 const validUpdateState: Validator<UpdateState> = shape({
   status: literal("idle", "checking", "available", "downloaded", "error"),
   runningAgents: count,
+  readyNotice: either(absent, literal(true)),
+  installedVersion: either(
+    absent,
+    (value): value is string =>
+      text(value) &&
+      /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}(?:-nightly\.\d{8}\+[a-f0-9]{7})?$/.exec(
+        value,
+      )?.[0] === value,
+  ),
 } satisfies Contract<UpdateState>);
 
 const interfaceColorFields = {
@@ -2583,7 +2592,9 @@ const desktop: DesktopApi = {
       forges: value.forges.map(({ host, status }) => ({ host, status })),
     };
   },
-  restartToUpdate: () => invokeVoid("setup:restart-update"),
+  restartToUpdate: () =>
+    navigator.userActivation.isActive ? invokeVoid("setup:restart-update") : Promise.resolve(),
+  dismissUpdateNotice: (notice) => invokeVoid("setup:dismiss-update-notice", notice),
   setupState: async () => {
     const value: unknown = await ipcRenderer.invoke("setup:state");
     if (!validSetupState(value)) throw new Error("Invalid setup response");
@@ -2628,7 +2639,9 @@ const desktop: DesktopApi = {
     reply("setup:apply-repositories", validRepositoryUpdate, selected),
   onSetupChange(callback) {
     const listener = (_event: IpcRendererEvent, state: unknown) => {
-      if (validSetupState(state)) callback(state);
+      if (!validSetupState(state)) return;
+      const clean = project(validSetupState, state);
+      if (validSetupState(clean)) callback(clean);
     };
     ipcRenderer.on("setup:changed", listener);
     return () => {

@@ -299,6 +299,10 @@ nested paths, string IIDs and project IDs. It declares:
   branch rules. Main pairs that evidence with the required context names and
   check-run app IDs. This allows the board and attention waits to account for
   required checks before they are reported.
+  With that policy, a bound query can also select `foomTestMergeCommit: potentialMergeCommit`
+  with its OID, two parent OIDs, and the same status rollup contexts. The query
+  supplies `mergeable` and the policy's `target.oid` to verify the selected commit.
+  Main reads a populated test merge rollup before considering the head rollup.
 
 The engine composes parsed GraphQL ASTs, assigning `pN` aliases and `$bN` branch
 variables. Only positive safe integer PR bindings become numeric AST nodes, including

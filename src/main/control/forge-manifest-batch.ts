@@ -16,28 +16,87 @@ import {
   reduceForgeChecks,
 } from "./forge-mapping";
 
-function selectsCheckPolicy(selection: SelectionSetNode | undefined): boolean {
+function selectsAliasedField(
+  selection: SelectionSetNode | undefined,
+  name: string,
+  alias: string,
+): boolean {
   return (
     selection?.selections.some((field) =>
       field.kind === Kind.INLINE_FRAGMENT
-        ? selectsCheckPolicy(field.selectionSet)
-        : field.kind === Kind.FIELD &&
-          field.name.value === "baseRef" &&
-          field.alias?.value === "foomRequiredCheckPolicy",
+        ? selectsAliasedField(field.selectionSet, name, alias)
+        : field.kind === Kind.FIELD && field.name.value === name && field.alias?.value === alias,
     ) ?? false
   );
+}
+
+function boundSelection(plan: ForgeBatchPlan): SelectionSetNode | undefined {
+  const operation = parse(plan.bound, { maxTokens: 4096 }).definitions[0];
+  const request =
+    operation?.kind === Kind.OPERATION_DEFINITION
+      ? operation.selectionSet.selections[0]
+      : undefined;
+  return request?.kind === Kind.FIELD ? request.selectionSet : undefined;
 }
 
 /** Older manifests keep their declared rollup semantics even on the same host. */
 export function readsRequiredCheckPolicy(manifest: ForgeManifest): boolean {
   const plan = manifest.operations.batchStatus;
   if (!plan || manifest.checks.meaning !== "required") return false;
-  const operation = parse(plan.bound, { maxTokens: 4096 }).definitions[0];
-  const request =
-    operation?.kind === Kind.OPERATION_DEFINITION
-      ? operation.selectionSet.selections[0]
-      : undefined;
-  return request?.kind === Kind.FIELD && selectsCheckPolicy(request.selectionSet);
+  return selectsAliasedField(boundSelection(plan), "baseRef", "foomRequiredCheckPolicy");
+}
+
+interface CheckSource {
+  value: unknown;
+  checks: ForgeCheckResult;
+  oid?: string;
+}
+
+/** GitHub uses the test merge commit's checks when it has reported status. */
+function githubCheckSource(
+  row: unknown,
+  head: string,
+  checks: ForgeCheckResult,
+): CheckSource | undefined {
+  const mergeable = forgeValue(row, ["mergeable"]);
+  const commit = forgeValue(row, ["foomTestMergeCommit"]);
+  if (commit === null && (mergeable === "MERGEABLE" || mergeable === "CONFLICTING"))
+    return { value: row, checks };
+  if (mergeable !== "MERGEABLE") return undefined;
+  const oid = forgeValue(commit, ["oid"]);
+  const parents = forgeValue(commit, ["parents", "nodes"]);
+  if (
+    typeof oid !== "string" ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(oid) ||
+    forgeValue(commit, ["parents", "totalCount"]) !== 2 ||
+    !Array.isArray(parents) ||
+    parents.length !== 2 ||
+    forgeValue(parents[1], ["oid"]) !== head
+  )
+    return undefined;
+  const rollup = forgeValue(commit, ["statusCheckRollup"]);
+  if (rollup === null) return { value: row, checks };
+  const rows = ["contexts", "nodes"];
+  const pageComplete = ["contexts", "pageInfo", "hasNextPage"];
+  const contexts = forgeValue(rollup, rows);
+  if (
+    Array.isArray(contexts) &&
+    contexts.length === 0 &&
+    forgeValue(rollup, pageComplete) === false
+  )
+    return { value: row, checks };
+  const base = forgeValue(row, ["foomRequiredCheckPolicy", "target", "oid"]);
+  if (
+    typeof base !== "string" ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(base) ||
+    forgeValue(parents[0], ["oid"]) !== base
+  )
+    return undefined;
+  return {
+    value: rollup,
+    checks: { ...checks, guards: [], nullAt: undefined, rows, pageComplete },
+    oid,
+  };
 }
 
 function checkCounts(value: unknown, result: ForgeCheckResult, head: string, number: number) {
@@ -90,6 +149,9 @@ async function parseManifestBatch(
   const reportedDefault = forgeValue(repository, plan.defaultBranch);
   if (!forgeBranch(reportedDefault)) return undefined;
   const mapping = plan.mapping ?? manifest.mapping;
+  const readsTestMerge =
+    readsPolicy &&
+    selectsAliasedField(boundSelection(plan), "potentialMergeCommit", "foomTestMergeCommit");
   const projectId = (value: unknown) => {
     const parsed =
       plan.projectIdEncoding === "global-project-id" &&
@@ -172,15 +234,28 @@ async function parseManifestBatch(
     } catch {
       // An oversized display template cannot suppress verified checks.
     }
-    const observedChecks =
-      match.number === undefined
-        ? "unknown"
-        : reduceForgeChecks(row, plan.checks, pr.headSha, pr.number);
-    const counts = checkCounts(row, plan.checks, pr.headSha, pr.number);
     const policy = readsPolicy && pr.state === "OPEN" && match.number !== undefined;
+    const checkSource: CheckSource | undefined =
+      policy && readsTestMerge
+        ? githubCheckSource(row, pr.headSha, plan.checks)
+        : { value: row, checks: plan.checks };
+    const observedChecks =
+      match.number === undefined || !checkSource
+        ? "unknown"
+        : reduceForgeChecks(checkSource.value, checkSource.checks, pr.headSha, pr.number);
+    const counts = checkSource
+      ? checkCounts(checkSource.value, checkSource.checks, pr.headSha, pr.number)
+      : null;
     const progress =
-      policy && observedChecks !== "unknown"
-        ? await requiredContextProgress(row, plan.checks, pr.headSha, pr.number, lookupApp)
+      policy && checkSource && observedChecks !== "unknown"
+        ? await requiredContextProgress(
+            forgeValue(row, ["foomRequiredCheckPolicy"]),
+            checkSource.value,
+            checkSource.checks,
+            pr.headSha,
+            pr.number,
+            lookupApp,
+          )
         : undefined;
     const displayChecks =
       progress?.requiredChecks === "unknown"
@@ -192,10 +267,16 @@ async function parseManifestBatch(
         : (progress?.requiredChecks ?? observedChecks);
     if (counts && progress) counts.pending += progress.missing;
 
-    const conclusionSet =
+    const observedConclusionSet =
       !readsPolicy && requiredChecks === "failure"
         ? batchConclusionSet(row, plan.checks, pr.headSha, pr.number)
         : progress?.conclusionSet;
+    const conclusionSet =
+      observedConclusionSet !== undefined && checkSource?.oid !== undefined
+        ? createHash("sha256")
+            .update(JSON.stringify([checkSource.oid, observedConclusionSet]))
+            .digest("hex")
+        : observedConclusionSet;
     observations.set(match.branch, {
       ...pr,
       requiredChecks,

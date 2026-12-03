@@ -26,6 +26,7 @@ if (args[0] === "api" && (args[5]?.startsWith("query=query($owner:") || args[5]?
     rules: { pageInfo: { hasNextPage: false }, nodes: [] },
   } : undefined;
   const pr = { number: 340, title: "Fixture pull request", headRefOid: headSha, headRefName: "child-one", state: "OPEN",
+    mergeable: "MERGEABLE", foomTestMergeCommit: null,
     foomRequiredCheckPolicy, headRepository: { nameWithOwner: owner + "/" + name }, isCrossRepository: false,
     commits: { nodes: [{ commit: { oid: headSha, statusCheckRollup: { contexts: { pageInfo: { hasNextPage: false }, nodes: contexts } } } }] }, ...fixture.pr };
   const repository = { defaultBranchRef: { name: "main" } };

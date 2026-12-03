@@ -226,18 +226,17 @@ export class AttentionEvents {
     if (stall.reported) return Infinity;
     if (now < stall.due) return stall.due;
     stall.reported = true;
-    const unknown =
-      handoff?.status === "done" &&
-      (!settledChecks ||
-        settledChecks.requiredChecks === "unknown" ||
-        settledChecks.requiredChecks === "none");
+    const checks =
+      handoff?.status === "done" ? (settledChecks?.requiredChecks ?? "unknown") : undefined;
     this.emit(id, {
       kind: "stall",
       reason: reviewerStalled
         ? "Reviewer has been idle without a verdict for five minutes"
-        : unknown
-          ? "Done author is idle and required checks are unknown or stale"
-          : "Author has been idle in the review phase for five minutes",
+        : checks === "pending"
+          ? "Done author is idle and required checks are still pending"
+          : checks === "unknown" || checks === "none"
+            ? "Done author is idle and required checks are unknown or stale"
+            : "Author has been idle in the review phase for five minutes",
     });
     return Infinity;
   }

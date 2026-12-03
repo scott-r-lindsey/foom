@@ -36,6 +36,8 @@ it("requires a complete green check policy to stop an author or accept a review"
                 state: "OPEN",
                 isCrossRepository: false,
                 headRepository: { nameWithOwner: "o/r" },
+                mergeable: "MERGEABLE",
+                foomTestMergeCommit: null,
                 foomRequiredCheckPolicy: {
                   refUpdateRule: null,
                   branchProtectionRule: {

@@ -91,8 +91,8 @@ Board and child observations share one tracker. Repository polls use one bounded
 `gh api graphql` command with branch variables and validated numeric PR aliases.
 Discovery requires one open same-repository head and excludes the repository’s
 reported default branch. Bound PRs retain CLOSED/MERGED observations. The query
-returns title (plain text), head, state and at most 100 check contexts per head;
-partial pages or invalid head/check data yield unknown checks. Board counts include
+returns title (plain text), head, state and at most 100 check contexts per sampled
+commit. Partial pages or invalid head/check data yield unknown checks. Board counts include
 all checks; orchestration conclusions include only required checks. Newly discovered
 numbers bind on the following scheduler tick; until then required checks are unknown.
 This avoids guessing required status from optional checks. Existing single-PR lookup
@@ -102,7 +102,8 @@ Polls run every 20 seconds while checks run or are unknown, every two minutes wh
 settled, and every ten minutes when no PR matches. Failed repository reads retain
 60, 120, 240, 480 and 600-second backoff. An oversized batch retries a smaller
 prefix on the next tick. If a single PR exceeds the output cap, its retry follows
-that backoff independently of healthy PRs. Only a successful sample of that PR
+that backoff independently of healthy PRs. Recheck requests during or after
+an oversized sample preserve its retry time. Only a successful sample of that PR
 resets its failure count. Polling is serial, with one repository per scheduler
 tick and no overlapping processes. Sleep and screen lock pause polling until
 both clear. Agent idle and exit transitions request an immediate read. Main validates checkout identity and branch before polling; removal or
@@ -135,7 +136,14 @@ polling or requests. Missing, unavailable or pending evidence refuses auto-close
 
 Attention waits also use settled checkout observations. For bound open GitHub
 PRs, the batch's GraphQL query reads the target branch's protection and active
-ruleset status-check requirements. A required context that has yet to publish counts as
+ruleset status-check requirements. When GitHub reports statuses on its test merge
+commit, Foom uses that rollup for the board, review and attention. Foom verifies
+the test merge parents against the PR head and current base branch tip before
+using a populated rollup. If the test merge has no status, Foom uses the head
+rollup. Missing or inconsistent merge evidence and incomplete check pages yield
+unknown checks. Review still binds to the PR head. A replacement test merge
+commit can wake attention for a fresh settled failure even with the same PR head.
+A required context that has yet to publish counts as
 pending on the board and in the conclusion used by review automation. The
 required-only conclusion and attention can settle even if an optional row has
 no usable board count. Foom uses the names from the base ref's update rule

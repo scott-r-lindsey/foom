@@ -32,6 +32,8 @@ const row = (patch: object = {}) => ({
   headRefName: "feature",
   headRefOid: sha,
   state: "OPEN",
+  mergeable: "MERGEABLE",
+  foomTestMergeCommit: null,
   isCrossRepository: false,
   headRepository: { nameWithOwner: "o/r" },
   commits: commits(),
@@ -105,9 +107,16 @@ it("composes the same dynamic query/argv for mixed discovery and bound PRs", asy
         ? `query=${print(
             visit(parse(arg.slice(6)), {
               Field: (node) =>
-                ["mergeCommit", "baseRef", "checkSuite", "context", "name", "creator"].includes(
-                  node.name.value,
-                )
+                [
+                  "mergeCommit",
+                  "mergeable",
+                  "potentialMergeCommit",
+                  "baseRef",
+                  "checkSuite",
+                  "context",
+                  "name",
+                  "creator",
+                ].includes(node.name.value)
                   ? null
                   : undefined,
             }),
@@ -118,6 +127,86 @@ it("composes the same dynamic query/argv for mixed discovery and bound PRs", asy
   expect(run).toHaveBeenCalledTimes(1);
   expect((await forge.batch?.(selected))?.get("feature")?.requiredChecks).toBe("unknown");
   expect((await forge.batch?.(selected))?.get("other")?.requiredChecks).toBe("unknown");
+});
+
+it("prefers required checks on the current GitHub test merge commit when it reports status", async () => {
+  const build = { ...context, context: "build" };
+  const base = "b".repeat(40);
+  const merge = {
+    oid: "c".repeat(40),
+    parents: { totalCount: 2, nodes: [{ oid: base }, { oid: sha }] },
+    statusCheckRollup: {
+      contexts: { nodes: [{ ...build, state: "FAILURE" }], pageInfo: { hasNextPage: false } },
+    },
+  };
+  const policy = {
+    target: { oid: base },
+    refUpdateRule: null,
+    branchProtectionRule: {
+      requiresStatusChecks: true,
+      requiredStatusChecks: [{ context: "build", app: null }],
+    },
+    rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+  };
+  const pr = row({
+    foomTestMergeCommit: merge,
+    commits: commits([build]),
+    foomRequiredCheckPolicy: policy,
+  });
+  const { forge, run } = provider(response(pr));
+  const failed = (await forge.batch?.(matches))?.get("feature");
+  expect(failed).toMatchObject({
+    headSha: sha,
+    requiredChecks: "failure",
+    board: { requiredChecks: "failure", checks: { passed: 0, failed: 1, pending: 0 } },
+  });
+  expect(failed?.conclusionSet).toMatch(/^[a-f0-9]{64}$/u);
+  expect(run.mock.calls[0]?.[0].find((arg) => arg.startsWith("query="))).toContain(
+    "foomTestMergeCommit: potentialMergeCommit",
+  );
+  const sample = async (patch: object) =>
+    (await provider(response({ ...pr, ...patch })).forge.batch?.(matches))?.get("feature");
+  const replaced = await sample({ foomTestMergeCommit: { ...merge, oid: "d".repeat(40) } });
+  expect(replaced?.requiredChecks).toBe("failure");
+  expect(replaced?.conclusionSet).not.toEqual(failed?.conclusionSet);
+
+  for (const commit of [
+    null,
+    { ...merge, statusCheckRollup: null },
+    { ...merge, statusCheckRollup: { contexts: { nodes: [], pageInfo: { hasNextPage: false } } } },
+  ]) {
+    expect(await sample({ foomTestMergeCommit: commit })).toMatchObject({
+      requiredChecks: "success",
+      board: { checks: { passed: 1, failed: 0, pending: 0 } },
+    });
+  }
+  for (const patch of [
+    { mergeable: "UNKNOWN", foomTestMergeCommit: null },
+    { foomTestMergeCommit: undefined },
+    { foomTestMergeCommit: { ...merge, oid: "invalid" } },
+    { foomTestMergeCommit: { ...merge, parents: { totalCount: 1, nodes: [{ oid: sha }] } } },
+    { foomTestMergeCommit: { ...merge, parents: { totalCount: 2, nodes: [{ oid: base }] } } },
+    {
+      foomTestMergeCommit: {
+        ...merge,
+        parents: { totalCount: 2, nodes: [{ oid: sha }, { oid: base }] },
+      },
+    },
+    { foomRequiredCheckPolicy: { ...policy, target: { oid: sha } } },
+    { foomRequiredCheckPolicy: { ...policy, target: null } },
+    { foomRequiredCheckPolicy: { ...policy, target: { oid: "invalid" } } },
+    {
+      foomTestMergeCommit: {
+        ...merge,
+        statusCheckRollup: { contexts: { nodes: [], pageInfo: { hasNextPage: true } } },
+      },
+    },
+  ]) {
+    expect(await sample(patch)).toMatchObject({
+      requiredChecks: "unknown",
+      board: { requiredChecks: "unknown", checks: null },
+    });
+  }
 });
 
 it("preserves observations when classic protection or the entire policy is hidden", async () => {

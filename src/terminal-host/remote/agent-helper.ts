@@ -96,11 +96,10 @@ export async function observeRemote(
 }
 async function orchestratorCall(method: string, input: () => unknown): Promise<unknown> {
   const identity = await endpointRequest("/call", { method: "whoami", params: {} });
-  if (
-    identity?.type !== "identity" ||
-    identity.role !== "orchestrator" ||
-    !identity.capabilities.includes(method)
-  )
+  if (identity?.type === "error" || identity?.type === "orchestrator-error")
+    return remotePublicResult(identity);
+  if (identity?.type !== "identity") return { error: "unavailable" };
+  if (identity.role !== "orchestrator" || !identity.capabilities.includes(method))
     return { error: "forbidden" };
   const params = input();
   if (!record(params)) return { error: "invalid_request" };

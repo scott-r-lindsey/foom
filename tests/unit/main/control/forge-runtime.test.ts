@@ -228,6 +228,8 @@ it.each(["legacy", "manifest"])("matches recorded tracking fixtures through %s",
       headRefOid: head,
       state: "OPEN",
       title: "Recorded fixture",
+      mergeable: "MERGEABLE",
+      foomTestMergeCommit: null,
       headRepository: { nameWithOwner: "cli/cli" },
       isCrossRepository: fork,
       commits: forgeValue(rollup, ["data", "node", "commits"]),
@@ -359,6 +361,8 @@ it("shares verified App identities across provider samples and retires them on i
                   ],
                 },
               },
+              mergeable: "MERGEABLE",
+              foomTestMergeCommit: null,
               commits: {
                 nodes: [
                   {

@@ -678,7 +678,39 @@ test("board pull requests show running failed and passed checks through fixture 
     await writeFile(state, JSON.stringify(fixture));
     await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: true }));
   };
-  await transition({ checks: [{ bucket: "fail" }] });
+  const base = "b".repeat(40);
+  await transition({
+    checks: [{ bucket: "pass" }],
+    pr: {
+      foomRequiredCheckPolicy: {
+        target: { oid: base },
+        refUpdateRule: null,
+        branchProtectionRule: {
+          requiresStatusChecks: true,
+          requiredStatusChecks: [{ context: "fixture-check-0", app: null }],
+        },
+        rules: { pageInfo: { hasNextPage: false }, nodes: [] },
+      },
+      foomTestMergeCommit: {
+        oid: "c".repeat(40),
+        parents: { totalCount: 2, nodes: [{ oid: base }, { oid: "a".repeat(40) }] },
+        statusCheckRollup: {
+          contexts: {
+            pageInfo: { hasNextPage: false },
+            nodes: [
+              {
+                __typename: "CheckRun",
+                isRequired: true,
+                name: "fixture-check-0",
+                status: "COMPLETED",
+                conclusion: "FAILURE",
+              },
+            ],
+          },
+        },
+      },
+    },
+  });
   await expect(
     page.getByRole("button", { name: "Pull request #340 · failed", exact: true }),
   ).toBeVisible();

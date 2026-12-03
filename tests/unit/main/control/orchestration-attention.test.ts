@@ -173,7 +173,7 @@ describe("attention waits", () => {
     h.orchestration.disposeUnreadChildren();
   });
 
-  it.each(["success", "unknown", "none", "stale"] as const)(
+  it.each(["success", "pending", "unknown", "none", "stale"] as const)(
     "reports a stall only after five minutes with %s checks",
     async (checks) => {
       const h = harness();
@@ -200,7 +200,9 @@ describe("attention waits", () => {
           reason:
             checks === "success"
               ? "Author has been idle in the review phase for five minutes"
-              : "Done author is idle and required checks are unknown or stale",
+              : checks === "pending"
+                ? "Done author is idle and required checks are still pending"
+                : "Done author is idle and required checks are unknown or stale",
         },
       ]);
       expect(await wait(h, next.cursor)).toMatchObject({ events: [], timedOut: true });

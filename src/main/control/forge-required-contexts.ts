@@ -144,9 +144,10 @@ export function githubStatusApps(
   };
 }
 
-/** Settle only required checks, including configured contexts absent from the head. */
+/** Settle only required checks, including configured contexts absent from the rollup. */
 export async function requiredContextProgress(
-  row: unknown,
+  base: unknown,
+  value: unknown,
   result: ForgeCheckResult,
   head: string,
   number: number,
@@ -155,12 +156,12 @@ export async function requiredContextProgress(
   | ({ missing: number } & Pick<PullRequest, "requiredChecks"> & AttentionCheckObservation)
   | undefined
 > {
-  const policy = requiredContexts(forgeValue(row, ["foomRequiredCheckPolicy"]));
+  const policy = requiredContexts(base);
   const required = result.required;
   if (!policy || !required) return undefined;
   const { contexts, appIds, names, pins } = policy;
-  const rows = forgeValue(row, result.rows);
-  const items = result.nullAt && forgeValue(row, result.nullAt) === null ? [] : rows;
+  const rows = forgeValue(value, result.rows);
+  const items = result.nullAt && forgeValue(value, result.nullAt) === null ? [] : rows;
   if (!Array.isArray(items)) return undefined;
   const itemResult = {
     ...result,

@@ -221,6 +221,14 @@ test("CLI attention forwards the bounded wait only for a remote orchestrator", a
     method: "whoami",
     params: {},
   });
+  for (const unavailable of [undefined, { type: "error", error: "unavailable" }] as const) {
+    vi.mocked(endpointRequest).mockClear().mockResolvedValueOnce(unavailable);
+    expect(await remoteCli(args)).toEqual({ error: "unavailable" });
+    expect(endpointRequest).toHaveBeenCalledExactlyOnceWith("/call", {
+      method: "whoami",
+      params: {},
+    });
+  }
   vi.mocked(endpointRequest).mockClear();
   for (const args of [
     ["wait-for", "--attention", "--timeout", "31"],

@@ -372,7 +372,7 @@ export class ForgeTracking {
     for (const entry of this.entries.values()) {
       // An older read must not replace this requested refresh with its next cadence.
       entry.refresh++;
-      entry.due = 0;
+      if (!entry.batchOutputLimited) entry.due = 0;
     }
     this.changed();
     this.schedule();
@@ -397,7 +397,7 @@ export class ForgeTracking {
     const entry = this.entries.get(path);
     if (!entry || (!this.enabled && !entry.orchestrator)) return;
     entry.refresh++;
-    entry.due = 0;
+    if (!entry.batchOutputLimited) entry.due = 0;
     void this.poll();
   }
 
@@ -905,7 +905,7 @@ export class ForgeTracking {
       const refresh = revisions.get(entry) ?? -1;
       const refreshed = entry.sampledRefresh !== refresh && refresh === entry.refresh;
       entry.sampledRefresh = refresh;
-      if (entry.refresh !== refresh) entry.due = 0;
+      if (entry.refresh !== refresh && !entry.batchOutputLimited) entry.due = 0;
       if (
         pr &&
         old &&

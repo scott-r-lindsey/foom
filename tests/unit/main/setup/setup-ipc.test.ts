@@ -32,6 +32,7 @@ const setup = {
   hosts: vi.fn(() => "hosts"),
   repositoryRequirements: vi.fn(() => null),
   restartToUpdate: vi.fn(() => Promise.resolve()),
+  dismissUpdateNotice: vi.fn(),
   readiness: vi.fn(() => "readiness"),
   state: vi.fn(() => ({ settings: { interfaceScale: 100 } })),
   save: vi.fn<(_patch?: unknown) => unknown>(() => "saved"),
@@ -70,6 +71,7 @@ test("every channel rejects untrusted senders", () => {
     "setup:repository-requirements",
     "setup:hosts",
     "setup:restart-update",
+    "setup:dismiss-update-notice",
     "setup:save",
     "setup:code-suggestions",
     "setup:scan-code",
@@ -195,6 +197,15 @@ test("update restart validates arguments before entering the normal quit path", 
   expect(() => invoke("setup:restart-update", [true])).toThrow("Invalid update request");
   await invoke("setup:restart-update");
   expect(setup.restartToUpdate).toHaveBeenCalledOnce();
+});
+
+test("only fixed update notice kinds can be dismissed", () => {
+  const channel = "setup:dismiss-update-notice";
+  for (const args of [[], ["error"], [null], ["ready", "installed"]])
+    expect(() => invoke(channel, args)).toThrow("Invalid update notice");
+  invoke(channel, ["ready"]);
+  invoke(channel, ["installed"]);
+  expect(setup.dismissUpdateNotice.mock.calls).toEqual([["ready"], ["installed"]]);
 });
 
 test("host management requires one payload and the trusted setup sender", () => {

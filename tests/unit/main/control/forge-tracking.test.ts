@@ -751,6 +751,8 @@ it("attention waits for required GitHub checks to finish after an early failure"
                 state: "OPEN",
                 isCrossRepository: false,
                 headRepository: { nameWithOwner: "o/r" },
+                mergeable: "MERGEABLE",
+                foomTestMergeCommit: null,
                 foomRequiredCheckPolicy: {
                   refUpdateRule: null,
                   branchProtectionRule: {
@@ -1350,7 +1352,7 @@ it("recovers red required checks across serial chunks when a bound GitHub batch 
   const checks = Array.from({ length: 100 }, (_, index) => ({
     __typename: "CheckRun",
     isRequired: index === 0,
-    name: index === 0 ? required : `optional-${String(index)}`.padEnd(240, "x"),
+    name: index === 0 ? required : `optional-${String(index)}`.padEnd(520, "x"),
     checkSuite: { app: { databaseId: 42 } },
     status: "COMPLETED",
     conclusion: index === 0 ? "FAILURE" : "SUCCESS",
@@ -1375,6 +1377,8 @@ it("recovers red required checks across serial chunks when a bound GitHub batch 
           state: "OPEN",
           isCrossRepository: false,
           headRepository: { nameWithOwner: "o/r" },
+          mergeable: "MERGEABLE",
+          foomTestMergeCommit: null,
           foomRequiredCheckPolicy: {
             refUpdateRule: null,
             branchProtectionRule: {
@@ -1420,11 +1424,9 @@ it("recovers red required checks across serial chunks when a bound GitHub batch 
   for (const [index, child] of trees.entries()) tracker.track(child, index + 1);
 
   await tracker.poll();
-  expect(sizes).toEqual([8]);
-  await tracker.poll();
-  expect(sizes).toEqual([8, 4]);
-  await tracker.poll();
-  expect(sizes).toEqual([8, 4, 4]);
+  expect(sizes).toEqual([5]);
+  for (let index = 0; index < 4; index++) await tracker.poll();
+  expect(sizes).toEqual([5, 2, 2, 2, 2]);
   for (const child of trees) {
     const checks = tracker.readAttentionChecks(child.repository, child.path);
     expect(checks?.requiredChecks).toBe("failure");
@@ -1433,53 +1435,79 @@ it("recovers red required checks across serial chunks when a bound GitHub batch 
 
   now += 120000;
   await tracker.poll();
-  expect(sizes).toEqual([8, 4, 4, 4]);
+  expect(attempts.at(-1)).toEqual([1, 2]);
 
-  oversizedNumber = 5;
-  const oversized = trees[4];
-  const healthy = trees[5];
+  oversizedNumber = 3;
+  const oversized = trees[2];
+  const healthy = trees[3];
   if (!oversized || !healthy) throw new Error("Missing fixture checkouts");
   await tracker.poll();
   await tracker.poll();
-  await tracker.poll();
-  expect(sizes.slice(-3)).toEqual([4, 2, 1]);
+  expect(attempts.slice(-2)).toEqual([[3, 4], [3]]);
   expect(tracker.readAttentionChecks(oversized.repository, oversized.path)).toBeUndefined();
   await tracker.poll();
-  expect(sizes.slice(-4)).toEqual([4, 2, 1, 1]);
+  expect(attempts.at(-1)).toEqual([4]);
   expect(tracker.readAttentionChecks(healthy.repository, healthy.path)?.requiredChecks).toBe(
     "failure",
   );
 
   // Drain the remaining healthy work. A healthy sample may share the same
-  // repository, but it must leave PR 5's retry time and failure count intact.
-  await tracker.poll();
-  await tracker.poll();
-  expect(attempts.slice(-3)).toEqual([[6], [7], [8]]);
+  // repository, but it must leave PR 3's retry time and failure count intact.
+  for (let index = 0; index < 4; index++) await tracker.poll();
+  expect(attempts.slice(-4)).toEqual([[5], [6], [7], [8]]);
   now += 60000;
   await tracker.poll();
-  expect(attempts.at(-1)).toEqual([5]);
+  expect(attempts.at(-1)).toEqual([3]);
   now += 60000;
   const beforeHealthyPolls = attempts.length;
   for (let index = 0; index < 7; index++) await tracker.poll();
-  expect(attempts.slice(beforeHealthyPolls).flat().sort()).toEqual([1, 2, 3, 4, 6, 7, 8]);
+  expect(attempts.slice(beforeHealthyPolls).flat().sort()).toEqual([1, 2, 4, 5, 6, 7, 8]);
   now += 59999;
   await tracker.poll();
-  expect(attempts.at(-1)).not.toEqual([5]);
+  expect(attempts.at(-1)).not.toEqual([3]);
   now++;
   oversizedNumber = 0;
   await tracker.poll();
-  expect(attempts.at(-1)).toEqual([5]);
+  expect(attempts.at(-1)).toEqual([3]);
   expect(tracker.readAttentionChecks(oversized.repository, oversized.path)?.requiredChecks).toBe(
     "failure",
   );
   now += 120000;
-  oversizedNumber = 5;
+  oversizedNumber = 3;
   const beforeNewFailure = attempts.length;
   for (let index = 0; index < 8; index++) await tracker.poll();
-  expect(attempts.slice(beforeNewFailure).filter((attempt) => attempt.includes(5))).toEqual([[5]]);
+  expect(attempts.slice(beforeNewFailure).filter((attempt) => attempt.includes(3))).toEqual([[3]]);
   now += 60000;
   await tracker.poll();
-  expect(attempts.at(-1)).toEqual([5]);
+  expect(attempts.at(-1)).toEqual([3]);
+});
+
+it("keeps singleton output backoff when a recheck arrives during or after the sample", async () => {
+  const h = batched(0, () => 1);
+  h.result(new Map());
+  const second = { ...tree, path: join(root, "second"), branch: "other" };
+  h.tracker.track(tree, 340);
+  h.tracker.track(second, 341);
+  const request = Promise.withResolvers<undefined>();
+  const response = Promise.withResolvers<never>();
+  h.batch.mockImplementationOnce(() => {
+    request.resolve(undefined);
+    return response.promise;
+  });
+
+  const first = h.tracker.poll();
+  await request.promise;
+  h.tracker.recheck(tree.path);
+  response.reject(new ForgeOutputLimitError());
+  await first;
+  await h.tracker.poll();
+  h.tracker.recheck(tree.path);
+  await h.tracker.poll();
+  expect(h.batch.mock.calls.map(([matches]) => matches[0]?.number)).toEqual([340, 341]);
+
+  h.advance(60000);
+  await h.tracker.poll();
+  expect(h.batch).toHaveBeenLastCalledWith([{ branch: tree.branch, number: 340 }]);
 });
 
 it("keeps repository cadence across chunks with active, settled and absent PRs", async () => {
