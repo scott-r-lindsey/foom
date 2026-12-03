@@ -1,3 +1,4 @@
+import { gitSlots, countSpawn } from "../process-spawns";
 import type { HostSetupFailureReason } from "../../shared/registered-hosts.d";
 import { HostObservations } from "../data/host-observations";
 import { viewChanges } from "../data/view-changes";
@@ -2329,6 +2330,8 @@ export class Hosts {
       hosts: state.hosts.map((row) => ({ ...row, hostKeyTrust: supported ? "askpass" : "manual" })),
     };
   }
+  // Reasons and steps are closed vocabularies shared across all host checks.
+  private readonly reportedCheckFailures = new Set<string>();
   private async run(
     host: string,
     request: HostManagement,
@@ -2343,7 +2346,11 @@ export class Hosts {
       reason: HostFailure,
       step: "providers" | "connection" | "reply" | "configuration" | "cancellation",
     ): HostResult => {
-      console.warn(`Host check failed: reason=${reason} step=${step}`);
+      const diagnostic = `Host check failed: reason=${reason} step=${step}`;
+      if (!this.reportedCheckFailures.has(diagnostic)) {
+        this.reportedCheckFailures.add(diagnostic);
+        console.warn(diagnostic);
+      }
       return { ok: false, reason };
     };
     const cancelled = () => this.cancellation.signal.aborted;
@@ -2551,26 +2558,29 @@ export class Hosts {
       signal.throwIfAborted();
       const { path } = await loginPath(signal);
       signal.throwIfAborted();
-      const { executable } = await resolveForgeExecutable(["git"], path);
-      signal.throwIfAborted();
-      const result = await promisify(execFile)(
-        executable,
-        ["--no-optional-locks", "config", "--local", "--get", "remote.origin.url"],
-        {
-          cwd: repository,
-          shell: false,
-          timeout: 5000,
-          maxBuffer: 4096,
-          encoding: "utf8",
-          env: {
-            ...sshEnvironment(),
-            PATH: path,
-            GIT_CONFIG_GLOBAL: devNull,
-            GIT_CONFIG_NOSYSTEM: "1",
+      const result = await gitSlots.run(async () => {
+        const { executable } = await resolveForgeExecutable(["git"], path);
+        signal.throwIfAborted();
+        countSpawn("git", ["config"]);
+        return promisify(execFile)(
+          executable,
+          ["--no-optional-locks", "config", "--local", "--get", "remote.origin.url"],
+          {
+            cwd: repository,
+            shell: false,
+            timeout: 5000,
+            maxBuffer: 4096,
+            encoding: "utf8",
+            env: {
+              ...sshEnvironment(),
+              PATH: path,
+              GIT_CONFIG_GLOBAL: devNull,
+              GIT_CONFIG_NOSYSTEM: "1",
+            },
+            signal,
           },
-          signal,
-        },
-      );
+        );
+      }, signal);
       signal.throwIfAborted();
       const origin = result.stdout.trim();
       if (!gitOrigin(origin)) throw new Error("Unsupported origin");

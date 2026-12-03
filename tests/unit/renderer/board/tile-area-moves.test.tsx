@@ -203,6 +203,18 @@ test("prepared placement locks the tree until commit or refusal and ignores stal
   expect(f.screen.container.querySelector(".board-home")?.hasAttribute("inert")).toBe(false);
 });
 
+test("a decision cover refuses cross-window placement reservations", () => {
+  const f = fixture();
+  const board = f.screen.getByRole("main", { name: "Board" });
+  board.dataset["previewCovered"] = "decisions";
+  f.prepare("covered", null);
+  expect(f.moves.ready).toHaveBeenLastCalledWith("covered", false);
+  expect(board.hasAttribute("inert")).toBe(false);
+  board.dataset["previewCovered"] = "false";
+  f.prepare("uncovered", null);
+  expect(f.moves.ready).toHaveBeenLastCalledWith("uncovered", true);
+});
+
 test("Move to window lists stable labels and dispatches the chosen terminal", async () => {
   const f = fixture();
   f.click(0);

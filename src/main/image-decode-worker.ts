@@ -1,4 +1,7 @@
+import { guardStandardOutput } from "../shared/stdio-errors";
 import { decodeImage, decodeThemeBitmap } from "./image-decode";
+guardStandardOutput(process.stdout, process.stderr);
+
 const port = process.parentPort;
 let used = false;
 port.on("message", (event: { data: unknown }) => {

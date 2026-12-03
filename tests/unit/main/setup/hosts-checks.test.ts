@@ -159,6 +159,30 @@ test.each([
   expect(log.mock.calls).toEqual([[`Host check failed: reason=${reason} step=connection`]]);
 });
 
+test("repeated background fleet reads return current failures and bound warnings across hosts", async () => {
+  settings = {
+    ...settings,
+    registeredHosts: [
+      { host: "first", codeFolder: "/remote/foom" },
+      { host: "second", codeFolder: "/remote/foom" },
+    ],
+  };
+  const log = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  for (const reason of ["unreachable", "unreachable", "timed-out", "unreachable"] as const) {
+    execute.mockResolvedValue({ ok: false, reason });
+    const fleet = await hosts.fleet();
+    expect(fleet.map(({ result }) => result)).toEqual([
+      { ok: false, reason },
+      { ok: false, reason },
+    ]);
+  }
+  expect(execute).toHaveBeenCalledTimes(8);
+  expect(log.mock.calls).toEqual([
+    ["Host check failed: reason=unreachable step=connection"],
+    ["Host check failed: reason=timed-out step=connection"],
+  ]);
+});
+
 test("a configuration change during provider validation retries before executing", async () => {
   const provider = agentProviders()[0];
   if (!provider) throw new Error("Missing bundled fixture provider");

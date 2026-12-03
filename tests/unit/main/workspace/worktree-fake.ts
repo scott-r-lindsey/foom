@@ -9,6 +9,13 @@ export function worktreeFake(
   overrides: Partial<WorkspaceDependencies["worktrees"]> = {},
 ): WorkspaceDependencies["worktrees"] {
   return {
+    displayIdentity(repository, path) {
+      return this.launchIdentity(repository, path);
+    },
+    displayWorktrees(repository) {
+      return this.listWorktrees(repository);
+    },
+    validateDisplaySnapshot: vi.fn(() => Promise.resolve(true)),
     reviewBranch: vi.fn(() => undefined),
     reviewIdentity: vi.fn(() => undefined),
     canAutoRemoveReview: vi.fn(() => Promise.resolve(false)),

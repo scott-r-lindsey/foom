@@ -107,8 +107,8 @@ export class Workspace {
   async demoteDispatcher(id: string) {
     await this.owner.demoteDispatcher(id);
   }
-  async messageBoard(method: string, input: unknown): Promise<unknown> {
-    return this.owner.messageBoard(method, input);
+  async messageBoard(method: string, input: unknown, windowId?: number): Promise<unknown> {
+    return this.owner.messageBoard(method, input, windowId);
   }
 
   async actionLog(query: unknown): Promise<ActionLogPage> {
@@ -173,14 +173,22 @@ export class Workspace {
   focusOrchestrator(id: string): void {
     this.owner.focusOrchestrator(id);
   }
-  refresh(): void {
-    this.owner.refresh();
+  forgeChanged(repository: string, worktree: string): void {
+    this.owner.forgeChanged(repository, worktree);
+  }
+
+  invalidateInventory(repository: string): void {
+    this.owner.invalidateInventory(repository);
+  }
+
+  refresh(repository?: string): void {
+    this.owner.refresh(repository);
   }
   async removeRepository(repository: string, confirm?: () => Promise<boolean>): Promise<void> {
     return this.owner.removeRepository(repository, confirm);
   }
-  async worktrees(repository: string): Promise<readonly Worktree[]> {
-    return this.owner.worktrees(repository);
+  async worktrees(repository: string, display = false): Promise<readonly Worktree[]> {
+    return this.owner.worktrees(repository, display);
   }
   async branches(repository: string): Promise<BranchInventory> {
     return this.owner.branches(repository);

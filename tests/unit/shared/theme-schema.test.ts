@@ -142,6 +142,8 @@ test("bitmap schema agrees with the parser on fixed slots, direct names and pain
     { images: { board: { file: "sub/board.png" } } },
     { images: { board: { file: "sub\\board.png" } } },
     { images: { board: { file: "board.gif" } } },
+    { images: { board: { file: "../board.png" } } },
+    { images: { board: { file: "board..png" } } },
     { images: { board: { file: "board.png", opacity: 0.04 } } },
     { images: { board: { file: "board.png", opacity: 0.61 } } },
     { images: { board: { file: "board.png", tint: "transparent" } } },

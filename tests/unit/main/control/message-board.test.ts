@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile, chmod, symlink } from "node:fs/promis
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { MessageBoard, parseMessageBoard } from "../../../../src/main/control/message-board";
-import { privateDirectory } from "../../../../src/node-common/private-files";
+import { atomicPrivate, privateDirectory } from "../../../../src/node-common/private-files";
 import { mcpToolResponse } from "../../../../src/node-common/mcp-response";
 import {
   boardPost,
@@ -317,6 +317,42 @@ it("refuses capacity without evicting or rewriting prior history", async () => {
   expect(tiny.threads({}).threads).toEqual([]);
 });
 
+it("writes a multi-batch snapshot with unchanged rows, UTF-8, and receipts that survive restart", async () => {
+  const dir = await directory();
+  const path = join(dir, "board.json");
+  const timestamp = new Date().toISOString();
+  const thread = {
+    id: "thread",
+    repository: "a",
+    to: ["b"],
+    title: "Synthetic history",
+    state: "open",
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  const posts = Array.from({ length: 150 }, (_, index) => ({
+    id: `post-${String(index)}`,
+    thread: thread.id,
+    author: "orchestrator:a",
+    kind: "fyi",
+    text: 'é🎵 "\\ history',
+    timestamp,
+    links: ["#1429"],
+  }));
+  await atomicPrivate(dir, "board.json", { version: 1, threads: [thread], posts, receipts: [] });
+  const board = await MessageBoard.open(dir, repos, () => {});
+  const input = { thread: thread.id, kind: "answer", text: '答え "\\', idempotencyKey: "reply" };
+  const reply = await board.append("human", "human", input);
+  const bytes = await readFile(path, "utf8");
+  const saved = parseMessageBoard(JSON.parse(bytes));
+  expect(saved.posts.slice(0, -1)).toEqual(posts);
+  expect(saved.posts.at(-1)).toMatchObject({ id: reply.post, text: input.text });
+  expect(saved.threads[0]).toMatchObject({ state: "waiting-repo" });
+  const restored = await MessageBoard.open(dir, repos, () => {});
+  expect(await restored.append("human", "human", input)).toEqual(reply);
+  expect(await readFile(path, "utf8")).toBe(bytes);
+});
+
 it("budgets the complete MCP response when text and links need JSON escaping", async () => {
   const board = new MessageBoard(() => Promise.resolve(), repos);
   const first = await board.append("orchestrator:a", "a", post());
@@ -561,6 +597,53 @@ const decisions = (questions: unknown[], key = "ask") => ({
   ...post(key),
   kind: "question",
   questions,
+});
+
+it("charges exactly the snapshot bytes after all reserved removal and stale records are written", async () => {
+  const originalHead = "a".repeat(40);
+  const movedHead = "b".repeat(64);
+  const timestamp = new Date().toISOString();
+  const input = {
+    ...decisions([
+      { ...question, subject: { pullRequest: 1, headSha: originalHead } },
+      { ...question, subject: { pullRequest: 2, headSha: originalHead } },
+    ]),
+    text: 'é🎵 "\\',
+  };
+  async function history(limit: number) {
+    let bytes = 0;
+    let headSha = originalHead;
+    const board = new MessageBoard(
+      (data) => {
+        bytes = Buffer.byteLength(JSON.stringify(data));
+        return Promise.resolve();
+      },
+      repos,
+      undefined,
+      { bytes: limit, receipts: 3 },
+      () => ({ headSha }),
+    );
+    for (const id of ["one", "two"])
+      await board.childEvent("a", { id, worktreeId: "tree" }, "Équipe", "launch", {}, id);
+    return {
+      append: () => board.append("orchestrator:a", "grant", input),
+      finish: async () => {
+        headSha = movedHead;
+        board.observe();
+        await board.worktreeRemoved("tree", timestamp);
+        await board.flush();
+        return bytes;
+      },
+    };
+  }
+  const measured = await history(65536);
+  await measured.append();
+  const reservedBytes = await measured.finish();
+  const exact = await history(reservedBytes);
+  await exact.append();
+  expect(await exact.finish()).toBe(reservedBytes);
+  const tooSmall = await history(reservedBytes - 1);
+  await expect(tooSmall.append()).rejects.toThrow("capacity");
 });
 
 describe("structured decisions", () => {

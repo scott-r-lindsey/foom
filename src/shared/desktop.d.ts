@@ -70,7 +70,7 @@ export interface DesktopApi extends WorkspaceApi, SetupApi, ConfigApi, Environme
   onActivity(callback: (batch: TerminalActivity[]) => void): () => void;
   onData(callback: (id: string, token: string, data: string) => void): () => void;
   onTerminalAvailability(
-    callback: (id: string, available: boolean, reset?: boolean) => void,
+    callback: (id: string, available: boolean, reset?: boolean, launchVersion?: number) => void,
   ): () => void;
   onExit(callback: (id: string, code: number) => void): () => void;
 }

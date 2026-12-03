@@ -1,4 +1,4 @@
-import type { SidebarMachine } from "../../shared/workspace";
+import type { SidebarMachine, SidebarChange } from "../../shared/workspace";
 import type { PreviewOpenAction } from "../../shared/previews";
 import type { SidebarCommandResult } from "../../shared/workspace";
 import type { PreviewSummary } from "../../shared/workspace";
@@ -50,6 +50,25 @@ export function createAppSource(): BoardSource {
   let inventoryRevision = 0;
   let appliedInventoryRevision = 0;
   let inventoryErrorRevision = 0;
+  let inventoryGeneration = -1;
+  type ForgeChange = Extract<SidebarChange, { cause: "forge" }>;
+  const forgeChanges = new Map<string, ForgeChange>();
+  const applyForgeChange = (change: ForgeChange) => {
+    sidebar = sidebar.map((repo) =>
+      repo.path !== change.repository
+        ? repo
+        : {
+            ...repo,
+            worktrees: repo.worktrees.map((tree) => {
+              if (tree.path !== change.worktree) return tree;
+              if (change.pullRequest) return { ...tree, pullRequest: change.pullRequest };
+              const updated = { ...tree };
+              delete updated.pullRequest;
+              return updated;
+            }),
+          },
+    );
+  };
   // Locally published IDs need a read begun after publication to remove them.
   // Older worktree membership can still refresh the rest of the sidebar.
   const previewPublications = new Map<string, number>();
@@ -84,6 +103,11 @@ export function createAppSource(): BoardSource {
         errors?.report(operation, "Repository unavailable.", repositoryKey(repo.path));
       return { ...repo, worktrees: previous.get(repo.path)?.worktrees ?? repo.worktrees };
     });
+    inventoryGeneration = inventory.generation ?? -1;
+    for (const [key, change] of forgeChanges) {
+      if (change.generation > inventoryGeneration) applyForgeChange(change);
+      else forgeChanges.delete(key);
+    }
     for (const operation of inventoryFailures) if (!failed.has(operation)) errors?.clear(operation);
     inventoryFailures.clear();
     for (const operation of failed) inventoryFailures.add(operation);
@@ -129,6 +153,7 @@ export function createAppSource(): BoardSource {
     )
       executions.set(next.terminalId, next);
   };
+  const pendingReplacements = new Map<string, number>();
   const states = new Map<string, TerminalState>();
   const snapshotStates = new Map<string, TerminalState>();
   const exits = new Map<string, number>();
@@ -136,12 +161,15 @@ export function createAppSource(): BoardSource {
   // Events may precede their first inventory. Bound that exception independently
   // of the number of sessions the user has opened during this window's lifetime.
   const pendingEvents = new Set<string>();
-  const forget = (id: string) => {
-    executions.delete(id);
+  const clearLaunchEvents = (id: string) => {
     states.delete(id);
     snapshotStates.delete(id);
     exits.delete(id);
     rates.delete(id);
+  };
+  const forget = (id: string) => {
+    executions.delete(id);
+    clearLaunchEvents(id);
     pendingEvents.delete(id);
   };
   const retainEvent = (id: string) => {
@@ -302,7 +330,19 @@ export function createAppSource(): BoardSource {
         rates.delete(entry.id);
         known.delete(entry.id);
       }
-      if (previous && version > (previous.launchVersion ?? 0)) known.delete(entry.id);
+      if (previous && version > (previous.launchVersion ?? 0)) {
+        // Another window's relaunch may reach this snapshot before the host reset.
+        // A local resume already cleared its caches and may have received new events.
+        if (pendingReplacements.get(entry.id) !== version) {
+          exits.delete(entry.id);
+          rates.delete(entry.id);
+          const event = states.get(entry.id)?.execution;
+          if (!entry.execution || !event || event.launch < entry.execution.launch)
+            states.delete(entry.id);
+          if (!entry.execution) executions.delete(entry.id);
+        }
+        known.delete(entry.id);
+      }
       const repository = next.repositories.find((repo) => repo.path === entry.repository);
       const remoteMain = entry.placement?.kind === "remote" && entry.branch === "Main checkout";
       const checkout = sidebar
@@ -501,36 +541,59 @@ export function createAppSource(): BoardSource {
         })(),
       ]);
     };
-    const offWorkspace = window.desktop.onWorkspaceChange((localOnly) => void refresh(localOnly));
-    // Main publishes reset after revoking the old host and before forwarding
-    // replacement events. Old snapshots must not cross this launch boundary.
-    const offAvailability = window.desktop.onTerminalAvailability((id, available, reset) => {
-      if (available) revoked.delete(id);
-      else revoked.add(id);
-      if (!available || !reset) return;
-      states.delete(id);
-      snapshotStates.delete(id);
-      exits.delete(id);
-      rates.delete(id);
-      rows = rows.map((row) =>
-        row.id === id
-          ? {
-              ...row,
-              launchVersion: (row.launchVersion ?? 0) + 1,
-              state: "working",
-              reason: "Starting…",
-              exited: false,
-              dormant: false,
-              verdictId: null,
-              waitingSince: 0,
-              rate: 0,
-              tail: [],
-              seen: false,
-            }
-          : row,
-      );
+    const offWorkspace = window.desktop.onWorkspaceChange((localOnly, change) => {
+      if (change?.cause === "decisions") {
+        publish();
+        return;
+      }
+      if (change?.cause !== "forge") {
+        void refresh(localOnly);
+        return;
+      }
+      const key = JSON.stringify([change.repository, change.worktree]);
+      if (change.generation <= (forgeChanges.get(key)?.generation ?? inventoryGeneration)) return;
+      forgeChanges.set(key, change);
+      applyForgeChange(change);
+      rows = [...rows];
       publish();
     });
+    // Main publishes reset after revoking the old host and before forwarding
+    // replacement events. Old snapshots must not cross this launch boundary.
+    const offAvailability = window.desktop.onTerminalAvailability(
+      (id, available, reset, launchVersion) => {
+        if (available) revoked.delete(id);
+        else revoked.add(id);
+        if (!available || !reset) return;
+        // An invoke reply can deliver the new launch before its reset notification.
+        // It already carries this launch's events and authoritative workspace fields.
+        const existing = rows.find((row) => row.id === id);
+        if (
+          existing &&
+          launchVersion !== undefined &&
+          (existing.launchVersion ?? 0) >= launchVersion
+        )
+          return;
+        clearLaunchEvents(id);
+        rows = rows.map((row) =>
+          row.id === id
+            ? {
+                ...row,
+                launchVersion: launchVersion ?? (row.launchVersion ?? 0) + 1,
+                state: "working",
+                reason: "Starting…",
+                exited: false,
+                dormant: false,
+                verdictId: null,
+                waitingSince: 0,
+                rate: 0,
+                tail: [],
+                seen: false,
+              }
+            : row,
+        );
+        publish();
+      },
+    );
     const offExecution = window.desktop.onExecution((event) => {
       retainEvent(event.terminalId);
       acceptExecution(event);
@@ -721,10 +784,9 @@ export function createAppSource(): BoardSource {
         owners.delete(command.id);
       }
       if (command.kind === "resume" || command.kind === "new-conversation") {
-        states.delete(command.id);
-        snapshotStates.delete(command.id);
-        exits.delete(command.id);
-        rates.delete(command.id);
+        const row = rows.find((row) => row.id === command.id);
+        pendingReplacements.set(command.id, (row?.launchVersion ?? 0) + 1);
+        clearLaunchEvents(command.id);
         rows = rows.map((row) =>
           row.id === command.id
             ? { ...row, state: "working", reason: "Starting…", tail: [], seen: false }
@@ -743,8 +805,13 @@ export function createAppSource(): BoardSource {
           : window.desktop.sidebarCommand(command));
       } finally {
         off?.();
-        if (command.kind === "resume" || command.kind === "new-conversation")
-          snapshot(await window.desktop.workspace(), command.id);
+        if (command.kind === "resume" || command.kind === "new-conversation") {
+          try {
+            snapshot(await window.desktop.workspace(), command.id);
+          } finally {
+            pendingReplacements.delete(command.id);
+          }
+        }
       }
       if (
         (command.kind === "close" || command.kind === "forget") &&

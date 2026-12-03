@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
-import { atomicPrivate, verifyPrivate } from "../../node-common/private-files";
+import { atomicPrivateWrite, verifyPrivate } from "../../node-common/private-files";
 import type {
   BoardDecision,
   BoardDecisions,
@@ -78,9 +79,140 @@ interface Receipt {
 }
 interface Data {
   version: 1;
+  // A staged write can share these rows with the committed snapshot. Replace rows
+  // when editing them so readers and the encoded byte cache see a stable version.
   threads: MessageThread[];
   posts: MessagePost[];
   receipts: Receipt[];
+}
+type BoardRow = MessageThread | MessagePost | Receipt;
+const snapshotSections = [
+  ['{"version":1,"threads":[', "threads"],
+  ['],"posts":[', "posts"],
+  ['],"receipts":[', "receipts"],
+] as const;
+const snapshotEnd = Buffer.from("]}");
+const snapshotHeaders = snapshotSections.map(([prefix, key]) => ({
+  prefix: Buffer.from(prefix),
+  key,
+}));
+const snapshotOverhead = snapshotHeaders.reduce(
+  (bytes, { prefix }) => bytes + prefix.byteLength,
+  snapshotEnd.byteLength,
+);
+const reservedTimestamp = "2000-01-01T00:00:00.000Z";
+const reservedId = "00000000-0000-0000-0000-000000000000";
+const reservedHead = "0".repeat(64);
+
+function removalPost(thread: MessageThread, timestamp: string, id: string): MessagePost {
+  return {
+    id,
+    thread: thread.id,
+    author: `orchestrator:${thread.repository}`,
+    kind: "fyi",
+    text: 'worktree removal · {"status":"succeeded"}',
+    links: [],
+    timestamp,
+  };
+}
+
+/** The same fs write can stop partway through a vector or partway through a row. */
+async function writeBatch(file: FileHandle, chunks: Buffer[]): Promise<void> {
+  while (chunks.length) {
+    let { bytesWritten } = await file.writev(chunks);
+    if (!bytesWritten) throw new ControlError("unavailable");
+    let index = 0;
+    for (const chunk of chunks) {
+      if (bytesWritten < chunk.byteLength) {
+        chunks[index] = chunk.subarray(bytesWritten);
+        break;
+      }
+      bytesWritten -= chunk.byteLength;
+      index++;
+    }
+    chunks = chunks.slice(index);
+  }
+}
+
+/** Cache UTF-8 and exact reserved sizes by immutable row identity. */
+class BoardSnapshot {
+  private readonly encoded = new WeakMap<
+    BoardRow,
+    { chunk: Buffer; bytesWithReserve: number; removal: boolean }
+  >();
+
+  private encode(row: BoardRow) {
+    const cached = this.encoded.get(row);
+    if (cached) return cached;
+    const chunk = Buffer.from(`,${JSON.stringify(row)}`);
+    let bytesWithReserve = chunk.byteLength - 1;
+    let removal = false;
+    if ("child" in row && !row.child.removedAt) {
+      const removed = {
+        ...row,
+        child: { ...row.child, removedAt: reservedTimestamp },
+        updatedAt: reservedTimestamp,
+      };
+      bytesWithReserve =
+        Buffer.byteLength(JSON.stringify(removed)) +
+        Buffer.byteLength(JSON.stringify(removalPost(row, reservedTimestamp, reservedId)));
+      removal = true;
+    }
+    if ("questions" in row) {
+      const heads = new Map<number, string>();
+      for (const [index, { subject }] of row.questions.entries())
+        if (subject) heads.set(index, reservedHead);
+      if (heads.size) {
+        const stale = { ...row };
+        recordStaleHeads(stale, heads);
+        bytesWithReserve = Buffer.byteLength(JSON.stringify(stale));
+      }
+    }
+    const entry = { chunk, bytesWithReserve, removal };
+    this.encoded.set(row, entry);
+    return entry;
+  }
+
+  reservedBytes(data: Data): number {
+    let bytes = snapshotOverhead;
+    let removals = 0;
+    for (const { key } of snapshotHeaders) {
+      const rows = data[key];
+      for (const row of rows) {
+        const entry = this.encode(row);
+        bytes += entry.bytesWithReserve;
+        if (entry.removal) removals++;
+      }
+      // Reserve a comma for each added removal post except the first post in an empty array.
+      bytes += Math.max(0, rows.length + (key === "posts" ? removals : 0) - 1);
+    }
+    return bytes;
+  }
+
+  private *chunks(data: Data): Generator<Buffer> {
+    for (const { prefix, key } of snapshotHeaders) {
+      yield prefix;
+      let first = true;
+      for (const row of data[key]) {
+        const { chunk } = this.encode(row);
+        yield first ? chunk.subarray(1) : chunk;
+        first = false;
+      }
+    }
+    yield snapshotEnd;
+  }
+
+  async write(file: FileHandle, data: Data): Promise<void> {
+    let batch: Buffer[] = [];
+    for (const chunk of this.chunks(data)) {
+      batch.push(chunk);
+      if (batch.length === 128) {
+        await writeBatch(file, batch);
+        batch = [];
+      }
+    }
+    if (batch.length) await writeBatch(file, batch);
+  }
 }
 const CHILD_RETENTION = 30 * 24 * 60 * 60 * 1000;
 const LIMIT = 32 * 1024 * 1024;
@@ -113,6 +245,7 @@ const envelope = { untrusted: true, notice: BOARD_NOTICE } as const;
 /** Main-owned local history. No live transport, agent, terminal or child dependencies. */
 export class MessageBoard {
   private data: Data = { version: 1, threads: [], posts: [], receipts: [] };
+  private readonly snapshot = new BoardSnapshot();
   private failed = false;
   private readonly observedStale = new Map<string, Map<number, string>>();
   private readonly postedAfter = new Map<string, number>();
@@ -122,7 +255,7 @@ export class MessageBoard {
   private childWrites: Promise<unknown> = Promise.resolve();
   private writes: Promise<unknown> = Promise.resolve();
   constructor(
-    private readonly save: (data: unknown, beforeCommit?: () => void) => Promise<void>,
+    private readonly save: (data: Data, beforeCommit?: () => void) => Promise<void>,
     private readonly repositories: () => BoardRepository[],
     private readonly changed: (answers?: readonly BoardAnswerNotice[]) => void = () => {},
     private readonly limits = { bytes: LIMIT, receipts: 65536 },
@@ -136,8 +269,14 @@ export class MessageBoard {
     forge?: DecisionForge,
     forgeRevision?: () => number,
   ): Promise<MessageBoard> {
-    const board = new MessageBoard(
-      (data, beforeCommit) => atomicPrivate(directory, "board.json", data, beforeCommit),
+    const board: MessageBoard = new MessageBoard(
+      (data, beforeCommit) =>
+        atomicPrivateWrite(
+          directory,
+          "board.json",
+          (file) => board.snapshot.write(file, data),
+          beforeCommit,
+        ),
       repositories,
       changed,
       undefined,
@@ -183,6 +322,8 @@ export class MessageBoard {
       await file.close();
     }
     await board.prune();
+    // Pay the one-time encoding cost during startup, before the first write.
+    board.reservedBytes(board.data);
     return board;
   }
   private restore(value: unknown): void {
@@ -393,12 +534,15 @@ export class MessageBoard {
     if (!changed) return;
     const task = this.writes.then(async () => {
       if (this.failed) return;
-      const next = structuredClone(this.data);
       const observed = structuredClone(this.observedStale);
-      for (const post of next.posts) {
+      const posts = this.data.posts.map((post) => {
         const known = observed.get(post.id);
-        if (known) recordStaleHeads(post, known);
-      }
+        if (!known) return post;
+        const updated = { ...post };
+        recordStaleHeads(updated, known);
+        return updated;
+      });
+      const next = { ...this.data, posts };
       try {
         await this.save(next);
       } catch {
@@ -455,7 +599,8 @@ export class MessageBoard {
         let result: BoardMutation | undefined;
         for (const [parent, answers] of byQuestionPost) {
           const question = data.posts.find((post) => post.id === parent);
-          const thread = data.threads.find((thread) => thread.id === question?.thread);
+          const threadIndex = data.threads.findIndex((thread) => thread.id === question?.thread);
+          const thread = data.threads[threadIndex];
           if (!question || !thread) throw new ControlError("not_found");
           const id = randomUUID();
           data.posts.push({
@@ -469,8 +614,7 @@ export class MessageBoard {
             answers,
           });
           notices.push({ repository: question.author.slice(13), post: id });
-          thread.state = "waiting-repo";
-          thread.updatedAt = timestamp;
+          data.threads[threadIndex] = { ...thread, state: "waiting-repo", updatedAt: timestamp };
           result ??= { thread: thread.id, post: id };
         }
         if (!result) throw new ControlError("invalid_request");
@@ -522,7 +666,7 @@ export class MessageBoard {
       const now = new Date().toISOString();
       let thread: MessageThread;
       if (input.thread !== undefined) {
-        thread = structuredClone(this.thread(input.thread, repository));
+        thread = { ...this.thread(input.thread, repository) };
         if (thread.child && identity !== "human" && child === undefined)
           throw new ControlError("forbidden");
         if (thread.state === "resolved" && child === undefined) throw new ControlError("conflict");
@@ -585,12 +729,15 @@ export class MessageBoard {
       if (thread.child && repository !== undefined) throw new ControlError("forbidden");
       if (input.post !== undefined) {
         if (!repository) throw new ControlError("forbidden");
-        const post = data.posts.find((row) => row.id === input.post && row.thread === thread.id);
+        const index = data.posts.findIndex(
+          (row) => row.id === input.post && row.thread === thread.id,
+        );
+        const post = data.posts[index];
         if (!post?.questions) throw new ControlError("not_found");
         if (post.author !== `orchestrator:${repository}`) throw new ControlError("forbidden");
         const open = this.project(post, thread, answeredPosts(data.posts)).some(pendingDecision);
         if (!open) throw new ControlError("conflict");
-        post.withdrawn = true;
+        data.posts[index] = { ...post, withdrawn: true };
         return { thread: thread.id, post: post.id };
       }
       if (repository !== undefined) {
@@ -687,14 +834,18 @@ export class MessageBoard {
       .then(async () => {
         const write = this.writes.then(async () => {
           if (this.failed) throw new ControlError("unavailable");
-          const next = structuredClone(this.data);
-          let changed = false;
-          for (const thread of next.threads) {
-            if (thread.child?.worktreeId !== worktreeId || thread.child.removedAt) continue;
-            this.markRemoved(next, thread, timestamp);
-            changed = true;
-          }
-          if (!changed) return;
+          const removals: MessagePost[] = [];
+          const threads = this.data.threads.map((thread) => {
+            if (thread.child?.worktreeId !== worktreeId || thread.child.removedAt) return thread;
+            removals.push(removalPost(thread, timestamp, randomUUID()));
+            return {
+              ...thread,
+              child: { ...thread.child, removedAt: timestamp },
+              updatedAt: timestamp,
+            };
+          });
+          if (!removals.length) return;
+          const next = { ...this.data, threads, posts: [...this.data.posts, ...removals] };
           try {
             await this.save(next);
           } catch {
@@ -713,38 +864,11 @@ export class MessageBoard {
     });
     return task;
   }
-  private markRemoved(data: Data, thread: MessageThread, timestamp: string): void {
-    if (!thread.child) return;
-    thread.child.removedAt = timestamp;
-    thread.updatedAt = timestamp;
-    data.posts.push({
-      id: randomUUID(),
-      thread: thread.id,
-      author: `orchestrator:${thread.repository}`,
-      kind: "fyi",
-      text: 'worktree removal · {"status":"succeeded"}',
-      links: [],
-      timestamp,
-    });
-  }
   /** Reserve the complete final post and expiry metadata before accepting ordinary writes. */
   private reservedBytes(data: Data): number {
-    const reserved = structuredClone(data);
-    for (const thread of reserved.threads) {
-      if (thread.child && !thread.child.removedAt)
-        this.markRemoved(reserved, thread, "2000-01-01T00:00:00.000Z");
-    }
-    for (const post of reserved.posts) {
-      if (post.questions) {
-        const heads = new Map<number, string>();
-        for (const [index, { subject }] of post.questions.entries())
-          if (subject) heads.set(index, "0".repeat(64));
-        recordStaleHeads(post, heads);
-      }
-    }
-    return Buffer.byteLength(JSON.stringify(reserved));
+    return this.snapshot.reservedBytes(data);
   }
-  private pruneData(data: Data): boolean {
+  private withoutExpired(data: Data): Data {
     const expired = new Set(
       data.threads
         .filter(
@@ -753,15 +877,18 @@ export class MessageBoard {
         )
         .map((row) => row.id),
     );
-    data.threads = data.threads.filter((row) => !expired.has(row.id));
-    data.posts = data.posts.filter((row) => !expired.has(row.thread));
-    data.receipts = data.receipts.filter((row) => !expired.has(row.result.thread));
-    return expired.size > 0;
+    if (!expired.size) return data;
+    return {
+      version: 1,
+      threads: data.threads.filter((row) => !expired.has(row.id)),
+      posts: data.posts.filter((row) => !expired.has(row.thread)),
+      receipts: data.receipts.filter((row) => !expired.has(row.result.thread)),
+    };
   }
   async prune(): Promise<void> {
     const task = this.writes.then(async () => {
-      const next = structuredClone(this.data);
-      if (!this.pruneData(next)) return;
+      const next = this.withoutExpired(this.data);
+      if (next === this.data) return;
       if (this.failed) throw new ControlError("unavailable");
       try {
         await this.save(next);
@@ -784,20 +911,29 @@ export class MessageBoard {
   ): Promise<BoardMutation> {
     boardText(scope, 512);
     const fingerprint = hash(JSON.stringify(input));
+    const keyHash = hash(key);
     const task = this.writes.then(async () => {
       active();
       if (this.failed) throw new ControlError("unavailable");
-      const prior = this.data.receipts.find((row) => row.scope === scope && row.key === hash(key));
+      const prior = this.data.receipts.find((row) => row.scope === scope && row.key === keyHash);
       if (prior) {
         if (prior.hash !== fingerprint) throw new ControlError("conflict");
         return { ...prior.result };
       }
-      const next = structuredClone(this.data);
-      this.pruneData(next);
+      const retained = this.withoutExpired(this.data);
+      const next =
+        retained === this.data
+          ? {
+              version: retained.version,
+              threads: retained.threads.slice(),
+              posts: retained.posts.slice(),
+              receipts: retained.receipts.slice(),
+            }
+          : retained;
       if (next.receipts.length >= this.limits.receipts) throw new ControlError("capacity");
       answerEffects?.beforeCommit();
       const { question, ...result } = change(next);
-      next.receipts.push({ scope, key: hash(key), hash: fingerprint, result });
+      next.receipts.push({ scope, key: keyHash, hash: fingerprint, result });
       if (this.reservedBytes(next) > this.limits.bytes) throw new ControlError("capacity");
       active();
       const commit = { refused: false };
@@ -823,7 +959,12 @@ export class MessageBoard {
           let saved: number;
           this.observeSavingQuestion();
           do {
-            recordStaleHeads(saving.post, saving.heads);
+            if (saving.heads.size) {
+              const updated = { ...saving.post };
+              recordStaleHeads(updated, saving.heads);
+              // The question is the single post appended by this mutation.
+              next.posts[next.posts.length - 1] = updated;
+            }
             saved = saving.heads.size;
             await this.save(next, () => {
               this.observeSavingQuestion();

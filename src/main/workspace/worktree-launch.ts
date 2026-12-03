@@ -20,7 +20,7 @@ import type {
   StartWorktreeRequest,
   WorkspaceTerminal,
 } from "../../shared/workspace";
-import { loginPath } from "../agents/agents";
+import { invalidateLoginPath, loginPath } from "../agents/agents";
 import { resumeArguments } from "../agents/conversation";
 import { hasBypassArgument } from "../agents/default-arguments";
 import { PluginSetup } from "../agents/plugin-setup";
@@ -1082,6 +1082,7 @@ export async function scanAgents(
   refresh: boolean,
   agent?: string,
 ): Promise<AgentReport> {
+  if (refresh) invalidateLoginPath();
   if (refresh || this.scannedProviders !== providerRevision()) this.scanned = undefined;
   this.scannedProviders = providerRevision();
   const pending = (this.scanned ??=

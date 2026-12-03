@@ -135,7 +135,9 @@ test("board IPC accepts exact requests and routes only IDs to its window host", 
     expect(() => invoke("painted", ...args)).toThrow();
   await invoke("cover", true);
   expect(host.cover).toHaveBeenCalledWith(true);
-  for (const args of [[], [null], [1], [true, false]])
+  await invoke("cover", "decisions");
+  expect(host.cover).toHaveBeenCalledWith("decisions");
+  for (const args of [[], [null], [1], ["unknown"], [true, false]])
     expect(() => invoke("cover", ...args)).toThrow();
   dispose();
   expect(handlers.size).toBe(0);
