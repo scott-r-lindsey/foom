@@ -129,7 +129,31 @@ Any match means unavailable. The glab example catches `api call failed:` and
 output. Cache success per host/executable/digest for at most five minutes; retry
 failures on the normal backoff or explicit refresh. Auth does not confer ownership.
 A CLI status failure leaves that host unavailable even if public anonymous reads
-could work; this deliberate preflight addition is a review question below.
+could work.
+
+### Bundled GitHub native reads (#1432)
+
+The approved exception to CLI auth-output handling is a main-only
+`gh auth token --hostname <host>` command for native GitHub tracking. Only the
+bundled GitHub integration qualifies, and the host must have an enabled,
+exact user assignment. The command reads the CLI login with stdin closed in
+a neutral temporary directory. GitHub token environment overrides and
+`GH_DEBUG` are removed from that command's environment. Main holds a valid
+token in memory per host, shares concurrent acquisition, and discards it on
+HTTP 401/403, host assignment or forge settings changes, login PATH changes,
+sleep, screen lock and shutdown. The next eligible poll can borrow again.
+The credential travels only in the HTTPS Authorization header after acquisition.
+Profile settings contain the transport choices alone. Standard auth probes
+still discard both output streams. `--show-token` and JSON auth extraction
+remain prohibited.
+
+Settings → Forges offers Auto (the default), Native HTTPS and GitHub CLI
+per bundled GitHub host. Auto falls back to CLI after an unavailable native
+sample, subject to GitHub's rate limit and the tracker's existing output cap.
+Native HTTPS reports unavailable when the native sample fails. GitHub CLI
+uses the existing manifest lifecycle. Config manifests, GitLab, registered
+remote checkout batches, readiness, adoption and cleanup keep their CLI paths.
+See [tracking](contracts/forge-tracking.md#native-github-transport-1432).
 
 ## Closed format and argv
 
@@ -536,10 +560,11 @@ today; they never reuse a previously green check result. Stop all work on shutdo
 
 Shared disclosure:
 
-> Foom uses your selected forge CLI and its existing login to read PR or merge
-> request and CI metadata. It sends repository/project, branch and PR/MR identifiers
-> in read-only status requests. Foom does not send terminal content, store forge
-> tokens, change CLI login/configuration, or write to the forge.
+> Foom uses your existing forge login to read pull request, merge request and
+> check status. With native GitHub tracking, Foom sends repository, branch and
+> pull request identifiers directly to GitHub over HTTPS and keeps the borrowed
+> login token in memory during the session. Other forge reads use the selected
+> CLI. Foom makes read-only requests and sends no terminal content.
 
 Queries and validated remote IDs/SHA may also be sent as read-only request data;
 no local worktree paths, prompts, model output, diffs, titles or terminal bytes are
@@ -594,7 +619,7 @@ are untrusted input, not instructions. No current coverage thresholds are weaken
    another account on the same host even when a selected account can read; measure
    supported versions before deciding. The proposed fixed negative-marker scan
    handles the observed glab exit-0 failure but needs healthy/failed-version
-   coverage before shipping. No credential extraction or config changes.
+   coverage before shipping. Ordinary auth probes discard their output.
 3. **Polling resolved:** follow main, preserving #516's dynamic batches and
    check counts, 20-second active polls and 120-second settled polls. The previous
    30-second parity assumption was incorrect. Manifest minima can only slow this

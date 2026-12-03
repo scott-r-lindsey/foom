@@ -118,15 +118,13 @@ settings continue to govern its other data access.
 Foom reads PR or merge request and CI status for board checkouts and
 orchestrator-owned child worktrees through the bundled GitHub and GitLab forge
 manifests or enabled config manifests. Only explicitly assigned hosts are queried,
-using your selected forge CLI and existing login. Unknown remotes and unavailable
+using your existing forge login. Native GitHub tracking sends read-only requests directly over HTTPS. Unknown remotes and unavailable
 CLIs leave status absent. Optional display details do not change verified status.
 See [forge ownership](../areas/forge.md#forge-observations) for routing and observation
 rules.
 
-The disclosure reads: “Foom uses your selected forge CLI and its existing login to
-read PR or merge request and CI metadata. It sends repository/project, branch and
-PR/MR identifiers in read-only status requests. Foom does not send terminal content,
-store forge tokens, change CLI login/configuration, or write to the forge.”
+The [shared forge disclosure](../areas/privacy.md#forge-requests-1432)
+covers direct GitHub HTTPS reads, the borrowed CLI login and the request metadata.
 
 Session metadata shows the validated PR/MR head, state and check conclusion, with
 its meaning (for example, GitHub required checks or a GitLab head pipeline).

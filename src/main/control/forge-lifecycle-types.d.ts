@@ -10,6 +10,8 @@ export type ForgeExecutionState =
 export interface ForgeSampleContext {
   /** Main-owned canonical worktree identity, including branch/remote generation. */
   identity: string;
+  remoteCheckout?: boolean;
+  tracking?: boolean;
   /** Reinspect registration, remote, worktree identity and branch. Never supplied by IPC. */
   validate(branches?: readonly string[]): Promise<void>;
 }

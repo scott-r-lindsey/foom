@@ -88,7 +88,8 @@ mapping through repository-scoped session metadata, without gaining stop, tail o
 wait authority over those children.
 
 Board and child observations share one tracker. Repository polls use one bounded
-`gh api graphql` command with branch variables and validated numeric PR aliases.
+GraphQL request with branch variables and validated numeric PR aliases. Both
+bundled GitHub transports use the same batch plan and result validators.
 Discovery requires one open same-repository head and excludes the repository’s
 reported default branch. Bound PRs retain CLOSED/MERGED observations. The query
 returns title (plain text), head, state and at most 100 check contexts per sampled
@@ -105,16 +106,15 @@ prefix on the next tick. If a single PR exceeds the output cap, its retry follow
 that backoff independently of healthy PRs. Recheck requests during or after
 an oversized sample preserve its retry time. Only a successful sample of that PR
 resets its failure count. Polling is serial, with one repository per scheduler
-tick and no overlapping processes. Sleep and screen lock pause polling until
+tick and no overlapping polls. Sleep and screen lock pause polling until
 both clear. Agent idle and exit transitions request an immediate read. Main validates checkout identity and branch before polling; removal or
 replacement retires observations. Shutdown stops polling. Tracking remains bounded
 to 1,000 checkouts and command output to 256 KiB.
 
 Settings → General → Show pull requests and checks defaults from the first
 selected enabled forge CLI auth preflight (`gh auth status --hostname github.com`
-for the default assignment). Its shared disclosure names the selected CLI, existing
-login and read-only repository/project, branch and PR/MR metadata requests, with no
-terminal content. Disabling it hides board observations and
+for the default assignment). The shared disclosure covers the existing login,
+direct HTTPS requests for native GitHub tracking, CLI reads and the metadata sent. Disabling it hides board observations and
 stops non-orchestrator polling; orchestrator metadata and `wait_for` remain active.
 
 A private, atomically written version-1 `control/forge.json` envelope stores checkout identity, branch,
@@ -122,10 +122,9 @@ remote, manifest provenance and the narrowed PR mapping separately from launch g
 restart, parent exit and a new orchestrator generation; saved data grants no
 capabilities and remains absent from public metadata until ownership and the forge
 result have been checked again. Local worktree paths and identities never enter
-MCP results. The CLI contacts GitHub using its own authentication and sends only
-repository, branch/PR identifiers and read-only status requests. Foom stores no
-tokens, makes no forge writes and sends no terminal content. No terminal/model
-output is used to discover PRs.
+MCP results. Forge requests use the existing login and send the identifiers used
+for read-only status requests. The borrowed GitHub token stays in memory and
+terminal/model output plays no part in discovering PRs.
 
 Automatic session close reads a main-only settled observation: `recheck` invalidates
 this evidence synchronously, while cached display metadata remains available.
@@ -233,3 +232,51 @@ When no fresh checkout sample covers the subject, the manifest uses the existing
 refresh and checks workflow. It validates the requested number, same-repository
 ownership, branch, head and state, including the final refresh. This read-only
 subject lookup permits a PR sourced from the default branch.
+
+
+## Native GitHub transport (#1432)
+
+Auto prefers native HTTPS for local bundled GitHub repository batches and
+numeric decision subjects. The API endpoints are `api.github.com/graphql`
+and `api.github.com/apps/<slug>`, or the explicitly assigned Enterprise
+host with `/api/graphql` and `/api/v3/apps/<slug>`. Requests verify TLS and
+refuse redirects. Config manifests and batches containing a registered remote
+checkout use the existing CLI path. Single-PR adoption and cleanup retain
+the CLI identity/head/state recheck.
+
+The bounded GraphQL POST uses the bundled batch selection and the same alias,
+query and argument caps as the CLI path. Repository variables and discovered
+branch names are JSON values. Both transports reduce the response through the
+same ownership, head SHA and required-check validators. The main-owned context
+is rechecked before publication. HTTPS samples have a ten-second budget and a
+256 KiB response cap. A native overflow follows the existing batch-splitting
+rule. Sleep, screen lock and shutdown abort in-flight native reads.
+
+REST App identity GETs use ETag validators when the API supplies them and
+reuse the bounded response on 304. GraphQL POST has no conditional read.
+Retry-After and rate-limit reset headers defer the next native request on that
+host. A secondary limit without a deadline defers requests by at least one
+minute. Auto skips CLI fallback while the limit is active. Scheduling retains
+the existing adaptive cadence and unavailable backoff. A 401 or 403 discards
+the borrowed login. Raw error bodies are reduced to fixed local states.
+See [GitHub's request guidance](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)
+and [Foom's request disclosure](../areas/privacy.md#forge-requests-1432).
+
+### Local transport measurement
+
+The bundled CLI path and native HTTPS path each ran 30 identical repository
+polls on Linux with Node 24. Each poll mixed one discovered branch and one
+bound PR. The test used the #1426 forge-spawn counter, a fixture executable
+and a local TLS server. It measured calling-thread CPU with
+`process.threadCpuUsage`, including provider selection and validation of the
+fixture response. Checkout validation used a fixture, so these numbers
+describe the transport portion of the poll. It excludes real GitHub latency,
+subprocess CPU, and live checkout inspection.
+
+| Transport | `gh` starts across 30 polls | Main-thread CPU per poll (median) | Main-thread CPU per poll (mean) |
+| --- | ---: | ---: | ---: |
+| Existing CLI | 60 | 4.01 ms | 4.38 ms |
+| Native HTTPS | 1 | 1.00 ms | 1.79 ms |
+
+The native start borrowed the token on the first poll. The other 29 polls
+started no CLI process.

@@ -916,6 +916,7 @@ const validSettings: Validator<Settings> = shape({
   terminalClipboardWrites: boolean,
   forges: dictionary(boolean),
   forgeHosts: dictionary(text),
+  githubTransports: dictionary(literal("auto", "native", "cli")),
   agents: dictionary(boolean),
   agentArguments: dictionary(array(text)),
   agentPermissions: either(
