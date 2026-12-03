@@ -643,9 +643,10 @@ test("previews move to existing boards at drop edges with identity, network rese
     (preview) => preview.id === id,
   );
   assert.equal(moved.network, false);
+  // The tile can arrive before the native preview's first load installs its file watch.
+  const heading = "document.querySelector('h1')?.textContent";
+  await pollPreviewContents(app, id, heading).toBe("Before transfer");
   await writeFile(file, "<!doctype html><h1>After transfer</h1>");
-  await pollPreviewContents(app, id, "document.querySelector('h1')?.textContent").toBe(
-    "After transfer",
-  );
+  await pollPreviewContents(app, id, heading).toBe("After transfer");
   await assertAccessible(second);
 });
