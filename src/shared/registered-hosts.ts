@@ -132,19 +132,48 @@ function hostNameInUse(
     );
   });
 }
+function registeredHost(entry: unknown): entry is RegisteredHost {
+  return (
+    record(entry) &&
+    keys(entry, ["host", "codeFolder", "nickname", "observation"]) &&
+    (entry["observation"] === undefined || hostObservation(entry["observation"])) &&
+    (entry["nickname"] === undefined || validNickname(entry["nickname"], true)) &&
+    hostAlias(entry["host"]) &&
+    codeFolder(entry["codeFolder"])
+  );
+}
+
+/** Recover display labels from disk before the settings patch is validated. */
+export function recoverStoredHostNicknames(value: unknown): unknown {
+  if (!Array.isArray(value) || value.length > 32) return value;
+  const hosts = value.map((entry: unknown) => {
+    if (!record(entry) || entry["nickname"] === undefined || validNickname(entry["nickname"], true))
+      return entry;
+    const host = { ...entry };
+    delete host["nickname"];
+    return host;
+  });
+  if (!hosts.every(registeredHost) || hosts.every((host, index) => host === value[index]))
+    return value;
+
+  for (const [index, host] of hosts.entries()) {
+    if (host === value[index] || !hostNameInUse(hosts, host.host, "", true)) continue;
+    // Leave five characters for the largest possible suffix among 32 hosts.
+    const prefix = hostDisplayName(host).slice(0, 35);
+    let suffix = 2;
+    let nickname = `${prefix} (${String(suffix)})`;
+    while (hostNameInUse(hosts, host.host, nickname, false))
+      nickname = `${prefix} (${String(++suffix)})`;
+    hosts[index] = { ...host, nickname };
+  }
+  return hosts;
+}
+
 export function registeredHosts(value: unknown): value is RegisteredHost[] {
   return (
     Array.isArray(value) &&
     value.length <= 32 &&
-    value.every(
-      (entry: unknown) =>
-        record(entry) &&
-        keys(entry, ["host", "codeFolder", "nickname", "observation"]) &&
-        (entry["observation"] === undefined || hostObservation(entry["observation"])) &&
-        (entry["nickname"] === undefined || validNickname(entry["nickname"], true)) &&
-        hostAlias(entry["host"]) &&
-        codeFolder(entry["codeFolder"]),
-    ) &&
+    value.every(registeredHost) &&
     new Set(value.map((entry: RegisteredHost) => entry.host)).size === value.length &&
     value.every(
       (entry: RegisteredHost) => !hostNameInUse(value, entry.host, entry.nickname ?? "", true),

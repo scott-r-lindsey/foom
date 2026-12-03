@@ -1154,6 +1154,42 @@ test("registered hosts persist only validated profile-owned folders, including p
   ]);
 });
 test.each([
+  { otherNickname: "Compiler", recoveredNickname: undefined },
+  { otherNickname: "worker", recoveredNickname: "worker (2)" },
+])(
+  "profile load recovers an unsafe host nickname when the other host is named $otherNickname",
+  async ({ otherNickname, recoveredNickname }) => {
+    const dir = await directory();
+    const file = path.join(dir, "settings.json");
+    const worker = { host: "me@worker.example", codeFolder: "~/foom" };
+    const other = { host: "other", codeFolder: "/code", nickname: otherNickname };
+    const registeredHosts = [{ ...worker, nickname: "Build\u3164Box" }, other];
+    await writeFile(
+      file,
+      JSON.stringify({
+        version: 1,
+        remoteProfile: "a".repeat(32),
+        settings: { registeredHosts, setupComplete: true, restoreSessions: false },
+      }),
+    );
+    const expected = {
+      registeredHosts: [
+        recoveredNickname ? { ...worker, nickname: recoveredNickname } : worker,
+        other,
+      ],
+      setupComplete: true,
+      restoreSessions: false,
+    };
+    const store = await SettingsStore.open(dir);
+    expect(store.get()).toMatchObject(expected);
+    expect(store.get().registeredHosts).toEqual(expected.registeredHosts);
+    expect(() => parseSettingsPatch({ registeredHosts })).toThrow("Invalid settings");
+    expect(await readFile(file, "utf8")).not.toContain("Build\u3164Box");
+    expect((await SettingsStore.open(dir)).get()).toMatchObject(expected);
+  },
+);
+
+test.each([
   [{ interfaceTheme: "follow", colorMode: "system" }, "follow"],
   [{ interfaceTheme: "follow", colorMode: "light" }, "eclipse-light"],
   [{ interfaceTheme: "follow", colorMode: "dark" }, "eclipse-dark"],

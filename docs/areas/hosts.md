@@ -18,7 +18,10 @@ UTF-16 code units. Controls, bidi controls, other format and default-ignorable
 characters, separators, private-use and unassigned code points are refused.
 ZWJ and emoji variation selectors are accepted within recognized emoji sequences.
 Main revalidates saved nicknames before displaying them, including in trusted
-confirmation text.
+confirmation text. On profile load, a nickname that fails character or length
+validation is dropped and the host uses its default name. If another host has
+claimed that name, Foom saves a numbered variant such as `worker (2)`. The
+registration, its observations, and other profile settings are preserved.
 
 New names must differ from every other registered host's display name after
 Unicode NFKC case folding. Profiles retain previously valid visible nicknames
