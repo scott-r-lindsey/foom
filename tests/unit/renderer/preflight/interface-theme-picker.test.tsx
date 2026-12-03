@@ -112,7 +112,7 @@ test("custom themes follow built-ins and selection keeps their file identity", (
   const catalog = {
     interface: [
       {
-        id: "user:custom.json" as const,
+        id: "user:custom" as const,
         theme: { ...interfaceThemes.graphite, name: "Graphite (custom)" },
       },
     ],
@@ -121,7 +121,7 @@ test("custom themes follow built-ins and selection keeps their file identity", (
   };
   render(
     <InterfaceThemePicker
-      settings={setupState({ interfaceTheme: "user:custom.json" }).settings}
+      settings={setupState({ interfaceTheme: "user:custom" }).settings}
       catalog={catalog}
       onChange={onChange}
     />,
@@ -131,7 +131,7 @@ test("custom themes follow built-ins and selection keeps their file identity", (
   expect(custom.getAttribute("aria-checked")).toBe("true");
   expect(custom.parentElement?.querySelector("hr")?.tagName).toBe("HR");
   fireEvent.click(custom);
-  expect(onChange).toHaveBeenCalledWith({ interfaceTheme: "user:custom.json" });
+  expect(onChange).toHaveBeenCalledWith({ interfaceTheme: "user:custom" });
   expect(screen.getByLabelText("Interface theme preview").style.getPropertyValue("--bg")).toBe(
     interfaceThemes.graphite.colors.bg,
   );

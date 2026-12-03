@@ -1,6 +1,7 @@
+import { withGitMutation } from "../process-spawns";
 import { randomUUID } from "node:crypto";
 import { checkRemovalRetry, RetryRefusal } from "./worktree-removal-retry";
-import type { PendingRemoval } from "./worktree-state.d";
+import type { DisplayIdentity, DisplaySnapshot, PendingRemoval } from "./worktree-state.d";
 import { ControlError } from "../../shared/control-validation";
 import { forgeBranch } from "../control/forge";
 import {
@@ -40,13 +41,15 @@ import {
   within,
 } from "./worktree-operations";
 import { WorktreeStore } from "./worktree-store";
-import { checkoutIdentity, worktreeIdentity } from "./worktree-identity";
+import { checkoutIdentity, gitCommonDirectory, worktreeIdentity } from "./worktree-identity";
 import { WorktreeFetchState } from "./worktree-fetch-state";
 import { WorktreePanelFacts } from "./worktree-panel-facts";
 import { WorktreeMergePolicy } from "./worktree-merge-policy";
 import { WorktreeBranchCleanup } from "./worktree-branch-cleanup";
 
 export { absolutePath as registeredRepositoryPath } from "./worktree-operations";
+
+const unwatchedDisplayIntervalMs = 1000;
 
 /** Main-process service. Git membership authorizes management; managed records creation history. */
 export class WorktreeService {
@@ -109,6 +112,7 @@ export class WorktreeService {
 
   private store: WorktreeStore | undefined;
   private async save(): Promise<void> {
+    this.invalidateDisplay();
     await this.store?.save(() => ({
       version: 1,
       repositories: [...this.repositories.keys(), ...this.unavailableRepositories],
@@ -164,13 +168,13 @@ export class WorktreeService {
     return this.mergePolicy.mergedCommit(repository, tree, base);
   }
   async deleteMergedBranch(repository: string, branch: string, head: string): Promise<void> {
-    return this.branchCleanup.deleteMergedBranch(repository, branch, head);
+    return withGitMutation(() => this.branchCleanup.deleteMergedBranch(repository, branch, head));
   }
   async deleteMergedBranches(
     repository: string,
     branches: readonly { branch: string; head: string }[],
   ): Promise<readonly string[]> {
-    return this.branchCleanup.deleteMergedBranches(repository, branches);
+    return withGitMutation(() => this.branchCleanup.deleteMergedBranches(repository, branches));
   }
 
   /** Call after app.whenReady(), passing app.getPath("userData"). */
@@ -317,6 +321,7 @@ export class WorktreeService {
   private async saveRegistration(path: string, repository?: Repository): Promise<void> {
     let registration = this.registrations.get(path) ?? randomUUID();
     const commit = () => {
+      this.invalidateDisplay(path);
       if (repository) {
         this.repositories.set(path, repository);
         this.registrations.set(path, registration);
@@ -381,8 +386,9 @@ export class WorktreeService {
     return repository;
   }
 
-  async watchPaths(repositoryPath: string): Promise<readonly string[]> {
+  async watchPaths(repositoryPath: string, installedCommon?: string): Promise<readonly string[]> {
     this.repository(repositoryPath);
+    if (installedCommon !== undefined) return inventoryWatchPaths(installedCommon);
     const output = await git(repositoryPath, [
       "rev-parse",
       "--path-format=absolute",
@@ -487,6 +493,123 @@ export class WorktreeService {
     return trees;
   }
 
+  // Only sidebar presentation reads use these snapshots. Any operation that
+  // grants authority uses registeredWorktrees and checkoutIdentity directly.
+  private readonly display = new Map<string, DisplaySnapshot>();
+
+  invalidateDisplay(repository?: string, refsOnly = false): void {
+    if (repository === undefined) this.display.clear();
+    else {
+      const entry = this.display.get(repository);
+      if (entry && refsOnly) entry.refsChanged = true;
+      else this.display.delete(repository);
+    }
+    this.panels.invalidate();
+  }
+
+  private displaySnapshot(repository: string, unwatched = false) {
+    this.repository(repository);
+    const cached = this.display.get(repository);
+    if (cached && !cached.refsChanged && (!unwatched || performance.now() < cached.fallbackUntil))
+      return cached;
+    const identities = new Map<string, DisplayIdentity>();
+    const markers = new Map<string, boolean>();
+    const trees = this.listWorktrees(repository).then(async (listed) => {
+      const rows = await Promise.all(
+        listed.map(async (row) => {
+          if (row.bare || row.removalFailed) return row;
+          const marker = join(row.path, ".git");
+          // Git permits a locked checkout to be absent and a broken gitfile to exist.
+          const present = await displayMarkerPresent(marker);
+          markers.set(marker, present);
+          return present || row.locked || row.prunable ? row : { ...row, prunable: true };
+        }),
+      );
+      if (cached) {
+        await Promise.all(
+          rows.map(async (row) => {
+            const existing = cached.identities.get(row.path);
+            if (!existing?.verified || existing.row !== JSON.stringify(row)) return;
+            if (
+              unwatched &&
+              (await worktreeIdentity(row.path).catch(() => undefined)) !== (await existing.result)
+            )
+              return;
+            identities.set(row.path, existing);
+          }),
+        );
+      }
+      if (unwatched) entry.fallbackUntil = performance.now() + unwatchedDisplayIntervalMs;
+      return rows;
+    });
+    const entry: DisplaySnapshot = {
+      trees,
+      markers,
+      refsChanged: false,
+      fallbackUntil: unwatched ? Infinity : 0,
+      identities,
+      common: undefined,
+    };
+    this.display.set(repository, entry);
+    void trees.catch(() => {
+      if (this.display.get(repository) === entry) this.display.delete(repository);
+    });
+    return entry;
+  }
+
+  async validateDisplaySnapshot(
+    repository: string,
+    expected?: readonly Worktree[],
+  ): Promise<boolean> {
+    const cached = this.display.get(repository);
+    if (!cached || cached.refsChanged) return false;
+    const rows = await cached.trees;
+    if (expected && rows !== expected) return false;
+    // Moving a checkout on disk leaves Git's watched administration directories untouched.
+    const changed = await Promise.all(
+      [...cached.markers].map(
+        async ([path, present]) => (await displayMarkerPresent(path)) !== present,
+      ),
+    );
+    const latest = this.display.get(repository);
+    if (!latest || latest.refsChanged || latest !== cached) return false;
+    if (changed.includes(true)) {
+      this.invalidateDisplay(repository);
+      return false;
+    }
+    return true;
+  }
+
+  async displayWorktrees(repository: string, unwatched = false): Promise<readonly Worktree[]> {
+    await this.validateDisplaySnapshot(repository);
+    return this.displaySnapshot(repository, unwatched).trees;
+  }
+
+  async displayIdentity(repository: string, path: string): Promise<string> {
+    const snapshot = this.displaySnapshot(repository);
+    const rows = await snapshot.trees;
+    const cached = snapshot.identities.get(path);
+    if (cached) return cached.result;
+    const row = JSON.stringify(rows.find((tree) => tree.path === path));
+    const dependencies = { listWorktrees: () => snapshot.trees, git, validatePath, realpath };
+    const displayCommon = () =>
+      (snapshot.common ??= gitCommonDirectory(dependencies, repository).catch((error: unknown) => {
+        snapshot.common = undefined;
+        throw error;
+      }));
+    const result = checkoutIdentity({ ...dependencies, displayCommon }, repository, path, true);
+    const entry = { row, result, verified: false };
+    snapshot.identities.set(path, entry);
+    try {
+      const identity = await result;
+      entry.verified = true;
+      return identity;
+    } catch (error) {
+      if (snapshot.identities.get(path)?.result === result) snapshot.identities.delete(path);
+      throw error;
+    }
+  }
+
   private async isManaged(repository: string, path: string): Promise<boolean> {
     const ownership = this.managed.get(path);
     if (ownership?.repository !== repository) return false;
@@ -524,113 +647,118 @@ export class WorktreeService {
   }
 
   /** Validate any selected checkout belonging to an added repository. */
-  async launchIdentity(repositoryPath: string, path: string): Promise<string> {
+  async launchIdentity(repositoryPath: string, path: string, purpose?: "forge"): Promise<string> {
     return checkoutIdentity(
       { listWorktrees: this.registeredWorktrees.bind(this), git, validatePath, realpath },
       repositoryPath,
       path,
       true,
+      purpose,
     );
   }
 
   /** Prune only Git's recorded checkout; no caller-selected recursive deletion. */
   async pruneWorktree(repositoryPath: string, path: string): Promise<void> {
-    this.repository(repositoryPath);
-    const tree = (await this.registeredWorktrees(repositoryPath)).find(
-      (entry) => entry.path === path,
-    );
-    if (!tree || !tree.prunable || tree.locked || tree.bare || path === repositoryPath)
-      throw new ApplicationError("prune-unsafe");
-    const checkFolder = async (): Promise<string | undefined> => {
-      try {
-        assertInside(this.root, tree.path);
-        // Check every component, including the root's ancestors and the final folder.
-        let current = parse(tree.path).root;
-        for (const part of relative(current, tree.path).split(sep)) {
-          current = join(current, part);
-          const entry = await lstat(current, { bigint: true }).catch((error: unknown) => {
+    return withGitMutation(async () => {
+      this.repository(repositoryPath);
+      const tree = (await this.registeredWorktrees(repositoryPath)).find(
+        (entry) => entry.path === path,
+      );
+      if (!tree || !tree.prunable || tree.locked || tree.bare || path === repositoryPath)
+        throw new ApplicationError("prune-unsafe");
+      const checkFolder = async (): Promise<string | undefined> => {
+        try {
+          assertInside(this.root, tree.path);
+          // Check every component, including the root's ancestors and the final folder.
+          let current = parse(tree.path).root;
+          for (const part of relative(current, tree.path).split(sep)) {
+            current = join(current, part);
+            const entry = await lstat(current, { bigint: true }).catch((error: unknown) => {
+              if (record(error) && error["code"] === "ENOENT") return undefined;
+              throw error;
+            });
+            if (!entry) return undefined;
+            if (entry.isSymbolicLink() || !entry.isDirectory()) throw new Error("Unsafe folder");
+          }
+          const root = await realpath(this.root);
+          const canonical = await realpath(tree.path);
+          assertInside(root, canonical);
+          if (canonical !== tree.path) throw new Error("Redirected folder");
+          const gitEntry = await lstat(join(tree.path, ".git")).catch((error: unknown) => {
             if (record(error) && error["code"] === "ENOENT") return undefined;
             throw error;
           });
-          if (!entry) return undefined;
-          if (entry.isSymbolicLink() || !entry.isDirectory()) throw new Error("Unsafe folder");
+          if (gitEntry) throw new Error("Git entry remains");
+          const entry = await lstat(tree.path, { bigint: true });
+          return [entry.dev, entry.ino, entry.birthtimeNs].map(String).join(":");
+        } catch {
+          throw new ApplicationError("prune-unsafe");
         }
-        const root = await realpath(this.root);
-        const canonical = await realpath(tree.path);
-        assertInside(root, canonical);
-        if (canonical !== tree.path) throw new Error("Redirected folder");
-        const gitEntry = await lstat(join(tree.path, ".git")).catch((error: unknown) => {
-          if (record(error) && error["code"] === "ENOENT") return undefined;
-          throw error;
-        });
-        if (gitEntry) throw new Error("Git entry remains");
-        const entry = await lstat(tree.path, { bigint: true });
-        return [entry.dev, entry.ino, entry.birthtimeNs].map(String).join(":");
-      } catch {
-        throw new ApplicationError("prune-unsafe");
-      }
-    };
-    const identity = await checkFolder();
-    await git(repositoryPath, ["worktree", "prune"]);
-    // Recheck after the subprocess; prune must never turn a new checkout into a deletion.
-    if ((await checkFolder()) !== identity) throw new ApplicationError("prune-unsafe");
-    if (identity !== undefined) await rm(tree.path, { recursive: true });
-    this.managed.delete(tree.path);
-    await this.save();
+      };
+      const identity = await checkFolder();
+      await git(repositoryPath, ["worktree", "prune"]);
+      // Recheck after the subprocess; prune must never turn a new checkout into a deletion.
+      if ((await checkFolder()) !== identity) throw new ApplicationError("prune-unsafe");
+      if (identity !== undefined) await rm(tree.path, { recursive: true });
+      this.managed.delete(tree.path);
+      await this.save();
+    });
   }
 
   /** Broken-row cleanup never recursively deletes an uninspectable directory. */
   async cleanupBrokenWorktree(repository: string, path: string): Promise<void> {
-    this.repository(repository);
-    if (this.pendingRemovals.has(path)) return this.retryRemoval(repository, path);
-    const trees = await this.registeredWorktrees(repository);
-    const selected = trees.find((tree) => tree.path === path);
-    if (!selected?.prunable || selected.locked || selected.bare || path === repository)
-      throw new ApplicationError("prune-unsafe");
-    assertInside(await realpath(this.root), resolve(path));
-    // Prune is repository-wide. Prove every prunable admin record safe before
-    // invoking it, including worktrees whose checkout directory is already gone.
-    const common = (
-      await cleanupGit(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
-    ).trimEnd();
-    const validate = async () => {
-      const admins = await readdir(join(common, "worktrees"));
-      let found = false;
-      for (const name of admins) {
-        const admin = join(common, "worktrees", name);
-        const checkout = resolve(
-          dirname((await readFile(join(admin, "gitdir"), "utf8")).trimEnd()),
-        );
-        if (!trees.some((tree) => tree.prunable && tree.path === checkout)) continue;
-        if (checkout === path) found = true;
-        await this.checkCleanupState(repository, admin);
-        await this.checkCleanupEvidence(repository, admin);
-        const read = (args: string[]) => cleanupGit(repository, ["--git-dir", admin, ...args]);
-        const index = await read(["ls-files", "-v", "--stage", "-z"]);
-        // Without a checkout marker there is no trustworthy status snapshot. Keep
-        // any nonempty index, including staged blobs, gitlinks and sparse entries.
-        if (
-          index ||
-          (await read(["rev-list", "--count", "HEAD", "--not", "--remotes"])).trim() !== "0"
-        )
-          throw new ApplicationError("prune-unsafe");
-      }
-      if (!found) throw new ApplicationError("prune-unsafe");
-    };
-    await validate();
-    // rmdir is deliberately nonrecursive: new or undisclosed contents fail closed.
-    // Reuse the canonical/symlink/marker guards of prune without its rm path by
-    // first requiring the directory to be absent. Only an empty directory may go.
-    if (await exists(path)) {
-      if ((await realpath(path)) !== path || !(await lstat(path)).isDirectory())
+    return withGitMutation(async () => {
+      this.repository(repository);
+      if (this.pendingRemovals.has(path)) return this.retryRemoval(repository, path);
+      const trees = await this.registeredWorktrees(repository);
+      const selected = trees.find((tree) => tree.path === path);
+      if (!selected?.prunable || selected.locked || selected.bare || path === repository)
         throw new ApplicationError("prune-unsafe");
-      await walkCleanupDirectory(path, true);
-      await rmdir(path);
-    }
-    await validate();
-    await git(repository, ["worktree", "prune"]);
-    this.managed.delete(path);
-    await this.save();
+      assertInside(await realpath(this.root), resolve(path));
+      // Prune is repository-wide. Prove every prunable admin record safe before
+      // invoking it, including worktrees whose checkout directory is already gone.
+      const common = (
+        await cleanupGit(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+      ).trimEnd();
+      const validate = async () => {
+        const admins = await readdir(join(common, "worktrees"));
+        let found = false;
+        for (const name of admins) {
+          const admin = join(common, "worktrees", name);
+          const checkout = resolve(
+            dirname((await readFile(join(admin, "gitdir"), "utf8")).trimEnd()),
+          );
+          if (!trees.some((tree) => tree.prunable && tree.path === checkout)) continue;
+          if (checkout === path) found = true;
+          await this.checkCleanupState(repository, admin);
+          await this.checkCleanupEvidence(repository, admin);
+          const read = (args: string[]) => cleanupGit(repository, ["--git-dir", admin, ...args]);
+          const index = await read(["ls-files", "-v", "--stage", "-z"]);
+          // Without a checkout marker there is no trustworthy status snapshot. Keep
+          // any nonempty index, including staged blobs, gitlinks and sparse entries.
+          if (
+            index ||
+            (await read(["rev-list", "--count", "HEAD", "--not", "--remotes"])).trim() !== "0"
+          )
+            throw new ApplicationError("prune-unsafe");
+        }
+        if (!found) throw new ApplicationError("prune-unsafe");
+      };
+      await validate();
+      // rmdir is deliberately nonrecursive: new or undisclosed contents fail closed.
+      // Reuse the canonical/symlink/marker guards of prune without its rm path by
+      // first requiring the directory to be absent. Only an empty directory may go.
+      if (await exists(path)) {
+        if ((await realpath(path)) !== path || !(await lstat(path)).isDirectory())
+          throw new ApplicationError("prune-unsafe");
+        await walkCleanupDirectory(path, true);
+        await rmdir(path);
+      }
+      await validate();
+      await git(repository, ["worktree", "prune"]);
+      this.managed.delete(path);
+      await this.save();
+    });
   }
 
   private async checkRemovalIdentity(
@@ -1031,16 +1159,21 @@ export class WorktreeService {
     location: "root" | "adjacent" = "root",
     review = false,
   ): Promise<{ path: string; branch: string; identity: string }> {
-    this.repository(repositoryPath);
-    return adoptWorktree(
-      this,
-      this.forgeProviderFor.bind(this),
-      repositoryPath,
-      number,
-      unused,
-      revalidate,
-      location,
-      review,
+    return withGitMutation(
+      async () => {
+        this.repository(repositoryPath);
+        return adoptWorktree(
+          this,
+          this.forgeProviderFor.bind(this),
+          repositoryPath,
+          number,
+          unused,
+          revalidate,
+          location,
+          review,
+        );
+      },
+      { network: true },
     );
   }
 
@@ -1050,34 +1183,36 @@ export class WorktreeService {
     branch: string,
     options: CreateWorktreeOptions = {},
   ): Promise<CreatedWorktree> {
-    const refs = options.detachedHead ? await reviewRefs(repositoryPath) : undefined;
-    const result = await createWorktree(
-      {
-        root: this.root,
-        createdParents: this.createdParents,
-        managed: this.managed,
-        repository: this.repository.bind(this),
-        validateBranch: this.validateBranch.bind(this),
-        listWorktrees: this.registeredWorktrees.bind(this),
-        save: this.save.bind(this),
-      },
-      repositoryPath,
-      branch,
-      options,
-    );
-    if (options.detachedHead && refs !== undefined) {
-      const record = this.managed.get(result.path);
-      if (!record) throw new Error("Missing creation record");
-      const exclusions = await reviewExclusions(result.path).catch(() => undefined);
-      record.review = {
-        head: options.detachedHead,
-        branch: options.reviewBranch ?? branch,
-        refs,
-        ...(exclusions ? { exclusions } : {}),
-      };
-      await this.save();
-    }
-    return result;
+    return withGitMutation(async () => {
+      const refs = options.detachedHead ? await reviewRefs(repositoryPath) : undefined;
+      const result = await createWorktree(
+        {
+          root: this.root,
+          createdParents: this.createdParents,
+          managed: this.managed,
+          repository: this.repository.bind(this),
+          validateBranch: this.validateBranch.bind(this),
+          listWorktrees: this.registeredWorktrees.bind(this),
+          save: this.save.bind(this),
+        },
+        repositoryPath,
+        branch,
+        options,
+      );
+      if (options.detachedHead && refs !== undefined) {
+        const record = this.managed.get(result.path);
+        if (!record) throw new Error("Missing creation record");
+        const exclusions = await reviewExclusions(result.path).catch(() => undefined);
+        record.review = {
+          head: options.detachedHead,
+          branch: options.reviewBranch ?? branch,
+          refs,
+          ...(exclusions ? { exclusions } : {}),
+        };
+        await this.save();
+      }
+      return result;
+    });
   }
 
   /** Local remote metadata only; no fetch or credential lookup. */
@@ -1125,16 +1260,18 @@ export class WorktreeService {
       await this.save();
     }
     // Persistence awaits must precede the final identity and approved-snapshot checks.
-    await this.checkRemovalIdentity(repositoryPath, resolved, expected);
-    await beforeRemove?.();
-    // Persist before Git so a crash after unregistration cannot lose retry identity.
-    await git(repository.path, [
-      "worktree",
-      "remove",
-      ...(force ? ["--force"] : []),
-      "--",
-      resolved,
-    ]);
+    await withGitMutation(async () => {
+      await this.checkRemovalIdentity(repositoryPath, resolved, expected);
+      await beforeRemove?.();
+      // Persist before Git so a crash after unregistration cannot lose retry identity.
+      await git(repository.path, [
+        "worktree",
+        "remove",
+        ...(force ? ["--force"] : []),
+        "--",
+        resolved,
+      ]);
+    });
     // Git may unregister the checkout despite leaving files behind. Never delete
     // those files in the initial attempt, and never report a partial effect as success.
     try {
@@ -1283,6 +1420,13 @@ async function exists(path: string): Promise<boolean> {
       if (record(error) && error["code"] === "ENOENT") return false;
       throw error;
     },
+  );
+}
+
+function displayMarkerPresent(path: string): Promise<boolean> {
+  return lstat(path).then(
+    () => true,
+    () => false,
   );
 }
 

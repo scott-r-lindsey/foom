@@ -27,6 +27,18 @@ startup file and non-exported shell callbacks, not environment credentials.
 Per-launch agent settings remain scoped to command arguments; user configuration
 and unrelated environment variables are unchanged.
 
+## Process diagnostics
+
+At entry, Electron main, the terminal and image decoder utilities, and the
+standalone `foom-host` attach error listeners to stdout and stderr. A write failure silences that
+stream for the rest of the process, including when a disconnected terminal returns
+`EIO`. Later writes drop their output and report the failure to any write callback.
+The other stream continues independently.
+
+Registered-host checks return their reason on every failure. A running Hosts
+service logs each distinct reason and step only once across all registrations,
+including checks triggered by sidebar reads and remote pull request tracking.
+
 ## Normal quit
 
 Quit shares the pending request across native and in-app entry points. After any

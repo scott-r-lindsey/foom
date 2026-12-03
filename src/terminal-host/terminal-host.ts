@@ -1,7 +1,10 @@
+import { guardStandardOutput } from "../shared/stdio-errors";
 import { wakeLeaseValid } from "./wake-lease";
 import { TerminalManager } from "./terminal-manager";
 import { hostRequest } from "../shared/terminal-host-protocol";
 import type { HostResponse } from "../shared/terminal-host";
+
+guardStandardOutput(process.stdout, process.stderr);
 
 const port = process.parentPort;
 const send = (message: HostResponse) => {

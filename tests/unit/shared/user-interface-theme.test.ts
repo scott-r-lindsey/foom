@@ -1,5 +1,5 @@
-import darkGradientSample from "../../fixtures/themes/gradient-dark.json";
-import lightGradientSample from "../../fixtures/themes/gradient-light.json";
+import darkGradientSample from "../../fixtures/themes/gradient-dark/theme.json";
+import lightGradientSample from "../../fixtures/themes/gradient-light/theme.json";
 import { colorDistance } from "../../../src/shared/theme-colors";
 import { expect, test } from "vitest";
 import { interfaceThemes } from "../../../src/shared/interface-themes";

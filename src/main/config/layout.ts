@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { interfaceColorNames, interfaceThemes } from "../../shared/interface-themes";
 import { SCALES } from "../../shared/config-settings";
 import { SOUND_KINDS } from "../../shared/sounds";
+import { userThemeIdPattern } from "../../shared/theme-validation";
 import { terminalThemeOptions } from "../../shared/terminal-themes";
 
 export const SETTINGS_FILE = "settings.json";
@@ -30,7 +31,6 @@ const name = {
   maxLength: 40,
   pattern: "^[\\p{L}\\p{N} ._-]*[\\p{L}\\p{N}._-][\\p{L}\\p{N} ._-]*$",
 };
-const userTheme = "^user:[\\p{L}\\p{N}_-][\\p{L}\\p{N} ._-]*\\.json$";
 const choice = {
   type: "object",
   additionalProperties: false,
@@ -57,13 +57,13 @@ const settingsSchema = schema("foom:settings", {
     interfaceTheme: {
       anyOf: [
         { enum: ["follow", ...Object.keys(interfaceThemes)] },
-        { type: "string", pattern: userTheme },
+        { type: "string", pattern: userThemeIdPattern.source },
       ],
     },
     terminalTheme: {
       anyOf: [
         { enum: terminalThemeOptions.map((option) => option.id) },
-        { type: "string", pattern: userTheme },
+        { type: "string", pattern: userThemeIdPattern.source },
       ],
     },
     interfaceScale: { enum: SCALES },
@@ -404,11 +404,14 @@ cloning, remote agents, session recovery and troubleshooting.
   Each list is literal argv, one string per argument, with no shell parsing.
   Every change to these lists waits for the user's Allow, including removal or harmless flags.
   Default launch arguments affect new, resumed and restored sessions; running sessions keep theirs.
-- \`themes/*.json\`: interface themes, \`{ "kind": "theme", "name", "base", "colors" }\`.
-  Select one with \`"interfaceTheme": "user:<filename>.json"\`.
-- \`terminal-themes/*.json\`: terminal colors,
+- \`themes/<folder>/theme.json\`: interface themes, \`{ "kind": "theme", "name", "base", "colors" }\`.
+  Select one with \`"interfaceTheme": "user:<folder>"\`.
+- \`terminal-themes/<folder>/theme.json\`: terminal colors,
   \`{ "kind": "terminal-theme", "name", "background", "foreground", "cursor", "ansi" }\`.
-  Select one with \`"terminalTheme": "user:<filename>.json"\`.
+  Select one with \`"terminalTheme": "user:<folder>"\`.
+- Put decorative images directly beside that theme’s \`theme.json\`. Use direct filenames.
+  Each catalog accepts up to 50 theme folders and each folder up to 50 files.
+  Validate a theme with \`foom config validate themes/<folder>\`. Flat theme JSON files are refused.
 - \`sounds/{working,done,needs-you,refusal}/\`: recordings.
 - \`schemas/\`: JSON Schemas for settings, interface themes, terminal themes and v2 agents.
 - \`examples/agent.json\`: v2 starter; field notes in \`examples/agent.md\`.
@@ -643,6 +646,7 @@ export const OWNED_FILES: Readonly<Record<string, string>> = {
  * is unedited and is replaced on upgrade; anything else belongs to the user.
  */
 const GUIDE_HISTORY = [
+  "775ab2327ac7d48fbc7f83746034f0e523fcaaa9a975c0bc6af2132ad333e9e4",
   "84378b75bb1296eb95aa025e07c34e3b6912ab956c108e55d2d867b76278f2c7",
   "f86073feaedc5ea73a5863927950977bef68af4fbcf6e79644139974159b0550",
   "a72376c3acd4feb9930e6e65f9130e68ee5f9910059df9987573674c8106b782",
@@ -707,6 +711,7 @@ export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
     "14e66c2888f1a9e3fe5897f64c3973466be2b22b42643d7675a926ca800160d7",
   ],
   "schemas/theme.schema.json": [
+    "66a4830775ba2587e0caf3d1fee55e5acd934714e862c2fde7808106d7aff5c6",
     "add57d054e68d788be3f6e64351b0785954fe4a9014cf1b73050fa2c10180beb",
     "831094a9c9c8c13c87ab7ff227b70803dcd3a9f9f59b6f1cc352f67b43a8e1cc",
     "d1f8e5722da3ab7688b91b0b8a55c4508815d74fa844ca3df73da11e35ee9a3a",
@@ -714,6 +719,8 @@ export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
     "8d68f863ba8331514bba64c7a57288f4d532a0082226adf70e1a0a38a753a18c",
   ],
   "schemas/settings.schema.json": [
+    "80dacff8d64637871b09f10a62f006169931cfd20b587b2d35bbdc9dea604ab8",
+    "076102079ca4e438f554e48813a8521f0f1a85b724ffbad31b6d20319d523e3a",
     "a1139bb152938886dba7212dc876064fb533fc1a7bbb64a4ac6ff444cc4cb9d8",
     "3a5858992c8b78a52bb2012dbfe6b5f118f4c7c216979368ba2fbc61f9e2f550",
     "656cd40c0b6cb73470be903f01d1e0d9b81e7d0b50fcf99129ff256173c7adba",

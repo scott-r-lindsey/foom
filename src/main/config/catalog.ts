@@ -1,4 +1,5 @@
-import { readThemeDirectory } from "../theme-directory";
+import { readThemeCatalog, themeDirectoryIdentity } from "../theme-directory";
+import type { ThemeDirectoryIdentity } from "../theme-directory";
 import { readdir } from "node:fs/promises";
 import { parsePluginManifest } from "../../shared/plugin-parser";
 import { AgentManifestError } from "../../shared/agent-manifest";
@@ -6,13 +7,17 @@ import { v2Provider } from "../agents/providers/v2";
 import type { AgentProvider } from "../agents/providers/registry";
 import type { LoadedForgeManifest } from "./plugins";
 import type { ConfigServiceDependencies } from "./service";
-import { decode, settle } from "./files";
+import { decode } from "./files";
 import type { ConfigFiles } from "./files";
+import type { ConfigRejection } from "../../shared/foom-config";
 import { digest, THEME_FOLDERS } from "./layout";
 
-import { validThemeFile } from "../../shared/theme-validation";
-
-const MAX_THEMES = 50;
+import {
+  displayThemeFilename,
+  flatThemeMessage,
+  ThemeValidationError,
+  validThemeFolder,
+} from "../../shared/theme-validation";
 
 type LoadedPlugin = { text: string } & (
   | { kind: "agent"; provider: AgentProvider }
@@ -29,21 +34,50 @@ export class ConfigCatalog {
     private readonly deps: Pick<ConfigServiceDependencies, "applyForges" | "applyPlugins">,
   ) {}
 
-  /** At most 50 eligible names per theme folder, sorted. */
-  async themePaths(): Promise<string[]> {
+  async themePaths(
+    previous?: ReadonlyMap<string, ThemeDirectoryIdentity>,
+    observe?: (identity: ThemeDirectoryIdentity) => void,
+  ) {
     const paths: string[] = [];
+    const problems: ConfigRejection[] = [];
+    const catalogs = new Map<string, ThemeDirectoryIdentity>();
     for (const folder of Object.values(THEME_FOLDERS)) {
-      if (!(await this.files.contained(folder))) continue;
-      const entries = await settle(readThemeDirectory(this.files.path(folder)), []);
-      paths.push(
-        ...entries
-          .filter(({ name }) => validThemeFile(name))
-          .sort((a, b) => Number(b.isFile()) - Number(a.isFile()) || a.name.localeCompare(b.name))
-          .slice(0, MAX_THEMES)
-          .map(({ name }) => `${folder}/${name}`),
-      );
+      try {
+        const identity =
+          previous?.get(folder) ??
+          (await themeDirectoryIdentity(
+            this.files.path(folder),
+            await themeDirectoryIdentity(this.files.path("")),
+          ));
+        observe?.(identity);
+        const { entries } = await readThemeCatalog(identity.path, identity);
+        catalogs.set(folder, identity);
+        for (const { dirent, name, bytes } of entries) {
+          if (dirent.isDirectory() && validThemeFolder(name)) {
+            paths.push(`${folder}/${name}`);
+            continue;
+          }
+          const json = /\.json$/iu.test(name);
+          if (!dirent.isDirectory() && !dirent.isSymbolicLink() && !json) continue;
+          const label = displayThemeFilename(name);
+          problems.push({
+            file: `${folder}/${label}`,
+            ...((label !== name || name.includes("�")) && {
+              fileId: digest(Buffer.concat([Buffer.from(`${folder}/`), bytes])),
+            }),
+            reason: dirent.isFile()
+              ? `$: theme-folder-required: ${flatThemeMessage}`
+              : "$: unsafe-file",
+          });
+        }
+      } catch (error) {
+        problems.push({
+          file: folder,
+          reason: error instanceof ThemeValidationError ? `$: ${error.reason}` : "$: unreadable",
+        });
+      }
     }
-    return paths;
+    return { paths, problems, catalogs };
   }
 
   private async pluginPaths(): Promise<string[]> {

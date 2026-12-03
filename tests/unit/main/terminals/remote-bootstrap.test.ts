@@ -17,7 +17,7 @@ const roots: string[] = [];
 afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
-async function fixture() {
+async function fixture(arch = "x64") {
   const root = await mkdtemp(join(tmpdir(), "host-artifact-"));
   roots.push(root);
   const bytes = Buffer.from("fake executable");
@@ -25,7 +25,7 @@ async function fixture() {
     version: "0.1.0",
     source: "a".repeat(40),
     platform: "linux",
-    arch: "x64",
+    arch,
     protocol: 3,
     size: bytes.length,
     sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -37,7 +37,7 @@ async function fixture() {
 test("checks pinned artifact bytes, bounded metadata and supported target", async () => {
   const f = await fixture();
   expect(await hostArtifact(f.path)).toEqual({
-    bytes: f.bytes,
+    size: f.bytes.length,
     upload: gzipSync(f.bytes, { level: 1 }),
     platform: "linux",
     arch: "x64",
@@ -229,6 +229,32 @@ test("compressed catalogs validate both compressed and expanded bytes", async ()
   await expect(hostArtifact(path)).rejects.toThrow();
 });
 
+test("concurrent and alternating architectures share verified uploads", async () => {
+  const x64 = await fixture();
+  const arm64 = await fixture("arm64");
+  const [a, b, same] = await Promise.all([
+    hostArtifact(x64.path),
+    hostArtifact(arm64.path),
+    hostArtifact(x64.path),
+  ]);
+  expect(a.arch).toBe("x64");
+  expect(b.arch).toBe("arm64");
+  expect(same).toBe(a);
+  expect(await hostArtifact(arm64.path)).toBe(b);
+  expect(await hostArtifact(x64.path)).toBe(a);
+});
+
+test("an aborted queued reader leaves the verification available to other callers", async () => {
+  const f = await fixture();
+  const active = hostArtifact(f.path);
+  const aborted = new AbortController();
+  const queued = hostArtifact("relative", undefined, aborted.signal);
+  aborted.abort(new Error("check cancelled"));
+  await expect(queued).rejects.toThrow("check cancelled");
+  const verified = await active;
+  expect(await hostArtifact(f.path, undefined, new AbortController().signal)).toBe(verified);
+});
+
 test("artifact reuse rechecks current contents, source and file boundaries", async () => {
   const f = await fixture();
   const first = await hostArtifact(f.path, f.manifest.source);
@@ -238,7 +264,7 @@ test("artifact reuse rechecks current contents, source and file boundaries", asy
   await expect(hostArtifact(f.path, f.manifest.source)).rejects.toThrow("mismatch");
   await writeFile(f.path, f.bytes);
   const recovered = await hostArtifact(f.path, f.manifest.source);
-  expect(recovered.bytes).toEqual(f.bytes);
+  expect(recovered).toBe(first);
   await expect(hostArtifact(f.path, "b".repeat(40))).rejects.toThrow("mismatch");
   await rm(f.path);
   if (process.platform !== "win32") {

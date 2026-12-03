@@ -21,6 +21,7 @@ export interface InventoryDependencies {
   listWorktrees(repository: string): Promise<readonly Worktree[]>;
 }
 export interface IdentityDependencies extends InventoryDependencies {
+  displayCommon?(): Promise<string>;
   git(cwd: string, args: string[]): Promise<string>;
   validatePath(path: string): void;
   realpath(path: string): Promise<string>;
@@ -53,4 +54,19 @@ export interface PendingRemoval {
   repository: string;
   root: string;
   directoryIdentity: string;
+}
+
+export interface DisplaySnapshot {
+  markers: Map<string, boolean>;
+  trees: Promise<readonly Worktree[]>;
+  common: Promise<string> | undefined;
+  refsChanged: boolean;
+  fallbackUntil: number;
+  identities: Map<string, DisplayIdentity>;
+}
+
+export interface DisplayIdentity {
+  row: string;
+  result: Promise<string>;
+  verified: boolean;
 }

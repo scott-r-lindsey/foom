@@ -619,7 +619,7 @@ test.each([
     folder: "/config",
     available: true,
     rejected: Array.from({ length: rejected }, (_, n) => ({
-      file: `themes/${String(n)}.json`,
+      file: `themes/${String(n)}/theme.json`,
       reason: "$: malformed-json",
     })),
     pending: held

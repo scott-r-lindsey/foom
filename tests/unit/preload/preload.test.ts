@@ -212,7 +212,7 @@ test("setup requests use their own channels and never read a key back", async ()
   });
   await api.saveSetup({ hooks: false });
   const digest = "a".repeat(64);
-  await api.saveSetup({ interfaceTheme: "user:custom.json" }, digest);
+  await api.saveSetup({ interfaceTheme: "user:custom" }, digest);
   expect(mock.invoke.mock.calls).toEqual([
     ["setup:terminal-fonts", false],
     ["setup:terminal-fonts", true],
@@ -220,7 +220,7 @@ test("setup requests use their own channels and never read a key back", async ()
     ["theme:open-folder", "theme"],
     ["setup:state"],
     ["setup:save", { hooks: false }],
-    ["setup:save", { interfaceTheme: "user:custom.json" }, digest],
+    ["setup:save", { interfaceTheme: "user:custom" }, digest],
   ]);
   expect(Object.keys(api).some((key) => /get.*key|read.*key/i.test(key))).toBe(false);
 });
@@ -334,6 +334,24 @@ test("workspace notifications invalidate snapshots and unsubscribe", async () =>
   expect(callback).toHaveBeenLastCalledWith(true);
   listener?.({}, "true");
   expect(callback).toHaveBeenLastCalledWith();
+  const delta = {
+    cause: "forge",
+    repository: "/repo",
+    worktree: "/tree",
+    generation: 1,
+    pullRequest: null,
+  };
+  listener?.({}, true, delta);
+  expect(callback).toHaveBeenLastCalledWith(true, delta);
+  listener?.({}, true, { cause: "decisions" });
+  expect(callback).toHaveBeenLastCalledWith(true, { cause: "decisions" });
+  const before = callback.mock.calls.length;
+  listener?.({}, false, { cause: "decisions" });
+  listener?.({}, true, { cause: "decisions", repository: "/other" });
+  listener?.({}, false, delta);
+  listener?.({}, true, { ...delta, pullRequest: { number: -1 } });
+  listener?.({}, true, { ...delta, generation: -1 });
+  expect(callback).toHaveBeenCalledTimes(before);
   off();
   expect(mock.removeListener).toHaveBeenCalledWith("workspace:changed", listener);
 });
@@ -421,9 +439,14 @@ test("removal notifications validate IDs and strip event objects", async () => {
   handler?.({}, ["owned"], false);
   handler?.({}, ["owned"], "invalid");
   handler?.({}, ["owned"], true, true);
+  for (const invalid of [-1, 0.5, null, "1"]) handler?.({}, ["owned"], true, true, invalid);
+  handler?.({}, ["owned"], false, true, 2);
+  handler?.({}, ["owned"], true, false, 2);
+  handler?.({}, ["owned"], true, true, 2);
   expect(removed.mock.calls).toEqual([
     ["owned", false],
     ["owned", true, true],
+    ["owned", true, true, 2],
   ]);
   off();
   expect(mock.removeListener).toHaveBeenCalledWith("terminal:availability", handler);
@@ -730,7 +753,9 @@ test("Foom config calls pass fixed channels and status events are validated", as
   const off = api.onConfigChange(callback);
   const listener = mock.on.mock.calls.find(([name]) => name === "config:changed")?.[1];
   if (!listener) throw new Error("Missing listener");
-  const status = { folder: "/c", available: true, pending: null, rejected: [] };
+  const rejection = { file: "themes/duplicate", fileId: "a".repeat(64), reason: "$: unsafe-file" };
+  const status = { folder: "/c", available: true, pending: null, rejected: [rejection] };
+  listener({}, { ...status, rejected: [{ ...rejection, fileId: "invalid" }] });
   for (const value of [status, null, { ...status, folder: 1 }, { ...status, rejected: {} }])
     listener({}, value);
   expect(callback).toHaveBeenCalledExactlyOnceWith(status);
@@ -818,6 +843,8 @@ test("preview cover and snapshots expose only validated image pixels and geometr
   mock.invoke.mockResolvedValue(undefined);
   await api.cover(true);
   expect(mock.invoke).toHaveBeenCalledWith("preview:cover", true);
+  await api.cover("decisions");
+  expect(mock.invoke).toHaveBeenCalledWith("preview:cover", "decisions");
   const callback = vi.fn();
   const off = api.onSnapshots(callback);
   const listener = mock.on.mock.calls.find(([channel]) => channel === "preview:snapshots")?.[1];
@@ -1239,10 +1266,15 @@ test("unknown enums and out-of-range settings never enter setup state", async ()
     settings: DEFAULT_SETTINGS,
     worktreeRoot: "/worktrees",
   });
-  for (const choice of ["user:custom.json", "eclipse-light", "follow"] as const) {
+  for (const choice of [
+    "user:custom",
+    `user:${"a".repeat(99)}𐐀`,
+    "eclipse-light",
+    "follow",
+  ] as const) {
     mock.invoke.mockResolvedValue({
       ...setup,
-      settings: { ...setup.settings, interfaceTheme: choice, terminalTheme: "user:custom.json" },
+      settings: { ...setup.settings, interfaceTheme: choice, terminalTheme: "user:custom" },
     });
     await expect(api.setupState()).resolves.toBeDefined();
   }
@@ -2411,7 +2443,8 @@ test("validates and projects recorded host requirements", async () => {
 test("projects decision facts and accepts only a bounded PNG preview response", async () => {
   await import("../../../src/preload/preload");
   const api = mock.expose.mock.calls[0]?.[1].messageBoard;
-  if (!api?.decisions || !api.answer || !api.preview) throw new Error("Missing board capabilities");
+  if (!api?.decisions || !api.answer || !api.preview || !api.openPreview)
+    throw new Error("Missing board capabilities");
   const address = { post: "q", index: 0 };
   const result = {
     counts: { repo: 1 },
@@ -2449,6 +2482,11 @@ test("projects decision facts and accepts only a bounded PNG preview response", 
     mock.invoke.mockResolvedValueOnce(payload);
     expect(await api.preview(address)).toBe(payload);
   }
+  mock.invoke.mockResolvedValueOnce(true);
+  await expect(api.openPreview(address)).resolves.toBe(true);
+  expect(mock.invoke).toHaveBeenLastCalledWith("workspace:message-board", "open-preview", address);
+  mock.invoke.mockResolvedValueOnce("preview");
+  await expect(api.openPreview(address)).rejects.toThrow();
   for (const payload of [
     "data:text/html,evil",
     "data:image/png;base64,!",
@@ -2465,7 +2503,7 @@ test("theme bitmap projection copies only fixed paint fields and rejects arbitra
   const paint = { id: "d".repeat(64), opacity: 0.25, fit: "contain", anchor: "top-left" };
   const accent = { ...paint, fit: "none", size: 25 };
   const activeBitmaps = {
-    theme: "user:gallery.json",
+    theme: "user:gallery",
     slots: {
       empty: [{ ...paint, file: "/private.png", png: Uint8Array.of(1) }, accent],
       terminal: paint,
@@ -2511,9 +2549,17 @@ test("theme bitmap projection copies only fixed paint fields and rejects arbitra
 test("theme catalog accepts only a validated user theme ID for the active interface theme", async () => {
   const api = await bridge();
   const themes = { interface: [], terminal: [], errors: [] };
-  mock.invoke.mockResolvedValueOnce({ ...themes, activeInterfaceTheme: "user:gallery.json" });
-  expect((await api.listThemes()).activeInterfaceTheme).toBe("user:gallery.json");
-  for (const activeInterfaceTheme of ["eclipse-dark", "user:", 1]) {
+  mock.invoke.mockResolvedValueOnce({ ...themes, activeInterfaceTheme: "user:gallery" });
+  expect((await api.listThemes()).activeInterfaceTheme).toBe("user:gallery");
+  for (const activeInterfaceTheme of [
+    "eclipse-dark",
+    "user:",
+    "user:folder/other",
+    "user:folder.",
+    1,
+    `user:${"a".repeat(101)}`,
+    `user:${"a".repeat(100)}𐐀`,
+  ]) {
     mock.invoke.mockResolvedValueOnce({ ...themes, activeInterfaceTheme });
     await expect(api.listThemes()).rejects.toThrow();
   }
@@ -2521,7 +2567,7 @@ test("theme catalog accepts only a validated user theme ID for the active interf
 
 test("theme catalog validates and projects full warning counts", async () => {
   const api = await bridge();
-  const entry = { id: "user:gallery.json", theme: interfaceThemes.graphite };
+  const entry = { id: "user:gallery", theme: interfaceThemes.graphite };
   const response = (warningCount: unknown) => ({
     interface: [{ ...entry, warningCount }],
     terminal: [],
@@ -2542,13 +2588,13 @@ test("theme catalog validates scan identities and folder diagnostics", async () 
     terminal: [],
     errors: [{ kind: "theme", file: "bad.json", path: "$", reason: "unsafe-file", fileId, folder }],
   });
-  for (const fileId of ["0", "511", "active"]) {
+  for (const fileId of ["0", "511", "active", "511-17", "active-0"]) {
     mock.invoke.mockResolvedValueOnce(response(fileId));
     expect((await api.listThemes()).errors[0]?.fileId).toBe(fileId);
   }
   mock.invoke.mockResolvedValueOnce(response(undefined, true));
   expect((await api.listThemes()).errors[0]?.folder).toBe(true);
-  for (const invalid of [1, "bad.json", "1000"]) {
+  for (const invalid of [1, "bad.json", "1000", "0-100", "0-01", "active-art.png"]) {
     mock.invoke.mockResolvedValueOnce(response(invalid));
     await expect(api.listThemes()).rejects.toThrow();
   }

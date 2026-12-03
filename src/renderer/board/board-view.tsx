@@ -274,6 +274,7 @@ function BoardContents({
     setArrivals,
     setRemoveError,
   });
+  const openDecisionPreview = source.messageBoard?.openPreview;
   const tileAction = (tile: string, action: Exclude<TileAction, "popout" | "new-shell">) => {
     const session = sessionId(leaves(layoutRef.current.tree).find((leaf) => leaf.id === tile));
     const startup = session ? startupOperationsRef.current.get(session) : undefined;
@@ -846,7 +847,7 @@ function BoardContents({
         if (!paneInactive) boardFocusRef.current = event.target;
       }}
       data-dragging={Boolean(drag || incomingDrag)}
-      data-preview-covered={paneInactive || Boolean(decisionSession)}
+      data-preview-covered={decisionSession ? "decisions" : paneInactive}
       ref={boardRef}
       aria-label="Board"
       hidden={inactive}
@@ -1072,6 +1073,17 @@ function BoardContents({
           <DecisionsDialog
             session={decisionSession}
             api={source.messageBoard}
+            openPreview={
+              openDecisionPreview &&
+              (async (address) => {
+                const maximized = layoutRef.current.maximized;
+                const opened = await openDecisionPreview(address);
+                const current = layoutRef.current;
+                if (opened && maximized && current.maximized === maximized)
+                  changeLayout({ ...current, maximized: null }, true);
+                return opened;
+              })
+            }
             subscribe={source.subscribe}
             close={closeDecisions}
           />

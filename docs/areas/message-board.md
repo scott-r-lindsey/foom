@@ -14,6 +14,14 @@ validates the complete bounded snapshot without restoring authority or replaying
 mutations. A failed save refuses further board writes until validated restart recovery. Invalid history refuses control startup. The store caps history at
 32 MiB and 65,536 receipts, refusing new writes rather than evicting posts.
 
+The write queue stages changes by replacing affected rows and sharing unchanged
+rows with the committed snapshot. It caches UTF-8 JSON bytes and capacity costs
+per row, including each eligible child's removal record and each PR question's
+maximum stale-head metadata. Capacity sums those costs and the snapshot separators.
+Writes reuse the encoded rows in bounded batches through the private temporary
+file, sync, rename and directory sync path. Main publishes the new in-memory
+snapshot only after the durable save completes. The on-disk snapshot uses version 1 JSON.
+
 The main-only `append(author, scope, input, active)` seam deliberately has no
 agent or terminal dependency. Main records structured child events through it (#974); the transport cannot select child-thread metadata.
 Neither transport nor renderer may choose this author argument.
@@ -161,7 +169,34 @@ Previews bind to the posting checkout or repository. Main revalidates the
 current local checkout, runs the shared preview resolver and restricts the
 canonical preview root to that checkout. It loads the document in a sandboxed
 preview partition with network and JavaScript disabled and blocks navigation
-and popups. Main queues overlapping captures within a fixed bound. The board
-receives a bounded PNG capture. Missing, unsupported or
-refused documents show Preview unavailable. The preview cannot receive input
-or use Board IPC.
+and popups. Main queues overlapping captures within a fixed bound. If the
+document finishes loading before Electron can copy its display surface, main
+requests an offscreen paint. After each failed or empty copy it tries again on
+paint or after 100 ms, whichever comes first, within the same capture deadline.
+At the five-second deadline, main tears down the thumbnail window and removes
+its protocol handler so the next queued capture can run even if the native copy
+is still pending.
+The board receives a bounded PNG capture. If the full-resolution capture exceeds
+the byte limit, main tries a smaller PNG. Missing, unsupported or refused
+documents show Preview unavailable. The inline image cannot receive document input or use
+Board IPC.
+
+The image uses the available dialog width, with a height cap relative to the
+window. Activating it by click or keyboard opens a sandboxed preview tile in
+the requesting board. Main accepts only the decision's post and question index
+from the registered board frame and runs the same checkout and document
+validation used for the capture. The preview opens with network access off.
+An existing tile can be reused when its native view opened the requested document,
+still shows that address and is bound to the same checkout directory. Reloads of
+that document keep the same tile through scroll capture and view replacement.
+Same-document history changes cannot establish the loaded document's identity.
+Overlapping opens of the same resolved document in one board share registration
+and placement. Failed placement removes a newly registered preview and leaves
+existing previews in the registry. A preview opened from the stepper can request
+external link confirmation only while its native view is visible on the board
+after the stepper closes.
+Opening a decision preview restores the board from a maximized tile so the
+preview is reachable. Placement uses the current pane size even when the Message
+Board covers the tiles. The stepper keeps focus, its current question and the
+draft, and the window refuses incoming tile moves while the stepper is open.
+Hide reveals the board without submitting the draft.

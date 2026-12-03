@@ -18,7 +18,7 @@ import { homedir, userInfo } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { PluginSetup } from "../../../../src/main/agents/plugin-setup";
-import { AgentService, loginPath } from "../../../../src/main/agents/agents";
+import { AgentService, invalidateLoginPath, loginPath } from "../../../../src/main/agents/agents";
 import { replaceConfigProviders } from "../../../../src/main/agents/providers/registry";
 import { v2Provider } from "../../../../src/main/agents/providers/v2";
 import { parseAgentManifest } from "../../../../src/shared/agent-plugin-parser";
@@ -137,6 +137,32 @@ describe("detection", () => {
     await agentFixture.service.launch({ ...request, agent: "codex" });
     expect(prepare).not.toHaveBeenCalled();
   });
+  it.skipIf(process.platform === "win32")(
+    "shares a bounded PATH probe across cancellable callers and invalidates it",
+    async () => {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+      try {
+        const cancelled = new AbortController();
+        const first = loginPath(cancelled.signal);
+        const survivor = loginPath(new AbortController().signal);
+        cancelled.abort();
+        expect((await first).warning).toBeTruthy();
+        expect((await survivor).warning).toBeNull();
+        expect((await loginPath(cancelled.signal)).warning).toBeTruthy();
+        await loginPath();
+        expect(execFile).toHaveBeenCalledTimes(1);
+        clock.mockReturnValue(61_001);
+        await loginPath();
+        vi.stubEnv("PATH", "/changed");
+        await loginPath();
+        invalidateLoginPath();
+        await loginPath();
+        expect(execFile).toHaveBeenCalledTimes(4);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
   it.skipIf(process.platform === "win32")(
     "recovers from login-shell failure and ignores relative PATH entries",
     async () => {

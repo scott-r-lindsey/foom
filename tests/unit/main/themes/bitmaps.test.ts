@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { link, mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   ThemeBitmaps,
   ThemeLibrary,
@@ -11,7 +11,7 @@ import { interfaceThemes } from "../../../../src/shared/interface-themes";
 import { parseThemeFile } from "../../../../src/shared/theme-files";
 import { IMAGE_BYTES } from "../../../../src/shared/image-paste";
 import { ImageDecodeRejection } from "../../../../src/shared/theme-bitmaps";
-import { themeDirectoryEntryLimit } from "../../../../src/main/theme-directory";
+import { themeFileLimit } from "../../../../src/shared/theme-validation";
 
 const roots: string[] = [];
 const disposers: (() => void)[] = [];
@@ -36,13 +36,13 @@ if (parsed.kind !== "theme") throw Error("fixture");
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "foom-bitmap-unit-"));
   roots.push(root);
-  const directory = join(root, "themes");
-  await mkdir(directory);
+  const directory = join(root, "themes", "sample");
+  await mkdir(directory, { recursive: true });
   const file = join(directory, "private.png");
   const normalize = vi.fn((bytes: Uint8Array, _signal: AbortSignal) =>
     Promise.resolve({ png: bytes, colors: [base.colors.attention] }),
   );
-  const bitmaps = new ThemeBitmaps(directory, normalize);
+  const bitmaps = new ThemeBitmaps(dirname(directory), normalize);
   disposers.push(() => {
     bitmaps.dispose();
   });
@@ -52,7 +52,7 @@ async function fixture() {
 test("deduplicates decoding, warns on reserved status colors and projects slots without file details", async () => {
   const { root, directory, file, normalize, bitmaps } = await fixture();
   await writeFile(file, "fixture pixels");
-  const result = await bitmaps.load(parsed);
+  const result = await bitmaps.load("sample", parsed);
   expect(result.slots.empty?.[0]?.paint.id).toMatch(/^[a-f0-9]{64}$/u);
   expect(result.slots.empty?.[0]?.paint).toMatchObject({
     opacity: 0.25,
@@ -66,10 +66,20 @@ test("deduplicates decoding, warns on reserved status colors and projects slots 
   });
   expect(result.slots["tile-header"]?.[0]?.paint.id).not.toBe(result.slots.empty?.[0]?.paint.id);
   expect(result.diagnostics).toEqual([
-    { file: "", path: "$.images.empty", severity: "warning", reason: "image-status-color" },
-    { file: "", path: "$.images.empty", severity: "error", reason: "image-unavailable" },
-    { file: "", path: "$.images.sidebar", severity: "error", reason: "image-unavailable" },
-    { file: "", path: "$.images.tile-header", severity: "warning", reason: "image-status-color" },
+    {
+      file: "private.png",
+      path: "$.images.empty",
+      severity: "warning",
+      reason: "image-status-color",
+    },
+    { file: "missing.png", path: "$.images.empty", severity: "error", reason: "image-unavailable" },
+    { file: "gone.webp", path: "$.images.sidebar", severity: "error", reason: "image-unavailable" },
+    {
+      file: "private.png",
+      path: "$.images.tile-header",
+      severity: "warning",
+      reason: "image-status-color",
+    },
   ]);
   const empty = result.slots.empty?.[0]?.paint;
   if (!empty) throw new Error("Board bitmap fixture missing");
@@ -78,7 +88,7 @@ test("deduplicates decoding, warns on reserved status colors and projects slots 
     undefined,
     () => Promise.resolve({ parsed, digest: "fixture" }),
     () => ({
-      id: "user:sample.json",
+      id: "user:sample",
       theme: base,
       bitmaps: { empty: [empty] },
       warnings: result.diagnostics.filter(({ severity }) => severity === "warning"),
@@ -88,13 +98,13 @@ test("deduplicates decoding, warns on reserved status colors and projects slots 
   disposers.push(() => {
     library.dispose();
   });
-  await writeFile(join(directory, "sample.json"), text);
+  await writeFile(join(directory, "theme.json"), text);
   await library.initialize();
   const catalog = library.snapshot();
   expect(catalog.activeBitmaps?.slots.empty?.[0]?.id).toBe(result.slots.empty?.[0]?.paint.id);
   expect(catalog.errors).toHaveLength(4);
-  expect(JSON.stringify(catalog)).not.toMatch(/private\.png|gone\.webp|fixture pixels/u);
-  await bitmaps.load(parsed);
+  expect(JSON.stringify(catalog)).not.toMatch(/fixture pixels/u);
+  await bitmaps.load("sample", parsed);
   expect(normalize).toHaveBeenCalledOnce();
   bitmaps.dispose();
   expect(normalize.mock.calls[0]?.[1].aborted).toBe(true);
@@ -104,22 +114,22 @@ test("enforces byte and file budgets and surfaces a fixed decoder rejection", as
   const { root, directory, file, normalize, bitmaps } = await fixture();
   await writeFile(file, "");
   await truncate(file, IMAGE_BYTES + 1);
-  expect((await bitmaps.load(parsed)).diagnostics[0]?.reason).toBe("too-large");
+  expect((await bitmaps.load("sample", parsed)).diagnostics[0]?.reason).toBe("too-large");
   expect(normalize).not.toHaveBeenCalled();
   await writeFile(file, "unsupported encoded data");
   normalize.mockRejectedValueOnce(new ImageDecodeRejection("private decoder detail"));
-  const result = await bitmaps.load(parsed);
+  const result = await bitmaps.load("sample", parsed);
   expect(result.diagnostics[0]).toEqual({
-    file: "",
+    file: "private.png",
     path: "$.images.empty",
     severity: "error",
     reason: "image-format",
   });
   for (let i = 0; i < 50; i++) await writeFile(join(directory, `sample-${String(i)}.webp`), "");
-  expect((await bitmaps.load(parsed)).diagnostics.map(({ reason }) => reason)).toEqual(
+  expect((await bitmaps.load("sample", parsed)).diagnostics.map(({ reason }) => reason)).toEqual(
     Array.from({ length: 3 }, () => "too-many-files"),
   );
-  await writeFile(join(directory, "sample.json"), text);
+  await writeFile(join(directory, "theme.json"), text);
   const library = new ThemeLibrary(root);
   disposers.push(() => {
     library.dispose();
@@ -127,7 +137,7 @@ test("enforces byte and file budgets and surfaces a fixed decoder rejection", as
   await library.initialize();
   expect(library.snapshot()).toMatchObject({
     interface: [],
-    errors: [{ file: "sample.json", reason: "too-many-files" }],
+    errors: [{ file: "sample/theme.json", reason: "too-many-files" }],
   });
 });
 
@@ -138,13 +148,13 @@ test.skipIf(process.platform === "win32")(
     const target = join(directory, "target.png");
     await writeFile(target, "fixture pixels");
     await symlink(target, file);
-    expect((await bitmaps.load(parsed)).diagnostics[0]?.reason).toBe("unsafe-file");
+    expect((await bitmaps.load("sample", parsed)).diagnostics[0]?.reason).toBe("unsafe-file");
     await rm(file);
     await link(target, file);
-    expect((await bitmaps.load(parsed)).diagnostics[0]?.reason).toBe("unsafe-file");
+    expect((await bitmaps.load("sample", parsed)).diagnostics[0]?.reason).toBe("unsafe-file");
     await rm(file);
     await mkdir(file);
-    expect((await bitmaps.load(parsed)).diagnostics[0]?.reason).toBe("unsafe-file");
+    expect((await bitmaps.load("sample", parsed)).diagnostics[0]?.reason).toBe("unsafe-file");
     expect(normalize).not.toHaveBeenCalled();
   },
 );
@@ -173,29 +183,37 @@ test("bitmap protocol resolves only exact GET IDs for currently active images", 
 test("an unavailable folder omits all paint and a recovered sidebar uses its own palette", async () => {
   const { directory, file, bitmaps, normalize } = await fixture();
   await rm(directory, { recursive: true });
-  for (const create of [() => Promise.resolve(), () => writeFile(directory, "not a directory")]) {
+  for (const [reason, create] of [
+    ["image-unavailable", () => Promise.resolve()],
+    ["unsafe-file", () => writeFile(directory, "not a directory")],
+  ] as const) {
     await create();
-    const snapshot = await bitmaps.load(parsed);
+    const snapshot = await bitmaps.load("sample", parsed);
     expect(snapshot.slots).toEqual({});
     expect(snapshot.diagnostics.map(({ reason }) => reason)).toEqual(
-      Array.from({ length: 3 }, () => "image-unavailable"),
+      Array.from({ length: 3 }, () => reason),
     );
   }
   expect(normalize).not.toHaveBeenCalled();
   await rm(directory);
-  await mkdir(directory);
+  await mkdir(directory, { recursive: true });
   await writeFile(file, "board");
   await writeFile(join(directory, "gone.webp"), "sidebar");
   normalize.mockImplementationOnce((bytes) => Promise.resolve({ png: bytes, colors: [] }));
   normalize.mockImplementationOnce((bytes) => Promise.resolve({ png: bytes, colors: ["#00ffee"] }));
-  const snapshot = await bitmaps.load({
+  const snapshot = await bitmaps.load("sample", {
     ...parsed,
     theme: { ...base, areas: { sidebar: { failed: "#00ffee" } } },
   });
   expect(snapshot.slots.sidebar?.[0]?.paint).toBeDefined();
   expect(snapshot.diagnostics).toEqual([
-    { file: "", path: "$.images.empty", severity: "error", reason: "image-unavailable" },
-    { file: "", path: "$.images.sidebar", severity: "warning", reason: "image-status-color" },
+    { file: "missing.png", path: "$.images.empty", severity: "error", reason: "image-unavailable" },
+    {
+      file: "gone.webp",
+      path: "$.images.sidebar",
+      severity: "warning",
+      reason: "image-status-color",
+    },
   ]);
 });
 
@@ -205,13 +223,13 @@ test("tile header warnings follow the effective status palette", async () => {
   const attention = "#00ff00";
   normalize.mockImplementationOnce((bytes) => Promise.resolve({ png: bytes, colors: [attention] }));
   const load = (areas: typeof base.areas) =>
-    bitmaps.load({
+    bitmaps.load("sample", {
       ...parsed,
       images: { "tile-header": parsed.images?.["tile-header"] ?? [] },
       theme: { ...base, ...(areas && { areas }) },
     });
   const warning = {
-    file: "",
+    file: "private.png",
     path: "$.images.tile-header",
     severity: "warning",
     reason: "image-status-color",
@@ -231,7 +249,7 @@ test.each(["empty", "gutter"])(
     const attention = "#00ff00";
     normalize.mockResolvedValueOnce({ png: Uint8Array.of(1), colors: [attention] });
     const warning = {
-      file: "",
+      file: "private.png",
       path: "$.images.empty",
       severity: "warning",
       reason: "image-status-color",
@@ -248,7 +266,7 @@ test.each(["empty", "gutter"])(
         "theme",
       );
       if (theme.kind !== "theme") throw Error("Expected interface theme");
-      const snapshot = await bitmaps.load(theme);
+      const snapshot = await bitmaps.load("sample", theme);
       expect(snapshot.slots.empty).toHaveLength(1);
       expect(snapshot.diagnostics).toEqual(area === "sidebar" ? [] : [warning]);
     }
@@ -260,41 +278,41 @@ test("an unchanged source recovers from a transient decode failure on a later re
   await writeFile(file, "source");
   normalize.mockRejectedValueOnce(new Error("decoder timed out"));
   const clock = vi.spyOn(performance, "now").mockReturnValue(1_000);
-  expect((await bitmaps.load(parsed)).slots).toEqual({});
-  expect((await bitmaps.load(parsed)).slots).toEqual({});
+  expect((await bitmaps.load("sample", parsed)).slots).toEqual({});
+  expect((await bitmaps.load("sample", parsed)).slots).toEqual({});
   expect(normalize).toHaveBeenCalledOnce();
   clock.mockReturnValue(2_001);
-  expect((await bitmaps.load(parsed)).slots.empty).toBeDefined();
+  expect((await bitmaps.load("sample", parsed)).slots.empty).toBeDefined();
   expect(normalize).toHaveBeenCalledTimes(2);
 });
 
 test.skipIf(process.platform === "win32")(
-  "dangling links cannot occupy the bitmap or palette file budget",
+  "dangling links count toward the folder entry limit",
   async () => {
     const { root, directory, file, bitmaps } = await fixture();
     await writeFile(file, "source");
-    await writeFile(join(directory, "sample.json"), text);
+    await writeFile(join(directory, "theme.json"), text);
     for (let i = 0; i < 50; i++) {
       await symlink("missing", join(directory, `dead-${String(i)}.png`));
       await symlink("missing", join(directory, `dead-${String(i)}.json`));
     }
-    expect((await bitmaps.load(parsed)).slots.empty).toBeDefined();
+    expect((await bitmaps.load("sample", parsed)).slots.empty).toBeUndefined();
     const library = new ThemeLibrary(root);
     disposers.push(() => {
       library.dispose();
     });
     await library.initialize();
-    expect(library.snapshot().interface.map(({ id }) => id)).toEqual(["user:sample.json"]);
+    expect(library.snapshot().interface.map(({ id }) => id)).toEqual([]);
   },
 );
 
 test("a deterministic refusal is reused and the directory scan is bounded independently", async () => {
   const { root, directory, file, normalize, bitmaps } = await fixture();
   await writeFile(file, "source");
-  await writeFile(join(directory, "sample.json"), text);
+  await writeFile(join(directory, "theme.json"), text);
   normalize.mockRejectedValueOnce(new ImageDecodeRejection("invalid raster"));
-  expect((await bitmaps.load(parsed)).slots).toEqual({});
-  expect((await bitmaps.load(parsed)).slots).toEqual({});
+  expect((await bitmaps.load("sample", parsed)).slots).toEqual({});
+  expect((await bitmaps.load("sample", parsed)).slots).toEqual({});
   expect(normalize).toHaveBeenCalledOnce();
 
   const library = new ThemeLibrary(root);
@@ -303,18 +321,18 @@ test("a deterministic refusal is reused and the directory scan is bounded indepe
   });
   await library.initialize();
   expect(library.snapshot().interface).toHaveLength(1);
-  for (let i = 0; i < themeDirectoryEntryLimit - 1; i++)
+  for (let i = 0; i < themeFileLimit - 1; i++)
     await writeFile(join(directory, `unrelated-${String(i)}.tmp`), "");
   await library.reload();
   expect(library.snapshot().errors).toContainEqual({
     kind: "theme",
-    file: "(folder)",
-    folder: true,
+    file: "sample/theme.json",
+    fileId: "0",
     path: "$",
     reason: "too-many-files",
   });
-  expect(library.snapshot().interface).toHaveLength(1);
-  expect((await bitmaps.load(parsed)).diagnostics[0]?.reason).toBe("too-many-files");
+  expect(library.snapshot().interface).toHaveLength(0);
+  expect((await bitmaps.load("sample", parsed)).diagnostics[0]?.reason).toBe("too-many-files");
   expect(normalize).toHaveBeenCalledOnce();
 });
 
@@ -330,7 +348,7 @@ test("removing an earlier placement of a file preserves the unchanged placement'
       "theme",
     );
     if (result.kind !== "theme") throw Error("Expected interface theme");
-    return bitmaps.load(result, previous);
+    return bitmaps.load("sample", result, previous);
   };
   const other = { file: "other.png" };
   const initial = await load([contain, cover, other]);
@@ -366,9 +384,21 @@ test("entries for the same bytes can keep distinct placement without decoding tw
     "theme",
   );
   if (pieces.kind !== "theme") throw Error("Expected interface theme");
-  const { slots } = await bitmaps.load(pieces);
+  const { slots } = await bitmaps.load("sample", pieces);
   expect(slots.empty?.map(({ paint }) => paint.fit)).toEqual(["cover", "none"]);
   expect(slots.empty?.[1]?.paint).toMatchObject({ size: 30, anchor: "bottom", opacity: 0.6 });
   expect(slots.empty?.[0]?.paint.id).not.toBe(slots.empty?.[1]?.paint.id);
   expect(normalize).toHaveBeenCalledOnce();
+});
+
+test("two theme folders can use identical image filenames with distinct bytes", async () => {
+  const { root, file, bitmaps } = await fixture();
+  const second = join(root, "themes", "other");
+  await mkdir(second);
+  await writeFile(file, "first theme artwork");
+  await writeFile(join(second, "private.png"), "second theme artwork");
+  const first = await bitmaps.load("sample", parsed);
+  const other = await bitmaps.load("other", parsed);
+  expect(Buffer.from(first.slots.empty?.[0]?.png ?? []).toString()).toBe("first theme artwork");
+  expect(Buffer.from(other.slots.empty?.[0]?.png ?? []).toString()).toBe("second theme artwork");
 });

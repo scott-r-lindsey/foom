@@ -1,3 +1,4 @@
+import { forgeSlots } from "../process-spawns";
 import { manifestBatchSize } from "./forge-manifest-batch";
 import { inheritedEnvironment } from "../setup/environment";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -157,31 +158,33 @@ export class ForgeLifecycle {
           try {
             // Remote checkout validation has its own bounded SSH/Git reads. It
             // must not consume the shared forge subprocess execution budget.
-            await revalidate();
-            startedAt = performance.now();
-            commandTimeout = setTimeout(
-              optionalDisplay
-                ? cancelDisplay
-                : () => {
-                    execution.expired = true;
-                    controller.abort();
-                  },
-              optionalDisplay ? this.timeoutMs : remainingMs,
-            );
-            const response = await executeForge(
-              resolved.executable,
-              argv,
-              cwd,
-              {
-                ...inheritedEnvironment(this.options.environment),
-                PATH: this.options.path,
-                ...plugin.manifest.environment,
-              },
-              optionalDisplay ? displayController.signal : controller.signal,
-            );
-            if (authFailure(response.code === 0 ? "" : response.stdout, response.stderr))
-              throw new ForgeExecutionError("unauthenticated");
-            return response;
+            return await forgeSlots.run(async () => {
+              await revalidate();
+              startedAt = performance.now();
+              commandTimeout = setTimeout(
+                optionalDisplay
+                  ? cancelDisplay
+                  : () => {
+                      execution.expired = true;
+                      controller.abort();
+                    },
+                optionalDisplay ? this.timeoutMs : remainingMs,
+              );
+              const response = await executeForge(
+                resolved.executable,
+                argv,
+                cwd,
+                {
+                  ...inheritedEnvironment(this.options.environment),
+                  PATH: this.options.path,
+                  ...plugin.manifest.environment,
+                },
+                optionalDisplay ? displayController.signal : controller.signal,
+              );
+              if (authFailure(response.code === 0 ? "" : response.stdout, response.stderr))
+                throw new ForgeExecutionError("unauthenticated");
+              return response;
+            }, controller.signal);
           } catch (error) {
             if (optionalDisplay) throw error;
             execution.failure =
@@ -229,9 +232,11 @@ export class ForgeLifecycle {
         this.batches.clear();
         this.currentState = execution.expired
           ? "timeout"
-          : error instanceof ForgeExecutionError
-            ? error.state
-            : "unavailable";
+          : controller.signal.aborted
+            ? "cancelled"
+            : error instanceof ForgeExecutionError
+              ? error.state
+              : "unavailable";
         return undefined;
       } finally {
         selection.signal?.removeEventListener("abort", cancel);
