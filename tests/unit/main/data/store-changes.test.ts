@@ -53,7 +53,9 @@ test("every Settings write boundary publishes only after successful persistence"
   await published(() =>
     store.attachConfig(
       (patch) => {
-        store.setConfig(patch);
+        if (typeof patch !== "function" && "agentEnablement" in patch)
+          throw new Error("Unexpected agent enablement edit");
+        store.setConfig(typeof patch === "function" ? { sound: patch(store.get().sound) } : patch);
         return Promise.resolve();
       },
       {},

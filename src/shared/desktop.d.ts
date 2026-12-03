@@ -1,3 +1,6 @@
+import type { SoundEdit } from "./sound-edit";
+import type { SetupState } from "./setup";
+import type { SettingsSection } from "./settings-window";
 import type { DataViewApi } from "./data-views";
 import type { TerminalPaste } from "./image-paste.d";
 import type { RemoteTarget } from "./remote-host";
@@ -48,6 +51,24 @@ import type { ConfigApi } from "./foom-config";
 import type { WorkspaceApi } from "./workspace";
 
 export interface DesktopApi extends WorkspaceApi, SetupApi, ConfigApi, EnvironmentApi, DataViewApi {
+  editAgent(id: string, enabled: boolean): Promise<SetupState>;
+  editArguments(
+    id: string,
+    expected: readonly string[],
+    args: readonly string[],
+  ): Promise<SetupState>;
+  editSound(edit: SoundEdit): Promise<SetupState>;
+  settingsWindow?: {
+    open(section?: SettingsSection): Promise<void>;
+    close(): Promise<void>;
+    openConfigLaunchers(): Promise<void>;
+    onConfigLaunchers: (callback: () => void) => () => void;
+    section(): Promise<SettingsSection>;
+    rememberSection(section: SettingsSection): Promise<void>;
+    onSection(callback: (section: SettingsSection) => void): () => void;
+    onEditsFlush: (callback: () => void | Promise<void>) => () => void;
+    onClose(callback: () => void): () => void;
+  };
   previews?: PreviewApi;
   windows?: WindowsApi;
   sounds: SoundApi;
@@ -58,6 +79,7 @@ export interface DesktopApi extends WorkspaceApi, SetupApi, ConfigApi, Environme
   detach(id: string): Promise<void>;
   kill(id: string): Promise<void>;
   copyTerminalSelection(id: string, text: string): Promise<void>;
+  copyRecipeSelection?: (id: string, text: string) => Promise<void>;
   writeTerminalClipboard(id: string, payload: string): Promise<void>;
   openTerminalLink(id: string, url: string): Promise<void>;
   copyTerminalLink(id: string, url: string): Promise<void>;

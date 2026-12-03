@@ -8,6 +8,7 @@ const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
   approvalPage,
+  evaluateSettings,
   assertAccessible,
   boardPage,
   fixtureCleanup,
@@ -259,7 +260,8 @@ test("bundled brand fonts and both system themes render in Electron", {
     // and publishes setup:changed, so attachInterfaceTheme applies immediately.
     // CDP media emulation queues a separate frame-dependent change event and can
     // leave the media input and applied palette disagreeing on an idle display.
-    await page.evaluate(
+    await evaluateSettings(
+      page,
       (colorMode) =>
         window.desktop.saveSetup({
           interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -512,18 +514,26 @@ test("About and launch replay keep Eclipse Dark while the board and legal dialog
     if (id.startsWith("user:")) {
       await expect
         .poll(() =>
-          page.evaluate(async (id) => {
-            const catalog = await window.desktop.listThemes();
-            return catalog.interface.find((entry) => entry.id === id)?.digest;
-          }, id),
+          evaluateSettings(
+            page,
+            async (id) => {
+              const catalog = await window.desktop.listThemes();
+              return catalog.interface.find((entry) => entry.id === id)?.digest;
+            },
+            id,
+          ),
         )
         .toBeTruthy();
     }
-    await page.evaluate(async (id) => {
-      const catalog = await window.desktop.listThemes();
-      const digest = catalog.interface.find((entry) => entry.id === id)?.digest;
-      await window.desktop.saveSetup({ interfaceTheme: id }, digest);
-    }, id);
+    await evaluateSettings(
+      page,
+      async (id) => {
+        const catalog = await window.desktop.listThemes();
+        const digest = catalog.interface.find((entry) => entry.id === id)?.digest;
+        await window.desktop.saveSetup({ interfaceTheme: id }, digest);
+      },
+      id,
+    );
     await expect(page.locator("html")).toHaveCSS("background-color", background);
   };
   const about = page.getByRole("dialog", { name: "About Foom", exact: true });
@@ -803,7 +813,7 @@ test("About rocket stays clickable after resize and interface zoom in both motio
       .poll(() => rocket.evaluate((button) => button.style.height))
       .not.toBe(initialHeight);
     const resizedHeight = await rocket.evaluate((button) => button.style.height);
-    await page.evaluate(() => window.desktop.saveSetup({ interfaceScale: 300 }));
+    await evaluateSettings(page, () => window.desktop.saveSetup({ interfaceScale: 300 }));
     await size(1200, 900);
     await expect
       .poll(() => rocket.evaluate((button) => button.style.height))
@@ -824,7 +834,7 @@ test("About rocket stays clickable after resize and interface zoom in both motio
     await expect(page.getByRole("dialog", { name: "Launch", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.locator(".launch-replay")).toHaveCount(0);
-    await page.evaluate(() => window.desktop.saveSetup({ interfaceScale: 100 }));
+    await evaluateSettings(page, () => window.desktop.saveSetup({ interfaceScale: 100 }));
   }
 });
 

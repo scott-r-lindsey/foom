@@ -8,13 +8,16 @@ const { mkdir, mkdtemp, readFile, realpath, writeFile } = require("node:fs/promi
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   assertConfirmationFocus,
   boardPage,
+  closeSettingsScreen,
   confirmationPage,
   approvalPage,
   clickApproval,
   fixtureCleanup,
   launchApp,
+  openSettingsAndRefocusBoard,
   removeAfterApps,
 } = require("./harness.js");
 
@@ -486,6 +489,7 @@ test("group cleanup reviews untracked files and removes detached checkouts insid
     )
     .toBe(3);
   const name = path.basename(repository);
+  const settings = await openSettingsAndRefocusBoard(app, page);
   await page.getByRole("button", { name: `Actions for ${name}`, exact: true }).click();
   await page.getByRole("menuitem", { name: /Delete merged worktrees…/ }).click();
   const confirmation = await confirmationPage(app);
@@ -505,7 +509,7 @@ test("group cleanup reviews untracked files and removes detached checkouts insid
   await expect(confirmation.getByRole("button", { name: "Cancel" })).toBeFocused();
   await mkdir(evidencePath("screenshots-729"), { recursive: true });
   for (const colorMode of ["light", "dark"]) {
-    await page.evaluate(
+    await settings.evaluate(
       (colorMode) =>
         window.desktop.saveSetup({
           interfaceTheme: colorMode === "system" ? "follow" : `eclipse-${colorMode}`,
@@ -567,6 +571,8 @@ test("group cleanup reviews untracked files and removes detached checkouts insid
   await expect(confirmation.locator('[data-cleanup="removed"]')).toHaveCount(3);
   for (const tree of trees) await assert.rejects(realpath(tree.path), { code: "ENOENT" });
   await confirmation.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(confirmation.getByRole("alertdialog")).toHaveCount(0);
+  await closeSettingsScreen(settings);
 });
 
 // Human actions retain their shared serial presentation slot. Background owners
@@ -1368,7 +1374,8 @@ test("zero merged cleanup eligibility opens the kept review and refreshes while 
 
   if (process.env.FOOM_SCREENSHOTS === "1") {
     for (const mode of ["light", "dark"]) {
-      await page.evaluate(
+      await evaluateSettings(
+        page,
         (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
         mode,
       );

@@ -8,16 +8,15 @@ export function attachSounds(
   library: SoundLibrary,
   noticesFile: string,
   ipc: WindowIpc = ipcMain,
+  url = "app://bundle/index.html",
+  settingsTools = true,
 ): () => void {
   const handlers = new Map<string, (value: unknown) => Promise<unknown>>([
     [
       "sound:list",
       async () => {
         const list = await library.list();
-        if (
-          !window.webContents.isDestroyed() &&
-          window.webContents.mainFrame.url === "app://bundle/index.html"
-        )
+        if (!window.webContents.isDestroyed() && window.webContents.mainFrame.url === url)
           window.webContents.send("sound:changed");
         return list;
       },
@@ -32,13 +31,17 @@ export function attachSounds(
     ],
     ["sound:notices", () => readFile(noticesFile, "utf8")],
   ]);
+  if (!settingsTools) {
+    handlers.delete("sound:open-folder");
+    handlers.delete("sound:notices");
+  }
   for (const [channel, handler] of handlers)
     ipc.handle(channel, (event, ...args: unknown[]) => {
       if (
         event.sender !== window.webContents ||
         !event.senderFrame ||
         event.senderFrame !== event.sender.mainFrame ||
-        event.senderFrame.url !== "app://bundle/index.html"
+        event.senderFrame.url !== url
       )
         throw new Error("Untrusted IPC sender");
       if (args.length !== (channel === "sound:read" ? 1 : 0))

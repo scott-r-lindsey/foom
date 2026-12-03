@@ -86,6 +86,9 @@ function invoke(channel: string, args: unknown[] = [], event: unknown = trusted)
 test("rejects untrusted senders on every channel", () => {
   const channels = mock.handle.mock.calls.map(([name]) => name);
   expect(channels).toEqual([
+    "agents:scan",
+    "agents:setup",
+    "agents:agy-plugin",
     "confirmation:confirm",
     "confirmation:cancel",
     "workspace:start",
@@ -102,9 +105,6 @@ test("rejects untrusted senders on every channel", () => {
     "workspace:worktrees",
     "workspace:branches",
     "workspace:create-worktree",
-    "agents:scan",
-    "agents:setup",
-    "agents:agy-plugin",
     "agents:launch",
     "terminal:feedback",
   ]);

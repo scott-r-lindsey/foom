@@ -83,6 +83,7 @@ export class OrchestrationAuthority {
   readonly reviews: ReviewLoops;
   private readonly reviewEffects: ReviewEffects;
   private readonly finishedChildren: FinishedChildCloser;
+  private readonly checkoutAutomation = new Map<string, Promise<void>>();
   readonly handoffs = new Handoffs();
   readonly wake: OrchestratorWake;
   readonly unreadChildren: UnreadChildEvents;
@@ -107,6 +108,7 @@ export class OrchestrationAuthority {
     this.reviewEffects = new ReviewEffects(
       {
         authorize: (actor, id) => this.authorizeChild(actor, id),
+        withCheckout: (path, work) => this.withCheckout(path, work),
         capacity: (actor) => {
           const parent = this.parent(actor);
           return this.running(parent) + parent.starting < this.childLimit();
@@ -186,6 +188,7 @@ export class OrchestrationAuthority {
               : [...parent.children.keys()].map((id) => ({ parentId: parent.terminalId, id })),
           ),
         authorize: (actor, id) => this.authorizeChild(actor, id),
+        withCheckout: (path, work) => this.withCheckout(path, work),
       },
       host,
       this.reviews,
@@ -227,6 +230,22 @@ export class OrchestrationAuthority {
   configureCloseFinished(enabled: boolean): void {
     this.finishedChildren.configure(enabled);
     this.childEvents.publish();
+  }
+
+  /** Review launches and automatic Close share the workspace checkout lease. */
+  private async withCheckout<T>(path: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.checkoutAutomation.get(path) ?? Promise.resolve();
+    const result = previous.then(work);
+    const settled = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.checkoutAutomation.set(path, settled);
+    try {
+      return await result;
+    } finally {
+      if (this.checkoutAutomation.get(path) === settled) this.checkoutAutomation.delete(path);
+    }
   }
 
   /** Only the service binds a live, main-granted parent identity (including restore). */

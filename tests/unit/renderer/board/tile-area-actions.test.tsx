@@ -636,7 +636,7 @@ test("a close refusal shows the fixed child-count reason and retains the tile", 
 });
 
 test.each([false, true])(
-  "a recipe reveal waits for Settings and ignores a removed install (removed: %s)",
+  "a recipe reveal waits for inventory to contain the recipe (removed: %s)",
   async (removed) => {
     const { screen, source } = setup();
     const original = source.getSnapshot()[0];
@@ -645,10 +645,6 @@ test.each([false, true])(
     let rows: readonly BoardRow[] = [];
     let notify: (() => void) | undefined;
     let navigate: ((id: string, background?: boolean) => void) | undefined;
-    let proceed: (() => void) | undefined;
-    const close = vi.fn((next?: () => void) => {
-      proceed = next;
-    });
     const live = {
       ...source,
       getSnapshot: () => rows,
@@ -673,21 +669,15 @@ test.each([false, true])(
         },
       },
     };
-    screen.rerender(<Board source={live} onCloseSettings={close} />);
+    screen.rerender(<Board source={live} />);
     act(() => {
       navigate?.(row.id);
     });
-    expect(close).not.toHaveBeenCalled();
+    expect(screen.container.querySelectorAll(".terminal-tile[data-kind]")).toHaveLength(0);
     await act(async () => {
-      rows = [row];
+      rows = removed ? [] : [row];
       notify?.();
       await Promise.resolve();
-    });
-    expect(close).toHaveBeenCalled();
-    expect(screen.container.querySelectorAll(".terminal-tile[data-kind]")).toHaveLength(0);
-    act(() => {
-      if (removed) rows = [];
-      proceed?.();
     });
     expect(screen.container.querySelectorAll(".terminal-tile[data-kind]")).toHaveLength(
       removed ? 0 : 1,

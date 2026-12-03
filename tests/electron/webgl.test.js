@@ -2,7 +2,7 @@ const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { deadline, expect } = require("./test-policy.js");
-const { launchApp, boardPage } = require("./harness.js");
+const { closeSettingsScreen, openSettingsScreen, launchApp, boardPage } = require("./harness.js");
 
 const contexts = (page) =>
   page.locator(".xterm-screen canvas").evaluateAll(
@@ -82,8 +82,7 @@ test("WebGL loss keeps the terminal, scrollback and attachment usable through DO
     1,
     "loss must not reattach",
   );
-  await page.evaluate(() => window.desktop.appMenu.execute("settings"));
-  await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
+  await closeSettingsScreen(await openSettingsScreen(page));
   await expect(rows).toContainText("WEBGL_AFTER_DONE");
   await expectContexts(app, page, 0);
   assert.equal(
@@ -153,10 +152,10 @@ test("WebGL uses a visible context budget and releases hidden and unmounted view
   await expect(page.locator(".xterm")).toHaveCount(18);
   await expectContexts(app, page, 12);
   await expect(page.locator(".terminal-tile[data-empty=false] .xterm-rows")).toHaveCount(6);
-  await page.evaluate(() => window.desktop.appMenu.execute("settings"));
-  await expectContexts(app, page, 0);
+  const settings = await openSettingsScreen(page);
+  await expectContexts(app, page, 12);
   await expect(page.locator(".xterm")).toHaveCount(18);
-  await page.getByRole("button", { name: "Close settings (Esc)", exact: true }).click();
+  await closeSettingsScreen(settings);
   await expectContexts(app, page, 12);
   const firstTile = page.locator(".terminal-tile").first();
   await firstTile.getByRole("button", { name: "Hide", exact: true }).click();

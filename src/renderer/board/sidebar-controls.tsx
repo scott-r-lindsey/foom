@@ -1,5 +1,7 @@
+import { changedSound } from "../../shared/sound-edit";
+import type { SoundEdit } from "../../shared/sound-edit";
 import { useBackgroundErrors } from "./error-presentation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SCALES } from "../../shared/config-settings";
 import type { SettingsPatch } from "../../shared/setup";
 import type { AudioSink } from "../../shared/sound";
@@ -9,23 +11,33 @@ import { VolumeControl } from "../sound/volume-control";
 import { useWheelNotch } from "../wheel-notch";
 import { createAudioSink } from "../sound/web-audio";
 
-type FooterSource = Pick<SetupSource, "state" | "subscribe"> & Partial<Pick<SetupSource, "save">>;
+type FooterSource = Pick<SetupSource, "state" | "subscribe"> &
+  Partial<Pick<SetupSource, "save" | "editSound">>;
 export function SidebarControls({ source }: { source: FooterSource | undefined }) {
   const { report, clear } = useBackgroundErrors();
   const [settings, setSettings] = useState({ interfaceScale: 100, sound: DEFAULT_SOUND });
   const settingsRef = useRef(settings);
+  const savedRef = useRef(settings);
+  const revisionRef = useRef(0);
+  const soundEditsRef = useRef<SoundEdit>({});
   const pendingRef = useRef<SettingsPatch>(undefined);
+  const inFlightRef = useRef<SettingsPatch>(undefined);
   const savingRef = useRef(false);
   const sinkRef = useRef<AudioSink>(undefined);
   const sampleTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const showSettings = useCallback(() => {
+    settingsRef.current = { ...savedRef.current, ...inFlightRef.current, ...pendingRef.current };
+    setSettings(settingsRef.current);
+  }, []);
   useEffect(() => {
     if (!source) return;
     let active = true;
     let changed = false;
     const receive = (next: typeof settings) => {
       if (!active) return;
-      settingsRef.current = { ...next, ...pendingRef.current };
-      setSettings(settingsRef.current);
+      revisionRef.current++;
+      savedRef.current = next;
+      showSettings();
     };
     const off = source.subscribe(({ settings }) => {
       changed = true;
@@ -41,7 +53,7 @@ export function SidebarControls({ source }: { source: FooterSource | undefined }
       active = false;
       off();
     };
-  }, [source]);
+  }, [source, showSettings]);
   useEffect(() => {
     if (!source) return;
     const audio = createAudioSink();
@@ -58,35 +70,44 @@ export function SidebarControls({ source }: { source: FooterSource | undefined }
   useEffect(() => {
     if (settings.sound.muted || settings.sound.volume === 0) sinkRef.current?.silenceAlerts();
   }, [settings.sound.muted, settings.sound.volume]);
-  const hasPending = () => Boolean(pendingRef.current);
   const save = async (patch: SettingsPatch) => {
-    settingsRef.current = { ...settingsRef.current, ...patch };
-    setSettings(settingsRef.current);
+    if (patch.sound)
+      soundEditsRef.current = {
+        ...soundEditsRef.current,
+        ...changedSound(settingsRef.current.sound, patch.sound),
+      };
     pendingRef.current = { ...pendingRef.current, ...patch };
+    showSettings();
     if (savingRef.current || !source?.save) return;
     savingRef.current = true;
     while (pendingRef.current) {
       const next: SettingsPatch = pendingRef.current;
-      // Retain the optimistic patch through broadcasts from this save.
+      // Keep the sent patch visible while queuing only newly requested writes.
+      inFlightRef.current = next;
+      pendingRef.current = undefined;
+      const sound = soundEditsRef.current;
+      soundEditsRef.current = {};
+      const accept = async (write: () => Promise<{ settings: typeof settings }>) => {
+        const revision = revisionRef.current;
+        const result = await write();
+        if (revision === revisionRef.current) savedRef.current = result.settings;
+      };
       try {
-        const saved = await source.save(next);
+        const { editSound, save: write } = source;
+        if (editSound) {
+          if (Object.keys(sound).length) await accept(() => editSound(sound));
+          const { interfaceScale } = next;
+          if (interfaceScale !== undefined) await accept(() => write({ interfaceScale }));
+        } else await accept(() => write(next));
         clear("footer-preferences");
-        if (pendingRef.current === next) {
-          pendingRef.current = undefined;
-          settingsRef.current = saved.settings;
-          setSettings(settingsRef.current);
-        }
       } catch {
         report("footer-preferences", "Unable to save preferences.");
-        if (pendingRef.current === next) {
-          pendingRef.current = undefined;
-          const restored = await source.state().catch(() => undefined);
-          if (restored && !hasPending()) {
-            settingsRef.current = restored.settings;
-            setSettings(settingsRef.current);
-          }
-        }
+        // Keep the last visible value if the authoritative refresh also fails.
+        savedRef.current = { ...savedRef.current, ...next };
+        await accept(() => source.state()).catch(() => undefined);
       }
+      inFlightRef.current = undefined;
+      showSettings();
     }
     savingRef.current = false;
   };

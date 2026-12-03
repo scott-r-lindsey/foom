@@ -12,7 +12,7 @@ const { tmpdir } = require("node:os");
 const { appendFileSync } = require("node:fs");
 const { git } = require("../helpers/git.js");
 const { FAKE_GH } = require("../helpers/forge-cli.js");
-const { launchApp, boardPage, removeAfterApps } = require("./harness.js");
+const { evaluateSettings, launchApp, boardPage, removeAfterApps } = require("./harness.js");
 const { deadline, expect } = require("./test-policy.js");
 
 for (const scenario of [
@@ -112,7 +112,8 @@ process.stdin.on("data", () => process.exit(0));
     });
     let page = await boardPage(app);
     const agentPage = page;
-    if (realistic) await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: false }));
+    if (realistic)
+      await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: false }));
     const sessions = [];
     const repository = (await page.evaluate(() => window.desktop.workspace())).repositories[0].path;
     await git(
@@ -424,7 +425,7 @@ process.stdin.on("data", () => process.exit(0));
           checks: [{ bucket: "pending" }],
         }),
       );
-      await page.evaluate(() => window.desktop.saveSetup({ showPullRequests: true }));
+      await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: true }));
       await expect(
         page.getByRole("button", { name: "Pull request #340 · running", exact: true }),
       ).toBeVisible();

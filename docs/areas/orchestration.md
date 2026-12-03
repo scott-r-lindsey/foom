@@ -227,10 +227,12 @@ open until the loop is clean or ended. Needs-you/unread attention, blocked sessi
 takeover, starting or running sessions and children without a PR stay open (accepted
 reviewers need no PR). The normal sidebar close path discards the final screen and
 removes the tile and row, keeping the checkout, branch and remaining loop state.
-Closing an accepted reviewer must not cancel its author's loop. Automatic closes
-persist normal close intent and recheck the live parent, ownership, setting and
-eligibility after that write; audit failure leaves the session visible. Disabling
-the switch retains finished sessions. No polling, new timer, Git command or forge request is
+Closing an accepted reviewer preserves its author's loop. Automatic Close and
+review launches are serialized by checkout so they can acquire its lease in
+turn. Automatic closes persist normal close intent and recheck the live parent,
+ownership, setting and eligibility after that write. Audit failure leaves the
+session visible. Disabling the switch retains finished sessions. No polling, new
+timer, Git command or forge request is
 added; unchanged metadata settles, and failed close attempts retain the session
 without automatic retries.
 

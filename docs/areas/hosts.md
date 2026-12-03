@@ -11,11 +11,23 @@ Each registration may have a profile-only nickname (#1027). Click its title in
 Settings → Hosts to edit; expanded editable titles show a pencil, while collapsed
 titles expand the row. Renaming remains available during remote checks; Save name or Enter commits, Cancel or Escape discards,
 and an empty name restores the default unless another host has claimed it as a
-nickname. A refused reset preserves the saved name and profile. Nicknames use 1–40 Unicode letters,
-numbers, spaces, dots, hyphens or underscores, without surrounding whitespace.
-A nickname must differ from every other registered host's display name ignoring
-case. Legacy registrations without nicknames remain valid, including duplicate
-short names. The default is the SSH hostname's first component, without the
+nickname. A refused reset preserves the saved name and profile. Nicknames accept
+visible Unicode letters, marks, numbers, punctuation, symbols and emoji, with
+single interior ASCII spaces. Names must contain 1–40 graphemes and at most 1,024
+UTF-16 code units. Controls, bidi controls, other format and default-ignorable
+characters, separators, private-use and unassigned code points are refused.
+ZWJ and emoji variation selectors are accepted within recognized emoji sequences.
+Main revalidates saved nicknames before displaying them, including in trusted
+confirmation text. On profile load, a nickname that fails character or length
+validation is dropped and the host uses its default name. If another host has
+claimed that name, Foom saves a numbered variant such as `worker (2)`. The
+registration, its observations, and other profile settings are preserved.
+
+New names must differ from every other registered host's display name after
+Unicode NFKC case folding. Profiles retain previously valid visible nicknames
+that used repeated spaces or that now collide under compatibility folding.
+Legacy registrations without nicknames remain valid, including duplicate short
+names. The default is the SSH hostname's first component, without the
 account or domain; IPv4 addresses retain all components. The full SSH selector
 remains visible and copyable on the card.
 
@@ -898,9 +910,9 @@ Read-only observations and other recipes retain their existing compatibility.
 
 ## Embedded host terminals (#1062)
 
-Settings and preflight render in the registered board window. Host actions attach
-the existing human-owned PTY through that window's ID-scoped terminal
-capability and shared attachment queue. Main reserves the attachment for the
+Settings renders in its own registered window. First-run repair actions share
+the controls in the preflight board. Each action attaches the human-owned PTY
+through the owning window's ID-scoped terminal capability and attachment queue. Main reserves the attachment for the
 launching window. The board excludes Settings terminals from sidebar, tile and
 window placement, and saved sessions exclude them. Output and scrollback retain the existing terminal
 bounds; input goes directly through terminal IPC and is never copied into setup
@@ -909,9 +921,8 @@ state, diagnostics or persistence. Foom never types into the process.
 Install sessions belong to the Settings window that starts them. Closing Settings
 never transfers an install to the board or sidebar. With no live install process,
 closing Settings immediately disposes its install sessions and views. While any
-install process is running, every Settings exit (close button, Escape, Settings
-shortcut, sidebar terminal selection or other navigation away) first shows the
-in-app **Stop the install?** dialog, containing only **Stop** and **Keep open**.
+install process is running, closing or reloading Settings first shows the
+trusted **Stop the install?** dialog, containing only **Stop** and **Keep open**.
 Keep open has default focus; Escape chooses Keep open. It preserves Settings and
 the PTY. Stop uses the existing ID-validated terminal kill/removal path, waits for
 it to finish, then closes Settings and disposes the views. Failed termination
@@ -921,8 +932,10 @@ Closing a board window drains its Settings terminal views, waits for each PTY to
 exit through the terminal stop path, then disposes its session. The window
 shows **Stopping…** while it waits. On Unix, the terminal host gives Settings
 recipes five seconds to finish after SIGHUP before escalating to SIGKILL. This
-lets responding helpers remove their private staging files. The exit
-notification completes the recipe and releases any installer reservation.
+lets responding helpers remove their private staging files. The embedded
+**Stop** action waits for a local recipe's exit before disposing its terminal.
+The exit notification releases the installer reservation for Launch and later
+installs.
 A failed stop keeps the session and owning window available for retry. When a
 quit prompt is open, the owner-close error waits for the decision. Cancelling
 quit shows the error on the owning window. Confirming quit lets app shutdown

@@ -73,6 +73,23 @@ test("zoom reset shrinks a window macOS reports maximized after our own resize",
   expect(bounds).toMatchObject({ width: 900, height: 640 });
 });
 
+test("restoring a clamped Settings window preserves the saved content size through zoom reset", () => {
+  bounds = area;
+  titleBar = 30;
+  window.isMaximized.mockImplementation(
+    () => bounds.width === area.width && bounds.height === area.height,
+  );
+  const content = { width: 760, height: 680 };
+  const scale = attachWindowScale(window, () => area, 200, { width: 540, height: 420 }, content);
+  scale.apply(200, true);
+  resize?.();
+  expect(scale.normalScale).toBe(200);
+  expect(scale.baseContentSize).toEqual(content);
+  expect(scale.maximized).toBe(false);
+  scale.apply(100);
+  expect(bounds).toMatchObject({ width: 760, height: 710 });
+});
+
 test("maximized and full-screen windows keep their size but get the new minimum", () => {
   const { apply } = attachWindowScale(window, () => area, 100);
   window.isMaximized.mockReturnValue(true);

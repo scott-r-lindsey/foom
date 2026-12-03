@@ -22,6 +22,7 @@ const { gitSync } = require("../helpers/git.js");
 const { launchTrustedParent } = require("./agent-fixture.js");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
   FAKE_ORCHESTRATED_CLAUDE,
   launchApp,
   boardPage,
@@ -328,7 +329,7 @@ else {
   });
   assert.equal(unavailable.status, "failed");
   assert.equal(unavailable.reason, "agent_unavailable");
-  await page.evaluate(async () => {
+  await evaluateSettings(page, async () => {
     const { settings } = await window.desktop.setupState();
     await window.desktop.saveSetup({ agents: { ...settings.agents, claude: false } });
   });
@@ -339,7 +340,7 @@ else {
   });
   assert.equal(disabled.status, "failed");
   assert.equal(disabled.reason, "agent_disabled");
-  await page.evaluate(async () => {
+  await evaluateSettings(page, async () => {
     const { settings } = await window.desktop.setupState();
     await window.desktop.saveSetup({ agents: { ...settings.agents, claude: true } });
   });
@@ -356,7 +357,7 @@ else {
   await expect
     .poll(async () => (await call("session_state", { id: localChild.resultId })).placement)
     .toEqual({ kind: "local" });
-  await page.evaluate(() => window.desktop.saveSetup({ terminalTheme: "foom-dark" }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ terminalTheme: "foom-dark" }));
   const child = await settle("launch", {
     worktreeId: tree.resultId,
     agent: "claude",
@@ -500,7 +501,7 @@ else {
       }
     })
     .toBe(true);
-  await page.evaluate(() => window.desktop.saveSetup({ terminalTheme: "foom-light" }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ terminalTheme: "foom-light" }));
   await page.evaluate((id) => window.desktop.sidebarCommand({ kind: "resume", id }), id);
   await expect
     .poll(async () => {

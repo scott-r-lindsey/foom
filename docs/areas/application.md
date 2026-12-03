@@ -46,8 +46,10 @@ including checks triggered by sidebar reads and remote pull request tracking.
 ## Normal quit
 
 Quit shares the pending request across native and in-app entry points. After any
-required terminal confirmation, main saves window placements, prepares session
-restore, stops terminals and disposes services. On the next event-loop turn,
+required terminal confirmation, main immediately cancels pending enrollment
+and repository scans, flushes the Settings Sound queue and drains accepted
+settings writes. It then saves window placements, prepares session restore,
+stops terminals and disposes services. On the next event-loop turn,
 normal quit requests a flush of board DOM storage and destroys the board windows
 before calling Electron's `app.quit()`. This lets Electron reach `will-quit` even
 if a board renderer cannot complete its unload. Explicit update restart follows

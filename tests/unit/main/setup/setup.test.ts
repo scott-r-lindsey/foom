@@ -16,7 +16,8 @@ import { legacyBypassIdentities } from "../../../../src/main/agents/providers/bu
 import type { ReadinessReport } from "../../../../src/shared/readiness";
 import { interfaceThemes } from "../../../../src/shared/interface-themes";
 import type { SetupDependencies } from "../../../../src/main/setup/setup";
-import type { ScanProgress, Settings, SettingsPatch } from "../../../../src/shared/setup";
+import type { ScanOptions } from "../../../../src/main/setup/code-scan";
+import type { Settings, SettingsPatch } from "../../../../src/shared/setup";
 
 let settings: Settings;
 const apply = vi.fn<(settings: Settings) => void>();
@@ -31,26 +32,21 @@ const found = (name: string, daysAgo: number | null) => ({
   branch: "main",
   lastActive: daysAgo === null ? null : NOW - daysAgo * 86_400_000,
 });
-const scanFolder = vi.fn(
-  (
-    folder: string,
-    options?: { exclude?: readonly string[]; onProgress?: (p: ScanProgress) => void },
-  ) => {
-    options?.onProgress?.({ folders: 4, repositories: 3 });
-    return Promise.resolve({
-      folder,
-      folders: 4,
-      truncated: false,
-      repositories: [
-        found("new", 1),
-        found("old", 90),
-        found("busy", 5),
-        found("broken", 2),
-        found("idle", null),
-      ],
-    });
-  },
-);
+const scanFolder = vi.fn((folder: string, options?: ScanOptions) => {
+  options?.onProgress?.({ folders: 4, repositories: 3 });
+  return Promise.resolve({
+    folder,
+    folders: 4,
+    truncated: false,
+    repositories: [
+      found("new", 1),
+      found("old", 90),
+      found("busy", 5),
+      found("broken", 2),
+      found("idle", null),
+    ],
+  });
+});
 
 beforeEach(() => {
   added = [
@@ -63,6 +59,11 @@ beforeEach(() => {
   deps = {
     store: {
       get: () => settings,
+      editSound: vi.fn(),
+      editAgent: vi.fn((id: string, enabled: boolean) => {
+        settings = { ...settings, agents: { ...settings.agents, [id]: enabled } };
+        return Promise.resolve(settings);
+      }),
       update: vi.fn((patch: SettingsPatch) => {
         settings = { ...settings, ...patch };
         return Promise.resolve(settings);
@@ -98,6 +99,16 @@ beforeEach(() => {
   };
 });
 
+test("an agent toggle applies the committed settings and returns the new state", async () => {
+  const setup = new Setup(deps);
+  apply.mockClear();
+  await expect(setup.editAgent("codex", true)).resolves.toMatchObject({
+    settings: { agents: { codex: true } },
+  });
+  expect(deps.store.editAgent).toHaveBeenCalledExactlyOnceWith("codex", true);
+  expect(apply).toHaveBeenCalledExactlyOnceWith(settings);
+});
+
 test("applies stored settings at startup and reports state without key material", async () => {
   const setup = new Setup(deps);
   expect(apply).toHaveBeenCalledExactlyOnceWith(DEFAULT_SETTINGS);
@@ -124,10 +135,13 @@ test("scanning a code folder marks recent and added repositories and saves the f
   await expect(setup.scanCode(null, progress)).resolves.toBeNull();
   pick.mockResolvedValueOnce("/code");
   const scan = await setup.scanCode(null, progress);
-  expect(scanFolder).toHaveBeenLastCalledWith("/code", {
+  const [folder, options] = scanFolder.mock.lastCall ?? [];
+  expect(folder).toBe("/code");
+  expect(options).toMatchObject({
     exclude: ["/home/me/.foom/worktrees"],
     onProgress: progress,
   });
+  expect(options?.signal).toBeInstanceOf(AbortSignal);
   expect(progress).toHaveBeenCalledWith({ folders: 4, repositories: 3 });
   expect(scan?.repositories.map((repo) => [repo.name, repo.recent, repo.added])).toEqual([
     ["new", true, false],
@@ -140,6 +154,83 @@ test("scanning a code folder marks recent and added repositories and saves the f
   // The saved folder can be scanned again without the picker.
   await setup.scanCode("/code", progress);
   expect(pick).toHaveBeenCalledTimes(2);
+});
+
+test("a cancelled folder picker cannot start a repository scan", async () => {
+  const setup = new Setup(deps);
+  const picked = Promise.withResolvers<string>();
+  pick.mockReturnValueOnce(picked.promise);
+  const scan = setup.scanCode(null, vi.fn());
+  setup.cancelCodeScan();
+  picked.resolve("/code");
+  await expect(scan).resolves.toBeNull();
+  expect(scanFolder).not.toHaveBeenCalled();
+  expect(deps.store.update).not.toHaveBeenCalled();
+});
+
+test("a repository scan cancelled while its write is queued cannot save the folder", async () => {
+  const setup = new Setup(deps);
+  const queued = Promise.withResolvers<() => Promise<void>>();
+  const drained = Promise.withResolvers<undefined>();
+  pick.mockResolvedValueOnce("/code");
+  const scan = setup.scanCode(null, vi.fn(), (work) => {
+    queued.resolve(work);
+    return drained.promise;
+  });
+  const write = await queued.promise;
+  setup.cancelCodeScan();
+  await write();
+  drained.resolve(undefined);
+  await expect(scan).resolves.toBeNull();
+  expect(deps.store.update).not.toHaveBeenCalled();
+});
+
+test("a newer repository scan supersedes an in-flight scan for the same window", async () => {
+  const setup = new Setup(deps);
+  const reading = Promise.withResolvers<Awaited<ReturnType<typeof scanFolder>>>();
+  const started = Promise.withResolvers<undefined>();
+  scanFolder.mockImplementationOnce(() => {
+    started.resolve(undefined);
+    return reading.promise;
+  });
+  pick.mockResolvedValueOnce("/old").mockResolvedValueOnce("/code");
+  const stale = setup.scanCode(null, vi.fn());
+  await started.promise;
+  await expect(setup.scanCode(null, vi.fn())).resolves.toMatchObject({ folder: "/code" });
+  reading.resolve({ folder: "/old", repositories: [], folders: 1, truncated: false });
+  await expect(stale).resolves.toBeNull();
+  expect(deps.store.update).toHaveBeenCalledExactlyOnceWith(
+    { codeFolder: "/code" },
+    expect.any(Function),
+  );
+});
+
+test("closing Settings cancels a folder save queued behind an earlier Setup save", async () => {
+  const started = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<undefined>();
+  const setup = new Setup({
+    ...deps,
+    gitReadiness: async () => {
+      started.resolve(undefined);
+      await release.promise;
+      return { git: "ready", platform: "linux", forges: [] };
+    },
+  });
+  const saving = setup.save({ setupComplete: true });
+  await started.promise;
+  pick.mockResolvedValueOnce("/code");
+  const queued = Promise.withResolvers<undefined>();
+  const scan = setup.scanCode(null, vi.fn(), (work) => {
+    const writing = work();
+    queued.resolve(undefined);
+    return writing;
+  });
+  await queued.promise;
+  setup.cancelCodeScan();
+  release.resolve(undefined);
+  await saving;
+  await expect(scan).resolves.toBeNull();
+  expect(settings.codeFolder).toBe(DEFAULT_SETTINGS.codeFolder);
 });
 
 test("suggestions are folders with repositories in them, counted by a quick scan", async () => {
@@ -222,6 +313,43 @@ test("theme selection survives size edits and retired mode patches are rejected"
   );
   expect((await setup.save({ interfaceScale: 110 })).settings.interfaceTheme).toBe("moonlight");
   await expect(setup.save({ colorMode: "dark" })).rejects.toThrow();
+});
+
+test("editing scanned repositories uses current registrations and leaves other paths alone", async () => {
+  const gitReadiness = vi.fn<NonNullable<SetupDependencies["gitReadiness"]>>();
+  const setup = new Setup({ ...deps, gitReadiness });
+  await expect(setup.editRepositories(["/code/new"], true)).rejects.toThrow("latest scan");
+  pick.mockResolvedValueOnce("/code");
+  await setup.scanCode(null, vi.fn());
+  const { worktrees } = deps.code;
+  for (const paths of ["/code/new", ["/etc"], [7], Array(1)])
+    await expect(setup.editRepositories(paths, true)).rejects.toThrow("latest scan");
+  await expect(setup.editRepositories(["/code/new"], "true")).rejects.toThrow("latest scan");
+
+  await worktrees.addRepository("/code/old");
+  await expect(setup.editRepositories(["/code/old"], true)).resolves.toMatchObject({
+    failures: [],
+  });
+  expect(gitReadiness).not.toHaveBeenCalled();
+  gitReadiness.mockResolvedValue({ git: "ready", forges: [], platform: "linux" });
+  await expect(setup.editRepositories(["/code/new"], true)).resolves.toMatchObject({
+    failures: [],
+    repositories: [
+      { path: "/code/busy", name: "busy" },
+      { path: "/elsewhere/x", name: "x" },
+      { path: "/code/old", name: "old" },
+      { path: "/code/new", name: "new" },
+    ],
+  });
+  await expect(setup.editRepositories(["/code/new"], false)).resolves.toMatchObject({
+    failures: [],
+    repositories: [
+      { path: "/code/busy", name: "busy" },
+      { path: "/elsewhere/x", name: "x" },
+      { path: "/code/old", name: "old" },
+    ],
+  });
+  expect(worktrees.removeRepository).toHaveBeenCalledExactlyOnceWith("/code/new");
 });
 
 test("confirms bypass once per agent, persists it and serializes concurrent saves", async () => {
@@ -507,6 +635,19 @@ test("git guards repository selection and completion without forge probes", asyn
   await expect(setup.readiness()).resolves.toMatchObject({ git: "ready" });
   delete deps.readiness;
   expect(() => setup.readiness()).toThrow("Readiness unavailable");
+});
+
+test("only preflight completion takes the installation reservation", async () => {
+  const completePreflight = vi.fn<NonNullable<SetupDependencies["completePreflight"]>>((save) =>
+    save(),
+  );
+  const setup = new Setup({ ...deps, completePreflight });
+  await setup.save({ hooks: false });
+  expect(completePreflight).not.toHaveBeenCalled();
+  await expect(setup.save({ setupComplete: true })).resolves.toMatchObject({
+    settings: { setupComplete: true, hooks: false },
+  });
+  expect(completePreflight).toHaveBeenCalledOnce();
 });
 
 test("Setup projects update facts and delegates restart only to the main-owned quit capability", async () => {

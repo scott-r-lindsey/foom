@@ -16,6 +16,7 @@ const messages = {
   "agent-permission-unavailable": "This agent version does not support Foom’s permission level.",
   "theme-selection-changed": "The theme changed. Choose it again after the theme list refreshes.",
   "settings-busy": "Settings are busy; try again.",
+  "preflight-installer-running": "Finish or stop the installer in Agents before launching.",
   "settings-lock-corrupt":
     "Quit other Foom windows, then remove .foom-settings.lock and its recovery locks.",
   "settings-lock-unsupported": "The config filesystem does not support hard links.",
@@ -25,6 +26,7 @@ const messages = {
   "preview-file-unreadable": "Preview file is missing or unreadable.",
   "preview-image-invalid":
     "Invalid or oversized image. Use PNG, JPEG or WebP, at most 16 MiB and 16 million pixels.",
+  "settings-edit-conflict": "This setting changed. Review the saved value and try again.",
   "operation-failed": "Unable to complete this action.",
   "worktree-prunable": "This worktree needs pruning.",
   "worktree-locked": "This worktree is locked.",

@@ -1,41 +1,20 @@
-import { GithubSignIn } from "../setup/github-sign-in";
-import { createViewReader } from "../data/view-readers";
-import { listTerminalFonts } from "../fonts/terminal-fonts";
-import { attachViews } from "../data/view-ipc";
-import { parseAgentManifest } from "../../shared/agent-plugin-parser";
-import type { RemoteTarget } from "../../shared/remote-host";
-import { bundledAgentData } from "../../shared/bundled-agent-data";
-import { hostsForStore } from "../setup/hosts";
-import { checkReadiness } from "../setup/readiness";
-import {
-  clipboard,
-  shell,
-  app,
-  BrowserWindow,
-  dialog,
-  nativeTheme,
-  screen,
-  session,
-} from "electron";
+import type { ApplicationWiring } from "./application-wiring";
+import { SoundLibrary } from "../sounds/library";
+import { attachWindowSetup } from "./window-setup";
+import { settingsSection } from "../../shared/settings-window";
+import { clipboard, app, BrowserWindow, nativeTheme, screen, session } from "electron";
 import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { resolveInterfaceTheme } from "../../shared/interface-themes";
-import { builtinAgent } from "../../shared/providers/catalog";
 import type { Settings } from "../../shared/setup";
 import { attachConfig } from "../config/ipc";
 import { TrustedDialog } from "../confirmations/trusted-dialog";
-import { addTailSecrets } from "../evaluator/terminal-tail";
 import { PreviewHost } from "../previews/host";
 import { attachPreviews } from "../previews/ipc";
 import { pickPreviewFile } from "../previews/pick";
 import { PreviewPlacement } from "../previews/placement";
 import { PreviewRegistry } from "../previews/registry";
-import { attachEnvironment } from "../setup/environment-ipc";
-import { Setup, repositoryRequirementsForProfile } from "../setup/setup";
-import { attachSetup } from "../setup/setup-ipc";
 import { attachSounds } from "../sounds/ipc";
-import { SoundLibrary } from "../sounds/library";
-import { attachThemes } from "../themes/ipc";
 import { windowIcon } from "../window/app-icon";
 import { attachAppMenu, showWindowlessMenu } from "../window/app-menu";
 import type { Size } from "../window/appearance";
@@ -45,12 +24,47 @@ import { placeWindow } from "../window/window-placement";
 import { attachWindowScale } from "../window/window-scale";
 import { attachWindowViews } from "../window/window-views-ipc";
 import { attachWorkspace } from "../workspace/workspace-ipc";
-import type { ApplicationWiring } from "./application-wiring";
 import { initializeWorkspace } from "./workspace";
 
 const manualOpenings = new WeakMap<ApplicationWiring, Promise<void>>();
 
-const localHostMutations = new WeakSet<object>();
+function openBoardManual(wiring: ApplicationWiring, preferredOwner?: number) {
+  const pending = manualOpenings.get(wiring);
+  if (pending) return pending;
+  const opening = (async () => {
+    const existing = [...wiring.previewHosts.entries()].find(([, host]) =>
+      [...host.registry.records.values()].some((record) => record.bundled === "manual"),
+    );
+    const owner = existing?.[0] ?? preferredOwner ?? (await wiring.createWindow()).id;
+    const host = existing?.[1] ?? wiring.previewHosts.get(owner);
+    if (!host) return;
+    const id = await host.openManual();
+    const target = wiring.windows.get(owner)?.window;
+    if (target?.isMinimized()) target.restore();
+    target?.show();
+    target?.focus();
+    target?.webContents.send("board:command", "manual");
+    await wiring.previewPlacements.get(owner)?.place(id);
+    host.focusManual(id);
+  })().finally(() => {
+    manualOpenings.delete(wiring);
+  });
+  manualOpenings.set(wiring, opening);
+  return opening;
+}
+
+export function openBoardFromMenu(wiring: ApplicationWiring, about?: boolean | "manual") {
+  void (async () => {
+    if (about === "manual") {
+      await openBoardManual(wiring);
+      return;
+    }
+    const board = await wiring.createWindow();
+    if (about) board.webContents.send("board:command", "about");
+  })().catch((error: unknown) => {
+    console.error("Unable to open window:", error);
+  });
+}
 
 export async function buildWindow(
   wiring: ApplicationWiring,
@@ -141,7 +155,6 @@ export async function buildWindow(
     );
   };
   nativeTheme.on("updated", updateBackground);
-  const themeIpc = attachThemes(window, wiring.themes, ipc);
   const soundLibrary = new SoundLibrary(
     path.join(__dirname, "../../sounds"),
     path.join(wiring.configRoot, "sounds"),
@@ -151,52 +164,21 @@ export async function buildWindow(
     soundLibrary,
     path.join(__dirname, "../../sounds/NOTICES.txt"),
     ipc,
+    wiring.APP_URL,
+    false,
   );
   const configIpc = attachConfig(window, wiring.config, ipc);
   window.once("closed", () => {
     configIpc();
     soundIpc();
-    themeIpc();
     nativeTheme.removeListener("updated", updateBackground);
   });
 
-  const openWindow = (about: boolean | "manual" = false) => {
-    void wiring
-      .createWindow()
-      .then(async (created) => {
-        if (about === "manual") {
-          await openManual(created.id);
-        } else if (about) created.webContents.send("board:command", "about");
-      })
-      .catch((error: unknown) => {
-        console.error("Unable to open window:", error);
-      });
+  const openWindow = (about?: boolean | "manual") => {
+    openBoardFromMenu(wiring, about);
   };
   let manualPending = false;
-  const openManual = (preferredOwner = window.id) => {
-    const pending = manualOpenings.get(wiring);
-    if (pending) return pending;
-    const opening = (async () => {
-      const existing = [...wiring.previewHosts.entries()].find(([, host]) =>
-        [...host.registry.records.values()].some((record) => record.bundled === "manual"),
-      );
-      const owner = existing?.[0] ?? preferredOwner;
-      const host = existing?.[1] ?? wiring.previewHosts.get(owner);
-      if (!host) return;
-      const id = await host.openManual();
-      const target = wiring.windows.get(owner)?.window;
-      if (target?.isMinimized()) target.restore();
-      target?.show();
-      target?.focus();
-      target?.webContents.send("board:command", "manual");
-      await wiring.previewPlacements.get(owner)?.place(id);
-      host.focusManual(id);
-    })().finally(() => {
-      manualOpenings.delete(wiring);
-    });
-    manualOpenings.set(wiring, opening);
-    return opening;
-  };
+  const openManual = (preferredOwner = window.id) => openBoardManual(wiring, preferredOwner);
   const appMenu = attachAppMenu(
     window,
     (direction) => setupIpc.zoom(direction),
@@ -287,10 +269,12 @@ export async function buildWindow(
     (id) => wiring.agentPreviews?.humanClose(id),
     (text) => clipboard.writeText(text),
   );
+  const maySeeTerminal = (id: string) =>
+    !wiring.workspace.isSettingsTerminal(id) || wiring.views.ownsSettings(id, window.id);
   const workspaceIpc = attachWorkspace(
     window,
     wiring.workspace,
-    (id) => wiring.terminals.owns(id),
+    (id) => wiring.terminals.owns(id) && maySeeTerminal(id),
     (content) =>
       content.approval && !content.userAction
         ? wiring.requestTrusted(content, new AbortController().signal)
@@ -298,6 +282,8 @@ export async function buildWindow(
     ipc,
     () => [...previewHost.registry.records.values()],
     () => wiring.agentPreviews?.history ?? [],
+    () => !wiring.settings.get().setupComplete,
+    maySeeTerminal,
   );
   window.on("focus", () => {
     // A trusted dialog can return focus to a crashed board during quit.
@@ -324,305 +310,38 @@ export async function buildWindow(
     confirmations.refresh();
     wiring.refreshApprovals();
   };
-  const githubSignIn = new GithubSignIn({
-    observe: (id, listener) =>
-      wiring.terminals.onOutput((changed) => {
-        if (changed === id) listener();
-      }),
-    screen: (id) => wiring.terminals.screen(id),
-    copy: (code) => clipboard.writeText(code),
-    clipboard: () => clipboard.readText(),
-    clear: () => {
-      clipboard.clear();
-    },
-    open: () => shell.openExternal("https://github.com/login/device"),
-    stop: async (id) => {
-      if (!(await wiring.terminals.stop(id))) throw new Error("Unable to stop sign-in");
-    },
-  });
-  window.once("closed", () => {
-    githubSignIn.dispose();
-  });
-  const settingsLaunches = new Set<Promise<string>>();
-  let settingsStop: Promise<void> | undefined;
-  let settingsStopping = 0;
-  // An owner close and a confirmed app quit can both be waiting on this board.
-  const beginSettingsStopping = () => {
-    settingsStopping++;
-    if (settingsStopping === 1 && !window.isDestroyed())
-      window.webContents.send("windows:settings-stopping", true);
-    return () => {
-      settingsStopping--;
-      if (settingsStopping === 0 && !window.isDestroyed())
-        window.webContents.send("windows:settings-stopping", false);
-    };
-  };
-  const startRecipe = async (
-    target: RemoteTarget | { localAgent: string },
-    finished?: () => void,
-  ) => {
-    let id: string | undefined;
-    // Creation and exit can share one host frame, before the launch promise settles.
-    const earlyExits = new Map<string, number>();
-    const off: (() => void) | undefined = finished
-      ? wiring.terminals.onExit((exitedId, code) => {
-          if (id === undefined) {
-            earlyExits.set(exitedId, code);
-            if (earlyExits.size > 256) {
-              const oldest = earlyExits.keys().next().value;
-              if (oldest !== undefined) earlyExits.delete(oldest);
-            }
-          } else if (exitedId === id) {
-            off?.();
-            void githubSignIn.finish(exitedId, code);
-            finished();
-          }
-        })
-      : undefined;
-    try {
-      id =
-        "localAgent" in target
-          ? await wiring.workspace.startLocalAgentInstall(target.localAgent)
-          : await wiring.workspace.startHostRecipe(target);
-      if (window.isDestroyed()) {
-        await wiring.terminals.kill(id);
-        wiring.workspace.removed(id);
-        throw new Error("Settings window closed");
-      }
-      wiring.views.reserveSettings(id, window.id);
-      const gh =
-        "recipe" in target &&
-        target.recipe.tool === "gh" &&
-        ["sign-in", "install-sign-in"].includes(target.recipe.action);
-      if (gh) githubSignIn.start(id);
-      const code = earlyExits.get(id);
-      earlyExits.clear();
-      if (finished && code !== undefined) {
-        off?.();
-        try {
-          await wiring.workspace.exited(id, code);
-        } catch {
-          console.warn("Unable to settle recipe exit");
-        }
-        await githubSignIn.finish(id, code);
-        finished();
-      } else if (
-        finished &&
-        wiring.workspace.snapshot().terminals.find((row) => row.id === id)?.exited
-      ) {
-        off?.();
-        await githubSignIn.finish(
-          id,
-          wiring.workspace.snapshot().terminals.find((row) => row.id === id)?.exitCode ?? -1,
-        );
-        finished();
-      }
-      return id;
-    } catch (error) {
-      off?.();
-      throw error;
-    }
-  };
-  const launchRecipe: typeof startRecipe = (target, finished) => {
-    if (settingsStop) return Promise.reject(new Error("Settings window closing"));
-    const launch = startRecipe(target, finished).finally(() => {
-      settingsLaunches.delete(launch);
-    });
-    settingsLaunches.add(launch);
-    return launch;
-  };
-  const setup = new Setup({
-    hostSessions: () => wiring.workspace.snapshot().terminals,
-    hostsChanged: () => {
-      wiring.workspace.refresh();
-    },
-    localAgentInstall: async (id) => {
-      const available =
-        process.platform === "linux" || process.platform === "darwin"
-          ? bundledAgentData
-              .map((data) => parseAgentManifest(JSON.stringify(data), "bundled").model)
-              .filter(
-                (data) => data.hostSetup?.script && wiring.settings.get().agents[data.id] === true,
-              )
-              .map((data) => data.id)
-          : [];
-      if (id === undefined) return { available };
-      if (typeof id !== "string" || !available.includes(id))
-        throw new Error("Installer unavailable");
-      if (localHostMutations.has(wiring.settings)) throw new Error("Installer already running");
-      localHostMutations.add(wiring.settings);
-      try {
-        const recipeSession = await launchRecipe({ localAgent: id }, () => {
-          localHostMutations.delete(wiring.settings);
-          void wiring.workspace.scanAgents(true, id).catch(() => {
-            console.warn("Installer row refresh failed");
-          });
-        });
-        return { available, recipeSession };
-      } catch (error) {
-        localHostMutations.delete(wiring.settings);
-        throw error;
-      }
-    },
-    githubSignIn: (id, action) => githubSignIn.action(id, action),
-    launchHostRecipe: launchRecipe,
-    launchHostSetupAgent: (id, agent, prompt, validate) =>
-      wiring.workspace.startHostSetupAgent(id, agent, prompt, validate),
-    placeHostSetupAgent: (id, background) => {
+  const setupWindow = attachWindowSetup(
+    wiring,
+    window,
+    ipc,
+    confirmations,
+    soundLibrary,
+    windowScale,
+    applySettings,
+    "board",
+    wiring.APP_URL,
+    (id, background) => {
       if (!window.isDestroyed()) window.webContents.send("app-menu:session", id, background);
     },
-    copyText: (text) => clipboard.writeText(text),
-    confirmHostKey: (content, signal) =>
-      confirmations.requestOutcome(content, signal, { activate: true }),
-    confirmRemoteSessions: (content, signal) =>
-      confirmations.request(content, signal, { activate: true }),
-    repositoryRequirements: repositoryRequirementsForProfile(
-      app.getPath("userData"),
-      wiring.worktrees,
-    ),
-    hosts: hostsForStore(
-      wiring.settings,
-      wiring.worktrees.listRepositories.bind(wiring.worktrees),
-      app.getVersion(),
-    ),
-    updates: () =>
-      wiring.updates.state(
-        wiring.workspace
-          .snapshot()
-          .terminals.filter(
-            (terminal) => terminal.kind === "agent" && !terminal.exited && !terminal.dormant,
-          ).length,
-      ),
-    restartToUpdate: () => wiring.updates.restartToUpdate(),
-    dismissUpdateNotice: (notice) => {
-      wiring.updates.dismissNotice(notice);
-    },
-    readiness: () =>
-      checkReadiness(
-        wiring.worktrees.listRepositories().map((repo) => repo.path),
-        (host) => wiring.forgeRuntime.hostStatus(host),
-      ),
-    gitReadiness: () =>
-      checkReadiness([], wiring.forgeRuntime.hostStatus.bind(wiring.forgeRuntime)),
-    themes: () => wiring.themes.snapshot(),
-    forgeIds: () =>
-      (wiring.config.status().forgePlugins ?? [])
-        .filter((entry) => !entry.reason)
-        .map((entry) => entry.id),
-    store: wiring.settings,
-    confirmBypass: async (agent, args, permissionScope) => {
-      if (permissionScope) {
-        const subject =
-          permissionScope === "global"
-            ? "All machines"
-            : permissionScope === "local"
-              ? "This computer"
-              : permissionScope.slice(5);
-        return confirmations.request({
-          title: `Allow Full access for ${builtinAgent(agent)?.name ?? agent}?`,
-          glyph: "shield",
-          subject,
-          arguments: args,
-          detail:
-            "Future launches, including children, can act as you anywhere with no sandbox or permission prompts. A worktree is not a sandbox.",
-          accept: "Allow Full access",
-        });
-      }
-      return confirmations.request({
-        title: `Save bypass defaults for ${builtinAgent(agent)?.name ?? agent}?`,
-        glyph: "shield",
-        subject: "Future launches from Foom",
-        arguments: args,
-        detail:
-          "A worktree is not a sandbox. With these arguments, the agent can act as you anywhere on the machine.",
-        accept: "Save bypass defaults",
-      });
-    },
-    worktreeRoot: wiring.worktrees.worktreeRoot,
-    code: {
-      worktrees: {
-        listRepositories: () => wiring.worktrees.listRepositories(),
-        addRepository: (path) => wiring.workspace.addRepository(path),
-        removeRepository: (path) => wiring.workspace.removeRepository(path),
-      },
-      home: app.getPath("home"),
-      pickFolder: async () => {
-        const result = await dialog.showOpenDialog(window, {
-          title: "Where do you keep your code?",
-          defaultPath: app.getPath("home"),
-          properties: ["openDirectory"],
-        });
-        return result.canceled ? null : (result.filePaths[0] ?? null);
-      },
-    },
-    apply: (next) => {
-      wiring.updates.configure(next.checkForUpdates);
-      if (next.setupComplete && wiring.claimSetupManual()) manualPending = true;
-      wiring.forgeRuntime.configure();
-      wiring.workspace.configure(next);
-      wiring.applyThemeSettings(next);
-      // Resize before zooming, including windows other than the requesting one.
-      applySettings(next);
-      for (const entry of wiring.windows.values())
-        if (entry.window !== window) entry.applySettings(next);
-      wiring.publishSettings();
-    },
-  });
-  // A click on + or − grows the window from the pointer, so the button stays under it.
-  const setupIpc = attachSetup(
-    window,
-    setup,
-    (active) => {
-      windowScale.anchorAt(active ? screen.getCursorScreenPoint() : undefined);
-    },
-    ipc,
-  );
-  const disposeDataViews = attachViews(
-    window,
-    ipc,
-    createViewReader({
-      settings: () => setup.state(),
-      prepareHosts: () =>
-        hostsForStore(
-          wiring.settings,
-          wiring.worktrees.listRepositories.bind(wiring.worktrees),
-          app.getVersion(),
-        ).prepareView(),
-      hosts: () =>
-        // Settings follows current inventory counts; legacy saved-only lists do not.
-        hostsForStore(
-          wiring.settings,
-          wiring.worktrees.listRepositories.bind(wiring.worktrees),
-          app.getVersion(),
-        ).state(undefined, true, true),
-      agents: () => wiring.workspace.scanAgents(false),
-      repositories: () => wiring.worktrees.listRepositories(),
-      worktrees: (repository) => wiring.workspace.worktrees(repository, true),
-      sessions: () => wiring.workspace.snapshot().terminals,
-      environment: () => wiring.environment.state(),
-      config: () => wiring.config.status(),
-      fonts: () => listTerminalFonts(),
-      sounds: () => soundLibrary.list(),
-      readiness: () => setup.readinessView(),
-    }),
-  );
-  window.once("closed", disposeDataViews);
-  const environmentIpc = attachEnvironment(
-    window,
-    wiring.environment,
     () => {
-      addTailSecrets(wiring.environment.redactions());
+      if (wiring.claimSetupManual()) manualPending = true;
     },
-    ipc,
   );
+  const { setup, setupIpc } = setupWindow;
+  ipc.handle("settings:open", (_event, ...args: unknown[]) => {
+    if (args.length > 1 || (args.length && !settingsSection(args[0])))
+      throw new Error("Invalid Settings section");
+    return wiring.openSettings(window, settingsSection(args[0]) ? args[0] : undefined);
+  });
   wiring.windows.set(window.id, {
     window,
     confirmations,
     workspaceIpc,
     setup,
-    beginSettingsStopping,
+    prepareToClose: setupWindow.prepareToClose,
+    beginSettingsStopping: setupWindow.beginSettingsStopping,
     get settingsStop() {
-      return settingsStop;
+      return setupWindow.settingsStop;
     },
     updateBackground,
     applySettings,
@@ -720,11 +439,11 @@ export async function buildWindow(
         });
     appMenu.dispose();
     confirmations.dispose();
-    setupIpc.dispose();
-    environmentIpc.dispose();
+    ipc.removeHandler("settings:open");
     workspaceIpc.dispose();
     wiring.windows.delete(window.id);
-    if (!wiring.windows.size && process.platform === "darwin") showWindowlessMenu(openWindow);
+    if (!wiring.windows.size && process.platform === "darwin")
+      showWindowlessMenu(openWindow, () => wiring.openSettings());
     disposeMoves();
     disposeViews();
     disposeAudio();
@@ -738,54 +457,16 @@ export async function buildWindow(
     if (wiring.quitting) return;
     if (wiring.quitPending || (wiring.windows.size === 1 && process.platform !== "darwin")) {
       event.preventDefault();
-      void wiring.requestQuit();
+      void wiring.requestQuit(window);
       return;
     }
-    if (settingsStop) {
+    void setupWindow.prepareToClose();
+    if (
+      setupWindow.stopRecipes(() => {
+        window.close();
+      })
+    )
       event.preventDefault();
-      return;
-    }
-    const settingsSessions = wiring.views.settingsSessions(window.id);
-    if (!settingsSessions.length && !settingsLaunches.size) return;
-    event.preventDefault();
-    const finishProgress = beginSettingsStopping();
-    settingsStop = (async () => {
-      await Promise.allSettled(settingsLaunches);
-      const ids = wiring.views.settingsSessions(window.id);
-      if (ids.length) {
-        const resume = await wiring.terminals.suspendViews(window.webContents, ids);
-        try {
-          for (const id of ids) {
-            // Keep the PTY and its exit listener until Stop confirms process exit.
-            await wiring.terminals.stop(id);
-            await wiring.terminals.kill(id);
-            wiring.workspace.removed(id);
-            wiring.views.forgetSettings(id);
-          }
-        } finally {
-          resume();
-        }
-      }
-    })().finally(finishProgress);
-    void settingsStop.then(
-      () => {
-        // Let the intercepted native close unwind. A pending quit owns the outcome.
-        setImmediate(() => {
-          settingsStop = undefined;
-          if (!wiring.quitPending && !window.isDestroyed()) window.close();
-        });
-      },
-      () => {
-        settingsStop = undefined;
-        wiring.reportOwnerCloseFailure(() => {
-          if (window.isDestroyed()) return;
-          dialog.showErrorBox(
-            "Unable to close window",
-            "Could not stop a Settings repair. Please try again.",
-          );
-        });
-      },
-    );
   });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => {

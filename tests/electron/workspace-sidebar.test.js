@@ -9,6 +9,9 @@ const { chmod, mkdir, mkdtemp, readFile, writeFile } = require("node:fs/promises
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  evaluateSettings,
+  waitForSettingsScreen,
+  closeSettingsScreen,
   assertAccessible,
   boardCommand,
   boardPage,
@@ -523,7 +526,7 @@ for (const pinned of [false, true]) {
     }
     const app = await launchApp(context, { fixture: "repository", env: { PATH: bin } });
     const page = await boardPage(app);
-    await page.evaluate(async () => {
+    await evaluateSettings(page, async () => {
       await window.desktop.scanAgents(false);
       await window.desktop.saveSetup({
         agents: {
@@ -650,15 +653,19 @@ test("sidebar panels hover, pin, rename and launch a home shell", async (context
     ["subtle", "0.5"],
     ["plain", "0"],
   ]) {
-    await page.evaluate((panelColor) => window.desktop.saveSetup({ panelColor }), panelColor);
+    await evaluateSettings(
+      page,
+      (panelColor) => window.desktop.saveSetup({ panelColor }),
+      panelColor,
+    );
     await expect(panel).toHaveCSS("--panel-tint", tint);
   }
-  await page.evaluate(() =>
+  await evaluateSettings(page, () =>
     window.desktop.saveSetup({ panelColor: "vivid", interfaceTheme: "high-contrast" }),
   );
   await expect(panel).toHaveCSS("--panel-tint", "0");
   await expect(panel).toHaveCSS("--panel-chip-line", "100%");
-  await page.evaluate(() => window.desktop.saveSetup({ interfaceTheme: "follow" }));
+  await evaluateSettings(page, () => window.desktop.saveSetup({ interfaceTheme: "follow" }));
   await page.emulateMedia({ contrast: "more" });
   await expect(panel).toHaveCSS("--panel-tint", "0");
   await page.emulateMedia({ contrast: "no-preference" });
@@ -794,8 +801,10 @@ test("sidebar collapses at any width, refits once and opens a narrow overlay wit
     .getByRole("dialog")
     .getByRole("menuitem", { name: /^Settings/ })
     .click();
-  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  const settings = await waitForSettingsScreen(page);
+  await expect(settings.getByRole("heading", { name: "General", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Close sidebar", exact: true })).toBeVisible();
+  await closeSettingsScreen(settings);
   await toggle();
   await expect(page.getByRole("button", { name: "Open sidebar", exact: true })).toBeVisible();
   await assertAccessible(page);

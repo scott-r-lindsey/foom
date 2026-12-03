@@ -168,6 +168,7 @@ their feature rules here. These rows participate in the same union as those abov
 | `src/shared/updates.d.ts` | Update status IPC | [Updates](areas/application.md#updates-603), [privacy](areas/privacy.md#update-requests-603) |
 | `src/shared/board-command.d.ts`, `src/shared/app-menu.d.ts`, `src/renderer/board/app-menu.tsx`, `src/renderer/board/shortcut-sheet.tsx`, `src/renderer/board/use-board-commands.ts` | Board command/menu contracts and projections | [Commands](areas/commands.md), [menus](behavior/menus.md) |
 | `src/shared/cleanup.d.ts`, `src/shared/worktrees.d.ts`, `src/shared/recent-repositories.ts` | Checkout inventory and cleanup contracts | [Worktrees](areas/worktrees.md), [board](areas/board.md), [sidebar](behavior/sidebar.md) |
+| `src/shared/settings-window.ts`, `src/shared/sound-edit.ts`, `src/renderer/settings.html` | Settings section IDs, sound field edits and Settings document | [Settings](areas/settings.md), [Windows](areas/windows.md), [IPC](areas/ipc.md) |
 | `src/shared/confirmation.d.ts` | Trusted dialog contract | [Confirmations](areas/confirmations.md), [behavior](behavior/confirmations.md) |
 | `src/shared/previews.d.ts`, `src/renderer/board/preview-composition.ts`, `src/renderer/board/sidebar-preview-row.tsx` | Preview metadata and board placement | [Previews](areas/previews.md), [agent actions](areas/preview-actions.md) |
 | `src/shared/panel.d.ts` | Sidebar panel intents | [Panels](areas/panels.md), [sidebar](behavior/sidebar.md) |

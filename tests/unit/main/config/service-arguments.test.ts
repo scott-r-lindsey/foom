@@ -241,3 +241,46 @@ test("saving one provider does not approve or discard another provider’s held 
     agentArguments: { ...approved, ...patch },
   });
 });
+
+test("a queued Settings argument write compares the latest file before replacing one agent", async () => {
+  const f = await fixture();
+  await f.service.initialize();
+  await f.service.write({ agentArguments: { codex: ["old"] } });
+  const accepted = f.service.write({ agentArguments: { codex: ["first"] } }, undefined, {
+    id: "codex",
+    args: ["old"],
+  });
+  const stale = f.service.write({ agentArguments: { codex: ["second"] } }, undefined, {
+    id: "codex",
+    args: ["old"],
+  });
+  const disjoint = f.service.write({ agentArguments: { claude: ["independent"] } }, undefined, {
+    id: "claude",
+    args: [],
+  });
+  await expect(stale).rejects.toThrow("foom-error:settings-edit-conflict");
+  await Promise.all([accepted, disjoint]);
+  expect(f.applied.at(-1)?.agentArguments).toEqual({
+    codex: ["first"],
+    claude: ["independent"],
+  });
+});
+
+test("Settings can replace the displayed saved arguments while a file proposal is held", async () => {
+  const f = await fixture();
+  const approved = { codex: ["approved"], claude: ["approved"] };
+  await f.service.initialize({ agentArguments: approved });
+  await f.settings({ agentArguments: { codex: ["pending"], claude: ["pending"] } });
+  expect((await f.service.refresh()).pending?.detail).toBe(
+    "agentArguments.codex, agentArguments.claude",
+  );
+  await f.service.write({ agentArguments: { codex: ["replacement"] } }, undefined, {
+    id: "codex",
+    args: approved.codex,
+  });
+  expect(f.applied.at(-1)?.agentArguments).toEqual({ ...approved, codex: ["replacement"] });
+  expect(f.service.status().pending?.detail).toBe("agentArguments.claude");
+  expect(JSON.parse(await f.read("settings.json"))).toMatchObject({
+    agentArguments: { codex: ["replacement"], claude: ["pending"] },
+  });
+});

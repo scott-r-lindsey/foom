@@ -1,3 +1,4 @@
+const { evaluateSettings } = require("./harness.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -64,7 +65,8 @@ for (const kind of ["md", "html"]) {
     await expect(forward).toBeDisabled();
     if (process.env.FOOM_SCREENSHOTS === "1") {
       for (const theme of ["light", "dark"]) {
-        await page.evaluate(
+        await evaluateSettings(
+          page,
           (theme) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${theme}` }),
           theme,
         );

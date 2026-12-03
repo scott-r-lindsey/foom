@@ -4,7 +4,7 @@ import type { Repository } from "../../shared/worktrees";
 import type { StepHeading } from "./preflight-step.d";
 import type { SetupSource } from "./setup-source.d";
 import { RepositoryPicker } from "./repository-picker";
-import type { CodeSelection, Scanning } from "./repository-picker";
+import type { CodeSelection, Scanning, SelectRepositories } from "./repository-picker";
 
 export function RepositoriesStep({
   headingRef,
@@ -26,7 +26,7 @@ export function RepositoriesStep({
   repositories: readonly Repository[];
   codeScanning: Scanning | undefined;
   scanCode: (folder: string | null) => void;
-  setCode: (selection: CodeSelection) => void;
+  setCode: SelectRepositories;
 }) {
   const picker = (
     <RepositoryPicker

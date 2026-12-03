@@ -62,10 +62,18 @@ export function attachTerminal(
   copyOnSelect: () => boolean = () => false,
   remoteProfile?: string,
   clipboardWrites: () => boolean = () => false,
+  ownsInitialRecipe: (id: string) => boolean = () => false,
 ) {
   const windows = new Map<
     WebContents,
-    { alive: boolean; dispose(): void; flush(ids: string[]): Promise<void> }
+    {
+      alive: boolean;
+      url: string;
+      allows(id: string): boolean;
+      recipesOnly: boolean;
+      dispose(): void;
+      flush(ids: string[]): Promise<void>;
+    }
   >();
   const linkConfirmations = new Map<
     WebContents,
@@ -107,19 +115,28 @@ export function attachTerminal(
         state.alive &&
         !contents.isDestroyed() &&
         !contents.isCrashed() &&
-        contents.getURL() === "app://bundle/index.html"
-      )
-        contents.send(channel, ...args);
+        contents.getURL() === state.url
+      ) {
+        if (channel === "terminal:exit" && typeof args[0] === "string" && !state.allows(args[0]))
+          continue;
+        if (channel === "terminal:availability" && Array.isArray(args[0])) {
+          const ids: unknown[] = args[0];
+          const visible = ids.filter((id) => typeof id === "string" && state.allows(id));
+          if (visible.length) contents.send(channel, visible, ...args.slice(1));
+        } else contents.send(channel, ...args);
+      }
   };
   // Capture before BrowserWindow is destroyed; its getter throws during closed.
   const owned = new Set<string>();
+  // A new recipe is private before the workspace publishes its owning window.
+  const recipes = new Set<string>();
   const closing = new Set<string>();
   const running = new Map<string, RunningTerminal>();
   const trusted = (event: IpcMainEvent | IpcMainInvokeEvent) =>
     windows.has(event.sender) &&
     event.senderFrame !== null &&
     event.senderFrame === event.sender.mainFrame &&
-    event.senderFrame.url === "app://bundle/index.html";
+    event.senderFrame.url === windows.get(event.sender)?.url;
   const outputListeners = new Set<(id: string) => void>();
   const exitListeners = new Set<(id: string, code: number) => void>();
   const manager = new TerminalHostClient(
@@ -128,8 +145,10 @@ export function attachTerminal(
       // Exited output stays interactive; paste still refuses because it is no longer running.
       if (code !== -1 && attached.has(id)) leases.set(id, new AbortController());
       running.delete(id);
-      broadcast("terminal:exit", id, code);
-      if (owned.has(id)) events.onExit?.(id, code);
+      if (owned.has(id)) {
+        broadcast("terminal:exit", id, code);
+        events.onExit?.(id, code);
+      }
       for (const listener of exitListeners) listener(id, code);
     },
     {
@@ -153,11 +172,25 @@ export function attachTerminal(
       },
       onActivity: (batch) => {
         const entries = batch.filter(({ id }) => owned.has(id));
-        if (entries.length) broadcast("terminal:activity", entries);
+        if (!entries.length) return;
+        for (const [contents, state] of windows) {
+          if (
+            !state.alive ||
+            state.recipesOnly ||
+            contents.isDestroyed() ||
+            contents.isCrashed() ||
+            contents.getURL() !== state.url
+          )
+            continue;
+          const visible = entries.filter(({ id }) => state.allows(id));
+          if (visible.length) contents.send("terminal:activity", visible);
+        }
       },
     },
   );
   const validId = (id: unknown): id is string => typeof id === "string" && owned.has(id);
+  const availableTo = (event: IpcMainEvent | IpcMainInvokeEvent, id: unknown): id is string =>
+    validId(id) && windows.get(event.sender)?.allows(id) === true;
   const size = (cols: unknown, rows: unknown): boolean =>
     typeof cols === "number" &&
     typeof rows === "number" &&
@@ -169,7 +202,8 @@ export function attachTerminal(
     rows <= 300;
   const handlers = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>();
   handlers.set("terminal:create", async (event, cols, rows) => {
-    if (!trusted(event)) throw new Error("Untrusted IPC sender");
+    if (!trusted(event) || windows.get(event.sender)?.recipesOnly)
+      throw new Error("Untrusted IPC sender");
     if (!size(cols, rows) || typeof cols !== "number" || typeof rows !== "number")
       throw new Error("Invalid terminal size");
     const command =
@@ -198,9 +232,9 @@ export function attachTerminal(
         // A normal exit can revoke a temporary PTY before its renderer learns
         // removal. Refresh only the caller's retained attachment; never acquire
         // a new capability or race ordinary teardown with a stale attach.
-        if (!validId(id) || attached.get(id) !== event.sender || closing.has(id)) return;
+        if (!availableTo(event, id) || attached.get(id) !== event.sender || closing.has(id)) return;
       }
-      if (!validId(id)) throw new Error("Unknown or foreign terminal ID");
+      if (!availableTo(event, id)) throw new Error("Unknown or foreign terminal ID");
       if (operation !== "detach" && closing.has(id)) throw new Error("Session is closing");
       if (operation === "attach") {
         if (!allowView(event.sender, id))
@@ -245,7 +279,7 @@ export function attachTerminal(
   }
   handlers.set("terminal:paste", (event, id): Promise<TerminalPaste> => {
     if (!trusted(event)) throw new Error("Untrusted IPC sender");
-    if (!validId(id) || attached.get(id) !== event.sender)
+    if (!availableTo(event, id) || attached.get(id) !== event.sender)
       throw new Error("Unknown or unattached terminal ID");
     const imageSession = imageSessions.get(id);
     const lease = leases.get(id);
@@ -300,7 +334,7 @@ export function attachTerminal(
   });
   handlers.set("terminal:write-clipboard", async (event, id, payload) => {
     if (!trusted(event)) throw new Error("Untrusted IPC sender");
-    if (!validId(id) || attached.get(id) !== event.sender)
+    if (!availableTo(event, id) || attached.get(id) !== event.sender)
       throw new Error("Unknown or unattached terminal ID");
     const text = terminalClipboardText(payload);
     if (text === undefined) throw new Error("Invalid terminal clipboard write");
@@ -308,15 +342,25 @@ export function attachTerminal(
   });
   handlers.set("terminal:copy-selection", async (event, id, text) => {
     if (!trusted(event)) throw new Error("Untrusted IPC sender");
-    if (!validId(id) || attached.get(id) !== event.sender)
+    if (!availableTo(event, id) || attached.get(id) !== event.sender)
       throw new Error("Unknown or unattached terminal ID");
     if (!isTerminalSelection(text)) throw new Error("Invalid terminal selection");
     if (process.platform !== "linux" && copyOnSelect()) await clipboard.writeText(text);
   });
+  handlers.set("terminal:copy-recipe-selection", async (event, ...args) => {
+    if (!trusted(event) || !windows.get(event.sender)?.recipesOnly)
+      throw new Error("Untrusted IPC sender");
+    const [id, text] = args;
+    if (!availableTo(event, id) || attached.get(id) !== event.sender)
+      throw new Error("Unknown or unattached terminal ID");
+    if (args.length !== 2 || !isTerminalSelection(text))
+      throw new Error("Invalid terminal selection");
+    await clipboard.writeText(text);
+  });
   for (const operation of ["open", "copy"] as const) {
     handlers.set(`terminal:${operation}-link`, async (event, id, target) => {
       if (!trusted(event)) throw new Error("Untrusted IPC sender");
-      if (!validId(id) || attached.get(id) !== event.sender)
+      if (!availableTo(event, id) || attached.get(id) !== event.sender)
         throw new Error("Unknown or unattached terminal ID");
       const parsed = terminalLink(target);
       if (!parsed || typeof target !== "string") throw new Error("Invalid terminal link");
@@ -369,7 +413,7 @@ export function attachTerminal(
   }
   handlers.set("terminal:tail", async (event, id, lines) => {
     if (!trusted(event)) throw new Error("Untrusted IPC sender");
-    if (!validId(id)) throw new Error("Unknown or foreign terminal ID");
+    if (!availableTo(event, id)) throw new Error("Unknown or foreign terminal ID");
     if (typeof lines !== "number" || !Number.isSafeInteger(lines) || lines < 1 || lines > 10000)
       throw new Error("Invalid tail length");
     return manager.tail(id, lines);
@@ -379,7 +423,7 @@ export function attachTerminal(
     if (origin !== undefined && origin !== "wheel") return;
     if (
       trusted(event) &&
-      validId(id) &&
+      availableTo(event, id) &&
       !closing.has(id) &&
       (!attached.has(id) || attached.get(id) === event.sender) &&
       typeof data === "string" &&
@@ -392,7 +436,7 @@ export function attachTerminal(
   const resize = (event: IpcMainEvent, id: unknown, cols: unknown, rows: unknown) => {
     if (
       trusted(event) &&
-      validId(id) &&
+      availableTo(event, id) &&
       (!attached.has(id) || attached.get(id) === event.sender) &&
       size(cols, rows) &&
       typeof cols === "number" &&
@@ -403,14 +447,19 @@ export function attachTerminal(
   const acknowledge = (event: IpcMainEvent, id: unknown, token: unknown, count: unknown) => {
     if (
       trusted(event) &&
-      validId(id) &&
+      availableTo(event, id) &&
       attached.get(id) === event.sender &&
       typeof token === "string" &&
       typeof count === "number"
     )
       manager.acknowledge(id, token, count);
   };
-  const addWindow = (window: BrowserWindow) => {
+  const addWindow = (
+    window: BrowserWindow,
+    ownsRecipe: (id: string) => boolean = () => false,
+    url = "app://bundle/index.html",
+    recipesOnly = false,
+  ) => {
     const contents = window.webContents;
     if (windows.has(contents)) throw new Error("Window already registered");
     let flushToken = 0;
@@ -451,10 +500,14 @@ export function attachTerminal(
         pendingFlush.resolve();
     };
     const state = {
+      url,
+      allows: (id: string) => (recipes.has(id) ? ownsRecipe(id) : !recipesOnly),
+      recipesOnly,
       alive: true,
       flush: (ids: string[]) => {
         const flush = () => {
-          if (!state.alive || contents.isDestroyed()) return Promise.resolve();
+          const visible = ids.filter(state.allows);
+          if (!visible.length || !state.alive || contents.isDestroyed()) return Promise.resolve();
           return new Promise<void>((resolve) => {
             const done = () => {
               clearTimeout(timer);
@@ -462,8 +515,8 @@ export function attachTerminal(
               resolve();
             };
             const timer = setTimeout(done, 3000);
-            pendingFlush = { token: ++flushToken, ids, resolve: done };
-            contents.send("terminal:flush-views", ids, flushToken);
+            pendingFlush = { token: ++flushToken, ids: visible, resolve: done };
+            contents.send("terminal:flush-views", visible, flushToken);
           });
         };
         const next = flushQueue ? flushQueue.then(flush) : flush();
@@ -492,7 +545,7 @@ export function attachTerminal(
     ipcMain.on("terminal:views-flushed", flushed);
     window.once("closed", state.dispose);
   };
-  addWindow(window);
+  addWindow(window, ownsInitialRecipe);
   ipcMain.on("terminal:input", input);
   ipcMain.on("terminal:resize", resize);
   ipcMain.on("terminal:ack", acknowledge);
@@ -569,6 +622,7 @@ export function attachTerminal(
           : spec,
       );
       owned.add(id);
+      if (spec.settingsRecipe || spec.remote?.recipe || spec.remote?.trustOrigin) recipes.add(id);
       if (spec.imagePaste) {
         pasteRecipients.add(id);
         imageSessions.set(id, randomUUID());
@@ -613,6 +667,7 @@ export function attachTerminal(
       invalidatePaste(id);
       attached.delete(id);
       broadcast("terminal:availability", [id], false);
+      recipes.delete(id);
     },
     setTheme: (choice: Parameters<TerminalControl["setTheme"]>[0]) => {
       manager.setTheme(choice);
@@ -659,6 +714,7 @@ export function attachTerminal(
         for (const id of ids) closeImages(id);
         attached.clear();
         owned.clear();
+        recipes.clear();
         running.clear();
       } catch (error) {
         // A failed quit leaves the window open and its capabilities valid.

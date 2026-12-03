@@ -14,18 +14,52 @@ const {
   confirmationPage,
   launchApp,
   openSettingsScreen,
+  closeSettingsScreen,
+  waitForSettingsScreen,
+  evaluateSettings,
   quitAndWait,
   removeAfterApps,
   stopSession,
 } = require("./harness.js");
+
+test("a Settings agent toggle preserves another agent's held file change", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const board = await boardPage(app);
+  const settings = await openSettingsScreen(board, "agents");
+  const claude = settings.getByRole("checkbox", { name: "Enable Claude Code", exact: true });
+  const codex = settings.getByRole("checkbox", { name: "Enable Codex", exact: true });
+  await claude.check();
+  await codex.check();
+  const status = () => board.evaluate(() => window.desktop.configStatus());
+  const file = path.join((await status()).folder, "settings.json");
+  const config = JSON.parse(await readFile(file, "utf8"));
+  await writeFile(file, JSON.stringify({ ...config, agents: { ...config.agents, claude: false } }));
+  const held = async () => (await status()).pending?.detail;
+  await expect.poll(held).toContain("agents.claude");
+  await expect(claude).toBeChecked();
+
+  await codex.uncheck();
+  await expect
+    .poll(() =>
+      settings.evaluate(async () => (await window.desktop.setupState()).settings.agents.codex),
+    )
+    .toBe(false);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).agents, {
+    ...config.agents,
+    claude: false,
+    codex: false,
+  });
+  await expect.poll(held).toContain("agents.claude");
+  await expect(claude).toBeChecked();
+});
 
 test("Environment settings reach a launched shell; main refuses reserved names", {
   timeout: deadline(45_000),
 }, async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
   const page = await boardPage(app);
-  await page.waitForFunction(() => typeof window.desktop?.saveEnvironment === "function");
-  const refused = await page.evaluate(() =>
+  const settings = await openSettingsScreen(page, "environment");
+  const refused = await settings.evaluate(() =>
     window.desktop
       .saveEnvironment({
         scope: "all",
@@ -40,7 +74,7 @@ test("Environment settings reach a launched shell; main refuses reserved names",
       ),
   );
   assert.match(refused, /foom-error:operation-failed/);
-  const state = await page.evaluate(async () => {
+  const state = await settings.evaluate(async () => {
     const save = (scope, name, value) =>
       window.desktop.saveEnvironment({ scope, previous: null, name, value, secret: false });
     await save("all", "HTTPS_PROXY", "http://127.0.0.1:9");
@@ -52,6 +86,7 @@ test("Environment settings reach a launched shell; main refuses reserved names",
     state.lists.all.map((row) => row.name),
     ["HTTPS_PROXY", "NO_PROXY"],
   );
+  await closeSettingsScreen(settings);
   const id = await page.evaluate(async () => {
     const terminal = await window.desktop.create(80, 24);
     window.environmentExited = false;
@@ -118,13 +153,12 @@ test("Settings persists literal agent defaults and discloses bypass once per age
   }, repo);
   const repository = await page.evaluate(() => window.desktop.addRepository());
   assert.ok(repository);
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
-  const input = page.getByLabel("Claude Code default arguments");
+  const settings = await openSettingsScreen(page, "agents");
+  const input = settings.getByLabel("Claude Code default arguments");
   await expect(input).toBeVisible();
   await input.fill("--settings={}");
-  await input.blur();
-  await expect(page.locator(".agent-global-row [role=alert]")).toHaveText(
+  await settings.getByRole("heading", { name: "Agents", exact: true }).click();
+  await expect(settings.locator(".agent-global-row [role=alert]")).toHaveText(
     "Unable to update settings.",
   );
   const args = [
@@ -136,8 +170,8 @@ test("Settings persists literal agent defaults and discloses bypass once per age
     "--dangerously-skip-permissions",
   ];
   await input.fill(`${args.join("\r\n")}\r\n\r\n`);
-  await input.blur();
-  const disclosure = await confirmationPage(app);
+  await settings.getByRole("heading", { name: "Agents", exact: true }).click();
+  let disclosure = await confirmationPage(app, "Save bypass defaults for Claude Code?");
   await expect(disclosure.getByRole("alertdialog")).toHaveAccessibleName(
     "Save bypass defaults for Claude Code?",
   );
@@ -149,7 +183,7 @@ test("Settings persists literal agent defaults and discloses bypass once per age
   const disclosureScan = await new AxeBuilder({ page: disclosure }).setLegacyMode().analyze();
   assert.deepEqual(disclosureScan.violations, []);
   await disclosure.keyboard.press("Enter");
-  await expect(page.locator(".agent-global-row [role=alert]")).toHaveText(
+  await expect(settings.locator(".agent-global-row [role=alert]")).toHaveText(
     "Unable to update settings.",
   );
   assert.deepEqual(
@@ -157,14 +191,15 @@ test("Settings persists literal agent defaults and discloses bypass once per age
     [],
   );
   await input.focus();
-  await input.blur();
+  await settings.getByRole("heading", { name: "Agents", exact: true }).click();
+  disclosure = await confirmationPage(app, "Save bypass defaults for Claude Code?");
   await disclosure.getByRole("button", { name: "Save bypass defaults", exact: true }).click();
   // Errors clear and the disclosure closes before saving finishes. The field stays
   // disabled until saveSetup settles, including both config and profile writes.
   await expect(input).toBeEnabled();
-  await expect(page.locator(".agent-global-row [role=alert]")).toHaveCount(0);
-  await input.blur();
-  await expect(page.locator(".agent-global-row [role=alert]")).toHaveCount(0);
+  await expect(settings.locator(".agent-global-row [role=alert]")).toHaveCount(0);
+  await settings.getByRole("heading", { name: "Agents", exact: true }).click();
+  await expect(settings.locator(".agent-global-row [role=alert]")).toHaveCount(0);
   await expect(disclosure.getByRole("alertdialog")).toHaveCount(0);
   const persisted = JSON.parse(
     await readFile(path.join(profile, "settings.json"), "utf8"),
@@ -175,8 +210,8 @@ test("Settings persists literal agent defaults and discloses bypass once per age
   ).agentArguments;
   assert.deepEqual(configArguments.claude, args);
   assert.equal(persisted.agentBypassAcknowledged.claude, true);
-  await assertAccessible(page);
-  await page.keyboard.press("Escape");
+  await assertAccessible(settings);
+  await closeSettingsScreen(settings);
   await page.evaluate(
     (repo) =>
       window.desktop.sidebarCommand({
@@ -197,7 +232,7 @@ test("Settings persists literal agent defaults and discloses bypass once per age
     })
     .toEqual(args);
   await expect(page.locator(".session-bypass")).toHaveText("◇ Bypass");
-  await page.evaluate(() =>
+  await evaluateSettings(page, () =>
     window.desktop.saveSetup({ agentArguments: { claude: [], codex: [], agy: [] } }),
   );
   await expect(page.locator(".session-bypass")).toHaveText("◇ Bypass");
@@ -217,7 +252,7 @@ test("sidebar config agent menu launches a new config session in each window", {
   await chmod(executable, 0o755);
   const app = await launchApp(context, { fixture: "agent", home, env: { HOME: home, PATH: bin } });
   const first = await boardPage(app);
-  await first.evaluate(() =>
+  await evaluateSettings(first, () =>
     window.desktop.saveSetup({
       agents: { claude: true, codex: false, agy: false },
       agentArguments: {
@@ -230,8 +265,8 @@ test("sidebar config agent menu launches a new config session in each window", {
       },
     }),
   );
-  await openSettingsScreen(first);
-  await expect(first.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  const settings = await openSettingsScreen(first);
+  await expect(settings.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
   await first.locator(".config-gear").click();
   await expect(first.getByRole("menuitem", { name: "Via Codex" })).toHaveCount(0);
   if (process.env.FOOM_UI_SCREENSHOTS)
@@ -241,7 +276,7 @@ test("sidebar config agent menu launches a new config session in each window", {
     });
   await first.getByRole("menuitem", { name: "Via Claude Code" }).focus();
   await first.getByRole("menuitem", { name: "Via Claude Code" }).press("Enter");
-  await expect(first.getByRole("heading", { name: "Settings", exact: true })).toHaveCount(0);
+  await expect(settings.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
   await expect(first.locator(".terminal-tile[data-empty=false]")).toHaveCount(1);
   let id;
   await expect
@@ -300,7 +335,7 @@ test("sidebar config agent menu launches a new config session in each window", {
       )
       .toMatch(/CONFIG_MENU_READY \["Read AGENTS\.md, then greet the user/);
   }
-  await first.evaluate(() =>
+  await evaluateSettings(first, () =>
     window.desktop.saveSetup({ agents: { claude: false, codex: false, agy: false } }),
   );
   await assert.rejects(
@@ -350,7 +385,8 @@ test("footer config gear opens Settings and launches two independent docked Shel
   }
   await gear.click();
   await panel.getByRole("menuitem", { name: /^Settings/ }).click();
-  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+  const settings = await waitForSettingsScreen(page);
+  await expect(settings.getByRole("region", { name: "Settings" })).toBeVisible();
   await assertAccessible(page);
 });
 
@@ -365,9 +401,8 @@ test("Pi Settings card discloses project trust bypass and keeps MCP roles unavai
   await copyFile(process.execPath, executable);
   await chmod(executable, 0o755);
   const app = await launchApp(context, { fixture: "agent", home, env: { HOME: home, PATH: bin } });
-  const page = await boardPage(app);
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board, "agents");
   const input = page.getByLabel("Pi default arguments");
   await expect(input).toBeVisible();
   const scan = await page.evaluate(() => window.desktop.scanAgents(true));
@@ -379,7 +414,7 @@ test("Pi Settings card discloses project trust bypass and keeps MCP roles unavai
   assert.equal(pi.restoreControl, false);
   await input.fill("--approve");
   await input.blur();
-  const disclosure = await confirmationPage(app);
+  const disclosure = await confirmationPage(app, "Save bypass defaults for Pi?");
   await expect(disclosure.getByRole("alertdialog")).toHaveAccessibleName(
     "Save bypass defaults for Pi?",
   );
@@ -434,24 +469,170 @@ async function useLocalInstallerFixture(app, root) {
 }
 
 async function openInstallerBoards(app) {
-  const page = await boardPage(app);
-  const owner = await app.evaluate(
-    ({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows().find(
-        (window) => window.webContents.getURL() === "app://bundle/index.html",
-      ).id,
-  );
-  await page.evaluate(() => window.desktop.appMenu.execute("new-window"));
+  const board = await boardPage(app);
+  await board.evaluate(() => window.desktop.appMenu.execute("new-window"));
   await expect
     .poll(() => app.windows().filter((window) => window.url() === "app://bundle/index.html").length)
     .toBe(2);
   const other = app
     .windows()
-    .find((window) => window !== page && window.url() === "app://bundle/index.html");
+    .find((window) => window !== board && window.url() === "app://bundle/index.html");
   assert.ok(other);
-  const closeOwner = () =>
-    app.evaluate(({ BrowserWindow }, owner) => BrowserWindow.fromId(owner).close(), owner);
-  return { page, other, closeOwner };
+  const page = await openSettingsScreen(board, "agents");
+  const closeOwner = async () => {
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.getURL() === "app://bundle/settings.html")
+        .close(),
+    );
+    const dialog = await confirmationPage(app, "Stop the install?");
+    await dialog.getByRole("button", { name: "Stop", exact: true }).click();
+  };
+  return { board, page, other, closeOwner };
+}
+
+async function preflightInstaller(context, mode) {
+  const root = await mkdtemp(path.join(tmpdir(), "foom-preflight-install-"));
+  removeAfterApps(context, root);
+  const bin = path.join(root, "bin");
+  const code = path.join(root, "code");
+  const repo = path.join(code, "project");
+  await mkdir(bin);
+  await mkdir(repo, { recursive: true });
+  isolatedGit(["init", "-q", "-b", "main", repo]);
+  await writeFile(
+    path.join(bin, "codex"),
+    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli 0.155.1"; fi\n',
+    { mode: 0o755 },
+  );
+  await writeFile(
+    path.join(root, "foom"),
+    "#!/bin/sh\necho Fixture installer ready\nread answer\n",
+    {
+      mode: 0o755,
+    },
+  );
+  const app = await launchApp(context, { fixture: "first-run", env: { PATH: bin } });
+  await useLocalInstallerFixture(app, root);
+  await app.evaluate(({ dialog }, directory) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
+  }, code);
+  const board = await boardPage(app);
+  await board.emulateMedia({ reducedMotion: "reduce" });
+  await board.getByRole("button", { name: "Start preflight" }).click();
+  for (const id of ["codex", "claude"]) {
+    const toggle = board.locator(`#agent-card-${id}`).getByRole("switch");
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+  }
+  const install = (page) => page.locator("#agent-card-claude");
+  const start = (page) => install(page).getByRole("button", { name: "Install", exact: true });
+  await start(board).click();
+  await expect(install(board).locator(".xterm-screen")).toContainText("Fixture installer ready");
+  if (mode === "reload") {
+    const runningRecipe = () =>
+      board.evaluate(
+        async () =>
+          (await window.desktop.workspace()).terminals.find((row) => row.recipe && !row.exited)?.id,
+      );
+    const original = await runningRecipe();
+    assert.ok(original);
+    const reloaded = board.waitForEvent("domcontentloaded");
+    await app.evaluate(({ BrowserWindow }) => {
+      const owner = BrowserWindow.getAllWindows().find(
+        (window) => window.webContents.getURL() === "app://bundle/index.html",
+      );
+      owner.webContents.reload();
+    });
+    await reloaded;
+    await board.getByRole("button", { name: "Start preflight" }).click();
+    await expect(install(board).locator(".xterm-screen")).toContainText("Fixture installer ready");
+    await expect(install(board).getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+    await expect(start(board)).toBeDisabled();
+    assert.equal(await runningRecipe(), original);
+  }
+  const next = board.getByRole("button", { name: "Continue", exact: true });
+  await next.click();
+  await board.getByRole("button", { name: "Choose folder…" }).click();
+  await expect(board.getByRole("checkbox", { name: "project" })).toBeChecked();
+  await next.click();
+  const launch = board.getByRole("button", { name: "Launch", exact: true });
+  await launch.click();
+  const blocked = board.getByRole("dialog", { name: "Action failed" });
+  await expect(blocked).toContainText("Finish or stop the installer in Agents before launching.");
+  assert.equal(
+    (await board.evaluate(() => window.desktop.setupState())).settings.setupComplete,
+    false,
+  );
+  await blocked.getByRole("button", { name: "Dismiss" }).click();
+  const steps = board.getByRole("navigation", { name: "Preflight steps" });
+  await steps.getByRole("button", { name: /Agents/ }).click();
+  const claude = install(board).getByRole("switch");
+  await claude.click();
+  await expect(claude).not.toBeChecked();
+  await expect(install(board).locator(".xterm-screen")).toContainText("Fixture installer ready");
+  const finish = (page) =>
+    page.evaluate(async () => {
+      const { id } = (await window.desktop.workspace()).terminals.find(
+        (row) => row.recipe && !row.exited,
+      );
+      await window.desktop.input(id, "finish\r");
+    });
+  if (mode !== "finish") {
+    await install(board).getByRole("button", { name: "Stop", exact: true }).click();
+    await expect
+      .poll(() =>
+        board.evaluate(async () =>
+          (await window.desktop.workspace()).terminals.some((row) => row.recipe),
+        ),
+      )
+      .toBe(false);
+  } else {
+    await finish(board);
+    await expect(install(board).getByText("Done", { exact: true })).toBeVisible();
+  }
+  await claude.click();
+  await expect(claude).toBeChecked();
+  await steps.getByRole("button", { name: /Go \/ no-go/ }).click();
+  await launch.click();
+  await board.getByText("Click or press Esc to continue").waitFor();
+  await board.keyboard.press("Escape");
+  await expect(board.locator(".board-home")).toBeVisible();
+
+  const settings = await openSettingsScreen(board, "agents");
+  await settings.getByRole("tab", { name: "Machines", exact: true }).click();
+  await start(settings).click();
+  await expect(install(settings).locator(".xterm-screen")).toContainText("Fixture installer ready");
+  await finish(settings);
+  await expect(install(settings).getByText("Done", { exact: true })).toBeVisible();
+}
+
+for (const [mode, name] of [
+  ["finish", "preflight Launch waits for a running local installer"],
+  ["stop", "preflight Launch succeeds after stopping a local installer"],
+  ["reload", "preflight reattaches a running local installer after board reload"],
+]) {
+  test(
+    name,
+    {
+      timeout: deadline(45_000),
+      skip: process.platform === "win32",
+    },
+    (context) => preflightInstaller(context, mode),
+  );
+}
+
+async function recipeTail(app, id) {
+  return app.evaluate(({ BrowserWindow, ipcMain }, id) => {
+    const sender = BrowserWindow.getAllWindows().find(
+      (window) => window.webContents.getURL() === "app://bundle/settings.html",
+    ).webContents;
+    return ipcMain._invokeHandlers.get("terminal:tail")(
+      { sender, senderFrame: sender.mainFrame },
+      id,
+      10,
+    );
+  }, id);
 }
 
 test("one-click local agent installers stay in Settings and refuse untrusted selectors", {
@@ -469,7 +650,8 @@ test("one-click local agent installers stay in Settings and refuse untrusted sel
   );
   const app = await launchApp(context, { fixture: "empty-board" });
   await useLocalInstallerFixture(app, root);
-  const page = await boardPage(app);
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board, "agents");
   await page.evaluate(() =>
     window.desktop.saveEnvironment({
       scope: "all",
@@ -505,7 +687,7 @@ test("one-click local agent installers stay in Settings and refuse untrusted sel
   await page.evaluate(() =>
     window.desktop.saveSetup({ agents: { claude: true, codex: true, agy: true } }),
   );
-  await openSettingsScreen(page);
+
   await page
     .getByRole("navigation", { name: "Settings sections" })
     .getByRole("button", { name: "Agents", exact: true })
@@ -533,16 +715,14 @@ test("one-click local agent installers stay in Settings and refuse untrusted sel
       .getByRole("region", { name: "Settings", exact: true })
       .screenshot({ path: evidencePath(`1071/local-install-${mode}.png`) });
   }
-  await page.getByRole("region", { name: "Settings", exact: true }).press("Escape");
-  await expect(page.getByRole("dialog", { name: "Stop the install?" })).toBeVisible();
-  await page.getByRole("button", { name: "Keep open", exact: true }).click();
+  await page.keyboard.press("Escape");
+  const stop = await confirmationPage(app, "Stop the install?");
+  await stop.getByRole("button", { name: "Keep open", exact: true }).click();
   await page.evaluate((id) => window.desktop.input(id, "finish\r"), rows[0].id);
   await expect(card.getByText("Failed · exit code 7", { exact: true })).toBeVisible();
   await assertAccessible(page);
-  await page.getByRole("region", { name: "Settings", exact: true }).press("Escape");
-  await expect
-    .poll(async () => (await page.evaluate(() => window.desktop.workspace())).terminals.length)
-    .toBe(0);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => page.isClosed()).toBe(true);
 });
 
 for (const throwFirst of [false, true]) {
@@ -618,11 +798,11 @@ load(${JSON.stringify(terminalHost)});
       window.desktop.localAgentInstall("claude"),
     );
     assert.ok(id);
-    const tail = (board, id) => board.evaluate((id) => window.desktop.tail(id, 10), id);
+    const tail = (id) => recipeTail(app, id);
     let pid;
     await expect
       .poll(async () => {
-        const text = (await tail(page, id)).join("\n");
+        const text = (await tail(id)).join("\n");
         pid = Number(/Fixture installer PID: (\d+)/u.exec(text)?.[1]);
         return Number.isSafeInteger(pid) && pid > 0;
       })
@@ -655,10 +835,11 @@ load(${JSON.stringify(terminalHost)});
       false,
     );
     if (!throwFirst) {
-      const second = await other.evaluate(() => window.desktop.localAgentInstall("codex"));
+      const reopened = await openSettingsScreen(other, "agents");
+      const second = await reopened.evaluate(() => window.desktop.localAgentInstall("codex"));
       assert.ok(second.recipeSession);
       await expect
-        .poll(async () => (await tail(other, second.recipeSession)).join("\n"))
+        .poll(async () => (await tail(second.recipeSession)).join("\n"))
         .toContain("Second fixture installer");
     }
   });
@@ -694,15 +875,14 @@ require(${JSON.stringify(path.resolve("build/node-common/local-agent-install.js"
   return { app, cleanup };
 }
 
-async function clickSlowVendorInstaller(page) {
+async function clickSlowVendorInstaller(opener) {
+  const page =
+    opener.url() === "app://bundle/settings.html"
+      ? opener
+      : await openSettingsScreen(opener, "agents");
   await page.evaluate(() =>
     window.desktop.saveSetup({ agents: { claude: true }, interfaceTheme: "eclipse-light" }),
   );
-  await openSettingsScreen(page);
-  await page
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("button", { name: "Agents", exact: true })
-    .click();
   await page.getByRole("tab", { name: "Machines", exact: true }).click();
   const card = page.getByRole("region", { name: "Claude Code", exact: true });
   await card.getByRole("button", { name: "Install", exact: true }).click();
@@ -726,16 +906,7 @@ async function stagingDuringCleanup(cleanup) {
 }
 
 async function captureStopping(page, name) {
-  for (const mode of ["light", "dark"]) {
-    await page.evaluate(
-      (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
-      mode,
-    );
-    await expect
-      .poll(() => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
-      .toBe(mode === "dark");
-    await page.screenshot({ path: evidencePath(`1260/${name}-${mode}.png`) });
-  }
+  await page.screenshot({ path: evidencePath(`1260/${name}.png`) });
 }
 
 test("Closing an installer window shows Stopping while the vendor helper cleans its staging directory", {
@@ -766,8 +937,8 @@ for (const route of ["app quit", "last board close"]) {
     const { app, cleanup } = await slowVendorFixture(context, 4000);
     const boards = [];
     if (route === "app quit") {
-      const { page, other } = await openInstallerBoards(app);
-      boards.push(page, other);
+      const { board, other } = await openInstallerBoards(app);
+      boards.push(board, other);
     } else boards.push(await boardPage(app));
     await startSlowVendorInstaller(boards[0]);
     await quitAndWait(app, async () => {
@@ -795,7 +966,7 @@ test("Cancelling app quit clears Stopping after an overlapping installer window 
   timeout: deadline(60000),
 }, async (context) => {
   const { app, cleanup } = await slowVendorFixture(context, 4000);
-  const { page, other, closeOwner } = await openInstallerBoards(app);
+  const { board, page, other, closeOwner } = await openInstallerBoards(app);
   const shell = await other.evaluate(() => window.desktop.create(80, 24));
   await startSlowVendorInstaller(page);
   await closeOwner();
@@ -805,21 +976,28 @@ test("Cancelling app quit clears Stopping after an overlapping installer window 
   const staging = await stagingDuringCleanup(cleanup);
   await expect
     .poll(async () =>
-      (await other.evaluate(() => window.desktop.workspace())).terminals.some((row) => row.recipe),
+      (await page.evaluate(() => window.desktop.workspace())).terminals.some((row) => row.recipe),
     )
     .toBe(false);
   await assert.rejects(access(staging), { code: "ENOENT" });
   await expect(stoppingDialog(page)).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(dialog.getByRole("alertdialog")).toHaveCount(0);
-  assert.equal(page.isClosed(), false);
-  await expect(stoppingDialog(page)).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Global", exact: true })).toBeEnabled();
-  await page.getByRole("tab", { name: "Global", exact: true }).click();
-  await expect(page.getByRole("tab", { name: "Global", exact: true })).toHaveAttribute(
-    "aria-selected",
-    "true",
+  // A Settings-owned dialog is destroyed when the confirmed close completes.
+  const nativeQuit = await app.browserWindow(dialog);
+  const settingsOwnsQuit = await nativeQuit.evaluate(
+    (window, url) => window.getParentWindow()?.webContents.getURL() === url,
+    page.url(),
   );
+  await nativeQuit.dispose();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.poll(() => page.isClosed()).toBe(true);
+  if (settingsOwnsQuit) await expect.poll(() => dialog.isClosed()).toBe(true);
+  else await expect(dialog.getByRole("alertdialog")).toHaveCount(0);
+  const reopened = await openSettingsScreen(board, "agents");
+  await expect(stoppingDialog(reopened)).toHaveCount(0);
+  const globalTab = reopened.getByRole("tab", { name: "Global", exact: true });
+  await expect(globalTab).toBeEnabled();
+  await globalTab.click();
+  await expect(globalTab).toHaveAttribute("aria-selected", "true");
   await other.evaluate((id) => window.desktop.tail(id, 1), shell.id);
 });
 
@@ -1419,9 +1597,8 @@ test("Settings Agents and Environment work without Claude Codex or Antigravity k
     args: [`--user-data-dir=${profile}`],
     env: { HOME: home, PATH: bin },
   });
-  const page = await boardPage(app);
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board, "agents");
   await expect(page.getByRole("checkbox", { name: "Enable OpenCode", exact: true })).toBeChecked();
   for (const name of ["Claude Code", "Codex", "Antigravity", "GitHub Copilot", "Pi"])
     await expect(
@@ -1498,12 +1675,12 @@ test("agent Settings patches preserve shortcut zoom and unrelated preferences", 
   assert.deepEqual((await page.evaluate(() => window.desktop.setupState())).settings.agents, {});
   await app.evaluate(({ BrowserWindow }, modulePath) => {
     const { createRequire } = process.getBuiltinModule("node:module");
-    const { Setup } = createRequire(modulePath)(modulePath);
-    const originalSave = Setup.prototype.save;
+    const { ConfigService } = createRequire(modulePath)(modulePath);
+    const write = ConfigService.prototype.write;
     global.preferenceTrace = { patches: [], zooms: [] };
-    Setup.prototype.save = function (patch) {
+    ConfigService.prototype.write = function (patch, ...args) {
       global.preferenceTrace.patches.push(patch);
-      return originalSave.call(this, patch);
+      return write.call(this, patch, ...args);
     };
     const contents = BrowserWindow.getAllWindows().find(
       (window) => window.webContents.getURL() === "app://bundle/index.html",
@@ -1513,7 +1690,7 @@ test("agent Settings patches preserve shortcut zoom and unrelated preferences", 
       global.preferenceTrace.zooms.push(scale);
       return originalZoom(scale);
     };
-  }, path.resolve("build/main/setup/setup.js"));
+  }, path.resolve("build/main/config/service.js"));
   const zoom = () =>
     app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()
@@ -1535,15 +1712,15 @@ test("agent Settings patches preserve shortcut zoom and unrelated preferences", 
     }, process.platform === "darwin");
     await expect.poll(zoom).toBeCloseTo(scale / 100);
   }
-  await openSettingsScreen(page);
+  const settings = await openSettingsScreen(page, "agents");
   assert.equal(await zoom(), 1.2);
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
+
   for (const [id, name] of [
     ["claude", "Claude Code"],
     ["codex", "Codex"],
     ["agy", "Antigravity"],
   ]) {
-    const enabled = page.getByRole("checkbox", { name: `Enable ${name}`, exact: true });
+    const enabled = settings.getByRole("checkbox", { name: `Enable ${name}`, exact: true });
     await expect(enabled).not.toBeChecked();
     await enabled.check();
     await expect
@@ -1553,16 +1730,16 @@ test("agent Settings patches preserve shortcut zoom and unrelated preferences", 
       .toBe(true);
     assert.equal(await zoom(), 1.2);
   }
-  await page.getByRole("button", { name: "Close settings (Esc)" }).click();
+  await closeSettingsScreen(settings);
   assert.equal(await zoom(), 1.2);
   const trace = await app.evaluate(() => global.preferenceTrace);
   context.diagnostic(JSON.stringify(trace));
   assert.deepEqual(trace.patches, [
     { interfaceScale: 110 },
     { interfaceScale: 120 },
-    { agents: { claude: true } },
-    { agents: { claude: true, codex: true } },
-    { agents: { claude: true, codex: true, agy: true } },
+    { agentEnablement: { id: "claude", enabled: true } },
+    { agentEnablement: { id: "codex", enabled: true } },
+    { agentEnablement: { id: "agy", enabled: true } },
   ]);
   assert.ok(trace.zooms.includes(1.2));
   assert.ok(trace.zooms.slice(trace.zooms.indexOf(1.2)).every((scale) => scale === 1.2));
@@ -1620,15 +1797,16 @@ test("native and Foom zoom entry points survive agent Settings saves without rel
     "menu",
     "zoomLevel",
   ]) {
-    await page.evaluate(() => window.desktop.saveSetup({ interfaceScale: 100, agents: {} }));
+    await evaluateSettings(page, () =>
+      window.desktop.saveSetup({ interfaceScale: 100, agents: {} }),
+    );
     if (mode === "Settings") {
-      await openSettingsScreen(page);
-      await page.getByRole("button", { name: "Appearance", exact: true }).click();
+      const settings = await openSettingsScreen(page, "appearance");
       for (const scale of [110, 120]) {
-        await page.getByRole("button", { name: "Larger", exact: true }).click();
+        await settings.getByRole("button", { name: "Larger", exact: true }).click();
         await expect.poll(async () => (await inspect()).saved).toBe(scale);
       }
-      await page.getByRole("button", { name: "Close settings (Esc)" }).click();
+      await closeSettingsScreen(settings);
     } else if (mode === "menu") {
       await page.evaluate(async () => {
         await window.desktop.appMenu.execute("zoom-in");
@@ -1691,15 +1869,14 @@ test("native and Foom zoom entry points survive agent Settings saves without rel
       await expect.poll(inspect).toEqual({ saved: 110, actual: 1.1 });
     if (mode === "native-request") await expect.poll(inspect).toEqual({ saved: 120, actual: 1.2 });
     const before = await inspect();
-    await openSettingsScreen(page);
-    await page.getByRole("button", { name: "Agents", exact: true }).click();
-    await page.getByRole("checkbox", { name: "Enable Claude Code", exact: true }).check();
+    const settings = await openSettingsScreen(page, "agents");
+    await settings.getByRole("checkbox", { name: "Enable Claude Code", exact: true }).check();
     await expect
       .poll(() =>
         page.evaluate(async () => (await window.desktop.setupState()).settings.agents.claude),
       )
       .toBe(true);
-    await page.getByRole("button", { name: "Close settings (Esc)" }).click();
+    await closeSettingsScreen(settings);
     const after = await inspect();
     const events = await app.evaluate(() => global.zoomEntryEvents.splice(0));
     context.diagnostic(JSON.stringify({ mode, before, after, events }));
@@ -1738,25 +1915,24 @@ else {
     if (shots)
       await target.screenshot({ path: evidencePath(`1078/${name}`), animations: "disabled" });
   };
-  const defaults = await page.evaluate(() =>
+  const defaults = await evaluateSettings(page, () =>
     window.desktop.saveSetup({ agentArguments: { codex: ["-c", 'profile="team"'] } }),
   );
   assert.deepEqual(defaults.settings.agentArguments.codex, ["-c", 'profile="team"']);
   await assert.rejects(
-    page.evaluate(() =>
+    evaluateSettings(page, () =>
       window.desktop.saveSetup({ agentPermissions: { global: { codex: { level: "ask" } } } }),
     ),
     /foom-error:agent-permission-conflict/u,
   );
-  await page.evaluate(() =>
+  await evaluateSettings(page, () =>
     window.desktop.saveSetup({
       hooks: false,
       agentArguments: { codex: ["-c", 'mcp_servers.permissions.command="/fixture/no-op"'] },
     }),
   );
-  await openSettingsScreen(page);
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
-  const selector = page.getByLabel("Codex permission level", { exact: true });
+  const settings = await openSettingsScreen(page, "agents");
+  const selector = settings.getByLabel("Codex permission level", { exact: true });
   await expect(selector).toHaveValue("");
   assert.deepEqual(await selector.locator("option").allTextContents(), [
     "Agent default",
@@ -1765,14 +1941,15 @@ else {
     "Full access",
   ]);
   await assert.rejects(
-    page.evaluate(() =>
+    settings.evaluate(() =>
       window.desktop.saveSetup({
         agentPermissions: { global: { codex: { level: "full", identity: "a".repeat(64) } } },
       }),
     ),
   );
   const selectTheme = (theme) =>
-    page.evaluate(
+    evaluateSettings(
+      page,
       (theme) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${theme}` }),
       theme,
     );
@@ -1781,22 +1958,24 @@ else {
     await expect(selector).toBeEnabled();
     await selector.selectOption("workspace");
     await expect(selector).toHaveValue("workspace");
-    await capture(page.locator(".agents-scoped"), `settings-${theme}.png`);
-    await page.getByRole("tab", { name: "Machines", exact: true }).click();
-    await expect(page.getByRole("combobox", { name: "Machine", exact: true })).toHaveValue("local");
+    await capture(settings.locator(".agents-scoped"), `settings-${theme}.png`);
+    await settings.getByRole("tab", { name: "Machines", exact: true }).click();
+    await expect(settings.getByRole("combobox", { name: "Machine", exact: true })).toHaveValue(
+      "local",
+    );
     await expect(selector).toHaveValue("");
     await selector.selectOption("ask");
     await expect(selector).toHaveValue("ask");
     assert.equal(
-      (await page.evaluate(() => window.desktop.setupState())).settings.agentPermissions.global
+      (await settings.evaluate(() => window.desktop.setupState())).settings.agentPermissions.global
         .codex.level,
       "workspace",
     );
     await selector.scrollIntoViewIfNeeded();
-    await capture(page.locator(".agents-scoped"), `machine-override-${theme}.png`);
+    await capture(settings.locator(".agents-scoped"), `machine-override-${theme}.png`);
     await selector.selectOption("");
     await expect(selector).toHaveValue("");
-    await page.getByRole("tab", { name: "Global", exact: true }).click();
+    await settings.getByRole("tab", { name: "Global", exact: true }).click();
     await expect(selector).toHaveValue("workspace");
     await selector.selectOption("full");
     const disclosure = await confirmationPage(app, "Allow Full access for Codex?");
@@ -1812,7 +1991,7 @@ else {
       await expect(selector).toHaveValue("full");
     }
   }
-  await page.getByRole("button", { name: "Close settings (Esc)" }).click();
+  await closeSettingsScreen(settings);
   const id = await page.evaluate(async (repo) => {
     const tree = await window.desktop.createWorktree(repo, "permission-fixture", "adjacent");
     return (

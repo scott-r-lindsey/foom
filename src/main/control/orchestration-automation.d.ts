@@ -18,6 +18,7 @@ export interface ReviewReservation {
 }
 export interface ReviewAuthority {
   authorize(actor: Principal, id: string): AuthorizedChild;
+  withCheckout<T>(path: string, work: () => Promise<T>): Promise<T>;
   capacity(actor: Principal): boolean;
   reserve(actor: Principal, id: string): ReviewReservation | undefined;
   changed(): void;
@@ -27,4 +28,5 @@ export interface ReviewAuthority {
 export interface FinishedChildAuthority {
   children(): { parentId: string | null; id: string }[];
   authorize(actor: Principal, id: string): AuthorizedChild;
+  withCheckout<T>(path: string, work: () => Promise<T>): Promise<T>;
 }

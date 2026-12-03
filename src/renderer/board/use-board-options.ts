@@ -4,7 +4,7 @@ import type { BoardSource, LaunchOptions } from "./board-source.d";
 export function useBoardOptions(
   source: BoardSource,
   inactive: boolean,
-  settingsOpen: boolean,
+  overlayOpen: boolean,
 ): LaunchOptions | undefined {
   const [options, setOptions] = useState<LaunchOptions>();
   useEffect(() => {
@@ -24,6 +24,6 @@ export function useBoardOptions(
       revision++;
       unsubscribe?.();
     };
-  }, [source, inactive, settingsOpen]);
+  }, [source, inactive, overlayOpen]);
   return options;
 }
