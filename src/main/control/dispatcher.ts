@@ -741,11 +741,23 @@ export class Dispatcher {
       const current = authorize();
       const candidate = current.adopted.find((target) => target.id === id);
       if (!candidate) throw new ControlError("not_found");
-      const repository = await this.currentRepository(current, candidate.path);
-      if (repository.identity !== candidate.identity) throw new ControlError("not_found");
-      const row = this.owned(authorize(), undefined, includeExited).find((row) => row.id === id);
-      if (!row || row.repository !== repository.path) throw new ControlError("not_found");
-      return row;
+      const eligible = (scope: Scope) => {
+        const row = this.owned(scope, undefined, includeExited).find(
+          (row) => row.id === id && row.repository === candidate.path,
+        );
+        if (!row) throw new ControlError("not_found");
+        return row;
+      };
+      eligible(current);
+      try {
+        const repository = await this.currentRepository(current, candidate.path);
+        if (repository.identity !== candidate.identity || repository.path !== candidate.path)
+          throw new ControlError("not_found");
+      } catch (error) {
+        eligible(authorize());
+        throw error;
+      }
+      return eligible(authorize());
     };
     if (method === "wait_for") {
       exact(params, ["ids", "after", "timeoutMs"]);

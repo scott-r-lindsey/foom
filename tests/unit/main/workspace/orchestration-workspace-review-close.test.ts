@@ -212,7 +212,7 @@ it("returns pending confirmation promptly, refuses a second close and joins expl
       { id: "reviewer", idempotencyKey: "duplicate-close" },
       operations,
     ),
-  ).rejects.toMatchObject({ code: "conflict", reason: "removal-pending" });
+  ).resolves.toMatchObject({ action: "close", status: "failed", reason: "error" });
   expect(operations.lookup(actor, { idempotencyKey: "duplicate-close" }).status).toBe("failed");
   await workspace.orchestration.call(
     actor,

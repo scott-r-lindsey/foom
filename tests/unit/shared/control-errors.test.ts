@@ -15,7 +15,6 @@ it.each([
   ["conflict", "session-running", "stop-first"],
   ["conflict", "session-starting", "wait-for-start"],
   ["conflict", "session-exited", undefined],
-  ["conflict", "removal-pending", "wait-for-removal"],
   ["conflict", "worktree-in-use", "wait-for-worktree"],
   ["conflict", "author-not-ready", "check-author-state"],
   ["conflict", "repository-changed", "refresh-state"],
@@ -49,6 +48,7 @@ it("keeps misses private and handles legacy responses", () => {
     error: "unavailable",
     reason: "service-unavailable",
   });
+  expect(controlErrorBody(new ControlError("conflict"))).toEqual({ error: "conflict" });
   expect(formatControlError({ error: "not_found" })).toBe("not_found");
 });
 

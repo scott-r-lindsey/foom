@@ -53,7 +53,7 @@ describe("close exited children", () => {
     },
   );
 
-  it("reports removal pending while the first close is in flight", async () => {
+  it("returns a failed operation while the first close is in flight", async () => {
     const h = harness();
     const { id } = await h.child("feature");
     h.exit(id);
@@ -68,9 +68,10 @@ describe("close exited children", () => {
       await vi.waitFor(() => {
         expect(h.host.close).toHaveBeenCalledOnce();
       });
-      await expect(h.mutate("close", { id })).rejects.toMatchObject({
-        code: "conflict",
-        reason: "removal-pending",
+      await expect(h.mutate("close", { id })).resolves.toMatchObject({
+        action: "close",
+        status: "failed",
+        reason: "error",
       });
       const foreign = h.launchParent("other-parent", other);
       await expect(foreign.mutate("close", { id })).rejects.toMatchObject({
@@ -84,7 +85,7 @@ describe("close exited children", () => {
     expect(h.host.close).toHaveBeenCalledOnce();
   });
 
-  it("reports an owned worktree removal waiting on confirmation", async () => {
+  it("returns a failed close operation while worktree removal awaits confirmation", async () => {
     const h = harness();
     const { id, worktreeId } = await h.child("feature");
     h.exit(id);
@@ -97,9 +98,10 @@ describe("close exited children", () => {
     try {
       const pending = await h.mutate("remove_worktree", { worktreeId });
       expect(pending).toMatchObject({ status: "pending_confirmation" });
-      await expect(h.mutate("close", { id })).rejects.toMatchObject({
-        code: "conflict",
-        reason: "removal-pending",
+      await expect(h.mutate("close", { id })).resolves.toMatchObject({
+        action: "close",
+        status: "failed",
+        reason: "error",
       });
     } finally {
       complete(false);
@@ -131,14 +133,14 @@ describe("close exited children", () => {
     expect(history(h.orchestration.view("parent")).at(-1)?.action).toBe("close");
   });
 
-  it("reports an occupied worktree when the host refuses to close the owned child", async () => {
+  it("keeps the failed operation when the host refuses to close the owned child", async () => {
     const h = harness();
     const { id } = await h.child("feature");
     h.exit(id);
     h.host.close.mockRejectedValueOnce(new ApplicationError("session-busy"));
-    await expect(h.mutate("close", { id })).rejects.toMatchObject({
-      code: "conflict",
-      reason: "worktree-in-use",
+    await expect(h.mutate("close", { id })).resolves.toMatchObject({
+      status: "failed",
+      reason: "error",
     });
   });
 

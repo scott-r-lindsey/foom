@@ -312,6 +312,7 @@ esac
           headers: {
             Authorization: `Bearer ${parent.controlToken}`,
             "Content-Type": "application/json",
+            "Foom-Control-Error-Details": "1",
           },
           body: JSON.stringify({ version: 1, instanceId: parent.instanceId, method, params }),
           // Worktree mutations include Git, durable writes, startup or removal.

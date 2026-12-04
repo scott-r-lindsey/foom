@@ -1,8 +1,9 @@
 import { CHILD_GUIDANCE, roleGuidance } from "../../../../src/shared/control-guidance";
 import { CHILD_PROMPT } from "../../../../src/main/agents/providers/cli-launch";
 import { readFileSync } from "node:fs";
+import { call as consoleCall } from "../../../../src/cli/client";
 import { command } from "../../../../src/cli/commands";
-import { object } from "../../../../src/shared/control-validation";
+import { exact, object } from "../../../../src/shared/control-validation";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -645,30 +646,64 @@ it("manual-only credentials never become child or orchestrator control grants", 
   ]).toEqual(before);
 });
 
-it("returns busy with a retry delay before reading session state when the grant is saturated", async () => {
+it("keeps the exact version 1 error envelope readable by an older console", async () => {
   const token = tokens.orchestrator;
-  const actor = service.authenticate(token);
-  const releases = Array.from({ length: 4 }, () => service.reserve(actor));
-  try {
-    const response = await fetch(http.endpoint, {
+  const post = (method: string, params: unknown) =>
+    fetch(http.endpoint, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        version: 1,
-        instanceId: service.instanceId,
-        method: "session_state",
-        params: { id: "unknown" },
-      }),
+      body: JSON.stringify({ version: 1, instanceId: service.instanceId, method, params }),
     });
-    expect(response.status).toBe(429);
-    expect(response.headers.get("retry-after")).toBe("1");
-    expect(await response.json()).toEqual({
-      error: "capacity",
-      reason: "busy",
-      hint: "retry-after",
-      retryAfterMs: 1000,
-    });
-  } finally {
-    for (const release of releases) release();
-  }
+  const legacyError = async (response: Response) => {
+    const value = object(await response.json());
+    exact(value, ["result", "error"]);
+    return value["error"];
+  };
+  const params = { branch: "feature", idempotencyKey: "legacy" };
+  expect((await post("create_worktree", params)).status).toBe(200);
+  const conflict = await post("create_worktree", { ...params, branch: "another" });
+  expect(conflict.status).toBe(400);
+  expect(await legacyError(conflict)).toBe("conflict");
+
+  await expect(
+    consoleCall(
+      { endpoint: http.endpoint, token, instanceId: service.instanceId },
+      { method: "create_worktree", params: { ...params, branch: "another" } },
+    ),
+  ).rejects.toMatchObject({ code: "conflict", reason: "idempotency-key-reused" });
 });
+
+it.each([false, true])(
+  "preserves the saturated read response with error details opt-in %s",
+  async (enriched) => {
+    const token = tokens.orchestrator;
+    const actor = service.authenticate(token);
+    const releases = Array.from({ length: 4 }, () => service.reserve(actor));
+    try {
+      const response = await fetch(http.endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          ...(enriched ? { "Foom-Control-Error-Details": "1" } : {}),
+        },
+        body: JSON.stringify({
+          version: 1,
+          instanceId: service.instanceId,
+          method: "session_state",
+          params: { id: "unknown" },
+        }),
+      });
+      expect(response.status).toBe(429);
+      expect(response.headers.get("retry-after")).toBe("1");
+      const value = object(await response.json());
+      if (!enriched) exact(value, ["result", "error"]);
+      expect(value).toEqual({
+        error: "capacity",
+        ...(enriched ? { reason: "busy", hint: "retry-after", retryAfterMs: 1000 } : {}),
+      });
+    } finally {
+      for (const release of releases) release();
+    }
+  },
+);

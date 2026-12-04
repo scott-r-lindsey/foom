@@ -152,11 +152,9 @@ it.each([
     vi.mocked(call).mockRejectedValueOnce(new ControlError(error));
     expect(await execute(args, "1", output, {}, "/foom")).toBe(code);
     expect(output.error).toHaveBeenLastCalledWith(
-      error === "conflict"
-        ? "conflict: state-changed. Refresh the current state before trying again.\n"
-        : error === "unavailable"
-          ? "unavailable: service-unavailable.\n"
-          : `${JSON.stringify({ error })}\n`,
+      error === "unavailable"
+        ? "unavailable: service-unavailable.\n"
+        : `${JSON.stringify({ error })}\n`,
     );
   }
   expect(pair).not.toHaveBeenCalled();

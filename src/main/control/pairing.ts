@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ControlService } from "./service";
-import { controlErrorBody } from "../../shared/control-errors";
+import { CONTROL_ERROR_DETAILS_HEADER, controlErrorBody } from "../../shared/control-errors";
 import { ControlError, exact, object } from "../../shared/control-validation";
 
 import type { PairingOptions } from "./types";
@@ -91,7 +91,11 @@ export class Pairing {
           "Cache-Control": "no-store",
           Connection: "close",
         });
-      send(controlErrorBody(error));
+      send(
+        request.headers[CONTROL_ERROR_DETAILS_HEADER] === "1"
+          ? controlErrorBody(error)
+          : { error: error.code },
+      );
       response.end();
     };
     if (request.headers.authorization !== undefined) {

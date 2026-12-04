@@ -5,7 +5,7 @@ import { boundedHttpServer } from "./http-limits";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ControlService } from "./service";
 import type { Principal } from "./types";
-import { controlErrorBody } from "../../shared/control-errors";
+import { CONTROL_ERROR_DETAILS_HEADER, controlErrorBody } from "../../shared/control-errors";
 import { ControlError } from "../../shared/control-validation";
 
 /** Transport limits only; roles, methods and target policy live in ControlService. */
@@ -82,6 +82,7 @@ export class ControlHttp {
       end(404, { error: "not_found" });
       return;
     }
+    const errorDetails = mcp || request.headers[CONTROL_ERROR_DETAILS_HEADER] === "1";
     let actor: Principal;
     let release: () => void;
     try {
@@ -95,7 +96,7 @@ export class ControlHttp {
       );
       if (body.retryAfterMs !== undefined)
         response.setHeader("Retry-After", Math.ceil(body.retryAfterMs / 1000));
-      end(body.error === "capacity" ? 429 : 401, body);
+      end(body.error === "capacity" ? 429 : 401, errorDetails ? body : { error: body.error });
       return;
     }
     const disconnected = new AbortController();
@@ -196,7 +197,7 @@ export class ControlHttp {
                   ? 404
                   : 400,
             {
-              ...body,
+              ...(errorDetails ? body : { error: code }),
               ...(mcp && error instanceof McpValidationError ? { field: error.field } : {}),
             },
           );

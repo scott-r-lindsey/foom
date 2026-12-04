@@ -1017,17 +1017,6 @@ export class OrchestrationAuthority {
     return [...parent.children.values()].filter((child) => !child.exited).length;
   }
 
-  protected launchable(parent: Parent, worktreeId: string): boolean {
-    const tree = parent.worktrees.get(worktreeId);
-    return (
-      tree !== undefined &&
-      tree.state !== "starting" &&
-      tree.state !== "continuing" &&
-      ![...parent.children.values()].some((child) => child.worktreeId === worktreeId) &&
-      !this.host.terminals().some((row) => row.worktree === tree.path)
-    );
-  }
-
   protected unused(parent: Parent): number {
     const unproven = this.unprovenWorktrees(parent);
     let unused = parent.uncertain;

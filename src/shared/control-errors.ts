@@ -1,5 +1,7 @@
 import type { ControlError } from "./control-validation";
 
+export const CONTROL_ERROR_DETAILS_HEADER = "foom-control-error-details";
+
 const reasons = {
   "state-changed": ["conflict", "refresh-state"],
   "idempotency-key-reused": ["conflict", "use-new-key"],
@@ -8,7 +10,6 @@ const reasons = {
   "session-running": ["conflict", "stop-first"],
   "session-starting": ["conflict", "wait-for-start"],
   "session-exited": ["conflict"],
-  "removal-pending": ["conflict", "wait-for-removal"],
   "worktree-in-use": ["conflict", "wait-for-worktree"],
   "author-not-ready": ["conflict", "check-author-state"],
   "repository-changed": ["conflict", "refresh-state"],
@@ -29,7 +30,6 @@ const hints = {
   "wait-for-review-or-stop": "Retry when the review ends, or use stop to cancel it.",
   "stop-first": "Stop the session before retrying.",
   "wait-for-start": "Wait for the session to finish starting.",
-  "wait-for-removal": "Wait for the pending close or removal to finish.",
   "wait-for-worktree": "Wait for the checkout to become available.",
   "check-author-state": "Check the author session and wait for it to become idle or exit.",
   "retry-after": "Retry after the suggested delay.",
@@ -71,7 +71,6 @@ export function readControlErrorDetails(value: Record<string, unknown>): Control
   if (typeof code !== "string") return {};
   const details = errorDetails(code, value["reason"], value["reviewRound"]);
   if (details.reason) return details;
-  if (code === "conflict") return errorDetails(code, "state-changed", undefined);
   if (code === "unavailable") return errorDetails(code, "service-unavailable", undefined);
   return {};
 }

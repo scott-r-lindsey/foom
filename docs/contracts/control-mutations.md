@@ -204,6 +204,10 @@ When Foom added managed permission arguments at launch, session metadata include
 including across remote reattach. Provider policy may constrain the requested
 level. A missing field means Foom has no managed level to report.
 
+A duplicate `close` with a fresh idempotency key while close or removal is
+pending returns a failed operation receipt. The HTTP status is 200 and the CLI
+exit code is 0. A replay with the original key returns its existing receipt.
+
 An orchestrator closing its own child on a cached unavailable host receives
 `host_unavailable` before the exited/running check or any cleanup request. Unknown,
 foreign and taken-over IDs retain their existing authorization errors. The human

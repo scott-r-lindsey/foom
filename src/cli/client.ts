@@ -2,7 +2,11 @@ import { request } from "node:http";
 import { join, isAbsolute } from "node:path";
 import { homedir } from "node:os";
 import { readDiscovery } from "../node-common/private-files";
-import { controlErrorDetailFields, readControlErrorDetails } from "../shared/control-errors";
+import {
+  CONTROL_ERROR_DETAILS_HEADER,
+  controlErrorDetailFields,
+  readControlErrorDetails,
+} from "../shared/control-errors";
 import { ControlError, exact, identifier, object } from "../shared/control-validation";
 import type { Connection, Command } from "./types";
 
@@ -67,6 +71,7 @@ export function exchange(
         agent: false,
         headers: {
           "content-type": "application/json",
+          [CONTROL_ERROR_DETAILS_HEADER]: "1",
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
       },

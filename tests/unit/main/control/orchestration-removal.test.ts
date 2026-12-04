@@ -184,6 +184,21 @@ describe("worktree removal", () => {
     expect(h.host.dialog).toHaveBeenCalledTimes(1);
   });
 
+  it("does not disclose whether a taken-over terminal is using an owned checkout", async () => {
+    const h = harness();
+    const { id, worktreeId } = await h.child("busy");
+    await expect(h.mutate("remove_worktree", { worktreeId })).rejects.toMatchObject({
+      code: "conflict",
+      reason: "worktree-in-use",
+    });
+    h.orchestration.takeOver(id);
+    await expect(h.mutate("remove_worktree", { worktreeId })).rejects.toMatchObject({
+      code: "conflict",
+      reason: undefined,
+    });
+    expect(h.host.remove).not.toHaveBeenCalled();
+  });
+
   it("records an indeterminate outcome when the parent exits after the human accepted", async () => {
     const h = harness();
     const tree = await h.mutate("create_worktree", { branch: "late" });

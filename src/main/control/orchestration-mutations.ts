@@ -366,13 +366,24 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       return this.refuse(actor, parent, operations, operation, label, "not_found");
     // Reuse only after every earlier session has left this owned checkout.
     const author = authorId === undefined ? undefined : this.own(parent, authorId);
+    const checkoutConflict = () => {
+      const children = [...parent.children].filter(
+        ([id, child]) => id !== authorId && child.worktreeId === worktreeId,
+      );
+      if (children.length > 0)
+        return new ControlError(
+          "conflict",
+          children.some(([id]) => this.own(parent, id)) ? "worktree-in-use" : undefined,
+        );
+      if (this.host.terminals().some((row) => row.id !== authorId && row.worktree === tree.path))
+        return new ControlError("conflict");
+    };
     const validateAuthor = () => {
       if (authorId === undefined) return;
+      if (!author || this.own(parent, authorId) !== author) throw new ControlError("conflict");
       const row = this.host.terminals().find((row) => row.id === authorId);
       if (
         tree.reviewer ||
-        !author ||
-        this.own(parent, authorId) !== author ||
         author.worktreeId !== worktreeId ||
         !row ||
         row.kind !== "agent" ||
@@ -385,34 +396,15 @@ export class OrchestrationMutations extends OrchestrationAuthority {
             row.execution?.phase === "working" ||
             row.execution?.phase === "blocked" ||
             (row.inputRevision !== undefined && row.state?.inputRevision !== row.inputRevision) ||
-            (row.outputRevision !== undefined &&
-              row.state?.outputRevision !== row.outputRevision))) ||
-        [...parent.children].some(
-          ([id, child]) => id !== authorId && child.worktreeId === worktreeId,
-        ) ||
-        this.host.terminals().some((row) => row.id !== authorId && row.worktree === tree.path)
+            (row.outputRevision !== undefined && row.state?.outputRevision !== row.outputRevision)))
       )
         throw new ControlError("conflict", "author-not-ready");
+      const conflict = checkoutConflict();
+      if (conflict) throw conflict;
     };
-    if (authorId !== undefined) {
-      if (!author) return this.refuse(actor, parent, operations, operation, label, "not_found");
-      if (tree.state === "starting" || tree.state === "continuing")
-        return this.refuse(
-          actor,
-          parent,
-          operations,
-          operation,
-          label,
-          new ControlError("conflict", "worktree-in-use"),
-        );
-      try {
-        validateAuthor();
-      } catch (error) {
-        if (!(error instanceof ControlError)) throw error;
-        return this.refuse(actor, parent, operations, operation, label, error);
-      }
-    }
-    if (authorId === undefined && !this.launchable(parent, worktreeId))
+    if (authorId !== undefined && !author)
+      return this.refuse(actor, parent, operations, operation, label, "conflict");
+    if (tree.state === "starting" || tree.state === "continuing")
       return this.refuse(
         actor,
         parent,
@@ -421,6 +413,17 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         label,
         new ControlError("conflict", "worktree-in-use"),
       );
+    if (authorId !== undefined) {
+      try {
+        validateAuthor();
+      } catch (error) {
+        if (!(error instanceof ControlError)) throw error;
+        return this.refuse(actor, parent, operations, operation, label, error);
+      }
+    } else {
+      const conflict = checkoutConflict();
+      if (conflict) return this.refuse(actor, parent, operations, operation, label, conflict);
+    }
     if ((tree.closedReviews?.length ?? 0) + (review?.rounds ?? 1) > 1000)
       return this.refuse(actor, parent, operations, operation, label, "capacity");
     if (this.running(parent) + parent.starting >= this.childLimit())
@@ -638,14 +641,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       operations.removalPending(actor, child.worktreeId) ||
       this.host.terminals().some((row) => row.id === id && row.closeState === "closing")
     )
-      return this.refuse(
-        actor,
-        parent,
-        operations,
-        operation,
-        label,
-        new ControlError("conflict", "removal-pending"),
-      );
+      return this.finish(actor, parent, operations, operation, label, "failed", id);
     this.note(parent, this.entry(operation, label));
     const scope = this.closeScope(actor, id);
     this.closingChildren.add(id);
@@ -681,19 +677,6 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       } catch (error) {
         if (error instanceof ControlError)
           return await this.refuse(actor, parent, operations, operation, label, error);
-        if (
-          (error instanceof ApplicationError &&
-            (error.code === "session-busy" || error.code === "session-running")) ||
-          (error instanceof RemovalError && error.reason === "busy")
-        )
-          return await this.refuse(
-            actor,
-            parent,
-            operations,
-            operation,
-            label,
-            new ControlError("conflict", "worktree-in-use"),
-          );
         if (error instanceof LaunchFailure) {
           const record = await operations.finish(
             actor,
@@ -772,22 +755,22 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const tree = parent.worktrees.get(worktreeId);
     const label = metadataName(tree?.branch ?? worktreeId);
     if (!tree) return this.refuse(actor, parent, operations, operation, label, "not_found");
-    if (
-      this.host
-        .terminals()
-        .some(
-          (row) =>
-            row.repository === parent.repository && row.worktree === tree.path && !row.exited,
-        )
-    )
+    const running = this.host
+      .terminals()
+      .filter(
+        (row) => row.repository === parent.repository && row.worktree === tree.path && !row.exited,
+      );
+    if (running.length > 0) {
+      const owned = running.some((row) => this.own(parent, row.id)?.worktreeId === worktreeId);
       return this.refuse(
         actor,
         parent,
         operations,
         operation,
         label,
-        new ControlError("conflict", "worktree-in-use"),
+        new ControlError("conflict", owned ? "worktree-in-use" : undefined),
       );
+    }
     // The removal owner checks closing sessions: it may only bypass that guard
     // to join an existing removal with the same checkout identity.
     this.note(parent, this.entry(operation, label));

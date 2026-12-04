@@ -62,13 +62,21 @@ rejects stale metadata. Credentials are never stored in this file.
 
 ## Control error details
 
-HTTP and CLI JSON preserve the existing `error` code. Errors described below
-add a fixed `reason` and, where applicable, a fixed `hint`. MCP tool errors
-include the same fields in `structuredContent` and a one-line explanation in
-`content`. The CLI prints the reason and action on one line unless JSON output
-is requested. Missing and unauthorized targets keep their existing responses.
-Only the live owning caller can receive child review or session details. Error
-details never include paths, terminal output, prompts, or child-authored text.
+Version 1 HTTP errors use the exact `{ error }` envelope by default. The
+bundled CLI sends `Foom-Control-Error-Details: 1` on control and pairing requests
+to opt into the fixed `reason` and, where applicable, `hint` below. Saturated HTTP
+requests send `Retry-After` with or without the header. HTTP status and CLI exit
+codes stay the same. MCP tool errors include available details in
+`structuredContent` and a one-line explanation in `content`. The CLI prints
+available details on one line or as JSON with `--json`.
+
+Missing and unauthorized targets keep their existing responses. Only the live
+owning caller can receive child review or session details. Checkout contention
+caused solely by sessions outside the caller's authority returns a generic
+`conflict`. Dispatcher operations check live target eligibility before
+validating its repository and again after validation, including when validation
+fails. A demoted target returns the same `not_found` as an unknown target.
+Error details never include paths, terminal output, prompts or child-authored text.
 
 | Error | Reason | Hint | When it applies |
 | --- | --- | --- | --- |
@@ -76,8 +84,7 @@ details never include paths, terminal output, prompts, or child-authored text.
 | `conflict` | `session-running` | `stop-first` | The owned child must exit before it can close. |
 | `conflict` | `session-starting` | `wait-for-start` | The owned child is still starting. |
 | `conflict` | `session-exited` | | The child has exited and can no longer receive input. |
-| `conflict` | `removal-pending` | `wait-for-removal` | A close of the owned session or removal of its worktree is in flight. |
-| `conflict` | `worktree-in-use` | `wait-for-worktree` | A checkout needed by the request is currently in use. |
+| `conflict` | `worktree-in-use` | `wait-for-worktree` | A checkout required by the request is reserved by the caller or occupied by its own session. |
 | `conflict` | `author-not-ready` | `check-author-state` | The owned author or its checkout is ineligible for a shared review. |
 | `conflict` | `idempotency-key-reused` | `use-new-key` | This caller already used the key for different input. |
 | `conflict` | `operation-state-changed` | `check-operation-status` | The operation no longer supports the requested transition. |
@@ -87,7 +94,7 @@ details never include paths, terminal output, prompts, or child-authored text.
 | `conflict` | `state-changed` | `refresh-state` | The request conflicts with current state and no narrower detail applies. |
 | `unavailable` | `feature-unavailable` | | The control feature is unavailable in this app instance. |
 | `unavailable` | `storage-unavailable` | | Required storage could not be read or written. |
-| `unavailable` | `output-unavailable` | | A bounded terminal snapshot could not be obtained. |
+| `unavailable` | `output-unavailable` | | A bounded terminal snapshot could not be obtained for a still-owned child. |
 | `unavailable` | `request-cancelled` | | The request was cancelled. |
 | `unavailable` | `service-unavailable` | | The service or transport is unavailable and no narrower detail applies. |
 | `capacity` | `busy` | `retry-after` | The request exceeded the per-grant concurrency limit. `retryAfterMs` is 1000, and HTTP 429 also sends `Retry-After: 1`. |
