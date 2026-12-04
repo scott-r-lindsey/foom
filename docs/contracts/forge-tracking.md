@@ -144,7 +144,13 @@ missing merge fields and incomplete check pages yield unknown checks. Review
 still binds to the PR head. A replacement test merge
 commit can wake attention for a fresh settled failure even with the same PR head.
 A required context that has yet to publish counts as
-pending on the board and in the conclusion used by review automation. The
+pending on the board and in the conclusion used by review automation. For drafts
+in the Foom GitHub repository, the configured GitHub Actions `Quality gate` uses
+`Draft quality gate` from the same CI workflow. This requires the verified
+GitHub Actions App, `.github/workflows/ci.yml`, and a pull-request run. The newest
+attempt of that run supplies the conclusion. Only success satisfies the draft
+gate, and all other configured contexts still apply. Ready PRs use the configured
+`Quality gate` directly. The
 required-only conclusion and attention can settle even if an optional row has
 no usable board count. Foom uses the names from the base ref's update rule
 when classic protection is hidden. If a ruleset requires the same name, the

@@ -123,7 +123,7 @@ As of #217, Foom never emits `checking` in control API or MCP session states. An
 Defaults on opt-in are 3 rounds and no posting, using the user-chosen default agent when omitted; rounds must be 1–5.
 The optional `parentWaitMinutes` is an integer from 1–1440 (default 180).
 Unknown fields fail closed. Main requires installed reviewer and resume-capable
-providers. Only orchestrator-created worktrees with no remaining earlier sessions are
+providers. Reviewer launches reject author loop options. Only orchestrator-created worktrees with no remaining earlier sessions are
 eligible for a new author launch. The loop's internal review/resume steps reuse that checkout with
 ordinary owned-child grants and the existing per-parent capacity reservations.
 No child receives launch/prompt authority and parentless agents cannot opt in.
@@ -298,7 +298,7 @@ in the result.
 | --- | --- |
 | `needs_input`, `permission` | A current verdict classifies a new input or permission episode. Execution identifies a fresh block even when working and blocked updates are coalesced. |
 | `handoff` | A new unread handoff arrives outside an active review loop |
-| `review_escalated`, `review_clean` | The author's loop escalates or approves changes |
+| `review_escalated`, `review_clean` | The author's loop escalates or approves changes. A reviewer who exits or remains settled and idle without a verdict for five minutes reports `missing verdict` on the author's loop. |
 | `waiting_on_parent` | The author's loop requests its parent's help |
 | `stall` | An author stays idle or exited in building or fixing for five minutes without advancing its phase, turn, invocation or handoff. A live reviewer who stays idle in reviewing for five minutes without a handoff also qualifies. A participant waiting for an available slot does not qualify. For a done author, missing, unsettled, unknown or `none` checks get a specific reason (#1395). |
 | `checks_failed` | A settled forge observation shows a failure after all required checks on an idle or exited child's open PR have finished. The grant deduplicates by child, head and terminal conclusion set while that identity is retained. Within an automatic loop this is attributed to the author. |

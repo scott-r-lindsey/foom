@@ -234,8 +234,13 @@ to 1–1440 minutes, default three hours. Expiry escalates as Author blocked. Hu
 terminal input and `send_keys` do not resume the loop. The author must keep its
 process running to receive the parent's prompt.
 
-Failed author reports, blocked/failed reviewer reports, non-green or unknown checks, missing reports, reviewer
-edits, the round cap and launch/resume failures stop the loop and escalate.
+A done author can wait up to five minutes for current-head checks to settle.
+Failed author reports escalate, with `checks not green` when Foom verifies red
+checks for that checkout head. A reviewer who exits without a verdict or stays
+settled and idle without one for five minutes escalates as `missing verdict` and
+remains available to inspect. Blocked or failed reviewers, unresolved check
+evidence, reviewer edits, the round cap and launch or resume failures also
+escalate.
 Stopping or taking over a participant, or stopping/revoking its orchestrator,
 ends automation. After restart, saved participants stay dormant with
 Escalated: restored; no review step starts silently.

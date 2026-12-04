@@ -1021,3 +1021,66 @@ it("sanitizes optional batch titles without losing status or other candidates", 
     expect(actual?.board.title).toBe(expected);
   }
 });
+
+it("uses the verified Foom draft gate from the latest attempt and preserves other required checks", async () => {
+  const project = { host: "github.com", project: "scott-r-lindsey/foom" };
+  const draftGate = (
+    conclusion: string,
+    attempt = 1,
+    options: { run?: number; app?: number; file?: string } = {},
+  ) => ({
+    __typename: "CheckRun",
+    name: "Draft quality gate",
+    isRequired: false,
+    status: "COMPLETED",
+    conclusion,
+    checkSuite: {
+      app: { databaseId: options.app ?? 15368 },
+      foomDraftRun: {
+        databaseId: options.run ?? 439,
+        runAttempt: attempt,
+        event: "pull_request",
+        file: { path: options.file ?? ".github/workflows/ci.yml" },
+      },
+    },
+  });
+  const required = { ...context, context: "another-check" };
+  const sample = async (nodes: unknown[], isDraft = true, more = false) => {
+    const { forge } = provider(
+      response(
+        row({
+          foomIsDraft: isDraft,
+          headRepository: { nameWithOwner: project.project },
+          commits: commits(nodes, more),
+          foomRequiredCheckPolicy: {
+            branchProtectionRule: {
+              requiresStatusChecks: true,
+              requiredStatusChecks: [
+                { context: "Quality gate", app: { databaseId: 15368, slug: "github-actions" } },
+                { context: required.context, app: null },
+              ],
+            },
+            refUpdateRule: null,
+            rules: { nodes: [], pageInfo: { hasNextPage: false } },
+          },
+        }),
+      ),
+      githubManifest,
+      project,
+    );
+    return (await forge.batch?.(matches))?.get("feature")?.requiredChecks;
+  };
+  const green = draftGate("SUCCESS", 2);
+  expect(await sample([required, green, draftGate("FAILURE")])).toBe("success");
+  expect(await sample([draftGate("SUCCESS"), required, draftGate("FAILURE", 2)])).toBe("failure");
+  expect(await sample([green])).toBe("pending");
+  expect(await sample([required, green], false)).toBe("pending");
+  expect(await sample([required, green], true, true)).toBe("unknown");
+  expect(await sample([required, draftGate("SKIPPED")])).toBe("pending");
+  expect(await sample([required, draftGate("SUCCESS", 1, { app: 123 })])).toBe("pending");
+  expect(
+    await sample([required, draftGate("SUCCESS", 1, { file: ".github/workflows/other.yml" })]),
+  ).toBe("pending");
+  expect(await sample([required, green, draftGate("SUCCESS", 1, { run: 440 })])).toBe("pending");
+  expect(await sample([required, green, green])).toBe("pending");
+});

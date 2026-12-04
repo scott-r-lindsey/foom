@@ -1120,6 +1120,7 @@ const validReviewReason: Validator<ReviewReason> = literal(
   "reviewer failed",
   "missing handoff",
   "missing verdict",
+  "exit not observed",
   "checks not green",
   "worktree changed",
   "launch failed",

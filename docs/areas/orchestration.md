@@ -140,7 +140,9 @@ It is off by default; opting in defaults to three rounds (maximum five)
 and no posting, using the user-chosen default agent when omitted. Both author and reviewer providers must support resume. Review-enabled task prompts
 reserve the fixed author brief within the combined 16 KiB UTF-8 launch limit;
 oversized requests refuse before creating a launch operation. Main runs
-fixed sequential steps; agents receive no orchestration authority. The human
+fixed sequential steps; agents receive no orchestration authority. Review checkouts
+and standalone reviewers reject author loop options. The `pullRequest` launch
+field binds PR identity and does not select the reviewer role. The human
 New-worktree flow has no review option. This is the final scope decision recorded
 on #690; there is no parentless-agent handoff capability.
 
@@ -152,7 +154,13 @@ for the observed exit before launching a reviewer in the same checkout. Invalid
 handoffs escalate without stopping the process.
 It rechecks the observed PR/check facts after capacity waits and immediately before
 spawning, so a newly red or changed head cannot pass on an earlier green result.
-Missing, pending, red, unknown or mismatched-head checks escalate without review.
+A fresh author done handoff requests a settled forge read. While evidence is
+missing, pending, unknown or for an older head, the loop waits up to five minutes
+for the tracker to report a current result. Confirmed red checks on the checkout
+head, a closed or different PR, or expiry escalate as `checks not green`.
+A failed author handoff ends the loop even if CI later recovers. Current red
+checks matching the PR and checkout head use `checks not green`; other failures
+use `author failed`. The orchestrator can read the original handoff for context.
 The reviewer gets a fixed brief: reproduced correctness/security bugs only, no
 style nits or edits, then a structured verdict handoff. Main validates the verdict
 and unchanged
@@ -163,9 +171,14 @@ and rechecks live authority, the latest handoff sequence/status, HEAD, worktree
 snapshot and green required checks after that write and immediately before
 signaling. Changed evidence cancels that stop and re-evaluates the same loop.
 Only a host acknowledgement that it signaled a running process grants the expected
-stop-exit exemption; a natural nonzero exit still fails even when it races a
-snapshot or stop intent. A host-observed exit awaiting main inventory settles
-without polling or repeated stops. Main compares HEAD, index entry modes/object IDs/stages and semantic flags
+stop-exit exemption; a natural nonzero exit with a verdict still fails even when it races
+a snapshot or stop intent. A reviewer who exits without a verdict, or remains
+settled and idle without one for five minutes, escalates as `missing verdict`.
+The reviewer and its checkout stay available for inspection. Working turns and
+permission or input prompts do not count as settled idle time. Once the host
+acknowledges a stop or reports a natural exit, main waits up to 30 seconds for
+its inventory to show the exit, without repeated stops. Expiry escalates as
+`exit not observed`. Main compares HEAD, index entry modes/object IDs/stages and semantic flags
 (skip-worktree, assume-unchanged and intent-to-add), sparse-checkout and local
 exclusion rules, and tracked/untracked non-ignored file bytes and modes
 against the pre-review snapshot. Git stat-cache refreshes from read-only status/diff

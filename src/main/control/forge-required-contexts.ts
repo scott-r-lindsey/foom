@@ -144,6 +144,35 @@ export function githubStatusApps(
   };
 }
 
+// On Foom's draft PRs, the same CI workflow publishes its affected-validation
+// gate under a different name. Reject lookalikes and ambiguous workflow runs.
+function foomDraftGate(items: readonly unknown[]) {
+  let latest: { item: unknown; run: number; attempt: number } | undefined;
+  let ambiguous = false;
+  for (const item of items) {
+    if (
+      forgeValue(item, ["__typename"]) !== "CheckRun" ||
+      forgeValue(item, ["name"]) !== "Draft quality gate" ||
+      forgeValue(item, ["checkSuite", "app", "databaseId"]) !== 15368
+    )
+      continue;
+    const workflow = forgeValue(item, ["checkSuite", "foomDraftRun"]);
+    if (
+      forgeValue(workflow, ["file", "path"]) !== ".github/workflows/ci.yml" ||
+      forgeValue(workflow, ["event"]) !== "pull_request"
+    )
+      continue;
+    const run = integrationId(forgeValue(workflow, ["databaseId"]));
+    const attempt = integrationId(forgeValue(workflow, ["runAttempt"]));
+    if (!run || !attempt || (latest && latest.run !== run)) return undefined;
+    if (!latest || attempt > latest.attempt) {
+      latest = { item, run, attempt };
+      ambiguous = false;
+    } else if (attempt === latest.attempt) ambiguous = true;
+  }
+  return ambiguous ? undefined : latest?.item;
+}
+
 /** Settle only required checks, including configured contexts absent from the rollup. */
 export async function requiredContextProgress(
   base: unknown,
@@ -152,6 +181,7 @@ export async function requiredContextProgress(
   head: string,
   number: number,
   lookupApp: ForgeAppLookup | undefined,
+  foomDraft = false,
 ): Promise<
   | ({ missing: number } & Pick<PullRequest, "requiredChecks"> & AttentionCheckObservation)
   | undefined
@@ -173,6 +203,7 @@ export async function requiredContextProgress(
   };
   const observed = [];
   const checkItems: readonly unknown[] = items;
+  const draftGate = foomDraft ? foomDraftGate(checkItems) : undefined;
   for (const item of checkItems) {
     const marked = forgeValue(item, required) === true;
     const type = forgeValue(item, ["__typename"]);
@@ -215,6 +246,22 @@ export async function requiredContextProgress(
   let failed = false;
   const outcomes = new Set<string>();
   for (const [context, { name, app }] of contexts) {
+    if (
+      foomDraft &&
+      name === "Quality gate" &&
+      (app === null || app === 15368 || (app === "hidden" && !pins.has(name)))
+    ) {
+      if (draftGate === undefined) missing++;
+      else {
+        const conclusion = reduceForgeChecks([draftGate], itemResult, head, number);
+        const raw = forgeValue(draftGate, ["conclusion"]);
+        if (conclusion === "unknown" || conclusion === "none") return undefined;
+        pending ||= conclusion === "pending" || (conclusion === "success" && raw !== "SUCCESS");
+        failed ||= conclusion === "failure";
+        outcomes.add(JSON.stringify([context, "Draft quality gate", raw]));
+      }
+      continue;
+    }
     const sameName = observed.filter((row) => row.name === name);
     const eligible = sameName.filter(({ app: actualApp, marked }) => {
       // GitHub can mark every row of the same name required. A ruleset pin and

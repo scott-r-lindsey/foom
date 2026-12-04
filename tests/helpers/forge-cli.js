@@ -16,12 +16,19 @@ if (args[0] === "api" && (args[5]?.startsWith("query=query($owner:") || args[5]?
     status: bucket === "pending" ? "IN_PROGRESS" : "COMPLETED",
     conclusion: ({pass: "SUCCESS", fail: "FAILURE", cancel: "CANCELLED", skipping: "SKIPPED"})[bucket] ?? null,
   }));
-  const contexts = fixture.contexts ?? checks;
+  const contexts = fixture.foomDraftGate ? [{
+    ...checks[0], name: "Draft quality gate", isRequired: false,
+    checkSuite: { app: { databaseId: 15368 }, foomDraftRun: {
+      databaseId: 123, event: "pull_request", runAttempt: 2, file: { path: ".github/workflows/ci.yml" }
+    } },
+  }] : fixture.contexts ?? checks;
   const foomRequiredCheckPolicy = fixture.contexts === undefined ? {
     refUpdateRule: null,
     branchProtectionRule: {
       requiresStatusChecks: checks.length > 0,
-      requiredStatusChecks: checks.map(({ name }) => ({ context: name, app: null })),
+      requiredStatusChecks: fixture.foomDraftGate
+        ? [{ context: "Quality gate", app: { databaseId: 15368, slug: "github-actions" } }]
+        : checks.map(({ name }) => ({ context: name, app: null })),
     },
     rules: { pageInfo: { hasNextPage: false }, nodes: [] },
   } : undefined;

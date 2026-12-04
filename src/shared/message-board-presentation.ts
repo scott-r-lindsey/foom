@@ -89,6 +89,7 @@ export function childPostText(text: string): string {
         "reviewer failed",
         "missing handoff",
         "missing verdict",
+        "exit not observed",
         "checks not green",
         "worktree changed",
         "launch failed",

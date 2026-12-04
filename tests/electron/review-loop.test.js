@@ -72,6 +72,7 @@ if (isChild) {
     if (!fs.existsSync(file)) return;
     clearInterval(timer);
     const command = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (command.exitWithoutVerdict) process.exit(0);
     const hook = await fetch(process.env.FOOM_HOOK_URL, { method: "POST", headers: { Authorization: process.env.FOOM_TOKEN, "X-Foom-Session": process.env.FOOM_SESSION, "X-Foom-Event": "Stop", "X-Foom-Channel": "lifecycle", "X-Foom-Sequence": "1", "Content-Type": "application/json" }, body: JSON.stringify({ session_id: reviewer ? "review-" + step : "author-conversation", hook_event_name: "Stop" }) });
     if (hook.status !== 204) { record("hook-error", String(hook.status)); process.exit(2); }
     if (command.edit) fs.writeFileSync("reviewer-edit.txt", "must escalate");
@@ -154,6 +155,7 @@ for (const scenario of [
   "fix",
   "cap",
   "edit",
+  "no-verdict",
   "blocked",
   "red",
   "concurrent",
@@ -241,14 +243,23 @@ esac
     const remote = path.join(root, "remote.git");
     git("clone", "--bare", repo, remote);
     git("branch", "-D", "child-one");
-    git("remote", "add", "origin", "https://github.com/fixture/offline.git");
-    git("config", `url.${remote}.insteadOf`, "https://github.com/fixture/offline.git");
+    const origin =
+      scenario === "fix"
+        ? "https://github.com/scott-r-lindsey/foom.git"
+        : "https://github.com/fixture/offline.git";
+    git("remote", "add", "origin", origin);
+    git("config", `url.${remote}.insteadOf`, origin);
     git("config", "remote.pushDefault", "elsewhere");
     const forgeState = path.join(root, "forge.json");
     await writeFile(
       forgeState,
       JSON.stringify({
-        pr: { headRepositoryOwner: { login: "fixture" }, headRefOid: headSha },
+        pr: {
+          headRepositoryOwner: { login: scenario === "fix" ? "scott-r-lindsey" : "fixture" },
+          headRefOid: headSha,
+          ...(scenario === "fix" ? { foomIsDraft: true } : {}),
+        },
+        ...(scenario === "fix" ? { foomDraftGate: true } : {}),
         checks: [{ bucket: scenario === "red" ? "fail" : "pass" }],
       }),
     );
@@ -725,6 +736,7 @@ esac
         await mkdir(path.join(worktree, name), { recursive: true });
         await writeFile(path.join(worktree, name, "output"), "review output");
       }
+      assert.equal((await call("session_state", { id: reviewed.resultId })).review, undefined);
       await go("review-1", { review: { verdict: "clean" } });
       phase("wait for detached reviewer handoff");
       await expect
@@ -918,6 +930,24 @@ esac
       );
       assert.ok(firstReviewer);
       phase("release first reviewer");
+      if (scenario === "no-verdict") {
+        await go("review-1", { exitWithoutVerdict: true });
+        await expect.poll(state).toMatchObject({ phase: "escalated", reason: "missing verdict" });
+        const attention = await call("wait_for", { mode: "attention", timeoutMs: 0 });
+        assert.ok(
+          attention.events.some(
+            (event) =>
+              event.id === authorId &&
+              event.kind === "review_escalated" &&
+              event.reason === "missing verdict",
+          ),
+        );
+        const stopped = await call("session_state", { id: firstReviewer.id });
+        assert.equal(stopped.state, "exited");
+        assert.equal(stopped.handoff, undefined);
+        assert.deepEqual(await fixtureErrors(), []);
+        return;
+      }
       await go("review-1", {
         review: ["fix", "cap"].includes(scenario) ? findings : { verdict: "clean" },
         edit: scenario === "edit",

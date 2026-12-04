@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Kind, parse } from "graphql/language";
+import { Kind, parse, print, visit } from "graphql/language";
 import type { SelectionSetNode } from "graphql/language";
 import type { ForgeManifest, ForgeBatchPlan, ForgeCheckResult } from "../../shared/forge-plugin";
 import type { ForgeMatch, ForgeObservation, ForgeRemote, ForgeTransport } from "./forge.d";
@@ -44,6 +44,10 @@ export function readsRequiredCheckPolicy(manifest: ForgeManifest): boolean {
   const plan = manifest.operations.batchStatus;
   if (!plan || manifest.checks.meaning !== "required") return false;
   return selectsAliasedField(boundSelection(plan), "baseRef", "foomRequiredCheckPolicy");
+}
+
+function isFoomGitHub(remote: ForgeRemote): boolean {
+  return remote.host === "github.com" && remote.project.toLowerCase() === "scott-r-lindsey/foom";
 }
 
 interface CheckSource {
@@ -255,6 +259,7 @@ async function parseManifestBatch(
             pr.headSha,
             pr.number,
             lookupApp,
+            isFoomGitHub(remote) && forgeValue(row, ["foomIsDraft"]) === true,
           )
         : undefined;
     const displayChecks =
@@ -312,10 +317,23 @@ function batchArguments(
   const plan = manifest.operations.batchStatus;
   if (!plan) throw new Error("Missing batch plan");
   const [projectOwner, projectName] = remote.project.split("/");
+  // Only Foom's repository needs the workflow identity on every check row.
+  const bound =
+    isFoomGitHub(remote) || !plan.bound.includes("foomDraftRun:")
+      ? plan.bound
+      : print(
+          visit(parse(plan.bound, { maxTokens: 4096 }), {
+            Field: (field) =>
+              (field.name.value === "workflowRun" && field.alias?.value === "foomDraftRun") ||
+              (field.name.value === "isDraft" && field.alias?.value === "foomIsDraft")
+                ? null
+                : undefined,
+          }),
+        );
   const query = expandForgeBatchQuery(
     plan.query,
     plan.discovery,
-    plan.bound,
+    bound,
     matches.map((match) => match.number),
     manifest.checks.meaning === "required",
   );

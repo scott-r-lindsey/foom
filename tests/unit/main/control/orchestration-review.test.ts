@@ -580,7 +580,9 @@ it.each(["checks", "head"])(
     h.report(id);
     await h.sync();
     expect(h.host.stop).not.toHaveBeenCalled();
-    expect(h.orchestration.reviews.view(id)?.reason).toBe("checks not green");
+    expect(h.orchestration.reviews.view(id)).toMatchObject(
+      change === "checks" ? { reason: "checks not green" } : { phase: "building", round: 0 },
+    );
     h.orchestration.disposeUnreadChildren();
   },
 );
@@ -1106,4 +1108,25 @@ it("does not change an author's existing PR binding for shared review", async ()
   );
   expect(h.host.forge.bindPullRequest).toHaveBeenCalledTimes(1);
   h.orchestration.disposeUnreadChildren();
+});
+
+it("launches an explicitly detached reviewer without inheriting or accepting an author review loop", async () => {
+  const h = fixture();
+  try {
+    const worktree = await h.mutate("create_worktree", { pullRequest: 7, review: true });
+    const request = {
+      worktreeId: worktree.resultId,
+      pullRequest: 7,
+      agent: "claude",
+      prompt: "Read-only review",
+    };
+    await expect(h.mutate("launch", { ...request, review: {} })).rejects.toThrow("invalid_request");
+    const launched = await h.mutate("launch", request);
+    expect(h.host.launch.mock.calls.at(-1)?.[5]).toBe(request.prompt);
+    expect(h.host.launch.mock.calls.at(-1)?.[6]).toMatchObject({ reviewer: true });
+    expect(h.host.launch.mock.calls.at(-1)?.[6]?.loop).toBeUndefined();
+    expect(h.orchestration.reviews.view(launched.resultId ?? "")).toBeUndefined();
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
 });

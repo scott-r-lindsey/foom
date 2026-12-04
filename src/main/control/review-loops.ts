@@ -2,12 +2,16 @@ import { LaunchFailure } from "../../shared/launch-failure";
 import type { ReviewOptions, ReviewReason, ReviewState, ReviewVerdict } from "../../shared/review";
 import type { ReviewLoop, ReviewLoopHost, ReviewSnapshot } from "./review-loops.d";
 import type { PullRequest } from "./forge.d";
+import { ATTENTION_STALL_MS } from "./attention-events";
+import { sessionExecution } from "./metadata";
+
+const EXIT_OBSERVATION_MS = 30_000;
 
 function green(
   checks: PullRequest | undefined,
   head: string | undefined,
   number?: number,
-): checks is PullRequest {
+): boolean {
   return (
     checks?.state === "OPEN" &&
     checks.headSha === head &&
@@ -44,6 +48,7 @@ export class ReviewLoops {
     if (previous) {
       clearTimeout(previous.parentTimer);
       clearTimeout(previous.pressureTimer);
+      this.clearDeadline(previous);
     }
     this.loops.set(authorId, {
       state: {
@@ -93,6 +98,8 @@ export class ReviewLoops {
     if (author !== undefined && ![...this.participants.values()].includes(author)) {
       clearTimeout(this.loops.get(author)?.parentTimer);
       clearTimeout(this.loops.get(author)?.pressureTimer);
+      const loop = this.loops.get(author);
+      if (loop) this.clearDeadline(loop);
       this.loops.delete(author);
     }
   }
@@ -172,7 +179,7 @@ export class ReviewLoops {
       this.waitOnParent(loop, report.seq);
     if (loop.state.phase === "waiting-on-parent" && report) {
       if (report.status === "failed") {
-        this.finish(loop, "author failed");
+        this.syncLoop(loop);
         return () => {};
       }
       // Only reports after this explicit prompt may complete the resumed turn.
@@ -191,6 +198,7 @@ export class ReviewLoops {
   }
 
   private waitOnParent(loop: ReviewLoop, seq: number): void {
+    this.clearDeadline(loop);
     loop.authorPhase = loop.state.phase === "fixing" ? "fixing" : "building";
     loop.afterSeq = seq;
     loop.state = { ...loop.state, phase: "waiting-on-parent", waiting: false };
@@ -258,6 +266,43 @@ export class ReviewLoops {
     loop.pressureTimer.unref();
   }
 
+  private clearDeadline(loop: ReviewLoop): void {
+    clearTimeout(loop.deadline?.timer);
+    delete loop.deadline;
+  }
+
+  private waitUntil(loop: ReviewLoop, key: string, duration: number, reason: ReviewReason): void {
+    if (loop.deadline?.key !== key) {
+      this.clearDeadline(loop);
+      const timer = setTimeout(() => {
+        this.syncLoop(loop);
+      }, duration);
+      timer.unref();
+      loop.deadline = { key, at: this.now() + duration, timer };
+    }
+    if (this.now() >= loop.deadline.at) this.finish(loop, reason);
+  }
+
+  private checksForHandoff(loop: ReviewLoop, head: string, seq: number): PullRequest | undefined {
+    const checks = this.host.checks(loop.state.authorId);
+    if (checks && green(checks, head, loop.number)) {
+      this.clearDeadline(loop);
+      return checks;
+    }
+    if (
+      checks &&
+      (checks.state !== "OPEN" ||
+        (loop.number !== undefined && checks.number !== loop.number) ||
+        (checks.headSha === head && checks.requiredChecks === "failure"))
+    ) {
+      this.finish(loop, "checks not green");
+    } else {
+      // The tracker retries unavailable and pending observations on its own cadence.
+      this.waitUntil(loop, `checks:${String(seq)}`, ATTENTION_STALL_MS, "checks not green");
+    }
+    return undefined;
+  }
+
   private finished(loop: ReviewLoop): boolean {
     return loop.state.phase === "clean" || loop.state.phase === "escalated";
   }
@@ -265,6 +310,7 @@ export class ReviewLoops {
   private finish(loop: ReviewLoop, reason?: ReviewReason): void {
     clearTimeout(loop.parentTimer);
     clearTimeout(loop.pressureTimer);
+    this.clearDeadline(loop);
     delete loop.pressureTimer;
     delete loop.parentTimer;
     loop.state = {
@@ -288,8 +334,8 @@ export class ReviewLoops {
     // Persist the boundary before launch. Restore always escalates saved loops.
     await this.host.save();
     if (this.finished(loop)) return;
-    if (!this.reviewReady(loop.state.authorId)) return;
     if (!loop.snapshot) throw new Error("Review evidence unavailable");
+    if (!this.checksForHandoff(loop, loop.snapshot.head, loop.afterSeq)) return;
     const id = await this.host.step(
       loop.state.authorId,
       loop.state.phase === "reviewing",
@@ -334,12 +380,15 @@ export class ReviewLoops {
         current.head === snapshot.head &&
         current.digest === snapshot.digest &&
         green(latest, current.head, expectedChecks.number) &&
-        latest.requiredChecks === expectedChecks.requiredChecks
+        latest?.requiredChecks === expectedChecks.requiredChecks
       );
     });
     // Only a positive host acknowledgement proves a running process was signaled.
     if (result === "stopped") loop.stoppingId = id;
-    if (result !== "changed") loop.awaitingExitId = id;
+    if (result !== "changed" && !this.finished(loop)) {
+      loop.awaitingExitId = id;
+      this.waitUntil(loop, "exit", EXIT_OBSERVATION_MS, "exit not observed");
+    }
     // A host-observed natural exit can precede main's inventory notification.
     // Wait for that notification rather than retrying stops in a microtask cycle.
     if (result !== "exited" || this.host.row(id)?.exited) loop.again = true;
@@ -382,18 +431,53 @@ export class ReviewLoops {
       return;
     }
     if (fresh && fresh.status !== "done") {
+      if (reviewing) {
+        this.finish(loop, fresh.status === "blocked" ? "reviewer blocked" : "reviewer failed");
+        return;
+      }
+      const checks = this.host.checks(loop.state.authorId);
+      const red =
+        checks?.state === "OPEN" &&
+        checks.requiredChecks === "failure" &&
+        (loop.number === undefined || checks.number === loop.number);
+      const snapshot = red
+        ? await this.host.snapshot(loop.state.authorId).catch(() => undefined)
+        : undefined;
+      if (this.finished(loop) || !this.observed(loop, fresh.seq, row)) return;
       this.finish(
         loop,
-        reviewing
-          ? fresh.status === "blocked"
-            ? "reviewer blocked"
-            : "reviewer failed"
-          : "author failed",
+        snapshot && snapshot.head === checks?.headSha ? "checks not green" : "author failed",
       );
       return;
     }
     if (loop.state.phase === "waiting-on-parent") return;
-    if (loop.awaitingExitId === loop.currentId && !row.exited) return;
+    if (loop.awaitingExitId === loop.currentId && !row.exited) {
+      this.waitUntil(loop, "exit", EXIT_OBSERVATION_MS, "exit not observed");
+      return;
+    }
+    if (loop.deadline?.key === "exit") this.clearDeadline(loop);
+    if (reviewing && (!fresh || !fresh.review)) {
+      if (row.exited || fresh) {
+        this.finish(loop, "missing verdict");
+      } else {
+        const { current, execution, reported } = sessionExecution(row);
+        if (
+          row.state &&
+          current &&
+          (!execution || execution.phase === "idle") &&
+          (reported === "quiet_ok" || reported === "done" || reported === "failed")
+        ) {
+          this.waitUntil(
+            loop,
+            `idle:${String(execution?.launch)}:${String(execution?.turn)}`,
+            ATTENTION_STALL_MS,
+            "missing verdict",
+          );
+        } else this.clearDeadline(loop);
+      }
+      return;
+    }
+    if (loop.deadline?.key.startsWith("idle:")) this.clearDeadline(loop);
     if (
       row.exited &&
       loop.stoppingId !== loop.currentId &&
@@ -408,29 +492,23 @@ export class ReviewLoops {
       this.finish(loop, "missing handoff");
       return;
     }
-    if (reviewing) {
+    if (reviewing && fresh.review) {
+      const verdict = fresh.review;
       const snapshot = await this.host.snapshot(loop.state.authorId);
       if (this.finished(loop) || !this.observed(loop, fresh.seq, row)) return;
       if (snapshot.digest !== loop.snapshot?.digest) {
         this.finish(loop, "worktree changed");
         return;
       }
-      if (!fresh.review) {
-        this.finish(loop, "missing verdict");
-        return;
-      }
-      const checks = this.host.checks(loop.state.authorId);
-      if (!green(checks, snapshot.head, loop.number)) {
-        this.finish(loop, "checks not green");
-        return;
-      }
+      const checks = this.checksForHandoff(loop, snapshot.head, fresh.seq);
+      if (!checks) return;
       if (!row.exited) {
         await this.endParticipant(loop, fresh.seq, snapshot, checks);
         return;
       }
-      loop.state = { ...loop.state, lastVerdict: fresh.review };
+      loop.state = { ...loop.state, lastVerdict: verdict };
       this.recordedReviewers.add(loop.currentId);
-      if (fresh.review.verdict === "clean") {
+      if (verdict.verdict === "clean") {
         this.finish(loop);
         return;
       }
@@ -445,16 +523,17 @@ export class ReviewLoops {
       }
       loop.afterSeq = this.host.report(loop.state.authorId)?.seq ?? 0;
       loop.state = { ...loop.state, phase: "fixing", waiting: true };
-      loop.prompt = findingsBrief(loop.number ?? 0, fresh.review);
-      this.host.event?.(loop.state, "findings forwarded", fresh.review);
+      loop.prompt = findingsBrief(loop.number ?? 0, verdict);
+      this.host.event?.(loop.state, "findings forwarded", verdict);
     } else {
       const snapshot = await this.host.snapshot(loop.state.authorId);
       if (this.finished(loop) || !this.observed(loop, fresh.seq, row)) return;
-      const checks = this.host.checks(loop.state.authorId);
-      if (!green(checks, snapshot.head, loop.number)) {
-        this.finish(loop, "checks not green");
-        return;
+      if (loop.checkedAuthorSeq !== fresh.seq) {
+        loop.checkedAuthorSeq = fresh.seq;
+        this.host.refreshChecks?.(loop.state.authorId);
       }
+      const checks = this.checksForHandoff(loop, snapshot.head, fresh.seq);
+      if (!checks) return;
       if (!row.exited) {
         await this.endParticipant(loop, fresh.seq, snapshot, checks);
         return;
