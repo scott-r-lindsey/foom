@@ -269,7 +269,7 @@ esac
     );
     const credentials = path.join(root, "credentials.json");
     const readiness = scenario === "fix" ? await reviewReadiness(context) : undefined;
-    const handoffDriven = ["fix", "codex-bypass"].includes(scenario);
+    const handoffDriven = ["binding", "fix", "codex-bypass"].includes(scenario);
     const options = {
       fixture: "agent",
       args: [`--user-data-dir=${profile}`],
@@ -594,13 +594,19 @@ esac
     const authorId = result.resultId;
     const row = page.locator(`[data-drag-session="${authorId}"]`);
     const state = async () => (await call("session_state", { id: authorId })).review;
-    const diagnoseAuthor = async () => {
-      const author = await call("session_state", { id: authorId }).catch(() => undefined);
-      if (author) {
-        const { state, review, pullRequest, handoff } = author;
-        context.diagnostic(
-          JSON.stringify({ state, review, pullRequest, handoff: handoff?.status }),
-        );
+    const diagnoseParticipants = async (reviewerId) => {
+      for (const [role, id] of [
+        ["author", authorId],
+        ["reviewer", reviewerId],
+      ]) {
+        if (id === undefined) continue;
+        const participant = await call("session_state", { id }).catch(() => undefined);
+        if (participant) {
+          const { state, review, pullRequest, handoff } = participant;
+          context.diagnostic(
+            JSON.stringify({ role, state, review, pullRequest, handoff: handoff?.status }),
+          );
+        }
       }
       assert.deepEqual(await fixtureErrors(), []);
     };
@@ -622,7 +628,7 @@ esac
           await readiness.wait(step);
           assert.ok(existsSync(file), `Fixture must publish ${step}`);
         } catch (error) {
-          await diagnoseAuthor();
+          await diagnoseParticipants();
           throw new Error(`Fixture must publish ${step}`, { cause: error });
         }
         phase(`observed fixture ${step}`);
@@ -698,7 +704,7 @@ esac
       try {
         await expect.poll(state).toMatchObject({ phase: "escalated", reason: "launch failed" });
       } catch (error) {
-        await diagnoseAuthor();
+        await diagnoseParticipants();
         throw error;
       }
       assert.equal(existsSync(path.join(root, "codex-spawned")), false);
@@ -990,9 +996,23 @@ esac
         await go("review-2", { review: { verdict: "clean" } });
       }
       phase("wait for final review phase");
-      await expect
-        .poll(async () => (await state())?.phase)
-        .toBe(["edit", "cap"].includes(scenario) ? "escalated" : "clean");
+      try {
+        await expect
+          .poll(async () => (await state())?.phase)
+          .toBe(["edit", "cap"].includes(scenario) ? "escalated" : "clean");
+      } catch (error) {
+        const reviewerId =
+          scenario === "fix"
+            ? (await call("sessions").catch(() => undefined))?.sessions.find(
+                (child) =>
+                  child.id !== authorId &&
+                  child.id !== firstReviewer.id &&
+                  child.review?.authorId === authorId,
+              )?.id
+            : firstReviewer.id;
+        await diagnoseParticipants(reviewerId);
+        throw error;
+      }
       if (scenario === "edit") assert.equal((await state()).reason, "worktree changed");
       if (scenario === "cap") {
         assert.equal((await state()).reason, "round cap");
