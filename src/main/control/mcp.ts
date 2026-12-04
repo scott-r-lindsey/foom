@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { ControlService } from "./service";
 import type { Principal } from "./types";
+import { controlErrorBody, formatControlError } from "../../shared/control-errors";
 import { ControlError, exact, object } from "../../shared/control-validation";
 import { MCP_ID_LIMIT, mcpToolResponse } from "../../node-common/mcp-response";
 
@@ -191,7 +192,9 @@ export class ControlMcp {
           error.code === "forbidden" &&
           available.some((tool) => tool.name === name) &&
           !this.service.capabilities(actor).some((granted) => granted === name);
+        const body = controlErrorBody(error);
         return result({
+          ...(body.reason ? { structuredContent: body } : {}),
           content: [
             {
               type: "text",
@@ -200,7 +203,7 @@ export class ControlMcp {
                   ? `invalid_request: valid section ids: ${error.validIds.join(", ")}`
                   : refused
                     ? REFUSED
-                    : error.code,
+                    : formatControlError(body),
             },
           ],
           isError: true,

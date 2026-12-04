@@ -1151,8 +1151,10 @@ export class OrchestrationAuthority {
     operations: Operations,
     operation: Operation,
     label: string,
-    code: ControlError["code"],
+    failure: ControlError["code"] | ControlError,
   ): Promise<never> {
+    const error = typeof failure === "string" ? new ControlError(failure) : failure;
+    const code = error.code;
     if (operation.action === "launch") console.error("Agent launch failed: refused");
     const reason =
       operation.action === "remove_worktree"
@@ -1162,6 +1164,6 @@ export class OrchestrationAuthority {
         : "refused";
     const record = await operations.finish(actor, operation.operationId, "failed", reason);
     this.note(parent, this.entry(record, label));
-    throw new ControlError(code);
+    throw error;
   }
 }

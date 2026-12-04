@@ -324,8 +324,27 @@ test("remote attention keeps the desktop console result envelope and wait exit c
   expect(process.exitCode).toBe(3);
   mock.cli.mockRejectedValueOnce(new Error("private failure"));
   await runHost(args);
-  expect(errors).toHaveBeenLastCalledWith('{"error":"unavailable"}\n');
+  expect(errors).toHaveBeenLastCalledWith(
+    '{"error":"unavailable","reason":"service-unavailable"}\n',
+  );
   expect(process.exitCode).toBe(4);
+});
+
+test("remote CLI transport failures emit fixed reason fields without exception text", async () => {
+  const errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const args = ["host", "entry", "--cli", "call", "session_state", "--params", '{"id":"child"}'];
+  mock.cli.mockRejectedValueOnce(new Error("private path"));
+  await runHost([...args, "--json"]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(errors).toHaveBeenLastCalledWith(
+    '{"error":"unavailable","reason":"service-unavailable"}\n',
+  );
+  expect(process.exitCode).toBe(1);
+
+  mock.cli.mockRejectedValueOnce(new ControlError("capacity", "busy"));
+  await runHost(args);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(errors).toHaveBeenLastCalledWith("capacity: busy. Retry after 1000 ms.\n");
 });
 
 test("remote helpers never connect to the terminal daemon and emit only fixed diagnostics on failure", async () => {

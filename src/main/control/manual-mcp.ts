@@ -1,3 +1,5 @@
+import { controlErrorBody } from "../../shared/control-errors";
+import { ControlError } from "../../shared/control-validation";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { boundedHttpServer, reserveRequest } from "./http-limits";
 import { bundledManual, ManualSectionError } from "./manual";
@@ -42,8 +44,12 @@ export class ManualMcp {
     let release: () => void;
     try {
       release = reserveRequest(this.requests);
-    } catch {
-      end(429, { error: "capacity" });
+    } catch (error) {
+      if (!(error instanceof ControlError)) throw error;
+      const body = controlErrorBody(error);
+      if (body.retryAfterMs !== undefined)
+        response.setHeader("Retry-After", Math.ceil(body.retryAfterMs / 1000));
+      end(429, body);
       return;
     }
     response.once("close", release);

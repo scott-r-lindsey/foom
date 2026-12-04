@@ -281,6 +281,7 @@ test("remote result schema is exact, bounded and finite, including manual pages 
   expect(remotePublicResult(page)).toEqual(page.value);
   expect(remotePublicResult({ type: "error", error: "unavailable" })).toEqual({
     error: "unavailable",
+    reason: "service-unavailable",
   });
 });
 test("versioned wire additions reject foreign IDs, unknown fields and oversized relay payloads on both ends", () => {

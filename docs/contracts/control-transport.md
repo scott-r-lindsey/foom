@@ -59,3 +59,39 @@ permissions and endpoint before use; refuse symlinks/reparse-point substitution.
 Use a 0700 user-data directory and 0600 file on Unix, an explicit current-user DACL
 on Windows. Remove discovery on clean exit; after a crash, an instance handshake
 rejects stale metadata. Credentials are never stored in this file.
+
+## Control error details
+
+HTTP and CLI JSON preserve the existing `error` code. Errors described below
+add a fixed `reason` and, where applicable, a fixed `hint`. MCP tool errors
+include the same fields in `structuredContent` and a one-line explanation in
+`content`. The CLI prints the reason and action on one line unless JSON output
+is requested. Missing and unauthorized targets keep their existing responses.
+Only the live owning caller can receive child review or session details. Error
+details never include paths, terminal output, prompts, or child-authored text.
+
+| Error | Reason | Hint | When it applies |
+| --- | --- | --- | --- |
+| `conflict` | `review-in-progress` | `wait-for-review-or-stop` | A review round is active. Retry after the round or use `stop` to cancel the loop. `reviewRound`, when present, is an integer from 1 to 5. |
+| `conflict` | `session-running` | `stop-first` | The owned child must exit before it can close. |
+| `conflict` | `session-starting` | `wait-for-start` | The owned child is still starting. |
+| `conflict` | `session-exited` | | The child has exited and can no longer receive input. |
+| `conflict` | `removal-pending` | `wait-for-removal` | A close of the owned session or removal of its worktree is in flight. |
+| `conflict` | `worktree-in-use` | `wait-for-worktree` | A checkout needed by the request is currently in use. |
+| `conflict` | `author-not-ready` | `check-author-state` | The owned author or its checkout is ineligible for a shared review. |
+| `conflict` | `idempotency-key-reused` | `use-new-key` | This caller already used the key for different input. |
+| `conflict` | `operation-state-changed` | `check-operation-status` | The operation no longer supports the requested transition. |
+| `conflict` | `repository-changed` | `refresh-state` | The authorized repository scope changed during validation. |
+| `conflict` | `decision-closed` | `refresh-state` | The board decision is no longer open. |
+| `conflict` | `thread-resolved` | `refresh-state` | The board thread has been resolved. |
+| `conflict` | `state-changed` | `refresh-state` | The request conflicts with current state and no narrower detail applies. |
+| `unavailable` | `feature-unavailable` | | The control feature is unavailable in this app instance. |
+| `unavailable` | `storage-unavailable` | | Required storage could not be read or written. |
+| `unavailable` | `output-unavailable` | | A bounded terminal snapshot could not be obtained. |
+| `unavailable` | `request-cancelled` | | The request was cancelled. |
+| `unavailable` | `service-unavailable` | | The service or transport is unavailable and no narrower detail applies. |
+| `capacity` | `busy` | `retry-after` | The request exceeded the per-grant concurrency limit. `retryAfterMs` is 1000, and HTTP 429 also sends `Retry-After: 1`. |
+
+A new attempt after a recorded refusal uses a new key once its preconditions
+are met. After a lost or unreadable mutation response, recover the existing
+operation by its original key using [operation status](console.md#console-helper-and-local-pairing-154).

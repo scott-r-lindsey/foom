@@ -952,6 +952,21 @@ esac
       if (["clean", "fix", "cap"].includes(scenario)) {
         // The exited author remains visible while its reviewer can still find bugs.
         assert.equal((await call("session_state", { id: authorId })).state, "exited");
+        if (scenario === "clean") {
+          assert.deepEqual(
+            await call(
+              "close",
+              { id: authorId, idempotencyKey: "close-during-review" },
+              "conflict",
+            ),
+            {
+              error: "conflict",
+              reason: "review-in-progress",
+              reviewRound: 1,
+              hint: "wait-for-review-or-stop",
+            },
+          );
+        }
         await expect(row).toBeVisible();
       }
       const firstReviewer = (await call("sessions")).sessions.find(

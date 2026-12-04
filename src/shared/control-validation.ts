@@ -1,3 +1,4 @@
+import type { ControlErrorReason } from "./control-errors";
 import type { LaunchSelection } from "./agents";
 
 export const ATTENTION_WAIT_DEFAULT_MS = 25000;
@@ -27,6 +28,8 @@ export class ControlError extends Error {
       | "branch_in_use"
       | "branch_diverged"
       | "remote_review_unsupported",
+    readonly reason?: ControlErrorReason,
+    readonly reviewRound?: number,
   ) {
     super(code);
   }

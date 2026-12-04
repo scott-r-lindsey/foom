@@ -1,3 +1,4 @@
+import { formatControlError } from "../shared/control-errors";
 import { StringDecoder } from "node:string_decoder";
 import { request } from "node:http";
 import { endpoint } from "./client";
@@ -12,7 +13,8 @@ function httpFailure(status: number | undefined, response: string): McpTransport
   let field = "";
   try {
     const body = object(JSON.parse(response));
-    if (MCP_HTTP_ERRORS.some((known) => known === body["error"])) code = String(body["error"]);
+    if (MCP_HTTP_ERRORS.some((known) => known === body["error"]))
+      code = body["reason"] === undefined ? String(body["error"]) : formatControlError(body);
     if (MCP_ERROR_FIELDS.some((known) => known === body["field"]))
       field = ` field=${String(body["field"])}`;
   } catch {

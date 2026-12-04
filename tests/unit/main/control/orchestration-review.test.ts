@@ -278,6 +278,12 @@ describe("orchestration review authority and reservations", () => {
     h.exit(id);
     await h.sync();
     expect(h.orchestration.reviews.view(id)).toMatchObject({ phase: "reviewing" });
+    await expect(h.mutate("close", { id })).rejects.toMatchObject({
+      code: "conflict",
+      reason: "review-in-progress",
+      reviewRound: 1,
+    });
+    expect(h.host.close).not.toHaveBeenCalled();
     expect(h.host.place).toHaveBeenLastCalledWith("child-2", "parent");
     expect(h.orchestration.view("child-2")).toEqual({
       role: "child",

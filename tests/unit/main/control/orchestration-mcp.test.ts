@@ -172,7 +172,11 @@ it("lists orchestration tools to agents but runs them only for the orchestrator"
       worktreeId: created.structuredContent?.["resultId"],
       agent: "claude",
     }),
-  ).toMatchObject({ isError: true, content: [{ text: "conflict" }] });
+  ).toMatchObject({
+    isError: true,
+    content: [{ text: "conflict: worktree-in-use. Wait for the checkout to become available." }],
+    structuredContent: { error: "conflict", reason: "worktree-in-use", hint: "wait-for-worktree" },
+  });
 
   const agent = client(tokens.agent);
   expect(JSON.stringify(await agent.init())).toMatch(
@@ -639,4 +643,32 @@ it("manual-only credentials never become child or orchestrator control grants", 
     service.listed(ordinary),
     service.listed(parent),
   ]).toEqual(before);
+});
+
+it("returns busy with a retry delay before reading session state when the grant is saturated", async () => {
+  const token = tokens.orchestrator;
+  const actor = service.authenticate(token);
+  const releases = Array.from({ length: 4 }, () => service.reserve(actor));
+  try {
+    const response = await fetch(http.endpoint, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        version: 1,
+        instanceId: service.instanceId,
+        method: "session_state",
+        params: { id: "unknown" },
+      }),
+    });
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("1");
+    expect(await response.json()).toEqual({
+      error: "capacity",
+      reason: "busy",
+      hint: "retry-after",
+      retryAfterMs: 1000,
+    });
+  } finally {
+    for (const release of releases) release();
+  }
 });

@@ -2,6 +2,7 @@ import { request } from "node:http";
 import { join, isAbsolute } from "node:path";
 import { homedir } from "node:os";
 import { readDiscovery } from "../node-common/private-files";
+import { controlErrorDetailFields, readControlErrorDetails } from "../shared/control-errors";
 import { ControlError, exact, identifier, object } from "../shared/control-validation";
 import type { Connection, Command } from "./types";
 
@@ -141,7 +142,7 @@ export function exchange(
   });
 }
 
-function serverError(value: unknown): ControlError {
+function serverError(value: Record<string, unknown>): ControlError {
   const codes = [
     "unsupported",
     "invalid_request",
@@ -161,7 +162,9 @@ function serverError(value: unknown): ControlError {
     "capacity",
     "unavailable",
   ] as const;
-  return new ControlError(codes.find((code) => code === value) ?? "unavailable");
+  const code = codes.find((known) => known === value["error"]) ?? "unavailable";
+  const details = readControlErrorDetails({ ...value, error: code });
+  return new ControlError(code, details.reason, details.reviewRound);
 }
 
 /** A mutation may have reached main; never present a transport failure as a refusal. */
@@ -202,14 +205,14 @@ export async function call(connection: Connection, command: Command): Promise<un
             : 5000,
       ),
     );
-    exact(value, ["result", "error"]);
+    exact(value, ["result", "error", ...controlErrorDetailFields]);
     if (!("result" in value) && typeof value["error"] !== "string")
       throw new ControlError("invalid_request");
   } catch (error) {
     if (mutation) throw new UnknownOutcome(identifier(command.params["idempotencyKey"]));
     throw error;
   }
-  if (typeof value["error"] === "string") throw serverError(value["error"]);
+  if (typeof value["error"] === "string") throw serverError(value);
   return value["result"];
 }
 
@@ -234,8 +237,8 @@ export async function pair(
     undefined,
     (line) => {
       const value = object(line);
-      exact(value, ["pairing", "grant", "error"]);
-      if (value["error"] !== undefined) throw serverError(value["error"]);
+      exact(value, ["pairing", "grant", "error", ...controlErrorDetailFields]);
+      if (value["error"] !== undefined) throw serverError(value);
       if (value["pairing"] && !announced) {
         const pairing = object(value["pairing"]);
         if (typeof pairing["code"] !== "string" || !/^[A-F0-9]{8}$/u.test(pairing["code"]))

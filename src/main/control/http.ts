@@ -5,6 +5,7 @@ import { boundedHttpServer } from "./http-limits";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ControlService } from "./service";
 import type { Principal } from "./types";
+import { controlErrorBody } from "../../shared/control-errors";
 import { ControlError } from "../../shared/control-validation";
 
 /** Transport limits only; roles, methods and target policy live in ControlService. */
@@ -89,9 +90,12 @@ export class ControlHttp {
       actor = this.service.authenticate(token.slice(7));
       release = this.service.reserve(actor);
     } catch (error) {
-      end(error instanceof ControlError && error.code === "capacity" ? 429 : 401, {
-        error: error instanceof ControlError ? error.code : "unauthorized",
-      });
+      const body = controlErrorBody(
+        error instanceof ControlError ? error : new ControlError("unauthorized"),
+      );
+      if (body.retryAfterMs !== undefined)
+        response.setHeader("Retry-After", Math.ceil(body.retryAfterMs / 1000));
+      end(body.error === "capacity" ? 429 : 401, body);
       return;
     }
     const disconnected = new AbortController();
@@ -179,7 +183,10 @@ export class ControlHttp {
           }
         } catch (error) {
           if (response.writableEnded) return;
-          const code = error instanceof ControlError ? error.code : "invalid_request";
+          const body = controlErrorBody(
+            error instanceof ControlError ? error : new ControlError("invalid_request"),
+          );
+          const code = body.error;
           end(
             code === "unauthorized"
               ? 401
@@ -189,7 +196,7 @@ export class ControlHttp {
                   ? 404
                   : 400,
             {
-              error: code,
+              ...body,
               ...(mcp && error instanceof McpValidationError ? { field: error.field } : {}),
             },
           );

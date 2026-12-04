@@ -1,3 +1,8 @@
+import {
+  controlErrorDetailFields,
+  readControlErrorDetails,
+  validControlErrorDetails,
+} from "./control-errors";
 import { agentPermissionLevel } from "./agent-permission-arguments";
 import { CHILD_GUIDANCE } from "./control-guidance";
 import { isChildInput } from "./child-input";
@@ -240,9 +245,10 @@ export function remoteControlResult(value: unknown): value is RemoteControlResul
       }
     case "orchestrator-error":
       return (
-        keys(value, ["type", "error"]) &&
+        keys(value, ["type", "error", ...controlErrorDetailFields]) &&
         typeof value["error"] === "string" &&
-        /^[a-z_]{1,64}$/u.test(value["error"])
+        /^[a-z_]{1,64}$/u.test(value["error"]) &&
+        validControlErrorDetails(value)
       );
     case "handoff":
       return (
@@ -289,6 +295,7 @@ export function remotePublicResult(result: RemoteControlResult): unknown {
     return { seq: result.seq, status: result.status, timestamp: result.timestamp };
   return {
     error: result.error,
+    ...readControlErrorDetails(result),
     ...(result.type === "error" && result.error === "phase_2_restricted"
       ? { reason: REMOTE_PHASE_2_REASON }
       : {}),

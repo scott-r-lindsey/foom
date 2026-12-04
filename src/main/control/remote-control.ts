@@ -1,3 +1,4 @@
+import { controlErrorBody } from "../../shared/control-errors";
 import { randomUUID } from "node:crypto";
 import type { Principal } from "./types";
 import type { ControlService } from "./service";
@@ -89,7 +90,7 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
         .filter((name) => REMOTE_ORCHESTRATOR_METHODS.includes(name));
       const connecting = method === "mcp_connected";
       if (!connecting && !capabilities.includes(method)) throw new ControlError("forbidden");
-      if (waitSignal?.aborted) throw new ControlError("unavailable");
+      if (waitSignal?.aborted) throw new ControlError("unavailable", "request-cancelled");
       release = service.reserve(principal);
       waitSignal?.addEventListener("abort", release, { once: true });
       const value = await service.call(
@@ -112,7 +113,9 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
     } catch (error) {
       return {
         type: "orchestrator-error",
-        error: error instanceof ControlError ? error.code : "unavailable",
+        ...controlErrorBody(
+          error instanceof ControlError ? error : new ControlError("unavailable"),
+        ),
       };
     } finally {
       if (release) {
