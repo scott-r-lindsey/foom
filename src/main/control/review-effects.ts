@@ -1,4 +1,4 @@
-import { LaunchFailure } from "../../shared/launch-failure";
+import { LaunchFailure, ReviewChecksPending } from "../../shared/launch-failure";
 import { randomUUID } from "node:crypto";
 import { ControlError } from "../../shared/control-validation";
 import type { Operations } from "./operations";
@@ -7,8 +7,6 @@ import type { OrchestrationHost } from "./orchestration.d";
 import type { AuthorizedChild, ReviewAuthority } from "./orchestration-automation.d";
 import type { ReviewLoops } from "./review-loops";
 import type { ReviewSnapshot } from "./review-loops.d";
-
-class ReviewChecksPending extends Error {}
 
 /** Durable review effects; ReviewLoops alone owns phases and evidence decisions. */
 export class ReviewEffects {

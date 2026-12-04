@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { terminalThemes } from "../../../../src/shared/terminal-themes";
 import { ApplicationError } from "../../../../src/shared/application-errors";
-import { LaunchFailure } from "../../../../src/shared/launch-failure";
+import { LaunchFailure, ReviewChecksPending } from "../../../../src/shared/launch-failure";
 import {
   UnsupportedRemotePlatform,
   InvalidRemoteProbe,
@@ -808,7 +808,7 @@ test("a legacy daemon cannot launch a child with a managed permission level", as
   await remoteAgent({}, false, false, "legacy", "workspace");
   await vi.advanceTimersByTimeAsync(0);
   expect(child.messages).not.toContainEqual(expect.objectContaining({ type: "agent-open" }));
-  expect(transport.launchFailure?.reason).toBe("remote_prepare_refused");
+  expect(transport.launchFailure).toMatchObject({ reason: "remote_prepare_refused" });
 });
 
 async function remoteStarted() {
@@ -947,6 +947,24 @@ test("final synchronous authority check can revoke a prepared launch before agen
   expect(agent.start).toHaveBeenCalledOnce();
   expect(child.messages).not.toContainEqual({ type: "agent-start", id: "one" });
   expect(child.kill).toHaveBeenCalled();
+  expect(transport.launchFailure).toMatchObject({ reason: "remote_host_unreachable" });
+});
+
+test("a review check refresh after host preparation defers startup and closes the connection", async () => {
+  const agent = await remoteAgent({}, false, false, "current");
+  const pending = new ReviewChecksPending();
+  agent.start.mockImplementationOnce(() => {
+    throw pending;
+  });
+  const errors: unknown[] = [];
+  transport.on("message", () => errors.push(transport.launchFailure));
+  child.message({ type: "agent-prepared", id: "one" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events).toContainEqual({ type: "error", request: 1, id: "one" });
+  expect(errors).toEqual([pending]);
+  expect(transport.launchFailure).toBe(pending);
+  expect(child.messages).not.toContainEqual({ type: "agent-start", id: "one" });
+  expect(child.kill).toHaveBeenCalledWith("SIGTERM");
 });
 
 test("arbitrary artifact error text cannot select a trusted launch failure", async () => {
@@ -985,7 +1003,7 @@ test.each([
 ] as const)("preserves only the fixed host failure code %s", async (reason) => {
   await remoteAgent();
   child.message({ type: "agent-failed", id: "one", reason });
-  expect(transport.launchFailure?.reason).toBe(reason);
+  expect(transport.launchFailure).toMatchObject({ reason });
   expect(events).toContainEqual({ type: "error", id: "one", request: 1 });
 });
 
@@ -1332,9 +1350,9 @@ test.each([
   await Promise.resolve();
   child.header(`${marker}\n`);
   expect(transport.managementFailure).toBe(reason);
-  expect(transport.launchFailure?.reason).toBe(
-    reason === "libc-too-old" ? "remote_host_libc_too_old" : "remote_host_libc_unsupported",
-  );
+  expect(transport.launchFailure).toMatchObject({
+    reason: reason === "libc-too-old" ? "remote_host_libc_too_old" : "remote_host_libc_unsupported",
+  });
   expect(child.kill).toHaveBeenCalled();
 });
 
@@ -1612,7 +1630,7 @@ test.each([true, false])(
         }),
       );
     else {
-      expect(transport.launchFailure?.reason).toBe("remote_host_facts_unavailable");
+      expect(transport.launchFailure).toMatchObject({ reason: "remote_host_facts_unavailable" });
       expect(child.messages).not.toContainEqual(expect.objectContaining({ type: "open" }));
     }
   },
@@ -1761,7 +1779,7 @@ test.each([undefined, 1] as const)(
       ),
     ).toBe(startupTheme === 1);
     if (!startupTheme)
-      expect(transport.launchFailure?.reason).toBe("remote_host_facts_unavailable");
+      expect(transport.launchFailure).toMatchObject({ reason: "remote_host_facts_unavailable" });
   },
 );
 
@@ -2110,7 +2128,7 @@ test.each(
   });
   if (action === "install-plugin" && build !== "a") {
     expect(child.messages).not.toContainEqual(expect.objectContaining({ type: "open" }));
-    expect(transport.launchFailure?.reason).toBe("remote_artifact_mismatch");
+    expect(transport.launchFailure).toMatchObject({ reason: "remote_artifact_mismatch" });
     expect(transport.managementFailure).toBe("version-mismatch");
     expect(child.kill).toHaveBeenCalled();
   } else {
