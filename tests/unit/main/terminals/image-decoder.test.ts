@@ -52,16 +52,20 @@ test("abort, early process exit and five-second deadline terminate decoding", as
 
 test("bitmap decoder only accepts bounded PNG and three validated color samples", async () => {
   const { normalizeThemeBitmap } = await import("../../../../src/main/image-decoder");
-  const valid = { png, colors: ["#ff22aa"] };
+  const valid = { png, colors: ["#ff22aa"], sample: Uint8Array.of(0, 0, 0, 0) };
   for (const reply of [
     valid,
     null,
     { colors: [] },
     { png },
-    { png, colors: "bad" },
-    { png, colors: [15] },
-    { png, colors: ["data:"] },
-    { png, colors: Array(4).fill("#aaaaaa") },
+    { ...valid, colors: "bad" },
+    { ...valid, sample: Uint8Array.of(0) },
+    { ...valid, sample: new Uint8Array(64 * 64 * 4 + 4) },
+    { ...valid, sample: new Uint8Array() },
+    { ...valid, sample: [] },
+    { ...valid, colors: [15] },
+    { ...valid, colors: ["data:"] },
+    { ...valid, colors: Array(4).fill("#aaaaaa") },
   ]) {
     const child = new Decoder();
     fork.mockReturnValue(child);

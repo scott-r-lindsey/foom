@@ -20,6 +20,7 @@ const {
   assertAccessible,
   boardPage,
   confirmationPage,
+  evaluateSettings,
   launchApp,
   openSettingsScreen,
   closeSettingsScreen,
@@ -217,6 +218,8 @@ test("every interface theme applies live to native chrome and passes axe on boar
     ["moonlight", "Moonlight", "light", "#f5f7fc"],
     ["graphite", "Graphite", "dark", "#18181b"],
     ["midnight-indigo", "Midnight Indigo", "dark", "#101027"],
+    ["machinist", "Machinist", "dark", "#0e1114"],
+    ["risograph", "Risograph", "light", "#f1f1e8"],
   ];
   for (const [id, name, base, background] of choices) {
     await chooseTheme(settings, name);
@@ -249,6 +252,8 @@ test("every interface theme applies live to native chrome and passes axe on boar
       "deep-field": "#6cc7ff",
       graphite: "#9fb1c7",
       moonlight: "#2f5fbf",
+      machinist: "#b4cde4",
+      risograph: "#00669f",
     }[id];
     const colors = await settings.evaluate(() => {
       const root = getComputedStyle(document.documentElement);
@@ -277,7 +282,7 @@ test("every interface theme applies live to native chrome and passes axe on boar
       colors.inkRgb,
     );
     await assertAccessible(settings);
-    await expect(page.locator(".tile-terminal")).toBeVisible();
+    await expect(page.locator(".terminal-tile[data-empty=false] .tile-terminal")).toBeVisible();
     await expect(page.locator('.terminal-tile[data-focused="true"]')).toHaveCSS(
       "border-color",
       colors.highlightRgb,
@@ -1351,7 +1356,9 @@ test("Default themes follow native appearance live and Settings theme menus shar
     await app.evaluate(({ nativeTheme }, mode) => {
       nativeTheme.themeSource = mode;
     }, mode);
-    await expect(page.locator(".xterm-scrollable-element")).toHaveCSS("background-color", bg);
+    await expect(
+      page.locator(".terminal-tile[data-empty=false] .xterm-scrollable-element"),
+    ).toHaveCSS("background-color", bg);
     await expect(page.locator("html")).toHaveCSS("background-color", bg);
     const settings = await page.evaluate(async () => (await window.desktop.setupState()).settings);
     assert.equal(settings.interfaceTheme, "follow");
@@ -1431,10 +1438,9 @@ test("Default themes follow native appearance live and Settings theme menus shar
       "rgb(40, 42, 54)",
     );
     await closeSettingsScreen(view);
-    await expect(page.locator(".xterm-scrollable-element")).toHaveCSS(
-      "background-color",
-      "rgb(40, 42, 54)",
-    );
+    await expect(
+      page.locator(".terminal-tile[data-empty=false] .xterm-scrollable-element"),
+    ).toHaveCSS("background-color", "rgb(40, 42, 54)");
     view = await openSettingsScreen(page, "terminal");
     await chooseTheme(view, "Default", "Colors");
     await view.getByRole("button", { name: "config agent", exact: true }).click();
@@ -1914,16 +1920,7 @@ test("nested theme inks stay readable over parent gradients and trusted header p
   assert.ok(contrast(light.ink, "#ffffff") >= 4.5);
 });
 
-test("theme artwork paints separate empty regions and tile headers with a narrow CSP", {
-  timeout: deadline(45000),
-}, async (context) => {
-  const home = await mkdtemp(path.join(tmpdir(), "foom-theme-bitmaps-"));
-  removeAfterApps(context, home);
-  const app = await launchApp(context, { fixture: "empty-board", home });
-  const page = await boardPage(app);
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await sizeTileBoard(app, page, 1200, 800);
-  const fixturePrompt = "fixture>";
+async function useThemeFixturePrompt(app, prompt) {
   await app.evaluate(({ app }, prompt) => {
     const load = process
       .getBuiltinModule("node:module")
@@ -1953,12 +1950,12 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
               "-NoProfile",
               "-NonInteractive",
               "-Command",
-              "[Console]::Clear(); [Console]::Write($env:FIXTURE_PROMPT + ' '); [void][Console]::ReadLine()",
+              "while ($true) { [Console]::Clear(); [Console]::Write($env:FIXTURE_PROMPT + ' '); if ($null -eq [Console]::ReadLine()) { break } }",
             ]
           : [
               "--norc",
               "-c",
-              String.raw`printf '\033[2J\033[H%s ' "$FIXTURE_PROMPT"; IFS= read -r fixture_input`,
+              String.raw`while printf '\033[2J\033[H%s ' "$FIXTURE_PROMPT" && IFS= read -r fixture_input; do :; done`,
             ],
         env: {
           ...spec.env,
@@ -1972,7 +1969,20 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
         },
       });
     };
-  }, fixturePrompt);
+  }, prompt);
+}
+
+test("theme artwork paints separate empty regions and tile headers with a narrow CSP", {
+  timeout: deadline(45000),
+}, async (context) => {
+  const home = await mkdtemp(path.join(tmpdir(), "foom-theme-bitmaps-"));
+  removeAfterApps(context, home);
+  const app = await launchApp(context, { fixture: "empty-board", home });
+  const page = await boardPage(app);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await sizeTileBoard(app, page, 1200, 800);
+  const fixturePrompt = "fixture>";
+  await useThemeFixturePrompt(app, fixturePrompt);
   const sharp = require("sharp");
   const { interfaceThemes } = require("../../build/shared/interface-themes.js");
   const themes = path.join(home, ".foom/config/themes");
@@ -2481,4 +2491,206 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
   await apply("Eclipse Dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme-bitmaps", "");
   assert.deepEqual(await widths(), decoratedWidths);
+});
+
+test("built-in theme packages paint the fixture board and drive terminal Default", {
+  timeout: deadline(55000),
+}, async (context) => {
+  const app = await launchApp(context, {
+    fixture: "empty-board",
+    args: ["--force-device-scale-factor=2"],
+  });
+  const page = await boardPage(app);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await sizeTileBoard(app, page, 1600, 1000);
+  await useThemeFixturePrompt(app, "fixture>");
+  await app.evaluate(({ app }) => {
+    const load = process
+      .getBuiltinModule("node:module")
+      .createRequire(app.getAppPath() + "/package.json");
+    const { TerminalHostClient } = load("./build/main/terminals/terminal-host-client.js");
+    const notify = TerminalHostClient.prototype.notify;
+    globalThis.fixtureHostPalettes = [];
+    TerminalHostClient.prototype.notify = function (message) {
+      if (message.type === "theme") globalThis.fixtureHostPalettes.push(message.theme.background);
+      return notify.call(this, message);
+    };
+  });
+  const startShell = async () => {
+    await page.getByRole("button", { name: "Actions for Home shell", exact: true }).press("Enter");
+    await page.getByRole("menuitem", { name: "New shell", exact: true }).press("Enter");
+  };
+  await app.evaluate(({ app }) => {
+    const load = process
+      .getBuiltinModule("node:module")
+      .createRequire(app.getAppPath() + "/package.json");
+    const { Workspace } = load("./build/main/workspace/workspace.js");
+    const snapshot = Workspace.prototype.snapshot;
+    Workspace.prototype.snapshot = function () {
+      const original = snapshot.call(this);
+      return {
+        ...original,
+        terminals: [
+          ...original.terminals,
+          ...["working", "needs_input", "done", "failed"].map((state) => ({
+            id: `theme-fixture-${state}`,
+            home: true,
+            repository: app.getPath("home"),
+            worktree: app.getPath("home"),
+            branch: "fixture",
+            kind: "agent",
+            agent: "claude",
+            state: {
+              id: `theme-fixture-${state}`,
+              state,
+              verdictId: null,
+              reason: {
+                working: "Building package",
+                needs_input: "Waiting for approval",
+                done: "Checks passed",
+                failed: "Build failed",
+              }[state],
+              signal: "fixture",
+              timestamp: Date.now(),
+              confidence: 1,
+            },
+            attention: "evaluator",
+            exited: state === "done" || state === "failed",
+          })),
+        ],
+      };
+    };
+  });
+  await page.reload();
+  await startShell();
+  await expect(page.locator('.board-row[data-kind="shell"]')).toHaveCount(1);
+  await startShell();
+  await expect(page.locator('.board-row[data-kind="shell"]')).toHaveCount(2);
+  await page.evaluate(async () => {
+    const { terminals } = await window.desktop.workspace();
+    const ids = terminals.filter(({ kind }) => kind === "shell").map(({ id }) => id);
+    const leaf = (id, session) => ({
+      kind: "tile",
+      id,
+      content: session ? { kind: "terminal", session } : null,
+    });
+    const tileLayout = {
+      version: 2,
+      focused: "left-terminal",
+      sidebarWidth: 330,
+      sidebarCollapsed: false,
+      tree: {
+        kind: "split",
+        id: "board-split",
+        direction: "horizontal",
+        ratio: 0.5,
+        first: leaf("left-terminal", ids[0]),
+        second: {
+          kind: "split",
+          id: "right-split",
+          direction: "vertical",
+          ratio: 0.45,
+          first: leaf("right-terminal", ids[1]),
+          second: leaf("right-empty"),
+        },
+      },
+    };
+    localStorage.setItem(`foom.tiles.v1.${window.desktop.windows.id}`, JSON.stringify(tileLayout));
+  });
+  await page.reload();
+  const occupied = page.locator(".terminal-tile[data-empty=false]");
+  await expect(occupied).toHaveCount(2);
+  await expect(page.locator('.terminal-tile[data-empty="true"]')).toHaveCount(1);
+  for (const tile of await occupied.all()) {
+    const input = tile.locator(".xterm-helper-textarea");
+    await tile.locator(".xterm-screen").click({ position: { x: 30, y: 40 } });
+    await expect(input).toBeFocused();
+    await input.press("Enter");
+    await expect
+      .poll(async () => (await tile.locator(".xterm-rows").textContent()).trim())
+      .toBe("fixture>");
+  }
+  for (const state of ["working", "needs_input", "done", "failed"])
+    await expect(
+      page.locator(`.board-row[data-kind="agent"][data-state="${state}"]`),
+    ).toBeVisible();
+
+  const { interfaceThemes } = require("../../build/shared/interface-themes.js");
+  const { terminalThemes } = require("../../build/shared/terminal-themes.js");
+  const save = (patch) => evaluateSettings(page, (value) => window.desktop.saveSetup(value), patch);
+  const verifyPalette = async (id) => {
+    const palette = terminalThemes[id];
+    await expect
+      .poll(() => app.evaluate(() => globalThis.fixtureHostPalettes.at(-1)))
+      .toBe(palette.background);
+    await expect
+      .poll(() =>
+        page
+          .locator(".terminal-tile[data-focused=true]")
+          .evaluate((tile) =>
+            getComputedStyle(tile).getPropertyValue("--terminal-background").trim(),
+          ),
+      )
+      .toBe(palette.background);
+  };
+  for (const [id, theme] of Object.entries(interfaceThemes)) {
+    await save({ interfaceTheme: id });
+    await expect(page.locator("html")).toHaveCSS("--bg", theme.colors.bg);
+    if (theme.terminalPalette) {
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-theme-bitmaps",
+        "empty sidebar tile-header",
+      );
+      const images = await page.evaluate(async () => {
+        const { themes } = await window.desktop.setupState();
+        return Object.values(themes.activeBitmaps.slots)
+          .flat()
+          .map(({ id }) => id);
+      });
+      assert.ok(images.length >= 3);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            (ids) =>
+              Promise.all(
+                ids.map(
+                  (id) =>
+                    new Promise((resolve) => {
+                      const image = new Image();
+                      image.onload = () => resolve(true);
+                      image.onerror = () => resolve(false);
+                      image.src = `foom-theme://bitmap/${id}`;
+                    }),
+                ),
+              ),
+            images,
+          ),
+        )
+        .toEqual(images.map(() => true));
+      await verifyPalette(theme.terminalPalette);
+    }
+    if (process.platform === "linux") {
+      assert.deepEqual(
+        await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]),
+        [1600, 1000, 2],
+      );
+      await page.screenshot({
+        path: evidencePath(`theme-wp0/${id}.png`),
+        animations: "disabled",
+        style: ".tile-location { display: none; }",
+      });
+    }
+  }
+  const settings = await openSettingsScreen(page, "terminal");
+  await chooseTheme(settings, "Machinist Terminal", "Colors");
+  const appearance = await openSettingsScreen(page, "appearance");
+  await chooseTheme(appearance, "Risograph");
+  await expect(page.locator("html")).toHaveCSS("--bg", interfaceThemes.risograph.colors.bg);
+  await verifyPalette("machinist");
+  const terminal = await openSettingsScreen(page, "terminal");
+  await chooseTheme(terminal, "Default", "Colors");
+  await expect(
+    terminal.getByRole("button", { name: "Colors Default · Risograph Terminal" }),
+  ).toBeVisible();
+  await verifyPalette("risograph");
 });

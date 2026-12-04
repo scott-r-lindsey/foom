@@ -180,6 +180,23 @@ function themeArea(allowGradient = false): Validator<InterfaceAreaTheme> {
 }
 const validInterfaceTheme: Validator<InterfaceTheme> = shape({
   version: literal(1, 2),
+  terminalPalette: either(
+    absent,
+    (value): value is `user:${string}` =>
+      typeof value === "string" &&
+      /^user:(?!.*(?:[. ]|\.(?!json$)[jJ][sSſ][oO][nN])$)[\p{L}\p{N}_-][\p{L}\p{N} ._-]{0,99}$/u.test(
+        value,
+      ),
+    literal(
+      "foom-dark",
+      "foom-light",
+      "solarized-dark",
+      "solarized-light",
+      "dracula",
+      "machinist",
+      "risograph",
+    ),
+  ),
   name: text,
   base: literal("light", "dark"),
   colors: shape(interfaceColorFields),

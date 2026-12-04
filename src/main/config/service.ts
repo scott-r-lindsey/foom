@@ -26,6 +26,7 @@ import {
 import type { DialogContent } from "../../shared/confirmation";
 import type { ConfigSettings, ConfigWrite } from "../../shared/config";
 import { parseSettingsFile } from "../../shared/config-files";
+import { isInterfaceThemeId } from "../../shared/interface-themes";
 import type { ConfigStatus } from "../../shared/foom-config";
 import { SOUND_KINDS } from "../../shared/sounds";
 import type {
@@ -91,12 +92,14 @@ export interface ConfigServiceDependencies {
   onThemeDecision?(): void;
   onThemeFilesChanged?(): void;
   onActiveThemeChanged?(): void;
-  loadThemeBitmaps?(
+  loadThemeBitmaps?: (
     folder: string,
     parsed: Extract<ParsedThemeFile, { kind: "theme" }>,
     previous: ThemeBitmapSnapshot | undefined,
     signal: AbortSignal,
-  ): Promise<ThemeBitmapSnapshot>;
+  ) => Promise<ThemeBitmapSnapshot>;
+  builtinThemes?: ReadonlyMap<string, ParsedInterfaceTheme>;
+  loadBuiltinThemeBitmaps?: ConfigServiceDependencies["loadThemeBitmaps"];
   verifyArtworkWarnings?(
     folder: string,
     sources: readonly ThemeBitmapWarningSource[],
@@ -307,6 +310,8 @@ export class ConfigService {
   /** The application calls this after creating its first window. */
   startThemeDecoding(): Promise<ConfigStatus> {
     this.deferThemeDecoding = false;
+    const choice = effective(this.deps.defaults, this.applied.values).interfaceTheme;
+    this.refreshBuiltinArtwork(choice);
     return this.refresh();
   }
 
@@ -722,10 +727,34 @@ export class ConfigService {
     };
   }
 
+  activeBuiltinBitmaps(): ActiveThemeBitmaps | undefined {
+    const theme = this.displayedTheme();
+    if (typeof theme !== "string" || !isInterfaceThemeId(theme)) return undefined;
+    if (!this.artwork || this.artwork.file !== this.builtinArtworkFile(theme)) return undefined;
+    const slots: ActiveThemeBitmaps["slots"] = {};
+    for (const slot of themeBitmapSlots) {
+      const assets = this.artwork.snapshot.slots[slot];
+      if (assets) slots[slot] = assets.map(({ paint }) => paint);
+    }
+    return Object.keys(slots).length ? { theme, slots } : undefined;
+  }
+
+  private builtinArtworkFile(choice: EffectiveConfig["interfaceTheme"]): string | undefined {
+    return typeof choice === "string" && this.deps.builtinThemes?.has(choice)
+      ? `builtin/${choice}`
+      : undefined;
+  }
+
+  private refreshBuiltinArtwork(choice: EffectiveConfig["interfaceTheme"]): void {
+    const file = this.builtinArtworkFile(choice);
+    if (file && typeof choice === "string")
+      this.refreshActiveArt(file, this.deps.builtinThemes?.get(choice));
+  }
+
   activeThemeImage(id: string): Uint8Array | undefined {
     const theme = this.displayedTheme();
-    if (!isUserThemeId(theme) || this.artwork?.file !== `themes/${theme.slice(5)}`)
-      return undefined;
+    const file = isUserThemeId(theme) ? `themes/${theme.slice(5)}` : this.builtinArtworkFile(theme);
+    if (!this.artwork || this.artwork.file !== file) return undefined;
     const assets = this.artwork.snapshot.slots;
     for (const slot of themeBitmapSlots) {
       const asset = assets[slot]?.find(({ paint }) => paint.id === id);
@@ -870,12 +899,18 @@ export class ConfigService {
         ? this.appliedThemes.get(`themes/${displayed.slice(5)}`)
         : undefined;
     this.cancelArtworkRequest();
-    const file = isUserThemeId(next) ? `themes/${next.slice(5)}` : undefined;
-    const parsed = file ? this.appliedThemes.get(file)?.parsed : undefined;
+    const file = isUserThemeId(next) ? `themes/${next.slice(5)}` : this.builtinArtworkFile(next);
+    const builtin = file?.startsWith("builtin/");
+    const parsed =
+      builtin && typeof next === "string"
+        ? this.deps.builtinThemes?.get(next)
+        : file
+          ? this.appliedThemes.get(file)?.parsed
+          : undefined;
     this.artworkSwitch =
       this.started &&
       !this.deferThemeDecoding &&
-      this.deps.loadThemeBitmaps &&
+      (builtin ? this.deps.loadBuiltinThemeBitmaps : this.deps.loadThemeBitmaps) &&
       next !== displayed &&
       parsed?.kind === "theme" &&
       parsed.images
@@ -890,7 +925,13 @@ export class ConfigService {
     parsed = (this.heldThemes.get(file)?.proposal ?? this.appliedThemes.get(file))?.parsed,
     refreshFiles = false,
   ): void {
-    if (this.closed || this.deferThemeDecoding || !this.isActiveTheme(file)) return;
+    const choice = effective(this.deps.defaults, this.applied.values).interfaceTheme;
+    if (
+      this.closed ||
+      this.deferThemeDecoding ||
+      !(this.isActiveTheme(file) || this.builtinArtworkFile(choice) === file)
+    )
+      return;
     if (parsed?.kind !== "theme" || !parsed.images) {
       this.clearArtwork();
       return;
@@ -909,16 +950,19 @@ export class ConfigService {
 
   private async loadArtwork(): Promise<void> {
     const request = this.artworkRequest;
-    if (this.closed || !request || this.artworkJob || !this.deps.loadThemeBitmaps) return;
+    if (this.closed || !request || this.artworkJob) return;
     const { file, parsed } = request;
+    const builtin = file.startsWith("builtin/");
+    const load = builtin ? this.deps.loadBuiltinThemeBitmaps : this.deps.loadThemeBitmaps;
+    if (!load) return;
     const controller = new AbortController();
     this.artworkJob = { request, controller };
     try {
       const previous = this.artwork?.file === file ? this.artwork.snapshot : undefined;
       let snapshot: ThemeBitmapSnapshot | undefined;
       try {
-        snapshot = await this.deps.loadThemeBitmaps(
-          file.slice(7),
+        snapshot = await load(
+          file.slice(builtin ? "builtin/".length : "themes/".length),
           parsed,
           previous,
           controller.signal,

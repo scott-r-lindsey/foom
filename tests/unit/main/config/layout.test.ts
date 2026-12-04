@@ -150,6 +150,10 @@ test("the settings schema and runtime parser agree on user theme IDs", () => {
     }
     const choices = themeRecord(properties[key], "$")["anyOf"];
     if (!Array.isArray(choices)) throw new Error("Expected theme choices");
+    const named = themeRecord(choices[0], "$");
+    const ids = named["enum"];
+    if (!Array.isArray(ids)) throw new Error("Expected named themes");
+    named["enum"] = ids.filter((id: unknown) => id !== "machinist" && id !== "risograph");
     themeRecord(choices[1], "$")["pattern"] = "^user:[\\p{L}\\p{N}_-][\\p{L}\\p{N} ._-]{0,99}$";
   }
   expect(refreshable(file, Buffer.from(`${JSON.stringify(schema, null, 2)}\n`))).toBe(true);

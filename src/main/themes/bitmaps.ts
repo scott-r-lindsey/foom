@@ -2,8 +2,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { inspectThemeFolder, readThemeFile, themeDirectoryIdentity } from "../theme-directory";
 import { dirname, join } from "node:path";
+import { readableArtwork } from "../image-decode-contrast";
 import { IMAGE_BYTES } from "../../shared/image-paste";
-import { colorDistance } from "../../shared/theme-colors";
+import { colorDistance, mixThemeColors } from "../../shared/theme-colors";
 import { ImageDecodeRejection, themeBitmapSlots } from "../../shared/theme-bitmaps";
 import {
   ThemeValidationError,
@@ -13,10 +14,12 @@ import {
 import type {
   DecodedThemeBitmap,
   ThemeBitmapAsset,
+  ThemeBitmapSlot,
   ThemeBitmapSnapshot,
   ThemeBitmapStyle,
   ThemeBitmapWarningSource,
 } from "../../shared/theme-bitmap";
+import type { InterfaceTheme } from "../../shared/interface-theme";
 import type { ParsedThemeFile, ThemeDiagnostic } from "../../shared/theme-file";
 
 interface BitmapPiece {
@@ -55,6 +58,32 @@ function bitmapDigest(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+function contrastPaints(theme: InterfaceTheme, slot: ThemeBitmapSlot) {
+  const { colors, areas } = theme;
+  if (slot === "sidebar") return undefined;
+  if (slot === "tile-header") {
+    const header = { ...colors, ...(areas?.["tile-headers"] ?? areas?.tiles ?? areas?.board) };
+    const focus = mixThemeColors(header.surface, header.highlight ?? header.accent, 0.1);
+    const arrival = mixThemeColors(header.surface, header.accent, 0.22);
+    return [
+      { background: header.surface, ink: header.muted },
+      { background: focus, ink: header.ink },
+      { background: arrival, ink: header.ink },
+      { background: arrival, ink: header.muted },
+    ];
+  }
+  const board = { ...colors, ...areas?.board };
+  const backgrounds = [board.bg];
+  for (const [index, [color]] of (board.gradient?.stops ?? []).entries()) {
+    backgrounds.push(color);
+    const next = board.gradient?.stops[index + 1]?.[0];
+    if (next)
+      for (const fraction of [0.25, 0.5, 0.75])
+        backgrounds.push(mixThemeColors(color, next, fraction));
+  }
+  return backgrounds.map((background) => ({ background, ink: board.muted }));
+}
+
 export class ThemeBitmaps {
   private readonly cancel = new AbortController();
   private readonly decoded = new Map<string, Promise<DecodedThemeBitmap> | number>();
@@ -66,6 +95,19 @@ export class ThemeBitmaps {
       signal: AbortSignal,
     ) => Promise<DecodedThemeBitmap>,
   ) {}
+
+  async loadBuiltin(
+    folder: string,
+    parsed: Extract<ParsedThemeFile, { kind: "theme" }>,
+    previous?: ThemeBitmapSnapshot,
+    signal?: AbortSignal,
+  ): Promise<ThemeBitmapSnapshot> {
+    const snapshot = await this.load(folder, parsed, previous, signal);
+    const diagnostic = snapshot.diagnostics[0];
+    if (diagnostic)
+      throw new ThemeValidationError(`${diagnostic.path} (${diagnostic.file})`, diagnostic.reason);
+    return snapshot;
+  }
 
   async load(
     folder: string,
@@ -99,6 +141,7 @@ export class ThemeBitmaps {
           ? [areas?.board, areas?.tiles, areas?.["tile-headers"]]
           : [slot === "tile-header" ? headerArea : areas?.sidebar];
       const palettes = [globalColors, ...overrides.map((area) => ({ ...globalColors, ...area }))];
+      const paints = contrastPaints(parsed.theme, slot);
       const assets: BitmapPiece[] = [];
       for (const { file, ...style } of pieces) {
         signal.throwIfAborted();
@@ -131,12 +174,12 @@ export class ThemeBitmaps {
             ),
           )
         ) {
-          const warning = {
-            file,
-            path,
-            reason: "image-status-color",
-            severity: "warning",
-          } as const;
+          warn("image-status-color");
+        }
+        if (paints && !readableArtwork(bitmap.sample, { opacity: style.opacity, paints }))
+          warn("image-contrast");
+        function warn(reason: "image-status-color" | "image-contrast") {
+          const warning = { file, path, reason, severity: "warning" } as const;
           diagnostics.push(warning);
           warningSources.push({ file, digest: source, warning });
         }

@@ -50,6 +50,11 @@ function validBitmap(value: unknown): value is DecodedThemeBitmap {
     value !== null &&
     "png" in value &&
     validPng(value.png) &&
+    "sample" in value &&
+    value.sample instanceof Uint8Array &&
+    value.sample.length > 0 &&
+    value.sample.length <= 64 * 64 * 4 &&
+    value.sample.length % 4 === 0 &&
     "colors" in value &&
     Array.isArray(value.colors) &&
     value.colors.length <= 3 &&

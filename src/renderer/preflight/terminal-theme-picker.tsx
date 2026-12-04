@@ -14,6 +14,8 @@ import {
   ansiNames,
   resolveTerminalTheme,
   terminalThemeOptions,
+  terminalChoiceForInterface,
+  terminalDefaultName,
 } from "../../shared/terminal-themes";
 import type { Settings, SettingsPatch } from "../../shared/setup";
 
@@ -31,7 +33,14 @@ export function TerminalThemePicker({
   const dark = useDarkAppearance();
   const interfaceDark =
     resolveInterfaceTheme(settings.interfaceTheme, dark, catalog).base === "dark";
-  const theme = resolveTerminalTheme(settings.terminalTheme, interfaceDark, catalog);
+  const choice = terminalChoiceForInterface(
+    settings.terminalTheme,
+    settings.interfaceTheme,
+    dark,
+    catalog,
+  );
+  const theme = resolveTerminalTheme(choice, interfaceDark);
+  const defaultName = terminalDefaultName(settings.interfaceTheme, dark, catalog);
   return (
     <div className="terminal-theme-settings">
       <div className="terminal-theme-picker-column">
@@ -40,9 +49,7 @@ export function TerminalThemePicker({
           selected={typeof settings.terminalTheme === "string" ? settings.terminalTheme : ""}
           choices={[
             ...terminalThemeOptions.map((entry) =>
-              entry.id === "follow"
-                ? { ...entry, name: `Default · Foom ${interfaceDark ? "Dark" : "Light"}` }
-                : entry,
+              entry.id === "follow" ? { ...entry, name: `Default · ${defaultName}` } : entry,
             ),
             ...(catalog?.terminal ?? []).map((entry) => ({
               id: entry.id,

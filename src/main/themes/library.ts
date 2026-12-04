@@ -110,6 +110,7 @@ export class ThemeLibrary {
   private readonly watchers?: ThemeDirectoryWatchers;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
+  private readonly builtinBitmaps: (() => ActiveThemeBitmaps | undefined) | undefined;
   constructor(
     private readonly root: string,
     private readonly changed: () => void = () => {},
@@ -128,8 +129,12 @@ export class ThemeLibrary {
           theme: ThemeCatalog["interface"][number]["theme"] | undefined;
         }
       | undefined,
-    { watchFiles = true }: { watchFiles?: boolean } = {},
+    {
+      watchFiles = true,
+      builtinBitmaps,
+    }: { watchFiles?: boolean; builtinBitmaps?: () => ActiveThemeBitmaps | undefined } = {},
   ) {
+    this.builtinBitmaps = builtinBitmaps;
     if (watchFiles)
       this.watchers = new ThemeDirectoryWatchers(() => {
         this.filesChanged();
@@ -141,8 +146,14 @@ export class ThemeLibrary {
   snapshot(): ThemeCatalog {
     const { imageErrors, interfaceFiles, refusedInterfaceFolders, ...catalog } = this.catalog;
     const active = this.activePalette?.();
-    if (!active || catalog.errors.some((entry) => entry.kind === "theme" && entry.folder))
-      return structuredClone({ ...catalog, errors: [...catalog.errors, ...imageErrors] });
+    if (!active || catalog.errors.some((entry) => entry.kind === "theme" && entry.folder)) {
+      const activeBitmaps = this.builtinBitmaps?.();
+      return structuredClone({
+        ...catalog,
+        errors: [...catalog.errors, ...imageErrors],
+        ...(activeBitmaps && { activeBitmaps }),
+      });
+    }
     // The independent catalog reload may still have an older inactive palette.
     // Always substitute the snapshot approved for the active selection.
     const entries = [...catalog.interface];

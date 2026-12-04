@@ -1,0 +1,158 @@
+import type { InterfaceTheme } from "./interface-theme";
+
+export const builtinThemePackages = {
+  machinist: {
+    theme: {
+      version: 2,
+      name: "Machinist",
+      base: "dark",
+      colors: {
+        attention: "#ffb23e",
+        "attention-ink": "#ffb23e",
+        done: "#6fe0a3",
+        "done-ink": "#6fe0a3",
+        failed: "#ff4a93",
+        "failed-ink": "#ff4a93",
+        hole: "#06050b",
+        "space-ink": "#f4efff",
+        bg: "#0e1114",
+        surface: "#161a1f",
+        line: "#2f3740",
+        ink: "#e8edf2",
+        muted: "#9aa5b1",
+        accent: "#a08cff",
+        "accent-deep": "#6f55e0",
+        highlight: "#b4cde4",
+        "highlight-deep": "#5d7a96",
+        "badge-label-fill": "#353d48",
+        "badge-label-ink": "#e8edf2",
+        "badge-fill": "#1f252c",
+        "badge-ink": "#e8edf2",
+      },
+      areas: {
+        titlebar: {
+          bg: "#1c2128",
+          gradient: {
+            angle: 180,
+            stops: [
+              ["#20262d", 0],
+              ["#191e24", 55],
+              ["#14181d", 100],
+            ],
+          },
+        },
+        "tile-headers": {
+          bg: "#1d2229",
+          surface: "#232931",
+          muted: "#c5d0db",
+        },
+        sidebar: {
+          bg: "#111418",
+        },
+      },
+      shape: {
+        radius: 3,
+        "panel-radius": 4,
+        border: 1,
+        shadow: 0.6,
+      },
+      type: {
+        family: "geist",
+        scale: 1,
+        weight: 450,
+        "strong-weight": 650,
+      },
+      terminalPalette: "machinist",
+    },
+    images: {
+      empty: {
+        fit: "none",
+        opacity: 0.42,
+        size: 82,
+        anchor: "bottom-right",
+        files: ["empty.png"],
+      },
+      sidebar: {
+        fit: "cover",
+        opacity: 0.35,
+        anchor: "bottom",
+        files: ["sidebar.png"],
+      },
+      "tile-header": {
+        fit: "cover",
+        opacity: 0.28,
+        anchor: "center",
+        files: ["tile-header-1.png", "tile-header-2.png", "tile-header-3.png", "tile-header-4.png"],
+      },
+    },
+  },
+  risograph: {
+    theme: {
+      version: 2,
+      name: "Risograph",
+      base: "light",
+      colors: {
+        attention: "#d98200",
+        "attention-ink": "#8c5000",
+        done: "#13804a",
+        "done-ink": "#0e6b3c",
+        failed: "#d6166e",
+        "failed-ink": "#b0105a",
+        hole: "#06050b",
+        "space-ink": "#f4efff",
+        bg: "#f1f1e8",
+        surface: "#e7e7da",
+        line: "#cfcfbf",
+        ink: "#1b1d3a",
+        muted: "#53577a",
+        accent: "#5a2fd6",
+        "accent-deep": "#3c1aa0",
+        highlight: "#00669f",
+        "highlight-deep": "#00838a",
+        "badge-label-fill": "#2c2f55",
+        "badge-label-ink": "#f1f1e8",
+        "badge-fill": "#d9d9c8",
+        "badge-ink": "#1b1d3a",
+      },
+      areas: {
+        "tile-headers": {
+          bg: "#e0e0d0",
+          surface: "#e0e0d0",
+          muted: "#3b405f",
+        },
+      },
+      shape: {
+        radius: 0,
+        "panel-radius": 0,
+        border: 1,
+        shadow: 0,
+      },
+      type: {
+        family: "geist",
+        scale: 1,
+        weight: 500,
+        "strong-weight": 700,
+      },
+      terminalPalette: "risograph",
+    },
+    images: {
+      empty: {
+        fit: "contain",
+        opacity: 0.5,
+        files: ["empty-1.png", "empty-2.png", "empty-3.png", "empty-4.png", "empty-5.png"],
+      },
+      sidebar: {
+        fit: "contain",
+        opacity: 0.43,
+        anchor: "bottom",
+        files: ["sidebar.png"],
+      },
+      "tile-header": {
+        fit: "cover",
+        opacity: 0.2,
+        anchor: "center",
+        files: ["tile-header.png"],
+      },
+    },
+  },
+} as const satisfies Record<string, { theme: InterfaceTheme; images: unknown }>;

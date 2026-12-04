@@ -1,3 +1,5 @@
+import { resolveInterfaceTheme } from "./interface-themes";
+import type { InterfaceThemeChoice } from "./interface-theme";
 import type { ThemeCatalog } from "./theme-file";
 import { isUserThemeId } from "./theme-validation";
 import type { TerminalTheme, TerminalThemeChoice, TerminalThemeId } from "./terminal-theme";
@@ -85,6 +87,50 @@ export const terminalThemes: Readonly<Record<Exclude<TerminalThemeId, "follow">,
     cursor: "#586e75",
     selectionBackground: "#eee8d5",
   },
+  risograph: {
+    foreground: "#1b1d3a",
+    background: "#f4f4ec",
+    cursor: "#5a2fd6",
+    selectionBackground: "#6c6f8c",
+    black: "#1b1d3a",
+    red: "#c0392b",
+    green: "#1d7a4a",
+    yellow: "#7a6a00",
+    blue: "#0060a8",
+    magenta: "#6a3fc8",
+    cyan: "#00777f",
+    white: "#c9c9bb",
+    brightBlack: "#6c6f8c",
+    brightRed: "#a8261a",
+    brightGreen: "#13663b",
+    brightYellow: "#5e5200",
+    brightBlue: "#004c86",
+    brightMagenta: "#5225b0",
+    brightCyan: "#005f66",
+    brightWhite: "#e7e7da",
+  },
+  machinist: {
+    foreground: "#d5dde5",
+    background: "#0f1215",
+    cursor: "#a08cff",
+    selectionBackground: "#55606c",
+    black: "#1b2026",
+    red: "#e8706a",
+    green: "#86c991",
+    yellow: "#d9c78a",
+    blue: "#78a7de",
+    magenta: "#b99aea",
+    cyan: "#72c7cc",
+    white: "#c3ccd6",
+    brightBlack: "#55606c",
+    brightRed: "#ff9590",
+    brightGreen: "#aee8b5",
+    brightYellow: "#efe0ad",
+    brightBlue: "#a3c7f2",
+    brightMagenta: "#d5bfff",
+    brightCyan: "#a2e6e8",
+    brightWhite: "#f2f6fa",
+  },
   dracula: {
     foreground: "#f8f8f2",
     background: "#282a36",
@@ -115,6 +161,8 @@ export const terminalThemeOptions: readonly { id: TerminalThemeId; name: string 
   { id: "solarized-light", name: "Solarized Light" },
   { id: "solarized-dark", name: "Solarized Dark" },
   { id: "dracula", name: "Dracula" },
+  { id: "machinist", name: "Machinist Terminal" },
+  { id: "risograph", name: "Risograph Terminal" },
 ];
 const keys = ["foreground", "background", "cursor", "selectionBackground", ...ansiNames] as const;
 export function isTerminalTheme(value: unknown): value is TerminalTheme {
@@ -149,4 +197,34 @@ export function resolveTerminalTheme(
       terminalThemes[dark ? "foom-dark" : "foom-light"]
     );
   return terminalThemes[choice === "follow" ? (dark ? "foom-dark" : "foom-light") : choice];
+}
+
+/** Preserve live native appearance following when there is no available companion. */
+export function terminalChoiceForInterface(
+  terminal: TerminalThemeChoice,
+  choice: InterfaceThemeChoice,
+  dark: boolean,
+  catalog?: ThemeCatalog,
+): TerminalThemeChoice {
+  const selected =
+    terminal === "follow"
+      ? (resolveInterfaceTheme(choice, dark, catalog).terminalPalette ?? "follow")
+      : terminal;
+  if (isUserThemeId(selected))
+    return catalog?.terminal.find(({ id }) => id === selected)?.theme ?? "follow";
+  return selected;
+}
+
+export function terminalDefaultName(
+  choice: InterfaceThemeChoice,
+  dark: boolean,
+  catalog?: ThemeCatalog,
+): string {
+  const theme = resolveInterfaceTheme(choice, dark, catalog);
+  const companion = theme.terminalPalette;
+  return (
+    terminalThemeOptions.find(({ id }) => id === companion)?.name ??
+    catalog?.terminal.find(({ id }) => id === companion)?.name ??
+    (theme.base === "dark" ? "Foom Dark" : "Foom Light")
+  );
 }

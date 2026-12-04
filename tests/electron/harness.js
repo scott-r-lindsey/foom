@@ -1061,10 +1061,11 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
   await page.locator(".board-row[data-kind='shell']").waitFor();
   await expect(page.locator(".tile-startup")).toHaveCount(0);
   // Report startup errors directly instead of timing out on a permanently disabled control.
+  const occupiedStatus = page.locator(".terminal-tile[data-empty=false] .tile-status");
   await expect
-    .poll(() => page.locator(".tile-status").textContent(), { timeout: deadline(10000) })
+    .poll(() => occupiedStatus.textContent(), { timeout: deadline(10000) })
     .not.toBe("Starting shell…");
-  assert.doesNotMatch(await page.locator(".tile-status").textContent(), /Unable|failed/);
+  assert.doesNotMatch(await occupiedStatus.textContent(), /Unable|failed/);
   assert.equal(
     (await page.evaluate(() => window.desktop.workspace())).terminals[0].exited,
     false,
@@ -1080,7 +1081,9 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
     // Use the board's keyboard action for setup; pointer clicks wait for layout
     // stability and can stall during the first window's startup on a CI display.
     await page.locator(".board-row[data-kind='shell']").press("Enter");
-    await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+    await expect(
+      page.locator(".terminal-tile[data-empty=false] .xterm-helper-textarea"),
+    ).toBeFocused();
   }
   return ready();
 }

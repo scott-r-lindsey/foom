@@ -3,9 +3,8 @@ import { terminalLinks } from "./link-interaction";
 import { TerminalInputOrder } from "./input-order";
 import { copyOnSelect } from "./copy-on-select";
 import { terminalFontStack, TERMINAL_FONT_FALLBACK } from "../../shared/terminal-fonts";
-import { isUserThemeId } from "../../shared/theme-validation";
 import type { SetupState } from "../../shared/setup";
-import { resolveTerminalTheme } from "../../shared/terminal-themes";
+import { resolveTerminalTheme, terminalChoiceForInterface } from "../../shared/terminal-themes";
 import type { TerminalThemeChoice } from "../../shared/terminal-theme";
 import { alternateScroll } from "./alternate-scroll";
 import { suppressTrackedMiddleClick, emulateMiddleClickPaste } from "./middle-click";
@@ -383,10 +382,12 @@ export function createShell(
     updateTheme();
   };
   const selectedTheme = (state: SetupState): TerminalThemeChoice =>
-    isUserThemeId(state.settings.terminalTheme)
-      ? (state.themes?.terminal.find((entry) => entry.id === state.settings.terminalTheme)?.theme ??
-        "follow")
-      : state.settings.terminalTheme;
+    terminalChoiceForInterface(
+      state.settings.terminalTheme,
+      state.settings.interfaceTheme,
+      colors.matches,
+      state.themes,
+    );
   const offSetup = window.desktop.onSetupChange((state) => {
     settingsChanged = true;
     selectionCopyEnabled = state.settings.copyOnSelect;

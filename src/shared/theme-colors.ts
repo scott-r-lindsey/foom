@@ -1,5 +1,5 @@
 /** sRGB colors are validated before conversion. WCAG 2.2 relative luminance. */
-function rgb(color: string): [number, number, number] {
+export function rgb(color: string): [number, number, number] {
   return [
     Number.parseInt(color.slice(1, 3), 16) / 255,
     Number.parseInt(color.slice(3, 5), 16) / 255,
@@ -9,13 +9,13 @@ function rgb(color: string): [number, number, number] {
 function linear(value: number): number {
   return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 }
-function luminance(color: string): number {
-  const [r, g, b] = rgb(color);
+export function rgbLuminance([r, g, b]: readonly [number, number, number]): number {
   return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
 }
 export function contrast(a: string, b: string): number {
-  const x = luminance(a),
-    y = luminance(b);
+  return luminanceContrast(rgbLuminance(rgb(a)), rgbLuminance(rgb(b)));
+}
+export function luminanceContrast(x: number, y: number): number {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 /** CIE Lab, D65 reference white; Euclidean distance is Delta E 1976. */
@@ -54,6 +54,20 @@ export function interpolatedContrast(a: string, b: string, ink: string, fraction
   const channel = (index: 0 | 1 | 2) =>
     linear(start[index] + (end[index] - start[index]) * fraction);
   const background = 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2);
-  const foreground = luminance(ink);
-  return (Math.max(background, foreground) + 0.05) / (Math.min(background, foreground) + 0.05);
+  return luminanceContrast(background, rgbLuminance(rgb(ink)));
+}
+
+export function mixThemeColors(start: string, end: string, amount: number): string {
+  const a = rgb(start);
+  const b = rgb(end);
+  return (
+    "#" +
+    ([0, 1, 2] as const)
+      .map((channel) =>
+        Math.round(255 * (a[channel] * (1 - amount) + b[channel] * amount))
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")
+  );
 }

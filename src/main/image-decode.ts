@@ -68,5 +68,5 @@ export async function decodeThemeBitmap(bytes: Uint8Array): Promise<DecodedTheme
           )
           .join(""),
     );
-  return { png, colors };
+  return { png, colors, sample };
 }

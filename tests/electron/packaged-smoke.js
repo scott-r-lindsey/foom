@@ -67,6 +67,18 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
       ? path.join(root, "Foom.app", "Contents", "Resources")
       : path.join(root, "resources");
   const archive = path.join(resources, "app.asar");
+  for (const file of [
+    "machinist/empty.png",
+    "machinist/sidebar.png",
+    "machinist/tile-header-1.png",
+    "risograph/empty-1.png",
+    "risograph/sidebar.png",
+    "risograph/tile-header.png",
+  ]) {
+    const asset = `build/theme-art/${file}`;
+    assert.equal(statFile(archive, asset).unpacked, true);
+    assert.ok(existsSync(path.join(resources, "app.asar.unpacked", asset)));
+  }
   const metadataPath = "build/build-metadata.json";
   assert.equal(statFile(archive, metadataPath).unpacked, undefined);
   const metadata = JSON.parse(extractFile(archive, metadataPath).toString("utf8"));
@@ -311,6 +323,20 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
         ),
       )
       .toContain(repository);
+    const { evaluateSettings } = require("./harness.js");
+    const setTheme = (interfaceTheme) =>
+      evaluateSettings(
+        page,
+        (theme) => window.desktop.saveSetup({ interfaceTheme: theme }),
+        interfaceTheme,
+      );
+    await setTheme("machinist");
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-theme-bitmaps",
+      "empty sidebar tile-header",
+    );
+    await setTheme("follow");
+    await expect(page.locator("html")).toHaveAttribute("data-theme-bitmaps", "");
     const { assertCliPairing, assertConfigValidation } = require("./cli-checks.js");
     const cliExecutable = path.join(
       resources,

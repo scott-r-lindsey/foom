@@ -87,9 +87,9 @@ sandboxed preload adds no runtime imports. The board CSP permits the narrow
 
 ## User interface themes version 2 (#246)
 
-User theme files accept `{ version: 2, name, base, colors, areas?, states?, shape?, type?, images? }`
+User theme files accept `{ version: 2, name, base, colors, areas?, states?, shape?, type?, images?, terminalPalette? }`
 with optional `kind: "theme"`. Legacy kind-based files and version 1 remain valid;
-built-ins retain their strict version 1 validation. Terminal themes are unchanged.
+built-ins may use either version. Terminal theme file structure is unchanged.
 The global colors and optional paired highlight colors remain required as before.
 Every nested object has exact keys, colors are opaque six-digit hex, files are at
 most 64 KiB, and no file data becomes a selector or raw CSS.
@@ -220,7 +220,7 @@ edit and preserve the last good theme. This corrects the original issue's guaran
 
 The existing preload projections validate and copy these bounded data fields on
 existing channels. No capabilities, channels, runtime imports, CSP or asset
-permissions are added. Built-ins keep strict version 1 validation.
+permissions are added. Built-in packages use the same v2 parser and reject every warning in addition to enforcing the built-in palette rules.
 
 ## Theme menus (#878)
 
@@ -229,14 +229,18 @@ owns Colors and its folder/status/errors and terminal preview. Built-ins precede
 user entries below a divider. The first-run rail shares the interface menu without
 folder controls, previews or the custom-theme hint. Default uses the existing
 `follow` ID: interface Default follows the OS live, terminal Default follows the
-resolved interface base live. See [migration](settings.md#settings-and-setup).
+resolved interface theme’s companion palette when available and its base otherwise. See [migration](settings.md#settings-and-setup).
 
 While interface Default is selected, it displays its live resolved name in both
 the closed picker and menu row: `Default · Eclipse Light` / `Default · Eclipse Dark`
 (including first run). With a fixed interface theme selected, the row reads only
 `Default`: Chromium media follows the fixed base, and Electron 44 has no independent
-OS appearance API on every platform. Terminal Colors always shows
-`Default · Foom Light` / `Default · Foom Dark`, resolved from the current interface base.
+OS appearance API on every platform. Terminal Colors shows the resolved palette name, such as `Default · Machinist Terminal`
+or `Default · Foom Light`. A v2 interface theme can set `terminalPalette` to a
+built-in terminal ID or a custom `user:<folder>` from the sibling
+`terminal-themes` catalog. Built-in packages reference built-in palettes.
+When a reference is absent or unavailable, Default uses Foom Light or Foom Dark
+from the resolved interface base. Explicit terminal choices keep their existing behavior.
 Both pickers read native appearance through a React external-store subscription
 that rechecks after installing its listener, so an update between render and
 subscription cannot leave the Default label or preview stale (#1219).
@@ -316,7 +320,13 @@ It samples the three most prevalent alpha-weighted color buckets and reports a
 warning within ΔE 40 of a relevant attention or failure color. Empty artwork
 checks the global, board, tiles and tile-header palettes. Tile-header artwork
 uses the tiles palette when no header palette is defined. An explicit
-decoder refusal is cached for identical bytes. A timeout or premature exit can
+decoder refusal is cached for identical bytes. For empty
+art and tile headers, the bitmap loader composites the decoder’s bounded sRGB samples using both
+bitmap alpha and configured opacity. It checks the lower fifth percentile of
+contrast against the effective text and background paints, including focused
+headers and sampled board gradient colors. Sampling the whole image covers
+variable crops and anchors. A contrast result below 4.5:1 produces
+`image-contrast`. A timeout or premature exit can
 retry on a later refresh after a one-second cooldown. The loader schedules no
 automatic retry.
 
@@ -339,3 +349,15 @@ for opaque IDs of active PNGs. It serves memory only, with a PNG content type
 and no caching or fetch API access. The renderer bridge projects bounded lists
 of IDs and placement values. The confirmation partition keeps its existing
 CSP and has no bitmap handler. See [theme image privacy](privacy.md#theme-bitmaps-1189).
+
+
+## Bundled artwork
+
+Machinist and Risograph ship as v2 built-ins. Seeded drawing sources live under
+`scripts/theme-art/`. The build keys rendered PNG sets by the drawing sources,
+package data, and rasterizer version. It writes them to `build/theme-art/` and
+validates every declared image through the same decode and diagnostic rules as
+user artwork. Any warning or read error fails the build. Forge bundles the PNGs
+as unpacked resources so main can use the same descriptor and identity checks.
+Only the active built-in is decoded during ordinary use. Its normalized artwork
+travels through the existing bitmap response and settings view.

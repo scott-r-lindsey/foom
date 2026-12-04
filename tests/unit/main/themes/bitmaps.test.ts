@@ -20,6 +20,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
+const transparent = Uint8Array.of(0, 0, 0, 0);
 const base = interfaceThemes["eclipse-dark"];
 const text = JSON.stringify({
   ...base,
@@ -40,7 +41,7 @@ async function fixture() {
   await mkdir(directory, { recursive: true });
   const file = join(directory, "private.png");
   const normalize = vi.fn((bytes: Uint8Array, _signal: AbortSignal) =>
-    Promise.resolve({ png: bytes, colors: [base.colors.attention] }),
+    Promise.resolve({ png: bytes, colors: [base.colors.attention], sample: transparent }),
   );
   const bitmaps = new ThemeBitmaps(dirname(directory), normalize);
   disposers.push(() => {
@@ -199,8 +200,12 @@ test("an unavailable folder omits all paint and a recovered sidebar uses its own
   await mkdir(directory, { recursive: true });
   await writeFile(file, "board");
   await writeFile(join(directory, "gone.webp"), "sidebar");
-  normalize.mockImplementationOnce((bytes) => Promise.resolve({ png: bytes, colors: [] }));
-  normalize.mockImplementationOnce((bytes) => Promise.resolve({ png: bytes, colors: ["#00ffee"] }));
+  normalize.mockImplementationOnce((bytes) =>
+    Promise.resolve({ png: bytes, colors: [], sample: transparent }),
+  );
+  normalize.mockImplementationOnce((bytes) =>
+    Promise.resolve({ png: bytes, colors: ["#00ffee"], sample: transparent }),
+  );
   const snapshot = await bitmaps.load("sample", {
     ...parsed,
     theme: { ...base, areas: { sidebar: { failed: "#00ffee" } } },
@@ -221,7 +226,9 @@ test("tile header warnings follow the effective status palette", async () => {
   const { file, bitmaps, normalize } = await fixture();
   await writeFile(file, "header");
   const attention = "#00ff00";
-  normalize.mockImplementationOnce((bytes) => Promise.resolve({ png: bytes, colors: [attention] }));
+  normalize.mockImplementationOnce((bytes) =>
+    Promise.resolve({ png: bytes, colors: [attention], sample: transparent }),
+  );
   const load = (areas: typeof base.areas) =>
     bitmaps.load("sample", {
       ...parsed,
@@ -247,7 +254,11 @@ test.each(["empty", "gutter"])(
     const { file, bitmaps, normalize } = await fixture();
     await writeFile(file, "green artwork");
     const attention = "#00ff00";
-    normalize.mockResolvedValueOnce({ png: Uint8Array.of(1), colors: [attention] });
+    normalize.mockResolvedValueOnce({
+      png: Uint8Array.of(1),
+      colors: [attention],
+      sample: transparent,
+    });
     const warning = {
       file: "private.png",
       path: "$.images.empty",
@@ -401,4 +412,81 @@ test("two theme folders can use identical image filenames with distinct bytes", 
   const other = await bitmaps.load("other", parsed);
   expect(Buffer.from(first.slots.empty?.[0]?.png ?? []).toString()).toBe("first theme artwork");
   expect(Buffer.from(other.slots.empty?.[0]?.png ?? []).toString()).toBe("second theme artwork");
+});
+
+test("custom artwork can warn while a built-in package rejects every bitmap diagnostic", async () => {
+  const { file, bitmaps } = await fixture();
+  await writeFile(file, "fixture pixels");
+  const header = parseThemeFile(
+    JSON.stringify({
+      ...base,
+      version: 2,
+      images: { "tile-header": { file: "private.png", opacity: 0.6 } },
+    }),
+    "theme",
+  );
+  if (header.kind !== "theme") throw Error("fixture");
+  await expect(bitmaps.loadBuiltin("sample", header)).rejects.toThrow("image-status-color");
+
+  const unreadable = new ThemeBitmaps(dirname(dirname(file)), (png) =>
+    Promise.resolve({ png, colors: [], sample: Uint8Array.of(255, 255, 255, 255) }),
+  );
+  disposers.push(() => {
+    unreadable.dispose();
+  });
+  const result = await unreadable.load("sample", header);
+  expect(result.diagnostics).toEqual([
+    {
+      file: "private.png",
+      path: "$.images.tile-header",
+      severity: "warning",
+      reason: "image-contrast",
+    },
+  ]);
+  expect(result.slots["tile-header"]).toHaveLength(1);
+  await expect(unreadable.loadBuiltin("sample", header)).rejects.toThrow("image-contrast");
+});
+
+test("empty artwork checks contrast over a board gradient", async () => {
+  const { file } = await fixture();
+  await writeFile(file, "fixture pixels");
+  const bitmaps = new ThemeBitmaps(dirname(dirname(file)), (png) =>
+    Promise.resolve({ png, colors: [], sample: Uint8Array.of(255, 255, 255, 255) }),
+  );
+  disposers.push(() => {
+    bitmaps.dispose();
+  });
+  const load = (opacity: number) => {
+    const theme = parseThemeFile(
+      JSON.stringify({
+        ...base,
+        version: 2,
+        areas: {
+          board: {
+            bg: "#05040a",
+            gradient: {
+              angle: 0,
+              stops: [
+                ["#05040a", 0],
+                ["#100b1c", 100],
+              ],
+            },
+          },
+        },
+        images: { empty: { file: "private.png", opacity } },
+      }),
+      "theme",
+    );
+    if (theme.kind !== "theme") throw Error("fixture");
+    return bitmaps.load("sample", theme);
+  };
+  expect((await load(0.6)).diagnostics).toEqual([
+    {
+      file: "private.png",
+      path: "$.images.empty",
+      reason: "image-contrast",
+      severity: "warning",
+    },
+  ]);
+  expect((await load(0.05)).diagnostics).toEqual([]);
 });

@@ -25,7 +25,9 @@ import type { DialogContent } from "../../shared/confirmation";
 import { interfaceThemeSource, resolveInterfaceTheme } from "../../shared/interface-themes";
 import { builtinAgent } from "../../shared/providers/catalog";
 import type { Settings } from "../../shared/setup";
-import { isUserThemeId } from "../../shared/theme-validation";
+import { builtinThemePackages } from "../../shared/builtin-theme-packages";
+import { parseBuiltinThemePackage } from "../../shared/theme-files";
+import { terminalChoiceForInterface } from "../../shared/terminal-themes";
 import { invalidateLoginPath, loginPath } from "../agents/agents";
 import { bypassConsentIdentity } from "../agents/default-arguments";
 import { providerRevision, replaceConfigProviders } from "../agents/providers/registry";
@@ -130,9 +132,12 @@ export function runApplication() {
   function applyTerminalThemeSettings(next: Settings = settings.get()) {
     const catalog = themes.snapshot();
     terminals.setTheme(
-      isUserThemeId(next.terminalTheme)
-        ? (catalog.terminal.find((entry) => entry.id === next.terminalTheme)?.theme ?? "follow")
-        : next.terminalTheme,
+      terminalChoiceForInterface(
+        next.terminalTheme,
+        next.interfaceTheme,
+        nativeTheme.shouldUseDarkColors,
+        catalog,
+      ),
     );
   }
   function themesChanged() {
@@ -779,7 +784,18 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
   );
   addTailSecrets(wiring.environment.redactions());
   const bitmaps = new ThemeBitmaps(path.join(wiring.configRoot, "themes"), normalizeThemeBitmap);
+  const bundledBitmaps = new ThemeBitmaps(
+    path.join(app.getAppPath() + (app.isPackaged ? ".unpacked" : ""), "build", "theme-art"),
+    normalizeThemeBitmap,
+  );
+  const builtinThemes = new Map(
+    Object.entries(builtinThemePackages).map(([id, { theme, images }]) => [
+      id,
+      parseBuiltinThemePackage({ ...theme, images }),
+    ]),
+  );
   wiring.config = new ConfigService({
+    builtinThemes,
     root: wiring.configRoot,
     defaults: configPart(DEFAULT_SETTINGS),
     apply: (values) => {
@@ -836,6 +852,11 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
     onActiveThemeChanged: wiring.themesChanged,
     loadThemeBitmaps: (folder, parsed, previous, signal) =>
       bitmaps.load(folder, parsed, previous, signal),
+    loadBuiltinThemeBitmaps: (folder, parsed, previous, signal) =>
+      bundledBitmaps.loadBuiltin(folder, parsed, previous, signal).catch((error: unknown) => {
+        if (!signal.aborted) console.error("Bundled theme artwork refused", folder, error);
+        throw error;
+      }),
     verifyArtworkWarnings: (folder, sources) => bitmaps.verifyWarnings(folder, sources),
     onArtworkWarningsChanged: () => {
       void wiring.themes.reload();
@@ -850,11 +871,12 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
     wiring.themesChanged,
     (file, text, theme) => wiring.config.reviewTheme(file, text, theme),
     () => wiring.config.activePalette(),
-    { watchFiles: false },
+    { watchFiles: false, builtinBitmaps: () => wiring.config.activeBuiltinBitmaps() },
   );
   wiring.disposeThemes = () => {
     wiring.themes.dispose();
     bitmaps.dispose();
+    bundledBitmaps.dispose();
   };
   try {
     // Include the old window scale only in no-clobber initial creation. Never

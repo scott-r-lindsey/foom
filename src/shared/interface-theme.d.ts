@@ -1,3 +1,4 @@
+import type { TerminalThemeId } from "./terminal-theme";
 import type { UserThemeId } from "./theme-file";
 /** Every color token. User typography can select only bundled or system stacks. */
 export type InterfaceColor =
@@ -22,6 +23,7 @@ export type InterfaceColor =
   | "badge-ink";
 export interface InterfaceTheme {
   version: 1 | 2;
+  terminalPalette?: Exclude<TerminalThemeId, "follow"> | UserThemeId;
   areas?: Partial<Record<InterfaceArea, InterfaceAreaTheme>>;
   states?: Partial<Record<InterfaceState, string>>;
   type?: InterfaceTypography;
@@ -39,7 +41,9 @@ export type InterfaceThemeId =
   | "deep-field"
   | "moonlight"
   | "graphite"
-  | "midnight-indigo";
+  | "midnight-indigo"
+  | "machinist"
+  | "risograph";
 /** The stored follow ID is shown as Default and follows OS appearance live. */
 export type InterfaceThemeChoice = "follow" | InterfaceThemeId | UserThemeId | InterfaceTheme;
 
