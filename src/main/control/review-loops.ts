@@ -266,6 +266,7 @@ export class ReviewLoops {
 
   private clearDeadline(loop: ReviewLoop): void {
     clearTimeout(loop.deadline?.timer);
+    loop.deadline?.cancelCheckWait?.();
     delete loop.deadline;
   }
 
@@ -308,8 +309,18 @@ export class ReviewLoops {
     ) {
       this.finish(loop, "checks not green");
     } else {
-      // The tracker retries unavailable and pending observations on its own cadence.
       this.waitUntil(loop, `checks:${String(seq)}`, ATTENTION_STALL_MS, "checks not green");
+      const deadline = loop.deadline;
+      // An unchanged green result can settle a refresh without changing the
+      // displayed PR. Resume this loop from the sample itself.
+      if (!checks && deadline && !deadline.cancelCheckWait) {
+        const cancel = this.host.waitForChecks?.(loop.state.authorId, () => {
+          if (loop.deadline !== deadline) return;
+          delete deadline.cancelCheckWait;
+          this.syncLoop(loop);
+        });
+        if (cancel) deadline.cancelCheckWait = cancel;
+      }
     }
     return undefined;
   }

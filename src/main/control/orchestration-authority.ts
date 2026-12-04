@@ -145,6 +145,10 @@ export class OrchestrationAuthority {
               : this.pullRequest(row);
           return undefined;
         },
+        waitForChecks: (id, settled) => {
+          const row = host.terminals().find((row) => row.id === id);
+          return row && host.forge?.waitForRead?.(row.repository, row.worktree, -1, settled);
+        },
         refreshChecks: (id) => {
           const row = host.terminals().find((row) => row.id === id);
           if (row) host.forge?.recheck?.(row.worktree);

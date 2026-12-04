@@ -31,7 +31,7 @@ interface Entry extends ForgeWorktree {
   sampledRefresh: number;
   observation: number;
   decisionSuperseded?: true;
-  readonly observationWaiters: Map<symbol, number>;
+  readonly observationWaiters: Map<symbol, { after: number; settled?: () => void }>;
   followUp?: boolean;
   batchLimit?: number;
   batchOutputLimited?: true;
@@ -572,12 +572,12 @@ export class ForgeTracking {
   }
 
   /** Register local interest only; never schedules a read. Cancellation is idempotent. */
-  waitForRead(repository: string, path: string, after: number): () => void {
+  waitForRead(repository: string, path: string, after: number, settled?: () => void): () => void {
     const entry = this.entries.get(path);
     if (!entry || entry.repository !== repository || this.readSettled(repository, path, after))
       return () => {};
     const token = Symbol();
-    entry.observationWaiters.set(token, after);
+    entry.observationWaiters.set(token, { after, ...(settled ? { settled } : {}) });
     return () => {
       entry.observationWaiters.delete(token);
     };
@@ -585,10 +585,11 @@ export class ForgeTracking {
 
   private settleWaiters(entry: Entry): boolean {
     let settled = false;
-    for (const [token, after] of entry.observationWaiters) {
+    for (const [token, { after, settled: notify }] of entry.observationWaiters) {
       if (!this.readSettled(entry.repository, entry.path, after)) continue;
       entry.observationWaiters.delete(token);
       settled = true;
+      if (notify) queueMicrotask(notify);
     }
     return settled;
   }

@@ -126,6 +126,67 @@ function fixture() {
   return { ...h, snapshot, sync, launch, report };
 }
 
+it("accepts an exited reviewer's clean verdict when the unchanged green sample settles", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "review-settlement-"));
+  const h = fixture();
+  const green = {
+    number: 7,
+    headSha: "a".repeat(40),
+    state: "OPEN",
+    requiredChecks: "success",
+  } as const;
+  h.snapshot.mockResolvedValue({ head: green.headSha, digest: "initial" });
+  const lookup = vi.fn(() => Promise.resolve(green));
+  const tracker = new ForgeTracking(
+    directory,
+    () => Promise.resolve("https://github.com/o/r"),
+    // Exercise the settlement wake without any unrelated child metadata event.
+    () => {},
+    () => ({ lookup }),
+  );
+  h.host.forge.track.mockImplementation((tree: ForgeWorktree) => {
+    tracker.track(tree);
+  });
+  h.host.forge.read.mockImplementation(tracker.read.bind(tracker));
+  h.host.forge.readSettled.mockImplementation(tracker.readSettled.bind(tracker));
+  h.host.forge.waitForRead.mockImplementation(tracker.waitForRead.bind(tracker));
+  const sample = Promise.withResolvers<typeof green>();
+  try {
+    const author = await h.launch();
+    const row = h.rows.get(author);
+    if (!row) throw new Error("missing author");
+    await tracker.poll();
+    h.report(author);
+    h.exit(author);
+    await h.sync();
+    const reviewer = [...h.rows.keys()].find((id) => h.orchestration.reviews.isReviewer(id));
+    if (!reviewer) throw new Error("missing reviewer");
+
+    lookup.mockReturnValueOnce(sample.promise);
+    tracker.recheck(row.worktree);
+    expect(tracker.read(row.repository, row.worktree)).toEqual(green);
+    expect(tracker.readSettled(row.repository, row.worktree)).toBeUndefined();
+    h.report(reviewer, { verdict: "clean" });
+    h.exit(reviewer);
+    await h.sync();
+    expect(h.orchestration.reviews.view(author)?.phase).toBe("reviewing");
+
+    sample.resolve(green);
+    await tracker.poll();
+    expect(tracker.readSettled(row.repository, row.worktree)).toEqual(green);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(h.orchestration.reviews.view(author)).toMatchObject({
+      phase: "clean",
+      lastVerdict: { verdict: "clean" },
+    });
+  } finally {
+    sample.resolve(green);
+    h.orchestration.disposeUnreadChildren();
+    await tracker.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 describe("orchestration review authority and reservations", () => {
   it.each([
     [false, false],

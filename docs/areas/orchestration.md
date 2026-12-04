@@ -161,6 +161,8 @@ A fresh author done handoff requests a settled forge read. While evidence is
 missing, pending, unknown or for an older head, the loop waits up to five minutes
 for the tracker to report a current result. Confirmed red checks on the checkout
 head, a closed or different PR, or expiry escalate as `checks not green`.
+When a refresh defers a handoff or launch, the loop registers for the checkout's
+next settled sample so an unchanged check result can advance it immediately.
 A failed author handoff ends the loop even if CI later recovers. Current red
 checks matching the PR and checkout head use `checks not green`; other failures
 use `author failed`. The orchestrator can read the original handoff for context.
