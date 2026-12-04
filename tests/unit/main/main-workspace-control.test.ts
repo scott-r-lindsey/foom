@@ -82,6 +82,26 @@ test("workspace content is routed to the trusted dialog service", async () => {
   expect(mock.message).toHaveBeenCalledWith({ title: "Remove?", accept: "Remove" });
 });
 
+test("board-initiated authority stays with its board when another board is focused", async () => {
+  await start();
+  await newWindow();
+  const [requesting, focused] = mock.instances;
+  const request = mock.attachWorkspace.mock.calls[0]?.[3];
+  if (!requesting || !focused || !request) throw new Error("Missing board confirmation setup");
+  mock.window.isFocused.mockReturnValue(false);
+  focused.isFocused = vi.fn(() => true);
+  const grant = {
+    title: "Make Claude Code the Foom orchestrator?",
+    accept: "Make orchestrator",
+    approval: { kind: "Authority", origin: "Claude Code", key: "grant" },
+  } as const;
+
+  await request(grant);
+  expect(mock.confirmParent).toHaveBeenLastCalledWith(focused);
+  await request({ ...grant, userAction: true });
+  expect(mock.confirmParent).toHaveBeenLastCalledWith(requesting);
+});
+
 test("bypass defaults use a main-owned, cancel-first disclosure", async () => {
   await start();
   mock.message.mockResolvedValueOnce({ response: 0 });

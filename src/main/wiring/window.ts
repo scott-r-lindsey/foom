@@ -276,7 +276,7 @@ export async function buildWindow(
     wiring.workspace,
     (id) => wiring.terminals.owns(id) && maySeeTerminal(id),
     (content) =>
-      content.approval
+      content.approval && !content.userAction
         ? wiring.requestTrusted(
             { ...content, approval: { ...content.approval, windowId: window.id } },
             new AbortController().signal,

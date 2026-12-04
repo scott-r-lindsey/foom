@@ -14,6 +14,7 @@ const {
   FAKE_ORCHESTRATED_CLAUDE,
   assertAccessible,
   boardPage,
+  confirmationPage,
   approvalPage,
   clickApproval,
   launchApp,
@@ -115,14 +116,11 @@ for (const scenario of [
       .getByRole("button", { name: /^Actions for/ })
       .click();
     await page.getByRole("menuitem", { name: "Make orchestrator…" }).click();
-    const confirmation = await approvalPage(app);
+    const confirmation = await confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
     await expect(
       confirmation.getByText(/Close its exited children, discarding their final screens/),
     ).toBeVisible();
-    await clickApproval(
-      confirmation,
-      confirmation.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-    );
+    await confirmation.getByRole("button", { name: "Make orchestrator", exact: true }).click();
     await expect.poll(async () => (await call("whoami")).role).toBe("orchestrator");
     const mcpUrl = parent.controlUrl.replace("/control/v1", "/mcp");
     let mcpSession;
@@ -397,10 +395,8 @@ for (const scenario of [
     let close;
     if (showNewChildren) {
       await writeFile(forgeState, JSON.stringify({ pr: { state: "MERGED" }, checks: [] }));
-      // The review flow outlasts discovery's short follow-up. Request a fresh
-      // observation instead of depending on the normal two-minute poll cadence.
-      if (scenario.review)
-        await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: false }));
+      // Toggle the already-enabled setting to request a fresh forge observation.
+      await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: false }));
       await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: true }));
       await expect
         .poll(
@@ -564,11 +560,8 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
     .getByRole("button", { name: /^Actions for/ })
     .click();
   await page.getByRole("menuitem", { name: "Make orchestrator…" }).click();
-  const confirmation = await approvalPage(app);
-  await clickApproval(
-    confirmation,
-    confirmation.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-  );
+  const confirmation = await confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
+  await confirmation.getByRole("button", { name: "Make orchestrator", exact: true }).click();
   await expect.poll(async () => (await call("whoami")).role).toBe("orchestrator");
   const tree = await call("create_worktree", { branch: "child-one", idempotencyKey: "forge-tree" });
   const child = await call("launch", {

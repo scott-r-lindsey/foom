@@ -17,9 +17,10 @@ const { deadline, expect } = require("./test-policy.js");
 const {
   evaluateSettings,
   FAKE_ORCHESTRATED_CLAUDE,
+  approvalPage,
   assertAccessible,
   boardPage,
-  approvalPage,
+  captureConfirmationDesktop,
   clickApproval,
   confirmationPage,
   launchApp,
@@ -35,6 +36,10 @@ async function runOrchestratorScenario(context, cliOnly, phase) {
   // Match macOS's longer temporary paths and smaller content viewport in the
   // packaged cleanup case, including on Linux, so removal disclosures wrap.
   const compactCleanup = cliOnly && phase === "cleanup";
+  const captureGrant =
+    phase === "grant-dialog" &&
+    process.platform === "linux" &&
+    process.env.FOOM_CONFIRMATION_SCREENSHOTS === "1";
   const root = await mkdtemp(
     path.join(
       tmpdir(),
@@ -45,7 +50,10 @@ async function runOrchestratorScenario(context, cliOnly, phase) {
   );
   removeAfterApps(context, root);
   const bin = path.join(root, "bin");
-  const repo = path.join(root, "app");
+  const repo = path.join(
+    root,
+    captureGrant ? "cross-border-payments-reconciliation-platform" : "app",
+  );
   const home = path.join(root, "home");
   await mkdir(bin);
   await mkdir(repo);
@@ -214,7 +222,10 @@ process.stdout.write("FOOM_AGENT_READY`,
           },
         }
       : {}),
-    args: [`--user-data-dir=${path.join(root, "user-data")}`],
+    args: [
+      `--user-data-dir=${path.join(root, "user-data")}`,
+      ...(captureGrant ? ["--force-device-scale-factor=2"] : []),
+    ],
     env: {
       HOME: home,
       PATH: phase === "decisions" ? [bin, "/usr/bin", "/bin"].join(path.delimiter) : bin,
@@ -224,6 +235,19 @@ process.stdout.write("FOOM_AGENT_READY`,
     },
   });
   const page = await boardPage(app);
+  if (captureGrant) {
+    await sizeTileBoard(app, page, 1500, 950);
+    const native = await app.browserWindow(page);
+    try {
+      await native.evaluate((window) => window.center());
+    } finally {
+      await native.dispose();
+    }
+    await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(2);
+    await evaluateSettings(page, () =>
+      window.desktop.saveSetup({ interfaceTheme: "eclipse-dark" }),
+    );
+  }
   if (compactCleanup) {
     await app.evaluate(({ BrowserWindow }) => {
       const board = BrowserWindow.getAllWindows().find(
@@ -274,11 +298,11 @@ process.stdout.write("FOOM_AGENT_READY`,
     { repository, run: cliOnly ? "agy" : "claude" },
   );
   await waitForFixtureRecord(
-    `${credentials}.app`,
+    `${credentials}.${path.basename(repo)}`,
     [],
     AbortSignal.any([context.signal, AbortSignal.timeout(deadline(15000))]),
   );
-  const parent = await read("app");
+  const parent = await read(path.basename(repo));
   // Per-launch MCP with an environment-sourced header; no token in argv or the file.
   if (cliOnly) {
     assert.equal(parent.mcp, null);
@@ -426,12 +450,112 @@ process.stdout.write("FOOM_AGENT_READY`,
   const parentRow = page
     .locator(".session-entry")
     .filter({ has: page.locator(`[data-drag-session="${parentId}"]`) });
-  await parentRow
-    .locator(":scope > .board-row")
-    .getByRole("button", { name: /^Actions for/ })
-    .click();
-  await page.getByRole("menuitem", { name: "Make orchestrator…" }).click();
-  const confirmation = await approvalPage(app);
+  const openGrant = async (id = parentId) => {
+    await page
+      .locator(`[data-drag-session="${id}"]`)
+      .getByRole("button", { name: /^Actions for/ })
+      .click();
+    await page.getByRole("menuitem", { name: "Make orchestrator…" }).click();
+    return confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
+  };
+  if (captureGrant) {
+    const branches = [
+      "ledger/backfill-settlement-exchange-rate-adjustments",
+      "ledger/reconcile-duplicate-merchant-payout-events",
+      "risk/add-audit-trail-for-manual-transfer-reviews",
+      "payments/verify-retry-behavior-for-delayed-webhooks",
+      "payments/review-international-refund-idempotency",
+      "infra/prepare-quarter-end-reporting-database-migration",
+      "infra/validate-read-replica-failover-during-replays",
+      "support/trace-disputed-payouts-across-regions",
+    ];
+    for (const branch of branches) {
+      const worktree = path.join(root, "checkouts", branch);
+      git("worktree", "add", "-qb", branch, worktree);
+      await page.evaluate(
+        ({ repository, worktree }) =>
+          window.desktop.sidebarCommand({ kind: "launch", repository, worktree, run: "shell" }),
+        { repository, worktree },
+      );
+    }
+    await expect(page.locator(".session-entry")).toHaveCount(branches.length + 1);
+  }
+  const waitingChip = page.getByRole("button", { name: /approvals? waiting$/ });
+  if (phase === "grant-dialog") {
+    const second = await page.evaluate(async (checkout) => {
+      const confirmations = window.desktop.confirmations;
+      const armed = new Promise((resolve) => {
+        const unsubscribe = confirmations.subscribe((arm) => {
+          if (!arm) return;
+          unsubscribe();
+          resolve(arm);
+        });
+      });
+      const launch = window.desktop.sidebarCommand({
+        kind: "launch",
+        repository: checkout,
+        worktree: checkout,
+        run: "claude",
+      });
+      const arm = await Promise.race([armed, launch.then(() => null)]);
+      if (!arm) throw new Error("Shared checkout launch did not arm");
+      // Main requires a 300 ms interval between arming and confirming.
+      await new Promise((resolve) => setTimeout(resolve, 310));
+      await confirmations.confirm(arm);
+      return launch;
+    }, repository);
+    assert.ok(second?.terminalId && second.terminalId !== parentId);
+    const otherDialog = await openGrant(second.terminalId);
+    await expect(
+      otherDialog.getByText(`Claude Code · ${second.terminalId}`, { exact: true }),
+    ).toBeVisible();
+    await otherDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(otherDialog.getByRole("alertdialog")).toBeHidden();
+
+    const refused = await directCall(parent.controlToken, "make_orchestrator", {
+      id: parentId,
+      userAction: true,
+    });
+    assert.equal(refused.body.error, "forbidden");
+    const nativeBoard = await app.browserWindow(page);
+    const boardId = await nativeBoard.evaluate((window) => window.id);
+    await nativeBoard.dispose();
+    for (const dismiss of ["cancel", "close", "accept"]) {
+      const dialog = await openGrant();
+      await expect(dialog.getByText(`Claude Code · ${parentId}`, { exact: true })).toBeVisible();
+      const native = await app.browserWindow(dialog);
+      try {
+        await expect
+          .poll(() =>
+            native.evaluate((window) => ({
+              visible: window.isVisible(),
+              focused: window.isFocused(),
+              parent: window.getParentWindow()?.id,
+            })),
+          )
+          .toEqual({ visible: true, focused: true, parent: boardId });
+        await expect(waitingChip).toHaveCount(0);
+        assert.equal((await call(parent.controlToken, "whoami")).body.result?.role, "agent");
+        if (dismiss === "accept") {
+          if (captureGrant) captureConfirmationDesktop("1306-make-orchestrator");
+          await dialog.getByRole("button", { name: "Make orchestrator", exact: true }).click();
+        } else if (dismiss === "cancel") {
+          await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+        } else {
+          await native.evaluate((window) => window.close());
+        }
+        await expect.poll(() => native.evaluate((window) => window.isVisible())).toBe(false);
+      } finally {
+        await native.dispose();
+      }
+      await expect
+        .poll(async () => (await call(parent.controlToken, "whoami")).body.result?.role)
+        .toBe(dismiss === "accept" ? "orchestrator" : "agent");
+      await expect(waitingChip).toHaveCount(0);
+    }
+    return;
+  }
+  const confirmation = await openGrant();
   await expect(
     confirmation.getByRole("heading", {
       name: `Make ${cliOnly ? "Antigravity" : "Claude Code"} the Foom orchestrator?`,
@@ -458,10 +582,7 @@ process.stdout.write("FOOM_AGENT_READY`,
   await expect(confirmation.getByText(/Re-granting this tile before Foom restarts/)).toBeVisible();
   if (phase === "resume-revoked")
     await confirmation.screenshot({ path: evidencePath("1081-resume-disclosure.png") });
-  await clickApproval(
-    confirmation,
-    confirmation.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-  );
+  await confirmation.getByRole("button", { name: "Make orchestrator", exact: true }).click();
   await expect
     .poll(async () => (await call(parent.controlToken, "whoami")).body.result?.role)
     .toBe("orchestrator");
@@ -1467,11 +1588,8 @@ process.stdout.write("FOOM_AGENT_READY`,
       (id) => window.desktop.sidebarCommand({ kind: "make-orchestrator", id }),
       parentId,
     );
-    const grantPage = await approvalPage(app);
-    await clickApproval(
-      grantPage,
-      grantPage.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-    );
+    const grantPage = await confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
+    await grantPage.getByRole("button", { name: "Make orchestrator", exact: true }).click();
     await granting;
     await new Promise((resolve) => setTimeout(resolve, 3000));
     assert.equal(existsSync(`${credentials}.wake-lines`), false);
@@ -1607,13 +1725,8 @@ process.stdout.write("FOOM_AGENT_READY`,
       .getByRole("button", { name: /^Actions for/ })
       .click();
     await page.getByRole("menuitem", { name: "Make orchestrator…" }).click();
-    await expect(
-      confirmation.getByRole("heading", { name: "Make Claude Code the Foom orchestrator?" }),
-    ).toBeVisible();
-    await clickApproval(
-      confirmation,
-      confirmation.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-    );
+    const siteGrant = await confirmationPage(app, "Make Claude Code the Foom orchestrator?");
+    await siteGrant.getByRole("button", { name: "Make orchestrator", exact: true }).click();
     await expect
       .poll(async () => (await directCall(siteAgent.controlToken, "whoami")).body.result?.role)
       .toBe("orchestrator");
@@ -2568,6 +2681,7 @@ process.stdout.write("FOOM_AGENT_READY`,
         worktreeId: tree.body.result.resultId,
       });
       assert.equal(pendingReview.body.result.status, "pending_confirmation");
+      const confirmation = await approvalPage(app);
       await expect(confirmation.locator(".approval-row")).toHaveCount(1);
       await hideApprovals();
       const remote = path.join(root, "remote.git");
@@ -2967,12 +3081,9 @@ process.stdout.write("FOOM_AGENT_READY`,
         (id) => window.desktop.sidebarCommand({ kind: "make-orchestrator", id }),
         parentId,
       );
-      const recovery = await approvalPage(app);
+      const recovery = await confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
       await expect(recovery.getByText(/Re-granting this tile before Foom restarts/)).toBeVisible();
-      await clickApproval(
-        recovery,
-        recovery.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-      );
+      await recovery.getByRole("button", { name: "Make orchestrator", exact: true }).click();
       await regrant;
       assert.equal((await directCall(parent.controlToken, "tail", { id: liveId })).status, 200);
       assert.equal(

@@ -14,8 +14,6 @@ const {
   assertAccessible,
   boardPage,
   confirmationPage,
-  approvalPage,
-  clickApproval,
   launchApp,
   removeAfterApps,
 } = require("./harness.js");
@@ -808,11 +806,8 @@ test("agent previews stay visible after window moves while sidebar inventory is 
     await agentPreviewFixture(context);
   await page.getByRole("button", { name: "Actions for Claude Code in main" }).click();
   await page.getByRole("menuitem", { name: "Make orchestrator…" }).click();
-  const confirmation = await approvalPage(app);
-  await clickApproval(
-    confirmation,
-    confirmation.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-  );
+  const confirmation = await confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
+  await confirmation.getByRole("button", { name: "Make orchestrator", exact: true }).click();
   assert.equal((await requestAgent("role", ["whoami", "--json"])).role, "orchestrator");
   await sizeTileBoard(app, page, 2400);
   await page.locator('.board-row[data-kind="agent"]').click();

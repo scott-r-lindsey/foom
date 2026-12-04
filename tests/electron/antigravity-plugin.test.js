@@ -10,8 +10,6 @@ const {
   assertAccessible,
   boardPage,
   confirmationPage,
-  approvalPage,
-  clickApproval,
   launchApp,
   openSettingsScreen,
   escapeSettingsScreen,
@@ -668,11 +666,8 @@ test("Antigravity plugin MCP inherits an owned child's read-only role", {
     .getByRole("button", { name: /^Actions for/ })
     .click();
   await page.getByRole("menuitem", { name: "Make orchestrator…" }).click();
-  const elevate = await approvalPage(app);
-  await clickApproval(
-    elevate,
-    elevate.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-  );
+  const elevate = await confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
+  await elevate.getByRole("button", { name: "Make orchestrator", exact: true }).click();
   await expect.poll(async () => (await call("whoami")).role).toBe("orchestrator");
   const tree = await call("create_worktree", { branch: "child-agy", idempotencyKey: "agy-tree" });
   expect(tree.status).toBe("succeeded");
