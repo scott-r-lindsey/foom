@@ -1,3 +1,4 @@
+const { fixturePrompt } = require("./agent-isolation.js");
 const { publishFixtureRecord } = require("./fixture-records.js");
 const { evidencePath } = require("../helpers/evidence.js");
 const { gitSync: isolatedGit } = require("../helpers/git.js");
@@ -735,7 +736,7 @@ test("closing with an exited terminal quits without confirmation", {
   assert.equal(background.actual, background.expected);
   // A created PTY is not yet a ready PowerShell prompt on a cold Windows runner.
   if (process.platform === "win32")
-    await expect.poll(() => page.locator(".xterm-rows").innerText()).toMatch(/PS [\s\S]*>/);
+    await expect.poll(() => page.locator(".xterm-rows").innerText()).toMatch(fixturePrompt);
   await page.locator(".xterm-helper-textarea").focus();
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");

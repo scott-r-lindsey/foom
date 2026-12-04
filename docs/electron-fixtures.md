@@ -518,6 +518,35 @@ VS Code’s Copilot shim. Fixture-provided tools take precedence. The exec/spawn
 guard and descendant process audit remain enabled; packaged smoke uses the same
 controlled PATH.
 
+Development shell readiness tests use the short fixture prompt `f> ` in the
+headless tail or rendered terminal. The Bash wrapper sets it after startup,
+and the Windows bootstrap supplies it to the real PowerShell PTY with
+`-NoProfile`. This allows a cold shell to signal readiness before tests type
+and keeps the signal visible after docking. Packaged POSIX tests set the same
+prompt through their disposable Bash and zsh login profiles. Packaged Windows
+smoke observes the start of the shipped shell's first PowerShell prompt.
+
+The missing-agent reload case closes Settings through the shared close helper
+and waits for its page-close event before reopening. In
+[main run 47338579365](https://github.com/scott-r-lindsey/foom/actions/runs/47338579365/job/145067247612)
+and [PR run 47342948984](https://github.com/scott-r-lindsey/foom/actions/runs/47342948984/job/145081725902),
+the final Escape press reported that its target had closed after discovery
+settled. The PR's teardown trace shows the app still responding to the explicit
+quit request and no surviving fixture processes. Escape closes Settings on key
+down, so a Playwright press can lose the page while completing the key sequence.
+This case exercises discovery across close and reopen.
+
+## Config guide probe start
+
+The config-guide workflow's 30.9-second Windows failure in
+[main run 47338579365](https://github.com/scott-r-lindsey/foom/actions/runs/47338579365)
+occurred before app launch. The first audit command produced no output in 15.0
+seconds. The second passed its startup marker and spent 7.6 seconds in CIM,
+then timed out before serialization completed. On macOS in
+[run 47356532931](https://github.com/scott-r-lindsey/foom/actions/runs/47356532931),
+the same case completed setup and the first probe start returned
+`unavailable`. The fixture records the underlying main-process error on failure
+while the public response keeps its fixed error code.
 
 ## Startup tracing lifetime
 
@@ -539,7 +568,7 @@ before unlinking its copied executable. Its controlled `--help` reader stays ali
 until a fixture file is removed, proving that an enabled card alone is not a process
 exit barrier. The ordinary unlink happens before this controlled demonstration,
 so the held reader cannot mask the original race with extra elapsed time. On
-Windows the demonstration also asserts `EPERM` while that known reader is alive.
+Windows the demonstration also asserts `EBUSY` or `EPERM` while that known reader is alive.
 Teardown releases that reader and waits before quitting the app.
 Windows unlink failures remain errors; the test neither retries nor ignores them.
 
@@ -1080,6 +1109,16 @@ A cached closed page, or a page that closes during recorder attachment, emits
 `harness:renderer-closed-before-install` and is skipped without retrying. An
 evaluation error in a live page still fails; the recorder never hides a live
 renderer failure or reopens a disposed dialog.
+
+### macOS process exit after native quit
+
+The group and merged cleanup cases on macOS 6/8 in
+[run 47356532931](https://github.com/scott-r-lindsey/foom/actions/runs/47356532931/job/145143252682)
+both acknowledged quit, resumed the final quit evaluation, and emitted
+`will-quit` followed by `quit`. The Electron child still had no exit code at
+the harness deadline. [PR #1462](https://github.com/scott-r-lindsey/foom/pull/1462)
+addresses stalls while establishing a quit owner or loading its confirmation
+page, earlier than the stage reached in these traces.
 
 ## Real OpenSSH trust boundary (#1059)
 

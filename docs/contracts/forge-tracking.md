@@ -126,6 +126,15 @@ MCP results. Forge requests use the existing login and send the identifiers used
 for read-only status requests. The borrowed GitHub token stays in memory and
 terminal/model output plays no part in discovering PRs.
 
+Startup checks existing observations without provisioning the cache directory.
+An unavailable private cache leaves the board usable. The tracker preserves an
+existing cache if filesystem access or private-permission verification fails,
+including on a verification timeout. The next save can replace a verified private
+cache after a successful read, even if its JSON, envelope, version or entry count
+is invalid. A verified private cache larger than 16 MiB can be replaced without
+reading it. Writes require private storage, and provisioning happens when
+observations are saved.
+
 Automatic session close reads a main-only settled observation: `recheck` invalidates
 this evidence synchronously, while cached display metadata remains available.
 Single and batched completions carry the request generation. Older responses do
