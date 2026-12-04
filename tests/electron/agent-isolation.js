@@ -149,9 +149,11 @@ async function isolatedEnvironment(root, extraPath = "") {
   ].join(path.delimiter);
   const shell = path.join(root, "bash");
   if (process.platform !== "win32") {
+    // Apple's interactive Bash prints a migration notice before the prompt.
+    // Keep the fixture quiet so prompt waits observe only shell readiness.
     await writeFile(
       shell,
-      `#!/bin/sh\nif [ "$1" = "-ilc" ]; then\n  export PATH=${shellQuote(controlled)}\n  exec /bin/bash --noprofile --norc -c "$2"\nfi\nif [ "$1" = "--rcfile" ]; then\n  { printf '%s\\n' '_foom_fixture_path=$PATH'; /bin/cat "$2"; printf '\\n%s\\n' 'export PATH=$_foom_fixture_path' 'unset _foom_fixture_path'; } > "$2.isolated"\n  rc="$2.isolated"\n  shift 2\n  exec /bin/bash --noprofile --rcfile "$rc" "$@"\nfi\nexec /bin/bash --noprofile "$@"\n`,
+      `#!/bin/sh\nexport BASH_SILENCE_DEPRECATION_WARNING=1\nif [ "$1" = "-ilc" ]; then\n  export PATH=${shellQuote(controlled)}\n  exec /bin/bash --noprofile --norc -c "$2"\nfi\nif [ "$1" = "--rcfile" ]; then\n  { printf '%s\\n' '_foom_fixture_path=$PATH'; /bin/cat "$2"; printf '\\n%s\\n' 'export PATH=$_foom_fixture_path' 'unset _foom_fixture_path'; } > "$2.isolated"\n  rc="$2.isolated"\n  shift 2\n  exec /bin/bash --noprofile --rcfile "$rc" "$@"\nfi\nexec /bin/bash --noprofile "$@"\n`,
       { mode: 0o755 },
     );
   }
