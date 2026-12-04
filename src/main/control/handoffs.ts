@@ -42,7 +42,8 @@ export class Handoffs {
       authorize();
       const prior = this.replays.get(key);
       if (prior) {
-        if (prior.fingerprint !== fingerprint) throw new ControlError("conflict");
+        if (prior.fingerprint !== fingerprint)
+          throw new ControlError("conflict", "idempotency-key-reused");
         await persist();
         authorize();
         return { ...prior.result };

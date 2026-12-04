@@ -350,6 +350,14 @@ test("host facts capability is optional and closed", () => {
   ).toBe(false);
 });
 
+test("control error details require the exact daemon capability version", () => {
+  const hello = { type: "hello", build: "a".repeat(64), compatible: 2 };
+  expect(remoteResponse(hello)).toBe(true);
+  expect(remoteResponse({ ...hello, controlErrorDetails: 1 })).toBe(true);
+  expect(remoteResponse({ ...hello, controlErrorDetails: 2 })).toBe(false);
+  expect(remoteResponse({ ...hello, controlErrorDetails: "1" })).toBe(false);
+});
+
 test("human machine opens accept bounded identifiers and defaults but never recipe or unchecked repository targets", () => {
   const base = {
     type: "open",

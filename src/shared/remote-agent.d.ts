@@ -1,3 +1,4 @@
+import type { readControlErrorDetails } from "./control-errors";
 import type { AgentPermissionLevel } from "./agent-permissions";
 import type { HostPressure } from "./host-pressure.d";
 /** Bounded host evidence; contains no file content or process authority. */
@@ -28,7 +29,7 @@ export interface RemoteAgentSpec {
 export type RemoteControlResult =
   | { type: "identity"; alias: string; role: "child" | "orchestrator"; capabilities: string[] }
   | { type: "orchestrator-result"; payload: string }
-  | { type: "orchestrator-error"; error: string }
+  | ({ type: "orchestrator-error"; error: string } & ReturnType<typeof readControlErrorDetails>)
   | { type: "handoff"; seq: number; status: "done" | "blocked" | "failed"; timestamp: string }
   | {
       type: "manual";

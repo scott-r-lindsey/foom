@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { Operations } from "../../../../src/main/control/operations";
 import type { Operation } from "../../../../src/main/control/types";
+import type { WorkspaceConfirmation } from "../../../../src/shared/confirmation";
 import {
   resources,
   repo,
@@ -166,6 +167,72 @@ it.each([true, false])(
     expect(workspace.snapshot().terminals.some((entry) => entry.id === "child")).toBe(false);
   },
 );
+
+it("blocks parent input without exposing a human's pending shared checkout launch", async () => {
+  const childInput = vi.fn(async () => {});
+  const workspace = createWorkspace({
+    ...deps,
+    terminals: { ...deps.terminals, childInput },
+  });
+  await orchestrate(workspace);
+  const operations = new Operations(
+    () => Promise.resolve(),
+    () => undefined,
+  );
+  const actor = principal();
+  const tree = (await workspace.orchestration.call(
+    actor,
+    "create_worktree",
+    { idempotencyKey: "create", branch: "feature" },
+    operations,
+  )) as Operation;
+  launch.mockResolvedValueOnce({ id: "child", attention: "evaluator" });
+  await expect(
+    workspace.orchestration.call(
+      actor,
+      "launch",
+      { idempotencyKey: "launch", worktreeId: tree.resultId, agent: "claude" },
+      operations,
+    ),
+  ).resolves.toMatchObject({ status: "succeeded", resultId: "child" });
+
+  const confirmation = Promise.withResolvers<WorkspaceConfirmation>();
+  const answer = Promise.withResolvers<boolean>();
+  const humanLaunch = workspace.sidebarCommand(
+    { kind: "launch", repository: repo.path, worktree: child.path, run: "claude" },
+    (request) => {
+      confirmation.resolve(request);
+      return answer.promise;
+    },
+  );
+  const prompt = () =>
+    workspace.orchestration.call(
+      actor,
+      "prompt",
+      { idempotencyKey: "prompt", id: "child", text: "Continue" },
+      operations,
+    );
+  try {
+    expect(await Promise.race([confirmation.promise, humanLaunch])).toEqual({
+      kind: "shared-agent",
+    });
+    await expect(prompt()).rejects.toMatchObject({ code: "conflict", reason: undefined });
+    await expect(
+      workspace.orchestration.call(
+        actor,
+        "send_keys",
+        { idempotencyKey: "keys", id: "child", keys: ["enter"] },
+        operations,
+      ),
+    ).rejects.toMatchObject({ code: "conflict", reason: undefined });
+    expect(childInput).not.toHaveBeenCalled();
+  } finally {
+    answer.resolve(false);
+    await humanLaunch;
+  }
+  await expect(prompt()).resolves.toMatchObject({ status: "succeeded" });
+  expect(childInput).toHaveBeenCalledOnce();
+});
 
 it("refuses to launch a child into the main checkout or an unavailable worktree", async () => {
   const workspace = createWorkspace(deps);

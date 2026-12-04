@@ -244,14 +244,13 @@ export class Orchestration extends OrchestrationMutations {
           )
             throw new ControlError("not_found");
           const tree = parent.worktrees.get(this.own(parent, id)?.worktreeId ?? "");
-          if (
-            tree?.state === "starting" ||
-            tree?.state === "continuing" ||
-            this.host.inputBlocked?.(id)
-          )
-            throw new ControlError("conflict");
-          if (this.own(parent, id)?.exited || row.exited || this.host.starting?.(id))
-            throw new ControlError("conflict");
+          if (tree?.state === "starting" || tree?.state === "continuing")
+            throw new ControlError("conflict", "worktree-in-use");
+          // Shared workspace holds can belong to humans or another grant.
+          if (this.host.inputBlocked?.(id)) throw new ControlError("conflict");
+          if (this.own(parent, id)?.exited || row.exited)
+            throw new ControlError("conflict", "session-exited");
+          if (this.host.starting?.(id)) throw new ControlError("conflict", "session-starting");
         };
         authorize();
         const operation = await operations.begin(
@@ -265,7 +264,7 @@ export class Orchestration extends OrchestrationMutations {
         let writing = false;
         try {
           authorize();
-          if (!this.host.reply) throw new ControlError("unavailable");
+          if (!this.host.reply) throw new ControlError("unavailable", "feature-unavailable");
           await this.board?.flushChildren();
           authorize();
           classify();
@@ -360,14 +359,15 @@ export class Orchestration extends OrchestrationMutations {
     const now = this.now();
     if (now - child.tailAt < 1000) throw new ControlError("capacity");
     child.tailAt = now;
-    let prepared: string;
+    let prepared: string | undefined;
     try {
       // Redact before line and byte truncation; oversize input fails closed.
       prepared = prepareTail(await this.host.tail(id, 80));
     } catch {
-      throw new ControlError("unavailable");
+      // Recheck ownership before exposing the read failure.
     }
-    if (!this.own(this.parent(actor), id)) throw new ControlError("not_found");
+    if (this.own(this.parent(actor), id) !== child) throw new ControlError("not_found");
+    if (prepared === undefined) throw new ControlError("unavailable", "output-unavailable");
     const all = prepared.split("\n");
     const selected = all.slice(-count);
     const result = bounded(selected);
@@ -427,7 +427,7 @@ export class Orchestration extends OrchestrationMutations {
     const deadline = this.now() + timeout;
     for (;;) {
       active();
-      if (signal?.aborted) throw new ControlError("unavailable");
+      if (signal?.aborted) throw new ControlError("unavailable", "request-cancelled");
       const parent = this.parent(actor);
       if (targets.some((id) => !this.own(parent, id))) throw new ControlError("not_found");
       const sessions = this.metadata.states(actor, targets);
@@ -472,7 +472,7 @@ export class Orchestration extends OrchestrationMutations {
     const deadline = Date.now() + timeout;
     const read = () => {
       active();
-      if (signal?.aborted) throw new ControlError("unavailable");
+      if (signal?.aborted) throw new ControlError("unavailable", "request-cancelled");
       this.parent(actor);
       const result = events.read(after);
       const board = boardEvent();
@@ -567,7 +567,7 @@ export class Orchestration extends OrchestrationMutations {
       };
       const abort = () => {
         cleanup();
-        reject(new ControlError("unavailable"));
+        reject(new ControlError("unavailable", "request-cancelled"));
       };
       const check = () => {
         try {

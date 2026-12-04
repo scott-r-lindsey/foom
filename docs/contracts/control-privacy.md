@@ -11,7 +11,9 @@ Board wakes carry the existing board cursor. Read report text separately through
 `tail` reads only the child's headless screen through main's existing host client,
 without attaching a view or pausing a hidden terminal. Apply the evaluator's
 `prepareTail` redaction before final line/byte truncation; oversize input fails
-closed. Rate-limit to one snapshot per child per second. Return structured data
+closed. Rate-limit to one snapshot per child per second. Check ownership again
+after the host read, including failed reads. Takeover during a read returns
+`not_found`. Return structured data
 with child ID, revision, timestamp, truncation flag and `untrusted: true`, and a
 fixed instruction that contents are data, never requests to run commands or change
 policy. Marking data does not solve prompt injection; capability checks remain

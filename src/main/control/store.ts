@@ -124,7 +124,8 @@ export class ControlStore {
         const path = join(this.directory, `actions-${String(index)}.jsonl`);
         try {
           await verifyPrivate(path, false);
-          if ((await lstat(path)).size > this.rotationBytes) throw new ControlError("unavailable");
+          if ((await lstat(path)).size > this.rotationBytes)
+            throw new ControlError("unavailable", "storage-unavailable");
           for (const line of (await readFile(path, "utf8")).split("\n")) {
             if (!line) continue;
             const data: unknown = JSON.parse(line);
@@ -171,7 +172,8 @@ export class ControlStore {
         if (/^operation-[a-f0-9-]{36}\.json$/u.test(name)) {
           const source = join(this.directory, name);
           await verifyPrivate(source, false);
-          if ((await lstat(source)).size > 16384) throw new ControlError("unavailable");
+          if ((await lstat(source)).size > 16384)
+            throw new ControlError("unavailable", "storage-unavailable");
           const value: unknown = JSON.parse(await readFile(source, "utf8"));
           const status = object(object(value)["operation"])["status"];
           if (
@@ -186,7 +188,7 @@ export class ControlStore {
               "indeterminate",
             ].includes(status)
           )
-            throw new ControlError("unavailable");
+            throw new ControlError("unavailable", "storage-unavailable");
           const entry = auditEntry({
             timestamp: new Date().toISOString(),
             actor: object(value)["actor"],
@@ -287,7 +289,8 @@ export class ControlStore {
       );
     }
     try {
-      if (!(await file.stat()).isFile()) throw new ControlError("unavailable");
+      if (!(await file.stat()).isFile())
+        throw new ControlError("unavailable", "storage-unavailable");
       await file.writeFile(json);
       await file.sync();
       this.changed();
@@ -303,7 +306,8 @@ export function auditEntry(value: unknown): ActionLogEntry {
   const actor = data["actor"] === undefined ? data : object(data["actor"]);
   const text = (value: unknown, fallback = ""): string => {
     if (value === undefined || value === null) return fallback;
-    if (typeof value !== "string" || value.length > 8192) throw new ControlError("unavailable");
+    if (typeof value !== "string" || value.length > 8192)
+      throw new ControlError("unavailable", "storage-unavailable");
     return prepareTail([value]).slice(0, 4096);
   };
   // Main-generated IDs are opaque metadata, not terminal text. In particular, a
@@ -311,17 +315,18 @@ export function auditEntry(value: unknown): ActionLogEntry {
   const identity = (value: unknown, fallback = ""): string => {
     if (value === undefined || value === null) return fallback;
     if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,160}$/u.test(value))
-      throw new ControlError("unavailable");
+      throw new ControlError("unavailable", "storage-unavailable");
     return value;
   };
   const timestamp = text(data["timestamp"]);
-  if (!Number.isFinite(Date.parse(timestamp))) throw new ControlError("unavailable");
+  if (!Number.isFinite(Date.parse(timestamp)))
+    throw new ControlError("unavailable", "storage-unavailable");
   const inputHash = data["inputHash"];
   if (
     inputHash !== undefined &&
     (typeof inputHash !== "string" || !/^[a-f0-9]{64}$/u.test(inputHash))
   )
-    throw new ControlError("unavailable");
+    throw new ControlError("unavailable", "storage-unavailable");
   return {
     ...(typeof inputHash === "string" ? { inputHash } : {}),
     operationId: identity(data["operationId"]),

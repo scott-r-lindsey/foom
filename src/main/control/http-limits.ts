@@ -15,7 +15,7 @@ export function boundedHttpServer(listener: RequestListener) {
 
 /** Reserve before consuming a body; release on response close or request error. */
 export function reserveRequest(state: { calls: number }): () => void {
-  if (state.calls >= 4) throw new ControlError("capacity");
+  if (state.calls >= 4) throw new ControlError("capacity", "busy");
   state.calls++;
   let released = false;
   return () => {

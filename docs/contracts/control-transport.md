@@ -59,3 +59,50 @@ permissions and endpoint before use; refuse symlinks/reparse-point substitution.
 Use a 0700 user-data directory and 0600 file on Unix, an explicit current-user DACL
 on Windows. Remove discovery on clean exit; after a crash, an instance handshake
 rejects stale metadata. Credentials are never stored in this file.
+
+## Control error details
+
+Version 1 HTTP errors use the exact `{ error }` envelope by default. The
+bundled CLI sends `Foom-Control-Error-Details: 1` on control and pairing requests
+to opt into the fixed `reason` and, where applicable, `hint` below. Saturated HTTP
+requests send `Retry-After` with or without the header. HTTP status and CLI exit
+codes stay the same. MCP tool errors include available details in
+`structuredContent` and a one-line explanation in `content`. The CLI prints
+available details on one line or as JSON with `--json`.
+Remote orchestrator replies carry details only when the daemon advertises
+`controlErrorDetails: 1` in its hello. Otherwise the relay sends the legacy
+`{ type: "orchestrator-error", error }` envelope used by older remote CLI and
+MCP helpers.
+
+Missing and unauthorized targets keep their existing responses. Only the live
+owning caller can receive child review or session details. Checkout contention
+caused by a hold or session outside the caller's authority returns a generic
+`conflict` when ownership of the blocking state cannot be established.
+Dispatcher operations check live target eligibility before
+validating its repository and again after validation, including when validation
+fails. A demoted target returns the same `not_found` as an unknown target.
+Error details never include paths, terminal output, prompts or child-authored text.
+
+| Error | Reason | Hint | When it applies |
+| --- | --- | --- | --- |
+| `conflict` | `review-in-progress` | `wait-for-review-or-stop` | A review round is active. Retry after the round or use `stop` to cancel the loop. `reviewRound`, when present, is an integer from 1 to 5. |
+| `conflict` | `session-running` | `stop-first` | The owned child must exit before it can close. |
+| `conflict` | `session-starting` | `wait-for-start` | The owned child is still starting. |
+| `conflict` | `session-exited` | | The child has exited and can no longer receive input. |
+| `conflict` | `worktree-in-use` | `wait-for-worktree` | A checkout required by the request is reserved by the caller or occupied by its own session. |
+| `conflict` | `author-not-ready` | `check-author-state` | The owned author or its checkout is ineligible for a shared review. |
+| `conflict` | `idempotency-key-reused` | `use-new-key` | This caller already used the key for different input. |
+| `conflict` | `operation-state-changed` | `check-operation-status` | The operation no longer supports the requested transition. |
+| `conflict` | `repository-changed` | `refresh-state` | The authorized repository scope changed during validation. |
+| `conflict` | `decision-closed` | `refresh-state` | The board decision is no longer open. |
+| `conflict` | `thread-resolved` | `refresh-state` | The board thread has been resolved. |
+| `unavailable` | `feature-unavailable` | | The control feature is unavailable in this app instance. |
+| `unavailable` | `storage-unavailable` | | Required storage could not be read or written. |
+| `unavailable` | `output-unavailable` | | A bounded terminal snapshot could not be obtained for a still-owned child. |
+| `unavailable` | `request-cancelled` | | The request was cancelled. |
+| `unavailable` | `service-unavailable` | | The service or transport is unavailable and no narrower detail applies. |
+| `capacity` | `busy` | `retry-after` | The request exceeded the per-grant concurrency limit. `retryAfterMs` is 1000, and HTTP 429 also sends `Retry-After: 1`. |
+
+A new attempt after a recorded refusal uses a new key once its preconditions
+are met. After a lost or unreadable mutation response, recover the existing
+operation by its original key using [operation status](console.md#console-helper-and-local-pairing-154).

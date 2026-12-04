@@ -281,6 +281,24 @@ for (const scenario of [
             }),
           ).toBeEnabled();
           await dialog.screenshot({ path: evidencePath("review-worktree-dirty-confirmation.png") });
+          const execFile = require("node:util").promisify(require("node:child_process").execFile);
+          const { stdout, stderr } = await execFile(
+            "foom",
+            ["close", reviewer.resultId, "--idempotency-key", "duplicate-review-cleanup", "--json"],
+            {
+              env: {
+                PATH: parent.cliPath,
+                FOOM_CONTROL_URL: parent.controlUrl,
+                FOOM_CONTROL_TOKEN: parent.controlToken,
+                FOOM_CONTROL_INSTANCE: parent.instanceId,
+              },
+              signal: context.signal,
+            },
+          );
+          assert.equal(stderr, "");
+          const duplicate = JSON.parse(stdout).result;
+          assert.equal(duplicate.status, "failed");
+          assert.equal(duplicate.reason, "error");
           await clickApproval(dialog, dialog.getByRole("button", { name: "Decline", exact: true }));
           const waiting = await pendingClose;
           assert.equal(waiting.status, "pending_confirmation");

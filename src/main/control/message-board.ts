@@ -120,7 +120,7 @@ function removalPost(thread: MessageThread, timestamp: string, id: string): Mess
 async function writeBatch(file: FileHandle, chunks: Buffer[]): Promise<void> {
   while (chunks.length) {
     let { bytesWritten } = await file.writev(chunks);
-    if (!bytesWritten) throw new ControlError("unavailable");
+    if (!bytesWritten) throw new ControlError("unavailable", "storage-unavailable");
     let index = 0;
     for (const chunk of chunks) {
       if (bytesWritten < chunk.byteLength) {
@@ -288,7 +288,7 @@ export class MessageBoard {
       await lstat(path);
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") return board;
-      throw new ControlError("unavailable");
+      throw new ControlError("unavailable", "storage-unavailable");
     }
     await verifyPrivate(path, false);
     const expected = await lstat(path);
@@ -304,7 +304,7 @@ export class MessageBoard {
         info.ino !== expected.ino ||
         info.dev !== expected.dev
       )
-        throw new ControlError("unavailable");
+        throw new ControlError("unavailable", "storage-unavailable");
       const bytes = Buffer.alloc(info.size + 1);
       let size = 0;
       while (size < bytes.length) {
@@ -312,12 +312,12 @@ export class MessageBoard {
         if (!read.bytesRead) break;
         size += read.bytesRead;
       }
-      if (size !== info.size) throw new ControlError("unavailable");
+      if (size !== info.size) throw new ControlError("unavailable", "storage-unavailable");
       board.restore(
         JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size))),
       );
     } catch {
-      throw new ControlError("unavailable");
+      throw new ControlError("unavailable", "storage-unavailable");
     } finally {
       await file.close();
     }
@@ -569,7 +569,7 @@ export class MessageBoard {
         const source = this.data.posts.find((row) => row.id === post);
         if (!source?.questions) throw new ControlError("not_found");
         const row = this.project(source, this.thread(source.thread), answered)[index];
-        if (!row || row.status !== "open") throw new ControlError("conflict");
+        if (!row || row.status !== "open") throw new ControlError("conflict", "decision-closed");
       }
     };
     return this.mutate(
@@ -582,7 +582,7 @@ export class MessageBoard {
         for (const answer of input.answers) {
           const post = data.posts.find((post) => post.id === answer.post);
           const question = post?.questions?.[answer.index];
-          if (!question) throw new ControlError("conflict");
+          if (!question) throw new ControlError("conflict", "decision-closed");
           if (
             answer.option !== undefined &&
             !question.options.some(({ id }) => id === answer.option)
@@ -669,7 +669,8 @@ export class MessageBoard {
         thread = { ...this.thread(input.thread, repository) };
         if (thread.child && identity !== "human" && child === undefined)
           throw new ControlError("forbidden");
-        if (thread.state === "resolved" && child === undefined) throw new ControlError("conflict");
+        if (thread.state === "resolved" && child === undefined)
+          throw new ControlError("conflict", "thread-resolved");
       } else {
         if (!repository || !input.to || !input.title) throw new ControlError("invalid_request");
         const open = this.repositories().map((row) => row.id);
@@ -736,7 +737,7 @@ export class MessageBoard {
         if (!post?.questions) throw new ControlError("not_found");
         if (post.author !== `orchestrator:${repository}`) throw new ControlError("forbidden");
         const open = this.project(post, thread, answeredPosts(data.posts)).some(pendingDecision);
-        if (!open) throw new ControlError("conflict");
+        if (!open) throw new ControlError("conflict", "decision-closed");
         data.posts[index] = { ...post, withdrawn: true };
         return { thread: thread.id, post: post.id };
       }
@@ -833,7 +834,7 @@ export class MessageBoard {
       .catch(() => undefined)
       .then(async () => {
         const write = this.writes.then(async () => {
-          if (this.failed) throw new ControlError("unavailable");
+          if (this.failed) throw new ControlError("unavailable", "storage-unavailable");
           const removals: MessagePost[] = [];
           const threads = this.data.threads.map((thread) => {
             if (thread.child?.worktreeId !== worktreeId || thread.child.removedAt) return thread;
@@ -850,7 +851,7 @@ export class MessageBoard {
             await this.save(next);
           } catch {
             this.failed = true;
-            throw new ControlError("unavailable");
+            throw new ControlError("unavailable", "storage-unavailable");
           }
           this.data = next;
           this.changed();
@@ -889,12 +890,12 @@ export class MessageBoard {
     const task = this.writes.then(async () => {
       const next = this.withoutExpired(this.data);
       if (next === this.data) return;
-      if (this.failed) throw new ControlError("unavailable");
+      if (this.failed) throw new ControlError("unavailable", "storage-unavailable");
       try {
         await this.save(next);
       } catch {
         this.failed = true;
-        throw new ControlError("unavailable");
+        throw new ControlError("unavailable", "storage-unavailable");
       }
       this.data = next;
     });
@@ -914,10 +915,11 @@ export class MessageBoard {
     const keyHash = hash(key);
     const task = this.writes.then(async () => {
       active();
-      if (this.failed) throw new ControlError("unavailable");
+      if (this.failed) throw new ControlError("unavailable", "storage-unavailable");
       const prior = this.data.receipts.find((row) => row.scope === scope && row.key === keyHash);
       if (prior) {
-        if (prior.hash !== fingerprint) throw new ControlError("conflict");
+        if (prior.hash !== fingerprint)
+          throw new ControlError("conflict", "idempotency-key-reused");
         return { ...prior.result };
       }
       const retained = this.withoutExpired(this.data);
@@ -982,7 +984,7 @@ export class MessageBoard {
         // A failed sync may follow a successful rename. Refuse further writes until
         // validated restart recovery, rather than overwriting an ambiguous append.
         this.failed = true;
-        throw new ControlError("unavailable");
+        throw new ControlError("unavailable", "storage-unavailable");
       } finally {
         this.savingQuestion = undefined;
       }
@@ -1005,7 +1007,7 @@ export function parseMessageBoard(value: unknown): Data {
     !Array.isArray(data["posts"]) ||
     !Array.isArray(data["receipts"])
   )
-    throw new ControlError("unavailable");
+    throw new ControlError("unavailable", "storage-unavailable");
   const threads = data["threads"].map((value: unknown): MessageThread => {
     const row = object(value);
     exact(row, ["id", "title", "repository", "to", "state", "createdAt", "updatedAt", "child"]);
@@ -1076,7 +1078,7 @@ export function parseMessageBoard(value: unknown): Data {
     new Set(posts.map((row) => row.id)).size !== posts.length ||
     new Set(receipts.map((row) => `${row.scope}:${row.key}`)).size !== receipts.length
   )
-    throw new ControlError("unavailable");
+    throw new ControlError("unavailable", "storage-unavailable");
   return { version: 1, threads, posts, receipts };
 }
 function storedTimestamp(value: unknown): string {
@@ -1085,7 +1087,7 @@ function storedTimestamp(value: unknown): string {
     !Number.isFinite(Date.parse(value)) ||
     new Date(value).toISOString() !== value
   )
-    throw new ControlError("unavailable");
+    throw new ControlError("unavailable", "storage-unavailable");
   return value;
 }
 
@@ -1119,7 +1121,7 @@ export function parseMessagePost(value: unknown, owner: MessageThread | undefine
     (row["withdrawn"] !== undefined && row["withdrawn"] !== true) ||
     (row["answers"] !== undefined && (kind !== "answer" || row["author"] !== "human"))
   )
-    throw new ControlError("unavailable");
+    throw new ControlError("unavailable", "storage-unavailable");
   const questions = question ? boardQuestions(row["questions"]) : undefined;
   const stale: unknown = row["stale"];
   const staleIndexes = stale === undefined ? undefined : storedStale(stale, questions);
@@ -1135,7 +1137,7 @@ export function parseMessagePost(value: unknown, owner: MessageThread | undefine
               !staleIndexes?.includes(number) ||
               questions?.[number]?.subject?.headSha === head
             )
-              throw new ControlError("unavailable");
+              throw new ControlError("unavailable", "storage-unavailable");
             return [index, head];
           }),
         );
@@ -1149,7 +1151,7 @@ export function parseMessagePost(value: unknown, owner: MessageThread | undefine
         owner.child ||
         (owner.repository !== author.slice(13) && !owner.to.includes(author.slice(13)))))
   )
-    throw new ControlError("unavailable");
+    throw new ControlError("unavailable", "storage-unavailable");
   return {
     id: identifier(row["id"]),
     thread,
@@ -1188,26 +1190,27 @@ export function validateStoredBoardAnswers(
       (answer.option !== undefined && !question.options.some(({ id }) => id === answer.option)) ||
       JSON.stringify(answer.subject) !== JSON.stringify(question.subject)
     )
-      throw new ControlError("unavailable");
+      throw new ControlError("unavailable", "storage-unavailable");
     seen.add(key);
   }
 }
 
 function storedStale(value: unknown, questions: MessagePost["questions"]): number[] {
   if (!Array.isArray(value) || !questions || value.length < 1 || value.length > questions.length)
-    throw new ControlError("unavailable");
+    throw new ControlError("unavailable", "storage-unavailable");
   const indexes = value.map((index: unknown) => {
     if (typeof index !== "number" || !Number.isInteger(index) || !questions[index]?.subject)
-      throw new ControlError("unavailable");
+      throw new ControlError("unavailable", "storage-unavailable");
     return index;
   });
-  if (new Set(indexes).size !== indexes.length) throw new ControlError("unavailable");
+  if (new Set(indexes).size !== indexes.length)
+    throw new ControlError("unavailable", "storage-unavailable");
   return indexes;
 }
 
 function storedAnswers(value: unknown): NonNullable<MessagePost["answers"]> {
   if (!Array.isArray(value) || value.length < 1 || value.length > 4)
-    throw new ControlError("unavailable");
+    throw new ControlError("unavailable", "storage-unavailable");
   return value.map((value: unknown) => {
     const row = object(value);
     const { subject, ...choice } = row;

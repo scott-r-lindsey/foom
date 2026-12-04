@@ -1017,17 +1017,6 @@ export class OrchestrationAuthority {
     return [...parent.children.values()].filter((child) => !child.exited).length;
   }
 
-  protected launchable(parent: Parent, worktreeId: string): boolean {
-    const tree = parent.worktrees.get(worktreeId);
-    return (
-      tree !== undefined &&
-      tree.state !== "starting" &&
-      tree.state !== "continuing" &&
-      ![...parent.children.values()].some((child) => child.worktreeId === worktreeId) &&
-      !this.host.terminals().some((row) => row.worktree === tree.path)
-    );
-  }
-
   protected unused(parent: Parent): number {
     const unproven = this.unprovenWorktrees(parent);
     let unused = parent.uncertain;
@@ -1151,8 +1140,10 @@ export class OrchestrationAuthority {
     operations: Operations,
     operation: Operation,
     label: string,
-    code: ControlError["code"],
+    failure: ControlError["code"] | ControlError,
   ): Promise<never> {
+    const error = typeof failure === "string" ? new ControlError(failure) : failure;
+    const code = error.code;
     if (operation.action === "launch") console.error("Agent launch failed: refused");
     const reason =
       operation.action === "remove_worktree"
@@ -1162,6 +1153,6 @@ export class OrchestrationAuthority {
         : "refused";
     const record = await operations.finish(actor, operation.operationId, "failed", reason);
     this.note(parent, this.entry(record, label));
-    throw new ControlError(code);
+    throw error;
   }
 }

@@ -1,3 +1,4 @@
+import { controlErrorBody } from "../../shared/control-errors";
 import { CHILD_GUIDANCE } from "../../shared/control-guidance";
 import type { Readable } from "node:stream";
 import { negotiateMcpVersion } from "../../shared/mcp-protocol";
@@ -98,13 +99,13 @@ async function orchestratorCall(method: string, input: () => unknown): Promise<u
   const identity = await endpointRequest("/call", { method: "whoami", params: {} });
   if (identity?.type === "error" || identity?.type === "orchestrator-error")
     return remotePublicResult(identity);
-  if (identity?.type !== "identity") return { error: "unavailable" };
+  if (identity?.type !== "identity") return controlErrorBody(new ControlError("unavailable"));
   if (identity.role !== "orchestrator" || !identity.capabilities.includes(method))
     return { error: "forbidden" };
   const params = input();
   if (!record(params)) return { error: "invalid_request" };
   const result = await endpointRequest("/call", { method, params });
-  return result ? remotePublicResult(result) : { error: "unavailable" };
+  return result ? remotePublicResult(result) : controlErrorBody(new ControlError("unavailable"));
 }
 
 export async function remoteCli(
@@ -130,7 +131,7 @@ export async function remoteCli(
   const method = args[0]?.replaceAll("-", "_");
   if (method === "whoami" && args.slice(1).every((arg) => arg === "--json")) {
     const result = await endpointRequest("/call", { method, params: {} });
-    return result ? remotePublicResult(result) : { error: "unavailable" };
+    return result ? remotePublicResult(result) : controlErrorBody(new ControlError("unavailable"));
   }
   if (isAttentionWaitCommand(args)) {
     const words = args.slice(1).filter((arg) => arg !== "--json");
@@ -210,7 +211,7 @@ export async function remoteCli(
     }
   }
   const result = await endpointRequest("/call", { method, params });
-  return result ? remotePublicResult(result) : { error: "unavailable" };
+  return result ? remotePublicResult(result) : controlErrorBody(new ControlError("unavailable"));
 }
 /** MCP protocol ends here. Only typed tool calls cross the SSH relay. */
 export async function remoteMcp(
@@ -338,15 +339,16 @@ export async function remoteMcp(
           method: params["name"],
           params: params["arguments"] ?? {},
         });
-        if (!result) throw new Error("Remote request unavailable");
-        const publicResult = remotePublicResult(result);
+        const publicResult = result
+          ? remotePublicResult(result)
+          : controlErrorBody(new ControlError("unavailable"));
         return {
           jsonrpc: "2.0",
           id,
           result: {
             content: [{ type: "text", text: JSON.stringify(publicResult) }],
             structuredContent: publicResult,
-            isError: result.type === "error" || result.type === "orchestrator-error",
+            isError: !result || result.type === "error" || result.type === "orchestrator-error",
           },
         };
       } else return { jsonrpc: "2.0", id, error: { code: -32601, message: "Method unavailable" } };

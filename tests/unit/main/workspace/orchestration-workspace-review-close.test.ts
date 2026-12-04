@@ -205,13 +205,15 @@ it("returns pending confirmation promptly, refuses a second close and joins expl
     operations,
   )) as Operation;
   expect(closing.status).toBe("pending_confirmation");
-  const duplicate = (await workspace.orchestration.call(
-    actor,
-    "close",
-    { id: "reviewer", idempotencyKey: "duplicate-close" },
-    operations,
-  )) as Operation;
-  expect(duplicate.status).toBe("failed");
+  await expect(
+    workspace.orchestration.call(
+      actor,
+      "close",
+      { id: "reviewer", idempotencyKey: "duplicate-close" },
+      operations,
+    ),
+  ).resolves.toMatchObject({ action: "close", status: "failed", reason: "error" });
+  expect(operations.lookup(actor, { idempotencyKey: "duplicate-close" }).status).toBe("failed");
   await workspace.orchestration.call(
     actor,
     "remove_worktree",

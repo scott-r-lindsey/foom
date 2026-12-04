@@ -1,3 +1,4 @@
+import { controlErrorBody, formatControlError } from "../shared/control-errors";
 import { sshAskpass } from "../node-common/ssh-askpass";
 import { boardCommand } from "./message-board";
 import { mcpCommand } from "./mcp";
@@ -240,8 +241,11 @@ export async function execute(
       output({ error: "unknown_outcome", idempotencyKey: error.idempotencyKey }, true);
       return 6;
     }
-    const code = error instanceof ControlError ? error.code : "unavailable";
-    output({ error: code }, true);
+    const body = controlErrorBody(
+      error instanceof ControlError ? error : new ControlError("unavailable"),
+    );
+    const code = body.error;
+    output(body.reason && !json && args[0] !== "pair" ? formatControlError(body) : body, true);
     return code === "invalid_request" ||
       code === "agent_required" ||
       code === "review_agent_required"
