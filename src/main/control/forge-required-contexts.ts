@@ -144,6 +144,100 @@ export function githubStatusApps(
   };
 }
 
+const foomActions = "/repos/scott-r-lindsey/foom/actions";
+
+export function isFoomDraftActionsPath(path: string): boolean {
+  return /^\/repos\/scott-r-lindsey\/foom\/actions\/(?:workflows\/ci\.yml\/runs\?event=pull_request&head_sha=(?:[a-f0-9]{40}|[a-f0-9]{64})&per_page=100|runs\/[1-9][0-9]*(?:\/attempts\/[1-9][0-9]*\/jobs\?per_page=100)?)$/u.test(
+    path,
+  );
+}
+
+export type ForgeDraftGateLookup = (head: string, number: number) => Promise<string | undefined>;
+
+/** The commit rollup can retain jobs from superseded runs and attempts. */
+export function githubDraftGate(transport: ForgeTransport): ForgeDraftGateLookup {
+  const read = async (path: string): Promise<unknown> => {
+    if (!isFoomDraftActionsPath(path)) return undefined;
+    const argv = ["api", path, "--hostname", "github.com", "--method", "GET"];
+    return forgeJson(await transport(argv, "check-identity"), {
+      argv,
+      jsonExitCodes: [0],
+      bindNodeId: undefined,
+      emptyDiagnostics: [],
+    });
+  };
+  const list = async (path: string, key: string): Promise<readonly unknown[] | undefined> => {
+    const value = await read(path);
+    const rows = forgeValue(value, [key]);
+    return Array.isArray(rows) &&
+      rows.length <= 100 &&
+      rows.length === forgeValue(value, ["total_count"])
+      ? rows
+      : undefined;
+  };
+  return async (head, number) => {
+    try {
+      const runs = await list(
+        `${foomActions}/workflows/ci.yml/runs?event=pull_request&head_sha=${head}&per_page=100`,
+        "workflow_runs",
+      );
+      if (!runs) return undefined;
+      let latest: { row: unknown; order: number } | undefined;
+      const orders = new Set<number>();
+      for (const row of runs) {
+        const prs = forgeValue(row, ["pull_requests"]);
+        if (
+          !Array.isArray(prs) ||
+          !prs.some((pr: unknown) => forgeValue(pr, ["number"]) === number)
+        )
+          continue;
+        const order = integrationId(forgeValue(row, ["run_number"]));
+        if (
+          !order ||
+          orders.has(order) ||
+          forgeValue(row, ["head_sha"]) !== head ||
+          forgeValue(row, ["event"]) !== "pull_request"
+        )
+          return undefined;
+        orders.add(order);
+        if (!latest || order > latest.order) latest = { row, order };
+      }
+      const run = integrationId(forgeValue(latest?.row, ["id"]));
+      const attempt = integrationId(forgeValue(latest?.row, ["run_attempt"]));
+      if (!run || !attempt || forgeValue(latest?.row, ["status"]) !== "completed") return undefined;
+
+      // The attempt-scoped endpoint proves job membership. GraphQL's
+      // workflowRun.runAttempt can report the current attempt on older jobs.
+      const runPath = `${foomActions}/runs/${String(run)}`;
+      const jobs = await list(`${runPath}/attempts/${String(attempt)}/jobs?per_page=100`, "jobs");
+      const gates = jobs?.filter((job) => forgeValue(job, ["name"]) === "Draft quality gate");
+      if (gates?.length !== 1) return undefined;
+      const [gate] = gates;
+      if (
+        forgeValue(gate, ["run_id"]) !== run ||
+        forgeValue(gate, ["run_attempt"]) !== attempt ||
+        forgeValue(gate, ["head_sha"]) !== head ||
+        forgeValue(gate, ["status"]) !== "completed"
+      )
+        return undefined;
+      // The jobs remain readable after a rerun supersedes their attempt.
+      const current = await read(runPath);
+      if (
+        forgeValue(current, ["id"]) !== run ||
+        forgeValue(current, ["head_sha"]) !== head ||
+        forgeValue(current, ["run_attempt"]) !== attempt ||
+        forgeValue(current, ["status"]) !== "completed"
+      )
+        return undefined;
+      const raw = forgeValue(gate, ["conclusion"]);
+      return typeof raw === "string" ? raw.toUpperCase() : undefined;
+    } catch {
+      // An unavailable or incomplete Actions response leaves the gate pending.
+      return undefined;
+    }
+  };
+}
+
 /** Settle only required checks, including configured contexts absent from the rollup. */
 export async function requiredContextProgress(
   base: unknown,
@@ -152,6 +246,8 @@ export async function requiredContextProgress(
   head: string,
   number: number,
   lookupApp: ForgeAppLookup | undefined,
+  foomDraft: boolean,
+  lookupDraftGate: ForgeDraftGateLookup | undefined,
 ): Promise<
   | ({ missing: number } & Pick<PullRequest, "requiredChecks"> & AttentionCheckObservation)
   | undefined
@@ -173,6 +269,7 @@ export async function requiredContextProgress(
   };
   const observed = [];
   const checkItems: readonly unknown[] = items;
+  let draftGate: Promise<string | undefined> | undefined;
   for (const item of checkItems) {
     const marked = forgeValue(item, required) === true;
     const type = forgeValue(item, ["__typename"]);
@@ -215,6 +312,24 @@ export async function requiredContextProgress(
   let failed = false;
   const outcomes = new Set<string>();
   for (const [context, { name, app }] of contexts) {
+    if (
+      foomDraft &&
+      name === "Quality gate" &&
+      (app === null || app === 15368 || (app === "hidden" && !pins.has(name)))
+    ) {
+      draftGate ??= lookupDraftGate?.(head, number);
+      const raw = await draftGate;
+      if (raw === undefined) missing++;
+      else {
+        const gate = { __typename: "CheckRun", status: "COMPLETED", conclusion: raw };
+        const conclusion = reduceForgeChecks([gate], itemResult, head, number);
+        if (conclusion === "unknown" || conclusion === "none") return undefined;
+        pending ||= conclusion === "pending" || (conclusion === "success" && raw !== "SUCCESS");
+        failed ||= conclusion === "failure";
+        outcomes.add(JSON.stringify([context, "Draft quality gate", raw]));
+      }
+      continue;
+    }
     const sameName = observed.filter((row) => row.name === name);
     const eligible = sameName.filter(({ app: actualApp, marked }) => {
       // GitHub can mark every row of the same name required. A ruleset pin and

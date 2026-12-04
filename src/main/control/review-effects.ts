@@ -1,4 +1,4 @@
-import { LaunchFailure } from "../../shared/launch-failure";
+import { LaunchFailure, ReviewChecksPending } from "../../shared/launch-failure";
 import { randomUUID } from "node:crypto";
 import { ControlError } from "../../shared/control-validation";
 import type { Operations } from "./operations";
@@ -118,7 +118,8 @@ export class ReviewEffects {
     const validate = () => {
       if (operation) operations.lookup(actor, { operationId: operation.operationId });
       owned.validate();
-      if (!this.reviews().reviewReady(authorId)) throw new ControlError("conflict");
+      const ready = this.reviews().reviewReady(authorId);
+      if (ready === false) throw new ControlError("conflict");
       const current = this.reviews().view(authorId);
       if (
         current?.phase !== state.phase ||
@@ -134,8 +135,12 @@ export class ReviewEffects {
           )
       )
         throw new ControlError("conflict");
+      return ready;
     };
-    validate();
+    if (!validate()) return undefined;
+    const validateLaunch = () => {
+      if (!validate()) throw new ReviewChecksPending();
+    };
     const reservation = this.authority.reserve(actor, authorId);
     if (!reservation) return undefined;
     try {
@@ -148,7 +153,7 @@ export class ReviewEffects {
       );
       await this.host.saveHandoffs?.();
       const id = await this.authority.withCheckout(tree.path, () => {
-        validate();
+        validateLaunch();
         const resume = reviewer
           ? undefined
           : { id: authorId, conversationId: author.conversationId ?? "" };
@@ -174,7 +179,7 @@ export class ReviewEffects {
               : author.selection,
             loop: state,
             ...(snapshot ? { snapshot } : {}),
-            validate,
+            validate: validateLaunch,
           },
         );
       });
@@ -191,6 +196,17 @@ export class ReviewEffects {
       return id;
     } catch (error) {
       if (!reviewer) reservation.exited(true);
+      if (operation && error instanceof ReviewChecksPending) {
+        const record = await operations.finish(
+          actor,
+          operation.operationId,
+          "cancelled",
+          "completed",
+          null,
+        );
+        owned.note(record);
+        return undefined;
+      }
       if (operation && error instanceof LaunchFailure && error.reason === "host_busy") {
         const record = await operations.finish(
           actor,

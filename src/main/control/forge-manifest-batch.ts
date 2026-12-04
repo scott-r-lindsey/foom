@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import { Kind, parse } from "graphql/language";
+import { Kind, parse, print, visit } from "graphql/language";
 import type { SelectionSetNode } from "graphql/language";
 import type { ForgeManifest, ForgeBatchPlan, ForgeCheckResult } from "../../shared/forge-plugin";
 import type { ForgeMatch, ForgeObservation, ForgeRemote, ForgeTransport } from "./forge.d";
 import { expandForgeBatchQuery } from "../../shared/forge-batch-query";
 import { expandForgeArguments, forgeJson, ForgeOutputLimitError } from "./forge-execution";
-import type { ForgeAppLookup } from "./forge-required-contexts";
-import { requiredContextProgress } from "./forge-required-contexts";
+import type { ForgeAppLookup, ForgeDraftGateLookup } from "./forge-required-contexts";
+import { githubDraftGate, requiredContextProgress } from "./forge-required-contexts";
 import { forgeBranch, forgeTitle, forgeWebUrl, pullRequest } from "./forge";
 import {
   forgeCheckOutcomes,
@@ -44,6 +44,10 @@ export function readsRequiredCheckPolicy(manifest: ForgeManifest): boolean {
   const plan = manifest.operations.batchStatus;
   if (!plan || manifest.checks.meaning !== "required") return false;
   return selectsAliasedField(boundSelection(plan), "baseRef", "foomRequiredCheckPolicy");
+}
+
+function isFoomGitHub(remote: ForgeRemote): boolean {
+  return remote.host === "github.com" && remote.project.toLowerCase() === "scott-r-lindsey/foom";
 }
 
 interface CheckSource {
@@ -140,6 +144,7 @@ async function parseManifestBatch(
   defaultBranch: string | undefined,
   readsPolicy: boolean,
   lookupApp: ForgeAppLookup | undefined,
+  lookupDraftGate: ForgeDraftGateLookup | undefined,
   numericSubject = false,
 ) {
   if (forgeValue(value, ["errors"]) !== undefined) return undefined;
@@ -255,6 +260,8 @@ async function parseManifestBatch(
             pr.headSha,
             pr.number,
             lookupApp,
+            isFoomGitHub(remote) && forgeValue(row, ["foomIsDraft"]) === true,
+            lookupDraftGate,
           )
         : undefined;
     const displayChecks =
@@ -312,10 +319,22 @@ function batchArguments(
   const plan = manifest.operations.batchStatus;
   if (!plan) throw new Error("Missing batch plan");
   const [projectOwner, projectName] = remote.project.split("/");
+  // Only Foom's repository substitutes a draft gate.
+  const bound =
+    isFoomGitHub(remote) || !plan.bound.includes("foomIsDraft:")
+      ? plan.bound
+      : print(
+          visit(parse(plan.bound, { maxTokens: 4096 }), {
+            Field: (field) =>
+              field.name.value === "isDraft" && field.alias?.value === "foomIsDraft"
+                ? null
+                : undefined,
+          }),
+        );
   const query = expandForgeBatchQuery(
     plan.query,
     plan.discovery,
-    plan.bound,
+    bound,
     matches.map((match) => match.number),
     manifest.checks.meaning === "required",
   );
@@ -403,6 +422,9 @@ export async function manifestForgeBatch(
       defaultBranch,
       readsPolicy,
       lookupApp,
+      isFoomGitHub(remote) && manifest.executables.length === 1 && manifest.executables[0] === "gh"
+        ? githubDraftGate(transport)
+        : undefined,
     );
   } catch (error) {
     if (error instanceof ForgeOutputLimitError) throw error;
@@ -432,6 +454,7 @@ export async function manifestGitHubNumber(
     undefined,
     true,
     lookupApp,
+    isFoomGitHub(remote) ? githubDraftGate(transport) : undefined,
     true,
   );
   return result?.get(match.branch);

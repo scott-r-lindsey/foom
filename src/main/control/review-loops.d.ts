@@ -13,6 +13,8 @@ export interface ReviewLoopHost {
   row: (id: string) => WorkspaceTerminal | undefined;
   report: (id: string) => Handoff | undefined;
   checks: (id: string) => PullRequest | undefined;
+  waitForChecks?: (id: string, settled: () => void) => (() => void) | undefined;
+  refreshChecks?: (id: string) => void;
   snapshot: (id: string) => Promise<ReviewSnapshot>;
   /** Reserves capacity and rechecks ownership immediately before spawning. Undefined means wait. */
   step: (
@@ -36,6 +38,13 @@ export interface ReviewLoop {
   afterSeq: number;
   stoppingId?: string;
   awaitingExitId?: string;
+  checkedAuthorSeq?: number;
+  deadline?: {
+    key: string;
+    at: number;
+    timer?: ReturnType<typeof setTimeout>;
+    cancelCheckWait?: () => void;
+  };
   snapshot?: ReviewSnapshot;
   number?: number;
   prompt?: string;

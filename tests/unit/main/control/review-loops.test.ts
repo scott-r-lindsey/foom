@@ -1,3 +1,4 @@
+import { ATTENTION_STALL_MS } from "../../../../src/main/control/attention-events";
 import { LaunchFailure } from "../../../../src/shared/launch-failure";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -81,7 +82,7 @@ it("requires a complete green check policy to stop an author or accept a review"
   h.handoff("author");
   await h.sync();
   expect(h.host.stop).not.toHaveBeenCalled();
-  expect(h.loop.view("author")).toMatchObject({ phase: "escalated", reason: "checks not green" });
+  expect(h.loop.view("author")).toMatchObject({ phase: "building", round: 0 });
   expect(pr).toMatchObject({
     requiredChecks: "pending",
     board: { requiredChecks: "pending", checks: { passed: 1, pending: 1 } },
@@ -117,10 +118,7 @@ it("requires a complete green check policy to stop an author or accept a review"
   author.handoff("author");
   await author.sync();
   expect(author.host.stop).not.toHaveBeenCalled();
-  expect(author.loop.view("author")).toMatchObject({
-    phase: "escalated",
-    reason: "checks not green",
-  });
+  expect(author.loop.view("author")).toMatchObject({ phase: "building", round: 0 });
 
   const reviewer = fixture();
   reviewer.setChecks(green);
@@ -129,10 +127,8 @@ it("requires a complete green check policy to stop an author or accept a review"
   expect(reviewer.loop.view("author")).toMatchObject({ phase: "reviewing" });
   reviewer.setChecks(uncertain);
   await reviewer.reviewed({ verdict: "clean" });
-  expect(reviewer.loop.view("author")).toMatchObject({
-    phase: "escalated",
-    reason: "checks not green",
-  });
+  expect(reviewer.loop.view("author")).toMatchObject({ phase: "reviewing", round: 1 });
+  expect(reviewer.host.stop).not.toHaveBeenCalled();
 });
 
 const findings = {
@@ -312,7 +308,7 @@ describe("main-owned sequential review loop", () => {
     await f.sync();
     expect(f.loop.view("author")).toMatchObject({ reason: `reviewer ${status}` });
   });
-  it("never reviews red, unknown, pending, closed or mismatched-head checks", async () => {
+  it("escalates red and closed checks and bounds unavailable, pending, or stale checks", async () => {
     const invalidChecks: (PullRequest | undefined)[] = [
       undefined,
       ...(["failure", "pending", "unknown"] as const).map((requiredChecks) => ({
@@ -325,10 +321,16 @@ describe("main-owned sequential review loop", () => {
       { number: 7, state: "OPEN", headSha: "different", requiredChecks: "success" },
     ];
     for (const checks of invalidChecks) {
-      const h = fixture();
+      let now = 0;
+      const h = fixture(3, undefined, () => now);
       h.setChecks(checks);
       h.handoff("author");
       await h.sync();
+      if (checks?.state !== "CLOSED" && checks?.requiredChecks !== "failure") {
+        expect(h.loop.view("author")?.phase).toBe("building");
+        now = 300_000;
+        await h.sync();
+      }
       expect(h.host.stop).not.toHaveBeenCalled();
       expect(h.loop.view("author")).toMatchObject({ reason: "checks not green" });
       expect(h.host.step).not.toHaveBeenCalled();
@@ -456,6 +458,49 @@ it("refuses review when checks turn red while waiting for capacity or persistenc
   expect(f.host.step).not.toHaveBeenCalled();
   expect(f.loop.view("author")).toMatchObject({ reason: "checks not green" });
 });
+
+it.each(["settles", "expires"] as const)(
+  "waits for a refresh during findings resume until it %s",
+  async (outcome) => {
+    let now = 1000;
+    const h = fixture(3, undefined, () => now);
+    await h.authorDone();
+    const green = h.host.checks("author");
+    vi.mocked(h.host.step).mockImplementationOnce(() => {
+      expect(h.loop.reviewReady("author")).toBe(true);
+      h.setChecks(undefined);
+      expect(h.loop.reviewReady("author")).toBeUndefined();
+      return Promise.resolve(undefined);
+    });
+    await h.reviewed(findings);
+    expect(h.loop.view("author")).toMatchObject({ phase: "fixing", waiting: true });
+
+    if (outcome === "expires") {
+      // A brief return to green at the preflight must not rearm the deadline
+      // when a second refresh blocks the final launch guard.
+      now += ATTENTION_STALL_MS - 1;
+      h.setChecks(green);
+      vi.mocked(h.host.step).mockImplementationOnce(() => {
+        h.setChecks(undefined);
+        expect(h.loop.reviewReady("author")).toBeUndefined();
+        return Promise.resolve(undefined);
+      });
+      await h.sync();
+      now++;
+      await h.sync();
+      expect(h.loop.view("author")).toMatchObject({
+        phase: "escalated",
+        reason: "checks not green",
+      });
+      expect(h.host.step).toHaveBeenCalledTimes(3);
+    } else {
+      h.setChecks(green);
+      await h.sync();
+      expect(h.loop.view("author")).toMatchObject({ phase: "fixing", waiting: false });
+      expect(h.host.step).toHaveBeenCalledTimes(3);
+    }
+  },
+);
 
 it("coalesces overlapping invalidations per loop without rescheduling idle siblings", async () => {
   const h = fixture();
@@ -820,6 +865,138 @@ it("pressure waiting remains bounded if the parent's child slots fill during the
     now = 300_000;
     await vi.advanceTimersByTimeAsync(5000);
     expect(h.loop.view("author")).toMatchObject({ phase: "escalated", reason: "launch failed" });
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("advances again after a fixing author's fresh forge read settles on the new head", async () => {
+  const h = fixture();
+  await h.authorDone();
+  await h.reviewed(findings);
+  h.host.refreshChecks = vi.fn(() => {
+    h.setChecks(undefined);
+  });
+  vi.mocked(h.host.snapshot).mockResolvedValue({ head: "fixed", digest: "fixed" });
+  h.handoff("author");
+  await h.sync();
+  expect(h.loop.view("author")).toMatchObject({ phase: "fixing", round: 1 });
+  expect(h.host.stop).not.toHaveBeenCalled();
+  h.setChecks({ number: 7, state: "OPEN", headSha: "head", requiredChecks: "success" });
+  await h.sync();
+  expect(h.host.stop).not.toHaveBeenCalled();
+  h.setChecks({ number: 7, state: "OPEN", headSha: "fixed", requiredChecks: "success" });
+  await h.sync();
+  expect(h.host.refreshChecks).toHaveBeenCalledTimes(1);
+  expect(h.host.stop).toHaveBeenCalledWith("author", expect.any(Function));
+  h.exit("author");
+  await h.sync();
+  expect(h.loop.view("author")).toMatchObject({ phase: "reviewing", round: 2 });
+});
+
+it.each([true, false])(
+  "escalates a failed author with the matching CI reason when available (%s)",
+  async (sameHead) => {
+    const h = fixture();
+    h.setChecks({
+      number: 7,
+      state: "OPEN",
+      headSha: sameHead ? "head" : "old",
+      requiredChecks: "failure",
+    });
+    h.handoff("author", "failed");
+    await h.sync();
+    expect(h.loop.view("author")).toMatchObject({
+      phase: "escalated",
+      reason: sameHead ? "checks not green" : "author failed",
+    });
+    expect(h.host.stop).not.toHaveBeenCalled();
+    expect(h.host.step).not.toHaveBeenCalled();
+  },
+);
+
+it("bounds a reviewer without a verdict only while settled, and cancels on a new turn", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    let offset = 0;
+    const h = fixture(3, undefined, () => Date.now() + offset);
+    await h.authorDone();
+    const reviewer = h.rows.get("reviewer-1");
+    if (!reviewer) throw new Error("missing reviewer");
+    const setExecution = (phase: "idle" | "working", turn: number) => {
+      const execution = { terminalId: reviewer.id, launch: 1, revision: turn, turn, phase };
+      reviewer.execution = execution;
+      reviewer.state = {
+        id: reviewer.id,
+        verdictId: null,
+        state: "quiet_ok",
+        reason: "",
+        signal: "",
+        confidence: 1,
+        timestamp: Date.now(),
+        execution,
+      };
+    };
+    setExecution("working", 1);
+    await h.sync();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(h.loop.view("author")?.phase).toBe("reviewing");
+    setExecution("idle", 1);
+    await h.sync();
+    await vi.advanceTimersByTimeAsync(299_999);
+    expect(h.loop.view("author")?.phase).toBe("reviewing");
+    setExecution("working", 2);
+    await h.sync();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(h.loop.view("author")?.phase).toBe("reviewing");
+    offset = 1;
+    setExecution("idle", 2);
+    await h.sync();
+    offset = 0;
+    await vi.advanceTimersByTimeAsync(ATTENTION_STALL_MS);
+    expect(h.loop.view("reviewer-1")?.phase).toBe("reviewing");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.loop.view("reviewer-1")).toMatchObject({
+      phase: "escalated",
+      reason: "missing verdict",
+    });
+    expect(h.loop.unread("author")).toBeDefined();
+    expect(h.host.stop).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("escalates an exited reviewer without a verdict immediately", async () => {
+  const h = fixture();
+  await h.authorDone();
+  h.exit("reviewer-1");
+  await h.sync();
+  expect(h.loop.view("author")).toMatchObject({ phase: "escalated", reason: "missing verdict" });
+  expect(h.loop.unread("author")).toBeDefined();
+});
+
+it.each([
+  ["pending checks", ATTENTION_STALL_MS, "checks not green"],
+  ["an unobserved stop", 30_000, "exit not observed"],
+] as const)("escalates %s after an early timer wake", async (_scenario, duration, reason) => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    let offset = 1;
+    const h = fixture(3, undefined, () => Date.now() + offset);
+    const waitsForExit = reason === "exit not observed";
+    if (!waitsForExit) h.setChecks(undefined);
+    h.handoff("author");
+    await h.sync();
+    // The deadline clock falls a millisecond behind the timeout clock.
+    offset = 0;
+    await vi.advanceTimersByTimeAsync(duration);
+    expect(h.loop.view("author")?.phase).toBe("building");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.loop.view("author")).toMatchObject({ phase: "escalated", reason });
+    expect(h.host.stop).toHaveBeenCalledTimes(waitsForExit ? 1 : 0);
+    expect(h.host.step).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   } finally {
     vi.useRealTimers();

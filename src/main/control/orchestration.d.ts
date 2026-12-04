@@ -27,7 +27,12 @@ export interface OrchestrationHost {
     Partial<
       Pick<
         ForgeTracking,
-        "readSettled" | "readAttentionChecks" | "revision" | "waitForRead" | "bindPullRequest"
+        | "readSettled"
+        | "recheck"
+        | "readAttentionChecks"
+        | "revision"
+        | "waitForRead"
+        | "bindPullRequest"
       >
     >;
   adoptWorktree?(

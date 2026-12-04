@@ -110,6 +110,9 @@ it.each(runs)(
       () => {},
     );
     vi.spyOn(forge, "track").mockImplementation(() => {});
+    vi.spyOn(forge, "readSettled").mockImplementation((repository, path) =>
+      forge.read(repository, path),
+    );
     const forgeRead = vi.spyOn(forge, "read").mockReturnValue({
       number: 7,
       headSha: "head",
@@ -287,6 +290,31 @@ it.each(runs)(
       expect(launch.mock.calls.at(-1)?.[0].remoteCheckout?.reviewSnapshot).toEqual(
         hostTree.snapshot,
       );
+      workspace.orchestration.disposeUnreadChildren();
+      return;
+    }
+    if (fault === "forge") {
+      await vi.waitFor(() => {
+        expect(forgeRead(repo.path, child.path)).toBeUndefined();
+      });
+      expect(workspace.orchestration.reviews.view("child-1")?.phase).toBe("building");
+      expect(launch.mock.calls.filter(([request]) => request.worktree !== repo.path)).toHaveLength(
+        1,
+      );
+      invalidate = false;
+      forgeRead.mockReturnValue({
+        number: 7,
+        headSha: "head",
+        state: "OPEN",
+        requiredChecks: "success",
+      });
+      workspace.orchestration.childEvents.publish();
+      await vi.waitFor(() => {
+        expect(workspace.orchestration.reviews.view("child-1")).toMatchObject({
+          phase: "reviewing",
+          waiting: false,
+        });
+      });
       workspace.orchestration.disposeUnreadChildren();
       return;
     }

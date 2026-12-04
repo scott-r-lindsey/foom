@@ -48,7 +48,7 @@ async function server(reply: (req: IncomingMessage, res: ServerResponse) => void
       tls: options.rejectUnauthorized,
     });
     return request(
-      `https://127.0.0.1:${String(address.port)}${new URL(String(url)).pathname}`,
+      `https://127.0.0.1:${String(address.port)}${url.pathname}${url.search}`,
       {
         ...options,
         ca: cert,
@@ -329,6 +329,49 @@ esac
       res.writeHead(200, { ETag: '"ci"' }).end('{"id":43,"slug":"ci"}');
       return;
     }
+    if (behavior.draft && req.method === "GET") {
+      const prefix = "/repos/scott-r-lindsey/foom/actions";
+      if (
+        req.url ===
+        `${prefix}/workflows/ci.yml/runs?event=pull_request&head_sha=${head}&per_page=100`
+      ) {
+        res.end(
+          JSON.stringify({
+            total_count: 1,
+            workflow_runs: [
+              {
+                id: 439,
+                run_number: 15,
+                run_attempt: 2,
+                head_sha: head,
+                event: "pull_request",
+                status: "completed",
+                pull_requests: [{ number: 5 }],
+              },
+            ],
+          }),
+        );
+      } else if (req.url === `${prefix}/runs/439/attempts/2/jobs?per_page=100`) {
+        res.end(
+          JSON.stringify({
+            total_count: 1,
+            jobs: [
+              {
+                name: "Draft quality gate",
+                run_id: 439,
+                run_attempt: 2,
+                head_sha: head,
+                status: "completed",
+                conclusion: "success",
+              },
+            ],
+          }),
+        );
+      } else if (req.url === `${prefix}/runs/439`) {
+        res.end(JSON.stringify({ id: 439, run_attempt: 2, head_sha: head, status: "completed" }));
+      } else res.writeHead(404).end();
+      return;
+    }
     const fragments: Buffer[] = [];
     req.on("data", (chunk: Buffer) => {
       fragments.push(chunk);
@@ -389,6 +432,22 @@ esac
               },
             }
           : repository.p1;
+        if (behavior.draft) {
+          Object.assign(bound, {
+            foomIsDraft: true,
+            headRepository: { nameWithOwner: "scott-r-lindsey/foom" },
+            foomRequiredCheckPolicy: {
+              branchProtectionRule: {
+                requiresStatusChecks: true,
+                requiredStatusChecks: [
+                  { context: "Quality gate", app: { databaseId: 15368, slug: "github-actions" } },
+                ],
+              },
+              refUpdateRule: null,
+              rules: { nodes: [], pageInfo: { hasNextPage: false } },
+            },
+          });
+        }
         if (behavior.exhausted) res.setHeader("X-RateLimit-Remaining", "0");
         res.end(
           JSON.stringify({
@@ -404,7 +463,14 @@ esac
     });
   });
   const queries: unknown[] = [];
-  const behavior = { status: 200, slow: false, overflow: false, pinned: false, exhausted: false };
+  const behavior = {
+    status: 200,
+    slow: false,
+    overflow: false,
+    pinned: false,
+    exhausted: false,
+    draft: false,
+  };
   const current: Pick<Settings, "forges" | "forgeHosts" | "githubTransports"> = {
     forges: { github: true },
     forgeHosts: { [host]: "github" },
@@ -428,7 +494,7 @@ esac
     .fn<(branches?: readonly string[]) => Promise<void>>()
     .mockResolvedValue(undefined);
   const provider = (remoteCheckout = false, tracking = false) =>
-    runtime.provider(repo, () =>
+    runtime.provider(behavior.draft ? "https://github.com/scott-r-lindsey/foom" : repo, () =>
       Promise.resolve({ identity: "fixture", validate, remoteCheckout, tracking }),
     );
   const callList = async () => (await readFile(calls, "utf8")).trim().split("\n");
@@ -577,6 +643,24 @@ it.skipIf(process.platform === "win32")(
       "/apps/ci",
       "/graphql",
     ]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "uses bounded native GETs to identify the current Foom draft gate",
+  async () => {
+    const f = await fixture();
+    f.behavior.draft = true;
+    const provider = await f.provider();
+    const result = await provider?.batch?.([{ branch: "feature/b", number: 5 }]);
+    expect(result?.get("feature/b")?.requiredChecks).toBe("success");
+    expect(f.requests.map(({ path }) => path)).toEqual([
+      "/graphql",
+      "/repos/scott-r-lindsey/foom/actions/workflows/ci.yml/runs",
+      "/repos/scott-r-lindsey/foom/actions/runs/439/attempts/2/jobs",
+      "/repos/scott-r-lindsey/foom/actions/runs/439",
+    ]);
+    expect(await f.callList()).toEqual(["auth token --hostname github.com"]);
   },
 );
 

@@ -11,7 +11,11 @@ import { manifestForgeProvider } from "./forge-interpreter";
 import type { ForgeSampleContext } from "./forge-lifecycle-types";
 import { githubManifest } from "./forge-manifests";
 import { executeForge, ForgeExecutionError, resolveForgeExecutable } from "./forge-process";
-import { githubStatusApps, type ForgeAppIdentities } from "./forge-required-contexts";
+import {
+  githubStatusApps,
+  isFoomDraftActionsPath,
+  type ForgeAppIdentities,
+} from "./forge-required-contexts";
 import type { ForgeMatch, ForgeRemote, ForgeTransport } from "./forge.d";
 
 /** Only the bundled interpreter constructs these arguments. No config command reaches HTTPS. */
@@ -20,6 +24,18 @@ const githubRequest = (argv: readonly string[], host: string) => {
     const slug = argv[1].slice(6);
     return { path: `apps/${slug}` as const };
   }
+  if (
+    host === "github.com" &&
+    argv[0] === "api" &&
+    argv[1] !== undefined &&
+    isFoomDraftActionsPath(argv[1]) &&
+    argv[2] === "--hostname" &&
+    argv[3] === host &&
+    argv[4] === "--method" &&
+    argv[5] === "GET" &&
+    argv.length === 6
+  )
+    return { path: argv[1].slice(1), payload: undefined };
   if (argv[0] !== "api" || argv[1] !== "graphql" || argv[3] !== host)
     throw new ForgeExecutionError("unavailable");
   const variables: Record<string, string> = {};

@@ -72,8 +72,14 @@ if (isChild) {
     if (!fs.existsSync(file)) return;
     clearInterval(timer);
     const command = JSON.parse(fs.readFileSync(file, "utf8"));
-    const hook = await fetch(process.env.FOOM_HOOK_URL, { method: "POST", headers: { Authorization: process.env.FOOM_TOKEN, "X-Foom-Session": process.env.FOOM_SESSION, "X-Foom-Event": "Stop", "X-Foom-Channel": "lifecycle", "X-Foom-Sequence": "1", "Content-Type": "application/json" }, body: JSON.stringify({ session_id: reviewer ? "review-" + step : "author-conversation", hook_event_name: "Stop" }) });
+    if (command.exitWithoutVerdict) process.exit(0);
+    // A Stop observation independently rechecks the forge. In the handoff
+    // scenarios use a working hook to capture the conversation without
+    // queuing an idle read that the handoff's fresh read must supersede.
+    const event = process.env.TEST_REVIEW_HANDOFF_DRIVEN === "1" ? "UserPromptSubmit" : "Stop";
+    const hook = await fetch(process.env.FOOM_HOOK_URL, { method: "POST", headers: { Authorization: process.env.FOOM_TOKEN, "X-Foom-Session": process.env.FOOM_SESSION, "X-Foom-Event": event, "X-Foom-Channel": "lifecycle", "X-Foom-Sequence": "1", "Content-Type": "application/json" }, body: JSON.stringify({ session_id: reviewer ? "review-" + step : "author-conversation", hook_event_name: event }) });
     if (hook.status !== 204) { record("hook-error", String(hook.status)); process.exit(2); }
+    if (event === "Stop") record(step + "-stop", "accepted");
     if (command.edit) fs.writeFileSync("reviewer-edit.txt", "must escalate");
     fs.writeFileSync(path.join(process.env.TEST_REVIEW_ROOT, step + ".finished"), "finished");
     const send = () => fetch(process.env.FOOM_CONTROL_URL, { method: "POST", headers: { Authorization: "Bearer " + process.env.FOOM_CONTROL_TOKEN, "Content-Type": "application/json" }, body: JSON.stringify({ version: 1, instanceId: process.env.FOOM_CONTROL_INSTANCE, method: "handoff", params: { status: command.status ?? "done", summary: "Fixture " + step, idempotencyKey: step, ...(command.review ? { review: command.review } : {}) } }) });
@@ -154,6 +160,7 @@ for (const scenario of [
   "fix",
   "cap",
   "edit",
+  "no-verdict",
   "blocked",
   "red",
   "concurrent",
@@ -180,7 +187,7 @@ for (const scenario of [
     const { existsSync } = require("node:fs");
     const started = performance.now();
     const phase = (name) => {
-      if (["one-shot", "concurrent", "fix"].includes(scenario)) {
+      if (["one-shot", "concurrent", "fix", "binding"].includes(scenario)) {
         // Node buffers context.diagnostic until the case finishes. Keep the
         // current phase in the job log even if the worker watchdog fires.
         console.info(
@@ -241,19 +248,30 @@ esac
     const remote = path.join(root, "remote.git");
     git("clone", "--bare", repo, remote);
     git("branch", "-D", "child-one");
-    git("remote", "add", "origin", "https://github.com/fixture/offline.git");
-    git("config", `url.${remote}.insteadOf`, "https://github.com/fixture/offline.git");
+    const origin =
+      scenario === "fix"
+        ? "https://github.com/scott-r-lindsey/foom.git"
+        : "https://github.com/fixture/offline.git";
+    git("remote", "add", "origin", origin);
+    git("config", `url.${remote}.insteadOf`, origin);
     git("config", "remote.pushDefault", "elsewhere");
     const forgeState = path.join(root, "forge.json");
     await writeFile(
       forgeState,
       JSON.stringify({
-        pr: { headRepositoryOwner: { login: "fixture" }, headRefOid: headSha },
+        pr: {
+          headRepositoryOwner: { login: scenario === "fix" ? "scott-r-lindsey" : "fixture" },
+          headRefOid: headSha,
+          ...(scenario === "fix" ? { foomIsDraft: true } : {}),
+        },
+        ...(scenario === "fix" ? { foomDraftGate: true } : {}),
         checks: [{ bucket: scenario === "red" ? "fail" : "pass" }],
       }),
     );
     const credentials = path.join(root, "credentials.json");
-    const readiness = scenario === "fix" ? await reviewReadiness(context) : undefined;
+    const findingsRound = ["binding", "fix"].includes(scenario);
+    const readiness = findingsRound ? await reviewReadiness(context) : undefined;
+    const handoffDriven = ["fix", "codex-bypass"].includes(scenario);
     const options = {
       fixture: "agent",
       args: [`--user-data-dir=${profile}`],
@@ -265,6 +283,7 @@ esac
         TEST_FORGE_STATE: forgeState,
         TEST_REVIEW_ROOT: root,
         ...(readiness ? { TEST_REVIEW_READY_URL: readiness.url } : {}),
+        TEST_REVIEW_HANDOFF_DRIVEN: handoffDriven ? "1" : "0",
         TEST_REVIEW_ALLOW_INPUT: scenario === "fix" ? "1" : "0",
         TEST_REVIEW_BLOCK: scenario === "blocked" ? "1" : "0",
         TEST_REVIEW_OUTPUT: scenario === "concurrent" ? "1" : "0",
@@ -341,14 +360,16 @@ esac
     // This fixture explicitly chooses its reviewer; production starts with no provider default.
     await evaluateSettings(
       page,
-      (oneShot) =>
+      ({ oneShot, handoffDriven, binding }) =>
         window.desktop.saveSetup({
           defaultAgent: "claude",
-          // The detached review resolves its own PR. Start board observations
-          // once the retained checkouts and their CLOSED fixture are ready.
-          ...(oneShot ? { showPullRequests: false } : {}),
+          // Control still observes the owned author. Keep board scans of
+          // unrelated checkouts out of its serial forge reads.
+          // The detached review resolves its own PR before board scans start.
+          ...(oneShot || handoffDriven || binding ? { showPullRequests: false } : {}),
+          ...(handoffDriven || binding ? { githubTransports: { "github.com": "cli" } } : {}),
         }),
-      scenario === "one-shot",
+      { oneShot: scenario === "one-shot", handoffDriven, binding: scenario === "binding" },
     );
 
     const tree = await call("create_worktree", {
@@ -575,6 +596,22 @@ esac
     const authorId = result.resultId;
     const row = page.locator(`[data-drag-session="${authorId}"]`);
     const state = async () => (await call("session_state", { id: authorId })).review;
+    const diagnoseParticipants = async (reviewerId) => {
+      for (const [role, id] of [
+        ["author", authorId],
+        ["reviewer", reviewerId],
+      ]) {
+        if (id === undefined) continue;
+        const participant = await call("session_state", { id }).catch(() => undefined);
+        if (participant) {
+          const { state, review, pullRequest, handoff } = participant;
+          context.diagnostic(
+            JSON.stringify({ role, state, review, pullRequest, handoff: handoff?.status }),
+          );
+        }
+      }
+      assert.deepEqual(await fixtureErrors(), []);
+    };
     const fixtureErrors = async () => {
       const errors = [];
       for (const suffix of ["hook-error", "handoff-error", "fixture-error", "unexpected-input"]) {
@@ -593,9 +630,7 @@ esac
           await readiness.wait(step);
           assert.ok(existsSync(file), `Fixture must publish ${step}`);
         } catch (error) {
-          const review = await state().catch(() => undefined);
-          phase(`fixture ${step} failed; author review: ${JSON.stringify(review)}`);
-          assert.deepEqual(await fixtureErrors(), []);
+          await diagnoseParticipants();
           throw new Error(`Fixture must publish ${step}`, { cause: error });
         }
         phase(`observed fixture ${step}`);
@@ -668,7 +703,12 @@ esac
         })
         .toMatchObject({ number: 340, headSha, state: "OPEN", requiredChecks: "success" });
       await go("build");
-      await expect.poll(state).toMatchObject({ phase: "escalated", reason: "launch failed" });
+      try {
+        await expect.poll(state).toMatchObject({ phase: "escalated", reason: "launch failed" });
+      } catch (error) {
+        await diagnoseParticipants();
+        throw error;
+      }
       assert.equal(existsSync(path.join(root, "codex-spawned")), false);
       const workspace = await page.evaluate(() => window.desktop.workspace());
       assert.equal(
@@ -725,6 +765,7 @@ esac
         await mkdir(path.join(worktree, name), { recursive: true });
         await writeFile(path.join(worktree, name, "output"), "review output");
       }
+      assert.equal((await call("session_state", { id: reviewed.resultId })).review, undefined);
       await go("review-1", { review: { verdict: "clean" } });
       phase("wait for detached reviewer handoff");
       await expect
@@ -918,12 +959,32 @@ esac
       );
       assert.ok(firstReviewer);
       phase("release first reviewer");
+      if (scenario === "no-verdict") {
+        await go("review-1", { exitWithoutVerdict: true });
+        await expect.poll(state).toMatchObject({ phase: "escalated", reason: "missing verdict" });
+        const attention = await call("wait_for", { mode: "attention", timeoutMs: 0 });
+        assert.ok(
+          attention.events.some(
+            (event) =>
+              event.id === authorId &&
+              event.kind === "review_escalated" &&
+              event.reason === "missing verdict",
+          ),
+        );
+        const stopped = await call("session_state", { id: firstReviewer.id });
+        assert.equal(stopped.state, "exited");
+        assert.equal(stopped.handoff, undefined);
+        assert.deepEqual(await fixtureErrors(), []);
+        return;
+      }
       await go("review-1", {
-        review: ["fix", "cap"].includes(scenario) ? findings : { verdict: "clean" },
+        review: findingsRound || scenario === "cap" ? findings : { verdict: "clean" },
         edit: scenario === "edit",
       });
-      if (scenario === "fix") {
+      if (findingsRound) {
         await waitStep("fix");
+        if (scenario === "binding")
+          assert.equal(await readFile(`${credentials}.review-1-stop`, "utf8"), "accepted");
         phase("wait for fixing phase");
         await expect(row.locator('[data-review-phase="fixing"]')).toHaveText("Fixing 1/3");
         await shot("fixing");
@@ -939,9 +1000,22 @@ esac
         await go("review-2", { review: { verdict: "clean" } });
       }
       phase("wait for final review phase");
-      await expect
-        .poll(async () => (await state())?.phase)
-        .toBe(["edit", "cap"].includes(scenario) ? "escalated" : "clean");
+      try {
+        await expect
+          .poll(async () => (await state())?.phase)
+          .toBe(["edit", "cap"].includes(scenario) ? "escalated" : "clean");
+      } catch (error) {
+        const reviewerId = findingsRound
+          ? (await call("sessions").catch(() => undefined))?.sessions.find(
+              (child) =>
+                child.id !== authorId &&
+                child.id !== firstReviewer.id &&
+                child.review?.authorId === authorId,
+            )?.id
+          : firstReviewer.id;
+        await diagnoseParticipants(reviewerId);
+        throw error;
+      }
       if (scenario === "edit") assert.equal((await state()).reason, "worktree changed");
       if (scenario === "cap") {
         assert.equal((await state()).reason, "round cap");

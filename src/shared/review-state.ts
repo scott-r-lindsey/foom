@@ -74,6 +74,7 @@ export function isReviewState(value: unknown): value is ReviewState {
           "reviewer failed",
           "missing handoff",
           "missing verdict",
+          "exit not observed",
           "checks not green",
           "worktree changed",
           "launch failed",

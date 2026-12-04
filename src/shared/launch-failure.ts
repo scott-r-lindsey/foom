@@ -35,6 +35,9 @@ export class LaunchFailure extends Error {
   }
 }
 
+/** Main-side review guard deferral. Never sent over the host protocol. */
+export class ReviewChecksPending extends Error {}
+
 export type LocalLaunchRefusalReason =
   | "setup-cancelled"
   | "agent-prompt-unsupported"

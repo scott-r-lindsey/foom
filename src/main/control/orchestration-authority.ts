@@ -138,7 +138,20 @@ export class OrchestrationAuthority {
         report: (id) => this.handoffs.latest(id),
         checks: (id) => {
           const row = host.terminals().find((row) => row.id === id);
-          return row ? this.pullRequest(row) : undefined;
+          const forge = host.forge;
+          if (row && forge)
+            return forge.readSettled
+              ? forge.readSettled(row.repository, row.worktree)
+              : this.pullRequest(row);
+          return undefined;
+        },
+        waitForChecks: (id, settled) => {
+          const row = host.terminals().find((row) => row.id === id);
+          return row && host.forge?.waitForRead?.(row.repository, row.worktree, -1, settled);
+        },
+        refreshChecks: (id) => {
+          const row = host.terminals().find((row) => row.id === id);
+          if (row) host.forge?.recheck?.(row.worktree);
         },
         snapshot: (id) => this.reviewEffects.snapshot(id),
         stop: (id, validate) => this.reviewEffects.stop(id, validate),

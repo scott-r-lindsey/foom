@@ -144,8 +144,17 @@ missing merge fields and incomplete check pages yield unknown checks. Review
 still binds to the PR head. A replacement test merge
 commit can wake attention for a fresh settled failure even with the same PR head.
 A required context that has yet to publish counts as
-pending on the board and in the conclusion used by review automation. The
-required-only conclusion and attention can settle even if an optional row has
+pending on the board and in the conclusion used by review automation. For drafts
+in the Foom GitHub repository, the configured GitHub Actions `Quality gate` uses
+`Draft quality gate` from the GitHub Actions pull-request workflow at
+`.github/workflows/ci.yml`. Foom reads workflow runs for the exact PR head
+and checks the job from the latest attempt of the newest run bound to that PR.
+After reading the job, Foom confirms that the run is still completed on the
+same attempt. An active or superseded attempt, a missing job in the latest
+attempt, or an incomplete Actions response leaves the gate pending. Only
+success satisfies the draft gate, and
+all other configured contexts still apply. Ready PRs use the configured
+`Quality gate` directly. The required-only conclusion and attention can settle even if an optional row has
 no usable board count. Foom uses the names from the base ref's update rule
 when classic protection is hidden. If a ruleset requires the same name, the
 classic requirement stays pending until its policy is visible. The rollup's
@@ -238,7 +247,8 @@ subject lookup permits a PR sourced from the default branch.
 
 Auto prefers native HTTPS for local bundled GitHub repository batches and
 numeric decision subjects. GitHub.com uses `api.github.com` with `/graphql`
-and `/apps/<slug>`. For an explicitly assigned GHE.com data residency host
+and `/apps/<slug>`, plus the workflow-run list, run detail, and attempt-job endpoints for Foom's
+own draft gates. For an explicitly assigned GHE.com data residency host
 `<tenant>.ghe.com`, both paths use `api.<tenant>.ghe.com`. Foom requires a
 single valid DNS label for `<tenant>`. GitHub Enterprise Server uses the
 explicitly assigned host with `/api/graphql` and `/api/v3/apps/<slug>`.
@@ -254,7 +264,7 @@ is rechecked before publication. HTTPS samples have a ten-second budget and a
 256 KiB response cap. A native overflow follows the existing batch-splitting
 rule. Sleep, screen lock and shutdown abort in-flight native reads.
 
-REST App identity GETs use ETag validators when the API supplies them and
+REST GETs use ETag validators when the API supplies them and
 reuse the bounded response on 304. GraphQL POST has no conditional read.
 Retry-After and rate-limit reset headers defer the next native request on that
 host. A secondary limit without a deadline defers requests by at least one

@@ -304,11 +304,12 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const selection = selectionInput(params);
     validateSelection(agentProvider(agent).model, selection);
     const inherited = this.parent(actor).worktrees.get(worktreeId);
-    const review =
-      params["review"] === undefined
-        ? standalone
-          ? undefined
-          : inherited?.review
+    const reviewer = standalone || inherited?.reviewer === true;
+    if (reviewer && params["review"] !== undefined) throw new ControlError("invalid_request");
+    const review = reviewer
+      ? undefined
+      : params["review"] === undefined
+        ? inherited?.review
         : reviewOptions(params["review"], this.host.defaultAgent?.());
     const number =
       params["pullRequest"] === undefined ? inherited?.pullRequest : params["pullRequest"];
@@ -455,7 +456,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
           selection,
           ...(review ? { loop: review } : {}),
           ...(authorId === undefined ? {} : { authorId }),
-          ...(standalone || tree.reviewer ? { reviewer: true } : {}),
+          ...(reviewer ? { reviewer: true } : {}),
           ...(snapshot
             ? {
                 snapshot,

@@ -15,7 +15,7 @@ import {
   HOST_MANAGEMENT_TIMEOUT_MS,
   HOST_PREPARATION_TIMEOUT_MS,
 } from "../../shared/registered-hosts";
-import { LaunchFailure } from "../../shared/launch-failure";
+import { LaunchFailure, ReviewChecksPending } from "../../shared/launch-failure";
 import { remoteControlResult } from "../../shared/remote-agent-protocol";
 import { ApplicationError } from "../../shared/application-errors";
 import { EventEmitter } from "node:events";
@@ -112,7 +112,7 @@ export class RemoteTransport extends EventEmitter {
   connectionChecks: HostConnectionChecks | undefined;
   managementFailure: HostFailure = "unreachable";
   private artifactUnavailable = false;
-  launchFailure: LaunchFailure | undefined;
+  launchFailure: LaunchFailure | ReviewChecksPending | undefined;
 
   /** Only local metadata or artifact validation may select this trusted reason. */
   get failureReason(): "remote-host-unavailable" | undefined {
@@ -335,6 +335,7 @@ export class RemoteTransport extends EventEmitter {
   private retireConnection(
     connection: Connection,
     reason: "failure" | "exit" | "close" | "dispose" | "upgrade",
+    deferral?: ReviewChecksPending,
   ): void {
     if (connection.dead) return;
     // Detach synchronously, before signalling or notifying callers. Neither a
@@ -372,7 +373,7 @@ export class RemoteTransport extends EventEmitter {
       if (!connection.exited) signal("SIGTERM");
     }
     if (!this.opened && reason !== "dispose")
-      this.launchFailure ??= new LaunchFailure("remote_host_unreachable");
+      this.launchFailure ??= deferral ?? new LaunchFailure("remote_host_unreachable");
     for (const [request, id] of pending) this.emit("message", { type: "error", request, id });
     if (reason === "dispose" || reason === "upgrade" || this.closed) return;
     // Reserve one of five reconnect attempts exactly once, independently of close.
@@ -765,8 +766,13 @@ export class RemoteTransport extends EventEmitter {
                     this.send({ type: "agent-start", id: value.id });
                   }
                 })
-                .catch(() => {
-                  this.retireConnection(connection, "failure");
+                .catch((error: unknown) => {
+                  // Disconnecting revokes the host preparation before it can spawn.
+                  this.retireConnection(
+                    connection,
+                    "failure",
+                    error instanceof ReviewChecksPending ? error : undefined,
+                  );
                 });
             } else if (value.type === "agent-ready") {
               if (!this.opened && !agentPrepared && !this.target.reattach)

@@ -6,6 +6,29 @@ const args = process.argv.slice(2);
 const fixture = JSON.parse(fs.readFileSync(process.env.TEST_FORGE_STATE, "utf8"));
 if (fixture.error) { process.stderr.write("Forge unavailable"); process.exit(2); }
 if (args[0] === "auth" && args.join(" ") === "auth status --hostname github.com") process.exit(fixture.loggedOut ? 1 : 0);
+if (args[0] === "api" && args[1]?.startsWith("/repos/scott-r-lindsey/foom/actions/")) {
+  if (!fixture.foomDraftGate || args.length !== 6 ||
+      args.slice(2).join(" ") !== "--hostname github.com --method GET") process.exit(2);
+  const head = fixture.pr?.headRefOid ?? "a".repeat(40);
+  const event = "pull_request";
+  const check = fixture.checks?.[0]?.bucket;
+  const status = check === "pending" ? "in_progress" : "completed";
+  if (args[1] === "/repos/scott-r-lindsey/foom/actions/workflows/ci.yml/runs?event=" +
+      event + "&head_sha=" + head + "&per_page=100") {
+    process.stdout.write(JSON.stringify({ total_count: 1, workflow_runs: [{
+      id: 123, run_number: 1, run_attempt: 2, head_sha: head, event, status,
+      pull_requests: [{ number: 340 }],
+    }] }));
+  } else if (args[1] === "/repos/scott-r-lindsey/foom/actions/runs/123/attempts/2/jobs?per_page=100") {
+    process.stdout.write(JSON.stringify({ total_count: 1, jobs: [{
+      run_id: 123, run_attempt: 2, head_sha: head, status, name: "Draft quality gate",
+      conclusion: ({pass: "success", fail: "failure", cancel: "cancelled", skipping: "skipped"})[check],
+    }] }));
+  } else if (args[1] === "/repos/scott-r-lindsey/foom/actions/runs/123") {
+    process.stdout.write(JSON.stringify({ id: 123, run_attempt: 2, head_sha: head, status }));
+  } else process.exit(2);
+  process.exit(0);
+}
 if (args[0] === "api" && (args[5]?.startsWith("query=query($owner:") || args[5]?.startsWith("query=query ($owner:"))) {
   if (args[1] !== "graphql" || args[2] !== "--hostname" || args[3] !== "github.com") process.exit(2);
   const owner = args.find((arg) => arg.startsWith("owner="))?.slice(6);
@@ -16,12 +39,17 @@ if (args[0] === "api" && (args[5]?.startsWith("query=query($owner:") || args[5]?
     status: bucket === "pending" ? "IN_PROGRESS" : "COMPLETED",
     conclusion: ({pass: "SUCCESS", fail: "FAILURE", cancel: "CANCELLED", skipping: "SKIPPED"})[bucket] ?? null,
   }));
-  const contexts = fixture.contexts ?? checks;
+  const contexts = fixture.foomDraftGate ? [{
+    ...checks[0], name: "Draft quality gate", isRequired: false,
+    checkSuite: { app: { databaseId: 15368 } },
+  }] : fixture.contexts ?? checks;
   const foomRequiredCheckPolicy = fixture.contexts === undefined ? {
     refUpdateRule: null,
     branchProtectionRule: {
       requiresStatusChecks: checks.length > 0,
-      requiredStatusChecks: checks.map(({ name }) => ({ context: name, app: null })),
+      requiredStatusChecks: fixture.foomDraftGate
+        ? [{ context: "Quality gate", app: { databaseId: 15368, slug: "github-actions" } }]
+        : checks.map(({ name }) => ({ context: name, app: null })),
     },
     rules: { pageInfo: { hasNextPage: false }, nodes: [] },
   } : undefined;
