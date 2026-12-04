@@ -1,3 +1,4 @@
+import type { Settings } from "../../shared/setup";
 import { forgeHost } from "../../shared/forge-manifest";
 
 function validForgeId(value: unknown): value is string {
@@ -43,6 +44,16 @@ export function parseForgeHosts(value: unknown): Readonly<Record<string, string>
       if (!exactHostname(host) || typeof id !== "string" || !validForgeId(id))
         throw new Error("Use a lowercase DNS hostname and a valid forge.");
       return [host, id];
+    }),
+  );
+}
+
+export function parseGitHubTransports(value: unknown): Settings["githubTransports"] {
+  return Object.fromEntries(
+    entries(value).map(([host, mode]) => {
+      if (!exactHostname(host) || (mode !== "auto" && mode !== "native" && mode !== "cli"))
+        throw new Error("Use a lowercase DNS hostname and a valid GitHub transport.");
+      return [host, mode];
     }),
   );
 }

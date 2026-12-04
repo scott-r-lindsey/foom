@@ -28,6 +28,7 @@ export function setupState(
       unreadChildMinutes: 5,
       autoRemoveMergedWorktrees: false,
       forges: { github: true },
+      githubTransports: {},
       forgeHosts: { "github.com": "github" },
       agents: { claude: true, codex: true, agy: true },
       agentArguments: { claude: [], codex: [], agy: [] },

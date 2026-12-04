@@ -1009,7 +1009,7 @@ test("General discloses GitHub polling and saves its privacy toggle", async () =
   fireEvent.click(await screen.findByRole("button", { name: "General" }));
   expect(
     screen.getByText(
-      "Foom uses your selected forge CLI and its existing login to read PR or merge request and CI metadata. It sends repository/project, branch and PR/MR identifiers in read-only status requests. Foom does not send terminal content, store forge tokens, change CLI login/configuration, or write to the forge.",
+      "Foom uses your existing forge login to read pull request, merge request and check status. With native GitHub tracking, Foom sends repository, branch and pull request identifiers directly to GitHub over HTTPS and keeps the borrowed login token in memory during the session. Other forge reads use the selected CLI. Foom makes read-only requests and sends no terminal content.",
     ),
   ).toBeTruthy();
   const toggle = screen.getByRole("checkbox", { name: "Show pull requests and checks" });

@@ -26,8 +26,9 @@ trigger fallback. Settings cards show declared executables; the host status list
 uses `ForgeLifecycle` in a disposable neutral directory, with registry/settings
 revalidation and no PR queries. Results contain only fixed readiness categories.
 Only hosts from registered repositories’ local remotes are checked; disabled or
-unassigned hosts perform no discovery or auth probes. Runtime requests perform
-native resolution and mandatory auth preflight. Disabled
+unassigned hosts perform no discovery or auth probes. CLI requests resolve the executable and perform mandatory auth preflight.
+Local bundled GitHub tracking can use the [native transport](../contracts/forge-tracking.md#native-github-transport-1432)
+with the same manifest and result validators. Disabled
 or unassigned manifests perform no discovery/probes. First-use board enablement
 uses host-only auth preflight through this same lifecycle.
 
@@ -45,11 +46,13 @@ remote/ownership validation. Optional display enrichment is isolated from status
 metadata is published and persisted with observations.
 
 Foom also reads PR and check status for board checkouts and orchestrator-owned child
-worktrees through a main-owned forge provider. GitHub and GitLab are supported through your
-own `gh` / `glab` CLIs and existing logins; Foom stores no tokens, makes no forge writes and
-sends no terminal content. The CLI contacts the selected forge with repository and branch/PR/MR
-identifiers to read PR and CI metadata, and with validated bot slugs to verify
-GitHub App identities for required commit statuses. Unknown remotes and missing, logged-out or
+worktrees through a main-owned forge provider. GitHub and GitLab use your existing
+`gh` or `glab` login. Eligible GitHub polls contact the GitHub API directly using a
+credential borrowed into main-process memory. The per-host mode in Settings →
+Forges is Auto, Native HTTPS or GitHub CLI. The selected transport sends
+repository and branch/PR/MR identifiers to read PR and CI metadata, and GitHub
+can receive validated bot slugs to verify GitHub App identities for required
+commit statuses. Foom makes read-only requests and sends no terminal content. Unknown remotes and missing, logged-out or
 unavailable CLIs leave these fields absent. Validated PR number, head SHA, state
 and required-check conclusion appear in session metadata, and `wait_for` wakes on
 conclusion changes. gh 2.45.0 uses a read-only GraphQL fallback when

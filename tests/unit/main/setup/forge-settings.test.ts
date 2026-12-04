@@ -29,6 +29,20 @@ test("forge preferences are copied, bounded, profile-only and default to bundled
   expect(parseForgeHosts({})).toEqual({});
   expect(parseForgeEnablement({ all: true, shell: false })).toEqual({ all: true, shell: false });
 });
+test("GitHub transport choices are profile-only and require exact DNS spelling", () => {
+  expect(DEFAULT_SETTINGS.githubTransports).toEqual({});
+  const githubTransports = {
+    "github.com": "auto",
+    "git.enterprise.example": "native",
+    "other.enterprise.example": "cli",
+  };
+  const parsed = parseSettingsPatch({ githubTransports });
+  expect(parsed).toEqual({ githubTransports });
+  expect(parsed.githubTransports).not.toBe(githubTransports);
+  expect(() => parseConfigSettings({ githubTransports })).toThrow();
+  expect(() => parseSettingsPatch({ githubTransports: { "github.com": "automatic" } })).toThrow();
+  expect(() => parseSettingsPatch({ githubTransports: { "https://github.com": "cli" } })).toThrow();
+});
 test.each([null, [], true, "host", 1])("rejects non-record forge settings: %s", (value) => {
   expect(() => parseForgeHosts(value)).toThrow();
   expect(() => parseForgeEnablement(value)).toThrow();

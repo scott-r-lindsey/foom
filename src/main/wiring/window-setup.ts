@@ -80,6 +80,7 @@ export function attachWindowSetup(
                 "showPullRequests",
                 "forges",
                 "forgeHosts",
+                "githubTransports",
               ]
             : ["interfaceScale"]
           ).includes(key),

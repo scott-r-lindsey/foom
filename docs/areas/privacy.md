@@ -41,6 +41,25 @@ blocks before selecting at most 40 physical lines. Truncated private-key fragmen
 are redacted too. Oversized input is rejected. Redaction is heuristic and cannot
 identify every unlabelled secret.
 
+## Forge requests (#1432)
+
+With native GitHub tracking, Foom main connects directly to `api.github.com`,
+`api.<tenant>.ghe.com` for an assigned GHE.com data residency tenant, or the
+exact user-assigned GitHub Enterprise Server host. GitHub receives the client
+IP, normal HTTPS request metadata, the borrowed CLI login in the Authorization
+header, and the repository, branch and pull request identifiers used to read
+status. GitHub may also receive a validated App slug and an ETag for an App
+lookup. Requests contain no terminal content, local checkout paths, prompts,
+model output or diffs.
+
+The borrowed credential is held only in main-process memory and used for this
+transport. Foom excludes it from command arguments, environment variables,
+logs, traces, IPC, agents, control responses and saved data. HTTP 401/403, host
+assignment or forge settings changes, sleep, screen lock and quit discard it.
+Auto can fall back to the existing CLI, and Settings → Forges can select CLI
+for a host. GitLab and registered remote checkout batches retain their CLI
+path. All forge operations are read-only. See [forge transport and cadence](../contracts/forge-tracking.md#native-github-transport-1432).
+
 ## Update requests (#603)
 
 **Check for updates** in Settings → General defaults on and persists only in the
