@@ -109,17 +109,15 @@ export class ReviewLoops {
   }
 
   /** Recheck after capacity waits and again at the main-owned spawn boundary. */
-  reviewReady(authorId: string): boolean {
+  reviewReady(authorId: string): boolean | undefined {
     const loop = this.loops.get(authorId);
     if (!loop || (loop.state.phase !== "reviewing" && loop.state.phase !== "fixing")) return false;
-    if (
-      loop.number === undefined ||
-      !green(this.host.checks(authorId), loop.snapshot?.head, loop.number)
-    ) {
+    if (loop.number === undefined || !loop.snapshot) {
       this.finish(loop, "checks not green");
       return false;
     }
-    return true;
+    if (this.checksForHandoff(loop, loop.snapshot.head, loop.afterSeq, true)) return true;
+    return this.finished(loop) ? false : undefined;
   }
 
   restore(id: string, saved: ReviewState): void {
@@ -289,10 +287,17 @@ export class ReviewLoops {
     }
   }
 
-  private checksForHandoff(loop: ReviewLoop, head: string, seq: number): PullRequest | undefined {
+  private checksForHandoff(
+    loop: ReviewLoop,
+    head: string,
+    seq: number,
+    launching = false,
+  ): PullRequest | undefined {
     const checks = this.host.checks(loop.state.authorId);
     if (checks && green(checks, head, loop.number)) {
-      this.clearDeadline(loop);
+      // A later spawn guard can see another refresh. Keep the same deadline
+      // across launch attempts until the child actually starts.
+      if (!launching) this.clearDeadline(loop);
       return checks;
     }
     if (
@@ -341,7 +346,7 @@ export class ReviewLoops {
     await this.host.save();
     if (this.finished(loop)) return;
     if (!loop.snapshot) throw new Error("Review evidence unavailable");
-    if (!this.checksForHandoff(loop, loop.snapshot.head, loop.afterSeq)) return;
+    if (!this.checksForHandoff(loop, loop.snapshot.head, loop.afterSeq, true)) return;
     const id = await this.host.step(
       loop.state.authorId,
       loop.state.phase === "reviewing",
@@ -349,6 +354,7 @@ export class ReviewLoops {
       loop.snapshot,
     );
     if (id === undefined) return;
+    this.clearDeadline(loop);
     this.attach(id, loop.state.authorId);
     if (this.finished(loop)) {
       this.host.changed();

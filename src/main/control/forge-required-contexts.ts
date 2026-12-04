@@ -147,7 +147,7 @@ export function githubStatusApps(
 const foomActions = "/repos/scott-r-lindsey/foom/actions";
 
 export function isFoomDraftActionsPath(path: string): boolean {
-  return /^\/repos\/scott-r-lindsey\/foom\/actions\/(?:workflows\/ci\.yml\/runs\?event=pull_request&head_sha=(?:[a-f0-9]{40}|[a-f0-9]{64})&per_page=100|runs\/[1-9][0-9]*\/attempts\/[1-9][0-9]*\/jobs\?per_page=100)$/u.test(
+  return /^\/repos\/scott-r-lindsey\/foom\/actions\/(?:workflows\/ci\.yml\/runs\?event=pull_request&head_sha=(?:[a-f0-9]{40}|[a-f0-9]{64})&per_page=100|runs\/[1-9][0-9]*(?:\/attempts\/[1-9][0-9]*\/jobs\?per_page=100)?)$/u.test(
     path,
   );
 }
@@ -156,15 +156,18 @@ export type ForgeDraftGateLookup = (head: string, number: number) => Promise<str
 
 /** The commit rollup can retain jobs from superseded runs and attempts. */
 export function githubDraftGate(transport: ForgeTransport): ForgeDraftGateLookup {
-  const read = async (path: string, key: string): Promise<readonly unknown[] | undefined> => {
+  const read = async (path: string): Promise<unknown> => {
     if (!isFoomDraftActionsPath(path)) return undefined;
     const argv = ["api", path, "--hostname", "github.com", "--method", "GET"];
-    const value = forgeJson(await transport(argv, "check-identity"), {
+    return forgeJson(await transport(argv, "check-identity"), {
       argv,
       jsonExitCodes: [0],
       bindNodeId: undefined,
       emptyDiagnostics: [],
     });
+  };
+  const list = async (path: string, key: string): Promise<readonly unknown[] | undefined> => {
+    const value = await read(path);
     const rows = forgeValue(value, [key]);
     return Array.isArray(rows) &&
       rows.length <= 100 &&
@@ -174,7 +177,7 @@ export function githubDraftGate(transport: ForgeTransport): ForgeDraftGateLookup
   };
   return async (head, number) => {
     try {
-      const runs = await read(
+      const runs = await list(
         `${foomActions}/workflows/ci.yml/runs?event=pull_request&head_sha=${head}&per_page=100`,
         "workflow_runs",
       );
@@ -182,13 +185,18 @@ export function githubDraftGate(transport: ForgeTransport): ForgeDraftGateLookup
       let latest: { row: unknown; order: number } | undefined;
       const orders = new Set<number>();
       for (const row of runs) {
+        const prs = forgeValue(row, ["pull_requests"]);
+        if (
+          !Array.isArray(prs) ||
+          !prs.some((pr: unknown) => forgeValue(pr, ["number"]) === number)
+        )
+          continue;
         const order = integrationId(forgeValue(row, ["run_number"]));
         if (
           !order ||
           orders.has(order) ||
           forgeValue(row, ["head_sha"]) !== head ||
-          forgeValue(row, ["event"]) !== "pull_request" ||
-          forgeValue(row, ["status"]) !== "completed"
+          forgeValue(row, ["event"]) !== "pull_request"
         )
           return undefined;
         orders.add(order);
@@ -196,21 +204,12 @@ export function githubDraftGate(transport: ForgeTransport): ForgeDraftGateLookup
       }
       const run = integrationId(forgeValue(latest?.row, ["id"]));
       const attempt = integrationId(forgeValue(latest?.row, ["run_attempt"]));
-      const prs: unknown = forgeValue(latest?.row, ["pull_requests"]);
-      if (
-        !run ||
-        !attempt ||
-        !Array.isArray(prs) ||
-        !prs.some((pr: unknown) => forgeValue(pr, ["number"]) === number)
-      )
-        return undefined;
+      if (!run || !attempt || forgeValue(latest?.row, ["status"]) !== "completed") return undefined;
 
       // The attempt-scoped endpoint proves job membership. GraphQL's
       // workflowRun.runAttempt can report the current attempt on older jobs.
-      const jobs = await read(
-        `${foomActions}/runs/${String(run)}/attempts/${String(attempt)}/jobs?per_page=100`,
-        "jobs",
-      );
+      const runPath = `${foomActions}/runs/${String(run)}`;
+      const jobs = await list(`${runPath}/attempts/${String(attempt)}/jobs?per_page=100`, "jobs");
       const gates = jobs?.filter((job) => forgeValue(job, ["name"]) === "Draft quality gate");
       if (gates?.length !== 1) return undefined;
       const [gate] = gates;
@@ -219,6 +218,15 @@ export function githubDraftGate(transport: ForgeTransport): ForgeDraftGateLookup
         forgeValue(gate, ["run_attempt"]) !== attempt ||
         forgeValue(gate, ["head_sha"]) !== head ||
         forgeValue(gate, ["status"]) !== "completed"
+      )
+        return undefined;
+      // The jobs remain readable after a rerun supersedes their attempt.
+      const current = await read(runPath);
+      if (
+        forgeValue(current, ["id"]) !== run ||
+        forgeValue(current, ["head_sha"]) !== head ||
+        forgeValue(current, ["run_attempt"]) !== attempt ||
+        forgeValue(current, ["status"]) !== "completed"
       )
         return undefined;
       const raw = forgeValue(gate, ["conclusion"]);

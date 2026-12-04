@@ -1063,6 +1063,7 @@ const rollupJob = (name: string, run: number, attempt: number) => ({
 
 async function sampleDraft({
   runs = [draftRun()],
+  currentRun,
   jobs = [draftJob()],
   nodes = [requiredDraftCheck, rollupJob("Draft quality gate", 439, 1)],
   isDraft = true,
@@ -1070,6 +1071,7 @@ async function sampleDraft({
   total = runs.length,
 }: {
   runs?: ReturnType<typeof draftRun>[];
+  currentRun?: ReturnType<typeof draftRun>;
   jobs?: ReturnType<typeof draftJob>[];
   nodes?: unknown[];
   isDraft?: boolean;
@@ -1102,7 +1104,9 @@ async function sampleDraft({
         : path ===
             `${actions}/workflows/ci.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`
           ? { total_count: total, workflow_runs: runs }
-          : { total_count: jobs.length, jobs };
+          : path?.includes("/attempts/")
+            ? { total_count: jobs.length, jobs }
+            : (currentRun ?? runs.find((row) => path === `${actions}/runs/${String(row.id)}`));
     return Promise.resolve({ code: 0, stdout: JSON.stringify(value), stderr: "" });
   });
   const forge = manifestForgeProvider(githubManifest, foomProject, run, "main");
@@ -1148,7 +1152,10 @@ it("waits for a reopened draft's newest run on the same head", async () => {
   expect((await sampleDraft({ nodes, runs, jobs: [] })).status).toBe("pending");
   const completed = await sampleDraft({ nodes, runs, jobs: [draftJob({ run_id: 440 })] });
   expect(completed.status).toBe("success");
-  expect(completed.reads.at(-1)).toBe(`${actions}/runs/440/attempts/1/jobs?per_page=100`);
+  expect(completed.reads.slice(-2)).toEqual([
+    `${actions}/runs/440/attempts/1/jobs?per_page=100`,
+    `${actions}/runs/440`,
+  ]);
 });
 
 it("waits for a rerun even when GraphQL attributes the old gate to the current attempt", async () => {
@@ -1169,5 +1176,31 @@ it("waits for a rerun even when GraphQL attributes the old gate to the current a
   expect((await sampleDraft({ nodes, runs, jobs: [draftJob()] })).status).toBe("pending");
   const completed = await sampleDraft({ nodes, runs, jobs: [draftJob({ run_attempt: 2 })] });
   expect(completed.status).toBe("success");
-  expect(completed.reads.at(-1)).toBe(`${actions}/runs/439/attempts/2/jobs?per_page=100`);
+  expect(completed.reads.slice(-2)).toEqual([
+    `${actions}/runs/439/attempts/2/jobs?per_page=100`,
+    `${actions}/runs/439`,
+  ]);
+});
+
+it("ignores a newer run for another PR sharing the same head", async () => {
+  const ownRun = draftRun({ pull_requests: [{ number: 12, base: { ref: "main" } }] });
+  const otherRun = draftRun({
+    id: 440,
+    run_number: 16,
+    pull_requests: [{ number: 13, base: { ref: "release" } }],
+  });
+  const result = await sampleDraft({ runs: [otherRun, ownRun] });
+  expect(result.status).toBe("success");
+  expect(result.reads).toContain(`${actions}/runs/439/attempts/1/jobs?per_page=100`);
+});
+
+it("waits when a rerun queues between reading the run list and validating its jobs", async () => {
+  const result = await sampleDraft({
+    currentRun: draftRun({ run_attempt: 2, status: "queued" }),
+  });
+  expect(result.status).toBe("pending");
+  expect(result.reads.slice(-2)).toEqual([
+    `${actions}/runs/439/attempts/1/jobs?per_page=100`,
+    `${actions}/runs/439`,
+  ]);
 });

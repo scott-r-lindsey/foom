@@ -24,6 +24,8 @@ if (args[0] === "api" && args[1]?.startsWith("/repos/scott-r-lindsey/foom/action
       run_id: 123, run_attempt: 2, head_sha: head, status, name: "Draft quality gate",
       conclusion: ({pass: "success", fail: "failure", cancel: "cancelled", skipping: "skipped"})[check],
     }] }));
+  } else if (args[1] === "/repos/scott-r-lindsey/foom/actions/runs/123") {
+    process.stdout.write(JSON.stringify({ id: 123, run_attempt: 2, head_sha: head, status }));
   } else process.exit(2);
   process.exit(0);
 }

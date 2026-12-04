@@ -367,6 +367,8 @@ esac
             ],
           }),
         );
+      } else if (req.url === `${prefix}/runs/439`) {
+        res.end(JSON.stringify({ id: 439, run_attempt: 2, head_sha: head, status: "completed" }));
       } else res.writeHead(404).end();
       return;
     }
@@ -656,6 +658,7 @@ it.skipIf(process.platform === "win32")(
       "/graphql",
       "/repos/scott-r-lindsey/foom/actions/workflows/ci.yml/runs",
       "/repos/scott-r-lindsey/foom/actions/runs/439/attempts/2/jobs",
+      "/repos/scott-r-lindsey/foom/actions/runs/439",
     ]);
     expect(await f.callList()).toEqual(["auth token --hostname github.com"]);
   },

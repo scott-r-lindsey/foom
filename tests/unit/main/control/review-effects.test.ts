@@ -18,7 +18,7 @@ function fixture() {
   };
   const loops = {
     view: vi.fn<ReviewLoops["view"]>(() => ({ ...h.state })),
-    reviewReady: vi.fn(() => true),
+    reviewReady: vi.fn<ReviewLoops["reviewReady"]>(() => true),
     attach: vi.fn(),
     stop: vi.fn(),
   };
@@ -68,6 +68,14 @@ describe("isolated review effects", () => {
     expect(h.authority.reserve).not.toHaveBeenCalled();
   });
 
+  it("waits for unsettled checks without writing launch intent", async () => {
+    const h = fixture();
+    h.loops.reviewReady.mockReturnValue(undefined);
+    expect(await h.effects.step("author", false, "fix")).toBeUndefined();
+    expect(h.persist).not.toHaveBeenCalled();
+    expect(h.authority.reserve).not.toHaveBeenCalled();
+  });
+
   it("releases the reservation when saving durable state fails, without launching", async () => {
     const h = fixture();
     h.host.saveHandoffs.mockRejectedValue(new Error("disk"));
@@ -92,6 +100,20 @@ describe("isolated review effects", () => {
     await expect(h.effects.step("author", true, "review")).rejects.toMatchObject({
       code: "forbidden",
     });
+    expect(h.reservation.attach).not.toHaveBeenCalled();
+    expect(h.reservation.release).toHaveBeenCalledOnce();
+  });
+
+  it("cancels a prepared resume and releases capacity when checks refresh before spawning", async () => {
+    const h = fixture();
+    h.host.launch.mockImplementation((...args) => {
+      h.loops.reviewReady.mockReturnValueOnce(undefined);
+      args[6]?.validate();
+      throw new Error("Spawn should be deferred");
+    });
+    expect(await h.effects.step("author", false, "fix")).toBeUndefined();
+    expect(h.owned.note).toHaveBeenCalledWith(expect.objectContaining({ status: "cancelled" }));
+    expect(h.reservation.exited.mock.calls).toEqual([[false], [true]]);
     expect(h.reservation.attach).not.toHaveBeenCalled();
     expect(h.reservation.release).toHaveBeenCalledOnce();
   });

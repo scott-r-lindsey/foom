@@ -149,8 +149,10 @@ in the Foom GitHub repository, the configured GitHub Actions `Quality gate` uses
 `Draft quality gate` from the GitHub Actions pull-request workflow at
 `.github/workflows/ci.yml`. Foom reads workflow runs for the exact PR head
 and checks the job from the latest attempt of the newest run bound to that PR.
-An active run, a missing job in the latest attempt, or an incomplete Actions
-response leaves the gate pending. Only success satisfies the draft gate, and
+After reading the job, Foom confirms that the run is still completed on the
+same attempt. An active or superseded attempt, a missing job in the latest
+attempt, or an incomplete Actions response leaves the gate pending. Only
+success satisfies the draft gate, and
 all other configured contexts still apply. Ready PRs use the configured
 `Quality gate` directly. The required-only conclusion and attention can settle even if an optional row has
 no usable board count. Foom uses the names from the base ref's update rule
@@ -245,7 +247,7 @@ subject lookup permits a PR sourced from the default branch.
 
 Auto prefers native HTTPS for local bundled GitHub repository batches and
 numeric decision subjects. GitHub.com uses `api.github.com` with `/graphql`
-and `/apps/<slug>`, plus the workflow-run and attempt-job endpoints for Foom's
+and `/apps/<slug>`, plus the workflow-run list, run detail, and attempt-job endpoints for Foom's
 own draft gates. For an explicitly assigned GHE.com data residency host
 `<tenant>.ghe.com`, both paths use `api.<tenant>.ghe.com`. Foom requires a
 single valid DNS label for `<tenant>`. GitHub Enterprise Server uses the

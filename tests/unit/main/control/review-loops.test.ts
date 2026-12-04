@@ -459,6 +459,49 @@ it("refuses review when checks turn red while waiting for capacity or persistenc
   expect(f.loop.view("author")).toMatchObject({ reason: "checks not green" });
 });
 
+it.each(["settles", "expires"] as const)(
+  "waits for a refresh during findings resume until it %s",
+  async (outcome) => {
+    let now = 1000;
+    const h = fixture(3, undefined, () => now);
+    await h.authorDone();
+    const green = h.host.checks("author");
+    vi.mocked(h.host.step).mockImplementationOnce(() => {
+      expect(h.loop.reviewReady("author")).toBe(true);
+      h.setChecks(undefined);
+      expect(h.loop.reviewReady("author")).toBeUndefined();
+      return Promise.resolve(undefined);
+    });
+    await h.reviewed(findings);
+    expect(h.loop.view("author")).toMatchObject({ phase: "fixing", waiting: true });
+
+    if (outcome === "expires") {
+      // A brief return to green at the preflight must not rearm the deadline
+      // when a second refresh blocks the final launch guard.
+      now += ATTENTION_STALL_MS - 1;
+      h.setChecks(green);
+      vi.mocked(h.host.step).mockImplementationOnce(() => {
+        h.setChecks(undefined);
+        expect(h.loop.reviewReady("author")).toBeUndefined();
+        return Promise.resolve(undefined);
+      });
+      await h.sync();
+      now++;
+      await h.sync();
+      expect(h.loop.view("author")).toMatchObject({
+        phase: "escalated",
+        reason: "checks not green",
+      });
+      expect(h.host.step).toHaveBeenCalledTimes(3);
+    } else {
+      h.setChecks(green);
+      await h.sync();
+      expect(h.loop.view("author")).toMatchObject({ phase: "fixing", waiting: false });
+      expect(h.host.step).toHaveBeenCalledTimes(3);
+    }
+  },
+);
+
 it("coalesces overlapping invalidations per loop without rescheduling idle siblings", async () => {
   const h = fixture();
   const options = { rounds: 3, agent: "claude", postFindings: false };
