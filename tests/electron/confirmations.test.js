@@ -322,7 +322,7 @@ test("trusted dialog presentation failure releases the board and allows a new re
   const dialog = await confirmationPage(app);
   await app.evaluate(({ dialog }) => {
     // The native error would block input during the injected failures below.
-    dialog.showErrorBox = () => {};
+    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
   });
   await app.evaluate(({ BrowserWindow }) => {
     const dialog = BrowserWindow.getAllWindows().find(
