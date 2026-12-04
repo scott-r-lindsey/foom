@@ -561,6 +561,26 @@ test("config guide add-agent workflow verifies captures resume hooks and MCP wit
     home,
     env: { HOME: home, PATH: bin },
   });
+  // The public probe endpoint intentionally maps an unexpected start failure to
+  // "unavailable". Preserve the main-side cause for this synthetic fixture.
+  const readStartFailure = await app.evaluateHandle(({ app }) => {
+    const load = process
+      .getBuiltinModule("node:module")
+      .createRequire(app.getAppPath() + "/package.json");
+    const { AgentProbes } = load("./build/main/agents/probes.js");
+    const call = AgentProbes.prototype.call;
+    let failure;
+    AgentProbes.prototype.call = function (token, request) {
+      const task = call.call(this, token, request);
+      if (request?.action === "start") {
+        void task.catch((error) => {
+          failure = String(error?.stack ?? error).slice(0, 2000);
+        });
+      }
+      return task;
+    };
+    return () => failure;
+  });
   const page = await boardPage(app);
   await evaluateSettings(page, async () => {
     const { settings } = await window.desktop.setupState();
@@ -583,6 +603,10 @@ test("config guide add-agent workflow verifies captures resume hooks and MCP wit
     )
     .not.toBeNull();
   const result = JSON.parse(await readFile(resultFile, "utf8"));
+  if (result.error) {
+    const startFailure = await readStartFailure.evaluate((read) => read()).catch(() => undefined);
+    if (startFailure) context.diagnostic(`Fixture probe start failed in main: ${startFailure}`);
+  }
   assert.equal(result.error, undefined, `${result.error} ${result.agentError}`);
   assert.ok(result.metadata.every((text) => text.length > 0));
   assert.equal(result.finalRules.passed, true);

@@ -536,6 +536,18 @@ quit request and no surviving fixture processes. Escape closes Settings on key
 down, so a Playwright press can lose the page while completing the key sequence.
 This case exercises discovery across close and reopen.
 
+## Config guide probe start
+
+The config-guide workflow's 30.9-second Windows failure in
+[main run 47338579365](https://github.com/scott-r-lindsey/foom/actions/runs/47338579365)
+occurred before app launch. The first audit command produced no output in 15.0
+seconds. The second passed its startup marker and spent 7.6 seconds in CIM,
+then timed out before serialization completed. On macOS in
+[run 47356532931](https://github.com/scott-r-lindsey/foom/actions/runs/47356532931),
+the same case completed setup and the first probe start returned
+`unavailable`. The fixture records the underlying main-process error on failure
+while the public response keeps its fixed error code.
+
 ## Startup tracing lifetime
 
 The first Linux CI app in each worker records native window events from creation.
@@ -1097,6 +1109,16 @@ A cached closed page, or a page that closes during recorder attachment, emits
 `harness:renderer-closed-before-install` and is skipped without retrying. An
 evaluation error in a live page still fails; the recorder never hides a live
 renderer failure or reopens a disposed dialog.
+
+### macOS process exit after native quit
+
+The group and merged cleanup cases on macOS 6/8 in
+[run 47356532931](https://github.com/scott-r-lindsey/foom/actions/runs/47356532931/job/145143252682)
+both acknowledged quit, resumed the final quit evaluation, and emitted
+`will-quit` followed by `quit`. The Electron child still had no exit code at
+the harness deadline. [PR #1462](https://github.com/scott-r-lindsey/foom/pull/1462)
+addresses stalls while establishing a quit owner or loading its confirmation
+page, earlier than the stage reached in these traces.
 
 ## Real OpenSSH trust boundary (#1059)
 
