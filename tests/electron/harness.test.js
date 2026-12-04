@@ -87,8 +87,7 @@ test("orchestrated fixture filenames signal complete credentials and console res
   assert.equal(writes, 2);
 });
 
-// Exercise the synchronous inspector-call boundary without depending on a slow
-// CI runner: final quit must not run until the caller has regained control.
+// Exercise the native quit acknowledgement without depending on CI timing.
 test("final Electron quit unwinds the debugger evaluation before resuming", async () => {
   const { EventEmitter } = require("node:events");
   const app = new EventEmitter();
@@ -118,9 +117,7 @@ test("final Electron quit unwinds the debugger evaluation before resuming", asyn
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(globalThis.readyToQuit, true);
   assert.equal(exited, false);
-  app.quit(); // Playwright's synchronous inspector evaluation.
-  assert.equal(exited, false, "Quit must return before entering native shutdown");
-  await new Promise((resolve) => setImmediate(resolve));
+  app.quit(); // The out-of-band quit has no remaining native veto.
   assert.equal(exited, true);
   assert.equal(app.listenerCount("before-quit"), 0);
   assert.equal(app.listenerCount("will-quit"), 0);
@@ -129,31 +126,50 @@ test("final Electron quit unwinds the debugger evaluation before resuming", asyn
 
 test("quit acknowledgement waits for the cancelled native quit to unwind", async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
+  const child = app.process();
+  const transport = app._connection.toImpl(app)._nodeConnection._transport;
+  const closeAndWait = transport.closeAndWait.bind(transport);
+  let detached = false;
+  let detachedBeforeSignal = false;
+  transport.closeAndWait = async () => {
+    assert.equal(await app.evaluate(() => globalThis.readyToQuit), true);
+    assert.equal(child.exitCode, null, "Electron must stay alive through acknowledgement");
+    await closeAndWait();
+    detached = true;
+  };
   let observed;
   app.on("console", (message) => {
     const prefix = "Native quit handoff: ";
     if (message.text().startsWith(prefix))
       observed = JSON.parse(message.text().slice(prefix.length));
   });
-  await quitAndWait(app, () =>
-    app.evaluate(({ app }) => {
-      let beforeQuit = 0;
-      app.on("before-quit", () => beforeQuit++);
-      // This observer runs after the harness's acknowledgement observer.
-      app.once("will-quit", () => {
-        const ready = globalThis.readyToQuit;
-        const before = beforeQuit;
-        // Electron ignores this reentrant request while native quit is still
-        // active. Readiness must not authorize Playwright's final call here.
-        if (ready) app.quit();
-        console.info(
-          "Native quit handoff: " + JSON.stringify({ ready, nativeEntered: beforeQuit !== before }),
-        );
-      });
-      app.quit();
-    }),
+  await quitAndWait(
+    app,
+    () =>
+      app.evaluate(({ app }) => {
+        let beforeQuit = 0;
+        app.on("before-quit", () => beforeQuit++);
+        // This observer runs after the harness's acknowledgement observer.
+        app.once("will-quit", () => {
+          const ready = globalThis.readyToQuit;
+          const before = beforeQuit;
+          // Electron ignores this reentrant request while native quit is still
+          // active. Readiness must not authorize Playwright's final call here.
+          if (ready) app.quit();
+          console.info(
+            "Native quit handoff: " +
+              JSON.stringify({ ready, nativeEntered: beforeQuit !== before }),
+          );
+        });
+        app.quit();
+      }),
+    (phase) => {
+      if (phase === "wait for Electron process exit") detachedBeforeSignal = detached;
+    },
   );
   assert.deepEqual(observed, { ready: false, nativeEntered: false });
+  assert.equal(detachedBeforeSignal, true, "Final quit must follow inspector disconnection");
+  assert.equal(child.exitCode, 0);
 });
 
 test("agent discovery uses the fixture login shell and controlled PATH", async (context) => {
