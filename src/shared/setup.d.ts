@@ -53,6 +53,7 @@ export interface Settings {
   /** Profile-only forge preferences; consumed by a future provider migration. */
   forges: Readonly<Record<string, boolean>>;
   forgeHosts: Readonly<Record<string, string>>;
+  githubTransports: Readonly<Record<string, "auto" | "native" | "cli">>;
   agents: AgentValues<boolean>;
   agentArguments: AgentValues<readonly string[]>;
   /** Profile-only launch preferences. Full access carries main-owned consent. */

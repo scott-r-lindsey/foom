@@ -124,6 +124,17 @@ test("Settings forge cards persist user host assignments without activating prov
   const custom = page.getByRole("region", { name: "Custom forge", exact: true });
   await expect(github.getByRole("switch")).toBeChecked();
   await expect(github).toContainText("github.com");
+  const transport = github.getByRole("combobox", { name: "GitHub transport for github.com" });
+  await expect(transport).toHaveValue("auto");
+  await transport.selectOption("native");
+  await expect(transport).toHaveValue("native");
+  const invalidTransport = await page.evaluate(() =>
+    window.desktop.saveSetup({ githubTransports: { "github.com": "arbitrary" } }).then(
+      () => "saved",
+      (error) => String(error),
+    ),
+  );
+  assert.match(invalidTransport, /foom-error:operation-failed/);
   await expect(custom.getByRole("switch")).not.toBeChecked();
   await expect(custom.getByRole("textbox")).toBeDisabled();
   await expect(
@@ -154,9 +165,11 @@ test("Settings forge cards persist user host assignments without activating prov
   assert.match(rejected, /foom-error:operation-failed/);
   const before = await page.evaluate(() => window.desktop.setupState());
   assert.equal(before.settings.forgeHosts["github.com"], "github");
+  assert.deepEqual(before.settings.githubTransports, { "github.com": "native" });
   assert.equal(before.settings.forgeHosts["git.example.org"], "custom");
   await quitAndWait(app, () => app.evaluate(({ app }) => app.quit()));
   const saved = JSON.parse(await readFile(path.join(userData, "settings.json"), "utf8"));
+  assert.deepEqual(saved.settings.githubTransports, { "github.com": "native" });
   assert.deepEqual(saved.settings.forges, { github: true, gitlab: true, custom: false });
   assert.deepEqual(saved.settings.forgeHosts, {
     "github.com": "github",
@@ -171,6 +184,9 @@ test("Settings forge cards persist user host assignments without activating prov
   const restoredBoard = await boardPage(restarted);
   const restored = await openSettingsScreen(restoredBoard);
   await restored.getByRole("button", { name: "Forges", exact: true }).click();
+  await expect(
+    restored.getByRole("combobox", { name: "GitHub transport for github.com" }),
+  ).toHaveValue("native");
   const restoredCustom = restored.getByRole("region", { name: "Custom forge", exact: true });
   await expect(restoredCustom.getByRole("switch")).not.toBeChecked();
   await expect(restoredCustom).toContainText("git.example.org");

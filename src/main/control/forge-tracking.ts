@@ -312,6 +312,7 @@ export class ForgeTracking {
     }
     const heads = new Map(rows.map((row) => [row, row.inspectedHead]));
     return {
+      remoteCheckout: rows.some((row) => row.remoteCheckout !== undefined),
       identity: JSON.stringify(
         rows.map(({ repository, path, identity, branch, remoteCheckout, inspectedHead }) => [
           repository,
@@ -502,6 +503,7 @@ export class ForgeTracking {
           this.provider(remote, () =>
             Promise.resolve({
               identity: JSON.stringify([watch.repository, remote, watch.number]),
+              tracking: true,
               validate,
             }),
           ),

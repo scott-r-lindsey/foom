@@ -28,8 +28,6 @@ const {
   boardPage,
   quitAndWait,
   confirmationPage,
-  approvalPage,
-  clickApproval,
   fixtureCleanup,
   removeAfterApps,
 } = require("./harness.js");
@@ -293,11 +291,8 @@ else {
     (id) => window.desktop.sidebarCommand({ kind: "make-orchestrator", id }),
     parentId,
   );
-  const confirmation = await approvalPage(app);
-  await clickApproval(
-    confirmation,
-    confirmation.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-  );
+  const confirmation = await confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
+  await confirmation.getByRole("button", { name: "Make orchestrator", exact: true }).click();
   await elevate;
   const tree = await settle("create_worktree", {
     branch: "child-remote",

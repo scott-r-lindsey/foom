@@ -3,14 +3,16 @@ const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const path = require("node:path");
 const { evidencePath } = require("../helpers/evidence.js");
-const { tmpdir } = require("node:os");
+const { homedir, tmpdir } = require("node:os");
 const { chmod, mkdir, mkdtemp, realpath, readFile, writeFile } = require("node:fs/promises");
 const { gitSync } = require("../helpers/git.js");
 const { test } = require("./test-shard.js");
 const { deadline, expect } = require("./test-policy.js");
+const { sizeTileBoard } = require("./tile-fixture.js");
 const {
   evaluateSettings,
   boardPage,
+  captureConfirmationDesktop,
   confirmationPage,
   FAKE_ORCHESTRATED_CLAUDE,
   launchApp,
@@ -19,10 +21,13 @@ const {
 } = require("./harness.js");
 const { waitForFixtureRecord } = require("./fixture-records.js");
 
-async function fixture(context) {
+async function fixture(context, capture = false) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "d-")));
   removeAfterApps(context, root);
-  const source = path.join(root, "src");
+  // Use real, isolated Git checkouts with a workspace path suitable for the screenshot.
+  const projectsRoot = capture ? await mkdtemp(path.join(homedir(), "Projects-")) : root;
+  if (capture) removeAfterApps(context, projectsRoot);
+  const source = path.join(projectsRoot, capture ? "commerce-platform" : "src");
   const creds = path.join(root, "credentials");
   const bin = path.join(root, "bin");
   const home = path.join(root, "home");
@@ -64,10 +69,10 @@ process.stdout.write("FOOM_AGENT_READY`,
   const launch = (restore = false) =>
     launchApp(context, {
       fixture: restore ? "restored" : "agent",
-      args: [`--user-data-dir=${profile}`],
+      args: [`--user-data-dir=${profile}`, ...(capture ? ["--force-device-scale-factor=2"] : [])],
       env: { HOME: home, PATH: bin, TEST_FAKE_CREDENTIALS: creds },
     });
-  const credentials = async (repo = "src") => {
+  const credentials = async (repo = path.basename(source)) => {
     const file = `${creds}.${repo}`;
     await waitForFixtureRecord(file, [], context.signal);
     return JSON.parse(await readFile(file, "utf8"));
@@ -79,11 +84,12 @@ process.stdout.write("FOOM_AGENT_READY`,
   }, source);
   await evaluateSettings(
     page,
-    async (paths) => {
+    async ({ paths, capture }) => {
+      if (capture) await window.desktop.saveSetup({ interfaceTheme: "eclipse-light" });
       await window.desktop.scanCode("dispatcher-fixture", null, () => {});
       await window.desktop.editRepositories(paths, true);
     },
-    [projects.billing, projects.ledger, projects.tools],
+    { paths: [projects.billing, projects.ledger, projects.tools], capture },
   );
   await app.evaluate(({ dialog }, checkout) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [checkout] });
@@ -92,6 +98,24 @@ process.stdout.write("FOOM_AGENT_READY`,
     await page.evaluate(async () => (await window.desktop.addRepository())?.path),
     projects.infra,
   );
+  if (capture) {
+    // Apply the capture geometry after Settings and repository setup have finished.
+    await sizeTileBoard(app, page, 1500, 950);
+    // Centering on the default Xvfb screen shrinks the board into its narrow layout.
+    const fitsDisplay = await page.evaluate(
+      () => screen.availWidth >= outerWidth && screen.availHeight >= outerHeight,
+    );
+    if (fitsDisplay) {
+      const native = await app.browserWindow(page);
+      try {
+        await native.evaluate((window) => window.center());
+      } finally {
+        await native.dispose();
+      }
+    }
+    await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(2);
+    await expect(page.getByRole("button", { name: "Collapse sidebar", exact: true })).toBeVisible();
+  }
   const section = page.getByRole("treeitem", { name: `Source directory ${source}`, exact: true });
   const sourceName = section.getByRole("button", { name: source, exact: true });
   await expect(sourceName).toHaveAttribute("title", source);
@@ -100,8 +124,25 @@ process.stdout.write("FOOM_AGENT_READY`,
   await expect(sourceLabel).toHaveCSS("text-overflow", "ellipsis");
   await section.getByRole("button", { name: "Actions for source directory" }).click();
   await page.getByRole("menuitem", { name: "New Claude Code" }).click();
-  const row = section.locator(".board-row");
-  await expect(row).toHaveCount(1);
+  const sourceRows = section.locator(".board-row");
+  await expect(sourceRows).toHaveCount(1);
+  const id = await sourceRows.getAttribute("data-drag-session");
+  const row = section.locator(`[data-drag-session="${id}"]`);
+  if (capture) {
+    for (const [name, repository] of Object.entries(projects)) {
+      const branch = `${name}/verify-quarter-end-settlement-and-reconciliation-reports`;
+      const checkout = path.join(root, "checkouts", branch);
+      gitSync(["worktree", "add", "-qb", branch, checkout], { cwd: repository });
+      for (const worktree of [repository, checkout]) {
+        await page.evaluate(
+          ({ repository, worktree }) =>
+            window.desktop.sidebarCommand({ kind: "launch", repository, worktree, run: "shell" }),
+          { repository, worktree },
+        );
+      }
+    }
+    await expect(page.locator(".session-entry")).toHaveCount(9);
+  }
   return { app, page, launch, credentials, row, projects, unregistered };
 }
 
@@ -177,10 +218,17 @@ async function captureThemes(board, view, name) {
   }
 }
 
-async function elevate(app, page, row, takeScreenshot) {
+async function openElevation(app, page, row) {
   await row.getByRole("button", { name: /Actions for/ }).click();
   await page.getByRole("menuitem", { name: "Elevate to dispatcher…" }).click();
-  const confirm = await confirmationPage(app, "Elevate to dispatcher");
+  return confirmationPage(app, "Elevate to dispatcher");
+}
+
+async function elevate(app, page, row, takeScreenshot) {
+  const confirm = await openElevation(app, page, row);
+  const id = await row.getAttribute("data-drag-session");
+  await expect(confirm.getByText(`Claude Code · ${id}`, { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /approvals? waiting$/ })).toHaveCount(0);
   const glyph = await confirm.locator(".glyph svg path").getAttribute("d");
   assert.ok(glyph);
   const options = confirm.getByRole("checkbox");
@@ -218,7 +266,8 @@ test("dispatcher elevation, pre-approved launch, launch grants and live demotion
   timeout: deadline(90_000),
   skip: process.platform === "win32" && "The fake agent is a POSIX script",
 }, async (context) => {
-  const { app, page, credentials, row, projects, unregistered } = await fixture(context);
+  const capture = process.platform === "linux" && process.env.FOOM_CONFIRMATION_SCREENSHOTS === "1";
+  const { app, page, credentials, row, projects, unregistered } = await fixture(context, capture);
   const sourceGrant = await credentials();
   const request = control(sourceGrant);
   const mcp = await mcpTools(sourceGrant);
@@ -231,7 +280,24 @@ test("dispatcher elevation, pre-approved launch, launch grants and live demotion
     true,
   );
   await assert.rejects(consoleCall(sourceGrant, "elevate-dispatcher"), { code: 2 });
-  await elevate(app, page, row, (confirm) => captureThemes(page, confirm, "elevate"));
+  const second = await page.evaluate(() =>
+    window.desktop.sidebarCommand({ kind: "machine-launch", host: null, run: "claude" }),
+  );
+  assert.ok(second?.terminalId && second.terminalId !== identity.terminalId);
+  const otherDialog = await openElevation(
+    app,
+    page,
+    page.locator(`[data-drag-session="${second.terminalId}"]`),
+  );
+  await expect(
+    otherDialog.getByText(`Claude Code · ${second.terminalId}`, { exact: true }),
+  ).toBeVisible();
+  await otherDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(otherDialog.getByRole("alertdialog")).toBeHidden();
+  await elevate(app, page, row, async (confirm) => {
+    if (capture) captureConfirmationDesktop("1306-elevate-to-dispatcher");
+    await captureThemes(page, confirm, "elevate");
+  });
   const tools = (await mcp("tools/list", {}, 3)).result.tools;
   const listed = tools.map((tool) => tool.name);
   assert.ok(listed.includes("repos"));

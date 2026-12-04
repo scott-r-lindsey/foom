@@ -131,6 +131,38 @@ test("cards show source and rejection, start copies off, and submit main-owned p
     expect(f.props.save).toHaveBeenCalledWith({ forgeHosts: {} });
   });
 });
+test("GitHub transport selection updates one bundled host at a time", async () => {
+  const f = fixture();
+  render(
+    <ForgesSettings
+      {...f.props}
+      settings={
+        setupState({
+          forgeHosts: {
+            "github.com": "github",
+            "enterprise.example": "github",
+            "custom.example": "custom",
+          },
+          githubTransports: { "enterprise.example": "cli" },
+        }).settings
+      }
+    />,
+  );
+  const cloud = await screen.findByRole("combobox", { name: "GitHub transport for github.com" });
+  expect(cloud).toHaveProperty("value", "auto");
+  expect(
+    screen.getByRole("combobox", { name: "GitHub transport for enterprise.example" }),
+  ).toHaveProperty("value", "cli");
+  expect(
+    screen.queryByRole("combobox", { name: "GitHub transport for custom.example" }),
+  ).toBeNull();
+  fireEvent.change(cloud, { target: { value: "native" } });
+  await waitFor(() => {
+    expect(f.props.save).toHaveBeenCalledWith({
+      githubTransports: { "github.com": "native", "enterprise.example": "cli" },
+    });
+  });
+});
 test("save failures display main's error; empty and invalid host input is submitted without renderer normalization", async () => {
   const f = fixture();
   f.props.save.mockRejectedValue(new Error("Use a lowercase DNS hostname"));

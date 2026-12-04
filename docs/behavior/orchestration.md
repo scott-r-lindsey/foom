@@ -23,7 +23,8 @@ Antigravity 1.4.2+ attaches through the enabled, intact Foom v4 lifecycle plugin
 after its disclosed opt-in installation; other installations retain the CLI
 fallback. Managed client policy may deny attachment. These tools
 never return terminal output. **Make orchestrator…** in a running Claude Code, Codex or
-Antigravity session's menu grants that session permission to create worktrees and run up to
+Antigravity session's menu opens a trusted dialog immediately in that board. Approving
+grants that session permission to create worktrees and run up to
 the concurrent child limit set in Settings → General (default 4, integer 1–16),
 without restarting it; **Revoke orchestrator** takes it back. Re-granting the same
 tile before Foom restarts recovers its retained children, handoffs and worktrees in that repository,
@@ -118,15 +119,13 @@ settings continue to govern its other data access.
 Foom reads PR or merge request and CI status for board checkouts and
 orchestrator-owned child worktrees through the bundled GitHub and GitLab forge
 manifests or enabled config manifests. Only explicitly assigned hosts are queried,
-using your selected forge CLI and existing login. Unknown remotes and unavailable
+using your existing forge login. Native GitHub tracking sends read-only requests directly over HTTPS. Unknown remotes and unavailable
 CLIs leave status absent. Optional display details do not change verified status.
 See [forge ownership](../areas/forge.md#forge-observations) for routing and observation
 rules.
 
-The disclosure reads: “Foom uses your selected forge CLI and its existing login to
-read PR or merge request and CI metadata. It sends repository/project, branch and
-PR/MR identifiers in read-only status requests. Foom does not send terminal content,
-store forge tokens, change CLI login/configuration, or write to the forge.”
+The [shared forge disclosure](../areas/privacy.md#forge-requests-1432)
+covers direct GitHub HTTPS reads, the borrowed CLI login and the request metadata.
 
 Session metadata shows the validated PR/MR head, state and check conclusion, with
 its meaning (for example, GitHub required checks or a GitLab head pipeline).

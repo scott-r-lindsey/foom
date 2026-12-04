@@ -14,6 +14,7 @@ const {
   FAKE_ORCHESTRATED_CLAUDE,
   assertAccessible,
   boardPage,
+  confirmationPage,
   approvalPage,
   clickApproval,
   launchApp,
@@ -115,14 +116,11 @@ for (const scenario of [
       .getByRole("button", { name: /^Actions for/ })
       .click();
     await page.getByRole("menuitem", { name: "Make orchestrator…" }).click();
-    const confirmation = await approvalPage(app);
+    const confirmation = await confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
     await expect(
       confirmation.getByText(/Close its exited children, discarding their final screens/),
     ).toBeVisible();
-    await clickApproval(
-      confirmation,
-      confirmation.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-    );
+    await confirmation.getByRole("button", { name: "Make orchestrator", exact: true }).click();
     await expect.poll(async () => (await call("whoami")).role).toBe("orchestrator");
     const mcpUrl = parent.controlUrl.replace("/control/v1", "/mcp");
     let mcpSession;
@@ -397,10 +395,8 @@ for (const scenario of [
     let close;
     if (showNewChildren) {
       await writeFile(forgeState, JSON.stringify({ pr: { state: "MERGED" }, checks: [] }));
-      // The review flow outlasts discovery's short follow-up. Request a fresh
-      // observation instead of depending on the normal two-minute poll cadence.
-      if (scenario.review)
-        await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: false }));
+      // Toggle the already-enabled setting to request a fresh forge observation.
+      await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: false }));
       await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: true }));
       await expect
         .poll(
@@ -564,11 +560,8 @@ test("an orchestrator wait_for wakes on a child PR required-check conclusion", {
     .getByRole("button", { name: /^Actions for/ })
     .click();
   await page.getByRole("menuitem", { name: "Make orchestrator…" }).click();
-  const confirmation = await approvalPage(app);
-  await clickApproval(
-    confirmation,
-    confirmation.getByRole("button", { name: "Approve · Make orchestrator", exact: true }),
-  );
+  const confirmation = await confirmationPage(app, /^Make .+ the Foom orchestrator\?$/);
+  await confirmation.getByRole("button", { name: "Make orchestrator", exact: true }).click();
   await expect.poll(async () => (await call("whoami")).role).toBe("orchestrator");
   const tree = await call("create_worktree", { branch: "child-one", idempotencyKey: "forge-tree" });
   const child = await call("launch", {
@@ -766,6 +759,157 @@ test("board pull requests show running failed and passed checks through fixture 
     }
   }
   await assertAccessible(page);
+});
+
+test("native GitHub polling publishes board status without exposing the borrowed token", {
+  skip: process.platform === "win32" && "The fixture gh is a POSIX script",
+}, async (context) => {
+  const { chmod, readFile, symlink } = require("node:fs/promises");
+  const { createServer } = require("node:https");
+  const { once } = require("node:events");
+  const root = await mkdtemp(path.join(tmpdir(), "foom-native-forge-"));
+  removeAfterApps(context, root);
+  const repo = path.join(root, "repo");
+  const bin = path.join(root, "bin");
+  const home = path.join(root, "home");
+  const [cert, key] = await Promise.all(
+    ["cert.pem", "key.pem"].map((name) =>
+      readFile(path.join(__dirname, "../fixtures/vendor-installer", name), "utf8"),
+    ),
+  );
+  for (const directory of [repo, bin, home]) await mkdir(directory);
+  const token = "fixture_" + "x".repeat(30);
+  const calls = path.join(root, "token-calls");
+  await writeFile(
+    path.join(bin, "gh"),
+    `#!/bin/sh
+case "$*" in
+  "auth token --hostname github.com")
+    printf '%s\n' auth >> "$TEST_NATIVE_FORGE_CALLS"
+    printf '%s%s\n' 'fixture_' '${"x".repeat(30)}'
+    ;;
+  "auth status --hostname github.com") printf '%s\n' status >> "$TEST_NATIVE_FORGE_CALLS" ;;
+  *) exit 8 ;;
+esac
+`,
+  );
+  await chmod(path.join(bin, "gh"), 0o755);
+  await symlink(process.execPath, path.join(bin, "node"));
+  const git = (...args) =>
+    isolatedGit(["-c", "user.name=Foom", "-c", "user.email=foom@example.com", ...args], {
+      cwd: repo,
+    });
+  git("init", "-q", "-b", "main");
+  git("commit", "-q", "--allow-empty", "-m", "init");
+  const gitRemote = path.join(root, "offline.git");
+  git("clone", "-q", "--bare", repo, gitRemote);
+  git("config", `url.${gitRemote}.insteadOf`, "https://github.com/fixture/native.git");
+  git("remote", "add", "origin", "https://github.com/fixture/native.git");
+  const head = String(git("rev-parse", "HEAD")).trim();
+  let authorized = 0;
+  const server = createServer({ cert, key }, async (req, res) => {
+    if (
+      req.url !== "/graphql" ||
+      req.method !== "POST" ||
+      req.headers.authorization !== `Bearer ${token}`
+    ) {
+      res.writeHead(401).end();
+      return;
+    }
+    authorized++;
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { query, variables } = JSON.parse(Buffer.concat(chunks).toString());
+    const row = {
+      number: 7,
+      title: "Native fixture pull request",
+      headRefOid: head,
+      headRefName: "native-topic",
+      state: "OPEN",
+      isCrossRepository: false,
+      headRepository: { nameWithOwner: "fixture/native" },
+      mergeable: "MERGEABLE",
+      foomTestMergeCommit: null,
+      foomRequiredCheckPolicy: { branchProtectionRule: null, refUpdateRule: null },
+      commits: { nodes: [{ commit: { oid: head, statusCheckRollup: null } }] },
+    };
+    const repository = { defaultBranchRef: { name: "main" } };
+    for (const [, index, field] of query.matchAll(/p(\d+): (pullRequests?)[(]/g)) {
+      repository[`p${index}`] =
+        field === "pullRequest"
+          ? row
+          : {
+              pageInfo: { hasNextPage: false },
+              nodes: variables[`b${index}`] === "native-topic" ? [row] : [],
+            };
+    }
+    res.end(JSON.stringify({ data: { repository } }));
+  });
+  context.after(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+
+  const app = await launchApp(context, {
+    fixture: "running-shell",
+    args: [`--user-data-dir=${path.join(root, "profile")}`],
+    env: { HOME: home, PATH: bin, TEST_NATIVE_FORGE_CALLS: calls, FOOM_DEBUG_SPAWNS: "1" },
+  });
+  const consoleOutput = [];
+  for (const stream of [app.process().stdout, app.process().stderr]) {
+    stream.on("data", (chunk) => {
+      consoleOutput.push(String(chunk));
+    });
+  }
+  const page = await boardPage(app);
+  await app.evaluate(
+    ({ dialog }, { repo, port, cert }) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [repo] });
+      const https = process.getBuiltinModule("node:https");
+      const tls = process.getBuiltinModule("node:tls");
+      const connection = https.Agent.prototype.createConnection;
+      https.Agent.prototype.createConnection = function (options, done) {
+        if (options.host !== "api.github.com") return connection.call(this, options, done);
+        return tls.connect({ ...options, host: "127.0.0.1", port, servername: "", ca: cert });
+      };
+    },
+    { repo, port: server.address().port, cert },
+  );
+  const repository = await page.evaluate(async () => (await window.desktop.addRepository()).path);
+  await page.evaluate(async (repository) => {
+    await window.desktop.createWorktree(repository, "native-topic");
+  }, repository);
+  await evaluateSettings(page, () =>
+    window.desktop.saveSetup({
+      githubTransports: { "github.com": "native" },
+      showPullRequests: true,
+    }),
+  );
+  await page.getByRole("button", { name: "Expand repo", exact: true }).click();
+  const mark = page.getByRole("button", { name: /^Pull request #7/u });
+  await expect(mark).toBeVisible();
+  await expect(mark).toHaveAttribute("title", /Native fixture pull request/u);
+  await expect.poll(() => authorized).toBeGreaterThanOrEqual(2);
+  const cliCalls = (await readFile(calls, "utf8")).trim().split("\n").filter(Boolean);
+  assert.deepEqual(
+    cliCalls.filter((call) => call !== "status"),
+    ["auth"],
+  );
+  const ipc = await page.evaluate(async () => [
+    await window.desktop.sidebarInventory(),
+    await window.desktop.workspace(),
+    await window.desktop.setupState(),
+  ]);
+  const diagnostics = await app.evaluate(
+    (_, file) => process.getBuiltinModule("node:module").createRequire(file)(file).spawnCounts(),
+    path.resolve("build/main/process-spawns.js"),
+  );
+  assert.equal(diagnostics.forge, cliCalls.length);
+  assert.equal(JSON.stringify(ipc).includes(token), false);
+  assert.equal(JSON.stringify(diagnostics).includes(token), false);
+  assert.equal(consoleOutput.join("").includes(token), false);
 });
 
 test("board merge requests show pipeline marks and failure notifications through recorded glab", {

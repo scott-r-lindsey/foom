@@ -140,6 +140,7 @@ async function parseManifestBatch(
   defaultBranch: string | undefined,
   readsPolicy: boolean,
   lookupApp: ForgeAppLookup | undefined,
+  numericSubject = false,
 ) {
   if (forgeValue(value, ["errors"]) !== undefined) return undefined;
   const repository = forgeValue(value, plan.repository);
@@ -165,7 +166,8 @@ async function parseManifestBatch(
   const observations = new Map<string, ForgeObservation>();
   for (const [index, match] of matches.entries()) {
     // Both trusted Git discovery and the sampled remote default exclude adoption/tracking.
-    if (match.branch === defaultBranch || match.branch === reportedDefault) continue;
+    if (!numericSubject && (match.branch === defaultBranch || match.branch === reportedDefault))
+      continue;
     let row = forgeValue(repository, [`p${String(index)}`]);
     if (row === undefined) return undefined;
     if (match.number === undefined) {
@@ -202,10 +204,11 @@ async function parseManifestBatch(
           ? source === remote.project
           : source.toLowerCase() === remote.project.toLowerCase());
     }
+    const branch = forgeValue(row, mapping.branch);
     if (
       !sameProject ||
       typeof source !== "string" ||
-      forgeValue(row, mapping.branch) !== match.branch ||
+      (numericSubject ? !forgeBranch(branch) : branch !== match.branch) ||
       (match.number !== undefined && number !== match.number)
     )
       continue;
@@ -405,4 +408,31 @@ export async function manifestForgeBatch(
     if (error instanceof ForgeOutputLimitError) throw error;
     return undefined;
   }
+}
+
+/** A numeric decision subject may reference a same-repository PR from the default branch. */
+export async function manifestGitHubNumber(
+  manifest: ForgeManifest,
+  remote: ForgeRemote,
+  transport: ForgeTransport,
+  number: number,
+  lookupApp: ForgeAppLookup,
+): Promise<ForgeObservation | undefined> {
+  const plan = manifest.operations.batchStatus;
+  if (!plan || !Number.isSafeInteger(number) || number <= 0) return undefined;
+  // A bound query has no branch variable; the observation is keyed locally.
+  const match = { branch: "", number };
+  const value = forgeJson(await transport(batchArguments(manifest, remote, [match])), plan.command);
+  const result = await parseManifestBatch(
+    value,
+    manifest,
+    plan,
+    remote,
+    [match],
+    undefined,
+    true,
+    lookupApp,
+    true,
+  );
+  return result?.get(match.branch);
 }

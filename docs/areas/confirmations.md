@@ -5,10 +5,15 @@ Decided implementation and security rules for this area. Read the [file map](../
 ## App-wide approval queue (#1105)
 
 `main/confirmations/approvals.ts` owns one app-wide queue of agent/background
-requests; application wiring routes removals, pairing, plugin requests, orchestrator
-grants and host trust into it. The user approved `mockups/approvals.html` on #1105.
+requests. Application wiring routes removals, pairing, plugin requests, background
+authority requests and host trust into it. The user approved `mockups/approvals.html` on #1105.
 Explicit user-action launch-bypass consent, terminal links, tile-close/dirty removal, quit and merged
 cleanup retain the board-local TrustedDialog path below.
+
+**Make orchestrator…** and **Elevate to dispatcher…** open the requesting
+board's trusted dialog immediately, without adding a queue row. Main sets
+`userAction` in the validated board IPC path for these menu actions. Control API
+and agent requests cannot opt into that path.
 
 The queue uses one additional isolated TrustedDialog window with the same private
 session, exact confirmation origin, sandbox, CSP, navigation and frame checks.

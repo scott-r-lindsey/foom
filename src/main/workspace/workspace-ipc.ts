@@ -356,8 +356,11 @@ export function attachWorkspace(
         if (contents.isDestroyed() || contents.mainFrame.url !== APP_URL)
           return Promise.resolve(false);
         contents.send("confirmation:dialog");
+        const session = `${agentNames[request.agent] ?? request.agent} · ${sessionId ?? target}`;
         return requestDialog({
           ...orchestratorDisclosure(request.agent, request.replacing, request.restoreOnResume),
+          userAction: true,
+          facts: [{ label: "Session", value: session, mono: true }],
           approval: {
             kind: "Authority",
             key: request.approvalKey,
@@ -536,6 +539,10 @@ export function attachWorkspace(
           return workspace.elevateDispatcher(command.id, async (directory, repositories) => {
             const reachable = () => !contents.isDestroyed() && contents.mainFrame.url === APP_URL;
             if (!reachable()) return;
+            const agent = workspace
+              .snapshot()
+              .terminals.find((row) => row.id === command.id)?.agent;
+            const session = agent ? `${agentNames[agent] ?? agent} · ${command.id}` : command.id;
             contents.send("confirmation:dialog");
             let selected: readonly string[] | undefined;
             const accepted = await requestDialog({
@@ -544,6 +551,7 @@ export function attachWorkspace(
               accept: "Elevate",
               glyph: "dispatcher",
               userAction: true,
+              facts: [{ label: "Session", value: session, mono: true }],
               dispatcherRepositories: repositories,
               selectDispatcherRepositories: (paths) => {
                 selected = paths;

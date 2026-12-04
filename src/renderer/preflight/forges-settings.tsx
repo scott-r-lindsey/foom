@@ -138,6 +138,24 @@ export function ForgesSettings({
                   {assigned.map(([host]) => (
                     <div className="agent-inline" key={host}>
                       <code>{host}</code>
+                      {forge.id === "github" && !forge.file && (
+                        <select
+                          aria-label={`GitHub transport for ${host}`}
+                          value={settings.githubTransports[host] ?? "auto"}
+                          disabled={busy || !enabled}
+                          onChange={(event) => {
+                            const mode = event.target.value;
+                            if (mode === "auto" || mode === "native" || mode === "cli")
+                              void persist({
+                                githubTransports: { ...settings.githubTransports, [host]: mode },
+                              });
+                          }}
+                        >
+                          <option value="auto">Auto</option>
+                          <option value="native">Native HTTPS</option>
+                          <option value="cli">GitHub CLI</option>
+                        </select>
+                      )}
                       <button
                         type="button"
                         disabled={busy}

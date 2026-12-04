@@ -1,3 +1,5 @@
+import { GitHubNative } from "./forge-github-native";
+import { GitHubHttps } from "./forge-github-https";
 import type { ForgeReadiness } from "../../shared/readiness";
 import { resolveForgeExecutable } from "./forge-process";
 import type { Settings } from "../../shared/setup";
@@ -23,13 +25,28 @@ export class ForgeRuntime {
   private preferences = "";
   private closed = false;
   private readonly readiness = new Set<ForgeLifecycle>();
+  private readonly github: GitHubNative;
+  private githubEpoch = 0;
+  private readonly pauses = new Set<string>();
   onInvalidate?: () => void;
 
   constructor(
-    private readonly settings: () => Pick<Settings, "forges" | "forgeHosts">,
+    private readonly settings: () => Pick<Settings, "forges" | "forgeHosts"> &
+      Partial<Pick<Settings, "githubTransports">>,
     private readonly discoverPath: () => Promise<string>,
     private readonly options: Omit<ForgeLifecycleOptions, "path"> = {},
-  ) {}
+    https = new GitHubHttps(),
+  ) {
+    this.github = new GitHubNative(https, options.environment, options.timeoutMs);
+  }
+
+  pause(reason: string, paused: boolean): void {
+    if (paused) {
+      this.pauses.add(reason);
+      this.githubEpoch++;
+      this.github.invalidate();
+    } else this.pauses.delete(reason);
+  }
 
   replace(plugins: readonly LoadedForgeManifest[]): void {
     const next = [...bundled, ...plugins];
@@ -42,8 +59,12 @@ export class ForgeRuntime {
   }
 
   configure(): void {
-    const { forges, forgeHosts } = this.settings();
-    const next = JSON.stringify([Object.entries(forges).sort(), Object.entries(forgeHosts).sort()]);
+    const { forges, forgeHosts, githubTransports } = this.settings();
+    const next = JSON.stringify([
+      Object.entries(forges).sort(),
+      Object.entries(forgeHosts).sort(),
+      Object.entries(githubTransports ?? {}).sort(),
+    ]);
     if (this.preferences === next) return;
     const initialized = this.preferences !== "";
     this.preferences = next;
@@ -52,6 +73,7 @@ export class ForgeRuntime {
 
   invalidate(): void {
     this.revision++;
+    this.github.invalidate();
     this.lifecycle?.invalidate();
     for (const lifecycle of this.readiness) lifecycle.invalidate();
     // Shutdown still retires work, but must not publish into crashed/disposed boards.
@@ -98,19 +120,46 @@ export class ForgeRuntime {
     }
     const lifecycle = this.lifecycle;
     if (!lifecycle) return undefined;
-    const provider = lifecycle.provider({
-      plugin,
-      remote,
-      context: {
-        identity: context.identity,
-        validate: async (branches) => {
-          this.configure();
-          if (this.closed || revision !== this.revision || lifecycle !== this.lifecycle)
-            throw new Error("Forge selection changed");
-          await context.validate(branches);
-        },
+    const sampleContext = {
+      identity: context.identity,
+      validate: async (branches?: readonly string[]) => {
+        this.configure();
+        if (this.closed || revision !== this.revision || lifecycle !== this.lifecycle)
+          throw new Error("Forge selection changed");
+        await context.validate(branches);
       },
-    });
+    };
+    const provider = lifecycle.provider({ plugin, remote, context: sampleContext });
+    const mode = settings.githubTransports?.[remote.host] ?? "auto";
+    if (plugin.manifest === githubManifest && mode !== "cli" && !context.remoteCheckout) {
+      const cliBatch = provider.batch?.bind(provider);
+      const cliNumber = provider.lookupNumber?.bind(provider);
+      const nativeRead = async <T>(
+        sample: () => Promise<T | undefined>,
+        fallback: () => Promise<T | undefined> | undefined,
+      ) => {
+        if (this.pauses.size > 0 || this.github.rateLimited(remote.host)) return undefined;
+        const epoch = this.githubEpoch;
+        const result = await sample();
+        if (this.pauses.size > 0 || revision !== this.revision || epoch !== this.githubEpoch)
+          return undefined;
+        if (result !== undefined || mode === "native" || this.github.rateLimited(remote.host))
+          return result;
+        return fallback();
+      };
+      provider.batch = (matches) =>
+        nativeRead(
+          () => this.github.batch(remote, sampleContext, path, matches),
+          () => cliBatch?.(matches),
+        );
+      if (context.tracking) {
+        provider.lookupNumber = (number) =>
+          nativeRead(
+            () => this.github.lookupNumber(remote, sampleContext, path, number),
+            () => cliNumber?.(number),
+          );
+      }
+    }
     provider.binding = JSON.stringify([plugin.manifest.id, plugin.digest, remote]);
     provider.acceptLegacyBinding =
       plugin.manifest === githubManifest && remote.host === "github.com";
@@ -185,6 +234,7 @@ export class ForgeRuntime {
     await Promise.all([
       ...this.retiring,
       this.lifecycle?.close(),
+      this.github.close(),
       ...[...this.readiness].map((lifecycle) => lifecycle.close()),
     ]);
   }

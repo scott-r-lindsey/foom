@@ -2055,8 +2055,8 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
     await expect
       .poll(() => page.evaluate(() => document.documentElement.style.colorScheme))
       .toBe(base);
-  };
-  const slots = async (base) => {
+    // The board can still display the same slot names from the previous theme.
+    // Read the selected palette and its artwork from a single main snapshot.
     let ready;
     const theme = `user:bitmap-${base}`;
     await expect
@@ -2095,8 +2095,8 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
       }
     }, url);
 
-  await select("light");
-  const oldBoard = source((await slots("light")).empty[0]);
+  const lightImages = await select("light");
+  const oldBoard = source(lightImages.empty[0]);
   const policyPage = await confirmationPage(app);
   const csp = (target) =>
     target.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute("content");
@@ -2160,7 +2160,7 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
   assert.equal(normalized.format, "png");
   assert.equal(normalized.exif, undefined);
   assert.equal(normalized.hasAlpha, true);
-  assert.doesNotMatch(JSON.stringify(await slots("light")), /\.png|Private source metadata/u);
+  assert.doesNotMatch(JSON.stringify(lightImages), /\.png|Private source metadata/u);
 
   const spaces = page.locator('.terminal-tile[data-empty="true"]');
   const emptyArt = spaces.locator('[data-theme-art="empty"]');
@@ -2196,14 +2196,17 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
     );
 
   for (const base of ["light", "dark"]) {
-    if (base === "dark") await select(base);
-    const images = await slots(base);
+    const images = base === "light" ? lightImages : await select(base);
     assert.equal(images.empty.length, 2);
     for (const piece of [...images.empty, ...images.sidebar, ...images["tile-header"]])
       assert.equal(await paintsImage(source(piece)), true);
     await expect(emptyArt).toHaveCount(1);
-    const blankPaint = await paint(emptyArt);
-    assert.ok(images.empty.some((piece) => blankPaint === `url("${source(piece)}")`));
+    await expect
+      .poll(async () => {
+        const blankPaint = await paint(emptyArt);
+        return images.empty.some((piece) => blankPaint === `url("${source(piece)}")`);
+      })
+      .toBe(true);
     await expect(page.locator(".sidebar-bitmap")).toHaveCSS(
       "background-image",
       `url("${source(images.sidebar[0])}")`,

@@ -35,7 +35,7 @@ and its terminal tiles stay usable. Esc or the native close control closes
 Settings and restores focus to the board that opened it. Running installs use
 the Stop / Keep open decision below.
 
-General offers **Show pull requests and checks**, defaulting to on when an enabled forge for a selected repository is ready during first run. The [shared forge disclosure](orchestration.md#orchestration-and-privacy) explains the selected CLI login and read-only metadata requests. Turning it off stops non-orchestrator polling. Foom stores no tokens and makes no forge writes.
+General offers **Show pull requests and checks**, defaulting to on when an enabled forge for a selected repository is ready during first run. The [shared forge disclosure](orchestration.md#orchestration-and-privacy) explains native GitHub and CLI reads using the existing login. Turning it off stops non-orchestrator polling. Foom stores no tokens and makes no forge writes.
 
 General offers **Restore sessions on launch**, on by default. Turning it on through agent-edited config requires Allow because it also permits restoring orchestrator control. General also offers **Auto-remove merged worktrees**, off by default and applying to all repositories.
 
@@ -53,7 +53,9 @@ switch, badge and host assignments. Valid config manifests load without
 approval; there is no Duplicate action. Copies start off with no hosts. Settings
 saves exact lowercase DNS hostnames against an enabled forge; manifests cannot
 assign hosts. GitHub defaults to `github.com`. Disabling preserves assignments.
-These preferences control production routing and polling. Disabling a forge stops
+Each bundled GitHub host offers Auto, Native HTTPS or GitHub CLI for local
+tracking. Auto tries HTTPS first and can fall back to the CLI. These preferences
+control production routing and polling. Disabling a forge stops
 its probes/polls and retires observations; declarations cannot claim hosts. Cards show declared executables. A shared host list shows Ready, Not installed,
 Not signed in, Unable to check or PR status unavailable, using only hosts from
 registered repositories. Recheck uses the same auth-status checks as first-run
