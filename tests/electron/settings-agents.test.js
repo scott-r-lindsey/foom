@@ -785,8 +785,14 @@ load(${JSON.stringify(terminalHost)});
           const fork = utilityProcess.fork.bind(utilityProcess);
           utilityProcess.fork = (file, ...args) =>
             fork(file === terminalHost ? entry : file, ...args);
-          dialog.showErrorBox = (title, detail) => {
-            globalThis.fixtureCloseError = { title, detail };
+          dialog.showMessageBox = (owner, { message, detail, signal }) => {
+            globalThis.fixtureCloseError = {
+              owner: owner.webContents.getURL(),
+              message,
+              detail,
+              abortable: Boolean(signal),
+            };
+            return Promise.resolve({ response: 0 });
           };
         },
         { entry, terminalHost },
@@ -816,8 +822,13 @@ load(${JSON.stringify(terminalHost)});
     if (throwFirst) {
       await closeOwner();
       await expect
-        .poll(() => app.evaluate(() => globalThis.fixtureCloseError?.title))
-        .toBe("Unable to close window");
+        .poll(() => app.evaluate(() => globalThis.fixtureCloseError))
+        .toEqual({
+          owner: page.url(),
+          message: "Unable to close window",
+          detail: "Could not stop a Settings repair. Please try again.",
+          abortable: true,
+        });
       assert.equal(await readFile(throwMarker, "utf8"), "threw");
       assert.equal(page.isClosed(), false);
       await expect(page.getByRole("dialog", { name: "Stopping Settings repairs" })).toHaveCount(0);
