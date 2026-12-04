@@ -5,21 +5,24 @@ export function readableArtwork(
   sample: Uint8Array,
   { opacity, paints }: ThemeBitmapContrast,
 ): boolean {
-  // Any part of the image can land behind text with a different crop or anchor.
-  // Check the lower fifth percentile of contrast over the whole sampled image.
+  // Cropping and tiling can put a small part of the source behind text. Bound
+  // each composited channel across the source, including interpolated colors.
   const pixels = new DataView(sample.buffer, sample.byteOffset, sample.byteLength);
-  const failLimit = Math.floor((sample.length / 4) * 0.05);
   return paints.every(({ background, ink }) => {
     const base = rgb(background);
     const foreground = rgbLuminance(rgb(ink));
-    let failures = 0;
+    const low: [number, number, number] = [1, 1, 1];
+    const high: [number, number, number] = [0, 0, 0];
     for (let index = 0; index < sample.length; index += 4) {
       const alpha = (pixels.getUint8(index + 3) / 255) * opacity;
-      const channel = (offset: 0 | 1 | 2) =>
-        (1 - alpha) * base[offset] + (alpha * pixels.getUint8(index + offset)) / 255;
-      const painted = rgbLuminance([channel(0), channel(1), channel(2)]);
-      if (luminanceContrast(foreground, painted) < 4.5 && ++failures > failLimit) return false;
+      for (const offset of [0, 1, 2] as const) {
+        const channel =
+          (1 - alpha) * base[offset] + (alpha * pixels.getUint8(index + offset)) / 255;
+        low[offset] = Math.min(low[offset], channel);
+        high[offset] = Math.max(high[offset], channel);
+      }
     }
-    return true;
+    const nearest = Math.max(rgbLuminance(low), Math.min(rgbLuminance(high), foreground));
+    return luminanceContrast(foreground, nearest) >= 4.5;
   });
 }

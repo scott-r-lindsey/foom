@@ -67,7 +67,7 @@ export const builtinThemePackages = {
     images: {
       empty: {
         fit: "none",
-        opacity: 0.42,
+        opacity: 0.22,
         size: 82,
         anchor: "bottom-right",
         files: ["empty.png"],
@@ -138,7 +138,7 @@ export const builtinThemePackages = {
     images: {
       empty: {
         fit: "contain",
-        opacity: 0.5,
+        opacity: 0.23,
         files: ["empty-1.png", "empty-2.png", "empty-3.png", "empty-4.png", "empty-5.png"],
       },
       sidebar: {

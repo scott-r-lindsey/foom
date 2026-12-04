@@ -321,11 +321,12 @@ warning within ΔE 40 of a relevant attention or failure color. Empty artwork
 checks the global, board, tiles and tile-header palettes. Tile-header artwork
 uses the tiles palette when no header palette is defined. An explicit
 decoder refusal is cached for identical bytes. For empty
-art and tile headers, the bitmap loader composites the decoder’s bounded sRGB samples using both
-bitmap alpha and configured opacity. It checks the lower fifth percentile of
-contrast against the effective text and background paints, including focused
-headers and sampled board gradient colors. Sampling the whole image covers
-variable crops and anchors. A contrast result below 4.5:1 produces
+art and tile headers, the decoder retains the lightest and darkest value of
+each sRGB channel at each alpha across the source. The bitmap loader composites
+these bounds at the configured opacity over the effective background paints,
+including focused headers and sampled board gradient colors. It checks text
+contrast against the resulting luminance range so even small regions that a
+crop can magnify contribute to the check. A bound below 4.5:1 produces
 `image-contrast`. A timeout or premature exit can
 retry on a later refresh after a one-second cooldown. The loader schedules no
 automatic retry.

@@ -165,6 +165,12 @@ export const terminalThemeOptions: readonly { id: TerminalThemeId; name: string 
   { id: "risograph", name: "Risograph Terminal" },
 ];
 const keys = ["foreground", "background", "cursor", "selectionBackground", ...ansiNames] as const;
+
+/** Host and renderer preserve OSC overrides while the resolved colors are unchanged. */
+export function terminalPaletteKey(theme: TerminalTheme): string {
+  return keys.map((key) => theme[key].toLowerCase()).join("");
+}
+
 export function isTerminalTheme(value: unknown): value is TerminalTheme {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   return (

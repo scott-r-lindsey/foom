@@ -643,7 +643,7 @@ test("Appearance shows palette and bitmap warnings only in each theme disclosure
       name,
       base,
       colors: { ...interfaceThemes[`eclipse-${base}`].colors, line: "#402600", hole: "#100f15" },
-      images: { empty: { file: bitmap } },
+      images: { empty: { file: bitmap, opacity: 0.15 } },
     });
   const flatFile = path.join(themes, "legacy.json");
   const flatTheme = themeText("dark", "Legacy flat", "room.png");
@@ -836,7 +836,7 @@ test("Appearance retains known artwork warnings when a theme is deselected", asy
     ...theme,
     name: "Illustrated",
     version: 2,
-    images: { empty: { file: "board.png" } },
+    images: { empty: { file: "board.png", opacity: 0.15 } },
   });
   await writeFile(file, text);
 
@@ -1950,12 +1950,12 @@ async function useThemeFixturePrompt(app, prompt) {
               "-NoProfile",
               "-NonInteractive",
               "-Command",
-              "while ($true) { [Console]::Clear(); [Console]::Write($env:FIXTURE_PROMPT + ' '); if ($null -eq [Console]::ReadLine()) { break } }",
+              "while ($true) { [Console]::Clear(); [Console]::Write($env:FIXTURE_PROMPT + ' '); $line = [Console]::ReadLine(); if ($null -eq $line -or $line -eq 'exit') { break } }",
             ]
           : [
               "--norc",
               "-c",
-              String.raw`while printf '\033[2J\033[H%s ' "$FIXTURE_PROMPT" && IFS= read -r fixture_input; do :; done`,
+              String.raw`while printf '\033[2J\033[H%s ' "$FIXTURE_PROMPT" && IFS= read -r fixture_input; do [ "$fixture_input" != exit ] || break; done`,
             ],
         env: {
           ...spec.env,
@@ -2445,6 +2445,7 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
     )
     .toBe(true);
 
+  await terminal.locator(".xterm-helper-textarea").pressSequentially("exit");
   await terminal.locator(".xterm-helper-textarea").press("Enter");
   const exitedTile = tileArea.locator('.terminal-tile[data-exited="true"]');
   await expect(exitedTile).toHaveCount(1);

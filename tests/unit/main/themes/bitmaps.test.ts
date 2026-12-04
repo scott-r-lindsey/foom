@@ -2,6 +2,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { link, mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import sharp from "sharp";
+import { decodeThemeBitmap } from "../../../../src/main/image-decode";
 import {
   ThemeBitmaps,
   ThemeLibrary,
@@ -490,3 +492,46 @@ test("empty artwork checks contrast over a board gradient", async () => {
   ]);
   expect((await load(0.05)).diagnostics).toEqual([]);
 });
+
+test.each([
+  { width: 2048, height: 48, stripe: 64 },
+  { width: 8192, height: 1, stripe: 1 },
+])(
+  "header art warns on a $stripe-pixel stripe in a $width × $height cover image",
+  async ({ width, height, stripe }) => {
+    const { file } = await fixture();
+    const pixels = Buffer.alloc(width * height * 3);
+    // At 160 × 30, both stripes grow to at least 30 CSS pixels in a left-aligned crop.
+    for (let row = 0; row < height; row++)
+      pixels.fill(255, row * width * 3, (row * width + stripe) * 3);
+    await sharp(pixels, { raw: { width, height, channels: 3 } })
+      .png()
+      .toFile(file);
+    const bitmaps = new ThemeBitmaps(dirname(dirname(file)), decodeThemeBitmap);
+    disposers.push(() => {
+      bitmaps.dispose();
+    });
+    const header = parseThemeFile(
+      JSON.stringify({
+        ...base,
+        version: 2,
+        images: {
+          "tile-header": { file: "private.png", fit: "cover", anchor: "left", opacity: 0.6 },
+        },
+      }),
+      "theme",
+    );
+    if (header.kind !== "theme") throw Error("fixture");
+    const result = await bitmaps.load("sample", header);
+    expect(result.diagnostics).toEqual([
+      {
+        file: "private.png",
+        path: "$.images.tile-header",
+        reason: "image-contrast",
+        severity: "warning",
+      },
+    ]);
+    expect(result.slots["tile-header"]).toHaveLength(1);
+    await expect(bitmaps.loadBuiltin("sample", header)).rejects.toThrow("image-contrast");
+  },
+);

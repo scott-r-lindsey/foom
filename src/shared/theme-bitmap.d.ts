@@ -29,7 +29,7 @@ export interface ActiveThemeBitmaps {
 export interface DecodedThemeBitmap {
   png: Uint8Array;
   colors: readonly string[];
-  /** Bounded straight-alpha sRGB samples from the decoder. Main-only. */
+  /** Straight-alpha sRGB channel bounds from the decoder, at most two per alpha. Main-only. */
   sample: Uint8Array;
 }
 export interface ThemeBitmapAsset {

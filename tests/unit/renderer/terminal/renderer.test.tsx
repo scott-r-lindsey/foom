@@ -3,6 +3,7 @@ import { SerializeAddon } from "@xterm/addon-serialize";
 import { terminalSnapshot } from "../../../../src/terminal-host/terminal-snapshot";
 import { terminalSelectionBuffer } from "../../../../src/renderer/terminal/middle-click";
 import { terminalThemes } from "../../../../src/shared/terminal-themes";
+import { interfaceThemes } from "../../../../src/shared/interface-themes";
 // @vitest-environment jsdom
 import { setupState } from "../../../fixtures/setup";
 import type { SetupState } from "../../../../src/shared/setup";
@@ -1018,6 +1019,43 @@ test("live terminal themes update shared colors and fixed palettes ignore interf
   controller.dispose();
   mock.onSetupChange.mock.calls[0]?.[0](setupState({ terminalTheme: "follow" }));
   expect(mock.options.theme?.background).toBe("#fdf6e3");
+});
+
+test("an equivalent companion keeps OSC colors until the resolved palette changes", async () => {
+  mock.setupState.mockResolvedValueOnce(
+    setupState({ terminalTheme: "follow", interfaceTheme: "machinist" }),
+  );
+  const controller = createShell(document.createElement("div"), vi.fn());
+  try {
+    await vi.waitFor(() => {
+      expect(mock.options.theme?.background).toBe(terminalThemes.machinist.background);
+    });
+    const setBackground = mock.osc.mock.calls.find(([code]) => code === 11)?.[1];
+    expect(setBackground?.("#123456")).toBe(true);
+    const change = mock.onSetupChange.mock.calls[0]?.[0];
+    change?.(
+      setupState(
+        { terminalTheme: "follow", interfaceTheme: "user:copy" },
+        {
+          themes: {
+            interface: [
+              {
+                id: "user:copy",
+                theme: { ...interfaceThemes.machinist, name: "Copy", terminalPalette: "user:copy" },
+              },
+            ],
+            terminal: [{ id: "user:copy", name: "Copy", theme: terminalThemes.machinist }],
+            errors: [],
+          },
+        },
+      ),
+    );
+    expect(mock.options.theme?.background).toBe("#123456");
+    change?.(setupState({ terminalTheme: "follow", interfaceTheme: "risograph" }));
+    expect(mock.options.theme?.background).toBe(terminalThemes.risograph.background);
+  } finally {
+    controller.dispose();
+  }
 });
 
 test("passive tile controllers neither steal focus nor detach another view after being hidden", async () => {

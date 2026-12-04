@@ -4,7 +4,11 @@ import { TerminalInputOrder } from "./input-order";
 import { copyOnSelect } from "./copy-on-select";
 import { terminalFontStack, TERMINAL_FONT_FALLBACK } from "../../shared/terminal-fonts";
 import type { SetupState } from "../../shared/setup";
-import { resolveTerminalTheme, terminalChoiceForInterface } from "../../shared/terminal-themes";
+import {
+  resolveTerminalTheme,
+  terminalChoiceForInterface,
+  terminalPaletteKey,
+} from "../../shared/terminal-themes";
 import type { TerminalThemeChoice } from "../../shared/terminal-theme";
 import { alternateScroll } from "./alternate-scroll";
 import { suppressTrackedMiddleClick, emulateMiddleClickPaste } from "./middle-click";
@@ -43,7 +47,8 @@ export function createShell(
   };
   const colors = matchMedia("(prefers-color-scheme: dark)");
   let themeChoice: TerminalThemeChoice = "follow";
-  const theme = () => resolveTerminalTheme(themeChoice, colors.matches);
+  let theme = resolveTerminalTheme(themeChoice, colors.matches);
+  let paletteKey = terminalPaletteKey(theme);
   const terminal = new Terminal({
     // Activation is owned by Foom, including primary-button and trusted-gesture checks.
     linkHandler: { activate: () => {} },
@@ -53,7 +58,7 @@ export function createShell(
     fontSize: 14,
     fontFamily: TERMINAL_FONT_FALLBACK,
     scrollback: 10000,
-    theme: theme(),
+    theme,
   });
   const renderer = createWebglRenderer(terminal, () => {
     // DOM and WebGL round cell widths differently; refit without reattaching or
@@ -65,17 +70,23 @@ export function createShell(
   const offMiddleClick = suppressTrackedMiddleClick(container, terminal);
   const terminalColors = new TerminalColors(
     terminal.parser,
-    theme(),
+    theme,
     () => {},
     () => {
-      terminal.options.theme = { ...theme(), ...terminalColors.theme() };
+      terminal.options.theme = { ...theme, ...terminalColors.theme() };
     },
   );
   const updateTheme = () => {
-    terminalColors.reset(theme());
-    terminal.options.theme = { ...theme(), ...terminalColors.theme() };
-    document.documentElement.style.setProperty("--terminal-background", theme().background);
-    document.documentElement.style.setProperty("--terminal-foreground", theme().foreground);
+    const next = resolveTerminalTheme(themeChoice, colors.matches);
+    const key = terminalPaletteKey(next);
+    if (key !== paletteKey) {
+      paletteKey = key;
+      theme = next;
+      terminalColors.reset(theme);
+      terminal.options.theme = { ...theme, ...terminalColors.theme() };
+    }
+    document.documentElement.style.setProperty("--terminal-background", theme.background);
+    document.documentElement.style.setProperty("--terminal-foreground", theme.foreground);
   };
   const interfaceChanged = () => {
     if (themeChoice === "follow") updateTheme();
@@ -377,7 +388,7 @@ export function createShell(
     resize();
   };
   const applyTheme = (choice: TerminalThemeChoice) => {
-    if (isDisposed() || JSON.stringify(choice) === JSON.stringify(themeChoice)) return;
+    if (isDisposed()) return;
     themeChoice = choice;
     updateTheme();
   };

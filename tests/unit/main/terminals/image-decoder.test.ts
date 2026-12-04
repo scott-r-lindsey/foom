@@ -60,7 +60,7 @@ test("bitmap decoder only accepts bounded PNG and three validated color samples"
     { png },
     { ...valid, colors: "bad" },
     { ...valid, sample: Uint8Array.of(0) },
-    { ...valid, sample: new Uint8Array(64 * 64 * 4 + 4) },
+    { ...valid, sample: new Uint8Array(256 * 2 * 4 + 4) },
     { ...valid, sample: new Uint8Array() },
     { ...valid, sample: [] },
     { ...valid, colors: [15] },
