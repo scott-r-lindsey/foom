@@ -162,33 +162,96 @@ test("windowless idle quit skips a stalled board load", async (context) => {
   }
 });
 
-test("windowless quit abandons a stalled confirmation owner and can retry", {
-  timeout: deadline(45_000),
-}, async (context) => {
+async function stallNextQuitOwnerRegistry(app) {
+  const child = app.process();
+  await app.evaluate(({ BrowserWindow }, modulePath) => {
+    const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+    const { PreviewRegistry } = load(modulePath);
+    const read = PreviewRegistry.prototype.load;
+    PreviewRegistry.prototype.load = function () {
+      PreviewRegistry.prototype.load = read;
+      globalThis.stalledQuitOwner = BrowserWindow.getAllWindows().find(
+        (window) => !window.getParentWindow(),
+      ).id;
+      return new Promise((resolve) => {
+        globalThis.releaseQuitOwner = resolve;
+      });
+    };
+  }, path.resolve("build/main/previews/registry.js"));
+  return async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    await app.evaluate(() => globalThis.releaseQuitOwner?.());
+  };
+}
+
+for (const stage of ["board load", "preview registry"]) {
+  test(stage === "board load"
+    ? "windowless quit abandons a stalled confirmation owner and can retry"
+    : "windowless quit abandons a stalled preview registry read and can retry", {
+    timeout: deadline(45_000),
+  }, async (context) => {
+    const app = await launchApp(context, { fixture: "running-shell" });
+    await boardPage(app);
+    await closeLastBoardWithoutQuitting(app);
+    const release =
+      stage === "board load"
+        ? await stallNextQuitOwner(app)
+        : await stallNextQuitOwnerRegistry(app);
+    try {
+      await app.evaluate(({ app }) => app.quit());
+      await expect
+        .poll(
+          () =>
+            app.evaluate(({ BrowserWindow }) =>
+              Boolean(
+                globalThis.stalledQuitOwner && !BrowserWindow.fromId(globalThis.stalledQuitOwner),
+              ),
+            ),
+          { timeout: deadline(15_000) },
+        )
+        .toBe(true);
+      await app.evaluate(({ app }) => app.quit());
+      const dialog = await confirmationPage(app, "Quit with 1 terminal running?");
+      await release();
+      await quitAndWait(app, () =>
+        dialog.getByRole("button", { name: "Stop all and quit" }).click(),
+      );
+    } catch (error) {
+      await release();
+      throw error;
+    }
+  });
+}
+
+test("quit retries after a failed preview registry write", async (context) => {
   const app = await launchApp(context, { fixture: "running-shell" });
   await boardPage(app);
-  await closeLastBoardWithoutQuitting(app);
-  const release = await stallNextQuitOwner(app);
-  try {
-    await app.evaluate(({ app }) => app.quit());
-    await expect
-      .poll(
-        () =>
-          app.evaluate(({ BrowserWindow }) =>
-            Boolean(
-              globalThis.stalledQuitOwner && !BrowserWindow.fromId(globalThis.stalledQuitOwner),
-            ),
-          ),
-        { timeout: deadline(15_000) },
-      )
-      .toBe(true);
-    await app.evaluate(({ app }) => app.quit());
-    const dialog = await confirmationPage(app, "Quit with 1 terminal running?");
-    await quitAndWait(app, () => dialog.getByRole("button", { name: "Stop all and quit" }).click());
-  } catch (error) {
-    await release();
-    throw error;
-  }
+  await app.evaluate(({ dialog }, modulePath) => {
+    const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+    const { PreviewRegistry } = load(modulePath);
+    const save = PreviewRegistry.prototype.save;
+    PreviewRegistry.prototype.save = function () {
+      PreviewRegistry.prototype.save = save;
+      return Promise.reject(new Error("Fixture preview registry write failed"));
+    };
+    const showMessageBox = dialog.showMessageBox;
+    dialog.showMessageBox = (owner, { message, detail }) => {
+      dialog.showMessageBox = showMessageBox;
+      globalThis.fixtureQuitError = { owner: owner.webContents.getURL(), message, detail };
+      return Promise.resolve({ response: 0 });
+    };
+  }, path.resolve("build/main/previews/registry.js"));
+  await app.evaluate(({ app }) => app.quit());
+  const prompt = await confirmationPage(app, "Quit with 1 terminal running?");
+  await prompt.getByRole("button", { name: "Stop all and quit" }).click();
+  await expect
+    .poll(() => app.evaluate(() => globalThis.fixtureQuitError))
+    .toEqual({
+      owner: "app://bundle/index.html",
+      message: "Unable to quit Foom",
+      detail: expect.stringContaining("new terminals cannot start"),
+    });
+  await quitAndWait(app, () => app.evaluate(({ app }) => app.quit()));
 });
 
 test("confirmed quit closes a board that vetoes renderer unload", async (context) => {

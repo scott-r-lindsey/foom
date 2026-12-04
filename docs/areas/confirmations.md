@@ -146,8 +146,9 @@ page starts loading Geist and Geist Mono at startup so a first request can
 measure with the default fonts already loaded. It still waits for the fonts
 used by the actual card before reporting its size. With no board or Settings
 owner, a quit that requires confirmation opens a board and its trusted child.
-The board load also has a ten-second deadline. A failed or stalled load
-discards the new owner and ends the quit attempt.
+The board load, including preview registry restoration, has a ten-second
+deadline. A failed or stalled load discards the new owner and ends the quit
+attempt.
 Main discards a child when its bundled page fails to load. An idle prewarm has
 no deadline. When a decision needs the page, main waits up to ten seconds.
 A failure or timeout discards the child and settles the waiting admission as

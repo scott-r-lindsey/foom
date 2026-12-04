@@ -61,7 +61,9 @@ the updater's native quit path.
 Quit errors release the pending request before displaying an asynchronous
 message attached to a surviving owner window. A new quit request dismisses the
 message. If no owner survives, main logs the error and leaves the app available
-for another quit request.
+for another quit request. A failure after terminal shutdown explains that new
+terminals cannot start. Retrying resumes teardown from that point and preserves
+the session snapshot saved before terminals stopped.
 
 ## Windows installer callbacks
 

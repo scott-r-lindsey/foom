@@ -521,9 +521,12 @@ test("native close waits for starting Settings repairs and remains retryable aft
   launch.resolve("recipe");
   await starting;
   await vi.waitFor(() => {
-    expect(mock.errorBox).toHaveBeenCalledWith(
-      "Unable to close window",
-      "Could not stop a Settings repair. Please try again.",
+    expect(mock.quitError).toHaveBeenCalledWith(
+      mock.instances[0],
+      expect.objectContaining({
+        message: "Unable to close window",
+        detail: "Could not stop a Settings repair. Please try again.",
+      }),
     );
   });
   expect(mock.window.close).not.toHaveBeenCalled();

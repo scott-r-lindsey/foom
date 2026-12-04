@@ -1,4 +1,4 @@
-import { mock, start, quitting } from "./main-fixture";
+import { mock, start, quitting, previewMock } from "./main-fixture";
 import { expect, test, vi } from "vitest";
 
 test("window close requests the same quit path without destroying the window", async () => {
@@ -233,15 +233,28 @@ test.each(["cancelled", "confirmed", "failed"] as const)(
       return;
     }
 
+    const alert = Promise.withResolvers<{ response: number }>();
+    mock.quitError.mockImplementationOnce(() => {
+      // Simulate a new Quit delivered while the native error is opening.
+      quitting();
+      return alert.promise;
+    });
     prompt.resolve({ response: 0 });
     await vi.waitFor(() => {
-      expect(mock.errorBox).toHaveBeenCalledExactlyOnceWith(
-        "Unable to close window",
-        "Could not stop a Settings repair. Please try again.",
+      expect(mock.quitError).toHaveBeenCalledExactlyOnceWith(
+        mock.instances[0],
+        expect.objectContaining({
+          message: "Unable to close window",
+          detail: "Could not stop a Settings repair. Please try again.",
+        }),
       );
     });
+    expect(mock.errorBox).not.toHaveBeenCalled();
+    expect(mock.message).toHaveBeenCalledTimes(2);
+    expect(mock.quitError.mock.calls[0]?.[1].signal?.aborted).toBe(true);
     expect(mock.quit).not.toHaveBeenCalled();
     expect(mock.terminals.shutdown).not.toHaveBeenCalled();
+    alert.resolve({ response: 0 });
     mock.windowEvents.get("close")?.(close);
     await vi.waitFor(() => {
       expect(mock.window.close).toHaveBeenCalledOnce();
@@ -432,28 +445,68 @@ test("windowless idle quit never loads a board", async () => {
   expect(mock.workspace.pauseRestoresForQuit).toHaveBeenCalledBefore(mock.terminals.shutdown);
 });
 
-test("windowless quit with live terminals retries after a stalled owner load", async () => {
-  vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+test.each(["board load", "preview registry"] as const)(
+  "windowless quit retries after a stalled %s",
+  async (stage) => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await start();
+    mock.readyEvents.get("closed")?.();
+    mock.terminals.runningCount = 1;
+    const stalled = Promise.withResolvers<undefined>();
+    (stage === "board load" ? mock.window.loadURL : previewMock.restore).mockReturnValueOnce(
+      stalled.promise,
+    );
+    vi.useFakeTimers();
+    try {
+      quitting();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(mock.window.destroy).toHaveBeenCalledOnce();
+      expect(mock.terminals.shutdown).not.toHaveBeenCalled();
+      expect(mock.message).not.toHaveBeenCalled();
+      expect(mock.quit).not.toHaveBeenCalled();
+      // The BrowserWindow mock leaves emitting closed up to the test.
+      mock.readyEvents.get("closed")?.();
+      quitting();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mock.message).toHaveBeenCalledOnce();
+      expect(mock.instances).toHaveLength(3);
+      const loads = mock.window.loadURL.mock.calls.length;
+      stalled.resolve(undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mock.window.loadURL).toHaveBeenCalledTimes(loads);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("quit retries preview persistence without repeating terminal shutdown or session saves", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   await start();
-  mock.readyEvents.get("closed")?.();
-  mock.terminals.runningCount = 1;
-  mock.window.loadURL.mockImplementationOnce(() => new Promise(() => {}));
-  vi.useFakeTimers();
-  try {
-    quitting();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(mock.window.destroy).toHaveBeenCalledOnce();
-    expect(mock.terminals.shutdown).not.toHaveBeenCalled();
-    expect(mock.message).not.toHaveBeenCalled();
-    expect(mock.quit).not.toHaveBeenCalled();
-    // The BrowserWindow mock leaves emitting closed up to the test.
-    mock.readyEvents.get("closed")?.();
-    quitting();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(mock.message).toHaveBeenCalledOnce();
-    expect(mock.instances).toHaveLength(3);
-  } finally {
-    vi.useRealTimers();
-  }
+  const host = previewMock.hosts.at(-1);
+  if (!host) throw new Error("Missing preview host");
+  host.dispose.mockRejectedValueOnce(new Error("Preview registry write failed"));
+  quitting();
+  await vi.waitFor(() => {
+    expect(mock.quitError).toHaveBeenCalledExactlyOnceWith(
+      mock.instances[0],
+      expect.objectContaining({
+        message: "Unable to quit Foom",
+        detail:
+          "Could not finish saving previews. Terminals have stopped and new terminals cannot start. Please try quitting again.",
+      }),
+    );
+  });
+  expect(mock.terminals.shutdown).toHaveBeenCalledOnce();
+  expect(mock.workspace.dispose).not.toHaveBeenCalled();
+  expect(mock.quit).not.toHaveBeenCalled();
+
+  quitting();
+  await vi.waitFor(() => {
+    expect(mock.quit).toHaveBeenCalledOnce();
+  });
+  expect(host.dispose.mock.calls).toEqual([[true], [true]]);
+  expect(mock.terminals.shutdown).toHaveBeenCalledOnce();
+  expect(mock.workspace.dispose).toHaveBeenCalledOnce();
 });

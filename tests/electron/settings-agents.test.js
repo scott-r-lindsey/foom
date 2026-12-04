@@ -1015,7 +1015,18 @@ async function holdFixtureOwnerStop(app) {
     };
     globalThis.fixtureNativeErrors = [];
     dialog.showErrorBox = (title) => {
-      globalThis.fixtureNativeErrors.push(title);
+      globalThis.fixtureNativeErrors.push({ kind: "sync", title });
+    };
+    dialog.showMessageBox = (owner, { message, signal }) => {
+      globalThis.fixtureNativeErrors.push({
+        kind: "async",
+        title: message,
+        owner: owner.webContents.getURL(),
+      });
+      globalThis.fixtureOwnerErrorSignal = signal;
+      return new Promise((resolve) => {
+        signal?.addEventListener("abort", () => resolve({ response: 0 }), { once: true });
+      });
     };
   }, path.resolve("build/main/terminals/terminal-host-client.js"));
 }
@@ -1060,6 +1071,7 @@ for (const confirm of [false, true]) {
     const { app, cleanup } = await slowVendorFixture(context, 2500);
     await holdFixtureOwnerStop(app);
     const { page, closeOwner } = await openInstallerBoards(app);
+    const ownerUrl = page.url();
     await startSlowVendorInstaller(page);
     const failWhilePromptIsOpen = async () => {
       let prompt;
@@ -1086,13 +1098,16 @@ for (const confirm of [false, true]) {
       await prompt.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect
         .poll(() => app.evaluate(() => globalThis.fixtureNativeErrors))
-        .toEqual(["Unable to close window"]);
+        .toEqual([{ kind: "async", title: "Unable to close window", owner: ownerUrl }]);
       assert.equal(page.isClosed(), false);
-      const closed = page.waitForEvent("close");
-      await closeOwner();
-      await expect(stoppingDialog(page)).toBeVisible();
-      await stagingDuringCleanup(cleanup);
-      await closed;
+      await app.evaluate(({ app }) => app.quit());
+      const retry = await confirmationPage(app, /^Quit with /u);
+      assert.equal(await app.evaluate(() => globalThis.fixtureOwnerErrorSignal.aborted), true);
+      await quitAndWait(app, async () => {
+        await retry.getByRole("button", { name: "Stop all and quit" }).click();
+        await expect(stoppingDialog(page)).toBeVisible();
+        await stagingDuringCleanup(cleanup);
+      });
     }
     await assert.rejects(access(await readFile(cleanup, "utf8")), { code: "ENOENT" });
   });

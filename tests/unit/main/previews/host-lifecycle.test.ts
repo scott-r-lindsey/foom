@@ -39,6 +39,23 @@ test("restores only validated worktrees lazily, closes removed worktrees and pre
   expect(fresh.registry.records.size).toBe(0);
   await fresh.host.dispose(false);
 });
+test("a failed quit save retains the preview snapshot and retries its write", async () => {
+  const f = await fixture();
+  const { id, view } = await f.open();
+  const save = vi.spyOn(f.registry, "save").mockRejectedValueOnce(new Error("Disk unavailable"));
+  const pending = f.host.dispose(true);
+  expect(f.host.dispose(true)).toBe(pending);
+  await expect(pending).rejects.toThrow("Disk unavailable");
+  expect(f.registry.records.has(id)).toBe(true);
+  await expect(f.host.close(id)).rejects.toThrow("Preview host closed");
+
+  await f.host.dispose(true);
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(view.webContents.close).toHaveBeenCalledOnce();
+  f.registry.records.clear();
+  await f.registry.load();
+  expect(f.registry.records.has(id)).toBe(true);
+});
 test("standalone picker entries persist and removal closes nested roots by document location", async () => {
   const f = await fixture();
   const checkout = join(f.root, "checkout");

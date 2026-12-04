@@ -123,6 +123,7 @@ const previewMock = vi.hoisted(() => ({
       _worktree: string,
     ) => Promise.resolve("a".repeat(32)),
   ),
+  restore: vi.fn(() => Promise.resolve()),
   hosts: [] as {
     open: (worktree: string | { path: string }, path: string) => Promise<string>;
     decisionEntry: (root: { path: string }, path: string) => string | undefined;
@@ -132,7 +133,9 @@ const previewMock = vi.hoisted(() => ({
     confirm: (content: unknown, signal: AbortSignal) => Promise<boolean>;
     reconcile: () => Promise<void>;
     closeWorktree: (worktree: string) => Promise<void>;
-    dispose: (persist: boolean, replacement?: () => Promise<unknown>) => Promise<void>;
+    dispose: ReturnType<
+      typeof vi.fn<(persist: boolean, replacement?: () => Promise<unknown>) => Promise<void>>
+    >;
     placeMoved: (id: string) => void;
     moveTo: (id: string, target: unknown) => Promise<void>;
   }[],
@@ -162,7 +165,7 @@ vi.mock("../../../src/main/previews/host", () => ({
     close = vi.fn(() => Promise.resolve());
     visible = vi.fn(() => false);
     placed = vi.fn();
-    restore = async () => {};
+    restore = previewMock.restore;
     refresh = vi.fn();
     reconcile = vi.fn(async () => {});
     closeWorktree = vi.fn((_worktree: string) => Promise.resolve());

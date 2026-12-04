@@ -73,7 +73,12 @@ export async function buildWindow(
   initialSession?: string,
   quitOwnerSignal?: AbortSignal,
 ): Promise<BrowserWindow> {
-  if (wiring.quitting || (wiring.quitPending && !quitOwnerSignal) || wiring.windows.size >= 32)
+  if (
+    wiring.quitting ||
+    wiring.quitCommitted ||
+    (wiring.quitPending && !quitOwnerSignal) ||
+    wiring.windows.size >= 32
+  )
     throw new Error("Unable to open another window");
   const placement = saved
     ? placeWindow(saved, screen.getAllDisplays(), screen.getPrimaryDisplay())
@@ -252,7 +257,7 @@ export async function buildWindow(
     },
   );
   wiring.previewHosts.set(window.id, previewHost);
-  await previewHost.restore();
+  if (!quitOwnerSignal) await previewHost.restore();
   const previewPlacement = new PreviewPlacement(window.webContents, ipc);
   wiring.previewPlacements.set(window.id, previewPlacement);
   const disposePreviews = attachPreviews(
@@ -429,6 +434,9 @@ export async function buildWindow(
     disposePreviews();
     previewPlacement.dispose();
     wiring.previewPlacements.delete(window.id);
+    // A timed-out owner must stop participating in shutdown even if its registry
+    // still has an outstanding write.
+    if (quitOwnerSignal?.aborted) wiring.previewHosts.delete(window.id);
     if (!wiring.quitting)
       void previewHost
         .dispose(false, async () => {
@@ -459,7 +467,11 @@ export async function buildWindow(
   });
   window.on("close", (event) => {
     if (wiring.quitting) return;
-    if (wiring.quitPending || (wiring.windows.size === 1 && process.platform !== "darwin")) {
+    if (
+      wiring.quitPending ||
+      wiring.quitCommitted ||
+      (wiring.windows.size === 1 && process.platform !== "darwin")
+    ) {
       event.preventDefault();
       void wiring.requestQuit(window);
       return;
@@ -489,8 +501,12 @@ export async function buildWindow(
   };
   window.once("ready-to-show", show);
   try {
-    const load = window.loadURL(wiring.APP_URL);
     if (quitOwnerSignal) {
+      const load = async () => {
+        await previewHost.restore();
+        quitOwnerSignal.throwIfAborted();
+        await window.loadURL(wiring.APP_URL);
+      };
       let cancel: () => void = () => {};
       const aborted = new Promise<never>((_resolve, reject) => {
         cancel = () => {
@@ -499,12 +515,12 @@ export async function buildWindow(
         quitOwnerSignal.addEventListener("abort", cancel, { once: true });
       });
       try {
-        await Promise.race([load, aborted]);
+        await Promise.race([load(), aborted]);
       } finally {
         quitOwnerSignal.removeEventListener("abort", cancel);
       }
     } else {
-      await load;
+      await window.loadURL(wiring.APP_URL);
     }
     show();
   } catch (error) {

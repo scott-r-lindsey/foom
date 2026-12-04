@@ -186,6 +186,7 @@ export function runApplication() {
   let quitting = false;
   let quitPending = false;
   let quitCommitted = false;
+  let terminalsStoppedForQuit = false;
   let savingWindows = Promise.resolve();
   const windows = new Map<
     number,
@@ -225,7 +226,7 @@ export function runApplication() {
     return pending;
   }
   const drainSettings = () => Promise.allSettled([...settingsWrites]);
-  const canOpenSettings = () => initialized && !quitting && !quitPending;
+  const canOpenSettings = () => initialized && !quitting && !quitPending && !quitCommitted;
   async function openSettings(opener?: BrowserWindow, route?: SettingsSection): Promise<void> {
     if (!canOpenSettings()) throw new Error("Unable to open Settings");
     openingSettings ??= (async () => {
@@ -443,7 +444,12 @@ export function runApplication() {
     quitError?.abort();
     quitRequest ??= performQuit(owner).then((failure) => {
       quitRequest = undefined;
-      if (failure) void reportQuitError(failure.owner, failure.detail);
+      if (failure)
+        void reportCloseError(
+          quitOwner(failure.owner)?.window ?? settingsEntry?.window,
+          "Unable to quit Foom",
+          failure.detail,
+        );
     });
     return quitRequest;
   }
@@ -456,15 +462,18 @@ export function runApplication() {
       entries[0]
     );
   }
-  async function reportQuitError(owner: BrowserWindow | undefined, detail: string): Promise<void> {
-    const window = quitOwner(owner)?.window;
-    const title = "Unable to quit Foom";
-    if (!window) {
+  async function reportCloseError(
+    window: BrowserWindow | undefined,
+    title: string,
+    detail: string,
+  ): Promise<void> {
+    if (!window || window.isDestroyed()) {
       console.error(`${title}. ${detail}`);
       return;
     }
     // A parented message box avoids the nested modal loop on macOS. A new
     // quit request dismisses the error before asking for consent again.
+    quitError?.abort();
     const controller = new AbortController();
     quitError = controller;
     try {
@@ -488,23 +497,33 @@ export function runApplication() {
       controller.abort();
     }, CONFIRMATION_LOAD_TIMEOUT_MS);
     try {
-      // Every board registers before its first await. A windowless attempt can
-      // create its own board without joining a previous load in the window queue.
+      // A windowless attempt creates its own board without joining a previous
+      // load in the window queue.
       const window = await buildWindow(wiring, undefined, undefined, undefined, controller.signal);
       return windows.get(window.id);
     } finally {
       clearTimeout(timer);
     }
   }
-  function reportOwnerCloseFailure(report: () => void): void {
+  function reportOwnerCloseFailure(window: BrowserWindow): void {
+    const report = () => {
+      if (!window.isDestroyed())
+        void reportCloseError(
+          window,
+          "Unable to close window",
+          "Could not stop a Settings repair. Please try again.",
+        );
+    };
     if (!quitPending) {
       report();
       return;
     }
+    const request = quitRequest;
     // A confirmed shutdown owns the terminals. A cancelled prompt returns them to the owner.
     void quitConfirmation?.then(
-      (outcome) => {
-        if (outcome !== "accepted") report();
+      async (outcome) => {
+        await request;
+        if ((outcome === "declined" || outcome === "cancelled") && !quitRequest) report();
       },
       () => {},
     );
@@ -522,80 +541,92 @@ export function runApplication() {
         return;
       }
       quitPending = true;
-      const count = terminals.runningCount;
-      if (count > 0 || workspace.hasPendingRestores) {
-        const entry = quitOwner(owner) ?? (await createQuitOwner());
-        if (!entry) return { owner, detail };
-        owner = entry.window;
-        const snapshot = workspace.snapshot();
-        quitConfirmation = entry.confirmations.requestOutcome(
-          {
-            title: count
-              ? `Quit with ${String(count)} ${count === 1 ? "terminal" : "terminals"} running?`
-              : "Quit while terminals are starting?",
-            accept: "Stop all and quit",
-            glyph: "power",
-            subject: "Each one is stopped",
-            sessions: terminals.runningSessions().map((session) => {
-              const entry = snapshot.terminals.find((item) => item.id === session.id);
-              return {
-                id: session.id,
-                name: builtinAgent(entry?.agent)?.name ?? path.basename(session.command),
-                location: entry?.config
-                  ? "Foom config"
-                  : entry
-                    ? `${path.basename(entry.repository)} › ${entry.branch ?? entry.worktree}`
-                    : session.cwd,
-                state: entry?.state?.state ?? "quiet_ok",
-              };
-            }),
-          },
-          undefined,
-          // A person asked Foom to quit, possibly from the Dock while another app is frontmost.
-          { activate: true },
-        );
-        const outcome = await quitConfirmation;
-        if (outcome === "unavailable") return { owner, detail };
-        if (outcome !== "accepted") return;
-      } else {
-        // The host counts admitted creates before yielding. Refuse later
-        // admissions before an idle quit does any asynchronous close work.
-        terminals.setLaunchBlocked(true);
-        launchBlocked = true;
+      if (!terminalsStoppedForQuit) {
+        const count = terminals.runningCount;
+        if (count > 0 || workspace.hasPendingRestores) {
+          const entry = quitOwner(owner) ?? (await createQuitOwner());
+          if (!entry) return { owner, detail };
+          owner = entry.window;
+          const snapshot = workspace.snapshot();
+          quitConfirmation = entry.confirmations.requestOutcome(
+            {
+              title: count
+                ? `Quit with ${String(count)} ${count === 1 ? "terminal" : "terminals"} running?`
+                : "Quit while terminals are starting?",
+              accept: "Stop all and quit",
+              glyph: "power",
+              subject: "Each one is stopped",
+              sessions: terminals.runningSessions().map((session) => {
+                const entry = snapshot.terminals.find((item) => item.id === session.id);
+                return {
+                  id: session.id,
+                  name: builtinAgent(entry?.agent)?.name ?? path.basename(session.command),
+                  location: entry?.config
+                    ? "Foom config"
+                    : entry
+                      ? `${path.basename(entry.repository)} › ${entry.branch ?? entry.worktree}`
+                      : session.cwd,
+                  state: entry?.state?.state ?? "quiet_ok",
+                };
+              }),
+            },
+            undefined,
+            // A person asked Foom to quit, possibly from the Dock while another app is frontmost.
+            { activate: true },
+          );
+          const outcome = await quitConfirmation;
+          if (outcome === "unavailable") return { owner, detail };
+          if (outcome !== "accepted") return;
+        } else {
+          // The host counts admitted creates before yielding. Refuse later
+          // admissions before an idle quit does any asynchronous close work.
+          terminals.setLaunchBlocked(true);
+          launchBlocked = true;
+          restoresPaused = true;
+          workspace.pauseRestoresForQuit();
+        }
+        detail = "Could not stop all terminals. Please try again.";
+        quitCommitted = true;
+        // Every owner cancels pending operations before any close work can yield.
+        await Promise.all(windowEntries().map((current) => current.prepareToClose()));
+        await drainSettings();
+        // A windowless quit still drains the placement write from the last close.
+        const placementsSaved = windows.size ? saveWindows() : savingWindows.catch(saveWindows);
+        await placementsSaved.catch((error: unknown) => {
+          console.error("Unable to save windows:", error);
+        });
+        await settingsEntry?.saveGeometry().catch(() => {
+          console.warn("Unable to save Settings window position");
+        });
         restoresPaused = true;
-        workspace.pauseRestoresForQuit();
+        await workspace.prepareQuit();
+        const owners = windowEntries();
+        const settingsStops = owners.flatMap(({ settingsStop }) =>
+          settingsStop ? [settingsStop] : [],
+        );
+        const finishProgress =
+          settingsStops.length || terminals.hasRunningSettingsRecipe
+            ? owners.map((board) => board.beginSettingsStopping())
+            : [];
+        try {
+          // A native close may already be stopping and disposing its own recipes.
+          await Promise.allSettled(settingsStops);
+          await terminals.shutdown();
+          terminalsStoppedForQuit = true;
+          restoresPaused = false;
+          terminals.setLaunchBlocked(true);
+        } finally {
+          for (const finish of finishProgress) finish();
+        }
       }
-      detail = "Could not stop all terminals. Please try again.";
-      quitCommitted = true;
-      // Every owner cancels pending operations before any close work can yield.
-      await Promise.all(windowEntries().map((current) => current.prepareToClose()));
-      await drainSettings();
-      // A windowless quit still drains the placement write from the last close.
-      const placementsSaved = windows.size ? saveWindows() : savingWindows.catch(saveWindows);
-      await placementsSaved.catch((error: unknown) => {
-        console.error("Unable to save windows:", error);
-      });
-      await settingsEntry?.saveGeometry().catch(() => {
-        console.warn("Unable to save Settings window position");
-      });
-      restoresPaused = true;
-      await workspace.prepareQuit();
-      const owners = windowEntries();
-      const settingsStops = owners.flatMap(({ settingsStop }) =>
-        settingsStop ? [settingsStop] : [],
-      );
-      const finishProgress =
-        settingsStops.length || terminals.hasRunningSettingsRecipe
-          ? owners.map((board) => board.beginSettingsStopping())
-          : [];
-      try {
-        // A native close may already be stopping and disposing its own recipes.
-        await Promise.allSettled(settingsStops);
-        await terminals.shutdown();
-        restoresPaused = false;
-      } finally {
-        for (const finish of finishProgress) finish();
+      const retry =
+        "Terminals have stopped and new terminals cannot start. Please try quitting again.";
+      detail = `Could not finish saving previews. ${retry}`;
+      for (const [id, host] of previewHosts) {
+        await host.dispose(true);
+        previewHosts.delete(id);
       }
+      detail = `Could not finish shutdown. ${retry}`;
       // Terminals have stopped: revoke every hook credential and stop listening.
       await forgeRuntime.close();
       await workspace.dispose();
@@ -608,8 +639,6 @@ export function runApplication() {
       }
       approvalDialog?.dispose();
       for (const current of windowEntries()) current.confirmations.dispose();
-      for (const host of previewHosts.values()) await host.dispose(true);
-      previewHosts.clear();
       await config.dispose();
       disposeThemes();
       // A resolved shutdown can resume inside a native close callback's microtask
@@ -628,14 +657,14 @@ export function runApplication() {
       }
     } catch (error) {
       quitting = false;
-      if (launchBlocked) terminals.setLaunchBlocked(false);
+      if (launchBlocked && !terminalsStoppedForQuit) terminals.setLaunchBlocked(false);
       if (restoresPaused) workspace.cancelQuit();
       console.error("Unable to quit the application:", error);
       return { owner, detail };
     } finally {
       quitConfirmation = undefined;
       quitPending = false;
-      quitCommitted = false;
+      quitCommitted = terminalsStoppedForQuit;
     }
   }
 
