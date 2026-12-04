@@ -244,12 +244,10 @@ export class Orchestration extends OrchestrationMutations {
           )
             throw new ControlError("not_found");
           const tree = parent.worktrees.get(this.own(parent, id)?.worktreeId ?? "");
-          if (
-            tree?.state === "starting" ||
-            tree?.state === "continuing" ||
-            this.host.inputBlocked?.(id)
-          )
+          if (tree?.state === "starting" || tree?.state === "continuing")
             throw new ControlError("conflict", "worktree-in-use");
+          // Shared workspace holds can belong to humans or another grant.
+          if (this.host.inputBlocked?.(id)) throw new ControlError("conflict");
           if (this.own(parent, id)?.exited || row.exited)
             throw new ControlError("conflict", "session-exited");
           if (this.host.starting?.(id)) throw new ControlError("conflict", "session-starting");

@@ -39,6 +39,7 @@ function hello(value: object): boolean {
     "type" in value &&
     value.type === "hello" &&
     (!("inventoryPermissions" in value) || value.inventoryPermissions === 1) &&
+    (!("controlErrorDetails" in value) || value.controlErrorDetails === 1) &&
     (!("agentWaitCancel" in value) || value.agentWaitCancel === 1) &&
     (!("startupTheme" in value) || value.startupTheme === 1) &&
     (!("originTrust" in value) || value.originTrust === 1) &&

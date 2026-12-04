@@ -448,6 +448,7 @@ export function serveHost(
           build,
           compatible: 2,
           inventoryPermissions: 1,
+          controlErrorDetails: 1,
           childPressure: 1,
           hostFacts: 1,
           hostPreflight: 1,

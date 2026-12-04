@@ -69,11 +69,16 @@ requests send `Retry-After` with or without the header. HTTP status and CLI exit
 codes stay the same. MCP tool errors include available details in
 `structuredContent` and a one-line explanation in `content`. The CLI prints
 available details on one line or as JSON with `--json`.
+Remote orchestrator replies carry details only when the daemon advertises
+`controlErrorDetails: 1` in its hello. Otherwise the relay sends the legacy
+`{ type: "orchestrator-error", error }` envelope used by older remote CLI and
+MCP helpers.
 
 Missing and unauthorized targets keep their existing responses. Only the live
 owning caller can receive child review or session details. Checkout contention
-caused solely by sessions outside the caller's authority returns a generic
-`conflict`. Dispatcher operations check live target eligibility before
+caused by a hold or session outside the caller's authority returns a generic
+`conflict` when ownership of the blocking state cannot be established.
+Dispatcher operations check live target eligibility before
 validating its repository and again after validation, including when validation
 fails. A demoted target returns the same `not_found` as an unknown target.
 Error details never include paths, terminal output, prompts or child-authored text.
@@ -91,7 +96,6 @@ Error details never include paths, terminal output, prompts or child-authored te
 | `conflict` | `repository-changed` | `refresh-state` | The authorized repository scope changed during validation. |
 | `conflict` | `decision-closed` | `refresh-state` | The board decision is no longer open. |
 | `conflict` | `thread-resolved` | `refresh-state` | The board thread has been resolved. |
-| `conflict` | `state-changed` | `refresh-state` | The request conflicts with current state and no narrower detail applies. |
 | `unavailable` | `feature-unavailable` | | The control feature is unavailable in this app instance. |
 | `unavailable` | `storage-unavailable` | | Required storage could not be read or written. |
 | `unavailable` | `output-unavailable` | | A bounded terminal snapshot could not be obtained for a still-owned child. |
