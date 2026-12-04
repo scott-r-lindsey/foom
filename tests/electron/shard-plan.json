@@ -1883,6 +1883,9 @@
         ],
         "trusted dialog presentation failure releases the board and allows a new request": [
           4.776, 13.052, 7.027
+        ],
+        "user-started trusted confirmation stays pending during simulated app deactivation": [
+          38.392, 45.586, 41.457
         ]
       },
       {
@@ -1935,6 +1938,9 @@
         ],
         "WebGL loss keeps the terminal, scrollback and attachment usable through DOM": [
           11.585, 22.333, 18.848
+        ],
+        "WebGL uses a visible context budget and releases hidden and unmounted views": [
+          17.398, 54.563, 40.086
         ],
         "a fresh profile opens preflight, and it passes accessibility checks": [4.98, 8.327, 6.291],
         "a narrow agent-opened preview shows its enabled network indicator": [8.849, 0, 11.02],
@@ -2130,12 +2136,6 @@
         "Settings transitions restore background fullscreen output repeatedly": [
           18.087, 27.752, 26.549
         ],
-        "WebGL uses a visible context budget and releases hidden and unmounted views": [
-          17.398, 54.563, 40.086
-        ],
-        "a compositor-ready board still fails when animation callbacks are withheld": [
-          16.13, 37.472, 14.01
-        ],
         "a new shell has a rendered blinking cursor after reusing an exited terminal view": [
           2.382, 9.851, 6.057
         ],
@@ -2273,9 +2273,6 @@
         ],
         "user markdown preview moves to a fresh window, resets network and keeps live reload": [
           8.12, 10.8, 9.794
-        ],
-        "user-started trusted confirmation stays pending during simulated app deactivation": [
-          38.392, 45.586, 41.457
         ]
       },
       {
@@ -2323,6 +2320,9 @@
         "Linux launch forces X11 despite inherited Wayland settings": [1.222, 0, 0],
         "Linux launch rejects absent or foreign displays before fixture creation": [0.003, 0, 0],
         "Settings opens on General from the menu, sidebar and keyboard": [2.275, 8.786, 3.285],
+        "a compositor-ready board still fails when animation callbacks are withheld": [
+          16.13, 37.472, 14.01
+        ],
         "a crashed utility host reports failure and the renderer can restart": [
           2.488, 18.325, 8.498
         ],

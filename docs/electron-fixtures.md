@@ -526,6 +526,15 @@ and keeps the signal visible after docking. Packaged POSIX tests set the same
 prompt through their disposable Bash and zsh login profiles. Packaged Windows
 smoke observes the start of the shipped shell's first PowerShell prompt.
 
+The missing-agent reload case closes Settings through the shared close helper
+and waits for its page-close event before reopening. In
+[main run 47338579365](https://github.com/scott-r-lindsey/foom/actions/runs/47338579365/job/145067247612)
+and [PR run 47342948984](https://github.com/scott-r-lindsey/foom/actions/runs/47342948984/job/145081725902),
+the final Escape press reported that its target had closed after discovery
+settled. The PR's teardown trace shows the app still responding to the explicit
+quit request and no surviving fixture processes. Escape closes Settings on key
+down, so a Playwright press can lose the page while completing the key sequence.
+This case exercises discovery across close and reopen.
 
 ## Startup tracing lifetime
 

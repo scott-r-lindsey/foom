@@ -11,6 +11,7 @@ const {
   evaluateSettings,
   assertAccessible,
   boardPage,
+  closeSettingsScreen,
   confirmationPage,
   fixtureCleanup,
   launchApp,
@@ -747,8 +748,7 @@ if (fs.existsSync(gate)) {
   const afterHeldRead = await discovery();
   const scanCount = () => app.evaluate(() => globalThis.missingAgentDiscovery.total.count);
   const beforeNavigation = await scanCount();
-  await view.keyboard.press("Escape");
-  await expect.poll(() => view.isClosed()).toBe(true);
+  await closeSettingsScreen(view);
   view = await openAgents();
   await expect(card().locator(".agent-path")).toHaveText(executable);
   assert.equal(await scanCount(), beforeNavigation, "reopening uses the settled discovery cache");
@@ -777,8 +777,7 @@ if (fs.existsSync(gate)) {
         (await page.evaluate(() => window.desktop.setupState())).settings.agents["late-agent"],
     )
     .toBe(false);
-  await view.keyboard.press("Escape");
-  await expect.poll(() => view.isClosed()).toBe(true);
+  await closeSettingsScreen(view);
   view = await openAgents();
   await expect(card()).toHaveCount(0);
   await view.getByRole("tab", { name: "Global", exact: true }).click();

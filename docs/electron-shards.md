@@ -1143,3 +1143,28 @@ step limit minus this setup allowance, leaving 25% of the full step for variatio
 The planner warns for every shard over its target, including with `--write`.
 The warnings describe the projected margin and do not change assignments or
 the CI gates. Compare projections with observed step wall times from passing runs.
+
+## Windows shard 5 timeout (#1479)
+
+Windows 5/6 hit its 840-second step limit on both the
+[PR base](https://github.com/scott-r-lindsey/foom/actions/runs/47338579365/job/145068800315)
+and the [prompt fixture PR](https://github.com/scott-r-lindsey/foom/actions/runs/47342948984/job/145084734083).
+The interrupted JUnit files contain no completed cases, but the console
+reports 75 and 76 passes, respectively, before cancellation. Their completed
+case times total 826.2 and 825.4 seconds. The earlier green JUnit reports from
+[47247055902](https://github.com/scott-r-lindsey/foom/actions/runs/47247055902)
+and [47204582385](https://github.com/scott-r-lindsey/foom/actions/runs/47204582385)
+record 650.5 and 773.1 seconds for the same assignment.
+
+The PR shard slowed across setup, body and teardown. The agent-only discovery
+case spent 22.0 seconds in setup versus 13.8 on the earlier green run and
+23.0 on the PR base. The median process-audit snapshot was 634 ms in the PR
+run, 451 ms on its base and 411 ms in the earlier green run. Terminal links
+passed in 24.3 seconds versus 12.9 in the earlier green run, with 4.5 seconds
+of the increase in setup. The logs report no prompt wait failure.
+
+Move three measured cases from Windows shard 5 to shards 3, 4 and 6. The PR's
+completed-case sum on shard 5 falls by 124.8 seconds in replay. The slower
+green run projects 649.2 seconds on shard 5 and at most 722.2 seconds on any
+Windows shard, before overhead. The interrupted runs supply diagnostic evidence.
+The assignment retains the existing JUnit weights and all tests.
