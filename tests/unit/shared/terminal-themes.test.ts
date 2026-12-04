@@ -1,10 +1,14 @@
 import { expect, test } from "vitest";
+import { parseThemeFile } from "../../../src/shared/theme-files";
+import { interfaceThemes } from "../../../src/shared/interface-themes";
 import {
   isTerminalTheme,
   parseTerminalThemeChoice,
   resolveTerminalTheme,
   terminalThemeOptions,
   terminalThemes,
+  terminalChoiceForInterface,
+  terminalDefaultName,
 } from "../../../src/shared/terminal-themes";
 import { parseSettingsPatch } from "../../../src/main/setup/settings";
 
@@ -43,4 +47,40 @@ test("main rejects missing keys, unknown keys and malformed colors from IPC or f
       expect(() => parseSettingsPatch({ terminalTheme: { ...theme, [key]: color } })).toThrow();
     }
   }
+});
+
+test("Default follows available companion palettes while explicit colors remain fixed", () => {
+  const terminal = { id: "user:shell" as const, name: "Shell", theme: terminalThemes.dracula };
+  const packaged = terminalChoiceForInterface("follow", "machinist", false);
+  expect(packaged).toBe("machinist");
+  expect(terminalDefaultName("machinist", false)).toBe("Machinist Terminal");
+  const custom = {
+    id: "user:interface" as const,
+    theme: {
+      ...interfaceThemes.risograph,
+      terminalPalette: terminal.id,
+    },
+  };
+  const catalog = { interface: [custom], terminal: [terminal], errors: [] };
+  expect(terminalChoiceForInterface("follow", custom.id, false, catalog)).toEqual(terminal.theme);
+  expect(terminalDefaultName(custom.id, false, catalog)).toBe("Shell");
+  const missing = { ...catalog, terminal: [] };
+  expect(terminalChoiceForInterface("follow", custom.id, false, missing)).toBe("follow");
+  expect(terminalDefaultName(custom.id, false, missing)).toBe("Foom Light");
+  expect(terminalChoiceForInterface("foom-dark", custom.id, false, catalog)).toBe("foom-dark");
+});
+
+test("v2 files accept available companion identifiers and reject other references", () => {
+  const theme = { ...interfaceThemes["eclipse-dark"], version: 2 };
+  for (const terminalPalette of ["dracula", "user:Night Sky"]) {
+    const parsed = parseThemeFile(JSON.stringify({ ...theme, terminalPalette }), "theme");
+    expect(parsed).toMatchObject({ kind: "theme", theme: { terminalPalette } });
+  }
+  for (const terminalPalette of ["follow", "unknown", "user:../shell", 12, null])
+    expect(() => parseThemeFile(JSON.stringify({ ...theme, terminalPalette }), "theme")).toThrow(
+      "$.terminalPalette: invalid-value",
+    );
+  expect(() =>
+    parseThemeFile(JSON.stringify({ ...theme, version: 1, terminalPalette: "dracula" }), "theme"),
+  ).toThrow("unknown-key");
 });

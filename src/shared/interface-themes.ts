@@ -1,3 +1,4 @@
+import { builtinThemePackages } from "./builtin-theme-packages";
 import type { ThemeCatalog } from "./theme-file";
 import { isUserThemeId, ThemeValidationError } from "./theme-validation";
 import type {
@@ -166,6 +167,8 @@ export const interfaceThemes: Readonly<Record<InterfaceThemeId, InterfaceTheme>>
       "badge-ink": "#f1efff",
     },
   },
+  machinist: builtinThemePackages.machinist.theme,
+  risograph: builtinThemePackages.risograph.theme,
   moonlight: {
     version: 1,
     name: "Moonlight",
@@ -177,7 +180,7 @@ export const interfaceThemes: Readonly<Record<InterfaceThemeId, InterfaceTheme>>
       line: "#ccd2df",
       ink: "#182133",
       muted: "#536079",
-      accent: "#5836c2",
+      accent: "#5b32c9",
       "accent-deep": "#3b218e",
       highlight: "#2f5fbf",
       "highlight-deep": "#1f3f86",

@@ -217,12 +217,12 @@ Mono and `monospace`.
 Terminal font size applies to every terminal view: 10–32 pixels, 14 by default,
 with no helper line beneath the heading. Terminal includes the preview of text size, all 16
 ANSI colors, bold, dim and selection. Its **Colors** menu lists Default, Foom Light,
-Foom Dark, Solarized Light, Solarized Dark, Dracula, then user terminal themes below
-a divider. Default (formerly Follow interface) follows the current interface theme's
-base live. Interface Default shows its resolved name in the closed picker and menu
+Foom Dark, Solarized Light, Solarized Dark, Dracula, Machinist Terminal,
+Risograph Terminal, then user terminal themes below a divider. Default follows
+the current interface theme’s companion palette when available and its base otherwise. Interface Default shows its resolved name in the closed picker and menu
 row only while selected, updating live; otherwise its row reads **Default**. The
 first-run Theme picker does too. Terminal Colors Default always shows its resolved
-name, matching the current interface base.
+palette name.
 Fixed terminal themes remain independent. Changes apply live to visible
 and detached terminals.
 

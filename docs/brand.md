@@ -56,6 +56,8 @@ Badges and chips use the badge fills and stay neutral: no amber, magenta, or sta
 | Moonlight | Light | Cool slate surfaces with blue highlights and violet brand/working lights |
 | Graphite | Dark | Neutral charcoal surfaces with steel highlights and violet brand/working lights |
 | Midnight Indigo | Dark | Rich indigo surfaces with a lavender-violet accent |
+| Machinist | Dark | Brushed steel, engraved scales and cool highlights |
+| Risograph | Light | Warm paper and overlapping blue and teal halftones |
 
 Themes are complete color-token data, not CSS. `src/shared/interface-theme.d.ts`
 defines the original version 1 schema: `{ version: 1, name, base, colors }`. `colors` contains
@@ -90,15 +92,15 @@ brand hue, reserved-color, distance, base-luminance and hole rules produce warni
   color is never the only signal. Real-app axe checks cover the board and Settings
   in every built-in theme.
 
-Version 2 user files additionally support per-area colors, explicit state colors
+Version 2 theme packages additionally support per-area colors, explicit state colors
 bounded shape values, fixed additional areas, allowlisted typography and validated
 sRGB gradients; see the [theme format](areas/themes.md#additional-areas-typography-and-gradients-1188).
-Typography can use only bundled faces or fixed system stacks. Terminal settings stay independent.
+Typography can use only bundled faces or fixed system stacks. Built-in v2 packages reject every theme and artwork warning.
 
 The Theme menu on Appearance and first run is the only interface choice.
 Default follows OS appearance live; fixed themes keep their own base. Changing
-interface size preserves the theme. Terminal Colors remain independent; Default
-follows the interface base live. Native controls follow the resolved base, and
+interface size preserves the theme. Terminal Colors can be set explicitly. Default follows the interface theme’s
+companion palette when available and the interface base otherwise. Native controls follow the resolved base, and
 the native window background uses its exact `bg` token.
 
 ## Type

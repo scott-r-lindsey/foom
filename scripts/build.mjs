@@ -6,6 +6,7 @@ import { copyFile, cp, glob, mkdir, readFile, rm, writeFile } from "node:fs/prom
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkoutRevision, prepareBuildRemoteHosts } from "./remote-host-artifacts.mjs";
+import { writeThemeArtwork } from "./theme-art/build.mjs";
 import { writeIcons } from "./icon/foom-icon.mjs";
 import { normalizePtyHelpers } from "./pty-build-helpers.mjs";
 
@@ -217,6 +218,27 @@ await cp(join(root, "src/sounds"), join(root, "build/sounds"), { recursive: true
 // Forge reads foom.icns/foom.ico and Linux windows load foom-512.png at runtime.
 // Rendering takes seconds, so sets are cached by generator source hash.
 await writeIcons(join(root, "build/icons"));
+
+const { parseBuiltinThemePackage } = await import("../build/shared/theme-files.js");
+const { interfaceThemes } = await import("../build/shared/interface-themes.js");
+for (const theme of Object.values(interfaceThemes)) parseBuiltinThemePackage(theme);
+const { builtinThemePackages } = await import("../build/shared/builtin-theme-packages.js");
+const { ThemeBitmaps } = await import("../build/main/themes/bitmaps.js");
+const { decodeThemeBitmap } = await import("../build/main/image-decode.js");
+const themePackages = new Map(
+  Object.entries(builtinThemePackages).map(([id, { theme, images }]) => [
+    id,
+    parseBuiltinThemePackage({ ...theme, images }),
+  ]),
+);
+const artworkDirectory = join(root, "build/theme-art");
+await writeThemeArtwork(artworkDirectory, themePackages);
+const artworkGate = new ThemeBitmaps(artworkDirectory, decodeThemeBitmap);
+try {
+  for (const [id, theme] of themePackages) await artworkGate.loadBuiltin(id, theme);
+} finally {
+  artworkGate.dispose();
+}
 
 const { agyPluginFiles } = await import("../build/main/agents/agy-observer.js");
 await mkdir(join(root, "build/observers/foom"), { recursive: true });

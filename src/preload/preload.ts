@@ -308,8 +308,21 @@ function themeArea(allowGradient = false): Validator<InterfaceAreaTheme> {
     (value) => project(check, value),
   );
 }
+const companionPalette = either(
+  userThemeId,
+  literal(
+    "foom-dark",
+    "foom-light",
+    "solarized-dark",
+    "solarized-light",
+    "dracula",
+    "machinist",
+    "risograph",
+  ),
+);
 const validInterfaceTheme: Validator<InterfaceTheme> = shape({
   version: literal(1, 2),
+  terminalPalette: either(absent, companionPalette),
   name: text,
   base: literal("light", "dark"),
   colors: shape(interfaceColorFields),
@@ -398,6 +411,7 @@ const validThemeReason: Validator<ThemeReason> = literal(
   "image-unavailable",
   "image-format",
   "image-status-color",
+  "image-contrast",
   "legacy-image-slot",
 );
 
@@ -438,7 +452,7 @@ const validThemeCatalog: Validator<ThemeCatalog> = shape({
   activeBitmaps: either(
     absent,
     shape({
-      theme: userThemeId,
+      theme: either(userThemeId, literal("machinist", "risograph")),
       slots: partial({
         empty: validBitmapSlot,
         sidebar: validBitmapSlot,
@@ -493,6 +507,7 @@ const validInterfaceThemeChoice: Validator<InterfaceThemeChoice> = either(
   literal("moonlight"),
   literal("graphite"),
   literal("midnight-indigo"),
+  literal("machinist", "risograph"),
 );
 
 const validTerminalThemeChoice: Validator<TerminalThemeChoice> = either(
@@ -504,6 +519,7 @@ const validTerminalThemeChoice: Validator<TerminalThemeChoice> = either(
   literal("solarized-dark"),
   literal("solarized-light"),
   literal("dracula"),
+  literal("machinist", "risograph"),
 );
 
 const validSoundChoice: Validator<SoundChoice> = shape({

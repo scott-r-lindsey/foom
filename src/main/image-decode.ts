@@ -35,18 +35,46 @@ export function decodeImage(bytes: Uint8Array): Promise<Uint8Array> {
   return decode(bytes, true);
 }
 
+/** Retain both color extremes at every alpha, even for a one-pixel feature. */
+function contrastSamples(pixels: Buffer): Uint8Array {
+  const minima = Buffer.alloc(256 * 4, 255);
+  const maxima = Buffer.alloc(256 * 4);
+  for (let index = 0; index < pixels.length; index += 4) {
+    const alpha = pixels.readUInt8(index + 3);
+    const bucket = alpha * 4;
+    maxima[bucket + 3] = 1;
+    for (let channel = 0; channel < 3; channel++) {
+      const value = pixels.readUInt8(index + channel);
+      const offset = bucket + channel;
+      minima[offset] = Math.min(minima.readUInt8(offset), value);
+      maxima[offset] = Math.max(maxima.readUInt8(offset), value);
+    }
+  }
+  const samples: number[] = [];
+  for (let bucket = 0; bucket < maxima.length; bucket += 4) {
+    if (maxima[bucket + 3] === 0) continue;
+    const alpha = bucket / 4;
+    samples.push(
+      ...minima.subarray(bucket, bucket + 3),
+      alpha,
+      ...maxima.subarray(bucket, bucket + 3),
+      alpha,
+    );
+  }
+  return Uint8Array.from(samples);
+}
+
 export async function decodeThemeBitmap(bytes: Uint8Array): Promise<DecodedThemeBitmap> {
   const png = await decode(bytes, false);
-  const sample = await sharp(png)
+  const rgba = sharp(png).toColourspace("srgb").ensureAlpha().raw();
+  const reduced = await rgba
+    .clone()
     .resize(64, 64, { fit: "inside", withoutEnlargement: true })
-    .toColourspace("srgb")
-    .ensureAlpha()
-    .raw()
     .toBuffer();
   const buckets = new Map<number, { weight: number; rgb: number[] }>();
-  for (let index = 0; index < sample.length; index += 4) {
-    const rgb = [...sample.subarray(index, index + 3)];
-    const alpha = sample.readUInt8(index + 3);
+  for (let index = 0; index < reduced.length; index += 4) {
+    const rgb = [...reduced.subarray(index, index + 3)];
+    const alpha = reduced.readUInt8(index + 3);
     if (alpha < 32) continue;
     const key = rgb.reduce((key, channel) => key * 8 + (channel >> 5), 0);
     const bucket = buckets.get(key) ?? { weight: 0, rgb: [0, 0, 0] };
@@ -68,5 +96,5 @@ export async function decodeThemeBitmap(bytes: Uint8Array): Promise<DecodedTheme
           )
           .join(""),
     );
-  return { png, colors };
+  return { png, colors, sample: contrastSamples(await rgba.toBuffer()) };
 }

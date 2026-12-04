@@ -9,6 +9,8 @@ import {
   resolveInterfaceTheme,
   interfaceThemeSource,
 } from "../../../src/shared/interface-themes";
+import { parseBuiltinThemePackage } from "../../../src/shared/theme-files";
+import { builtinThemePackages } from "../../../src/shared/builtin-theme-packages";
 import { colorDistance, contrast, hueSaturation } from "../../../src/shared/theme-colors";
 
 test.each(Object.entries(interfaceThemes))(
@@ -17,8 +19,10 @@ test.each(Object.entries(interfaceThemes))(
     expect(Object.keys(theme.colors).sort()).toEqual(
       [...interfaceColorNames, ...(theme.colors.highlight ? interfaceHighlightNames : [])].sort(),
     );
-    expect(parseInterfaceTheme(theme)).toEqual(theme);
-    expect(parseInterfaceTheme(theme)).not.toBe(theme);
+    const parsed =
+      theme.version === 1 ? parseInterfaceTheme(theme) : parseBuiltinThemePackage(theme).theme;
+    expect(parsed).toEqual(theme);
+    expect(parsed).not.toBe(theme);
     for (const bg of ["bg", "surface"] as const)
       for (const ink of [
         "attention-ink",
@@ -214,4 +218,50 @@ test("highlight text meets contrast on both surfaces; its deep shade is decorati
   expect(() =>
     parseInterfaceTheme({ ...theme, colors: { ...theme.colors, "highlight-deep": "#000000" } }),
   ).not.toThrow();
+});
+
+test("built-in theme package warnings are fatal", () => {
+  const { theme, images } = builtinThemePackages.machinist;
+  expect(parseBuiltinThemePackage({ ...theme, images }).images?.sidebar).toHaveLength(1);
+  expect(() =>
+    parseBuiltinThemePackage({
+      ...theme,
+      colors: { ...theme.colors, hole: "#07050b" },
+      images,
+    }),
+  ).toThrow("hole-color");
+});
+
+test("built-in decoration reserves amber and magenta and uses built-in companions", () => {
+  const { theme, images } = builtinThemePackages.machinist;
+  const manifest = { ...theme, images };
+  expect(() => parseBuiltinThemePackage({ ...manifest, states: { focus: "#ff9d24" } })).toThrow(
+    "$.states.focus: reserved-color",
+  );
+  expect(() =>
+    parseBuiltinThemePackage({
+      ...manifest,
+      areas: { sidebar: { scrollbar: "#670036" } },
+    }),
+  ).toThrow("$.areas.sidebar.scrollbar: reserved-color");
+  expect(() =>
+    parseBuiltinThemePackage({ ...manifest, terminalPalette: "user:unbundled" }),
+  ).toThrow("$.terminalPalette: invalid-value");
+  expect(() =>
+    parseBuiltinThemePackage({
+      ...manifest,
+      areas: {
+        board: {
+          bg: "#05040a",
+          gradient: {
+            angle: 90,
+            stops: [
+              ["#05040a", 0],
+              ["#270014", 100],
+            ],
+          },
+        },
+      },
+    }),
+  ).toThrow("$.areas.board.gradient.stops[1]: reserved-color");
 });

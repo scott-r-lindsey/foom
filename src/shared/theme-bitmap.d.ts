@@ -1,3 +1,4 @@
+import type { InterfaceThemeId } from "./interface-theme";
 import type { ThemeDiagnostic, UserThemeId } from "./theme-file";
 
 export type ThemeBitmapSlot = "empty" | "sidebar" | "tile-header";
@@ -20,7 +21,7 @@ export type ThemeBitmapPiece = ThemeBitmapStyle & { file: string };
 export type ThemeBitmapFiles = Partial<Record<ThemeBitmapSlot, readonly ThemeBitmapPiece[]>>;
 export type ThemeBitmapPaint = ThemeBitmapStyle & { id: string };
 export interface ActiveThemeBitmaps {
-  theme: UserThemeId;
+  theme: UserThemeId | InterfaceThemeId;
   slots: Partial<Record<ThemeBitmapSlot, readonly ThemeBitmapPaint[]>>;
 }
 
@@ -28,6 +29,8 @@ export interface ActiveThemeBitmaps {
 export interface DecodedThemeBitmap {
   png: Uint8Array;
   colors: readonly string[];
+  /** Straight-alpha sRGB channel bounds from the decoder, at most two per alpha. Main-only. */
+  sample: Uint8Array;
 }
 export interface ThemeBitmapAsset {
   paint: ThemeBitmapPaint;
@@ -49,3 +52,9 @@ export interface ThemeBitmapSnapshot {
 
 /** Private profile baseline. Older records contain the full theme JSON digest. */
 export type ThemeApproval = string | { readonly paletteDigest: string };
+
+/** Effective opaque paints supplied by the main-owned theme loader. */
+export interface ThemeBitmapContrast {
+  opacity: number;
+  paints: readonly { background: string; ink: string }[];
+}

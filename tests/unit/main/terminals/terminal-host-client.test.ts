@@ -449,6 +449,12 @@ test("fixed themes apply to existing and new terminals and ignore interface chan
   mock.theme.shouldUseDarkColors = !mock.theme.shouldUseDarkColors;
   mock.theme.on.mock.calls[0]?.[1]();
   expect(child.postMessage.mock.calls).toHaveLength(calls);
+  client.setTheme({
+    ...terminalThemes.dracula,
+    foreground: terminalThemes.dracula.foreground.toUpperCase(),
+  });
+  expect(child.postMessage.mock.calls).toHaveLength(calls);
+  client.setTheme("dracula");
   await create();
   expect(child.postMessage).toHaveBeenLastCalledWith(
     expect.objectContaining({ type: "create", theme: terminalThemes.dracula }),
