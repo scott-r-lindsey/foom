@@ -73,7 +73,11 @@ if (isChild) {
     clearInterval(timer);
     const command = JSON.parse(fs.readFileSync(file, "utf8"));
     if (command.exitWithoutVerdict) process.exit(0);
-    const hook = await fetch(process.env.FOOM_HOOK_URL, { method: "POST", headers: { Authorization: process.env.FOOM_TOKEN, "X-Foom-Session": process.env.FOOM_SESSION, "X-Foom-Event": "Stop", "X-Foom-Channel": "lifecycle", "X-Foom-Sequence": "1", "Content-Type": "application/json" }, body: JSON.stringify({ session_id: reviewer ? "review-" + step : "author-conversation", hook_event_name: "Stop" }) });
+    // A Stop observation independently rechecks the forge. In the handoff
+    // scenarios use a working hook to capture the conversation without
+    // queuing an idle read that the handoff's fresh read must supersede.
+    const event = process.env.TEST_REVIEW_HANDOFF_DRIVEN === "1" ? "UserPromptSubmit" : "Stop";
+    const hook = await fetch(process.env.FOOM_HOOK_URL, { method: "POST", headers: { Authorization: process.env.FOOM_TOKEN, "X-Foom-Session": process.env.FOOM_SESSION, "X-Foom-Event": event, "X-Foom-Channel": "lifecycle", "X-Foom-Sequence": "1", "Content-Type": "application/json" }, body: JSON.stringify({ session_id: reviewer ? "review-" + step : "author-conversation", hook_event_name: event }) });
     if (hook.status !== 204) { record("hook-error", String(hook.status)); process.exit(2); }
     if (command.edit) fs.writeFileSync("reviewer-edit.txt", "must escalate");
     fs.writeFileSync(path.join(process.env.TEST_REVIEW_ROOT, step + ".finished"), "finished");
@@ -265,6 +269,7 @@ esac
     );
     const credentials = path.join(root, "credentials.json");
     const readiness = scenario === "fix" ? await reviewReadiness(context) : undefined;
+    const handoffDriven = ["fix", "codex-bypass"].includes(scenario);
     const options = {
       fixture: "agent",
       args: [`--user-data-dir=${profile}`],
@@ -276,6 +281,7 @@ esac
         TEST_FORGE_STATE: forgeState,
         TEST_REVIEW_ROOT: root,
         ...(readiness ? { TEST_REVIEW_READY_URL: readiness.url } : {}),
+        TEST_REVIEW_HANDOFF_DRIVEN: handoffDriven ? "1" : "0",
         TEST_REVIEW_ALLOW_INPUT: scenario === "fix" ? "1" : "0",
         TEST_REVIEW_BLOCK: scenario === "blocked" ? "1" : "0",
         TEST_REVIEW_OUTPUT: scenario === "concurrent" ? "1" : "0",
@@ -352,14 +358,16 @@ esac
     // This fixture explicitly chooses its reviewer; production starts with no provider default.
     await evaluateSettings(
       page,
-      (oneShot) =>
+      ({ oneShot, handoffDriven }) =>
         window.desktop.saveSetup({
           defaultAgent: "claude",
-          // The detached review resolves its own PR. Start board observations
-          // once the retained checkouts and their CLOSED fixture are ready.
-          ...(oneShot ? { showPullRequests: false } : {}),
+          // Control still observes the owned author. Keep board scans of
+          // unrelated checkouts out of its serial forge reads.
+          // The detached review resolves its own PR before board scans start.
+          ...(oneShot || handoffDriven ? { showPullRequests: false } : {}),
+          ...(handoffDriven ? { githubTransports: { "github.com": "cli" } } : {}),
         }),
-      scenario === "one-shot",
+      { oneShot: scenario === "one-shot", handoffDriven },
     );
 
     const tree = await call("create_worktree", {
@@ -586,6 +594,16 @@ esac
     const authorId = result.resultId;
     const row = page.locator(`[data-drag-session="${authorId}"]`);
     const state = async () => (await call("session_state", { id: authorId })).review;
+    const diagnoseAuthor = async () => {
+      const author = await call("session_state", { id: authorId }).catch(() => undefined);
+      if (author) {
+        const { state, review, pullRequest, handoff } = author;
+        context.diagnostic(
+          JSON.stringify({ state, review, pullRequest, handoff: handoff?.status }),
+        );
+      }
+      assert.deepEqual(await fixtureErrors(), []);
+    };
     const fixtureErrors = async () => {
       const errors = [];
       for (const suffix of ["hook-error", "handoff-error", "fixture-error", "unexpected-input"]) {
@@ -604,9 +622,7 @@ esac
           await readiness.wait(step);
           assert.ok(existsSync(file), `Fixture must publish ${step}`);
         } catch (error) {
-          const review = await state().catch(() => undefined);
-          phase(`fixture ${step} failed; author review: ${JSON.stringify(review)}`);
-          assert.deepEqual(await fixtureErrors(), []);
+          await diagnoseAuthor();
           throw new Error(`Fixture must publish ${step}`, { cause: error });
         }
         phase(`observed fixture ${step}`);
@@ -679,7 +695,12 @@ esac
         })
         .toMatchObject({ number: 340, headSha, state: "OPEN", requiredChecks: "success" });
       await go("build");
-      await expect.poll(state).toMatchObject({ phase: "escalated", reason: "launch failed" });
+      try {
+        await expect.poll(state).toMatchObject({ phase: "escalated", reason: "launch failed" });
+      } catch (error) {
+        await diagnoseAuthor();
+        throw error;
+      }
       assert.equal(existsSync(path.join(root, "codex-spawned")), false);
       const workspace = await page.evaluate(() => window.desktop.workspace());
       assert.equal(
