@@ -654,8 +654,9 @@ shutdown and service-disposal barrier. It publishes readiness on the following
 event-loop turn, after the cancelled native quit has unwound. Electron keeps its
 native quitting flag set while notifying `will-quit` observers and ignores a
 reentrant `app.quit` in that interval. Publishing readiness inside the observer
-can authorize a final quit too early and leave the harness waiting for a
-process exit that was never requested.
+can let Playwright issue its final quit too early, detach its inspector and wait
+for a process exit that was never requested. The existing final `before-quit`
+guard still lets Playwright's evaluation return before actual native shutdown.
 
 A natural Linux failure recorded native `will-quit` and acknowledgement at 196 ms,
 then the harness entered `app.close()` before the recorded next event-loop turn
@@ -679,21 +680,18 @@ The trace starts in the existing acknowledgement evaluation before requesting
 quit and survives inspector disconnection. It neither wraps `app.quit` nor adds
 an inspector round trip, which could change the ordering being measured.
 
-In macOS run 47265846826, terminal links and sidebar panel teardown both reached
-native `quit` with no windows, then missed the process-exit deadline. The
-Playwright inspector was the remaining teardown handoff without an ordering
-guarantee. The harness waits for Playwright's inspector WebSocket to close,
-then signals Electron to finish native quit through a disposable fixture
-directory. The native test asserts that the inspector is still attached when
-quit is acknowledged, then verifies that disconnection precedes the final
-quit signal and Electron exits normally. The trace distinguishes detachment
-from waiting for the process to exit. The shutdown deadline and forced cleanup
-on failure remain unchanged.
+A teardown phase named `invoke Playwright quit evaluation` covers the entire
+public `app.close()` call, including Playwright's work before its evaluation.
+That label alone cannot establish a product quit hang. Use the event order to
+distinguish an evaluation that never reaches main, an ignored/reentrant native
+quit, a pending service barrier and a process waiting for debugger disconnect.
+The normal-exit assertion, shutdown deadline and forced cleanup on failure remain
+unchanged.
 
-The sidebar machines case in the same run exceeded its test-body deadline and
-then shut down successfully. Its artifacts include both unavailable-host
-screenshots. That phase now checks chip styling and captures evidence in the
-same light and dark passes, avoiding a second round of Settings theme writes.
+
+The sidebar machines fixture checks unavailable chip styling and captures the
+light and dark screenshots in the same passes. This avoids a second round of
+Settings writes in the body of the test.
 
 ## Launch pressure fixtures (#1046)
 

@@ -1266,10 +1266,11 @@ test("trusted card follows interface scale and clears its scrim on every dismiss
     ).webContents;
     globalThis.confirmationCrash = null;
     globalThis.confirmationError = null;
-    const showErrorBox = dialog.showErrorBox;
-    dialog.showErrorBox = (title, message) => {
-      globalThis.confirmationError = { title, message };
-      dialog.showErrorBox = showErrorBox;
+    const showMessageBox = dialog.showMessageBox;
+    dialog.showMessageBox = (_parent, { message, detail }) => {
+      globalThis.confirmationError = { message, detail };
+      dialog.showMessageBox = showMessageBox;
+      return Promise.resolve({ response: 0 });
     };
     contents.prependOnceListener("render-process-gone", (_event, details) => {
       globalThis.confirmationCrash = details.reason;
@@ -1286,8 +1287,8 @@ test("trusted card follows interface scale and clears its scrim on every dismiss
   await expect
     .poll(() => app.evaluate(() => globalThis.confirmationError))
     .toEqual({
-      title: "Unable to quit Foom",
-      message: "The quit confirmation could not be shown. Please try again.",
+      message: "Unable to quit Foom",
+      detail: "The quit confirmation could not be shown. Please try again.",
     });
   await expect(board.locator(".board-confirmation-scrim")).toHaveCount(0);
   await app.evaluate(({ app }) => app.quit());

@@ -463,8 +463,8 @@ export class TrustedDialog {
       this.finish(false);
     });
     window.on("close", (event) => {
-      event.preventDefault();
       if (this.window !== window) return;
+      event.preventDefault();
       if (this.approvalFeed) this.hideApprovalQueue();
       else if (this.pluginFeed?.current()?.phase !== "running")
         this.finish(false, true, "declined");
@@ -488,14 +488,11 @@ export class TrustedDialog {
       this.resetWindow();
       if (!window.isDestroyed()) window.destroy();
     };
-    const timer = setTimeout(failLoad, PAGE_LOAD_TIMEOUT_MS);
     this.stopPageLoad = () => {
-      clearTimeout(timer);
       resolveLoad(false);
     };
     void window.loadURL(CONFIRMATION_URL).then(() => {
       if (this.window !== window) return;
-      clearTimeout(timer);
       this.stopPageLoad = undefined;
       resolveLoad(true);
     }, failLoad);
@@ -573,7 +570,21 @@ export class TrustedDialog {
       if (this.parent.isDestroyed() || this.isCancelled(signal)) return false;
       const load = this.prepare();
       const window = this.window;
-      const ready = await declineOnAbort(load, signal);
+      // Prewarming has no waiter. Only a live admission may time out and
+      // destroy its loading child, and cancellation clears that deadline.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => {
+          if (window && this.window === window) {
+            this.resetWindow();
+            if (!window.isDestroyed()) window.destroy();
+          }
+          resolve(false);
+        }, PAGE_LOAD_TIMEOUT_MS);
+      });
+      const ready = await declineOnAbort(Promise.race([load, timeout]), signal).finally(() => {
+        clearTimeout(timer);
+      });
       if (this.isCancelled(signal)) return false;
       if (!ready || !window || this.window !== window) {
         report?.("unavailable");

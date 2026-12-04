@@ -1730,7 +1730,9 @@ test("a stalled page fails only its waiting admission and late activity cannot a
   });
   stalledLoad.resolve(undefined);
   stalledChild.webContents.emit("render-process-gone");
-  stalledChild.emit("close", { preventDefault: vi.fn() });
+  const staleClose = { preventDefault: vi.fn() };
+  stalledChild.emit("close", staleClose);
+  expect(staleClose.preventDefault).not.toHaveBeenCalled();
   answer(id, true, {
     sender: stalledChild.webContents,
     senderFrame: stalledChild.webContents.mainFrame,
@@ -1758,6 +1760,24 @@ test("a slow first page can still be presented after loading within the deadline
   answer(await shown(), true);
   await vi.advanceTimersByTimeAsync(1);
   await expect(decision).resolves.toBe("accepted");
+  dialog.dispose();
+});
+
+test("an idle prewarm has no destruction deadline until a decision needs it", async () => {
+  vi.useFakeTimers();
+  const load = Promise.withResolvers<undefined>();
+  mock.load.mockReturnValueOnce(load.promise);
+  const dialog = setup();
+  const child = window();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(child.destroy).not.toHaveBeenCalled();
+
+  const decision = dialog.requestOutcome(content);
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(child.destroy).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(decision).resolves.toBe("unavailable");
+  expect(child.destroy).toHaveBeenCalledOnce();
   dialog.dispose();
 });
 

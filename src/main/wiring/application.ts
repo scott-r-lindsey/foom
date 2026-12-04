@@ -438,11 +438,36 @@ export function runApplication() {
   });
   let quitRequest: Promise<void> | undefined;
   let quitConfirmation: Promise<DialogOutcome> | undefined;
+  let quitError: AbortController | undefined;
   function requestQuit(owner?: BrowserWindow): Promise<void> {
+    quitError?.abort();
     quitRequest ??= performQuit(owner).finally(() => {
       quitRequest = undefined;
     });
     return quitRequest;
+  }
+  function reportUnavailableQuit(owner: BrowserWindow): void {
+    const window = owner.isDestroyed() ? windows.values().next().value?.window : owner;
+    const title = "Unable to quit Foom";
+    const detail = "The quit confirmation could not be shown. Please try again.";
+    if (!window || window.isDestroyed()) {
+      console.error(`${title}. ${detail}`);
+      return;
+    }
+    if (window.isMinimized()) window.restore();
+    if (!window.isVisible()) window.show();
+    // A parented message box avoids the nested modal loop on macOS. A new
+    // quit request dismisses the error before asking for consent again.
+    const controller = new AbortController();
+    quitError = controller;
+    void dialog
+      .showMessageBox(window, { type: "error", message: title, detail, signal: controller.signal })
+      .catch((error: unknown) => {
+        console.error(title, error);
+      })
+      .finally(() => {
+        if (quitError === controller) quitError = undefined;
+      });
   }
   function reportOwnerCloseFailure(report: () => void): void {
     if (!quitPending) {
@@ -509,11 +534,7 @@ export function runApplication() {
         );
         const outcome = await quitConfirmation;
         quitConfirmation = undefined;
-        if (outcome === "unavailable")
-          dialog.showErrorBox(
-            "Unable to quit Foom",
-            "The quit confirmation could not be shown. Please try again.",
-          );
+        if (outcome === "unavailable") reportUnavailableQuit(entry.window);
         if (outcome !== "accepted") return;
       }
       quitCommitted = true;

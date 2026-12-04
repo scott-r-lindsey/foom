@@ -34,27 +34,42 @@ test.each([1, 3])(
   },
 );
 
-test("an unavailable quit confirmation reports failure and a fresh quit can succeed", async () => {
+test("retrying quit dismisses the unavailable-confirmation error without waiting for it", async () => {
   mock.terminals.runningCount = 1;
   const prompt = Promise.withResolvers<{ response: number }>();
   mock.message.mockReturnValueOnce(prompt.promise).mockResolvedValueOnce({ response: 1 });
+  const alert = Promise.withResolvers<{ response: number }>();
+  mock.quitError.mockReturnValueOnce(alert.promise);
   await start();
+  mock.window.isMinimized.mockReturnValue(true);
+  mock.window.isVisible.mockReturnValue(false);
 
   expect(quitting().preventDefault).toHaveBeenCalledOnce();
   expect(quitting().preventDefault).toHaveBeenCalledOnce();
   expect(mock.message).toHaveBeenCalledOnce();
   prompt.resolve({ response: -1 });
   await vi.waitFor(() => {
-    expect(mock.errorBox).toHaveBeenCalledExactlyOnceWith(
-      "Unable to quit Foom",
-      "The quit confirmation could not be shown. Please try again.",
-    );
+    expect(mock.quitError).toHaveBeenCalledOnce();
   });
+  expect(mock.quitError.mock.calls[0]).toMatchObject([
+    mock.instances[0],
+    {
+      type: "error",
+      message: "Unable to quit Foom",
+      detail: "The quit confirmation could not be shown. Please try again.",
+    },
+  ]);
+  expect(mock.window.restore).toHaveBeenCalledBefore(mock.quitError);
+  expect(mock.window.show).toHaveBeenCalledBefore(mock.quitError);
   expect(mock.terminals.shutdown).not.toHaveBeenCalled();
   expect(mock.window.destroy).not.toHaveBeenCalled();
   expect(mock.quit).not.toHaveBeenCalled();
 
+  const signal = mock.quitError.mock.calls[0]?.[1].signal;
+  expect(signal?.aborted).toBe(false);
   quitting();
+  expect(signal?.aborted).toBe(true);
+  alert.resolve({ response: 0 });
   await vi.waitFor(() => {
     expect(mock.quit).toHaveBeenCalledOnce();
   });

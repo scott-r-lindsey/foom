@@ -538,6 +538,7 @@ const mock = vi.hoisted(() => {
     isMaximized: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
     show: vi.fn(),
+    isVisible: vi.fn(() => true),
     isFocused: vi.fn(() => true),
     close: vi.fn(),
     destroy: vi.fn(),
@@ -570,6 +571,7 @@ const mock = vi.hoisted(() => {
     isMaximized = window.isMaximized;
     isFullScreen = window.isFullScreen;
     show = window.show;
+    isVisible = window.isVisible;
     isMinimized = window.isMinimized;
     restore = window.restore;
     focus = window.focus;
@@ -779,6 +781,10 @@ const mock = vi.hoisted(() => {
     restorePresentedFocus: vi.fn(() => false),
     pendingDecision: vi.fn<() => Promise<unknown> | undefined>(),
     message: vi.fn<(content?: unknown) => Promise<{ response: number }>>(),
+    quitError:
+      vi.fn<
+        (owner: BrowserWindow, options: { signal?: AbortSignal }) => Promise<{ response: number }>
+      >(),
     errorBox: vi.fn(),
     openDialog: vi.fn<() => Promise<{ canceled: boolean; filePaths: string[] }>>(),
     openWorktrees: vi.fn<() => Promise<unknown>>(),
@@ -843,7 +849,7 @@ vi.mock("electron", () => ({
   nativeTheme: mock.theme,
   clipboard: { writeText: vi.fn(), readText: vi.fn(() => Promise.resolve("")), clear: vi.fn() },
   dialog: {
-    showMessageBox: mock.message,
+    showMessageBox: mock.quitError,
     showErrorBox: mock.errorBox,
     showOpenDialog: mock.openDialog,
   },
@@ -919,6 +925,7 @@ beforeEach(() => {
   mock.packaged = false;
   mock.explicitProfile = false;
   mock.window.isMinimized.mockReturnValue(false);
+  mock.window.isVisible.mockReturnValue(true);
   mock.window.isFocused.mockReturnValue(true);
   mock.window.webContents.isCrashed.mockReturnValue(false);
   mock.terminals.runningCount = 0;
@@ -927,6 +934,7 @@ beforeEach(() => {
   mock.workspace.dispose.mockResolvedValue();
   mock.attachWorkspace.mockImplementation(() => mock.ipc);
   mock.message.mockResolvedValue({ response: 0 });
+  mock.quitError.mockResolvedValue({ response: 0 });
   mock.theme.shouldUseDarkColors = false;
   mock.appEvents.clear();
   mock.windowEvents.clear();

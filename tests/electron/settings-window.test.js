@@ -720,7 +720,7 @@ test("quit can recover if the trusted Settings confirmation page never loads", {
       .createRequire(app.getAppPath() + "/package.json");
     const { TrustedDialog } = load("./build/main/confirmations/trusted-dialog.js");
     const request = TrustedDialog.prototype.requestOutcome;
-    const showErrorBox = dialog.showErrorBox;
+    const showMessageBox = dialog.showMessageBox;
     const contents = session.fromPartition("confirmation").webRequest;
     const held = Promise.withResolvers();
     let release;
@@ -734,7 +734,13 @@ test("quit can recover if the trusted Settings confirmation page never loads", {
         owner = this;
       return request.call(this, content, ...args);
     };
-    dialog.showErrorBox = (title, message) => errors.push({ title, message });
+    dialog.showMessageBox = (parent, { type, message, detail, signal }) => {
+      errors.push({ owner: parent.webContents.getURL(), type, message, detail });
+      globalThis.quitErrorSignal = signal;
+      return new Promise((resolve) => {
+        signal.addEventListener("abort", () => resolve({ response: 0 }), { once: true });
+      });
+    };
     contents.onBeforeRequest((details, callback) => {
       const child = BrowserWindow.getAllWindows().find(
         (window) => window.webContents.id === details.webContentsId,
@@ -754,7 +760,7 @@ test("quit can recover if the trusted Settings confirmation page never loads", {
     globalThis.quitLoadErrors = errors;
     globalThis.releaseQuitLoad = () => {
       TrustedDialog.prototype.requestOutcome = request;
-      dialog.showErrorBox = showErrorBox;
+      dialog.showMessageBox = showMessageBox;
       contents.onBeforeRequest(null);
       release?.({});
     };
@@ -772,8 +778,10 @@ test("quit can recover if the trusted Settings confirmation page never loads", {
       .toBe(false);
     assert.deepEqual(await app.evaluate(() => globalThis.quitLoadErrors), [
       {
-        title: "Unable to quit Foom",
-        message: "The quit confirmation could not be shown. Please try again.",
+        owner: settingsUrl,
+        type: "error",
+        message: "Unable to quit Foom",
+        detail: "The quit confirmation could not be shown. Please try again.",
       },
     ]);
     assert.deepEqual(await app.evaluate(() => globalThis.quitLoadEvents), {
@@ -789,8 +797,10 @@ test("quit can recover if the trusted Settings confirmation page never loads", {
       false,
     );
     await expect(settings.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
+    assert.equal(await app.evaluate(() => globalThis.quitErrorSignal.aborted), false);
     await app.evaluate(({ app }) => app.quit());
     retry = await confirmationPage(app, "Quit with 1 terminal running?");
+    assert.equal(await app.evaluate(() => globalThis.quitErrorSignal.aborted), true);
   } catch (error) {
     context.diagnostic(
       JSON.stringify(

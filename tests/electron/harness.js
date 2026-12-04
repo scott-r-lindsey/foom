@@ -447,8 +447,9 @@ async function assertAccessible(page) {
   await page.emulateMedia({ colorScheme: null });
 }
 
-// Keep native shutdown pending until the harness has detached the inspector
-// and sent the final quit signal through the fixture directory.
+// Playwright's close handler detaches its Node inspector after evaluating
+// app.quit(). Cancel that invocation and resume on the event loop so Electron
+// cannot wait for debugger disconnect inside the evaluation itself.
 function installQuitAcknowledgement({ app, BrowserWindow }) {
   // Observe the existing acknowledgement RPC without wrapping app.quit or adding
   // an inspector round trip: either could change the ordering being measured.
@@ -473,8 +474,17 @@ function installQuitAcknowledgement({ app, BrowserWindow }) {
     if (event.defaultPrevented) return;
     event.preventDefault();
     app.removeListener("will-quit", ready);
+    app.once("before-quit", (event) => {
+      event.preventDefault();
+      process.stderr.write("Electron teardown: final quit scheduled\n");
+      setImmediate(() => {
+        process.stderr.write("Electron teardown: final quit resumed\n");
+        app.quit();
+      });
+    });
     // Electron clears its native quitting flag after cancelled will-quit unwinds.
-    // Publish only once a final quit can enter Electron again.
+    // Publishing here can let Playwright's final app.quit run reentrantly and be
+    // ignored, after which Playwright detaches and waits for an exit never requested.
     trace("will-quit cancelled");
     setImmediate(() => {
       trace("acknowledgement event loop resumed");
@@ -485,18 +495,7 @@ function installQuitAcknowledgement({ app, BrowserWindow }) {
   app.on("will-quit", ready);
 }
 
-function watchFinalQuit({ app }, marker) {
-  const { watch, statSync } = process.getBuiltinModule("node:fs");
-  const watcher = watch(marker, { persistent: false }, () => {
-    if (!statSync(marker, { throwIfNoEntry: false })?.size) return;
-    watcher.close();
-    process.stderr.write("Electron teardown: final quit resumed\n");
-    app.quit();
-  });
-}
-
 async function quitAndWait(app, requestQuit, phase = () => {}) {
-  const child = app.process();
   phase("install quit acknowledgement");
   await app.evaluate(installQuitAcknowledgement);
   phase("request quit");
@@ -505,27 +504,26 @@ async function quitAndWait(app, requestQuit, phase = () => {}) {
   await expect
     .poll(() => app.evaluate(() => globalThis.readyToQuit), { timeout: deadline(8000) })
     .toBe(true);
-  const directory = await mkdtemp(path.join(tmpdir(), "foom-final-quit-"));
-  const marker = path.join(directory, "quit");
+  // Observe stderr rather than debugger console events: the final quit may run
+  // after Playwright has already disconnected the inspector.
+  const child = app.process();
+  const lines = require("node:readline").createInterface({ input: child.stderr });
+  lines.on("line", (line) => {
+    if (line === "Electron teardown: final quit scheduled")
+      phase("return from Playwright quit evaluation");
+    if (line === "Electron teardown: final quit resumed") phase("wait for Electron process exit");
+    if (line.includes("Waiting for the debugger to disconnect..."))
+      phase("wait for Node debugger disconnect");
+  });
+  const exited = () => phase("finish Playwright connection cleanup");
+  child.once("exit", exited);
   try {
-    phase("install final quit signal");
-    await writeFile(marker, "", { flag: "wx" });
-    await app.evaluate(watchFinalQuit, marker);
-    // Playwright's public close() couples inspector detachment to process exit.
-    // Its in-process implementation can acknowledge the WebSocket close first.
-    const transport = app._connection.toImpl(app)._nodeConnection._transport;
-    phase("detach Playwright inspector");
-    await transport.closeAndWait();
-    phase("wait for Electron process exit");
-    const processExited = require("node:events")
-      .once(child, "exit")
-      .then(() => {
-        phase("finish Playwright connection cleanup");
-      });
-    await Promise.all([processExited, app.close(), appendFile(marker, "quit")]);
+    phase("invoke Playwright quit evaluation");
+    await app.close();
     phase("closed");
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    lines.close();
+    child.removeListener("exit", exited);
   }
 }
 
