@@ -272,15 +272,21 @@ export class ReviewLoops {
   }
 
   private waitUntil(loop: ReviewLoop, key: string, duration: number, reason: ReviewReason): void {
+    const now = this.now();
     if (loop.deadline?.key !== key) {
       this.clearDeadline(loop);
-      const timer = setTimeout(() => {
-        this.syncLoop(loop);
-      }, duration);
-      timer.unref();
-      loop.deadline = { key, at: this.now() + duration, timer };
+      loop.deadline = { key, at: now + duration };
     }
-    if (this.now() >= loop.deadline.at) this.finish(loop, reason);
+    const deadline = loop.deadline;
+    const remaining = deadline.at - now;
+    if (remaining <= 0) this.finish(loop, reason);
+    else if (deadline.timer === undefined) {
+      deadline.timer = setTimeout(() => {
+        delete deadline.timer;
+        this.syncLoop(loop);
+      }, remaining);
+      deadline.timer.unref();
+    }
   }
 
   private checksForHandoff(loop: ReviewLoop, head: string, seq: number): PullRequest | undefined {

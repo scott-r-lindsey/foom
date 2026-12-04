@@ -4,6 +4,7 @@ import { forgeValue } from "./forge-mapping";
 import { forgeHost } from "../../shared/forge-manifest";
 import type { ForgeResponse } from "./forge.d";
 import { FORGE_OUTPUT_LIMIT, ForgeOutputLimitError } from "./forge-execution";
+import { isFoomDraftActionsPath } from "./forge-required-contexts";
 import { ForgeExecutionError } from "./forge-process";
 
 type Request = (
@@ -53,7 +54,7 @@ export class GitHubHttps {
   async read(
     host: string,
     token: string,
-    path: "graphql" | `apps/${string}`,
+    path: string,
     payload: string | undefined,
     signal: AbortSignal,
     signalStatus: (status: number, until: number) => void,
@@ -63,7 +64,11 @@ export class GitHubHttps {
     const tenant = host.endsWith(".ghe.com");
     if (host === "ghe.com" || (tenant && host.split(".").length !== 3))
       throw new ForgeExecutionError("unavailable");
-    if (path !== "graphql" && !/^apps\/[a-z0-9][a-z0-9-]{0,99}$/u.test(path))
+    if (
+      path !== "graphql" &&
+      !/^apps\/[a-z0-9][a-z0-9-]{0,99}$/u.test(path) &&
+      !(host === "github.com" && payload === undefined && isFoomDraftActionsPath(`/${path}`))
+    )
       throw new ForgeExecutionError("unavailable");
     const url = new URL(
       host === "github.com" || tenant

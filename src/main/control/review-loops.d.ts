@@ -38,7 +38,7 @@ export interface ReviewLoop {
   stoppingId?: string;
   awaitingExitId?: string;
   checkedAuthorSeq?: number;
-  deadline?: { key: string; at: number; timer: ReturnType<typeof setTimeout> };
+  deadline?: { key: string; at: number; timer?: ReturnType<typeof setTimeout> };
   snapshot?: ReviewSnapshot;
   number?: number;
   prompt?: string;

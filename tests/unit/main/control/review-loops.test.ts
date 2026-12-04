@@ -1,3 +1,4 @@
+import { ATTENTION_STALL_MS } from "../../../../src/main/control/attention-events";
 import { LaunchFailure } from "../../../../src/shared/launch-failure";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -875,7 +876,8 @@ it.each([true, false])(
 it("bounds a reviewer without a verdict only while settled, and cancels on a new turn", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   try {
-    const h = fixture(3, undefined, Date.now);
+    let offset = 0;
+    const h = fixture(3, undefined, () => Date.now() + offset);
     await h.authorDone();
     const reviewer = h.rows.get("reviewer-1");
     if (!reviewer) throw new Error("missing reviewer");
@@ -905,9 +907,13 @@ it("bounds a reviewer without a verdict only while settled, and cancels on a new
     await h.sync();
     await vi.advanceTimersByTimeAsync(300_000);
     expect(h.loop.view("author")?.phase).toBe("reviewing");
+    offset = 1;
     setExecution("idle", 2);
     await h.sync();
-    await vi.advanceTimersByTimeAsync(300_000);
+    offset = 0;
+    await vi.advanceTimersByTimeAsync(ATTENTION_STALL_MS);
+    expect(h.loop.view("reviewer-1")?.phase).toBe("reviewing");
+    await vi.advanceTimersByTimeAsync(1);
     expect(h.loop.view("reviewer-1")).toMatchObject({
       phase: "escalated",
       reason: "missing verdict",
@@ -928,19 +934,27 @@ it("escalates an exited reviewer without a verdict immediately", async () => {
   expect(h.loop.unread("author")).toBeDefined();
 });
 
-it("escalates when main never observes the acknowledged stop", async () => {
+it.each([
+  ["pending checks", ATTENTION_STALL_MS, "checks not green"],
+  ["an unobserved stop", 30_000, "exit not observed"],
+] as const)("escalates %s after an early timer wake", async (_scenario, duration, reason) => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   try {
-    const h = fixture(3, undefined, Date.now);
+    let offset = 1;
+    const h = fixture(3, undefined, () => Date.now() + offset);
+    const waitsForExit = reason === "exit not observed";
+    if (!waitsForExit) h.setChecks(undefined);
     h.handoff("author");
     await h.sync();
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(h.loop.view("author")).toMatchObject({
-      phase: "escalated",
-      reason: "exit not observed",
-    });
-    expect(h.host.stop).toHaveBeenCalledTimes(1);
+    // The deadline clock falls a millisecond behind the timeout clock.
+    offset = 0;
+    await vi.advanceTimersByTimeAsync(duration);
+    expect(h.loop.view("author")?.phase).toBe("building");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.loop.view("author")).toMatchObject({ phase: "escalated", reason });
+    expect(h.host.stop).toHaveBeenCalledTimes(waitsForExit ? 1 : 0);
     expect(h.host.step).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   } finally {
     vi.useRealTimers();
   }

@@ -144,33 +144,90 @@ export function githubStatusApps(
   };
 }
 
-// On Foom's draft PRs, the same CI workflow publishes its affected-validation
-// gate under a different name. Reject lookalikes and ambiguous workflow runs.
-function foomDraftGate(items: readonly unknown[]) {
-  let latest: { item: unknown; run: number; attempt: number } | undefined;
-  let ambiguous = false;
-  for (const item of items) {
-    if (
-      forgeValue(item, ["__typename"]) !== "CheckRun" ||
-      forgeValue(item, ["name"]) !== "Draft quality gate" ||
-      forgeValue(item, ["checkSuite", "app", "databaseId"]) !== 15368
-    )
-      continue;
-    const workflow = forgeValue(item, ["checkSuite", "foomDraftRun"]);
-    if (
-      forgeValue(workflow, ["file", "path"]) !== ".github/workflows/ci.yml" ||
-      forgeValue(workflow, ["event"]) !== "pull_request"
-    )
-      continue;
-    const run = integrationId(forgeValue(workflow, ["databaseId"]));
-    const attempt = integrationId(forgeValue(workflow, ["runAttempt"]));
-    if (!run || !attempt || (latest && latest.run !== run)) return undefined;
-    if (!latest || attempt > latest.attempt) {
-      latest = { item, run, attempt };
-      ambiguous = false;
-    } else if (attempt === latest.attempt) ambiguous = true;
-  }
-  return ambiguous ? undefined : latest?.item;
+const foomActions = "/repos/scott-r-lindsey/foom/actions";
+
+export function isFoomDraftActionsPath(path: string): boolean {
+  return /^\/repos\/scott-r-lindsey\/foom\/actions\/(?:workflows\/ci\.yml\/runs\?event=pull_request&head_sha=(?:[a-f0-9]{40}|[a-f0-9]{64})&per_page=100|runs\/[1-9][0-9]*\/attempts\/[1-9][0-9]*\/jobs\?per_page=100)$/u.test(
+    path,
+  );
+}
+
+export type ForgeDraftGateLookup = (head: string, number: number) => Promise<string | undefined>;
+
+/** The commit rollup can retain jobs from superseded runs and attempts. */
+export function githubDraftGate(transport: ForgeTransport): ForgeDraftGateLookup {
+  const read = async (path: string, key: string): Promise<readonly unknown[] | undefined> => {
+    if (!isFoomDraftActionsPath(path)) return undefined;
+    const argv = ["api", path, "--hostname", "github.com", "--method", "GET"];
+    const value = forgeJson(await transport(argv, "check-identity"), {
+      argv,
+      jsonExitCodes: [0],
+      bindNodeId: undefined,
+      emptyDiagnostics: [],
+    });
+    const rows = forgeValue(value, [key]);
+    return Array.isArray(rows) &&
+      rows.length <= 100 &&
+      rows.length === forgeValue(value, ["total_count"])
+      ? rows
+      : undefined;
+  };
+  return async (head, number) => {
+    try {
+      const runs = await read(
+        `${foomActions}/workflows/ci.yml/runs?event=pull_request&head_sha=${head}&per_page=100`,
+        "workflow_runs",
+      );
+      if (!runs) return undefined;
+      let latest: { row: unknown; order: number } | undefined;
+      const orders = new Set<number>();
+      for (const row of runs) {
+        const order = integrationId(forgeValue(row, ["run_number"]));
+        if (
+          !order ||
+          orders.has(order) ||
+          forgeValue(row, ["head_sha"]) !== head ||
+          forgeValue(row, ["event"]) !== "pull_request" ||
+          forgeValue(row, ["status"]) !== "completed"
+        )
+          return undefined;
+        orders.add(order);
+        if (!latest || order > latest.order) latest = { row, order };
+      }
+      const run = integrationId(forgeValue(latest?.row, ["id"]));
+      const attempt = integrationId(forgeValue(latest?.row, ["run_attempt"]));
+      const prs: unknown = forgeValue(latest?.row, ["pull_requests"]);
+      if (
+        !run ||
+        !attempt ||
+        !Array.isArray(prs) ||
+        !prs.some((pr: unknown) => forgeValue(pr, ["number"]) === number)
+      )
+        return undefined;
+
+      // The attempt-scoped endpoint proves job membership. GraphQL's
+      // workflowRun.runAttempt can report the current attempt on older jobs.
+      const jobs = await read(
+        `${foomActions}/runs/${String(run)}/attempts/${String(attempt)}/jobs?per_page=100`,
+        "jobs",
+      );
+      const gates = jobs?.filter((job) => forgeValue(job, ["name"]) === "Draft quality gate");
+      if (gates?.length !== 1) return undefined;
+      const [gate] = gates;
+      if (
+        forgeValue(gate, ["run_id"]) !== run ||
+        forgeValue(gate, ["run_attempt"]) !== attempt ||
+        forgeValue(gate, ["head_sha"]) !== head ||
+        forgeValue(gate, ["status"]) !== "completed"
+      )
+        return undefined;
+      const raw = forgeValue(gate, ["conclusion"]);
+      return typeof raw === "string" ? raw.toUpperCase() : undefined;
+    } catch {
+      // An unavailable or incomplete Actions response leaves the gate pending.
+      return undefined;
+    }
+  };
 }
 
 /** Settle only required checks, including configured contexts absent from the rollup. */
@@ -181,7 +238,8 @@ export async function requiredContextProgress(
   head: string,
   number: number,
   lookupApp: ForgeAppLookup | undefined,
-  foomDraft = false,
+  foomDraft: boolean,
+  lookupDraftGate: ForgeDraftGateLookup | undefined,
 ): Promise<
   | ({ missing: number } & Pick<PullRequest, "requiredChecks"> & AttentionCheckObservation)
   | undefined
@@ -203,7 +261,7 @@ export async function requiredContextProgress(
   };
   const observed = [];
   const checkItems: readonly unknown[] = items;
-  const draftGate = foomDraft ? foomDraftGate(checkItems) : undefined;
+  let draftGate: Promise<string | undefined> | undefined;
   for (const item of checkItems) {
     const marked = forgeValue(item, required) === true;
     const type = forgeValue(item, ["__typename"]);
@@ -251,10 +309,12 @@ export async function requiredContextProgress(
       name === "Quality gate" &&
       (app === null || app === 15368 || (app === "hidden" && !pins.has(name)))
     ) {
-      if (draftGate === undefined) missing++;
+      draftGate ??= lookupDraftGate?.(head, number);
+      const raw = await draftGate;
+      if (raw === undefined) missing++;
       else {
-        const conclusion = reduceForgeChecks([draftGate], itemResult, head, number);
-        const raw = forgeValue(draftGate, ["conclusion"]);
+        const gate = { __typename: "CheckRun", status: "COMPLETED", conclusion: raw };
+        const conclusion = reduceForgeChecks([gate], itemResult, head, number);
         if (conclusion === "unknown" || conclusion === "none") return undefined;
         pending ||= conclusion === "pending" || (conclusion === "success" && raw !== "SUCCESS");
         failed ||= conclusion === "failure";

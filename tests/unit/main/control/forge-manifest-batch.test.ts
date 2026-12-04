@@ -1022,65 +1022,152 @@ it("sanitizes optional batch titles without losing status or other candidates", 
   }
 });
 
-it("uses the verified Foom draft gate from the latest attempt and preserves other required checks", async () => {
-  const project = { host: "github.com", project: "scott-r-lindsey/foom" };
-  const draftGate = (
-    conclusion: string,
-    attempt = 1,
-    options: { run?: number; app?: number; file?: string } = {},
-  ) => ({
-    __typename: "CheckRun",
-    name: "Draft quality gate",
-    isRequired: false,
-    status: "COMPLETED",
-    conclusion,
-    checkSuite: {
-      app: { databaseId: options.app ?? 15368 },
-      foomDraftRun: {
-        databaseId: options.run ?? 439,
-        runAttempt: attempt,
-        event: "pull_request",
-        file: { path: options.file ?? ".github/workflows/ci.yml" },
-      },
+const foomProject = { host: "github.com", project: "scott-r-lindsey/foom" };
+const actions = "/repos/scott-r-lindsey/foom/actions";
+const draftRun = (patch: object = {}) => ({
+  id: 439,
+  run_number: 15,
+  run_attempt: 1,
+  head_sha: sha,
+  event: "pull_request",
+  status: "completed",
+  pull_requests: [{ number: 12 }],
+  ...patch,
+});
+const draftJob = (patch: object = {}) => ({
+  name: "Draft quality gate",
+  run_id: 439,
+  run_attempt: 1,
+  head_sha: sha,
+  status: "completed",
+  conclusion: "success",
+  ...patch,
+});
+const requiredDraftCheck = { ...context, context: "another-check" };
+const rollupJob = (name: string, run: number, attempt: number) => ({
+  __typename: "CheckRun",
+  name,
+  isRequired: false,
+  status: "COMPLETED",
+  conclusion: "SUCCESS",
+  checkSuite: {
+    app: { databaseId: 15368 },
+    foomDraftRun: {
+      databaseId: run,
+      runAttempt: attempt,
+      event: "pull_request",
+      file: { path: ".github/workflows/ci.yml" },
     },
+  },
+});
+
+async function sampleDraft({
+  runs = [draftRun()],
+  jobs = [draftJob()],
+  nodes = [requiredDraftCheck, rollupJob("Draft quality gate", 439, 1)],
+  isDraft = true,
+  more = false,
+  total = runs.length,
+}: {
+  runs?: ReturnType<typeof draftRun>[];
+  jobs?: ReturnType<typeof draftJob>[];
+  nodes?: unknown[];
+  isDraft?: boolean;
+  more?: boolean;
+  total?: number;
+} = {}) {
+  const pr = response(
+    row({
+      foomIsDraft: isDraft,
+      headRepository: { nameWithOwner: foomProject.project },
+      commits: commits(nodes, more),
+      foomRequiredCheckPolicy: {
+        branchProtectionRule: {
+          requiresStatusChecks: true,
+          requiredStatusChecks: [
+            { context: "Quality gate", app: { databaseId: 15368, slug: "github-actions" } },
+            { context: requiredDraftCheck.context, app: null },
+          ],
+        },
+        refUpdateRule: null,
+        rules: { nodes: [], pageInfo: { hasNextPage: false } },
+      },
+    }),
+  );
+  const run = vi.fn<ForgeTransport>((argv) => {
+    const path = argv[1];
+    const value =
+      path === "graphql"
+        ? pr
+        : path ===
+            `${actions}/workflows/ci.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`
+          ? { total_count: total, workflow_runs: runs }
+          : { total_count: jobs.length, jobs };
+    return Promise.resolve({ code: 0, stdout: JSON.stringify(value), stderr: "" });
   });
-  const required = { ...context, context: "another-check" };
-  const sample = async (nodes: unknown[], isDraft = true, more = false) => {
-    const { forge } = provider(
-      response(
-        row({
-          foomIsDraft: isDraft,
-          headRepository: { nameWithOwner: project.project },
-          commits: commits(nodes, more),
-          foomRequiredCheckPolicy: {
-            branchProtectionRule: {
-              requiresStatusChecks: true,
-              requiredStatusChecks: [
-                { context: "Quality gate", app: { databaseId: 15368, slug: "github-actions" } },
-                { context: required.context, app: null },
-              ],
-            },
-            refUpdateRule: null,
-            rules: { nodes: [], pageInfo: { hasNextPage: false } },
-          },
-        }),
-      ),
-      githubManifest,
-      project,
-    );
-    return (await forge.batch?.(matches))?.get("feature")?.requiredChecks;
-  };
-  const green = draftGate("SUCCESS", 2);
-  expect(await sample([required, green, draftGate("FAILURE")])).toBe("success");
-  expect(await sample([draftGate("SUCCESS"), required, draftGate("FAILURE", 2)])).toBe("failure");
-  expect(await sample([green])).toBe("pending");
-  expect(await sample([required, green], false)).toBe("pending");
-  expect(await sample([required, green], true, true)).toBe("unknown");
-  expect(await sample([required, draftGate("SKIPPED")])).toBe("pending");
-  expect(await sample([required, draftGate("SUCCESS", 1, { app: 123 })])).toBe("pending");
+  const forge = manifestForgeProvider(githubManifest, foomProject, run, "main");
+  const status = (await forge.batch?.(matches))?.get("feature")?.requiredChecks;
+  return { status, reads: run.mock.calls.map(([argv]) => argv[1]) };
+}
+
+it("requires a completed Actions draft gate and preserves other required checks", async () => {
+  expect((await sampleDraft()).status).toBe("success");
+  expect((await sampleDraft({ jobs: [draftJob({ conclusion: "failure" })] })).status).toBe(
+    "failure",
+  );
+  expect((await sampleDraft({ jobs: [draftJob({ conclusion: "skipped" })] })).status).toBe(
+    "pending",
+  );
+  expect((await sampleDraft({ jobs: [draftJob(), draftJob()] })).status).toBe("pending");
+  expect((await sampleDraft({ total: 2 })).status).toBe("pending");
   expect(
-    await sample([required, draftGate("SUCCESS", 1, { file: ".github/workflows/other.yml" })]),
+    (await sampleDraft({ runs: [draftRun({ pull_requests: [{ number: 13 }] })] })).status,
   ).toBe("pending");
-  expect(await sample([required, green, draftGate("SUCCESS", 1, { run: 440 })])).toBe("pending");
-  expect(await sample([required, green, green])).toBe("pending");
+  expect((await sampleDraft({ nodes: [rollupJob("Draft quality gate", 439, 1)] })).status).toBe(
+    "pending",
+  );
+  expect(await sampleDraft({ isDraft: false })).toEqual({ status: "pending", reads: ["graphql"] });
+  expect(await sampleDraft({ more: true })).toEqual({ status: "unknown", reads: ["graphql"] });
+});
+
+it("waits for a reopened draft's newest run on the same head", async () => {
+  const nodes = [
+    requiredDraftCheck,
+    rollupJob("Draft quality gate", 439, 1),
+    rollupJob("Change detection", 440, 1),
+  ];
+  const reopened = { id: 440, run_number: 16 };
+  const pending = await sampleDraft({
+    nodes,
+    runs: [draftRun({ ...reopened, status: "in_progress" }), draftRun()],
+  });
+  expect(pending.status).toBe("pending");
+  expect(pending.reads).toHaveLength(2);
+
+  const runs = [draftRun(), draftRun(reopened)];
+  expect((await sampleDraft({ nodes, runs, jobs: [] })).status).toBe("pending");
+  const completed = await sampleDraft({ nodes, runs, jobs: [draftJob({ run_id: 440 })] });
+  expect(completed.status).toBe("success");
+  expect(completed.reads.at(-1)).toBe(`${actions}/runs/440/attempts/1/jobs?per_page=100`);
+});
+
+it("waits for a rerun even when GraphQL attributes the old gate to the current attempt", async () => {
+  const nodes = [
+    requiredDraftCheck,
+    rollupJob("Draft quality gate", 439, 2),
+    rollupJob("Change detection", 439, 2),
+  ];
+  const pending = await sampleDraft({
+    nodes,
+    runs: [draftRun({ run_attempt: 2, status: "queued" })],
+  });
+  expect(pending.status).toBe("pending");
+  expect(pending.reads).toHaveLength(2);
+
+  const runs = [draftRun({ run_attempt: 2 })];
+  expect((await sampleDraft({ nodes, runs, jobs: [] })).status).toBe("pending");
+  expect((await sampleDraft({ nodes, runs, jobs: [draftJob()] })).status).toBe("pending");
+  const completed = await sampleDraft({ nodes, runs, jobs: [draftJob({ run_attempt: 2 })] });
+  expect(completed.status).toBe("success");
+  expect(completed.reads.at(-1)).toBe(`${actions}/runs/439/attempts/2/jobs?per_page=100`);
 });

@@ -5,8 +5,8 @@ import type { ForgeManifest, ForgeBatchPlan, ForgeCheckResult } from "../../shar
 import type { ForgeMatch, ForgeObservation, ForgeRemote, ForgeTransport } from "./forge.d";
 import { expandForgeBatchQuery } from "../../shared/forge-batch-query";
 import { expandForgeArguments, forgeJson, ForgeOutputLimitError } from "./forge-execution";
-import type { ForgeAppLookup } from "./forge-required-contexts";
-import { requiredContextProgress } from "./forge-required-contexts";
+import type { ForgeAppLookup, ForgeDraftGateLookup } from "./forge-required-contexts";
+import { githubDraftGate, requiredContextProgress } from "./forge-required-contexts";
 import { forgeBranch, forgeTitle, forgeWebUrl, pullRequest } from "./forge";
 import {
   forgeCheckOutcomes,
@@ -144,6 +144,7 @@ async function parseManifestBatch(
   defaultBranch: string | undefined,
   readsPolicy: boolean,
   lookupApp: ForgeAppLookup | undefined,
+  lookupDraftGate: ForgeDraftGateLookup | undefined,
   numericSubject = false,
 ) {
   if (forgeValue(value, ["errors"]) !== undefined) return undefined;
@@ -260,6 +261,7 @@ async function parseManifestBatch(
             pr.number,
             lookupApp,
             isFoomGitHub(remote) && forgeValue(row, ["foomIsDraft"]) === true,
+            lookupDraftGate,
           )
         : undefined;
     const displayChecks =
@@ -317,15 +319,14 @@ function batchArguments(
   const plan = manifest.operations.batchStatus;
   if (!plan) throw new Error("Missing batch plan");
   const [projectOwner, projectName] = remote.project.split("/");
-  // Only Foom's repository needs the workflow identity on every check row.
+  // Only Foom's repository substitutes a draft gate.
   const bound =
-    isFoomGitHub(remote) || !plan.bound.includes("foomDraftRun:")
+    isFoomGitHub(remote) || !plan.bound.includes("foomIsDraft:")
       ? plan.bound
       : print(
           visit(parse(plan.bound, { maxTokens: 4096 }), {
             Field: (field) =>
-              (field.name.value === "workflowRun" && field.alias?.value === "foomDraftRun") ||
-              (field.name.value === "isDraft" && field.alias?.value === "foomIsDraft")
+              field.name.value === "isDraft" && field.alias?.value === "foomIsDraft"
                 ? null
                 : undefined,
           }),
@@ -421,6 +422,9 @@ export async function manifestForgeBatch(
       defaultBranch,
       readsPolicy,
       lookupApp,
+      isFoomGitHub(remote) && manifest.executables.length === 1 && manifest.executables[0] === "gh"
+        ? githubDraftGate(transport)
+        : undefined,
     );
   } catch (error) {
     if (error instanceof ForgeOutputLimitError) throw error;
@@ -450,6 +454,7 @@ export async function manifestGitHubNumber(
     undefined,
     true,
     lookupApp,
+    isFoomGitHub(remote) ? githubDraftGate(transport) : undefined,
     true,
   );
   return result?.get(match.branch);
