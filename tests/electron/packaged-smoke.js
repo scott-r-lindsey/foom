@@ -706,7 +706,9 @@ test("packaged console helper runs without Node from relocated Unicode paths", a
   assert.match(manifest.node, /^24\./);
   assert.ok(readFileSync(path.join(directory, "NODE-LICENSE.txt"), "utf8").includes("Node.js"));
   const scratch = mkdtempSync(path.join(tmpdir(), "foom console 日本語 "));
-  context.after(() => rmSync(scratch, { recursive: true, force: true }));
+  // The synchronous helper calls wait for exit. Windows can briefly retain an
+  // executable handle after that, so allow bounded backoff during removal.
+  context.after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 5 }));
   const moved = path.join(scratch, name);
   copyFileSync(helper, moved);
   chmodSync(moved, 0o755);
