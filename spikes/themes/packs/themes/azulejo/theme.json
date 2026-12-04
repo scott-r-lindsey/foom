@@ -1,0 +1,88 @@
+{
+  "version": 2,
+  "name": "Azulejo",
+  "base": "light",
+  "colors": {
+    "attention": "#d98200",
+    "attention-ink": "#8c5000",
+    "done": "#13804a",
+    "done-ink": "#0e6b3c",
+    "failed": "#d6166e",
+    "failed-ink": "#b0105a",
+    "hole": "#06050b",
+    "space-ink": "#f4efff",
+    "bg": "#f6f8fb",
+    "surface": "#eaf0f8",
+    "line": "#cfdbec",
+    "ink": "#0d1a3a",
+    "muted": "#4a5a7c",
+    "accent": "#6a2bd8",
+    "accent-deep": "#391a9c",
+    "highlight": "#1d4fb8",
+    "highlight-deep": "#0f2f80",
+    "badge-label-fill": "#1d3266",
+    "badge-label-ink": "#f6f8fb",
+    "badge-fill": "#d8e3f2",
+    "badge-ink": "#0d1a3a"
+  },
+  "areas": {
+    "dialog-headers": {
+      "bg": "#e3ebf7",
+      "gradient": {
+        "angle": 180,
+        "stops": [
+          [
+            "#eef3fb",
+            0
+          ],
+          [
+            "#dde7f5",
+            100
+          ]
+        ]
+      }
+    },
+    "tile-headers": {
+      "muted": "#394868"
+    }
+  },
+  "shape": {
+    "radius": 2,
+    "panel-radius": 2,
+    "border": 1,
+    "shadow": 0
+  },
+  "type": {
+    "family": "geist",
+    "scale": 1,
+    "weight": 400,
+    "strong-weight": 600
+  },
+  "images": {
+    "empty": {
+      "fit": "tile",
+      "opacity": 0.28,
+      "files": [
+        "empty-1.png",
+        "empty-2.png",
+        "empty-3.png",
+        "empty-4.png"
+      ]
+    },
+    "sidebar": {
+      "fit": "tile",
+      "opacity": 0.25,
+      "files": [
+        "sidebar.png"
+      ]
+    },
+    "tile-header": {
+      "fit": "cover",
+      "opacity": 0.15,
+      "anchor": "center",
+      "files": [
+        "tile-header.png"
+      ]
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "kind": "terminal-theme",
+  "name": "Terrazzo Terminal",
+  "background": "#f2f0ed",
+  "foreground": "#26231f",
+  "cursor": "#5b34c9",
+  "ansi": [
+    "#26231f",
+    "#b3392f",
+    "#2e7a4f",
+    "#7a6510",
+    "#2f5d8c",
+    "#6a45c4",
+    "#2a7377",
+    "#cfcac2",
+    "#6f6a62",
+    "#962b22",
+    "#22623f",
+    "#5f4e08",
+    "#224a72",
+    "#5232a8",
+    "#1f5c60",
+    "#e4e1dc"
+  ]
+}

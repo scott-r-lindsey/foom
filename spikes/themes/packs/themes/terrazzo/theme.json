@@ -1,0 +1,74 @@
+{
+  "version": 2,
+  "name": "Terrazzo",
+  "base": "light",
+  "colors": {
+    "attention": "#d98200",
+    "attention-ink": "#8c5000",
+    "done": "#13804a",
+    "done-ink": "#0e6b3c",
+    "failed": "#d6166e",
+    "failed-ink": "#b0105a",
+    "hole": "#06050b",
+    "space-ink": "#f4efff",
+    "bg": "#efedea",
+    "surface": "#e4e1dc",
+    "line": "#cfcac2",
+    "ink": "#22201d",
+    "muted": "#5f5a53",
+    "accent": "#5b34c9",
+    "accent-deep": "#3d1f94",
+    "highlight": "#2f5d8c",
+    "highlight-deep": "#1f3f63",
+    "badge-label-fill": "#3d3a36",
+    "badge-label-ink": "#efedea",
+    "badge-fill": "#d7d3cc",
+    "badge-ink": "#22201d"
+  },
+  "areas": {
+    "board": {
+      "bg": "#e9e6e2"
+    },
+    "tile-headers": {
+      "muted": "#3e3a35"
+    }
+  },
+  "shape": {
+    "radius": 10,
+    "panel-radius": 14,
+    "border": 1,
+    "shadow": 0.3
+  },
+  "type": {
+    "family": "geist",
+    "scale": 1,
+    "weight": 400,
+    "strong-weight": 600
+  },
+  "images": {
+    "empty": {
+      "fit": "tile",
+      "opacity": 0.34,
+      "files": [
+        "empty-1.png",
+        "empty-2.png",
+        "empty-3.png"
+      ]
+    },
+    "sidebar": {
+      "fit": "tile",
+      "opacity": 0.29,
+      "files": [
+        "sidebar.png"
+      ]
+    },
+    "tile-header": {
+      "fit": "cover",
+      "opacity": 0.19,
+      "anchor": "center",
+      "files": [
+        "tile-header.png"
+      ]
+    }
+  }
+}

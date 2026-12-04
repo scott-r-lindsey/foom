@@ -1,0 +1,25 @@
+{
+  "kind": "terminal-theme",
+  "name": "Risograph Terminal",
+  "background": "#f4f4ec",
+  "foreground": "#1b1d3a",
+  "cursor": "#5a2fd6",
+  "ansi": [
+    "#1b1d3a",
+    "#c0392b",
+    "#1d7a4a",
+    "#7a6a00",
+    "#0060a8",
+    "#6a3fc8",
+    "#00777f",
+    "#c9c9bb",
+    "#6c6f8c",
+    "#a8261a",
+    "#13663b",
+    "#5e5200",
+    "#004c86",
+    "#5225b0",
+    "#005f66",
+    "#e7e7da"
+  ]
+}

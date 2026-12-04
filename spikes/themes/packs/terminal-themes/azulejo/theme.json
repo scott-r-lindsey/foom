@@ -1,0 +1,25 @@
+{
+  "kind": "terminal-theme",
+  "name": "Azulejo Terminal",
+  "background": "#f8fafd",
+  "foreground": "#0d1a3a",
+  "cursor": "#1d4fb8",
+  "ansi": [
+    "#0d1a3a",
+    "#b8322a",
+    "#1a7748",
+    "#76660a",
+    "#1d4fb8",
+    "#5a33c8",
+    "#0f6f86",
+    "#c9d5e8",
+    "#5b6a8a",
+    "#9a271f",
+    "#13603a",
+    "#5b4f06",
+    "#163e92",
+    "#4423a8",
+    "#0a586b",
+    "#eaf0f8"
+  ]
+}

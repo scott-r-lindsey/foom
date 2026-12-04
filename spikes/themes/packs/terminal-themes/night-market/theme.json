@@ -1,0 +1,25 @@
+{
+  "kind": "terminal-theme",
+  "name": "Night Market Terminal",
+  "background": "#0a0612",
+  "foreground": "#ece4ff",
+  "cursor": "#3ef0ff",
+  "ansi": [
+    "#1a1229",
+    "#ff6b81",
+    "#4dfba8",
+    "#f0f27a",
+    "#5c9dff",
+    "#c08bff",
+    "#3ef0ff",
+    "#d6cdee",
+    "#5c4d7d",
+    "#ff97a6",
+    "#8dffc8",
+    "#f8f9b0",
+    "#94bdff",
+    "#d9b8ff",
+    "#93f7ff",
+    "#faf7ff"
+  ]
+}

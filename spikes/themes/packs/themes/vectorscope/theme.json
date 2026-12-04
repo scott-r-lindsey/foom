@@ -1,0 +1,76 @@
+{
+  "version": 2,
+  "name": "Vectorscope",
+  "base": "dark",
+  "colors": {
+    "attention": "#ffb23e",
+    "attention-ink": "#ffb23e",
+    "done": "#6fe0a3",
+    "done-ink": "#6fe0a3",
+    "failed": "#ff2e88",
+    "failed-ink": "#ff2e88",
+    "hole": "#06050b",
+    "space-ink": "#f4efff",
+    "bg": "#060908",
+    "surface": "#0d1311",
+    "line": "#24332d",
+    "ink": "#dcffe9",
+    "muted": "#8fb5a1",
+    "accent": "#a58bff",
+    "accent-deep": "#7552f0",
+    "highlight": "#80bfff",
+    "highlight-deep": "#3a6fa8",
+    "badge-label-fill": "#22312b",
+    "badge-label-ink": "#dcffe9",
+    "badge-fill": "#121c18",
+    "badge-ink": "#dcffe9"
+  },
+  "areas": {
+    "tile-headers": {
+      "bg": "#0b100e",
+      "surface": "#0b100e"
+    }
+  },
+  "shape": {
+    "radius": 2,
+    "panel-radius": 2,
+    "border": 1,
+    "shadow": 0
+  },
+  "type": {
+    "family": "geist-mono",
+    "scale": 0.95,
+    "weight": 400,
+    "strong-weight": 600
+  },
+  "images": {
+    "empty": {
+      "fit": "contain",
+      "opacity": 0.42,
+      "files": [
+        "empty-1.png",
+        "empty-2.png",
+        "empty-3.png",
+        "empty-4.png",
+        "empty-5.png",
+        "empty-6.png"
+      ]
+    },
+    "sidebar": {
+      "fit": "cover",
+      "opacity": 0.35,
+      "anchor": "center",
+      "files": [
+        "sidebar.png"
+      ]
+    },
+    "tile-header": {
+      "fit": "cover",
+      "opacity": 0.17,
+      "anchor": "center",
+      "files": [
+        "tile-header.png"
+      ]
+    }
+  }
+}

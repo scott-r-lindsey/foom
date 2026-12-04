@@ -1,0 +1,25 @@
+{
+  "kind": "terminal-theme",
+  "name": "Raden Terminal",
+  "background": "#0c0808",
+  "foreground": "#eadcd9",
+  "cursor": "#b9cdff",
+  "ansi": [
+    "#1d1312",
+    "#f2766b",
+    "#8fd19c",
+    "#e0cf8e",
+    "#82a9e8",
+    "#c3a2f2",
+    "#82d3cb",
+    "#d4c4c1",
+    "#6a5250",
+    "#ff9e94",
+    "#b5ebbf",
+    "#f2e4b5",
+    "#adc8f5",
+    "#dcc6ff",
+    "#b0ece6",
+    "#fbf4f2"
+  ]
+}

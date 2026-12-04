@@ -1,0 +1,25 @@
+{
+  "kind": "terminal-theme",
+  "name": "Sumi Terminal",
+  "background": "#f5f5f1",
+  "foreground": "#1a1917",
+  "cursor": "#1a1917",
+  "ansi": [
+    "#1a1917",
+    "#a8352c",
+    "#2f6b40",
+    "#6b6012",
+    "#34507a",
+    "#5c3fae",
+    "#2c6a6c",
+    "#cfcdc6",
+    "#6b6862",
+    "#8c2a22",
+    "#255634",
+    "#524a0c",
+    "#263d5e",
+    "#472f8f",
+    "#215254",
+    "#e8e7e2"
+  ]
+}

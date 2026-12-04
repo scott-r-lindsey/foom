@@ -1,0 +1,25 @@
+{
+  "kind": "terminal-theme",
+  "name": "Machinist Terminal",
+  "background": "#0f1215",
+  "foreground": "#d5dde5",
+  "cursor": "#a08cff",
+  "ansi": [
+    "#1b2026",
+    "#e8706a",
+    "#86c991",
+    "#d9c78a",
+    "#78a7de",
+    "#b99aea",
+    "#72c7cc",
+    "#c3ccd6",
+    "#55606c",
+    "#ff9590",
+    "#aee8b5",
+    "#efe0ad",
+    "#a3c7f2",
+    "#d5bfff",
+    "#a2e6e8",
+    "#f2f6fa"
+  ]
+}
