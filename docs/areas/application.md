@@ -45,8 +45,11 @@ including checks triggered by sidebar reads and remote pull request tracking.
 
 ## Normal quit
 
-Quit shares the pending request across native and in-app entry points. After any
-required terminal confirmation, main immediately cancels pending enrollment
+Quit shares the pending request across native and in-app entry points. Live
+terminals and dispatched session restores require consent. An idle quit pauses
+startup restore dispatch and blocks new terminal creation before any asynchronous
+close work. It proceeds without opening a board. After any required terminal
+confirmation, main cancels pending enrollment
 and repository scans, flushes the Settings Sound queue and drains accepted
 settings writes. It then saves window placements, prepares session restore,
 stops terminals and disposes services. On the next event-loop turn,
@@ -54,6 +57,11 @@ normal quit requests a flush of board DOM storage and destroys the board windows
 before calling Electron's `app.quit()`. This lets Electron reach `will-quit` even
 if a board renderer cannot complete its unload. Explicit update restart follows
 the updater's native quit path.
+
+Quit errors release the pending request before displaying an asynchronous
+message attached to a surviving owner window. A new quit request dismisses the
+message. If no owner survives, main logs the error and leaves the app available
+for another quit request.
 
 ## Windows installer callbacks
 

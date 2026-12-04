@@ -71,8 +71,9 @@ export async function buildWindow(
   savedSize?: Size,
   saved?: WindowPlacement,
   initialSession?: string,
+  quitOwnerSignal?: AbortSignal,
 ): Promise<BrowserWindow> {
-  if (wiring.quitting || wiring.quitPending || wiring.windows.size >= 32)
+  if (wiring.quitting || (wiring.quitPending && !quitOwnerSignal) || wiring.windows.size >= 32)
     throw new Error("Unable to open another window");
   const placement = saved
     ? placeWindow(saved, screen.getAllDisplays(), screen.getPrimaryDisplay())
@@ -488,11 +489,27 @@ export async function buildWindow(
   };
   window.once("ready-to-show", show);
   try {
-    await window.loadURL(wiring.APP_URL);
+    const load = window.loadURL(wiring.APP_URL);
+    if (quitOwnerSignal) {
+      let cancel: () => void = () => {};
+      const aborted = new Promise<never>((_resolve, reject) => {
+        cancel = () => {
+          reject(new Error("Quit confirmation owner load timed out"));
+        };
+        quitOwnerSignal.addEventListener("abort", cancel, { once: true });
+      });
+      try {
+        await Promise.race([load, aborted]);
+      } finally {
+        quitOwnerSignal.removeEventListener("abort", cancel);
+      }
+    } else {
+      await load;
+    }
     show();
   } catch (error) {
     console.error("Unable to load the application:", error);
-    window.destroy();
+    if (!window.isDestroyed()) window.destroy();
     throw error;
   }
   wiring.publishViews();

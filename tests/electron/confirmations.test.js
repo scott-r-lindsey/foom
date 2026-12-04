@@ -108,6 +108,89 @@ function assertDialogAboveBoard(evidence) {
   );
 }
 
+async function closeLastBoardWithoutQuitting(app) {
+  await app.evaluate(({ app, BrowserWindow }) => {
+    // Keep the macOS windowless lifecycle on platforms that auto-quit.
+    const listeners = app.listeners("window-all-closed");
+    app.removeAllListeners("window-all-closed");
+    app.on("window-all-closed", () => {});
+    try {
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+        .destroy();
+    } finally {
+      app.removeAllListeners("window-all-closed");
+      for (const listener of listeners) app.on("window-all-closed", listener);
+    }
+  });
+}
+
+async function stallNextQuitOwner(app) {
+  const child = app.process();
+  await app.evaluate(({ BrowserWindow }) => {
+    const load = BrowserWindow.prototype.loadURL;
+    BrowserWindow.prototype.loadURL = function (url, ...args) {
+      if (url === "app://bundle/index.html") {
+        BrowserWindow.prototype.loadURL = load;
+        globalThis.stalledQuitOwner = this.id;
+        return new Promise((resolve, reject) => {
+          globalThis.releaseQuitOwner = () => {
+            if (this.isDestroyed()) resolve();
+            else load.call(this, url, ...args).then(resolve, reject);
+          };
+        });
+      }
+      return load.call(this, url, ...args);
+    };
+  });
+  return async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    await app.evaluate(() => globalThis.releaseQuitOwner?.());
+  };
+}
+
+test("windowless idle quit skips a stalled board load", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  await boardPage(app);
+  await closeLastBoardWithoutQuitting(app);
+  const release = await stallNextQuitOwner(app);
+  try {
+    await quitAndWait(app, () => app.evaluate(({ app }) => app.quit()));
+  } catch (error) {
+    await release();
+    throw error;
+  }
+});
+
+test("windowless quit abandons a stalled confirmation owner and can retry", {
+  timeout: deadline(45_000),
+}, async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  await boardPage(app);
+  await closeLastBoardWithoutQuitting(app);
+  const release = await stallNextQuitOwner(app);
+  try {
+    await app.evaluate(({ app }) => app.quit());
+    await expect
+      .poll(
+        () =>
+          app.evaluate(({ BrowserWindow }) =>
+            Boolean(
+              globalThis.stalledQuitOwner && !BrowserWindow.fromId(globalThis.stalledQuitOwner),
+            ),
+          ),
+        { timeout: deadline(15_000) },
+      )
+      .toBe(true);
+    await app.evaluate(({ app }) => app.quit());
+    const dialog = await confirmationPage(app, "Quit with 1 terminal running?");
+    await quitAndWait(app, () => dialog.getByRole("button", { name: "Stop all and quit" }).click());
+  } catch (error) {
+    await release();
+    throw error;
+  }
+});
+
 test("confirmed quit closes a board that vetoes renderer unload", async (context) => {
   const app = await launchApp(context, { fixture: "running-shell" });
   const child = app.process();

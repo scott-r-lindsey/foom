@@ -262,6 +262,17 @@ test("renderer-created shells receive main's Environment layer, not renderer inp
   expect(options.env).toMatchObject({ HTTPS_PROXY: "http://proxy:1", TERM_PROGRAM: "Foom" });
 });
 
+test("the idle quit launch barrier covers IPC and main-owned terminal creation", async () => {
+  terminalControl.setLaunchBlocked(true);
+  await expect(create()).rejects.toThrow("Terminals are shutting down");
+  await expect(terminalControl.create(spec)).rejects.toThrow("Terminals are shutting down");
+  expect(mock.spawn).not.toHaveBeenCalled();
+
+  terminalControl.setLaunchBlocked(false);
+  await create();
+  expect(mock.spawn).toHaveBeenCalledOnce();
+});
+
 test("detached output continuously updates real headless screen and scrollback", async () => {
   const id = manager.create(spec);
   for (let i = 0; i < 5000; i++) output(`line ${String(i)} ${"x".repeat(60)}\r\n`);

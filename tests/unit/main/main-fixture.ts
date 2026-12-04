@@ -300,6 +300,7 @@ vi.mock("../../../src/main/confirmations/approvals", () => ({
 }));
 
 vi.mock("../../../src/main/confirmations/trusted-dialog", () => ({
+  CONFIRMATION_LOAD_TIMEOUT_MS: 10_000,
   TrustedDialog: class {
     refresh = vi.fn();
     cancelOwnerActions = vi.fn();
@@ -374,6 +375,10 @@ vi.mock("../../../src/main/setup/environment-ipc", () => ({
 vi.mock("../../../src/main/workspace/workspace", () => ({
   Workspace: class {
     restore = mock.workspace.restore;
+    get hasPendingRestores() {
+      return mock.workspace.hasPendingRestores;
+    }
+    pauseRestoresForQuit = mock.workspace.pauseRestoresForQuit;
     restartSaved = async () => {};
     prepareQuit = async () => {};
     cancelQuit = () => {};
@@ -598,6 +603,8 @@ const mock = vi.hoisted(() => {
   const instances: BrowserWindow[] = [];
   const workspace = {
     restore: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+    hasPendingRestores: false,
+    pauseRestoresForQuit: vi.fn(),
     deps: undefined as WorkspaceDependencies | undefined,
     startLocalAgentInstall: vi.fn<(_id: string) => Promise<string>>(() =>
       Promise.resolve("local-install"),
@@ -681,6 +688,7 @@ const mock = vi.hoisted(() => {
       ],
       setTheme: vi.fn(),
       runningCount: 0,
+      setLaunchBlocked: vi.fn(),
       hasRunningSettingsRecipe: false,
       shutdown: vi.fn<() => Promise<void>>(),
       owns: vi.fn<(id: string) => boolean>(),
@@ -929,6 +937,7 @@ beforeEach(() => {
   mock.window.isFocused.mockReturnValue(true);
   mock.window.webContents.isCrashed.mockReturnValue(false);
   mock.terminals.runningCount = 0;
+  mock.workspace.hasPendingRestores = false;
   mock.terminals.hasRunningSettingsRecipe = false;
   mock.terminals.shutdown.mockResolvedValue();
   mock.workspace.dispose.mockResolvedValue();

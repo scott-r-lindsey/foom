@@ -324,6 +324,7 @@ test("failed placement saves do not stop quit, and a later save can recover", as
     expect(mock.quit).toHaveBeenCalledOnce();
   });
   expect(mock.savePlacements).toHaveBeenCalledTimes(2);
+  expect(mock.savePlacements).toHaveBeenLastCalledWith("/test/user-data", []);
 });
 
 test("reports failed New Window loads and lets a subsequent window open", async () => {

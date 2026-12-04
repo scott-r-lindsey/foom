@@ -34,7 +34,7 @@ interface Admission {
 }
 
 export const CONFIRMATION_URL = "app://confirmation/confirmation.html";
-const PAGE_LOAD_TIMEOUT_MS = 10_000;
+export const CONFIRMATION_LOAD_TIMEOUT_MS = 10_000;
 // A board can have a local confirmation while it owns the shared approval queue.
 const scrims = new WeakMap<WebContents, number>();
 function restoreBoardScrim(this: WebContents): void {
@@ -580,7 +580,7 @@ export class TrustedDialog {
             if (!window.isDestroyed()) window.destroy();
           }
           resolve(false);
-        }, PAGE_LOAD_TIMEOUT_MS);
+        }, CONFIRMATION_LOAD_TIMEOUT_MS);
       });
       const ready = await declineOnAbort(Promise.race([load, timeout]), signal).finally(() => {
         clearTimeout(timer);
