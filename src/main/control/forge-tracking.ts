@@ -70,7 +70,7 @@ export class ForgeTracking {
   private observation = 0;
   private readonly pauses = new Set<string>();
   private ensureDirectory?: () => Promise<string>;
-  private cacheLoadedOrSaved = false;
+  private canReplaceCache = false;
   onCompleted?: (tree: ForgeWorktree, pr: BoardPullRequest) => void;
   private stopped(): boolean {
     return this.closed;
@@ -124,10 +124,13 @@ export class ForgeTracking {
       // can wait until a write, and a failed cache check must not abort board startup.
       if (this.ensureDirectory && !(await lstat(this.directory)).isDirectory()) return;
       const { size } = await lstat(file);
-      if (size > 16 * 1024 * 1024) return;
       if (this.ensureDirectory) await verifyPrivate(this.directory, true);
       await verifyPrivate(file, false);
-      const data: unknown = JSON.parse(await readFile(file, "utf8"));
+      const contents = size > 16 * 1024 * 1024 ? undefined : await readFile(file, "utf8");
+      // A verified oversize file or successfully read corrupt file can be rebuilt.
+      this.canReplaceCache = true;
+      if (contents === undefined) return;
+      const data: unknown = JSON.parse(contents);
       const envelope =
         typeof data === "object" && data !== null && !Array.isArray(data)
           ? Object.fromEntries(Object.entries(data))
@@ -180,7 +183,6 @@ export class ForgeTracking {
           if (typeof remote === "string") entry.remote = remote;
         }
       }
-      this.cacheLoadedOrSaved = true;
     } catch {
       // Missing/corrupt observations do not affect app startup or grant ownership.
     }
@@ -948,10 +950,10 @@ export class ForgeTracking {
   }
 
   private async save(): Promise<void> {
-    if (!this.cacheLoadedOrSaved && this.entries.size === 0) return;
+    if (!this.canReplaceCache && this.entries.size === 0) return;
     await this.ensureDirectory?.();
-    if (!this.cacheLoadedOrSaved) {
-      // Only replace a cache when this tracker has loaded or written it.
+    if (!this.canReplaceCache) {
+      // Preserve an existing cache when verification or reading failed.
       try {
         await lstat(join(this.directory, "forge.json"));
         return;
@@ -975,7 +977,7 @@ export class ForgeTracking {
         orchestrator: entry.orchestrator,
       })),
     });
-    this.cacheLoadedOrSaved = true;
+    this.canReplaceCache = true;
   }
 
   private schedule(): void {
