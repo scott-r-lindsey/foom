@@ -324,6 +324,7 @@ test("failed placement saves do not stop quit, and a later save can recover", as
     expect(mock.quit).toHaveBeenCalledOnce();
   });
   expect(mock.savePlacements).toHaveBeenCalledTimes(2);
+  expect(mock.savePlacements).toHaveBeenLastCalledWith("/test/user-data", []);
 });
 
 test("reports failed New Window loads and lets a subsequent window open", async () => {
@@ -520,9 +521,12 @@ test("native close waits for starting Settings repairs and remains retryable aft
   launch.resolve("recipe");
   await starting;
   await vi.waitFor(() => {
-    expect(mock.errorBox).toHaveBeenCalledWith(
-      "Unable to close window",
-      "Could not stop a Settings repair. Please try again.",
+    expect(mock.quitError).toHaveBeenCalledWith(
+      mock.instances[0],
+      expect.objectContaining({
+        message: "Unable to close window",
+        detail: "Could not stop a Settings repair. Please try again.",
+      }),
     );
   });
   expect(mock.window.close).not.toHaveBeenCalled();

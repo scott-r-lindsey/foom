@@ -49,6 +49,7 @@ window set. Interface size is shared app-wide; each window retains its own remem
 The attention badge counts sessions once for the app. One window plays app sounds,
 with attention suppression following the focused terminal in any window.
 
-If any terminal is running, quit asks for confirmation. Cancel leaves the app and
+If any terminal is running or a saved session is already starting, quit asks
+for confirmation. Cancel leaves the app and
 its other sessions running. A Settings stop already requested by a window close
 continues independently. Quitting stops every PTY before the app exits.

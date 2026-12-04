@@ -313,14 +313,17 @@ it("waits for restoration before freezing writes and resumes persistence on canc
     return "one";
   });
   await f.owner.restore();
+  expect(f.owner.hasPendingRestores).toBe(false);
   const work = f.owner.restartSaved();
   await vi.waitFor(() => {
     expect(f.deps.launch).toHaveBeenCalledOnce();
   });
+  expect(f.owner.hasPendingRestores).toBe(true);
   const quit = f.owner.prepareQuit();
   expect(f.store.flush).not.toHaveBeenCalled();
   gate.resolve("one");
   await work;
+  expect(f.owner.hasPendingRestores).toBe(false);
   await quit;
   expect(f.store.save.mock.lastCall?.[0]).toMatchObject([{ id: "one", running: true }]);
   expect(f.store.flush).toHaveBeenCalledOnce();
@@ -378,12 +381,12 @@ it.each([false, true])("handles discovery arriving during quit (cancel=%s)", asy
   f.deps.discover = () => discovery.promise;
   await f.owner.restore();
   const work = f.owner.restartSaved();
-  await f.owner.prepareQuit();
-  expect(f.store.save.mock.lastCall?.[0]).toMatchObject([{ id: "saved", running: true }]);
-
+  f.owner.pauseRestoresForQuit();
   discovery.resolve([row("discovered")]);
   await Promise.resolve();
   expect(f.rows.has("discovered")).toBe(false);
+  await f.owner.prepareQuit();
+  expect(f.store.save.mock.lastCall?.[0]).toMatchObject([{ id: "saved", running: true }]);
 
   if (cancel) {
     f.owner.cancelQuit();

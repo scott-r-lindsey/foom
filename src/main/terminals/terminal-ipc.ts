@@ -188,6 +188,11 @@ export function attachTerminal(
       },
     },
   );
+  let launchBlocked = false;
+  async function createTerminal(spec: TerminalSpec): Promise<string> {
+    if (launchBlocked) throw new Error("Terminals are shutting down");
+    return manager.create(spec);
+  }
   const validId = (id: unknown): id is string => typeof id === "string" && owned.has(id);
   const availableTo = (event: IpcMainEvent | IpcMainInvokeEvent, id: unknown): id is string =>
     validId(id) && windows.get(event.sender)?.allows(id) === true;
@@ -209,7 +214,7 @@ export function attachTerminal(
     const command =
       process.platform === "win32" ? "powershell.exe" : process.env["SHELL"] || "/bin/bash";
     const cwd = app.isPackaged ? homedir() : process.cwd();
-    const id = await manager.create({
+    const id = await createTerminal({
       command,
       shellIntegration: true,
       env: shellEnvironment(),
@@ -612,11 +617,14 @@ export function attachTerminal(
     },
     dispose,
     runningSessions: () => [...running.values()],
+    setLaunchBlocked(blocked: boolean) {
+      launchBlocked = blocked;
+    },
     get hasRunningSettingsRecipe() {
       return manager.hasRunningSettingsRecipe;
     },
     async create({ launchVersion = 0, ...spec }: TerminalSpec & { launchVersion?: number }) {
-      const id = await manager.create(
+      const id = await createTerminal(
         spec.remote && remoteProfile
           ? { ...spec, remote: { ...spec.remote, profile: remoteProfile } }
           : spec,

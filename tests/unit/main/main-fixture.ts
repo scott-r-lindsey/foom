@@ -123,6 +123,7 @@ const previewMock = vi.hoisted(() => ({
       _worktree: string,
     ) => Promise.resolve("a".repeat(32)),
   ),
+  restore: vi.fn(() => Promise.resolve()),
   hosts: [] as {
     open: (worktree: string | { path: string }, path: string) => Promise<string>;
     decisionEntry: (root: { path: string }, path: string) => string | undefined;
@@ -132,7 +133,9 @@ const previewMock = vi.hoisted(() => ({
     confirm: (content: unknown, signal: AbortSignal) => Promise<boolean>;
     reconcile: () => Promise<void>;
     closeWorktree: (worktree: string) => Promise<void>;
-    dispose: (persist: boolean, replacement?: () => Promise<unknown>) => Promise<void>;
+    dispose: ReturnType<
+      typeof vi.fn<(persist: boolean, replacement?: () => Promise<unknown>) => Promise<void>>
+    >;
     placeMoved: (id: string) => void;
     moveTo: (id: string, target: unknown) => Promise<void>;
   }[],
@@ -162,7 +165,7 @@ vi.mock("../../../src/main/previews/host", () => ({
     close = vi.fn(() => Promise.resolve());
     visible = vi.fn(() => false);
     placed = vi.fn();
-    restore = async () => {};
+    restore = previewMock.restore;
     refresh = vi.fn();
     reconcile = vi.fn(async () => {});
     closeWorktree = vi.fn((_worktree: string) => Promise.resolve());
@@ -300,6 +303,7 @@ vi.mock("../../../src/main/confirmations/approvals", () => ({
 }));
 
 vi.mock("../../../src/main/confirmations/trusted-dialog", () => ({
+  CONFIRMATION_LOAD_TIMEOUT_MS: 10_000,
   TrustedDialog: class {
     refresh = vi.fn();
     cancelOwnerActions = vi.fn();
@@ -309,20 +313,21 @@ vi.mock("../../../src/main/confirmations/trusted-dialog", () => ({
       return mock.pendingDecision();
     }
     openApprovals = mock.openApprovals;
-    request: (content: unknown, signal?: AbortSignal) => Promise<boolean>;
-    requestOutcome = async (content: unknown, signal?: AbortSignal): Promise<DialogOutcome> =>
-      (await this.request(content, signal)) ? "accepted" : "declined";
+    request = async (content: unknown, signal?: AbortSignal): Promise<boolean> =>
+      (await this.requestOutcome(content, signal)) === "accepted";
+    requestOutcome = async (content: unknown, signal?: AbortSignal): Promise<DialogOutcome> => {
+      mock.confirmParent(this.parent);
+      mock.confirmSignal(signal);
+      const { response } = await mock.message(content);
+      if (response === -1) return "unavailable";
+      return response === 1 ? "accepted" : "declined";
+    };
     constructor(
       private parent: unknown,
       _session: unknown,
       theme: () => unknown,
     ) {
       theme();
-      this.request = async (content: unknown, signal?: AbortSignal) => {
-        mock.confirmParent(this.parent);
-        mock.confirmSignal(signal);
-        return (await mock.message(content)).response === 1;
-      };
     }
     setApprovalParent(parent: unknown) {
       this.parent = parent;
@@ -373,6 +378,10 @@ vi.mock("../../../src/main/setup/environment-ipc", () => ({
 vi.mock("../../../src/main/workspace/workspace", () => ({
   Workspace: class {
     restore = mock.workspace.restore;
+    get hasPendingRestores() {
+      return mock.workspace.hasPendingRestores;
+    }
+    pauseRestoresForQuit = mock.workspace.pauseRestoresForQuit;
     restartSaved = async () => {};
     prepareQuit = async () => {};
     cancelQuit = () => {};
@@ -537,6 +546,7 @@ const mock = vi.hoisted(() => {
     isMaximized: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
     show: vi.fn(),
+    isVisible: vi.fn(() => true),
     isFocused: vi.fn(() => true),
     close: vi.fn(),
     destroy: vi.fn(),
@@ -569,6 +579,7 @@ const mock = vi.hoisted(() => {
     isMaximized = window.isMaximized;
     isFullScreen = window.isFullScreen;
     show = window.show;
+    isVisible = window.isVisible;
     isMinimized = window.isMinimized;
     restore = window.restore;
     focus = window.focus;
@@ -595,6 +606,8 @@ const mock = vi.hoisted(() => {
   const instances: BrowserWindow[] = [];
   const workspace = {
     restore: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+    hasPendingRestores: false,
+    pauseRestoresForQuit: vi.fn(),
     deps: undefined as WorkspaceDependencies | undefined,
     startLocalAgentInstall: vi.fn<(_id: string) => Promise<string>>(() =>
       Promise.resolve("local-install"),
@@ -678,6 +691,7 @@ const mock = vi.hoisted(() => {
       ],
       setTheme: vi.fn(),
       runningCount: 0,
+      setLaunchBlocked: vi.fn(),
       hasRunningSettingsRecipe: false,
       shutdown: vi.fn<() => Promise<void>>(),
       owns: vi.fn<(id: string) => boolean>(),
@@ -778,6 +792,10 @@ const mock = vi.hoisted(() => {
     restorePresentedFocus: vi.fn(() => false),
     pendingDecision: vi.fn<() => Promise<unknown> | undefined>(),
     message: vi.fn<(content?: unknown) => Promise<{ response: number }>>(),
+    quitError:
+      vi.fn<
+        (owner: BrowserWindow, options: { signal?: AbortSignal }) => Promise<{ response: number }>
+      >(),
     errorBox: vi.fn(),
     openDialog: vi.fn<() => Promise<{ canceled: boolean; filePaths: string[] }>>(),
     openWorktrees: vi.fn<() => Promise<unknown>>(),
@@ -842,7 +860,7 @@ vi.mock("electron", () => ({
   nativeTheme: mock.theme,
   clipboard: { writeText: vi.fn(), readText: vi.fn(() => Promise.resolve("")), clear: vi.fn() },
   dialog: {
-    showMessageBox: mock.message,
+    showMessageBox: mock.quitError,
     showErrorBox: mock.errorBox,
     showOpenDialog: mock.openDialog,
   },
@@ -918,14 +936,17 @@ beforeEach(() => {
   mock.packaged = false;
   mock.explicitProfile = false;
   mock.window.isMinimized.mockReturnValue(false);
+  mock.window.isVisible.mockReturnValue(true);
   mock.window.isFocused.mockReturnValue(true);
   mock.window.webContents.isCrashed.mockReturnValue(false);
   mock.terminals.runningCount = 0;
+  mock.workspace.hasPendingRestores = false;
   mock.terminals.hasRunningSettingsRecipe = false;
   mock.terminals.shutdown.mockResolvedValue();
   mock.workspace.dispose.mockResolvedValue();
   mock.attachWorkspace.mockImplementation(() => mock.ipc);
   mock.message.mockResolvedValue({ response: 0 });
+  mock.quitError.mockResolvedValue({ response: 0 });
   mock.theme.shouldUseDarkColors = false;
   mock.appEvents.clear();
   mock.windowEvents.clear();

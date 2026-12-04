@@ -496,13 +496,7 @@ export function attachWindowSetup(
       () => {
         settingsStop = undefined;
         onFailure?.();
-        wiring.reportOwnerCloseFailure(() => {
-          if (window.isDestroyed()) return;
-          dialog.showErrorBox(
-            "Unable to close window",
-            "Could not stop a Settings repair. Please try again.",
-          );
-        });
+        wiring.reportOwnerCloseFailure(window);
       },
     );
     return true;

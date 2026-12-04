@@ -108,6 +108,152 @@ function assertDialogAboveBoard(evidence) {
   );
 }
 
+async function closeLastBoardWithoutQuitting(app) {
+  await app.evaluate(({ app, BrowserWindow }) => {
+    // Keep the macOS windowless lifecycle on platforms that auto-quit.
+    const listeners = app.listeners("window-all-closed");
+    app.removeAllListeners("window-all-closed");
+    app.on("window-all-closed", () => {});
+    try {
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.getURL() === "app://bundle/index.html")
+        .destroy();
+    } finally {
+      app.removeAllListeners("window-all-closed");
+      for (const listener of listeners) app.on("window-all-closed", listener);
+    }
+  });
+}
+
+async function stallNextQuitOwner(app) {
+  const child = app.process();
+  await app.evaluate(({ BrowserWindow }) => {
+    const load = BrowserWindow.prototype.loadURL;
+    BrowserWindow.prototype.loadURL = function (url, ...args) {
+      if (url === "app://bundle/index.html") {
+        BrowserWindow.prototype.loadURL = load;
+        globalThis.stalledQuitOwner = this.id;
+        return new Promise((resolve, reject) => {
+          globalThis.releaseQuitOwner = () => {
+            if (this.isDestroyed()) resolve();
+            else load.call(this, url, ...args).then(resolve, reject);
+          };
+        });
+      }
+      return load.call(this, url, ...args);
+    };
+  });
+  return async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    await app.evaluate(() => globalThis.releaseQuitOwner?.());
+  };
+}
+
+test("windowless idle quit skips a stalled board load", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  await boardPage(app);
+  await closeLastBoardWithoutQuitting(app);
+  const release = await stallNextQuitOwner(app);
+  try {
+    await quitAndWait(app, () => app.evaluate(({ app }) => app.quit()));
+  } catch (error) {
+    await release();
+    throw error;
+  }
+});
+
+async function stallNextQuitOwnerRegistry(app) {
+  const child = app.process();
+  await app.evaluate(({ BrowserWindow }, modulePath) => {
+    const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+    const { PreviewRegistry } = load(modulePath);
+    const read = PreviewRegistry.prototype.load;
+    PreviewRegistry.prototype.load = function () {
+      PreviewRegistry.prototype.load = read;
+      globalThis.stalledQuitOwner = BrowserWindow.getAllWindows().find(
+        (window) => !window.getParentWindow(),
+      ).id;
+      return new Promise((resolve) => {
+        globalThis.releaseQuitOwner = resolve;
+      });
+    };
+  }, path.resolve("build/main/previews/registry.js"));
+  return async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    await app.evaluate(() => globalThis.releaseQuitOwner?.());
+  };
+}
+
+for (const stage of ["board load", "preview registry"]) {
+  test(stage === "board load"
+    ? "windowless quit abandons a stalled confirmation owner and can retry"
+    : "windowless quit abandons a stalled preview registry read and can retry", {
+    timeout: deadline(45_000),
+  }, async (context) => {
+    const app = await launchApp(context, { fixture: "running-shell" });
+    await boardPage(app);
+    await closeLastBoardWithoutQuitting(app);
+    const release =
+      stage === "board load"
+        ? await stallNextQuitOwner(app)
+        : await stallNextQuitOwnerRegistry(app);
+    try {
+      await app.evaluate(({ app }) => app.quit());
+      await expect
+        .poll(
+          () =>
+            app.evaluate(({ BrowserWindow }) =>
+              Boolean(
+                globalThis.stalledQuitOwner && !BrowserWindow.fromId(globalThis.stalledQuitOwner),
+              ),
+            ),
+          { timeout: deadline(15_000) },
+        )
+        .toBe(true);
+      await app.evaluate(({ app }) => app.quit());
+      const dialog = await confirmationPage(app, "Quit with 1 terminal running?");
+      await release();
+      await quitAndWait(app, () =>
+        dialog.getByRole("button", { name: "Stop all and quit" }).click(),
+      );
+    } catch (error) {
+      await release();
+      throw error;
+    }
+  });
+}
+
+test("quit retries after a failed preview registry write", async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  await boardPage(app);
+  await app.evaluate(({ dialog }, modulePath) => {
+    const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+    const { PreviewRegistry } = load(modulePath);
+    const save = PreviewRegistry.prototype.save;
+    PreviewRegistry.prototype.save = function () {
+      PreviewRegistry.prototype.save = save;
+      return Promise.reject(new Error("Fixture preview registry write failed"));
+    };
+    const showMessageBox = dialog.showMessageBox;
+    dialog.showMessageBox = (owner, { message, detail }) => {
+      dialog.showMessageBox = showMessageBox;
+      globalThis.fixtureQuitError = { owner: owner.webContents.getURL(), message, detail };
+      return Promise.resolve({ response: 0 });
+    };
+  }, path.resolve("build/main/previews/registry.js"));
+  await app.evaluate(({ app }) => app.quit());
+  const prompt = await confirmationPage(app, "Quit with 1 terminal running?");
+  await prompt.getByRole("button", { name: "Stop all and quit" }).click();
+  await expect
+    .poll(() => app.evaluate(() => globalThis.fixtureQuitError))
+    .toEqual({
+      owner: "app://bundle/index.html",
+      message: "Unable to quit Foom",
+      detail: expect.stringContaining("new terminals cannot start"),
+    });
+  await quitAndWait(app, () => app.evaluate(({ app }) => app.quit()));
+});
+
 test("confirmed quit closes a board that vetoes renderer unload", async (context) => {
   const app = await launchApp(context, { fixture: "running-shell" });
   const child = app.process();
@@ -320,6 +466,10 @@ test("trusted dialog presentation failure releases the board and allows a new re
   const app = await launchApp(context, { fixture: "running-shell" });
   const board = await boardPage(app);
   const dialog = await confirmationPage(app);
+  await app.evaluate(({ dialog }) => {
+    // The native error would block input during the injected failures below.
+    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
+  });
   await app.evaluate(({ BrowserWindow }) => {
     const dialog = BrowserWindow.getAllWindows().find(
       (window) => window.webContents.getURL() === "app://confirmation/confirmation.html",
@@ -1256,12 +1406,19 @@ test("trusted card follows interface scale and clears its scrim on every dismiss
   }
   await app.evaluate(({ app }) => app.quit());
   await expect(dialog.getByRole("alertdialog")).toBeVisible();
-  const dialogPid = await app.evaluate(({ BrowserWindow }) => {
+  const dialogPid = await app.evaluate(({ BrowserWindow, dialog }) => {
     const contents = BrowserWindow.getAllWindows().find(
-      (w) => w.webContents.getURL() === "app://confirmation/confirmation.html",
+      (w) => w.isVisible() && w.webContents.getURL() === "app://confirmation/confirmation.html",
     ).webContents;
     globalThis.confirmationCrash = null;
-    contents.once("render-process-gone", (_event, details) => {
+    globalThis.confirmationError = null;
+    const showMessageBox = dialog.showMessageBox;
+    dialog.showMessageBox = (_parent, { message, detail }) => {
+      globalThis.confirmationError = { message, detail };
+      dialog.showMessageBox = showMessageBox;
+      return Promise.resolve({ response: 0 });
+    };
+    contents.prependOnceListener("render-process-gone", (_event, details) => {
       globalThis.confirmationCrash = details.reason;
     });
     return contents.getOSProcessId();
@@ -1273,6 +1430,12 @@ test("trusted card follows interface scale and clears its scrim on every dismiss
   await expect
     .poll(() => app.evaluate(() => globalThis.confirmationCrash))
     .toMatch(/^(crashed|killed)$/);
+  await expect
+    .poll(() => app.evaluate(() => globalThis.confirmationError))
+    .toEqual({
+      message: "Unable to quit Foom",
+      detail: "The quit confirmation could not be shown. Please try again.",
+    });
   await expect(board.locator(".board-confirmation-scrim")).toHaveCount(0);
   await app.evaluate(({ app }) => app.quit());
   dialog = await confirmationPage(app);
@@ -1848,8 +2011,8 @@ test("trusted confirmations keep their first shown bounds while the parent is st
   await app.evaluate(({ BrowserWindow, ipcMain }, mainModule) => {
     const load = process.getBuiltinModule("node:module").createRequire(mainModule);
     const { TrustedDialog } = load(mainModule);
-    const request = TrustedDialog.prototype.request;
-    TrustedDialog.prototype.request = function (...args) {
+    const request = TrustedDialog.prototype.requestOutcome;
+    TrustedDialog.prototype.requestOutcome = function (...args) {
       globalThis.placementDialog = this;
       return request.apply(this, args);
     };

@@ -27,6 +27,7 @@ export class PreviewHost {
   private readonly transfer: PreviewTransfer;
   private closing = false;
   private disposal: Promise<void> | undefined;
+  private disposalNeedsSave = false;
   private readonly tiled = new Set<string>();
   private readonly hosted = new Map<string, HostedPreview>();
   private readonly confirmations = new Map<string, AbortController>();
@@ -118,13 +119,14 @@ export class PreviewHost {
   async restore(): Promise<void> {
     await this.registry.load();
     for (const record of [...this.registry.records.values()]) {
+      if (this.closed()) return;
       try {
         await this.validateRecord(record);
       } catch {
         this.registry.records.delete(record.id);
       }
     }
-    await this.registry.save();
+    if (!this.closed()) await this.registry.save();
   }
   async openFile(chosen: string): Promise<string> {
     const target = await resolveDocument(chosen, true);
@@ -445,14 +447,16 @@ export class PreviewHost {
     return this.transfer.moveTo(id, target.transfer, false, committed);
   }
   async close(id: string): Promise<void> {
+    if (this.closed()) throw new Error("Preview host closed");
     const closingTransfer = this.transfer.followClose(id);
     if (closingTransfer && (await closingTransfer)) return;
+    if (this.closed()) throw new Error("Preview host closed");
     this.transfer.forgetIncoming(id);
     if (!this.registry.records.delete(id)) throw new Error("Unknown preview ID");
     await this.release(id);
     await this.registry.save();
     // Shutdown frees views without publishing a transient empty inventory to the board.
-    if (!this.disposed) this.changed();
+    if (!this.closed()) this.changed();
   }
   private async release(id: string): Promise<void> {
     this.focus.forgetManual(id);
@@ -480,34 +484,45 @@ export class PreviewHost {
     }
   }
   dispose(persist: boolean, replacement?: () => Promise<PreviewHost | undefined>): Promise<void> {
-    this.disposal ??= this.finishDispose(persist, replacement);
+    this.disposal ??= this.finishDispose(persist, replacement).catch((error: unknown) => {
+      this.disposal = undefined;
+      throw error;
+    });
     return this.disposal;
   }
   private async finishDispose(
     persist: boolean,
     replacement?: () => Promise<PreviewHost | undefined>,
   ): Promise<void> {
-    if (this.disposed) return;
     this.closing = true;
-    if (!persist)
-      await this.transfer.recover(
-        replacement ? async () => (await replacement())?.transfer : undefined,
-      );
-    this.disposed = true;
-    this.snapshots.dispose();
-    this.focus.dispose();
-    this.window.removeListener("resize", this.refresh);
-    const saved = [...this.registry.records.values()]
-      .filter(
-        (record) =>
+    if (!this.disposed) {
+      if (!persist)
+        await this.transfer.recover(
+          replacement ? async () => (await replacement())?.transfer : undefined,
+        );
+      this.disposed = true;
+      this.snapshots.dispose();
+      this.focus.dispose();
+      this.window.removeListener("resize", this.refresh);
+      this.disposalNeedsSave = persist || this.registry.records.size > 0;
+      // Keep the quit snapshot in memory until the registry write succeeds.
+      // Do not write an empty or partial registry while releasing native views.
+      for (const [id, record] of this.registry.records) {
+        const save =
+          persist &&
           !record.bundled &&
-          (this.transfer.isIncoming(record.id) || !record.agentOpened || this.visible(record.id)),
-      )
-      .map(({ agentOpened: _agentOpened, openedBy: _openedBy, ...record }) => record);
-    for (const id of [...this.registry.records.keys()]) await this.close(id);
-    if (persist) {
-      for (const record of saved) this.registry.records.set(record.id, record);
-      await this.registry.save();
+          (this.transfer.isIncoming(id) || !record.agentOpened || this.visible(id));
+        this.transfer.forgetIncoming(id);
+        this.confirmations.get(id)?.abort();
+        if (save) {
+          const stored = { ...record };
+          delete stored.agentOpened;
+          delete stored.openedBy;
+          this.registry.records.set(id, stored);
+        } else this.registry.records.delete(id);
+      }
     }
+    for (const id of this.hosted.keys()) await this.release(id);
+    if (this.disposalNeedsSave) await this.registry.save();
   }
 }
