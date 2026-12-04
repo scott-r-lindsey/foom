@@ -12,7 +12,7 @@ const {
   quitAndWait,
   removeAfterApps,
 } = require("./harness.js");
-const { expect } = require("./test-policy.js");
+const { deadline, expect } = require("./test-policy.js");
 const { test } = require("./test-shard.js");
 
 const settingsUrl = "app://bundle/settings.html";
@@ -704,6 +704,115 @@ test("Settings finishing its load waits for the quit confirmation", async (conte
   await opening;
   await expect.poll(() => settingsFocused(app)).toBe(true);
   await expect(settings.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+});
+
+// Regression for #1455.
+test("quit can recover if the trusted Settings confirmation page never loads", {
+  timeout: deadline(45_000),
+}, async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const board = await boardPage(app);
+  const settings = await openSettings(app, board, "general");
+  await expect.poll(() => settingsFocused(app)).toBe(true);
+  await app.evaluate(({ app, BrowserWindow, dialog, session }, settingsUrl) => {
+    const load = process
+      .getBuiltinModule("node:module")
+      .createRequire(app.getAppPath() + "/package.json");
+    const { TrustedDialog } = load("./build/main/confirmations/trusted-dialog.js");
+    const request = TrustedDialog.prototype.requestOutcome;
+    const showErrorBox = dialog.showErrorBox;
+    const contents = session.fromPartition("confirmation").webRequest;
+    const held = Promise.withResolvers();
+    let release;
+    let owner;
+    const errors = [];
+    const events = { beforeQuit: 0, willQuit: 0 };
+    app.on("before-quit", () => events.beforeQuit++);
+    app.on("will-quit", () => events.willQuit++);
+    TrustedDialog.prototype.requestOutcome = function (content, ...args) {
+      if (content.accept === "Stop all and quit" && this.parentContents.getURL() === settingsUrl)
+        owner = this;
+      return request.call(this, content, ...args);
+    };
+    dialog.showErrorBox = (title, message) => errors.push({ title, message });
+    contents.onBeforeRequest((details, callback) => {
+      const child = BrowserWindow.getAllWindows().find(
+        (window) => window.webContents.id === details.webContentsId,
+      );
+      if (
+        details.url === "app://confirmation/confirmation.html" &&
+        child?.getParentWindow()?.webContents.getURL() === settingsUrl &&
+        !release
+      ) {
+        release = callback;
+        held.resolve(child.id);
+      } else callback({});
+    });
+    globalThis.waitForQuitLoad = held.promise;
+    globalThis.quitLoadPending = () => owner?.pendingDecision !== undefined;
+    globalThis.quitLoadEvents = events;
+    globalThis.quitLoadErrors = errors;
+    globalThis.releaseQuitLoad = () => {
+      TrustedDialog.prototype.requestOutcome = request;
+      dialog.showErrorBox = showErrorBox;
+      contents.onBeforeRequest(null);
+      release?.({});
+    };
+    app.quit();
+  }, settingsUrl);
+  let retry;
+  try {
+    const stalledId = await app.evaluate(() => globalThis.waitForQuitLoad);
+    assert.equal(await app.evaluate(() => globalThis.quitLoadPending()), true);
+    await app.evaluate(({ app }) => app.quit());
+    await expect
+      .poll(() => app.evaluate(() => globalThis.quitLoadPending()), {
+        timeout: deadline(15_000),
+      })
+      .toBe(false);
+    assert.deepEqual(await app.evaluate(() => globalThis.quitLoadErrors), [
+      {
+        title: "Unable to quit Foom",
+        message: "The quit confirmation could not be shown. Please try again.",
+      },
+    ]);
+    assert.deepEqual(await app.evaluate(() => globalThis.quitLoadEvents), {
+      beforeQuit: 2,
+      willQuit: 0,
+    });
+    assert.equal(
+      await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id) === null, stalledId),
+      true,
+    );
+    assert.equal(
+      await board.evaluate(async () => (await window.desktop.workspace()).terminals[0].exited),
+      false,
+    );
+    await expect(settings.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
+    await app.evaluate(({ app }) => app.quit());
+    retry = await confirmationPage(app, "Quit with 1 terminal running?");
+  } catch (error) {
+    context.diagnostic(
+      JSON.stringify(
+        await app.evaluate(({ BrowserWindow }) => ({
+          quitPending: globalThis.quitLoadPending(),
+          events: globalThis.quitLoadEvents,
+          trustedWindows: BrowserWindow.getAllWindows()
+            .filter((window) => window.getParentWindow())
+            .map((window) => ({
+              visible: window.isVisible(),
+              loading: window.webContents.isLoading(),
+            })),
+        })),
+      ),
+    );
+    throw error;
+  } finally {
+    await app.evaluate(() => globalThis.releaseQuitLoad());
+  }
+  const approve = retry.getByRole("button", { name: "Stop all and quit", exact: true });
+  await expect(approve).toBeEnabled();
+  await quitAndWait(app, () => approve.click());
 });
 
 test("confirmed quit refuses native Settings zoom after draining writes", async (context) => {

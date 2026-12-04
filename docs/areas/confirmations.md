@@ -141,6 +141,12 @@ page starts loading Geist and Geist Mono at startup so a first request can
 measure with the default fonts already loaded. It still waits for the fonts
 used by the actual card before reporting its size. With no macOS boards, quit
 opens a board and its trusted child before asking for confirmation.
+Main gives each child ten seconds to load its bundled page, starting when the
+hidden child starts loading. If the load fails or times out, main discards that
+child and settles the admission awaiting it as unavailable. Later queued
+decisions continue in order with a fresh child. The load deadline precedes the
+separate layout and reachability guards. The discarded child cannot complete
+the replacement's load or answer its request.
 A separate in-memory session and `app://confirmation/confirmation.html` origin
 isolate its renderer process from the board. The opaque frameless window contains only
 its raised card, with a native shadow and platform rounding where supported (square
@@ -292,7 +298,9 @@ metadata as text. The page traps focus within Cancel, the confirming button, dis
 summaries, expanded byte boxes and (when scrolling) the content region,
 handles Escape, focuses Cancel for every request, and respects reduced motion.
 Quit inventories live terminals in main, including shells outside the workspace
-snapshot; it does not query the board. Renderer loss immediately releases a pending terminal view flush; a crashed board
+snapshot; it does not query the board. An unavailable quit confirmation shows a
+native error, leaves running terminals alone and releases the shared quit
+request so a person can retry. Renderer loss immediately releases a pending terminal view flush; a crashed board
 is not asked to flush again until it loads. The existing deadline still allows
 shutdown when a live board is unresponsive.
 

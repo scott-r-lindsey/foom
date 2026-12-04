@@ -21,7 +21,7 @@ import {
 } from "electron";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import type { DialogContent } from "../../shared/confirmation";
+import type { DialogContent, DialogOutcome } from "../../shared/confirmation";
 import { interfaceThemeSource, resolveInterfaceTheme } from "../../shared/interface-themes";
 import { builtinAgent } from "../../shared/providers/catalog";
 import type { Settings } from "../../shared/setup";
@@ -437,7 +437,7 @@ export function runApplication() {
     requestQuit,
   });
   let quitRequest: Promise<void> | undefined;
-  let quitConfirmation: Promise<boolean> | undefined;
+  let quitConfirmation: Promise<DialogOutcome> | undefined;
   function requestQuit(owner?: BrowserWindow): Promise<void> {
     quitRequest ??= performQuit(owner).finally(() => {
       quitRequest = undefined;
@@ -451,8 +451,8 @@ export function runApplication() {
     }
     // A confirmed shutdown owns the terminals. A cancelled prompt returns them to the owner.
     void quitConfirmation?.then(
-      (accepted) => {
-        if (!accepted) report();
+      (outcome) => {
+        if (outcome !== "accepted") report();
       },
       () => {},
     );
@@ -483,7 +483,7 @@ export function runApplication() {
       const count = terminals.runningCount;
       if (count > 0) {
         const snapshot = workspace.snapshot();
-        quitConfirmation = confirmations.request(
+        quitConfirmation = confirmations.requestOutcome(
           {
             title: `Quit with ${String(count)} ${count === 1 ? "terminal" : "terminals"} running?`,
             accept: "Stop all and quit",
@@ -507,9 +507,14 @@ export function runApplication() {
           // A person asked Foom to quit, possibly from the Dock while another app is frontmost.
           { activate: true },
         );
-        const accepted = await quitConfirmation;
+        const outcome = await quitConfirmation;
         quitConfirmation = undefined;
-        if (!accepted) return;
+        if (outcome === "unavailable")
+          dialog.showErrorBox(
+            "Unable to quit Foom",
+            "The quit confirmation could not be shown. Please try again.",
+          );
+        if (outcome !== "accepted") return;
       }
       quitCommitted = true;
       // Every owner cancels pending operations before any close work can yield.

@@ -320,6 +320,10 @@ test("trusted dialog presentation failure releases the board and allows a new re
   const app = await launchApp(context, { fixture: "running-shell" });
   const board = await boardPage(app);
   const dialog = await confirmationPage(app);
+  await app.evaluate(({ dialog }) => {
+    // The native error would block input during the injected failures below.
+    dialog.showErrorBox = () => {};
+  });
   await app.evaluate(({ BrowserWindow }) => {
     const dialog = BrowserWindow.getAllWindows().find(
       (window) => window.webContents.getURL() === "app://confirmation/confirmation.html",
@@ -1256,12 +1260,18 @@ test("trusted card follows interface scale and clears its scrim on every dismiss
   }
   await app.evaluate(({ app }) => app.quit());
   await expect(dialog.getByRole("alertdialog")).toBeVisible();
-  const dialogPid = await app.evaluate(({ BrowserWindow }) => {
+  const dialogPid = await app.evaluate(({ BrowserWindow, dialog }) => {
     const contents = BrowserWindow.getAllWindows().find(
-      (w) => w.webContents.getURL() === "app://confirmation/confirmation.html",
+      (w) => w.isVisible() && w.webContents.getURL() === "app://confirmation/confirmation.html",
     ).webContents;
     globalThis.confirmationCrash = null;
-    contents.once("render-process-gone", (_event, details) => {
+    globalThis.confirmationError = null;
+    const showErrorBox = dialog.showErrorBox;
+    dialog.showErrorBox = (title, message) => {
+      globalThis.confirmationError = { title, message };
+      dialog.showErrorBox = showErrorBox;
+    };
+    contents.prependOnceListener("render-process-gone", (_event, details) => {
       globalThis.confirmationCrash = details.reason;
     });
     return contents.getOSProcessId();
@@ -1273,6 +1283,12 @@ test("trusted card follows interface scale and clears its scrim on every dismiss
   await expect
     .poll(() => app.evaluate(() => globalThis.confirmationCrash))
     .toMatch(/^(crashed|killed)$/);
+  await expect
+    .poll(() => app.evaluate(() => globalThis.confirmationError))
+    .toEqual({
+      title: "Unable to quit Foom",
+      message: "The quit confirmation could not be shown. Please try again.",
+    });
   await expect(board.locator(".board-confirmation-scrim")).toHaveCount(0);
   await app.evaluate(({ app }) => app.quit());
   dialog = await confirmationPage(app);
@@ -1848,8 +1864,8 @@ test("trusted confirmations keep their first shown bounds while the parent is st
   await app.evaluate(({ BrowserWindow, ipcMain }, mainModule) => {
     const load = process.getBuiltinModule("node:module").createRequire(mainModule);
     const { TrustedDialog } = load(mainModule);
-    const request = TrustedDialog.prototype.request;
-    TrustedDialog.prototype.request = function (...args) {
+    const request = TrustedDialog.prototype.requestOutcome;
+    TrustedDialog.prototype.requestOutcome = function (...args) {
       globalThis.placementDialog = this;
       return request.apply(this, args);
     };

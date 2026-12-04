@@ -610,9 +610,14 @@ test("page failures and crashes cancel; a subsequent request prepares a fresh re
   mock.load.mockResolvedValue();
   const pending = dialog.request(content);
   await shown();
-  window().webContents.emit("render-process-gone");
+  const crashed = window();
+  crashed.webContents.emit("render-process-gone");
   await expect(pending).resolves.toBe(false);
+  expect(crashed.destroy).toHaveBeenCalledOnce();
   const next = dialog.request(content);
+  await vi.waitFor(() => {
+    expect(window()).not.toBe(crashed);
+  });
   const id = await shown();
   answer(id, true);
   await expect(next).resolves.toBe(true);
@@ -1684,12 +1689,75 @@ test("plugin consent retains the window, rejects running close, and dismisses th
 });
 
 test("typed readiness failure is unavailable without aborting the caller", async () => {
-  mock.load.mockRejectedValueOnce(new Error("renderer failed"));
+  const load = Promise.withResolvers<undefined>();
+  mock.load.mockReturnValueOnce(load.promise);
   const dialog = setup();
   const abort = new AbortController();
-  await expect(dialog.requestOutcome(content, abort.signal)).resolves.toBe("unavailable");
+  const decision = dialog.requestOutcome(content, abort.signal);
+  await Promise.resolve();
+  load.reject(new Error("renderer failed"));
+  await expect(decision).resolves.toBe("unavailable");
   expect(abort.signal.aborted).toBe(false);
   expect(window().show).not.toHaveBeenCalled();
+  dialog.dispose();
+});
+
+test("a stalled page fails only its waiting admission and late activity cannot answer the next", async () => {
+  vi.useFakeTimers();
+  const stalledLoad = Promise.withResolvers<undefined>();
+  mock.load.mockReturnValueOnce(stalledLoad.promise);
+  const dialog = setup();
+  const stalledChild = window();
+  stalledChild.destroy.mockImplementation(() => {
+    stalledChild.emit("closed");
+  });
+  const signal = new AbortController().signal;
+  const stalled = dialog.requestOutcome(content, signal);
+  const next = dialog.requestOutcome({ ...content, title: "Next decision" });
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(stalledChild.destroy).not.toHaveBeenCalled();
+  expect(stalledChild.webContents.send).not.toHaveBeenCalled();
+  expect(parent.webContents.send).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(101);
+  await expect(stalled).resolves.toBe("unavailable");
+  expect(signal.aborted).toBe(false);
+  expect(stalledChild.destroy).toHaveBeenCalledOnce();
+  const replacement = window();
+  expect(replacement).not.toBe(stalledChild);
+  const id = await shown();
+  expect(replacement.webContents.send.mock.calls.at(-1)?.[1]).toMatchObject({
+    title: "Next decision",
+  });
+  stalledLoad.resolve(undefined);
+  stalledChild.webContents.emit("render-process-gone");
+  stalledChild.emit("close", { preventDefault: vi.fn() });
+  answer(id, true, {
+    sender: stalledChild.webContents,
+    senderFrame: stalledChild.webContents.mainFrame,
+  });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(replacement.hide).not.toHaveBeenCalled();
+  answer(id, false);
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(next).resolves.toBe("declined");
+  dialog.dispose();
+});
+
+test("a slow first page can still be presented after loading within the deadline", async () => {
+  vi.useFakeTimers();
+  const load = Promise.withResolvers<undefined>();
+  mock.load.mockReturnValueOnce(load.promise);
+  const dialog = setup();
+  const child = window();
+  const decision = dialog.requestOutcome(content);
+  await vi.advanceTimersByTimeAsync(9_999);
+  load.resolve(undefined);
+  await vi.advanceTimersByTimeAsync(101);
+  expect(window()).toBe(child);
+  expect(child.destroy).not.toHaveBeenCalled();
+  answer(await shown(), true);
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(decision).resolves.toBe("accepted");
   dialog.dispose();
 });
 

@@ -34,6 +34,34 @@ test.each([1, 3])(
   },
 );
 
+test("an unavailable quit confirmation reports failure and a fresh quit can succeed", async () => {
+  mock.terminals.runningCount = 1;
+  const prompt = Promise.withResolvers<{ response: number }>();
+  mock.message.mockReturnValueOnce(prompt.promise).mockResolvedValueOnce({ response: 1 });
+  await start();
+
+  expect(quitting().preventDefault).toHaveBeenCalledOnce();
+  expect(quitting().preventDefault).toHaveBeenCalledOnce();
+  expect(mock.message).toHaveBeenCalledOnce();
+  prompt.resolve({ response: -1 });
+  await vi.waitFor(() => {
+    expect(mock.errorBox).toHaveBeenCalledExactlyOnceWith(
+      "Unable to quit Foom",
+      "The quit confirmation could not be shown. Please try again.",
+    );
+  });
+  expect(mock.terminals.shutdown).not.toHaveBeenCalled();
+  expect(mock.window.destroy).not.toHaveBeenCalled();
+  expect(mock.quit).not.toHaveBeenCalled();
+
+  quitting();
+  await vi.waitFor(() => {
+    expect(mock.quit).toHaveBeenCalledOnce();
+  });
+  expect(mock.message).toHaveBeenCalledTimes(2);
+  expect(mock.terminals.shutdown).toHaveBeenCalledOnce();
+});
+
 test("confirmed quit waits for termination, suppresses duplicate requests, then destroys the board", async () => {
   vi.spyOn(process, "platform", "get").mockReturnValue("linux");
   mock.terminals.runningCount = 2;

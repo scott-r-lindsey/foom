@@ -309,20 +309,21 @@ vi.mock("../../../src/main/confirmations/trusted-dialog", () => ({
       return mock.pendingDecision();
     }
     openApprovals = mock.openApprovals;
-    request: (content: unknown, signal?: AbortSignal) => Promise<boolean>;
-    requestOutcome = async (content: unknown, signal?: AbortSignal): Promise<DialogOutcome> =>
-      (await this.request(content, signal)) ? "accepted" : "declined";
+    request = async (content: unknown, signal?: AbortSignal): Promise<boolean> =>
+      (await this.requestOutcome(content, signal)) === "accepted";
+    requestOutcome = async (content: unknown, signal?: AbortSignal): Promise<DialogOutcome> => {
+      mock.confirmParent(this.parent);
+      mock.confirmSignal(signal);
+      const { response } = await mock.message(content);
+      if (response === -1) return "unavailable";
+      return response === 1 ? "accepted" : "declined";
+    };
     constructor(
       private parent: unknown,
       _session: unknown,
       theme: () => unknown,
     ) {
       theme();
-      this.request = async (content: unknown, signal?: AbortSignal) => {
-        mock.confirmParent(this.parent);
-        mock.confirmSignal(signal);
-        return (await mock.message(content)).response === 1;
-      };
     }
     setApprovalParent(parent: unknown) {
       this.parent = parent;
