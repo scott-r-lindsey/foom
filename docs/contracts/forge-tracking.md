@@ -127,7 +127,8 @@ for read-only status requests. The borrowed GitHub token stays in memory and
 terminal/model output plays no part in discovering PRs.
 
 Startup checks existing observations without provisioning the cache directory.
-An unavailable private cache leaves the board usable. Reads and writes still
+An unavailable private cache leaves the board usable. The tracker only replaces
+an existing cache that it successfully loaded or previously saved. Reads and writes
 require private storage, and provisioning happens when observations are saved.
 
 Automatic session close reads a main-only settled observation: `recheck` invalidates

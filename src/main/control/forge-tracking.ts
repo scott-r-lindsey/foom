@@ -70,7 +70,7 @@ export class ForgeTracking {
   private observation = 0;
   private readonly pauses = new Set<string>();
   private ensureDirectory?: () => Promise<string>;
-  private hasCache = false;
+  private cacheLoadedOrSaved = false;
   onCompleted?: (tree: ForgeWorktree, pr: BoardPullRequest) => void;
   private stopped(): boolean {
     return this.closed;
@@ -124,7 +124,6 @@ export class ForgeTracking {
       // can wait until a write, and a failed cache check must not abort board startup.
       if (this.ensureDirectory && !(await lstat(this.directory)).isDirectory()) return;
       const { size } = await lstat(file);
-      this.hasCache = true;
       if (size > 16 * 1024 * 1024) return;
       if (this.ensureDirectory) await verifyPrivate(this.directory, true);
       await verifyPrivate(file, false);
@@ -181,6 +180,7 @@ export class ForgeTracking {
           if (typeof remote === "string") entry.remote = remote;
         }
       }
+      this.cacheLoadedOrSaved = true;
     } catch {
       // Missing/corrupt observations do not affect app startup or grant ownership.
     }
@@ -948,8 +948,17 @@ export class ForgeTracking {
   }
 
   private async save(): Promise<void> {
-    if (!this.hasCache && this.entries.size === 0) return;
+    if (!this.cacheLoadedOrSaved && this.entries.size === 0) return;
     await this.ensureDirectory?.();
+    if (!this.cacheLoadedOrSaved) {
+      // Only replace a cache when this tracker has loaded or written it.
+      try {
+        await lstat(join(this.directory, "forge.json"));
+        return;
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+      }
+    }
     await atomicPrivate(this.directory, "forge.json", {
       version: 1,
       entries: [...this.entries.values()].map((entry) => ({
@@ -966,7 +975,7 @@ export class ForgeTracking {
         orchestrator: entry.orchestrator,
       })),
     });
-    this.hasCache = true;
+    this.cacheLoadedOrSaved = true;
   }
 
   private schedule(): void {

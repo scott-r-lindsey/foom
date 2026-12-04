@@ -1,8 +1,9 @@
-import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import type * as FsPromises from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
+import { ForgeTracking } from "../../../../src/main/control/forge-tracking";
 import {
   privateDirectory,
   createPrivateFile,
@@ -11,7 +12,11 @@ import {
   verifyLegacyProfileFile,
 } from "../../../../src/node-common/private-files";
 
-const run = vi.hoisted(() => vi.fn(() => Promise.resolve({ stdout: "", stderr: "" })));
+const run = vi.hoisted(() =>
+  vi.fn((_file: string, _args: string[], _options: { env: NodeJS.ProcessEnv }) =>
+    Promise.resolve({ stdout: "", stderr: "" }),
+  ),
+);
 vi.mock("node:fs/promises", async (original) => {
   const actual = await original<typeof FsPromises>();
   return { ...actual, realpath: vi.fn(actual.realpath) };
@@ -80,3 +85,57 @@ it("checks legacy profile ownership without changing inherited ACLs and fails cl
   run.mockRejectedValueOnce(new Error("other account"));
   await expect(verifyLegacyProfileFile(file)).rejects.toThrow("other account");
 });
+
+it("recovers an existing directory after Windows ACL setup times out before applying the DACL", async () => {
+  root = await mkdtemp(join(tmpdir(), "foom-acl-retry-"));
+  vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  const directory = join(await realpath(root), "control");
+  let protectedAcl = false;
+  run
+    .mockRejectedValueOnce(new Error("PowerShell timed out before SetAccessControl"))
+    .mockImplementation((_file, _args, { env }) => {
+      if (env["FOOM_PRIVATE_PATH"] === directory) {
+        if (env["FOOM_PRIVATE_CREATE"] !== "0") protectedAcl = true;
+        if (!protectedAcl) return Promise.reject(new Error("inherited access"));
+      }
+      return Promise.resolve({ stdout: "", stderr: "" });
+    });
+
+  await expect(privateDirectory(root)).rejects.toThrow("PowerShell timed out");
+  expect((await stat(directory)).isDirectory()).toBe(true);
+  await expect(atomicPrivate(directory, "forge.json", {})).rejects.toThrow("inherited access");
+  await expect(stat(join(directory, "forge.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(privateDirectory(root)).resolves.toBe(directory);
+  await atomicPrivate(directory, "forge.json", { version: 1, entries: [] });
+  expect(await readFile(join(directory, "forge.json"), "utf8")).toBe('{"version":1,"entries":[]}');
+});
+
+it.each([false, true])(
+  "preserves an existing forge cache after Windows ACL verification times out (new observations: %s)",
+  async (trackNew) => {
+    root = await mkdtemp(join(tmpdir(), "foom-forge-acl-"));
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const directory = await privateDirectory(root);
+    const file = join(directory, "forge.json");
+    const saved = {
+      version: 1,
+      entries: [
+        { repository: root, path: join(root, "original"), identity: "owned", branch: "old" },
+      ],
+    };
+    await atomicPrivate(directory, "forge.json", saved);
+    run.mockClear().mockRejectedValueOnce(new Error("PowerShell verification timed out"));
+    const tracker = await ForgeTracking.open(root, () => Promise.resolve(undefined), vi.fn());
+    expect(
+      run.mock.calls.map(([command, , { env }]) => [
+        command,
+        env["FOOM_PRIVATE_PATH"],
+        env["FOOM_PRIVATE_CREATE"],
+      ]),
+    ).toEqual([["powershell.exe", directory, "0"]]);
+    if (trackNew)
+      tracker.track({ repository: root, path: join(root, "new"), identity: "new", branch: "new" });
+    await tracker.close();
+    expect(await readFile(file, "utf8")).toBe(JSON.stringify(saved));
+  },
+);

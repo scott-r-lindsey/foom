@@ -47,7 +47,7 @@ export async function verifyLegacyProfileFile(path: string): Promise<void> {
 export async function privateDirectory(parent: string, name = "control"): Promise<string> {
   // Names are single validated components, never arbitrary relative paths.
   if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/u.test(name)) throw new ControlError("unavailable");
-  // The profile is app-owned; reject redirected control roots and existing insecure entries.
+  // Resolve the app-owned parent and check the child before returning it to callers.
   const directory = join(await realpath(parent), name);
   const pending = pendingDirectories.get(directory);
   if (pending) return pending;
@@ -67,7 +67,15 @@ async function provisionDirectory(directory: string): Promise<string> {
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
   }
-  if (created && process.platform === "win32") await windowsAcl(directory, true);
+  if (process.platform === "win32") {
+    if (created) await windowsAcl(directory, true);
+    else {
+      if (!(await lstat(directory)).isDirectory()) throw new ControlError("unavailable");
+      // A previous mkdir may have succeeded before its ACL subprocess failed.
+      await windowsAcl(directory, "repair");
+      return directory;
+    }
+  }
   await verifyPrivate(directory, true);
   return directory;
 }
