@@ -1,4 +1,5 @@
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
+import type * as FsPromises from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
@@ -11,6 +12,10 @@ import {
 } from "../../../../src/node-common/private-files";
 
 const run = vi.hoisted(() => vi.fn(() => Promise.resolve({ stdout: "", stderr: "" })));
+vi.mock("node:fs/promises", async (original) => {
+  const actual = await original<typeof FsPromises>();
+  return { ...actual, realpath: vi.fn(actual.realpath) };
+});
 vi.mock("node:child_process", async (original) => {
   const actual = await original<Record<string, unknown>>();
   const execFile = vi.fn();
@@ -26,7 +31,14 @@ afterEach(async () => {
 it("uses a fixed DACL program with data-only paths and refuses ACL verification failures", async () => {
   root = await mkdtemp(join(tmpdir(), "foom-windows-acl-"));
   vi.spyOn(process, "platform", "get").mockReturnValue("win32");
-  const directory = await privateDirectory(root);
+  const canonical = await realpath(root);
+  // Resolve both lookups before the first caller finishes directory provisioning.
+  vi.mocked(realpath).mockResolvedValueOnce(canonical).mockResolvedValueOnce(canonical);
+  const [directory, concurrent] = await Promise.all([
+    privateDirectory(root),
+    privateDirectory(root),
+  ]);
+  expect(concurrent).toBe(directory);
   expect(run).toHaveBeenCalledTimes(2);
   const args: unknown[] = run.mock.calls[0] ?? [];
   expect(args[0]).toBe("powershell.exe");

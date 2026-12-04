@@ -244,6 +244,36 @@ it("runs scheduled polls with no overlapping processes and closes cleanly", asyn
   trackers.push(opened);
   await opened.poll();
 });
+it("opens without private cache storage and persists after storage becomes available", async () => {
+  const blockedProfile = await mkdtemp(join(root, "profile-"));
+  const blockedDirectory = join(blockedProfile, "control");
+  const file = join(blockedDirectory, "forge.json");
+  const inspect = vi.fn(() => Promise.resolve("https://github.com/o/r"));
+  const fresh = await ForgeTracking.open(blockedProfile, inspect, vi.fn());
+  await fresh.close();
+  await expect(readFile(file, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  // A non-directory at the cache path cannot be provisioned or trusted.
+  await writeFile(blockedDirectory, "blocked");
+  const tracker = await ForgeTracking.open(blockedProfile, inspect, vi.fn(), () => ({
+    lookup: () => Promise.resolve(pending),
+  }));
+  trackers.push(tracker);
+  tracker.track(tree);
+  await tracker.poll();
+  expect(inspect).toHaveBeenCalled();
+  expect(await readFile(blockedDirectory, "utf8")).toBe("blocked");
+
+  await rm(blockedDirectory);
+  await tracker.close();
+  expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({
+    entries: [expect.objectContaining({ identity: tree.identity })],
+  });
+  inspect.mockClear();
+  const restored = await ForgeTracking.open(blockedProfile, inspect, vi.fn());
+  trackers.push(restored);
+  await restored.poll();
+  expect(inspect).toHaveBeenCalledWith(expect.objectContaining({ path: tree.path }), true);
+});
 it("changes metadata revision on PR conclusion while narrowing untrusted fields", async () => {
   const h = harness();
   h.tracker.track(tree);

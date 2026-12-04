@@ -6,6 +6,8 @@ import { randomUUID } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { ControlError, exact, identifier, object } from "../shared/control-validation";
 
+const pendingDirectories = new Map<string, Promise<string>>();
+
 /** An exclusive new file, including an explicit owner on elevated Windows tokens. */
 export async function createPrivateFile(path: string): Promise<FileHandle> {
   const file = await open(path, "wx", 0o600);
@@ -47,6 +49,17 @@ export async function privateDirectory(parent: string, name = "control"): Promis
   if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/u.test(name)) throw new ControlError("unavailable");
   // The profile is app-owned; reject redirected control roots and existing insecure entries.
   const directory = join(await realpath(parent), name);
+  const pending = pendingDirectories.get(directory);
+  if (pending) return pending;
+  // A concurrent caller must wait for the creator to apply and verify the Windows DACL.
+  const provisioning = provisionDirectory(directory).finally(() => {
+    pendingDirectories.delete(directory);
+  });
+  pendingDirectories.set(directory, provisioning);
+  return provisioning;
+}
+
+async function provisionDirectory(directory: string): Promise<string> {
   let created = false;
   try {
     await mkdir(directory, { mode: 0o700 });

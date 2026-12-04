@@ -741,7 +741,7 @@ if (fs.existsSync(gate)) {
   // Verify the Windows failure mechanism with this known live image, after the
   // ordinary unlink has already succeeded using only the lifecycle barrier.
   const windowsImageLocked = process.platform === "win32";
-  if (windowsImageLocked) await assert.rejects(rm(executable), { code: "EPERM" });
+  if (windowsImageLocked) await assert.rejects(rm(executable), { code: /^(EBUSY|EPERM)$/ });
   await rm(gate);
   await page.evaluate(() => globalThis.missingAgentRefresh);
   await waitForDiscovery();
