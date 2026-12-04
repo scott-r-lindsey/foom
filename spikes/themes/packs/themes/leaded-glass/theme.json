@@ -1,0 +1,89 @@
+{
+  "version": 2,
+  "name": "Leaded Glass",
+  "base": "dark",
+  "colors": {
+    "attention": "#ffb23e",
+    "attention-ink": "#ffb23e",
+    "done": "#6fe0a3",
+    "done-ink": "#6fe0a3",
+    "failed": "#ff2e88",
+    "failed-ink": "#ff2e88",
+    "hole": "#06050b",
+    "space-ink": "#f4efff",
+    "bg": "#0a0a0c",
+    "surface": "#131318",
+    "line": "#3b3b45",
+    "ink": "#f3f1ff",
+    "muted": "#a8a5ba",
+    "accent": "#a78bfa",
+    "accent-deep": "#7c4dff",
+    "highlight": "#62b6ff",
+    "highlight-deep": "#2456c9",
+    "badge-label-fill": "#34343e",
+    "badge-label-ink": "#f3f1ff",
+    "badge-fill": "#1c1c23",
+    "badge-ink": "#f3f1ff"
+  },
+  "areas": {
+    "dialog-headers": {
+      "bg": "#16161c",
+      "gradient": {
+        "angle": 180,
+        "stops": [
+          [
+            "#202029",
+            0
+          ],
+          [
+            "#14141a",
+            100
+          ]
+        ]
+      }
+    }
+  },
+  "shape": {
+    "radius": 4,
+    "panel-radius": 4,
+    "border": 2,
+    "shadow": 0.5
+  },
+  "type": {
+    "family": "geist",
+    "scale": 1,
+    "weight": 450,
+    "strong-weight": 650
+  },
+  "images": {
+    "empty": {
+      "fit": "cover",
+      "opacity": 0.42,
+      "anchor": "center",
+      "files": [
+        "empty-1.png",
+        "empty-2.png",
+        "empty-3.png",
+        "empty-4.png",
+        "empty-5.png",
+        "empty-6.png"
+      ]
+    },
+    "sidebar": {
+      "fit": "contain",
+      "opacity": 0.46,
+      "anchor": "bottom",
+      "files": [
+        "sidebar.png"
+      ]
+    },
+    "tile-header": {
+      "fit": "cover",
+      "opacity": 0.2,
+      "anchor": "center",
+      "files": [
+        "tile-header.png"
+      ]
+    }
+  }
+}

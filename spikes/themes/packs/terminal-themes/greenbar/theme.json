@@ -1,0 +1,25 @@
+{
+  "kind": "terminal-theme",
+  "name": "Greenbar Terminal",
+  "background": "#fbfcf8",
+  "foreground": "#1f2420",
+  "cursor": "#24589a",
+  "ansi": [
+    "#1f2420",
+    "#b3362b",
+    "#24703f",
+    "#716410",
+    "#24589a",
+    "#6238c2",
+    "#1d6f73",
+    "#c9dacc",
+    "#66736a",
+    "#952a20",
+    "#1a5a31",
+    "#574d08",
+    "#18427a",
+    "#4c27a6",
+    "#14585b",
+    "#e6f0e7"
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "version": 2,
+  "name": "Sumi",
+  "base": "light",
+  "colors": {
+    "attention": "#d98200",
+    "attention-ink": "#8c5000",
+    "done": "#13804a",
+    "done-ink": "#0e6b3c",
+    "failed": "#d6166e",
+    "failed-ink": "#b0105a",
+    "hole": "#06050b",
+    "space-ink": "#f4efff",
+    "bg": "#f3f3ef",
+    "surface": "#e8e7e2",
+    "line": "#d2d0c9",
+    "ink": "#151412",
+    "muted": "#5c5954",
+    "accent": "#5636c4",
+    "accent-deep": "#3a2090",
+    "highlight": "#3d4f63",
+    "highlight-deep": "#26313f",
+    "badge-label-fill": "#2a2926",
+    "badge-label-ink": "#f3f3ef",
+    "badge-fill": "#dcdbd5",
+    "badge-ink": "#151412"
+  },
+  "shape": {
+    "radius": 2,
+    "panel-radius": 2,
+    "border": 1,
+    "shadow": 0
+  },
+  "type": {
+    "family": "system",
+    "scale": 1,
+    "weight": 400,
+    "strong-weight": 600
+  },
+  "images": {
+    "empty": {
+      "fit": "cover",
+      "opacity": 0.45,
+      "anchor": "bottom",
+      "files": [
+        "empty-1.png",
+        "empty-2.png",
+        "empty-3.png",
+        "empty-4.png"
+      ]
+    },
+    "sidebar": {
+      "fit": "cover",
+      "opacity": 0.4,
+      "anchor": "bottom",
+      "files": [
+        "sidebar.png"
+      ]
+    },
+    "tile-header": {
+      "fit": "cover",
+      "opacity": 0.12,
+      "anchor": "bottom",
+      "files": [
+        "tile-header.png"
+      ]
+    }
+  }
+}

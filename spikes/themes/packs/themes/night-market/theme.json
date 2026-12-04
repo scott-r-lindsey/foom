@@ -1,0 +1,90 @@
+{
+  "version": 2,
+  "name": "Night Market",
+  "base": "dark",
+  "colors": {
+    "attention": "#ffb23e",
+    "attention-ink": "#ffb23e",
+    "done": "#6fe0a3",
+    "done-ink": "#6fe0a3",
+    "failed": "#ff2e88",
+    "failed-ink": "#ff2e88",
+    "hole": "#06050b",
+    "space-ink": "#f4efff",
+    "bg": "#0b0714",
+    "surface": "#140e22",
+    "line": "#35284f",
+    "ink": "#f6f0ff",
+    "muted": "#ad9fcc",
+    "accent": "#b48fff",
+    "accent-deep": "#8a4dff",
+    "highlight": "#3ef0ff",
+    "highlight-deep": "#00a1b8",
+    "badge-label-fill": "#35284f",
+    "badge-label-ink": "#f6f0ff",
+    "badge-fill": "#1d1530",
+    "badge-ink": "#f6f0ff"
+  },
+  "areas": {
+    "titlebar": {
+      "bg": "#120c20",
+      "gradient": {
+        "angle": 90,
+        "stops": [
+          [
+            "#170f2a",
+            0
+          ],
+          [
+            "#0e0919",
+            100
+          ]
+        ]
+      }
+    },
+    "tile-headers": {
+      "muted": "#cec0ec"
+    }
+  },
+  "shape": {
+    "radius": 10,
+    "panel-radius": 14,
+    "border": 1,
+    "shadow": 1
+  },
+  "type": {
+    "family": "geist",
+    "scale": 1,
+    "weight": 500,
+    "strong-weight": 700
+  },
+  "images": {
+    "empty": {
+      "fit": "contain",
+      "opacity": 0.52,
+      "files": [
+        "empty-1.png",
+        "empty-2.png",
+        "empty-3.png",
+        "empty-4.png",
+        "empty-5.png"
+      ]
+    },
+    "sidebar": {
+      "fit": "contain",
+      "opacity": 0.49,
+      "anchor": "bottom",
+      "files": [
+        "sidebar.png"
+      ]
+    },
+    "tile-header": {
+      "fit": "cover",
+      "opacity": 0.14,
+      "anchor": "right",
+      "files": [
+        "tile-header.png"
+      ]
+    }
+  }
+}

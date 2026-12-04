@@ -1,0 +1,25 @@
+{
+  "kind": "terminal-theme",
+  "name": "Vectorscope Terminal",
+  "background": "#050807",
+  "foreground": "#bff5d2",
+  "cursor": "#7dffb0",
+  "ansi": [
+    "#0e1613",
+    "#ff7b72",
+    "#5ff29a",
+    "#d8ee7a",
+    "#6fb4ff",
+    "#b49cff",
+    "#5fe6d2",
+    "#b9dcc8",
+    "#4b6b5c",
+    "#ffa49c",
+    "#9dffc2",
+    "#ecffad",
+    "#a5d0ff",
+    "#d2c3ff",
+    "#9cf7ea",
+    "#effff5"
+  ]
+}

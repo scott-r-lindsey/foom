@@ -1,0 +1,25 @@
+{
+  "kind": "terminal-theme",
+  "name": "Leaded Glass Terminal",
+  "background": "#0b0b0e",
+  "foreground": "#e6e4f2",
+  "cursor": "#a78bfa",
+  "ansi": [
+    "#17171c",
+    "#f2727a",
+    "#5fd39a",
+    "#e6d77e",
+    "#5fa8ff",
+    "#b392ff",
+    "#4fd0d6",
+    "#cfcdde",
+    "#5b5a69",
+    "#ff9aa0",
+    "#93ebbd",
+    "#f4eab0",
+    "#97c6ff",
+    "#cfbaff",
+    "#8ae6ea",
+    "#f7f6ff"
+  ]
+}

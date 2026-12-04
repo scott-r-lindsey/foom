@@ -1,0 +1,93 @@
+{
+  "version": 2,
+  "name": "Raden",
+  "base": "dark",
+  "colors": {
+    "attention": "#ffb23e",
+    "attention-ink": "#ffb23e",
+    "done": "#6fe0a3",
+    "done-ink": "#6fe0a3",
+    "failed": "#ff5aa5",
+    "failed-ink": "#ff5aa5",
+    "hole": "#06050b",
+    "space-ink": "#f4efff",
+    "bg": "#0b0707",
+    "surface": "#170e0e",
+    "line": "#3d2624",
+    "ink": "#f8efed",
+    "muted": "#b9a29f",
+    "accent": "#ab8dff",
+    "accent-deep": "#7550e8",
+    "highlight": "#b9cdff",
+    "highlight-deep": "#5b74b8",
+    "badge-label-fill": "#3b2624",
+    "badge-label-ink": "#f8efed",
+    "badge-fill": "#211514",
+    "badge-ink": "#f8efed"
+  },
+  "areas": {
+    "sidebar": {
+      "bg": "#0d0808",
+      "gradient": {
+        "angle": 160,
+        "stops": [
+          [
+            "#1a0f0f",
+            0
+          ],
+          [
+            "#0d0808",
+            60
+          ],
+          [
+            "#080505",
+            100
+          ]
+        ]
+      }
+    },
+    "tile-headers": {
+      "muted": "#d5c3c0"
+    }
+  },
+  "shape": {
+    "radius": 6,
+    "panel-radius": 10,
+    "border": 1,
+    "shadow": 1
+  },
+  "type": {
+    "family": "geist",
+    "scale": 1,
+    "weight": 400,
+    "strong-weight": 600
+  },
+  "images": {
+    "empty": {
+      "fit": "contain",
+      "opacity": 0.48,
+      "files": [
+        "empty-1.png",
+        "empty-2.png",
+        "empty-3.png",
+        "empty-4.png"
+      ]
+    },
+    "sidebar": {
+      "fit": "cover",
+      "opacity": 0.36,
+      "anchor": "center",
+      "files": [
+        "sidebar.png"
+      ]
+    },
+    "tile-header": {
+      "fit": "cover",
+      "opacity": 0.2,
+      "anchor": "center",
+      "files": [
+        "tile-header.png"
+      ]
+    }
+  }
+}

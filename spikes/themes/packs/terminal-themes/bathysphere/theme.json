@@ -1,0 +1,25 @@
+{
+  "kind": "terminal-theme",
+  "name": "Bathysphere Terminal",
+  "background": "#04161a",
+  "foreground": "#cdeff2",
+  "cursor": "#3ddcf5",
+  "ansi": [
+    "#0b262c",
+    "#ff7a78",
+    "#62e0a2",
+    "#e3da8a",
+    "#58aeff",
+    "#b7a2ff",
+    "#3fe0e0",
+    "#bcdfe3",
+    "#46737b",
+    "#ffa19d",
+    "#95f4c3",
+    "#f3eeb4",
+    "#92ccff",
+    "#d4c8ff",
+    "#92f4f1",
+    "#effdff"
+  ]
+}

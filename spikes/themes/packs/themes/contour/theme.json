@@ -1,0 +1,92 @@
+{
+  "version": 2,
+  "name": "Contour",
+  "base": "light",
+  "colors": {
+    "attention": "#d98200",
+    "attention-ink": "#8c5000",
+    "done": "#13804a",
+    "done-ink": "#0e6b3c",
+    "failed": "#d6166e",
+    "failed-ink": "#b0105a",
+    "hole": "#06050b",
+    "space-ink": "#f4efff",
+    "bg": "#f1f2e6",
+    "surface": "#e6e8d6",
+    "line": "#cfd2b8",
+    "ink": "#1d2116",
+    "muted": "#555b45",
+    "accent": "#5a35cf",
+    "accent-deep": "#3d1f96",
+    "highlight": "#1c6585",
+    "highlight-deep": "#134a63",
+    "badge-label-fill": "#3a4030",
+    "badge-label-ink": "#f1f2e6",
+    "badge-fill": "#d9dcc5",
+    "badge-ink": "#1d2116"
+  },
+  "areas": {
+    "sidebar": {
+      "bg": "#eceee0",
+      "gradient": {
+        "angle": 180,
+        "stops": [
+          [
+            "#f3f4ea",
+            0
+          ],
+          [
+            "#e7e9d8",
+            100
+          ]
+        ]
+      }
+    },
+    "tile-headers": {
+      "muted": "#454a37"
+    }
+  },
+  "shape": {
+    "radius": 4,
+    "panel-radius": 4,
+    "border": 1,
+    "shadow": 0
+  },
+  "type": {
+    "family": "geist",
+    "scale": 1,
+    "weight": 400,
+    "strong-weight": 600
+  },
+  "images": {
+    "empty": {
+      "fit": "cover",
+      "opacity": 0.42,
+      "anchor": "center",
+      "files": [
+        "empty-1.png",
+        "empty-2.png",
+        "empty-3.png",
+        "empty-4.png",
+        "empty-5.png",
+        "empty-6.png"
+      ]
+    },
+    "sidebar": {
+      "fit": "cover",
+      "opacity": 0.34,
+      "anchor": "center",
+      "files": [
+        "sidebar.png"
+      ]
+    },
+    "tile-header": {
+      "fit": "cover",
+      "opacity": 0.19,
+      "anchor": "center",
+      "files": [
+        "tile-header.png"
+      ]
+    }
+  }
+}

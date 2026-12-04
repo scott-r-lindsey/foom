@@ -322,7 +322,7 @@ export const themes = [
       line: "#cfdbec",
       ink: "#0d1a3a",
       muted: "#4a5a7c",
-      accent: "#5530d8",
+      accent: "#6a2bd8",
       "accent-deep": "#391a9c",
       highlight: "#1d4fb8",
       "highlight-deep": "#0f2f80",

@@ -1,0 +1,25 @@
+{
+  "kind": "terminal-theme",
+  "name": "Contour Terminal",
+  "background": "#f3f4ea",
+  "foreground": "#1d2116",
+  "cursor": "#1c6585",
+  "ansi": [
+    "#1d2116",
+    "#b0392c",
+    "#2f6f2a",
+    "#6e6a10",
+    "#1c6585",
+    "#6340c0",
+    "#1f7270",
+    "#cfd2b8",
+    "#686e58",
+    "#922d22",
+    "#245a20",
+    "#55520a",
+    "#134e68",
+    "#4e2ea6",
+    "#165a58",
+    "#e6e8d6"
+  ]
+}

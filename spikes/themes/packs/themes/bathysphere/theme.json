@@ -1,0 +1,94 @@
+{
+  "version": 2,
+  "name": "Bathysphere",
+  "base": "dark",
+  "colors": {
+    "attention": "#ffb23e",
+    "attention-ink": "#ffb23e",
+    "done": "#6fe0a3",
+    "done-ink": "#6fe0a3",
+    "failed": "#ff529c",
+    "failed-ink": "#ff529c",
+    "hole": "#06050b",
+    "space-ink": "#f4efff",
+    "bg": "#03161a",
+    "surface": "#082228",
+    "line": "#1a434c",
+    "ink": "#e3fbff",
+    "muted": "#8fbac1",
+    "accent": "#a38dff",
+    "accent-deep": "#6a4cf0",
+    "highlight": "#3ddcf5",
+    "highlight-deep": "#167f9e",
+    "badge-label-fill": "#174049",
+    "badge-label-ink": "#e3fbff",
+    "badge-fill": "#0c2b32",
+    "badge-ink": "#e3fbff"
+  },
+  "areas": {
+    "board": {
+      "bg": "#021115",
+      "gradient": {
+        "angle": 180,
+        "stops": [
+          [
+            "#052027",
+            0
+          ],
+          [
+            "#03161a",
+            45
+          ],
+          [
+            "#010a0c",
+            100
+          ]
+        ]
+      }
+    },
+    "tile-headers": {
+      "muted": "#accfd5"
+    }
+  },
+  "shape": {
+    "radius": 8,
+    "panel-radius": 12,
+    "border": 1,
+    "shadow": 0.8
+  },
+  "type": {
+    "family": "geist",
+    "scale": 1,
+    "weight": 400,
+    "strong-weight": 600
+  },
+  "images": {
+    "empty": {
+      "fit": "cover",
+      "opacity": 0.5,
+      "anchor": "center",
+      "files": [
+        "empty-1.png",
+        "empty-2.png",
+        "empty-3.png",
+        "empty-4.png"
+      ]
+    },
+    "sidebar": {
+      "fit": "cover",
+      "opacity": 0.4,
+      "anchor": "bottom",
+      "files": [
+        "sidebar.png"
+      ]
+    },
+    "tile-header": {
+      "fit": "cover",
+      "opacity": 0.19,
+      "anchor": "center",
+      "files": [
+        "tile-header.png"
+      ]
+    }
+  }
+}

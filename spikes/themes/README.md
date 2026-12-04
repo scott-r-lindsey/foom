@@ -1,28 +1,67 @@
-# Twelve built-in themes (#1463)
+# Twelve Foom user themes (#1463)
 
-Research spike. This is a plan for Codex children to build; it changes no production
-code. Inputs: [themes](../../docs/areas/themes.md) (including
-[decorative bitmaps](../../docs/areas/themes.md#decorative-bitmaps-1189)),
-[sound](../../docs/areas/sound.md), [fonts](../../docs/areas/fonts.md),
-[brand](../../docs/brand.md), [settings](../../docs/areas/settings.md), and the
-validators in `src/shared/interface-themes.ts`, `theme-colors.ts`,
-`user-interface-theme.ts`, `theme-bitmaps.ts` and `src/main/themes/`.
+These installable packs implement the twelve approved designs from the research
+spike. The interface themes use Foom's [v2 user-theme format](../../docs/areas/themes.md)
+and each has a companion terminal palette. The original built-in design and
+follow-up work remain documented below.
 
-Files in this folder:
+## Install
 
-| File | What it is |
-| --- | --- |
-| `README.md` | This plan |
-| `palettes.mjs` | Every proposed hex value: 19 tokens + highlight pair, areas, terminal palette |
-| `check-palettes.mjs` | Re-checks every palette with Foom's own `theme-colors.ts` math and the built-in gate; exit 1 on any failure |
-| `render-gallery.mjs` → `gallery.html` | Self-contained mock board per theme with procedural SVG stand-ins for the three artwork slots |
+1. Copy an entire theme folder from [packs/themes](packs/themes/) into
+   `~/.foom/config/themes/`. Keep `theme.json` and the PNGs together.
+2. Copy the matching folder from [packs/terminal-themes](packs/terminal-themes/)
+   into `~/.foom/config/terminal-themes/`.
+3. In Foom, select the theme in **Settings → Appearance → Theme**, then select
+   its **… Terminal** palette in **Settings → Terminal → Colors**.
+
+Open [gallery.html](gallery.html) from this checkout to see the actual pack
+artwork and colors. Use the Artwork menu to inspect variants where available.
+
+| Theme | Base | Artwork and implementation notes |
+| --- | --- | --- |
+| Machinist | Dark | Vernier ring and brushed steel. Four header strips draw the chamfer edges while bevels and header gradients are pending (#1465). The titlebar uses its supported gradient. |
+| Bathysphere | Dark | Four plankton fields, sidebar sonar and a dim header. The board uses the supported depth gradient, and the title rests on solid chrome. |
+| Vectorscope | Dark | Six graticule traces, a vertical sweep and a fine grid header over a solid bezel. |
+| Raden | Dark | Four nacre vines and a fragment strip over solid lacquer. Contain lets the wide vine fill a shallow blank region. |
+| Leaded Glass | Dark | Six pane layouts, a lancet sidebar and a narrow pane strip over solid header chrome. The dialog header uses its supported gradient. |
+| Night Market | Dark | Five cyan and violet tube clusters, mounting clips and a short header tube over a solid base. The titlebar uses its supported gradient. |
+| Risograph | Light | Five pairs of offset ink halftones, with a muted ramp over solid paper in the title. PNG alpha supplies the ink tint. |
+| Terrazzo | Light | Three wrapped chip fields and a fine aggregate title strip over solid cement. |
+| Azulejo | Light | Four seamless cobalt motifs and a frieze over solid title chrome. The dialog header uses its supported gradient. |
+| Contour | Light | Six survey fields and thin title contours over a solid base. The sidebar uses its supported paper gradient. |
+| Greenbar | Light | Repeating bands and tractor holes, with a single green bar over the solid tile surface. |
+| Sumi | Light | Four ink-wash landscapes, a single ridge in the sidebar and one faint ridge over solid title chrome. |
+
+All twelve use PNGs copied with the user folder while built-in artwork packaging
+is pending (#1464). Each companion is selected separately (#1466). Tile-header
+art uses bounded opacity and a pack-time contrast check while in-app checking is
+pending (#1472). The table describes the solid chrome or bitmap substitutions
+for #1465. The packs leave sound, terminal cursor shape and interface zoom to
+the existing Settings controls. Terminal selection follows ANSI bright black.
+
+## Rebuild and validate
+
+From the repository root with Node 24 and the repository dependencies installed:
 
 ```sh
-node spikes/themes/check-palettes.mjs --summary   # all twelve pass today
-node spikes/themes/render-gallery.mjs             # rewrite gallery.html, then open it in a browser
+node spikes/themes/build-packs.mjs
+node spikes/themes/check-packs.mjs
+node spikes/themes/render-gallery.mjs
 ```
 
-The README is the decision record; `palettes.mjs` is the data Codex copies.
+The build uses [the research palettes](palettes.mjs) and [seeded drawings](draw-art.mjs)
+to generate original PNGs locally. The [pack checker](check-packs.mjs) uses Foom's
+manifest parser, folder admission rules, bitmap decoder and brand color checks.
+It fails on diagnostics, missing companions, stray files and insufficient title
+contrast. For artwork it checks the decoder's dominant colors and conservatively
+bounds the contrast of primary and muted title ink against every composited
+pixel on both focused and unfocused headers.
+
+The historical artwork recipes below describe the built-in proposal. The pack
+files define the installed image dimensions, placement and opacity, with some motif
+scales and opacities tuned for the gallery and title contrast. The packs use an
+adjusted violet accent in Azulejo to keep cobalt and Working distinct,
+and strengthen muted title ink where the art needs extra contrast.
 
 ## 1. What a theme controls today
 
@@ -103,7 +142,7 @@ All twelve pass the built-in gate (`check-palettes.mjs`).
 | Night Market | 16.9 | 7.7 | 7.5 | 13.5 | 10.5 | 11.5 | 5.4 | 91 | 59 | 16.3 | 7.3 |
 | Risograph | 13.1 | 5.6 | 6.0 | 5.0 | 5.2 | 5.3 | 5.5 | 82 | 59 | 14.8 | 4.8 |
 | Terrazzo | 12.5 | 5.2 | 5.8 | 5.3 | 4.9 | 5.1 | 5.2 | 82 | 59 | 13.8 | 4.6 |
-| Azulejo | 14.9 | 6.0 | 6.5 | 6.4 | 5.6 | 5.7 | 6.0 | 82 | 59 | 16.4 | 5.3 |
+| Azulejo | 14.9 | 6.0 | 6.2 | 6.4 | 5.6 | 5.7 | 6.0 | 82 | 59 | 16.4 | 5.3 |
 | Contour | 13.2 | 5.7 | 5.9 | 5.2 | 5.2 | 5.3 | 5.5 | 82 | 59 | 14.8 | 5.1 |
 | Greenbar | 14.0 | 5.7 | 6.3 | 6.1 | 5.5 | 5.6 | 5.9 | 82 | 59 | 15.3 | 5.7 |
 | Sumi | 14.9 | 5.6 | 6.2 | 6.8 | 5.2 | 5.3 | 5.5 | 82 | 59 | 16.1 | 5.7 |
@@ -476,7 +515,7 @@ refusal `wooden-clave`.
 
 | `bg` | `surface` | `line` | `ink` | `muted` | `accent` | `accent-deep` | `highlight` | `highlight-deep` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| #f6f8fb | #eaf0f8 | #cfdbec | #0d1a3a | #4a5a7c | #5530d8 | #391a9c | #1d4fb8 | #0f2f80 |
+| #f6f8fb | #eaf0f8 | #cfdbec | #0d1a3a | #4a5a7c | #6a2bd8 | #391a9c | #1d4fb8 | #0f2f80 |
 
 | `attention` | `attention-ink` | `done` | `done-ink` | `failed` | `failed-ink` |
 | --- | --- | --- | --- | --- | --- |
@@ -484,7 +523,7 @@ refusal `wooden-clave`.
 
 Badges: label `#1d3266` / `#f6f8fb` (11.61:1), value `#d8e3f2` / `#0d1a3a` (13.21:1).
 
-**Attention check.** Needs you ink 6.05:1 on bg, 5.61:1 on surface; failed ink 6.43 / 5.97; done ink 6.19 / 5.75. ΔE attention↔failed 81.6, attention↔accent 153.6, failed↔accent 83.8, attention↔ink 106.6, highlight↔done 105.2.
+**Attention check.** Needs you ink 6.05:1 on bg, 5.61:1 on surface; failed ink 6.43 / 5.97; done ink 6.19 / 5.75. ΔE attention↔failed 81.6, attention↔accent 152.2, failed↔accent 80.7, attention↔ink 106.6, highlight↔done 105.2.
 
 **Terminal palette.** Background `#f8fafd`, foreground `#0d1a3a` (16.38:1), cursor `#1d4fb8`.
 
