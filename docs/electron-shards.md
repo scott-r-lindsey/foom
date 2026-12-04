@@ -1169,8 +1169,12 @@ before #1458, 429 ms after #1458, 527 ms after #1460, 453 ms after #1461 and
 441 ms in [PR run 47356532931](https://github.com/scott-r-lindsey/foom/actions/runs/47356532931).
 These medians exclude interrupted shards, whose JUnit reports lack diagnostics.
 The shard 5 console traces record medians of 411 ms in the green run and
-451 ms after #1461, with maxima of 5.8 and 14.9 seconds. The green and
-interrupted shard 5 jobs used the same runner image version.
+451 ms after #1461, with maxima of 5.8 and 14.9 seconds. Both green shard 5
+jobs used Windows image `20261123.321.1`. The
+[#1460 shard 5 job](https://github.com/scott-r-lindsey/foom/actions/runs/47259074241/job/144800434932),
+the #1461 shard 5 job and the affected PR jobs used `20261129.326.1`.
+The rollout coincides with the slowdown, and the different timings among
+jobs on the newer image leave the contribution of runner load unresolved.
 For the 52 shard 5 cases with fixture timings in both runs, total setup,
 body and teardown went from 264 / 257 / 109 seconds to 416 / 275 / 133
 seconds. Settings forge cards went from 6.3 to 39.6 seconds in setup, and
@@ -1199,3 +1203,11 @@ Replaying the three proposed moves on green JUnit named-case durations reduces
 the slowest shard from 771.0 to 720.2 seconds before #1458, and increases it
 from 648.9 to 681.1 seconds after #1458. Keep the existing assignments because
 the moves shift the highest shard rather than improving both green replays.
+
+The [next draft run](https://github.com/scott-r-lindsey/foom/actions/runs/47370828927/job/145175817690)
+used the newer image and failed before the Windows Electron shards could run.
+The native preview containment test for a picker alias through `bare.git`
+clocked 5.27 seconds and exceeded its five-second test timeout. The same test
+passed in 0.62, 0.65, 0.53, and 0.49 seconds in the green, #1460, #1461, and
+earlier PR runs, respectively. The timeout log identifies the test but has no
+timing within its Git, junction, containment and watcher operations.
