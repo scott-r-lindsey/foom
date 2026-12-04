@@ -793,7 +793,9 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
         `require(${JSON.stringify(path.join(__dirname, "board-startup.js"))}).recordBoardStartup(require("electron"), ${traceStartup});`,
         `require(${JSON.stringify(path.join(__dirname, "agent-isolation.js"))}).guardAgentProbes(${JSON.stringify([...cleanup.directories])}, ${JSON.stringify(probeLog)});`,
         ...(process.platform === "win32"
-          ? []
+          ? [
+              `require(${JSON.stringify(path.join(__dirname, "agent-isolation.js"))}).installPowerShellPrompt(${JSON.stringify(entry)});`,
+            ]
           : [
               'const os = require("node:os");',
               "const userInfo = os.userInfo;",

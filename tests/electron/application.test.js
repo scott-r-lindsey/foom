@@ -1,3 +1,4 @@
+const { fixturePrompt } = require("./agent-isolation.js");
 const { evidencePath } = require("../helpers/evidence.js");
 const { assertBundledTerminalFonts } = require("./font-checks.js");
 const { test } = require("./test-shard.js");
@@ -215,9 +216,7 @@ test("shared board startup restores a native-hidden CDP-visible board and delive
   }
   assert.equal(await boardPage(app), page);
   await launchCheckoutShell(app, page);
-  await expect(page.locator(".xterm-rows")).toContainText(
-    process.platform === "win32" ? /PS [\s\S]*>/ : /[$#%>]\s*$/,
-  );
+  await expect(page.locator(".xterm-rows")).toContainText(fixturePrompt);
 });
 
 test("bundled brand fonts and both system themes render in Electron", {

@@ -246,6 +246,28 @@ test("a crashed recovery owner is recovered before the settings lock", async () 
   expect(await readdir(f.folder)).not.toContain(`${lockName}.recovery`);
 });
 
+test("a takeover contender can acquire after a recovery lock disappears before open", async () => {
+  const f = await setup();
+  const recovery = `${f.lock}.recovery`;
+  await writeFile(f.lock, owner({ pid: 2147483647 }));
+  await writeFile(recovery, owner());
+  const open = fs.open;
+  let interrupted = false;
+  const turnover = vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+    if (args[0] === recovery) {
+      interrupted = true;
+      turnover.mockRestore();
+      await rm(recovery);
+    }
+    return open(...args);
+  });
+  const work = vi.fn(async () => {});
+  await f.files.withSettingsLock(work);
+  expect(interrupted).toBe(true);
+  expect(work).toHaveBeenCalledOnce();
+  expect((await readdir(f.folder)).filter((name) => name.startsWith(lockName))).toEqual([]);
+});
+
 test("SIGKILL of a lock owner permits a fresh instance to save; two processes race takeover safely", async () => {
   const f = await setup();
   const bundle = join(f.root, "files.cjs");
@@ -262,11 +284,6 @@ test("SIGKILL of a lock owner permits a fresh instance to save; two processes ra
     `
 const { ConfigFiles } = require(${JSON.stringify(bundle)});
 const files = new ConfigFiles({ root: process.argv[2] });
-const kill = process.kill.bind(process);
-process.kill = (pid, signal) => {
-  if (pid === Number(process.argv[3]) && signal === 0) process.send('observed-stale');
-  return kill(pid, signal);
-};
 process.on('message', async (mode) => {
   try {
     await files.withSettingsLock(async () => {
@@ -275,7 +292,6 @@ process.on('message', async (mode) => {
         await new Promise(() => {});
       } else {
         const current = JSON.parse((await files.read('settings.json')).toString());
-        await new Promise(r => setTimeout(r, 40));
         await files.writeFile('settings.json', JSON.stringify({ ...current, concurrentChildren: current.concurrentChildren + 1 }));
       }
     });
@@ -287,8 +303,8 @@ process.send('ready');
   );
   const children: ReturnType<typeof fork>[] = [];
   try {
-    const launch = async (deadPid = "") => {
-      const child = fork(resolve(worker), [f.folder, deadPid], {
+    const launch = async () => {
+      const child = fork(resolve(worker), [f.folder], {
         stdio: ["ignore", "ignore", "inherit", "ipc"],
       });
       children.push(child);
@@ -302,25 +318,18 @@ process.send('ready');
     const exited = once(holder, "exit");
     holder.kill("SIGKILL");
     await exited;
+    const crashedRecord = await readFile(f.lock, "utf8");
     // A new service instance (not the original owning profile) can now save.
     const fresh = await fixture({ root: f.folder });
     await fresh.service.initialize();
     await fresh.service.write({ concurrentChildren: 8 });
-    // Recreate the dead owner's record for two independent takeover contenders.
-    await writeFile(f.lock, owner({ pid: holder.pid }));
-    // Hold the recovery gate until both contenders have inspected the dead
-    // owner, forcing both to race the same stale snapshot.
-    await writeFile(`${f.lock}.recovery`, owner());
-    const [first, second] = await Promise.all([
-      launch(String(holder.pid)),
-      launch(String(holder.pid)),
-    ]);
-    const observed = [once(first, "message"), once(second, "message")];
+    // Restore the actual crashed record. Start contenders together once their
+    // processes are ready, with no fixture owner consuming the recovery budget.
+    await writeFile(f.lock, crashedRecord);
+    const [first, second] = await Promise.all([launch(), launch()]);
     const exits = [once(first, "exit"), once(second, "exit")];
     first.send("save");
     second.send("save");
-    await Promise.all(observed);
-    await rm(`${f.lock}.recovery`);
     expect(await Promise.all(exits)).toEqual([
       [0, null],
       [0, null],

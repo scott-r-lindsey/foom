@@ -36,6 +36,9 @@ test("config probe CLI drives only scratch fixture screens and the user can inte
   const details = path.join(root, "launch.json");
   const result = path.join(root, "driver.json");
   const driver = path.join(root, "driver.cjs");
+  const holdEdit = path.join(root, "hold-edit.json");
+  const holdStatus = path.join(root, "hold-status.json");
+  const driverError = path.join(root, "driver-error.json");
   await writeFile(
     script,
     `
@@ -109,7 +112,7 @@ process.stdin.resume();
     `
 const fs=require('node:fs'); const {execFileSync}=require('node:child_process');
 const cli=process.platform==='win32'?'foom.exe':'foom';
-const writeResult=(target,text) => { fs.writeFileSync(target+'.tmp',text); fs.renameSync(target+'.tmp',target); };
+const writeResult = ${publishFixtureRecord.toString()};
 const call=(...args) => JSON.parse(execFileSync(cli,['agent','probe',...args],{encoding:'utf8',env:process.env})).result;
 // This deterministic fixture agent receives the shipped guide/starter, not a prepared target manifest.
 const guide=fs.readFileSync('AGENTS.md','utf8');
@@ -148,11 +151,12 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
     } else if(line==='hold') {
       const settings=JSON.parse(fs.readFileSync('settings.json','utf8'));
       settings.agentArguments={claude:[],codex:[],agy:[],...settings.agentArguments,fixturecode:['--fixture']};
-      fs.writeFileSync('settings.json',JSON.stringify(settings));
+      writeResult('settings.json',JSON.stringify(settings));
       execFileSync(cli,['config','validate','settings.json'],{encoding:'utf8',env:process.env});
+      writeResult(${JSON.stringify(holdEdit)},JSON.stringify({saved:true}));
+    } else if(line==='status') {
       const status=JSON.parse(execFileSync(cli,['config','status','--json'],{encoding:'utf8',env:process.env})).result;
-      const previous=JSON.parse(fs.readFileSync(${JSON.stringify(result)},'utf8'));
-      writeResult(${JSON.stringify(result)},JSON.stringify({...previous,status}));
+      writeResult(${JSON.stringify(holdStatus)},JSON.stringify(status));
       if(status.pending) console.log('Settings held: '+status.pending.detail+'. Choose Allow / Keep it on in Foom config.');
     } else if(line==='exit') {process.exit(0);
     } else if(line==='restart') {
@@ -166,7 +170,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
       writeResult(${JSON.stringify(result)},JSON.stringify({...previous,second:{probe:second,screen,launch,...stopped}}));
       console.log('SECOND_STOPPED');
     }
-  } catch(error) {writeResult(${JSON.stringify(result)},JSON.stringify({error:error.message}));console.error(error.message);}
+  } catch(error) {writeResult(${JSON.stringify(driverError)},JSON.stringify({command:line,error:error.message}));console.error(error.message);}
 });
 `,
   );
@@ -274,7 +278,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
     .poll(async () => {
       try {
         const value = JSON.parse(await readFile(result, "utf8"));
-        return value.after?.lines.join("\n") ?? value.error ?? "waiting for driver";
+        return value.after?.lines.join("\n") ?? "waiting for driver";
       } catch {
         return "";
       }
@@ -434,16 +438,30 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
       passed: true,
       captures: [{ expected: "other", actual: "other", ruleId: null, passed: true }],
     });
+  const readHoldResult = async (file) => {
+    const read = async (target) => {
+      try {
+        return JSON.parse(await readFile(target, "utf8"));
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        return null;
+      }
+    };
+    return (await read(driverError)) ?? (await read(file));
+  };
   await page.evaluate((id) => window.desktop.input(id, "hold\r"), configId);
+  await expect.poll(() => readHoldResult(holdEdit)).toEqual({ saved: true });
+  // config status reads the applied status. Wait until the main-owned watcher
+  // has actually inspected and held the edit before checking the CLI output.
   await expect
-    .poll(async () =>
-      JSON.stringify(
-        JSON.parse(await readFile(result, "utf8")).status ??
-          JSON.parse(await readFile(result, "utf8")).error ??
-          "",
-      ),
-    )
-    .toContain("agentArguments.fixturecode");
+    .poll(async () => (await page.evaluate(() => window.desktop.configStatus())).pending?.detail)
+    .toBe("agentArguments.fixturecode");
+  await page.evaluate((id) => window.desktop.input(id, "status\r"), configId);
+  await expect
+    .poll(() => readHoldResult(holdStatus))
+    .toMatchObject({
+      pending: { detail: "agentArguments.fixturecode" },
+    });
   await expect
     .poll(async () =>
       (await page.evaluate((id) => window.desktop.tail(id, 24), configId)).join("\n"),

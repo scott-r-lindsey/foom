@@ -518,6 +518,14 @@ VS Code’s Copilot shim. Fixture-provided tools take precedence. The exec/spawn
 guard and descendant process audit remain enabled; packaged smoke uses the same
 controlled PATH.
 
+Development shell readiness tests use the short fixture prompt `f> ` in the
+headless tail or rendered terminal. The Bash wrapper sets it after startup,
+and the Windows bootstrap supplies it to the real PowerShell PTY with
+`-NoProfile`. This allows a cold shell to signal readiness before tests type
+and keeps the signal visible after docking. Packaged POSIX tests set the same
+prompt through their disposable Bash and zsh login profiles. Packaged Windows
+smoke observes the start of the shipped shell's first PowerShell prompt.
+
 
 ## Startup tracing lifetime
 

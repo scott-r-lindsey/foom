@@ -1,3 +1,4 @@
+const { fixturePrompt } = require("./agent-isolation.js");
 const { measureClose, closeTiming } = require("./close-timing.js");
 const { sizeTileBoard } = require("./tile-fixture.js");
 const { evidencePath } = require("../helpers/evidence.js");
@@ -26,7 +27,7 @@ const {
 async function expectShellReady(page, id, input) {
   await expect
     .poll(() => page.evaluate(async (id) => (await window.desktop.tail(id, 40)).join("\n"), id))
-    .toMatch(process.platform === "win32" ? /PS [\s\S]*>\s*$/ : /[$#%>]\s*$/);
+    .toMatch(fixturePrompt);
   await expect(input).toBeEditable();
 }
 

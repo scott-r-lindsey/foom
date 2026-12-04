@@ -31,17 +31,28 @@ async function fixture() {
   await writeFile(join(dir, "order"), "0");
   return dir;
 }
-async function run(dir: string, env: NodeJS.ProcessEnv, event: string, input?: string) {
-  const observerEnv = { ...env, FOOM_HOOK_ORDER: join(dir, "order") };
+async function run(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  event: string,
+  input?: string,
+  counterFailure?: "FOOM_HOOK_ORDER" | "missing file" | "lock" | "invalid" | "maximum",
+) {
+  const observerEnv = {
+    ...env,
+    FOOM_HOOK_ORDER: counterFailure === "FOOM_HOOK_ORDER" ? undefined : join(dir, "order"),
+  };
   let result: { stdout: string; stderr: string; elapsed: number };
   if (process.platform === "win32") {
     const observer = windowsObserver(dir, observerEnv, event, input);
     supervisors.push(observer.closed);
     const parent = await observer.result;
-    result = parent;
     console.info(
-      `Observer ${event} supervisor observation: ${String(Math.round(parent.observedElapsed))}ms`,
+      `Observer ${event} lifetime: ${String(Math.round(parent.elapsed))}ms; script: ${String(Math.round(parent.scriptElapsed))}ms; supervisor observation: ${String(Math.round(parent.observedElapsed))}ms`,
     );
+    // Counter failure specifically checks that the script delegates without
+    // waiting for stdin. The live transport cases still measure cold startup.
+    result = counterFailure ? { ...parent, elapsed: parent.scriptElapsed } : parent;
   } else {
     const started = performance.now();
     result = await new Promise<{ stdout: string; stderr: string; elapsed: number }>(
@@ -227,7 +238,8 @@ test.skipIf(process.platform !== "win32")(
     supervisors.push(observer.closed);
     const result = await observer.result;
     expect(JSON.parse(result.stdout)).toEqual({});
-    expect(result.elapsed).toBeGreaterThanOrEqual(200);
+    expect(result.scriptElapsed).toBeGreaterThanOrEqual(200);
+    expect(result.elapsed).toBeGreaterThanOrEqual(result.scriptElapsed);
     expect(result.elapsed).toBeLessThan(3000);
     expect(result.observedElapsed - result.elapsed).toBeGreaterThanOrEqual(3000);
     expect(await observer.closed).toBeNull();
@@ -319,7 +331,7 @@ test.skipIf(process.platform !== "win32")(
   },
 );
 
-test.each(["FOOM_HOOK_ORDER", "lock", "invalid", "maximum"])(
+test.each(["FOOM_HOOK_ORDER", "missing file", "lock", "invalid", "maximum"] as const)(
   "pre-tool delegates on %s failure without consuming open stdin",
   { timeout: nativeDeadline(15000) },
   async (failure) => {
@@ -329,7 +341,7 @@ test.each(["FOOM_HOOK_ORDER", "lock", "invalid", "maximum"])(
     if (failure === "maximum") await writeFile(join(dir, "order"), "2147483647");
     // A missing credential is already covered above; exercise counter failures
     // with every transport credential present and an intentionally open pipe.
-    if (failure === "FOOM_HOOK_ORDER") await rm(join(dir, "order"));
+    if (failure === "missing file") await rm(join(dir, "order"));
     expect(
       await run(
         dir,
@@ -340,6 +352,8 @@ test.each(["FOOM_HOOK_ORDER", "lock", "invalid", "maximum"])(
           FOOM_TOKEN: "fixture-token",
         },
         "PreToolUse",
+        undefined,
+        failure,
       ),
     ).toEqual({
       stdout: process.platform === "win32" ? '{"decision":"allow"}\r\n' : '{"decision":"allow"}\n',

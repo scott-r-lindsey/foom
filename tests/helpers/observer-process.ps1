@@ -142,7 +142,20 @@ try {
   $start = New-Object System.Diagnostics.ProcessStartInfo
   $start.FileName = $PSHOME + '\powershell.exe'
   # Event and gate name are environment data, never interpolated PowerShell code.
-  $start.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$gate = [System.Threading.EventWaitHandle]::OpenExisting($env:FOOM_TEST_GATE); $null = $gate.WaitOne(); $gate.Dispose(); & ./observer.ps1 $env:FOOM_TEST_EVENT"'
+  $command = @'
+$gate = [System.Threading.EventWaitHandle]::OpenExisting($env:FOOM_TEST_GATE)
+$null = $gate.WaitOne()
+$gate.Dispose()
+$timer = [System.Diagnostics.Stopwatch]::StartNew()
+try {
+  & ./observer.ps1 $env:FOOM_TEST_EVENT
+} finally {
+  [Console]::Error.WriteLine('observer-script-us=' + [long]($timer.Elapsed.TotalMilliseconds * 1000))
+}
+exit $LASTEXITCODE
+'@
+  $encodedCommand = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
+  $start.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + $encodedCommand
   $start.UseShellExecute = $false
   $start.CreateNoWindow = $true
   $start.RedirectStandardInput = $true
@@ -168,13 +181,18 @@ try {
   # Test-only delay proves that a late supervisor observation cannot extend the
   # product measurement. The OS timestamps include cold shell startup and the
   # startup gate, but exclude Process.Start overhead and supervisor scheduling
-  # after the observer has exited. Never subtract shell startup from the deadline.
+  # after the observer has exited. Product-deadline tests use this lifetime.
+  # Counter-failure tests also get a separate monotonic script duration.
   if ($request.observationDelay -gt 0) { Start-Sleep -Milliseconds $request.observationDelay }
   $observedElapsed = $timer.ElapsedMilliseconds
   $elapsed = ($child.ExitTime - $child.StartTime).TotalMilliseconds
   if ($child.ExitCode -ne 0) { throw ('Observer exit code: ' + $child.ExitCode) }
   # Publish the parent's result immediately, before waiting for descendants.
-  [Console]::Out.WriteLine((@{ stdout = $output.GetAwaiter().GetResult(); stderr = $errors.GetAwaiter().GetResult(); elapsed = $elapsed; observedElapsed = $observedElapsed } | ConvertTo-Json -Compress))
+  $stderr = $errors.GetAwaiter().GetResult()
+  if ($stderr -notmatch '(?m)^observer-script-us=(\d+)\r?$') { throw 'Observer script timing missing' }
+  $scriptElapsed = [long]$Matches[1] / 1000
+  $stderr = $stderr -replace '(?m)^observer-script-us=\d+\r?\n', ''
+  [Console]::Out.WriteLine((@{ stdout = $output.GetAwaiter().GetResult(); stderr = $stderr; elapsed = $elapsed; observedElapsed = $observedElapsed; scriptElapsed = $scriptElapsed } | ConvertTo-Json -Compress))
   [Console]::Out.Flush()
   Record-Phase 'parent-result'
   Record-Phase 'drain-start'
