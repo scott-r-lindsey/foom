@@ -774,6 +774,8 @@ test("trusted quit dialog isolates answers, passes axe in every theme and surviv
     "moonlight",
     "graphite",
     "midnight-indigo",
+    "machinist",
+    "risograph",
   ]) {
     await evaluateSettings(
       board,

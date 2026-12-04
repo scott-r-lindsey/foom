@@ -1559,6 +1559,8 @@ test("first-run rail shares the Theme menu and saves its live selection", async 
       "Moonlight",
       "Graphite",
       "Midnight Indigo",
+      "Machinist",
+      "Risograph",
     ]);
     await expect(page.getByRole("button", { name: "config agent", exact: true })).toHaveCount(0);
     await page.screenshot({ path: evidencePath(`screenshots-878/first-run-${mode}.png`) });

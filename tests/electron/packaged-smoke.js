@@ -2,6 +2,7 @@ const { fixtureEnvironment } = require("../helpers/environment.js");
 const { gitSync } = require("../helpers/git.js");
 const { assertBundledTerminalFonts } = require("./font-checks.js");
 const { installManualAgent, assertManualAgent } = require("./manual-agent.js");
+const { buildArchiveEntry } = require("./packaged-paths.js");
 const { extractFile, statFile } = require("@electron/asar");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -75,11 +76,11 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
     "risograph/sidebar.png",
     "risograph/tile-header.png",
   ]) {
-    const asset = `build/theme-art/${file}`;
+    const asset = buildArchiveEntry(`theme-art/${file}`);
     assert.equal(statFile(archive, asset).unpacked, true);
     assert.ok(existsSync(path.join(resources, "app.asar.unpacked", asset)));
   }
-  const metadataPath = "build/build-metadata.json";
+  const metadataPath = buildArchiveEntry("build-metadata.json");
   assert.equal(statFile(archive, metadataPath).unpacked, undefined);
   const metadata = JSON.parse(extractFile(archive, metadataPath).toString("utf8"));
   assert.equal(metadata.source, gitSync(["rev-parse", "HEAD"]).toString().trim());
