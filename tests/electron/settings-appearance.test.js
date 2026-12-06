@@ -1985,18 +1985,20 @@ test("tile and panel gradients preserve opaque controls and render bevels in lig
 }, async (context) => {
   const home = await mkdtemp(path.join(tmpdir(), "foom-bevel-theme-"));
   removeAfterApps(context, home);
+  const captureEvidence = process.platform === "linux";
   const app = await launchApp(context, {
     fixture: "empty-board",
     home,
-    args: ["--force-device-scale-factor=2"],
+    args: captureEvidence ? ["--force-device-scale-factor=2"] : [],
   });
   const page = await boardPage(app);
   const dialog = await confirmationPage(app);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  if (process.platform === "linux") await sizeTileBoard(app, page, 1600, 1000);
+  if (captureEvidence) await sizeTileBoard(app, page, 1600, 1000);
   await useThemeFixturePrompt(app, "fixture>");
-  await page.getByRole("button", { name: "Actions for Home shell", exact: true }).press("Enter");
-  await page.getByRole("menuitem", { name: "New shell", exact: true }).press("Enter");
+  const shell = await page.evaluate(() => window.desktop.sidebarCommand({ kind: "home-shell" }));
+  assert.ok(shell?.terminalId);
+  await page.locator(`.board-row[data-drag-session="${shell.terminalId}"]`).click();
   const terminal = page.locator(".terminal-tile[data-empty=false]");
   await expect
     .poll(async () => (await terminal.locator(".xterm-rows").textContent())?.trim())
@@ -2080,7 +2082,7 @@ test("tile and panel gradients preserve opaque controls and render bevels in lig
           .evaluate((light) => getComputedStyle(light, "::before").backgroundColor),
       )
       .toBe(backing);
-    if (process.platform === "linux") {
+    if (captureEvidence) {
       assert.deepEqual(
         await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]),
         [1600, 1000, 2],
