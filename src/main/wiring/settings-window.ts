@@ -466,15 +466,13 @@ export async function buildSettingsWindow(
         true,
       );
   });
-  contents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
-    if (isMainFrame && !isSameDocument) {
-      configDocument.abort();
-      if (!transition) configDocument = new AbortController();
-      editsRendererReady = false;
-      editsFlush?.finish();
-      confirmations.cancelOwnerActions("owner-reloaded");
-      owner.setup.cancelHostTrust();
-    }
+  contents.on("did-navigate", () => {
+    configDocument.abort();
+    if (!transition) configDocument = new AbortController();
+    editsRendererReady = false;
+    editsFlush?.finish();
+    confirmations.cancelOwnerActions("owner-reloaded");
+    owner.setup.cancelHostTrust();
   });
   contents.on("before-input-event", (event, input) => {
     if (event.defaultPrevented) return;

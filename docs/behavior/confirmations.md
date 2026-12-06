@@ -27,7 +27,8 @@ already starting can also require confirmation. Cancel is focused initially. If
 the quit confirmation cannot be shown, Foom leaves the terminals running so you
 can try quitting again. If a window is available, it displays an error.
 Reloading Settings while it owns an unanswered quit confirmation cancels quit.
-Foom tells you it cancelled and leaves terminals running.
+Foom tells you it cancelled and leaves terminals running. If Settings blocks an
+attempt to navigate away, the quit confirmation stays open.
 On macOS,
 clicking an inactive trusted dialog activates it and
 delivers that same click to the control under the pointer. The board accepts

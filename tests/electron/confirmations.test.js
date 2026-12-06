@@ -281,6 +281,37 @@ test("reloading Settings during trusted page load reports that quit was cancelle
   });
 });
 
+test("Settings keeps its quit confirmation when renderer navigation is blocked", async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  await openSettingsScreen(await boardPage(app));
+  await expect
+    .poll(() =>
+      app.evaluate(
+        ({ BrowserWindow }) =>
+          BrowserWindow.getFocusedWindow()?.webContents.getURL() === "app://bundle/settings.html",
+      ),
+    )
+    .toBe(true);
+  await app.evaluate(({ app, dialog }) => {
+    dialog.showMessageBox = () => Promise.resolve({ response: 0 });
+    app.quit();
+  });
+  const prompt = await confirmationPage(app, "Quit with 1 terminal running?");
+  const blocked = await app.evaluate(async ({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows().find(
+      (window) => window.webContents.getURL() === "app://bundle/settings.html",
+    ).webContents;
+    const navigation = new Promise((resolve) => {
+      contents.once("will-navigate", (event) => resolve(event.defaultPrevented));
+    });
+    await contents.executeJavaScript('location.assign("app://bundle/index.html")');
+    return navigation;
+  });
+  assert.equal(blocked, true);
+  assert.equal(await prompt.getByRole("button", { name: "Stop all and quit" }).isVisible(), true);
+  await quitAndWait(app, () => prompt.getByRole("button", { name: "Stop all and quit" }).click());
+});
+
 test("quit retries after a failed preview registry write", async (context) => {
   const app = await launchApp(context, { fixture: "running-shell" });
   await boardPage(app);

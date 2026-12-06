@@ -9,7 +9,6 @@ import type {
   MouseInputEvent,
   Rectangle,
   WebContents,
-  WebContentsDidStartNavigationEventParams,
 } from "electron";
 import type {
   DialogContent,
@@ -105,13 +104,13 @@ export class TrustedDialog {
     this.parent.once("closed", this.ownerClosed);
     this.parentContents.once("destroyed", this.ownerClosed);
     this.parentContents.on("render-process-gone", this.cancelQueued);
-    this.parentContents.on("did-start-navigation", this.ownerNavigating);
+    this.parentContents.on("did-navigate", this.ownerNavigated);
   }
   private unwatchOwner(): void {
     this.parent.removeListener("closed", this.ownerClosed);
     this.parentContents.removeListener("destroyed", this.ownerClosed);
     this.parentContents.removeListener("render-process-gone", this.cancelQueued);
-    this.parentContents.removeListener("did-start-navigation", this.ownerNavigating);
+    this.parentContents.removeListener("did-navigate", this.ownerNavigated);
   }
   private readonly ownerClosed = () => {
     this.dispose();
@@ -135,11 +134,8 @@ export class TrustedDialog {
         admission.controller.abort();
       }
   }
-  private readonly ownerNavigating = ({
-    isMainFrame,
-    isSameDocument,
-  }: Event<WebContentsDidStartNavigationEventParams>) => {
-    if (isMainFrame && !isSameDocument) this.cancelAdmissions("owner-reloaded");
+  private readonly ownerNavigated = () => {
+    this.cancelAdmissions("owner-reloaded");
   };
   private readonly answer = (event: IpcMainEvent, id: unknown, accepted: unknown) => {
     const contents = this.window?.webContents;

@@ -512,7 +512,7 @@ test("quit retries preview persistence without repeating terminal shutdown or se
       expect.objectContaining({
         message: "Unable to quit Foom",
         detail:
-          "Could not finish saving previews. Terminals have stopped and new terminals cannot start. Please try quitting again.",
+          "Could not finish shutting down previews. Terminals have stopped and new terminals cannot start. Please try quitting again.",
       }),
     );
   });
@@ -530,8 +530,49 @@ test("quit retries preview persistence without repeating terminal shutdown or se
   expect(mock.workspace.dispose).toHaveBeenCalledOnce();
 });
 
-test("quit reports a stalled final preview save and finishes after the deadline", async () => {
-  const warning = "Preview registry save timed out during quit. Some previews may not be restored.";
+test("quit can dispose the workspace while worktree cleanup's preview write is stalled", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await start();
+  const host = previewMock.hosts.at(-1);
+  const deps = mock.workspace.deps;
+  if (!host || !deps?.prepareWorktreeRemoval) throw new Error("Missing worktree preview lifecycle");
+  // A removal write is already in flight, and the final save queues behind it.
+  const write = Promise.withResolvers<undefined>();
+  vi.mocked(host.closeWorktree).mockReturnValueOnce(write.promise);
+  host.dispose.mockReturnValueOnce(write.promise);
+  const removeWorktree = vi.fn();
+  const cleanup = deps.prepareWorktreeRemoval(process.cwd()).then(
+    (release) => {
+      removeWorktree();
+      release();
+    },
+    () => {},
+  );
+  mock.workspace.dispose.mockReturnValueOnce(cleanup);
+  await vi.waitFor(() => {
+    expect(host.closeWorktree).toHaveBeenCalledOnce();
+  });
+  vi.useFakeTimers();
+  try {
+    quitting();
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(mock.quit).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2);
+    expect(mock.workspace.dispose).toHaveBeenCalledOnce();
+    expect(mock.quit).toHaveBeenCalledOnce();
+    expect(removeWorktree).not.toHaveBeenCalled();
+  } finally {
+    // A late write must also leave the checkout in place after shutdown.
+    write.resolve(undefined);
+    await cleanup;
+    await vi.advanceTimersByTimeAsync(2);
+    vi.useRealTimers();
+  }
+  expect(removeWorktree).not.toHaveBeenCalled();
+});
+
+test("quit reports stalled native preview teardown and finishes after the shared deadline", async () => {
+  const warning = "Preview shutdown timed out during quit. Some previews may not be restored.";
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   await start();
   mock.terminals.runningCount = 1;

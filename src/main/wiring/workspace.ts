@@ -352,19 +352,32 @@ export async function initializeWorkspace(
       receiver: () => HookReceiver.listen((signal) => void wiring.workspace.hook(signal)),
       environment: (target) => wiring.environment.layers(target),
       prepareWorktreeRemoval: async (worktree) => {
+        const signal = wiring.previewRemovalSignal;
+        signal.throwIfAborted();
         const canonical = await realpath(worktree);
+        signal.throwIfAborted();
         wiring.removingPreviewWorktrees.add(canonical);
         const release = () => {
           wiring.removingPreviewWorktrees.delete(canonical);
         };
+        let stopWaiting = () => {};
+        const shutdown = new Promise<never>((_resolve, reject) => {
+          stopWaiting = () => {
+            reject(new Error("Preview shutdown interrupted worktree removal"));
+          };
+          signal.addEventListener("abort", stopWaiting, { once: true });
+        });
         try {
-          await Promise.all(
+          const closing = Promise.all(
             [...wiring.previewHosts.values()].map((host) => host.closeWorktree(canonical)),
           );
+          await Promise.race([closing, shutdown]);
           return release;
         } catch (error) {
           release();
           throw error;
+        } finally {
+          signal.removeEventListener("abort", stopWaiting);
         }
       },
       onChange: (localOnly, change) => {

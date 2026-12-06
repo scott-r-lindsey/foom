@@ -65,9 +65,12 @@ for another quit request. A failure after terminal shutdown explains that new
 terminals cannot start. Retrying resumes teardown from that point and preserves
 the session snapshot saved before terminals stopped.
 
-After terminal shutdown, final preview registry saves share a ten-second deadline.
-If the deadline expires, main logs that some previews may not be restored and
-continues quitting. A write that rejects before the deadline still uses the quit
+After terminal shutdown, native preview teardown and final registry saves share a
+ten-second deadline. If it expires, main logs that preview shutdown timed out and
+some previews may not be restored. Workspace disposal continues without waiting
+for preview teardown or writes. A worktree cleanup still waiting to close its
+previews leaves that checkout in place for a later cleanup. Registry writes
+remain serialized and atomic. A failure before the deadline still uses the quit
 retry path.
 
 ## Windows installer callbacks
