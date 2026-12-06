@@ -3,7 +3,7 @@ import { hostAlias, codeFolder, gitOrigin } from "../../shared/registered-hosts"
 import { remotePath } from "../../shared/remote-agent-protocol";
 import { locationId } from "./metadata";
 import type { BoardPullRequest } from "../../shared/forge";
-import { lstat, readFile } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { atomicPrivate, privateDirectory, verifyPrivate } from "../../node-common/private-files";
 import { forgeBranch, forgeWebUrl, pullRequest } from "./forge";
@@ -69,6 +69,8 @@ export class ForgeTracking {
   private generation = 0;
   private observation = 0;
   private readonly pauses = new Set<string>();
+  private ensureDirectory?: () => Promise<string>;
+  private canReplaceCache = false;
   onCompleted?: (tree: ForgeWorktree, pr: BoardPullRequest) => void;
   private stopped(): boolean {
     return this.closed;
@@ -95,14 +97,21 @@ export class ForgeTracking {
     provider: ForgeProviderFactory = () => undefined,
     decisionRemote?: (repository: string) => Promise<string | undefined>,
   ): Promise<ForgeTracking> {
+    const profile = await realpath(userData);
     const tracker = new ForgeTracking(
-      await privateDirectory(userData),
+      join(profile, "control"),
       inspect,
       changed,
       provider,
       undefined,
       decisionRemote,
     );
+    let directory: Promise<string> | undefined;
+    tracker.ensureDirectory = () =>
+      (directory ??= privateDirectory(profile).catch((error: unknown) => {
+        directory = undefined;
+        throw error;
+      }));
     await tracker.load();
     tracker.schedule();
     return tracker;
@@ -111,9 +120,17 @@ export class ForgeTracking {
   async load(): Promise<void> {
     try {
       const file = join(this.directory, "forge.json");
+      // Fresh profiles have no observations to read. Provisioning private storage
+      // can wait until a write, and a failed cache check must not abort board startup.
+      if (this.ensureDirectory && !(await lstat(this.directory)).isDirectory()) return;
+      const { size } = await lstat(file);
+      if (this.ensureDirectory) await verifyPrivate(this.directory, true);
       await verifyPrivate(file, false);
-      if ((await lstat(file)).size > 16 * 1024 * 1024) return;
-      const data: unknown = JSON.parse(await readFile(file, "utf8"));
+      const contents = size > 16 * 1024 * 1024 ? undefined : await readFile(file, "utf8");
+      // A verified oversize file or successfully read corrupt file can be rebuilt.
+      this.canReplaceCache = true;
+      if (contents === undefined) return;
+      const data: unknown = JSON.parse(contents);
       const envelope =
         typeof data === "object" && data !== null && !Array.isArray(data)
           ? Object.fromEntries(Object.entries(data))
@@ -933,6 +950,17 @@ export class ForgeTracking {
   }
 
   private async save(): Promise<void> {
+    if (!this.canReplaceCache && this.entries.size === 0) return;
+    await this.ensureDirectory?.();
+    if (!this.canReplaceCache) {
+      // Preserve an existing cache when verification or reading failed.
+      try {
+        await lstat(join(this.directory, "forge.json"));
+        return;
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+      }
+    }
     await atomicPrivate(this.directory, "forge.json", {
       version: 1,
       entries: [...this.entries.values()].map((entry) => ({
@@ -949,6 +977,7 @@ export class ForgeTracking {
         orchestrator: entry.orchestrator,
       })),
     });
+    this.canReplaceCache = true;
   }
 
   private schedule(): void {

@@ -84,9 +84,11 @@ The config panel and Settings share the held-change decision component. Both nam
 main's held digest through the existing validated `config:decide` IPC; argument
 approval still requires the main-owned trusted disclosure. Main publishes decision
 status to all windows. The config-session-only `foom config status` command uses
-the existing per-session credential, authenticates before reading and again after
-awaiting ConfigService.refresh(), and has no decision or settings-write authority.
-The guide requires checking it and explaining held settings to the human.
+the existing per-session credential, authenticates before reading and again
+after reading the current ConfigService status, and has no decision or
+settings-write authority. Edits appear in status after the config watcher
+scans them. The guide requires checking status and explaining held settings
+to the human.
 
 After a changed provider registry finishes discovery, main publishes setup changes
 and refreshes workspace launch options, including sidebar config launchers. Board

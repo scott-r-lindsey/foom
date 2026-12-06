@@ -1,3 +1,4 @@
+const { fixturePrompt } = require("./agent-isolation.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -99,9 +100,7 @@ test("preview host loads and reloads detached, never steals terminal keystrokes,
         });
     });
   });
-  await expect
-    .poll(() => page.locator(".xterm-rows").innerText())
-    .toMatch(process.platform === "win32" ? /PS [\s\S]*>/ : /[$#%>]\s*$/);
+  await expect.poll(() => page.locator(".xterm-rows").innerText()).toMatch(fixturePrompt);
   await page.locator(".xterm-helper-textarea").focus();
   await app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows().find(

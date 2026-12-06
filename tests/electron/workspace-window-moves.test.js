@@ -1,3 +1,4 @@
+const { fixturePrompt } = require("./agent-isolation.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -44,7 +45,7 @@ async function prepareMenuCapture(page) {
   const id = views.find((view) => view.window === 0)?.id;
   assert.ok(id);
   const tail = () => page.evaluate(async (id) => (await window.desktop.tail(id, 5)).join("\n"), id);
-  await expect.poll(tail).toMatch(/[$#>]\s*$/);
+  await expect.poll(tail).toMatch(fixturePrompt);
   await page.keyboard.type(
     process.platform === "win32"
       ? "function global:prompt { 'foom> ' }; Clear-Host"

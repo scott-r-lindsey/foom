@@ -1,3 +1,4 @@
+const { fixturePrompt } = require("./agent-isolation.js");
 const { codexFixture } = require("./agent-fixture.js");
 const { publishFixtureRecord } = require("./fixture-records.js");
 const { evidencePath } = require("../helpers/evidence.js");
@@ -381,7 +382,7 @@ test("footer config gear opens Settings and launches two independent docked Shel
       .poll(() =>
         page.evaluate(async (id) => (await window.desktop.tail(id, 40)).join("\n"), shell.id),
       )
-      .toMatch(process.platform === "win32" ? /PS [\s\S]*>/ : /[$#%>]\s*$/);
+      .toMatch(fixturePrompt);
   }
   await gear.click();
   await panel.getByRole("menuitem", { name: /^Settings/ }).click();

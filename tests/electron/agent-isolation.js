@@ -5,6 +5,32 @@ const { execFileSync } = require("node:child_process");
 const { appendFileSync, realpathSync, existsSync } = require("node:fs");
 const { copyFile, mkdir, symlink, writeFile } = require("node:fs/promises");
 
+// Keep the entire readiness signal on screen even in a narrow docked tile.
+// Some consumers flatten rows, and a raw child can exit without a newline.
+const fixturePrompt = /f>\s*$/;
+
+function installPowerShellPrompt(entry) {
+  const { TerminalHostClient } = require(
+    path.join(entry, "build/main/terminals/terminal-host-client.js"),
+  );
+  const create = TerminalHostClient.prototype.create;
+  TerminalHostClient.prototype.create = function (spec) {
+    if (
+      !spec.remote &&
+      spec.shellIntegration &&
+      spec.command === "powershell.exe" &&
+      spec.args?.length === 1 &&
+      spec.args[0] === "-NoLogo"
+    ) {
+      spec = {
+        ...spec,
+        args: ["-NoLogo", "-NoProfile", "-NoExit", "-Command", "function global:prompt { 'f> ' }"],
+      };
+    }
+    return create.call(this, spec);
+  };
+}
+
 function inside(directory, file) {
   const relative = path.relative(directory, file);
   return (
@@ -153,7 +179,7 @@ async function isolatedEnvironment(root, extraPath = "") {
     // Keep the fixture quiet so prompt waits observe only shell readiness.
     await writeFile(
       shell,
-      `#!/bin/sh\nexport BASH_SILENCE_DEPRECATION_WARNING=1\nif [ "$1" = "-ilc" ]; then\n  export PATH=${shellQuote(controlled)}\n  exec /bin/bash --noprofile --norc -c "$2"\nfi\nif [ "$1" = "--rcfile" ]; then\n  { printf '%s\\n' '_foom_fixture_path=$PATH'; /bin/cat "$2"; printf '\\n%s\\n' 'export PATH=$_foom_fixture_path' 'unset _foom_fixture_path'; } > "$2.isolated"\n  rc="$2.isolated"\n  shift 2\n  exec /bin/bash --noprofile --rcfile "$rc" "$@"\nfi\nexec /bin/bash --noprofile "$@"\n`,
+      `#!/bin/sh\nexport BASH_SILENCE_DEPRECATION_WARNING=1\nif [ "$1" = "-ilc" ]; then\n  export PATH=${shellQuote(controlled)}\n  exec /bin/bash --noprofile --norc -c "$2"\nfi\nif [ "$1" = "--rcfile" ]; then\n  { printf '%s\\n' '_foom_fixture_path=$PATH'; /bin/cat "$2"; printf '\\n%s\\n' 'export PATH=$_foom_fixture_path' 'unset _foom_fixture_path' "PS1='f> '"; } > "$2.isolated"\n  rc="$2.isolated"\n  shift 2\n  exec /bin/bash --noprofile --rcfile "$rc" "$@"\nfi\nexport PS1='f> '\nexec /bin/bash --noprofile --norc "$@"\n`,
       { mode: 0o755 },
     );
   }
@@ -167,7 +193,7 @@ function shellQuote(value) {
 // Packaged apps cannot use a bootstrap. Their account shell reads only these
 // disposable HOME startup files, overriding system-profile PATH changes.
 async function isolatedLoginProfiles(home, controlledPath) {
-  const script = `export PATH=${shellQuote(controlledPath)}\n`;
+  const script = `export PATH=${shellQuote(controlledPath)}\nPS1='f> '\n`;
   for (const name of [".bash_profile", ".profile", ".zshenv", ".zprofile", ".zshrc", ".zlogin"]) {
     await writeFile(path.join(home, name), script);
   }
@@ -175,7 +201,9 @@ async function isolatedLoginProfiles(home, controlledPath) {
 
 module.exports = {
   assertFixtureAgent,
+  fixturePrompt,
   guardAgentProbes,
+  installPowerShellPrompt,
   isolatedEnvironment,
   isolatedLoginProfiles,
 };

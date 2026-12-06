@@ -3091,9 +3091,17 @@ async function verifyGitReloadAfterSnapshotFailure(context, reopen) {
       app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL()),
     )
     .toBe(page.url());
-  await card().getByRole("button", { name: "Collapse fixture-cloud", exact: true }).click();
-  await expect(card().locator(".host-expand")).toHaveAttribute("aria-expanded", "false");
-  await card().getByRole("button", { name: "Expand fixture-cloud", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
+  // A snapshot error can paint before the resumed list command settles.
+  await expect(reload()).toBeEnabled();
+  const disclosure = card().locator(".host-expand");
+  await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+  // Exercise the disclosure through its native keyboard activation. The
+  // changing checklist can move the button between pointer down and up.
+  await disclosure.press("Space");
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+  await disclosure.press("Space");
+  await expect(disclosure).toHaveAttribute("aria-expanded", "true");
   await expect(loadError).toBeVisible();
   await expect(reload()).toBeEnabled();
   await expect(gitRow()).not.toContainText("Checking…");

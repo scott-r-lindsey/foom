@@ -124,8 +124,12 @@ supervisor emits buffered UTC phases (parent start/exit/result and drain), the
 parent's PID and available exit code/time, and a bounded snapshot of the owned
 job's active/total/limit-terminated counts and member PIDs with exit metadata.
 Query failures and exit races report numeric errors; no command lines,
-environment, paths or observer payloads are collected. These diagnostics do not
-change the observer measurement, wait deadlines or kill-on-close cleanup.
+environment, paths or observer payloads are collected. Product-deadline cases
+measure the cold child's OS process lifetime. Counter-failure cases measure
+script execution with a monotonic clock after PowerShell startup and report
+both durations. These cases keep stdin open until the child exits and keep the
+three-second assertion. Supervisor wait deadlines and kill-on-close cleanup
+remain in effect.
 
 ## Test evidence and worktree cleanliness (#822)
 

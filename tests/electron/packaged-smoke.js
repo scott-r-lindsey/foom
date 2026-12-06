@@ -23,7 +23,11 @@ const { deadline, expect } = require("./test-policy.js");
 const { auditProcesses } = require("./process-audit.js");
 const { smokeDiagnostics } = require("./smoke-diagnostics.js");
 const checkpoint = smokeDiagnostics("test-results/packaged-worker.jsonl");
-const { isolatedEnvironment, isolatedLoginProfiles } = require("./agent-isolation.js");
+const {
+  fixturePrompt,
+  isolatedEnvironment,
+  isolatedLoginProfiles,
+} = require("./agent-isolation.js");
 const { getCurrentFuseWire, FuseV1Options } = require("@electron/fuses");
 
 test("packaged utility host runs native PTYs with RunAsNode disabled", {
@@ -558,11 +562,13 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
       .toBe(true);
     const replacement = (await page.evaluate(() => window.desktop.workspace())).terminals[0];
     assert.notEqual(replacement.id, primary);
+    // The packaged Windows shell runs unmodified. Its prompt can be clipped
+    // on the right, so observe the start of its first prompt before the cursor.
     await expect
       .poll(() =>
         page.evaluate(async (id) => (await window.desktop.tail(id, 40)).join("\n"), replacement.id),
       )
-      .toMatch(process.platform === "win32" ? /PS [\s\S]*>/ : /[$#%>]\s*$/);
+      .toMatch(process.platform === "win32" ? /^PS /m : fixturePrompt);
     assert.equal(
       await page.evaluate(
         () => window.packagedCursorView === document.querySelector(".tile-terminal .xterm"),
