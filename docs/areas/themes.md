@@ -102,6 +102,10 @@ the wordmark popup and the shared Theme/Colors menus. The transparent wordmark t
 at each root from its effective palette. State colors override selected, hover,
 focus and scrollbar colors; omitted values retain existing derivations. Shape
 supports radius 0–12 px, panel-radius 0–16 px, border 0–2 px and shadow 0–1.
+Optional `shape.bevel` sets the width of inset edges from 0–2 px. The top and
+left edges lighten the area's surface color, and the bottom and right edges
+darken it. Bevels apply to occupied tile headers, panels and dialog headers.
+Omitting bevel or setting it to 0 preserves the existing paint and geometry.
 Panel radius inherits an explicit control radius when omitted. Existing
 per-element radius fallbacks preserve built-in geometry; circles and
 intentional zeros remain literal.
@@ -204,11 +208,13 @@ independent. Omitted fields preserve existing typography.
 Optional `gradient` belongs inside an area beside its colors and requires an
 explicit opaque solid `bg` fallback. It has exactly `angle` (finite number 0–359)
 and `stops` (2–4 `[opaqueHexColor, percent]` tuples, strictly increasing finite
-percentages in 0–100). Only `sidebar`, `board`, `titlebar` and `dialog-headers`
-accept it. Other areas, including terminal tile content, reject it with the fixed
-`gradient-not-allowed` reason. Foom constructs a linear CSS gradient with explicit
+percentages in 0–100). Only `sidebar`, `board`, `titlebar`, `tile-headers`,
+`panels` and `dialog-headers` accept it. Other areas, including terminal tile
+content, reject it with the fixed `gradient-not-allowed` reason. Foom constructs a linear CSS gradient with explicit
 `in srgb`; no CSS, URLs, file names or fonts from files are accepted. The solid
-palette still derives raised, selected and hover colors.
+palette still derives raised, selected and hover colors. Tile header gradients
+use the same paint when focused or arriving. Status lights, badges, tile menu
+triggers and tile controls use solid backings over the gradient.
 
 Every stop must contrast at least 4.5:1 with each effective ink (ink, muted, accent,
 highlight and the three status inks). In addition, every adjacent segment is checked
@@ -324,8 +330,8 @@ decoder refusal is cached for identical bytes. For empty
 art and tile headers, the decoder retains the lightest and darkest value of
 each sRGB channel at each alpha across the source. The bitmap loader composites
 these bounds at the configured opacity over the effective background paints,
-including focused headers and sampled board gradient colors. It checks text
-contrast against the resulting luminance range so even small regions that a
+including focused headers and sampled tile-header and board gradient colors.
+It checks text contrast against the resulting luminance range so even small regions that a
 crop can magnify contribute to the check. A bound below 4.5:1 produces
 `image-contrast`. A timeout or premature exit can
 retry on a later refresh after a one-second cooldown. The loader schedules no

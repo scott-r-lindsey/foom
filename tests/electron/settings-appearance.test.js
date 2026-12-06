@@ -1600,10 +1600,12 @@ test("extended user themes apply through both bridges and reject malformed theme
       version: 2,
       name: "Extended theme",
       type: { family: "system", scale: 1.1, weight: 450, "strong-weight": 650 },
+      shape: { bevel: 2 },
       areas: {
         sidebar: { bg, gradient, scrollbar: "#665588" },
         titlebar: { bg, gradient },
-        "tile-headers": { surface: bg },
+        "tile-headers": { surface: bg, bg, gradient },
+        panels: { bg, gradient },
         board: { bg, gradient },
         badges: { "badge-fill": palette.colors["badge-fill"] },
         wordmark: { ink: palette.colors.ink },
@@ -1675,6 +1677,10 @@ test("extended user themes apply through both bridges and reject malformed theme
   // Main-authored fixtures exercise validation independently of the file parser.
   const state = await page.evaluate(() => window.desktop.setupState());
   const malformed = [
+    { ...good, shape: { bevel: 3 } },
+    { ...good, shape: { bevel: "1px" } },
+    { ...good, areas: { "tile-headers": { gradient: good.areas["tile-headers"].gradient } } },
+    { ...good, areas: { panels: { bg: "#ffffff", gradient: "url(private)" } } },
     { ...good, type: { family: "url(private)" } },
     ...[0.84, 1.26, null].map((scale) => ({ ...good, type: { scale } })),
     { ...good, type: { weight: 601 } },
@@ -1973,6 +1979,153 @@ async function useThemeFixturePrompt(app, prompt) {
     };
   }, prompt);
 }
+
+test("tile and panel gradients preserve opaque controls and render bevels in light and dark", {
+  timeout: deadline(45000),
+}, async (context) => {
+  const home = await mkdtemp(path.join(tmpdir(), "foom-bevel-theme-"));
+  removeAfterApps(context, home);
+  const app = await launchApp(context, {
+    fixture: "empty-board",
+    home,
+    args: ["--force-device-scale-factor=2"],
+  });
+  const page = await boardPage(app);
+  const dialog = await confirmationPage(app);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  if (process.platform === "linux") await sizeTileBoard(app, page, 1600, 1000);
+  await useThemeFixturePrompt(app, "fixture>");
+  await page.getByRole("button", { name: "Actions for Home shell", exact: true }).press("Enter");
+  await page.getByRole("menuitem", { name: "New shell", exact: true }).press("Enter");
+  const terminal = page.locator(".terminal-tile[data-empty=false]");
+  await expect
+    .poll(async () => (await terminal.locator(".xterm-rows").textContent())?.trim())
+    .toBe("fixture>");
+  const header = terminal.locator(".tile-title");
+  const menu = header.getByRole("button", { name: "Tile 1 menu", exact: true });
+  const file = await themeManifest(path.join(home, ".foom/config/themes"), "bevel");
+  const { interfaceThemes } = require("../../build/shared/interface-themes.js");
+  const shadow = (width) =>
+    new RegExp(`${width}px ${width}px 0px 0px inset,.*-${width}px -${width}px 0px 0px inset`);
+  const headerPixels = () => header.screenshot({ animations: "disabled" });
+  const white = "rgb(255, 255, 255)";
+  const black = "rgb(0, 0, 0)";
+
+  for (const [base, bevel] of [
+    ["light", 1],
+    ["dark", 2],
+  ]) {
+    const light = base === "light";
+    const bg = light ? "#ffffff" : "#000000";
+    const surface = light ? "#f3f0fa" : "#0d0a17";
+    const area = {
+      bg,
+      surface,
+      gradient: {
+        angle: 176,
+        stops: light
+          ? [
+              ["#ffffff", 0],
+              ["#eee8fa", 50],
+              ["#faf7ff", 100],
+            ]
+          : [
+              ["#221633", 0],
+              ["#080410", 52],
+              ["#130d22", 100],
+            ],
+      },
+    };
+    const theme = {
+      ...interfaceThemes[`eclipse-${base}`],
+      name: "Bevel fixture",
+      version: 2,
+      areas: { "tile-headers": area, panels: area, "dialog-headers": area },
+    };
+    await writeFile(file, JSON.stringify(theme));
+    if (light) {
+      const settings = await openSettingsScreen(page, "appearance");
+      await chooseTheme(settings, theme.name);
+      await closeSettingsScreen(settings);
+    }
+    await expect(header).toHaveCSS("background-color", light ? white : black);
+    await expect(header).toHaveCSS("background-image", /linear-gradient\(176deg/);
+    await expect(header).toHaveCSS("box-shadow", "none");
+    const omitted = await headerPixels();
+
+    await writeFile(file, JSON.stringify({ ...theme, shape: { bevel: 0 } }));
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const { themes } = await window.desktop.setupState();
+          return themes.interface.find(({ id }) => id === "user:bevel")?.theme.shape?.bevel;
+        }),
+      )
+      .toBe(0);
+    await expect(header).toHaveCSS("box-shadow", "none");
+    assert.deepEqual(await headerPixels(), omitted, "Bevel 0 must match the omitted bevel");
+
+    await writeFile(file, JSON.stringify({ ...theme, shape: { bevel } }));
+    await expect(header).toHaveCSS("box-shadow", shadow(bevel));
+    await expect(terminal).toHaveCSS("box-shadow", "none");
+    await expect(page.locator(".board-top")).toHaveCSS("box-shadow", "none");
+    const backing = light ? "rgb(243, 240, 250)" : "rgb(13, 10, 23)";
+    for (const widget of [menu, header.locator(".tile-controls")])
+      await expect(widget).toHaveCSS("background-color", backing);
+    await expect(header.locator(".board-agent")).toHaveCSS("background-color", /^rgb\(/);
+    await expect
+      .poll(() =>
+        header
+          .locator(".tile-light-backing")
+          .evaluate((light) => getComputedStyle(light, "::before").backgroundColor),
+      )
+      .toBe(backing);
+    if (process.platform === "linux") {
+      assert.deepEqual(
+        await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]),
+        [1600, 1000, 2],
+      );
+      await page.screenshot({
+        path: evidencePath(`theme-wp1/bevel-${base}.png`),
+        animations: "disabled",
+        style: ".tile-location { display: none; }",
+      });
+    }
+
+    await menu.press("Enter");
+    const panel = page.locator(".row-menu.sidebar-panel");
+    await expect(panel).toHaveCSS("background-color", light ? white : black);
+    await expect(panel).toHaveCSS("background-image", /linear-gradient\(176deg/);
+    await expect(panel).toHaveCSS("box-shadow", shadow(bevel));
+    await expect(panel.locator(".panel-header")).toHaveCSS("box-shadow", shadow(bevel));
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+
+    // Exercise the trusted window through its actual bridge without granting consent.
+    await app.evaluate(
+      ({ BrowserWindow }, theme) => {
+        BrowserWindow.getAllWindows()
+          .find((window) => window.webContents.getURL() === "app://confirmation/confirmation.html")
+          .webContents.send("confirmation:render", {
+            id: "bevel-header",
+            title: "Bevel preview",
+            accept: "Continue",
+            presented: false,
+            theme,
+          });
+      },
+      { ...theme, shape: { bevel } },
+    );
+    await expect
+      .poll(() =>
+        dialog.evaluate(() => {
+          const header = document.querySelector(".dlg-head");
+          return header ? getComputedStyle(header).boxShadow : "";
+        }),
+      )
+      .toMatch(shadow(bevel));
+  }
+});
 
 test("theme artwork paints separate empty regions and tile headers with a narrow CSP", {
   timeout: deadline(45000),

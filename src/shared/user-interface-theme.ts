@@ -38,7 +38,14 @@ const inkNames = [
   "failed-ink",
   "highlight",
 ] as const;
-const gradientAreas = new Set(["sidebar", "board", "titlebar", "dialog-headers"]);
+const gradientAreas = new Set([
+  "sidebar",
+  "board",
+  "titlebar",
+  "tile-headers",
+  "panels",
+  "dialog-headers",
+]);
 
 function bounded(value: unknown, path: string, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max)
@@ -90,6 +97,7 @@ export const interfaceShapeBounds = {
   "panel-radius": 16,
   border: 2,
   shadow: 1,
+  bevel: 2,
 } as const;
 const colorNames = [...interfaceColorNames, ...interfaceHighlightNames];
 
@@ -369,7 +377,7 @@ export function parseUserInterfaceTheme(value: Record<string, unknown>): Interfa
     const shape = themeRecord(value["shape"], "$.shape");
     themeKeys(shape, [], "$.shape", Object.keys(interfaceShapeBounds));
     theme.shape = {};
-    for (const key of ["radius", "panel-radius", "border", "shadow"] as const) {
+    for (const key of ["radius", "panel-radius", "border", "shadow", "bevel"] as const) {
       if (!Object.hasOwn(shape, key)) continue;
       const number = shape[key];
       if (

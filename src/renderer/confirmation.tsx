@@ -365,6 +365,8 @@ export function ConfirmationCard({
         if (color) header.style.setProperty(`--${key}`, color);
         else header.style.removeProperty(`--${key}`);
       }
+      const bevel = request.theme.shape?.bevel;
+      header.style.setProperty("--shape-bevel", bevel ? `${String(bevel)}px` : "initial");
       header.style.backgroundImage = interfaceGradientCss(area?.gradient) ?? "";
       header.style.backgroundColor = area ? "var(--bg)" : "";
     }

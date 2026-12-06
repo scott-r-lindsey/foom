@@ -331,11 +331,11 @@ const validInterfaceTheme: Validator<InterfaceTheme> = shape({
     shape({
       sidebar: either(absent, themeArea(true)),
       tiles: either(absent, themeArea()),
-      panels: either(absent, themeArea()),
+      panels: either(absent, themeArea(true)),
       dialogs: either(absent, themeArea()),
       menus: either(absent, themeArea()),
       titlebar: either(absent, themeArea(true)),
-      "tile-headers": either(absent, themeArea()),
+      "tile-headers": either(absent, themeArea(true)),
       board: either(absent, themeArea(true)),
       badges: either(absent, themeArea()),
       wordmark: either(absent, themeArea()),
@@ -362,6 +362,7 @@ const validInterfaceTheme: Validator<InterfaceTheme> = shape({
       "panel-radius": range(0, 16),
       border: range(0, 2),
       shadow: range(0, 1),
+      bevel: range(0, 2),
     }),
   ),
 } satisfies Contract<InterfaceTheme>);
