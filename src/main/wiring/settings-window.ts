@@ -370,7 +370,7 @@ export async function buildSettingsWindow(
     };
     window.once("closed", finish);
     configDocument.abort();
-    confirmations.cancelOwnerActions();
+    confirmations.cancelOwnerActions(reload ? "owner-reloaded" : "cancelled");
     const proceed = async () => {
       if (wiring.pendingQuit) await wiring.pendingQuit;
       if (!available()) return;
@@ -472,7 +472,7 @@ export async function buildSettingsWindow(
       if (!transition) configDocument = new AbortController();
       editsRendererReady = false;
       editsFlush?.finish();
-      confirmations.cancelOwnerActions();
+      confirmations.cancelOwnerActions("owner-reloaded");
       owner.setup.cancelHostTrust();
     }
   });

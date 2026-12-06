@@ -69,6 +69,8 @@ import { buildWindow } from "./window";
 export let worktrees: WorktreeService;
 export let previewHosts: Map<number, PreviewHost>;
 
+const PREVIEW_SAVE_TIMEOUT_MS = 10_000;
+
 export function runApplication() {
   clearParentHooks(process.env);
   selectProfile(app);
@@ -580,6 +582,12 @@ export function runApplication() {
             { activate: true },
           );
           const outcome = await quitConfirmation;
+          if (outcome === "owner-reloaded") {
+            return {
+              owner,
+              detail: "Quit was cancelled because the window reloaded. Please try again.",
+            };
+          }
           if (outcome === "unavailable") return { owner, detail };
           if (outcome !== "accepted") return;
         } else {
@@ -627,10 +635,7 @@ export function runApplication() {
       const retry =
         "Terminals have stopped and new terminals cannot start. Please try quitting again.";
       detail = `Could not finish saving previews. ${retry}`;
-      for (const [id, host] of previewHosts) {
-        await host.dispose(true);
-        previewHosts.delete(id);
-      }
+      await savePreviewsForQuit();
       detail = `Could not finish shutdown. ${retry}`;
       // Terminals have stopped: revoke every hook credential and stop listening.
       await forgeRuntime.close();
@@ -670,6 +675,29 @@ export function runApplication() {
       quitConfirmation = undefined;
       quitPending = false;
       quitCommitted = terminalsStoppedForQuit;
+    }
+  }
+
+  async function savePreviewsForQuit(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        console.error(
+          "Preview registry save timed out during quit. Some previews may not be restored.",
+        );
+        resolve();
+      }, PREVIEW_SAVE_TIMEOUT_MS);
+    });
+    try {
+      const saves = Promise.all(
+        Array.from(previewHosts, async ([id, host]) => {
+          await host.dispose(true);
+          previewHosts.delete(id);
+        }),
+      );
+      await Promise.race([saves, deadline]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

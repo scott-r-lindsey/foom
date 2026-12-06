@@ -121,16 +121,16 @@ export class TrustedDialog {
     return this.admissions.size ? this.queue : undefined;
   }
   /** Revoke unanswered owner actions while the owner is closing or reloading. */
-  cancelOwnerActions(): void {
-    this.cancelQueued();
-    if (this.pluginFeed?.current()?.phase !== "running") this.finish(false, false, "cancelled");
+  cancelOwnerActions(outcome: "cancelled" | "owner-reloaded" = "cancelled"): void {
+    this.cancelAdmissions(outcome);
+    if (this.pluginFeed?.current()?.phase !== "running") this.finish(false, false, outcome);
   }
   private readonly cancelQueued = () => {
     this.cancelAdmissions("cancelled");
   };
   private cancelAdmissions(outcome: DialogOutcome): void {
     for (const admission of this.admissions)
-      if (!admission.active) {
+      if (!admission.active && !admission.controller.signal.aborted) {
         admission.outcome = outcome;
         admission.controller.abort();
       }
@@ -139,7 +139,7 @@ export class TrustedDialog {
     isMainFrame,
     isSameDocument,
   }: Event<WebContentsDidStartNavigationEventParams>) => {
-    if (isMainFrame && !isSameDocument) this.cancelQueued();
+    if (isMainFrame && !isSameDocument) this.cancelAdmissions("owner-reloaded");
   };
   private readonly answer = (event: IpcMainEvent, id: unknown, accepted: unknown) => {
     const contents = this.window?.webContents;

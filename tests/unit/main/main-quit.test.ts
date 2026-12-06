@@ -77,6 +77,24 @@ test("retrying quit dismisses the unavailable-confirmation error without waiting
   expect(mock.terminals.shutdown).toHaveBeenCalledOnce();
 });
 
+test("a reload cancellation reports that quit ended and leaves terminals running", async () => {
+  mock.terminals.runningCount = 1;
+  mock.message.mockResolvedValueOnce({ response: 0, outcome: "owner-reloaded" });
+  await start();
+  quitting();
+  await vi.waitFor(() => {
+    expect(mock.quitError).toHaveBeenCalledExactlyOnceWith(
+      mock.instances[0],
+      expect.objectContaining({
+        detail: "Quit was cancelled because the window reloaded. Please try again.",
+      }),
+    );
+  });
+  expect(mock.workspace.prepareQuit).not.toHaveBeenCalled();
+  expect(mock.terminals.shutdown).not.toHaveBeenCalled();
+  expect(mock.quit).not.toHaveBeenCalled();
+});
+
 test("confirmed quit waits for termination, suppresses duplicate requests, then destroys the board", async () => {
   vi.spyOn(process, "platform", "get").mockReturnValue("linux");
   mock.terminals.runningCount = 2;
@@ -507,6 +525,33 @@ test("quit retries preview persistence without repeating terminal shutdown or se
     expect(mock.quit).toHaveBeenCalledOnce();
   });
   expect(host.dispose.mock.calls).toEqual([[true], [true]]);
+  expect(mock.workspace.prepareQuit).toHaveBeenCalledOnce();
   expect(mock.terminals.shutdown).toHaveBeenCalledOnce();
   expect(mock.workspace.dispose).toHaveBeenCalledOnce();
+});
+
+test("quit reports a stalled final preview save and finishes after the deadline", async () => {
+  const warning = "Preview registry save timed out during quit. Some previews may not be restored.";
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  await start();
+  mock.terminals.runningCount = 1;
+  mock.message.mockResolvedValueOnce({ response: 1 });
+  const host = previewMock.hosts.at(-1);
+  if (!host) throw new Error("Missing preview host");
+  host.dispose.mockReturnValueOnce(new Promise<void>(() => {}));
+  vi.useFakeTimers();
+  try {
+    quitting();
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(host.dispose).toHaveBeenCalledExactlyOnceWith(true);
+    expect(mock.terminals.shutdown).toHaveBeenCalledBefore(host.dispose);
+    expect(mock.quit).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalledWith(warning);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(log).toHaveBeenCalledWith(warning);
+    expect(mock.workspace.dispose).toHaveBeenCalledOnce();
+    expect(mock.quit).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });

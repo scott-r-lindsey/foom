@@ -257,7 +257,9 @@ before hidden page loading. Signal abort, owner close, shutdown disposal or rend
 loss cancels the relevant queued caller; no cancellation grants another request.
 Each orchestrator operation retains its abort signal through execution, so completion
 or revocation withdraws its row. Late replies from an older native generation cannot
-answer or cancel a replacement.
+answer or cancel a replacement. If owner navigation cancels a pending quit
+confirmation, main reports the cancellation and requires a new quit request.
+Settings revokes unanswered decisions on reload even if already presented.
 
 Main supplies the current
 resolved theme and content, and gives each request a new ID. Content carries a glyph,

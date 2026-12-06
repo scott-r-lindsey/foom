@@ -65,6 +65,11 @@ for another quit request. A failure after terminal shutdown explains that new
 terminals cannot start. Retrying resumes teardown from that point and preserves
 the session snapshot saved before terminals stopped.
 
+After terminal shutdown, final preview registry saves share a ten-second deadline.
+If the deadline expires, main logs that some previews may not be restored and
+continues quitting. A write that rejects before the deadline still uses the quit
+retry path.
+
 ## Windows installer callbacks
 
 Packaged Windows launches handle Squirrel install/update/uninstall/obsolete

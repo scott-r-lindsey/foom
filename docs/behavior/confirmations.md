@@ -25,7 +25,10 @@ worktree lists the exact uncommitted status from Git and offers **Cancel** and
 its status light and location, then **Cancel** and **Stop all and quit**. A restore
 already starting can also require confirmation. Cancel is focused initially. If
 the quit confirmation cannot be shown, Foom leaves the terminals running so you
-can try quitting again. If a window is available, it displays an error. On macOS,
+can try quitting again. If a window is available, it displays an error.
+Reloading Settings while it owns an unanswered quit confirmation cancels quit.
+Foom tells you it cancelled and leaves terminals running.
+On macOS,
 clicking an inactive trusted dialog activates it and
 delivers that same click to the control under the pointer. The board accepts
 activating clicks too; while blocked by a trusted dialog, its clicks only recover
