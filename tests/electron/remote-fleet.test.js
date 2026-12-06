@@ -1,3 +1,4 @@
+const { remoteFixturePrompt } = require("./agent-isolation.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const { spawn, spawnSync } = require("node:child_process");
@@ -158,7 +159,7 @@ notify.end(JSON.stringify({session_id:'fleet-parent-conversation',hook_event_nam
   const shell = path.join(remoteBin, "fixture-shell");
   await writeFile(
     shell,
-    '#!/bin/sh\nif [ "$1" = "-ilc" ]; then printf "\\000FOOM_PATH\\000%s\\000" "$PATH"; exit 0; fi\nexec /bin/sh -i\n',
+    `#!/bin/sh\nif [ "$1" = "-ilc" ]; then printf "\\000FOOM_PATH\\000%s\\000" "$PATH"; exit 0; fi\n${remoteFixturePrompt}\n`,
     { mode: 0o700 },
   );
   const attentionCase = agents.length === 1 && agents[0] === "codex" && !restart && !reviewLoop;

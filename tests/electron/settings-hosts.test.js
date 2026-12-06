@@ -3057,6 +3057,20 @@ async function verifyGitReloadAfterSnapshotFailure(context, reopen) {
     await expect(gitRow()).toContainText("Not found");
     await expect(reload()).toBeDisabled();
   }
+  await expect
+    .poll(() =>
+      app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL()),
+    )
+    .toBe(page.url());
+  await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
+  const disclosure = card().locator(".host-expand");
+  // Set the explicit disclosure preference while the missing Git row still
+  // keeps the reopened card expanded. A ready checklist can auto-collapse it.
+  await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+  await disclosure.press("Space");
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+  await disclosure.press("Space");
+  await expect(disclosure).toHaveAttribute("aria-expanded", "true");
   await app.evaluate(({ app }) => {
     const load = process
       .getBuiltinModule("node:module")
@@ -3069,9 +3083,13 @@ async function verifyGitReloadAfterSnapshotFailure(context, reopen) {
     Hosts.prototype.prepareView = async () => {
       throw new Error("Fixture Hosts snapshot failure");
     };
+    // The live view may already have started a successful read before the stub
+    // was installed. Publish a new revision while the Git reply is still held.
+    load("./build/main/data/view-changes.js").viewChanges.publish("hosts");
   });
   const loadError = page.getByText("Unable to load hosts", { exact: true });
   try {
+    await expect(loadError).toBeVisible();
     await updateScenario(installed);
     const { git, revision } = await page.evaluate(async () => {
       const reply = await window.desktop.hosts({ action: "list" });
@@ -3086,21 +3104,6 @@ async function verifyGitReloadAfterSnapshotFailure(context, reopen) {
   } finally {
     await app.evaluate(() => globalThis.restoreFixtureHostsView());
   }
-  await expect
-    .poll(() =>
-      app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL()),
-    )
-    .toBe(page.url());
-  await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
-  // A snapshot error can paint before the resumed list command settles.
-  await expect(reload()).toBeEnabled();
-  const disclosure = card().locator(".host-expand");
-  await expect(disclosure).toHaveAttribute("aria-expanded", "true");
-  // Exercise the disclosure through its native keyboard activation. The
-  // changing checklist can move the button between pointer down and up.
-  await disclosure.press("Space");
-  await expect(disclosure).toHaveAttribute("aria-expanded", "false");
-  await disclosure.press("Space");
   await expect(disclosure).toHaveAttribute("aria-expanded", "true");
   await expect(loadError).toBeVisible();
   await expect(reload()).toBeEnabled();

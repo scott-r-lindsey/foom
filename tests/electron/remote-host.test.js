@@ -1,3 +1,4 @@
+const { remoteFixturePrompt } = require("./agent-isolation.js");
 const { colorQueryFixture, oscColor } = require("./color-query-fixture.js");
 const { evidencePath } = require("../helpers/evidence.js");
 const { test } = require("./test-shard.js");
@@ -1488,7 +1489,7 @@ require('node:fs').appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify({
     shell,
     `#!/bin/sh
 if [ -t 0 ]; then "${colorProbe}"; fi
-exec /bin/sh -i
+${remoteFixturePrompt}
 `,
     { mode: 0o700 },
   );

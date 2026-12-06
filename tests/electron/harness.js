@@ -568,7 +568,7 @@ function fixtureCleanup(context) {
           assert.equal(
             await readFile(log, "utf8"),
             "",
-            "Test attempted to run an agent outside its fixtures",
+            "Electron test requested a non-fixture process",
           );
         } catch (error) {
           failures.push(error);
@@ -767,9 +767,9 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
   const isolation = await mkdtemp(path.join(tmpdir(), "foom-agent-isolation-"));
   removeAfterApps(context, isolation);
   const isolated = await isolatedEnvironment(isolation, options.env?.PATH);
-  const probeLog = path.join(isolation, "forbidden-agent-probes.log");
-  await writeFile(probeLog, "");
-  cleanup.probeLogs.push(probeLog);
+  const isolationLog = path.join(isolation, "process-isolation.log");
+  await writeFile(isolationLog, "");
+  cleanup.probeLogs.push(isolationLog);
   cleanup.audit.forbidAgentsOutside(cleanup.directories);
   if (options.home) {
     // Electron resolves home from native OS APIs on macOS/Windows, not HOME.
@@ -791,16 +791,15 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
       [
         'const { app } = require("electron");',
         `require(${JSON.stringify(path.join(__dirname, "board-startup.js"))}).recordBoardStartup(require("electron"), ${traceStartup});`,
-        `require(${JSON.stringify(path.join(__dirname, "agent-isolation.js"))}).guardAgentProbes(${JSON.stringify([...cleanup.directories])}, ${JSON.stringify(probeLog)});`,
-        ...(process.platform === "win32"
-          ? [
-              `require(${JSON.stringify(path.join(__dirname, "agent-isolation.js"))}).installPowerShellPrompt(${JSON.stringify(entry)});`,
-            ]
-          : [
-              'const os = require("node:os");',
-              "const userInfo = os.userInfo;",
-              `os.userInfo = (...args) => ({ ...userInfo(...args), shell: ${JSON.stringify(isolated.SHELL)} });`,
-            ]),
+        `const isolation = require(${JSON.stringify(path.join(__dirname, "agent-isolation.js"))});`,
+        `isolation.guardAgentProbes(${JSON.stringify([...cleanup.directories])}, ${JSON.stringify(isolationLog)});`,
+        'const os = require("node:os");',
+        "const userInfo = os.userInfo;",
+        `os.userInfo = (...args) => ({ ...userInfo(...args), username: "fixture", homedir: ${JSON.stringify(options.home)}, shell: ${JSON.stringify(isolated.SHELL ?? null)} });`,
+        `app.setPath("home", ${JSON.stringify(options.home)});`,
+        `app.setPath("sessionData", ${JSON.stringify(sessionData)});`,
+        `app.setAppPath(${JSON.stringify(entry)});`,
+        `isolation.guardFixtureShells(${JSON.stringify(entry)}, ${JSON.stringify(isolated.SHELL)}, ${JSON.stringify(isolationLog)});`,
         ...(options.trackSidebarReads
           ? [
               `const workspaceModule = require(${JSON.stringify(path.join(entry, "build/main/workspace/workspace.js"))});`,
@@ -826,9 +825,6 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
               `waitingProbeWorkspace.Workspace = class extends ProductionWorkspace { constructor(deps) { super({ ...deps, probeWaitingMs: ${JSON.stringify(options.probeWaitingMs)} }); } };`,
             ]),
         `require(${JSON.stringify(path.join(entry, "build/main/setup/local-host.js"))}).localResources = async () => (${JSON.stringify(options.hostResources ?? { cores: 64, load: [0, 0, 0], memoryTotal: 256 * 1024 ** 3, memoryAvailable: 128 * 1024 ** 3 })});`,
-        `app.setPath("home", ${JSON.stringify(options.home)});`,
-        `app.setPath("sessionData", ${JSON.stringify(sessionData)});`,
-        `app.setAppPath(${JSON.stringify(entry)});`,
         ...(options.restoreFixture
           ? [
               `require(${JSON.stringify(path.join(__dirname, "restore-fixture.js"))}).install(${JSON.stringify(entry)}, ${JSON.stringify(options.restoreFixture)});`,
@@ -847,9 +843,14 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
   const { env } = electronLaunch({
     env: {
       ...fixtureEnvironment(),
+      ...options.env,
       HOME: options.home,
       USERPROFILE: options.home,
-      ...options.env,
+      USER: "fixture",
+      USERNAME: "fixture",
+      LOGNAME: "fixture",
+      HOSTNAME: "fixture-host",
+      COMPUTERNAME: "fixture-host",
       ...isolated,
     },
     args: [],

@@ -1,7 +1,9 @@
 const { test } = require("./test-shard.js");
+const { fixturePrompt, fixtureShellSpec } = require("./agent-isolation.js");
+const { expect } = require("./test-policy.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { mkdtemp, realpath } = require("node:fs/promises");
+const { mkdtemp, realpath, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { clearTimeout: nativeClearTimeout } = require("node:timers");
 const { captureTimers } = require("./main-timer-fixture.js");
@@ -14,6 +16,55 @@ const {
   removeAfterApps,
   fixtureCleanup,
 } = require("./harness.js");
+
+test("Electron fixture shells refuse unisolated interactive PTYs", () => {
+  const shell = "/fixture/bash";
+  const integrated = { command: shell, args: ["-l"], shellIntegration: true };
+  const error = /Non-fixture shell requested/;
+  assert.equal(fixtureShellSpec(integrated, shell, "linux"), integrated);
+  assert.throws(
+    () => fixtureShellSpec({ ...integrated, command: "/bin/bash" }, shell, "linux"),
+    error,
+  );
+  assert.throws(
+    () => fixtureShellSpec({ command: "/bin/zsh", args: ["-i"] }, shell, "darwin"),
+    error,
+  );
+  assert.throws(
+    () => fixtureShellSpec({ command: "powershell.exe", args: ["-NoLogo"] }, undefined, "win32"),
+    error,
+  );
+  const windows = fixtureShellSpec(
+    { ...integrated, command: "powershell.exe", args: ["-NoLogo"] },
+    undefined,
+    "win32",
+  );
+  assert.deepEqual(windows.args, [
+    "-NoLogo",
+    "-NoProfile",
+    "-NoExit",
+    "-Command",
+    "function global:prompt { 'f> ' }",
+  ]);
+});
+
+test("Electron fixture shell renders its prompt without running startup files", {
+  skip: process.platform === "win32",
+}, async (context) => {
+  const home = await mkdtemp(path.join(tmpdir(), "foom-startup-fixture-"));
+  removeAfterApps(context, home);
+  for (const name of [".bash_profile", ".bashrc", ".profile"])
+    await writeFile(path.join(home, name), "printf 'UNEXPECTED_STARTUP\\n'\n");
+  const app = await launchApp(context, {
+    fixture: "running-shell",
+    home,
+    env: { BASH_ENV: path.join(home, ".bashrc"), ENV: path.join(home, ".profile") },
+  });
+  const page = await boardPage(app);
+  const rows = page.locator(".xterm-rows");
+  await expect(rows).toContainText(fixturePrompt);
+  await expect(rows).not.toContainText("UNEXPECTED_STARTUP");
+});
 
 test("captured main timers honor native cancellation", () => {
   const timers = new Map();

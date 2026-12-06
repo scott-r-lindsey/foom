@@ -69,7 +69,7 @@ test("terminal links open and copy complete targets with trusted confirmation, w
       .find((win) => win.webContents.getURL() === "app://bundle/index.html")
       .setSize(1400, 1000);
   });
-  const command = `${process.platform === "win32" ? "& " : ""}"${process.execPath}" "${program}"`;
+  const command = `node "${program}"`;
   await page.keyboard.type(command);
   await page.keyboard.press("Enter");
   await expect(page.locator(".xterm-rows")).toContainText("LINK_FIXTURE_READY");
