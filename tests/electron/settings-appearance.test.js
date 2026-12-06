@@ -1980,6 +1980,46 @@ async function useThemeFixturePrompt(app, prompt) {
   }, prompt);
 }
 
+test("status chips have readable opaque backings over vivid panel gradients", async (context) => {
+  const home = await mkdtemp(path.join(tmpdir(), "foom-panel-gradient-"));
+  removeAfterApps(context, home);
+  const { interfaceThemes } = require("../../build/shared/interface-themes.js");
+  const theme = {
+    ...interfaceThemes["eclipse-dark"],
+    version: 2,
+    name: "Vivid panel gradient",
+    areas: {
+      panels: {
+        bg: "#05040a",
+        gradient: {
+          angle: 90,
+          stops: [
+            ["#211532", 0],
+            ["#221633", 100],
+          ],
+        },
+      },
+    },
+  };
+  const file = await themeManifest(path.join(home, ".foom/config/themes"), "panel-gradient");
+  await writeFile(file, JSON.stringify(theme));
+  const app = await launchApp(context, { fixture: "empty-board", home });
+  const page = await boardPage(app);
+  await page.emulateMedia({ contrast: "no-preference" });
+  const settings = await openSettingsScreen(page, "appearance");
+  await chooseTheme(settings, theme.name);
+  await closeSettingsScreen(settings);
+
+  await page.getByRole("treeitem", { name: "Home shell", exact: true }).hover();
+  const panel = page.getByRole("dialog", { name: /details and commands/ });
+  await expect(panel).toHaveCSS("background-image", /linear-gradient\(90deg/);
+  await expect(panel).toHaveCSS("--panel-tint", "1");
+  const chip = panel.locator('.panel-chip[data-tone="working"]');
+  await expect(chip).toHaveText("0 running");
+  await expect(chip).toHaveCSS("color", "rgb(155, 107, 255)");
+  await expect(chip).toHaveCSS("background-color", "rgb(13, 10, 23)");
+});
+
 test("tile and panel gradients preserve opaque controls and render bevels in light and dark", {
   timeout: deadline(45000),
 }, async (context) => {
@@ -2074,6 +2114,14 @@ test("tile and panel gradients preserve opaque controls and render bevels in lig
     const backing = light ? "rgb(243, 240, 250)" : "rgb(13, 10, 23)";
     for (const widget of [menu, header.locator(".tile-controls")])
       await expect(widget).toHaveCSS("background-color", backing);
+    if (bevel === 2) {
+      await menu.focus();
+      await page.keyboard.press("Tab");
+      const control = header.getByRole("button", { name: "Maximize tile", exact: true });
+      await expect(control).toBeFocused();
+      await expect(control).toHaveCSS("outline-width", "2px");
+      await expect(control).toHaveCSS("outline-offset", "-2px");
+    }
     await expect(header.locator(".board-agent")).toHaveCSS("background-color", /^rgb\(/);
     await expect
       .poll(() =>

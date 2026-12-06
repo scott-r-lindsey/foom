@@ -44,7 +44,7 @@ test("generated theme schema and parser agree on versioned structural examples",
       version: 2,
       areas: { panels: { bg: "#010101" } },
       states: { hover: "#123456" },
-      shape: { radius: 0, border: 2, shadow: 1 },
+      shape: { radius: 0, border: 2, shadow: 0.5, bevel: 2 },
     },
   ]) {
     expect(validate(value), JSON.stringify(validate.errors)).toBe(true);
@@ -89,6 +89,7 @@ test("generated theme schema and parser agree on versioned structural examples",
     { states: { other: "#123456" } },
     { shape: { radius: 13 } },
     { shape: { border: -1 } },
+    { shape: { bevel: 1.5 } },
     { colors: { ...base.colors, highlight: "#ffffff" } },
     { extra: 1 },
   ]) {

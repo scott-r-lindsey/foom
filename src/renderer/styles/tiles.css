@@ -89,6 +89,9 @@
   gap: 4px;
   min-width: 0;
 }
+.tile-title button:focus-visible {
+  outline-offset: calc(-1 * var(--shape-bevel, 0px));
+}
 .tile-heading-content,
 .tile-identity {
   display: flex;

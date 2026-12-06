@@ -236,7 +236,7 @@ const validInterfaceTheme: Validator<InterfaceTheme> = shape({
       "panel-radius": range(0, 16),
       border: range(0, 2),
       shadow: range(0, 1),
-      bevel: range(0, 2),
+      bevel: range(0, 2, true),
     }),
   ),
 } satisfies Contract<InterfaceTheme>);

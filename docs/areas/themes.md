@@ -102,7 +102,7 @@ the wordmark popup and the shared Theme/Colors menus. The transparent wordmark t
 at each root from its effective palette. State colors override selected, hover,
 focus and scrollbar colors; omitted values retain existing derivations. Shape
 supports radius 0–12 px, panel-radius 0–16 px, border 0–2 px and shadow 0–1.
-Optional `shape.bevel` sets the width of inset edges from 0–2 px. The top and
+Optional `shape.bevel` sets the width of inset edges to 0, 1 or 2 px. The top and
 left edges lighten the area's surface color, and the bottom and right edges
 darken it. Bevels apply to occupied tile headers, panels and dialog headers.
 Omitting bevel or setting it to 0 preserves the existing paint and geometry.
@@ -214,7 +214,8 @@ content, reject it with the fixed `gradient-not-allowed` reason. Foom constructs
 `in srgb`; no CSS, URLs, file names or fonts from files are accepted. The solid
 palette still derives raised, selected and hover colors. Tile header gradients
 use the same paint when focused or arriving. Status lights, badges, tile menu
-triggers and tile controls use solid backings over the gradient.
+triggers and tile controls use solid backings over the gradient. Status chips
+over panel gradients use the effective solid surface.
 
 Every stop must contrast at least 4.5:1 with each effective ink (ink, muted, accent,
 highlight and the three status inks). In addition, every adjacent segment is checked
@@ -222,7 +223,10 @@ at 256 evenly spaced points, including its endpoints, with unrounded sRGB channe
 interpolation and WCAG luminance. Stop checks and same-side luminance alone are
 insufficient: red `#ff0000` to green `#009400` both exceed 5.2:1 on black but the
 interior falls below 3:1. Such gradients, and straddling gradients, reject the whole
-edit and preserve the last good theme. This corrects the original issue's guarantee.
+edit and preserve the last good theme. Tile-header focus outlines must contrast
+at least 3:1 against every sample. Bevels move the outlines inward, so the focus
+color must also meet 3:1 against the solid tile-header surface when a gradient
+and bevel are both present.
 
 The existing preload projections validate and copy these bounded data fields on
 existing channels. No capabilities, channels, runtime imports, CSP or asset

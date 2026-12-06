@@ -38,6 +38,7 @@ test.each([
   [{ shape: { shadow: 1.1 } }, "$.shape.shadow", "invalid-value"],
   [{ shape: { shadow: "1" } }, "$.shape.shadow", "invalid-value"],
   [{ shape: { bevel: -1 } }, "$.shape.bevel", "invalid-value"],
+  [{ shape: { bevel: 1.5 } }, "$.shape.bevel", "invalid-value"],
   [{ shape: { bevel: 2.1 } }, "$.shape.bevel", "invalid-value"],
   [{ shape: { bevel: "1px" } }, "$.shape.bevel", "invalid-value"],
   [{ shape: { other: 1 } }, "$.shape", "unknown-key"],
@@ -358,6 +359,62 @@ test.each(["sidebar", "tile-headers", "panels"])(
     }
   },
 );
+
+test("tile-header gradients check explicit focus contrast at stops and between them", () => {
+  const bg = "#ffffff";
+  const colors = {
+    ...interfaceThemes["eclipse-light"].colors,
+    ink: "#000000",
+    muted: "#000000",
+    accent: "#000000",
+    highlight: "#000000",
+    "highlight-deep": "#000000",
+    "attention-ink": "#000000",
+    "done-ink": "#000000",
+    "failed-ink": "#000000",
+  };
+  const stops: [string, number][] = [
+    ["#ff8888", 0],
+    ["#00c800", 100],
+  ];
+  const value = (focus: string, colorsAtStops = stops) => ({
+    ...theme(),
+    base: "light",
+    colors,
+    states: { focus },
+    areas: { "tile-headers": { bg, gradient: { angle: 0, stops: colorsAtStops } } },
+  });
+  expect(() => parse(value("#333333"))).not.toThrow();
+  expect(() => parse(value("#ff8888"))).toThrow(
+    expect.objectContaining({ path: "$.areas.tile-headers.gradient.stops[0]", reason: "contrast" }),
+  );
+  for (const [color] of stops)
+    expect(() =>
+      parse(
+        value("#555555", [
+          [color, 0],
+          [color, 100],
+        ]),
+      ),
+    ).not.toThrow();
+  expect(() => parse(value("#555555"))).toThrow(
+    expect.objectContaining({ path: "$.areas.tile-headers.gradient", reason: "contrast" }),
+  );
+});
+
+test("beveled tile-header gradients check focus contrast on the control surface", () => {
+  const value = {
+    ...theme(),
+    states: { focus: "#606060" },
+    areas: {
+      "tile-headers": { bg: "#000000", surface: "#211532", gradient: darkGradient },
+    },
+  };
+  expect(() => parse(value)).not.toThrow();
+  expect(() => parse({ ...value, shape: { bevel: 2 } })).toThrow(
+    expect.objectContaining({ path: "$.areas.tile-headers.surface", reason: "contrast" }),
+  );
+});
 
 test("gradient stops and local scrollbars participate in warnings and approval pair comparisons", () => {
   const value = {

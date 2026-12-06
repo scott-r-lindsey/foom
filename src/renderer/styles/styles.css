@@ -54,7 +54,8 @@
 :root[data-theme-gradients~="panels"] .sidebar-panel .row-menu-items {
   background-image: none;
 }
-:root[data-theme-gradients~="panels"] .sidebar-panel .panel-kind {
+:root[data-theme-gradients~="panels"] .sidebar-panel :is(.panel-kind, .panel-chip),
+:root[data-theme-gradients~="dialog-headers"] .panel-header :is(.panel-kind, .panel-chip) {
   background: var(--surface);
 }
 :root[data-theme-areas~="dialog-headers"]
