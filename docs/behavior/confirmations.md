@@ -22,8 +22,11 @@ User-action decisions with content use a separate trusted Foom window. Agent and
 background approvals instead use the shared queue described below. Removing a dirty
 worktree lists the exact uncommitted status from Git and offers **Cancel** and
 **Discard N changes and remove**. Quitting with live terminals lists each session,
-its status light and location, then **Cancel** and **Stop all and quit**. Cancel is
-focused initially. On macOS, clicking an inactive trusted dialog activates it and
+its status light and location, then **Cancel** and **Stop all and quit**. A restore
+already starting can also require confirmation. Cancel is focused initially. If
+the quit confirmation cannot be shown, Foom leaves the terminals running so you
+can try quitting again. If a window is available, it displays an error. On macOS,
+clicking an inactive trusted dialog activates it and
 delivers that same click to the control under the pointer. The board accepts
 activating clicks too; while blocked by a trusted dialog, its clicks only recover
 the dialog as before. Click-again confirmations still require at least 300 ms.

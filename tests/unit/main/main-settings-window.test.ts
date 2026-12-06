@@ -780,9 +780,12 @@ test("a failed recipe stop leaves Settings open and the same owner can retry", a
   const close = ownerEvent("close");
   close(event);
   await vi.waitFor(() => {
-    expect(mock.errorBox).toHaveBeenCalledWith(
-      "Unable to close window",
-      "Could not stop a Settings repair. Please try again.",
+    expect(mock.quitError).toHaveBeenCalledWith(
+      mock.instances[1],
+      expect.objectContaining({
+        message: "Unable to close window",
+        detail: "Could not stop a Settings repair. Please try again.",
+      }),
     );
   });
   expect(mock.window.destroy).not.toHaveBeenCalled();

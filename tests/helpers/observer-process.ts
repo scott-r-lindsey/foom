@@ -2,7 +2,13 @@ import { execFile } from "node:child_process";
 import { resolve } from "node:path";
 import { nativeDeadline } from "./native-test-policy";
 
-type ObserverResult = { stdout: string; stderr: string; elapsed: number; observedElapsed: number };
+type ObserverResult = {
+  stdout: string;
+  stderr: string;
+  elapsed: number;
+  observedElapsed: number;
+  scriptElapsed: number;
+};
 
 export function windowsObserver(
   cwd: string,
@@ -58,7 +64,11 @@ export function windowsObserver(
           !("observedElapsed" in value) ||
           typeof value.observedElapsed !== "number" ||
           !Number.isFinite(value.observedElapsed) ||
-          value.observedElapsed < 0
+          value.observedElapsed < 0 ||
+          !("scriptElapsed" in value) ||
+          typeof value.scriptElapsed !== "number" ||
+          !Number.isFinite(value.scriptElapsed) ||
+          value.scriptElapsed < 0
         ) {
           throw new Error("Invalid observer supervisor result");
         }
@@ -67,6 +77,7 @@ export function windowsObserver(
           stderr: value.stderr,
           elapsed: value.elapsed,
           observedElapsed: value.observedElapsed,
+          scriptElapsed: value.scriptElapsed,
         });
       } catch (error) {
         reject(new Error("Invalid observer supervisor output", { cause: error }));

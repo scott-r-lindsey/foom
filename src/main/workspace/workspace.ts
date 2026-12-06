@@ -152,6 +152,12 @@ export class Workspace {
   ownsSession(id: string): boolean {
     return this.owner.ownsSession(id);
   }
+  get hasPendingRestores(): boolean {
+    return this.owner.sessions.hasPendingRestores;
+  }
+  pauseRestoresForQuit(): void {
+    this.owner.sessions.pauseRestoresForQuit();
+  }
   async prepareQuit(): Promise<void> {
     return this.owner.prepareQuit();
   }

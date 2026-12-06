@@ -1,3 +1,4 @@
+const { fixturePrompt } = require("./agent-isolation.js");
 const { sizeTileBoard } = require("./tile-fixture.js");
 const { evidencePath } = require("../helpers/evidence.js");
 const { test } = require("./test-shard.js");
@@ -174,7 +175,7 @@ test("live raw PTY writes after resize without a stale reflow suffix", async (co
   const id = (await page.evaluate(() => window.desktop.workspace())).terminals[0].id;
   await expect
     .poll(() => page.evaluate(async (id) => (await window.desktop.tail(id, 40)).join("\n"), id))
-    .toMatch(process.platform === "win32" ? /PS [\s\S]*>\s*$/ : /[$#>]\s*$/);
+    .toMatch(fixturePrompt);
   await liveRawResize(app, page, id, root);
 });
 
@@ -186,7 +187,7 @@ test("live Bash redraws a long prompt once and retains narrow command output aft
   const page = await boardPage(app);
   const id = (await page.evaluate(() => window.desktop.workspace())).terminals[0].id;
   const tail = () => page.evaluate(async (id) => window.desktop.tail(id, 40), id);
-  await expect.poll(async () => (await tail()).join("")).toMatch(/[$#>]\s*$/);
+  await expect.poll(async () => (await tail()).join("")).toMatch(fixturePrompt);
   await observeResize(app);
   await sizeTileBoard(app, page, 1500, 900);
   const cols = () => terminalColumns(app, id);
@@ -324,12 +325,11 @@ test("a new shell has a rendered blinking cursor after reusing an exited termina
   );
   assert.ok(hostPid);
   const previous = (await page.evaluate(() => window.desktop.workspace())).terminals[0];
-  const prompt = process.platform === "win32" ? /PS [\s\S]*>/ : /[$#%>]\s*$/;
   await expect
     .poll(() =>
       page.evaluate(async (id) => (await window.desktop.tail(id, 40)).join("\n"), previous.id),
     )
-    .toMatch(prompt);
+    .toMatch(fixturePrompt);
   const tile = page.locator(".terminal-tile");
   await tile.getByRole("button", { name: "Maximize tile", exact: true }).focus();
   await page.keyboard.press("Tab");
@@ -368,7 +368,7 @@ test("a new shell has a rendered blinking cursor after reusing an exited termina
     .poll(() =>
       page.evaluate(async (id) => (await window.desktop.tail(id, 40)).join("\n"), created.id),
     )
-    .toMatch(prompt);
+    .toMatch(fixturePrompt);
   assert.equal(
     await page.evaluate(
       () => window.cursorReuseElement === document.querySelector(".tile-terminal .xterm"),
@@ -450,9 +450,8 @@ test("fresh focused terminal cursor blinks and preserves application style on re
         },
       ]);
   };
-  const prompt = process.platform === "win32" ? /PS [\s\S]*>/ : /[$#%>]\s*$/;
   let id;
-  let expectedOutput = prompt;
+  let expectedOutput = fixturePrompt;
   let stage = "startup";
   try {
     await launchCheckoutShell(app, page);
@@ -464,10 +463,9 @@ test("fresh focused terminal cursor blinks and preserves application style on re
       .toBe(true);
     // Shell readiness belongs to the always-parsing host, not xterm's rAF paint.
     // A focused view can still have an unpainted cursor row on a cold CI display.
-    // Join physical rows so a wrapped PowerShell prompt remains one readiness signal.
     await expect
       .poll(async () => (await page.evaluate((id) => window.desktop.tail(id, 40), id)).join("\n"))
-      .toMatch(prompt);
+      .toMatch(fixturePrompt);
     await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
     await expectCursor(/xterm-cursor-block/, true, /blink_block_/);
 
@@ -605,9 +603,7 @@ test("terminal runs an interactive shell behind an isolated bridge", {
     const input = page.locator(".xterm-helper-textarea");
     // PTY creation and attachment precede shell startup. Wait for the initial
     // prompt before typing so startup cannot clear or consume the command.
-    await expect
-      .poll(() => page.locator(".xterm-rows").innerText())
-      .toMatch(process.platform === "win32" ? /PS [\s\S]*>/ : /[$#%>]\s*$/);
+    await expect.poll(() => page.locator(".xterm-rows").innerText()).toMatch(fixturePrompt);
     await input.focus();
     // IPC output can arrive while Chromium is between animation frames during startup.
     // Poll it from the test process rather than using waitForFunction's rAF default.
@@ -2485,7 +2481,7 @@ test("terminal context menu targets the clicked shell and preserves tracked righ
   await openA();
   await menu.getByRole("menuitem", { name: "Clear", exact: true }).click();
   await expect(shellA.locator(".xterm-rows")).not.toContainText("INPUT_READY");
-  await expect(shellB.locator(".xterm-rows")).toContainText(/[$#%>]/);
+  await expect(shellB.locator(".xterm-rows")).toContainText(fixturePrompt);
   await page.keyboard.type("m");
   await expect(shellA.locator(".xterm-rows")).toContainText("MOUSE_READY");
   await writeFile(marker, "");

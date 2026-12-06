@@ -1,3 +1,4 @@
+const { fixturePrompt } = require("./agent-isolation.js");
 const { codexFixture } = require("./agent-fixture.js");
 const { publishFixtureRecord } = require("./fixture-records.js");
 const { evidencePath } = require("../helpers/evidence.js");
@@ -381,7 +382,7 @@ test("footer config gear opens Settings and launches two independent docked Shel
       .poll(() =>
         page.evaluate(async (id) => (await window.desktop.tail(id, 40)).join("\n"), shell.id),
       )
-      .toMatch(process.platform === "win32" ? /PS [\s\S]*>/ : /[$#%>]\s*$/);
+      .toMatch(fixturePrompt);
   }
   await gear.click();
   await panel.getByRole("menuitem", { name: /^Settings/ }).click();
@@ -785,8 +786,14 @@ load(${JSON.stringify(terminalHost)});
           const fork = utilityProcess.fork.bind(utilityProcess);
           utilityProcess.fork = (file, ...args) =>
             fork(file === terminalHost ? entry : file, ...args);
-          dialog.showErrorBox = (title, detail) => {
-            globalThis.fixtureCloseError = { title, detail };
+          dialog.showMessageBox = (owner, { message, detail, signal }) => {
+            globalThis.fixtureCloseError = {
+              owner: owner.webContents.getURL(),
+              message,
+              detail,
+              abortable: Boolean(signal),
+            };
+            return Promise.resolve({ response: 0 });
           };
         },
         { entry, terminalHost },
@@ -816,8 +823,13 @@ load(${JSON.stringify(terminalHost)});
     if (throwFirst) {
       await closeOwner();
       await expect
-        .poll(() => app.evaluate(() => globalThis.fixtureCloseError?.title))
-        .toBe("Unable to close window");
+        .poll(() => app.evaluate(() => globalThis.fixtureCloseError))
+        .toEqual({
+          owner: page.url(),
+          message: "Unable to close window",
+          detail: "Could not stop a Settings repair. Please try again.",
+          abortable: true,
+        });
       assert.equal(await readFile(throwMarker, "utf8"), "threw");
       assert.equal(page.isClosed(), false);
       await expect(page.getByRole("dialog", { name: "Stopping Settings repairs" })).toHaveCount(0);
@@ -1015,7 +1027,18 @@ async function holdFixtureOwnerStop(app) {
     };
     globalThis.fixtureNativeErrors = [];
     dialog.showErrorBox = (title) => {
-      globalThis.fixtureNativeErrors.push(title);
+      globalThis.fixtureNativeErrors.push({ kind: "sync", title });
+    };
+    dialog.showMessageBox = (owner, { message, signal }) => {
+      globalThis.fixtureNativeErrors.push({
+        kind: "async",
+        title: message,
+        owner: owner.webContents.getURL(),
+      });
+      globalThis.fixtureOwnerErrorSignal = signal;
+      return new Promise((resolve) => {
+        signal?.addEventListener("abort", () => resolve({ response: 0 }), { once: true });
+      });
     };
   }, path.resolve("build/main/terminals/terminal-host-client.js"));
 }
@@ -1060,6 +1083,7 @@ for (const confirm of [false, true]) {
     const { app, cleanup } = await slowVendorFixture(context, 2500);
     await holdFixtureOwnerStop(app);
     const { page, closeOwner } = await openInstallerBoards(app);
+    const ownerUrl = page.url();
     await startSlowVendorInstaller(page);
     const failWhilePromptIsOpen = async () => {
       let prompt;
@@ -1086,13 +1110,16 @@ for (const confirm of [false, true]) {
       await prompt.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect
         .poll(() => app.evaluate(() => globalThis.fixtureNativeErrors))
-        .toEqual(["Unable to close window"]);
+        .toEqual([{ kind: "async", title: "Unable to close window", owner: ownerUrl }]);
       assert.equal(page.isClosed(), false);
-      const closed = page.waitForEvent("close");
-      await closeOwner();
-      await expect(stoppingDialog(page)).toBeVisible();
-      await stagingDuringCleanup(cleanup);
-      await closed;
+      await app.evaluate(({ app }) => app.quit());
+      const retry = await confirmationPage(app, /^Quit with /u);
+      assert.equal(await app.evaluate(() => globalThis.fixtureOwnerErrorSignal.aborted), true);
+      await quitAndWait(app, async () => {
+        await retry.getByRole("button", { name: "Stop all and quit" }).click();
+        await expect(stoppingDialog(page)).toBeVisible();
+        await stagingDuringCleanup(cleanup);
+      });
     }
     await assert.rejects(access(await readFile(cleanup, "utf8")), { code: "ENOENT" });
   });

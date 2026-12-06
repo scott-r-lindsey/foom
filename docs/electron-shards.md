@@ -1143,3 +1143,71 @@ step limit minus this setup allowance, leaving 25% of the full step for variatio
 The planner warns for every shard over its target, including with `--write`.
 The warnings describe the projected margin and do not change assignments or
 the CI gates. Compare projections with observed step wall times from passing runs.
+
+## Windows shard 5 timeout (#1479)
+
+Windows 5/6 hit its 840-second step limit on both the
+[PR base](https://github.com/scott-r-lindsey/foom/actions/runs/47338579365/job/145068800315)
+and the [prompt fixture PR](https://github.com/scott-r-lindsey/foom/actions/runs/47342948984/job/145084734083).
+The interrupted JUnit files contain no completed cases, but the console
+reports 75 and 76 passes, respectively, before cancellation. Their completed
+case times total 826.2 and 825.4 seconds. The earlier green JUnit reports from
+[47247055902](https://github.com/scott-r-lindsey/foom/actions/runs/47247055902)
+and [47204582385](https://github.com/scott-r-lindsey/foom/actions/runs/47204582385)
+record 650.5 and 773.1 seconds for the same assignment.
+
+The PR shard slowed across setup, body and teardown. The agent-only discovery
+case spent 22.0 seconds in setup versus 13.8 on the earlier green run and
+23.0 on the PR base. The median process-audit snapshot was 634 ms in the PR
+run, 451 ms on its base and 411 ms in the earlier green run. Terminal links
+passed in 24.3 seconds versus 12.9 in the earlier green run, with 4.5 seconds
+of the increase in setup. The logs report no prompt wait failure.
+
+The two green runs bracket the native forge transport merge (#1458).
+Across all six Windows shards, the median completed process snapshot was 524 ms
+before #1458, 429 ms after #1458, 527 ms after #1460, 453 ms after #1461 and
+441 ms in [PR run 47356532931](https://github.com/scott-r-lindsey/foom/actions/runs/47356532931).
+These medians exclude interrupted shards, whose JUnit reports lack diagnostics.
+The shard 5 console traces record medians of 411 ms in the green run and
+451 ms after #1461, with maxima of 5.8 and 14.9 seconds. Both green shard 5
+jobs used Windows image `20261123.321.1`. The
+[#1460 shard 5 job](https://github.com/scott-r-lindsey/foom/actions/runs/47259074241/job/144800434932),
+the #1461 shard 5 job and the affected PR jobs used `20261129.326.1`.
+The rollout coincides with the slowdown, and the different timings among
+jobs on the newer image leave the contribution of runner load unresolved.
+For the 52 shard 5 cases with fixture timings in both runs, total setup,
+body and teardown went from 264 / 257 / 109 seconds to 416 / 275 / 133
+seconds. Settings forge cards went from 6.3 to 39.6 seconds in setup, and
+the nested-theme case went from 3.8 to 36.3 seconds.
+
+The same cases on Windows 3/6 had these fixture times, in seconds, from the
+JUnit timing diagnostics and the fixture artifacts for the interrupted PR job.
+That job's median snapshot was 547 ms, versus 455 ms on the green run.
+
+| Case | Green after #1458 setup/body/teardown | After [#1460](https://github.com/scott-r-lindsey/foom/actions/runs/47259074241) | After #1461 | PR |
+| --- | ---: | ---: | ---: | ---: |
+| Markdown composition | 6.1 / 1.7 / 2.4 | 6.7 / 2.0 / 2.3 | 5.8 / 1.7 / 2.0 | 54.5 / 1.9 / 15.2 |
+| Markdown security | 5.8 / 2.0 / 1.9 | 6.0 / 2.2 / 2.1 | 4.9 / 1.5 / 1.7 | 42.4 / 5.4 / 11.0 |
+| Bundled manual search | 4.5 / 0.8 / 2.3 | 5.1 / 0.5 / 2.3 | 4.0 / 0.5 / 2.2 | 18.5 / 6.3 / 17.7 |
+
+The spikes shift between runs and shards, including cases with no PR tracking
+or fixture forge traffic. #1460 changed the POSIX fixture shell and two tests.
+#1461's waiter registration observes an existing forge read without starting
+one, and draft-check lookup requires a Foom PR sample. The fixture login shell,
+process audit and Git inventory watchers had no common Windows change across
+those merges. Snapshot delays before application launch provide direct evidence
+of runner-side stalls. The available reports cannot attribute the entire
+increase in setup and teardown to a single operation.
+
+Replaying the three proposed moves on green JUnit named-case durations reduces
+the slowest shard from 771.0 to 720.2 seconds before #1458, and increases it
+from 648.9 to 681.1 seconds after #1458. Keep the existing assignments because
+the moves shift the highest shard rather than improving both green replays.
+
+The [next draft run](https://github.com/scott-r-lindsey/foom/actions/runs/47370828927/job/145175817690)
+used the newer image and failed before the Windows Electron shards could run.
+The native preview containment test for a picker alias through `bare.git`
+clocked 5.27 seconds and exceeded its five-second test timeout. The same test
+passed in 0.62, 0.65, 0.53, and 0.49 seconds in the green, #1460, #1461, and
+earlier PR runs, respectively. The timeout log identifies the test but has no
+timing within its Git, junction, containment and watcher operations.

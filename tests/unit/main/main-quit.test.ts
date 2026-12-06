@@ -1,4 +1,4 @@
-import { mock, start, quitting } from "./main-fixture";
+import { mock, start, quitting, previewMock } from "./main-fixture";
 import { expect, test, vi } from "vitest";
 
 test("window close requests the same quit path without destroying the window", async () => {
@@ -33,6 +33,49 @@ test.each([1, 3])(
     expect(mock.message).toHaveBeenCalledTimes(2);
   },
 );
+
+test("retrying quit dismisses the unavailable-confirmation error without waiting for it", async () => {
+  mock.terminals.runningCount = 1;
+  const prompt = Promise.withResolvers<{ response: number }>();
+  mock.message.mockReturnValueOnce(prompt.promise).mockResolvedValueOnce({ response: 1 });
+  const alert = Promise.withResolvers<{ response: number }>();
+  mock.quitError.mockReturnValueOnce(alert.promise);
+  await start();
+  mock.window.isMinimized.mockReturnValue(true);
+  mock.window.isVisible.mockReturnValue(false);
+
+  expect(quitting().preventDefault).toHaveBeenCalledOnce();
+  expect(quitting().preventDefault).toHaveBeenCalledOnce();
+  expect(mock.message).toHaveBeenCalledOnce();
+  prompt.resolve({ response: -1 });
+  await vi.waitFor(() => {
+    expect(mock.quitError).toHaveBeenCalledOnce();
+  });
+  expect(mock.quitError.mock.calls[0]).toMatchObject([
+    mock.instances[0],
+    {
+      type: "error",
+      message: "Unable to quit Foom",
+      detail: "The quit confirmation could not be shown. Please try again.",
+    },
+  ]);
+  expect(mock.window.restore).toHaveBeenCalledBefore(mock.quitError);
+  expect(mock.window.show).toHaveBeenCalledBefore(mock.quitError);
+  expect(mock.terminals.shutdown).not.toHaveBeenCalled();
+  expect(mock.window.destroy).not.toHaveBeenCalled();
+  expect(mock.quit).not.toHaveBeenCalled();
+
+  const signal = mock.quitError.mock.calls[0]?.[1].signal;
+  expect(signal?.aborted).toBe(false);
+  quitting();
+  expect(signal?.aborted).toBe(true);
+  alert.resolve({ response: 0 });
+  await vi.waitFor(() => {
+    expect(mock.quit).toHaveBeenCalledOnce();
+  });
+  expect(mock.message).toHaveBeenCalledTimes(2);
+  expect(mock.terminals.shutdown).toHaveBeenCalledOnce();
+});
 
 test("confirmed quit waits for termination, suppresses duplicate requests, then destroys the board", async () => {
   vi.spyOn(process, "platform", "get").mockReturnValue("linux");
@@ -90,6 +133,16 @@ test("quits without a confirmation when no PTYs are running", async () => {
   expect(mock.terminals.shutdown).toHaveBeenCalledOnce();
 });
 
+test("a dispatched restore requires quit consent before its PTY is admitted", async () => {
+  mock.workspace.hasPendingRestores = true;
+  await start();
+  quitting();
+  expect(mock.message).toHaveBeenCalledWith(
+    expect.objectContaining({ title: "Quit while terminals are starting?" }),
+  );
+  expect(mock.terminals.shutdown).not.toHaveBeenCalled();
+});
+
 test.each(["success", "failure"])(
   "quit shows progress for a recipe awaiting registration and clears it after shutdown %s",
   async (outcome) => {
@@ -119,7 +172,7 @@ test.each(["success", "failure"])(
     } else shutdown.resolve(undefined);
     await vi.waitFor(() => {
       expect(status(false)).toHaveLength(1);
-      if (outcome === "failure") expect(mock.errorBox).toHaveBeenCalledOnce();
+      if (outcome === "failure") expect(mock.quitError).toHaveBeenCalledOnce();
       else expect(mock.quit).toHaveBeenCalledOnce();
     });
   },
@@ -168,24 +221,40 @@ test.each(["cancelled", "confirmed", "failed"] as const)(
       vi.spyOn(console, "error").mockImplementation(() => {});
       prompt.reject(new Error("quit prompt failed"));
       await vi.waitFor(() => {
-        expect(mock.errorBox).toHaveBeenCalledExactlyOnceWith(
-          "Unable to quit Foom",
-          "Could not stop all terminals. Please try again.",
+        expect(mock.quitError).toHaveBeenCalledExactlyOnceWith(
+          mock.instances[0],
+          expect.objectContaining({
+            message: "Unable to quit Foom",
+            detail: "The quit confirmation could not be shown. Please try again.",
+          }),
         );
       });
       expect(mock.terminals.shutdown).not.toHaveBeenCalled();
       return;
     }
 
+    const alert = Promise.withResolvers<{ response: number }>();
+    mock.quitError.mockImplementationOnce(() => {
+      // Simulate a new Quit delivered while the native error is opening.
+      quitting();
+      return alert.promise;
+    });
     prompt.resolve({ response: 0 });
     await vi.waitFor(() => {
-      expect(mock.errorBox).toHaveBeenCalledExactlyOnceWith(
-        "Unable to close window",
-        "Could not stop a Settings repair. Please try again.",
+      expect(mock.quitError).toHaveBeenCalledExactlyOnceWith(
+        mock.instances[0],
+        expect.objectContaining({
+          message: "Unable to close window",
+          detail: "Could not stop a Settings repair. Please try again.",
+        }),
       );
     });
+    expect(mock.errorBox).not.toHaveBeenCalled();
+    expect(mock.message).toHaveBeenCalledTimes(2);
+    expect(mock.quitError.mock.calls[0]?.[1].signal?.aborted).toBe(true);
     expect(mock.quit).not.toHaveBeenCalled();
     expect(mock.terminals.shutdown).not.toHaveBeenCalled();
+    alert.resolve({ response: 0 });
     mock.windowEvents.get("close")?.(close);
     await vi.waitFor(() => {
       expect(mock.window.close).toHaveBeenCalledOnce();
@@ -243,6 +312,8 @@ test.each(["dialog", "shutdown"])(
   async (failure) => {
     mock.terminals.runningCount = 1;
     const error = new Error("failed");
+    const alert = Promise.withResolvers<{ response: number }>();
+    mock.quitError.mockReturnValueOnce(alert.promise);
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     mock.message.mockResolvedValue({ response: 1 });
     if (failure === "dialog") mock.message.mockRejectedValueOnce(error);
@@ -250,11 +321,25 @@ test.each(["dialog", "shutdown"])(
     await start();
     quitting();
     await vi.waitFor(() => {
-      expect(mock.errorBox).toHaveBeenCalledOnce();
+      expect(mock.quitError).toHaveBeenCalledExactlyOnceWith(
+        mock.instances[0],
+        expect.objectContaining({
+          message: "Unable to quit Foom",
+          detail:
+            failure === "dialog"
+              ? "The quit confirmation could not be shown. Please try again."
+              : "Could not stop all terminals. Please try again.",
+        }),
+      );
     });
+    expect(mock.errorBox).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith("Unable to quit the application:", error);
     expect(mock.quit).not.toHaveBeenCalled();
+    const signal = mock.quitError.mock.calls[0]?.[1].signal;
+    expect(signal?.aborted).toBe(false);
     quitting();
+    expect(signal?.aborted).toBe(true);
+    alert.resolve({ response: 0 });
     await vi.waitFor(() => {
       expect(mock.quit).toHaveBeenCalledOnce();
     });
@@ -327,19 +412,101 @@ test("quit without a board reopens a parent for the running-session confirmation
 test("concurrent windowless quit requests share one parent and recover from a failed load", async () => {
   await start();
   mock.readyEvents.get("closed")?.();
+  mock.terminals.runningCount = 1;
   const error = new Error("Board failed to load");
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   mock.window.loadURL.mockRejectedValueOnce(error);
   quitting();
   quitting();
   await vi.waitFor(() => {
-    expect(mock.errorBox).toHaveBeenCalledOnce();
+    expect(log).toHaveBeenCalledWith("Unable to quit the application:", error);
   });
   expect(mock.instances).toHaveLength(2);
-  expect(log).toHaveBeenCalledWith("Unable to quit the application:", error);
+  expect(mock.errorBox).not.toHaveBeenCalled();
   expect(mock.terminals.shutdown).not.toHaveBeenCalled();
+  mock.message.mockResolvedValueOnce({ response: 1 });
   quitting();
   await vi.waitFor(() => {
     expect(mock.quit).toHaveBeenCalledOnce();
   });
+});
+
+test("windowless idle quit never loads a board", async () => {
+  vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+  await start();
+  mock.readyEvents.get("closed")?.();
+  mock.window.loadURL.mockImplementation(() => new Promise(() => {}));
+  quitting();
+  await vi.waitFor(() => {
+    expect(mock.quit).toHaveBeenCalledOnce();
+  });
+  expect(mock.instances).toHaveLength(1);
+  expect(mock.terminals.setLaunchBlocked).toHaveBeenCalledBefore(mock.terminals.shutdown);
+  expect(mock.workspace.pauseRestoresForQuit).toHaveBeenCalledBefore(mock.terminals.shutdown);
+});
+
+test.each(["board load", "preview registry"] as const)(
+  "windowless quit retries after a stalled %s",
+  async (stage) => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await start();
+    mock.readyEvents.get("closed")?.();
+    mock.terminals.runningCount = 1;
+    const stalled = Promise.withResolvers<undefined>();
+    (stage === "board load" ? mock.window.loadURL : previewMock.restore).mockReturnValueOnce(
+      stalled.promise,
+    );
+    vi.useFakeTimers();
+    try {
+      quitting();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(mock.window.destroy).toHaveBeenCalledOnce();
+      expect(mock.terminals.shutdown).not.toHaveBeenCalled();
+      expect(mock.message).not.toHaveBeenCalled();
+      expect(mock.quit).not.toHaveBeenCalled();
+      // The BrowserWindow mock leaves emitting closed up to the test.
+      mock.readyEvents.get("closed")?.();
+      quitting();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mock.message).toHaveBeenCalledOnce();
+      expect(mock.instances).toHaveLength(3);
+      const loads = mock.window.loadURL.mock.calls.length;
+      stalled.resolve(undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mock.window.loadURL).toHaveBeenCalledTimes(loads);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("quit retries preview persistence without repeating terminal shutdown or session saves", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await start();
+  const host = previewMock.hosts.at(-1);
+  if (!host) throw new Error("Missing preview host");
+  host.dispose.mockRejectedValueOnce(new Error("Preview registry write failed"));
+  quitting();
+  await vi.waitFor(() => {
+    expect(mock.quitError).toHaveBeenCalledExactlyOnceWith(
+      mock.instances[0],
+      expect.objectContaining({
+        message: "Unable to quit Foom",
+        detail:
+          "Could not finish saving previews. Terminals have stopped and new terminals cannot start. Please try quitting again.",
+      }),
+    );
+  });
+  expect(mock.terminals.shutdown).toHaveBeenCalledOnce();
+  expect(mock.workspace.dispose).not.toHaveBeenCalled();
+  expect(mock.quit).not.toHaveBeenCalled();
+
+  quitting();
+  await vi.waitFor(() => {
+    expect(mock.quit).toHaveBeenCalledOnce();
+  });
+  expect(host.dispose.mock.calls).toEqual([[true], [true]]);
+  expect(mock.terminals.shutdown).toHaveBeenCalledOnce();
+  expect(mock.workspace.dispose).toHaveBeenCalledOnce();
 });

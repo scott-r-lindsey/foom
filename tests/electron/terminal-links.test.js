@@ -1,3 +1,4 @@
+const { fixturePrompt } = require("./agent-isolation.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -291,7 +292,7 @@ test("terminal links open and copy complete targets with trusted confirmation, w
   const id = (await page.evaluate(() => window.desktop.workspace())).terminals[0].id;
   await expect
     .poll(() => page.evaluate(async (id) => (await window.desktop.tail(id, 5)).join("\n"), id))
-    .toMatch(/[$#%>]\s*$/);
+    .toMatch(fixturePrompt);
   // Exit starts asynchronous authoritative replay. Observe its parser ACK so
   // the subsequent gesture addresses the recovered screen, not the old overlay.
   await app.evaluate(({ app }, id) => {

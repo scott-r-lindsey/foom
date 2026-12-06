@@ -589,6 +589,9 @@ it("a legacy role restored at restart cannot opt into the new Resume disclosure"
   const workspace = createWorkspace(deps);
   await workspace.restore();
   await workspace.restartSaved();
+  expect(workspace.hasPendingRestores).toBe(false);
+  workspace.pauseRestoresForQuit();
+  workspace.cancelQuit();
   expect(workspace.orchestration.active(repo.path)).toBe("parent");
   await workspace.exited("parent", 0);
   launch.mockResolvedValueOnce({ id: "parent", attention: "evaluator" });

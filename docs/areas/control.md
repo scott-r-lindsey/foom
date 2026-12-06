@@ -55,6 +55,10 @@ Clean shutdown removes discovery; the instance check rejects stale metadata.
 Windows ACL setup/verification uses a fixed PowerShell program calling .NET ACL
 APIs directly, with paths passed as environment data. It does not autoload modules
 from an inherited PowerShell 7 `PSModulePath`; failure refuses control initialization.
+Concurrent callers in the same process share directory provisioning and wait for
+verification before using the directory. Windows provisioning can repair a failed
+DACL check on an existing directory owned by the current user. It refuses reparse
+points and verifies the resulting DACL before allowing use.
 
 Operation intent and the hashed actor-scoped idempotency mapping are synced before
 returning a new reservation. Only `created: true` authorizes a future handler to

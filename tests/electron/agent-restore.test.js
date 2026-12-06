@@ -544,7 +544,10 @@ async function savedShells(context, ids) {
 
 async function quitDialog(app) {
   await app.evaluate(({ app }) => app.quit());
-  return confirmationPage(app, /^Quit with .* terminals? running\?$/);
+  return confirmationPage(
+    app,
+    /^Quit (with .* terminals? running|while terminals are starting)\?$/,
+  );
 }
 
 test("quit preserves a saved shell while startup discovery is stalled", {
@@ -563,6 +566,35 @@ test("quit preserves a saved shell while startup discovery is stalled", {
       await app.evaluate(() => globalThis.restoreFixture.release());
   }
   assert.equal(JSON.parse(await readFile(sessions, "utf8"))[0].running, true);
+});
+
+test("quit requires consent while the only saved shell is still starting", {
+  timeout: deadline(90000),
+}, async (context) => {
+  const { options } = await savedShells(context, ["starting-shell"]);
+  const app = await launchApp(context, { ...options, restoreFixture: { holdShell: 1 } });
+  const child = app.process();
+  const board = await boardPage(app);
+  try {
+    await expect.poll(() => app.evaluate(() => globalThis.restoreFixture.shellWaiting)).toBe(true);
+    await app.evaluate(({ app }) => {
+      app.quit();
+      globalThis.restoreFixture.releaseShell();
+    });
+    const dialog = await confirmationPage(app, "Quit while terminals are starting?");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect
+      .poll(async () => {
+        const { terminals } = await board.evaluate(() => window.desktop.workspace());
+        return terminals.some(
+          ({ id, dormant, exited }) => id === "starting-shell" && !dormant && !exited,
+        );
+      })
+      .toBe(true);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null)
+      await app.evaluate(() => globalThis.restoreFixture.releaseShell());
+  }
 });
 
 for (const outcome of ["confirm", "cancel", "failed shutdown"]) {
@@ -619,9 +651,31 @@ for (const outcome of ["confirm", "cancel", "failed shutdown"]) {
             "live-shell",
           ]);
           await app.evaluate(() => globalThis.restoreFixture.failShutdown());
+          const owner = await app.evaluate(
+            ({ BrowserWindow }) =>
+              BrowserWindow.getAllWindows().find(
+                (window) => window.webContents.getURL() === "app://bundle/index.html",
+              ).id,
+          );
           await expect
-            .poll(() => app.evaluate(() => globalThis.restoreFixture.quitFailed))
-            .toBe(true);
+            .poll(() =>
+              app.evaluate(
+                () =>
+                  globalThis.restoreFixture.quitFailed ??
+                  globalThis.restoreFixture.synchronousQuitError,
+              ),
+            )
+            .toEqual({
+              owner,
+              message: "Unable to quit Foom",
+              detail: "Could not stop all terminals. Please try again.",
+            });
+          const retry = await quitDialog(app);
+          assert.equal(
+            await app.evaluate(() => globalThis.restoreFixture.quitErrorDismissed),
+            true,
+          );
+          await retry.getByRole("button", { name: "Cancel" }).click();
         }
         await expect
           .poll(async () => {

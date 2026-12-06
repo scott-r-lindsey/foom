@@ -136,6 +136,10 @@ export class SessionOwner {
     return this.quitting;
   }
 
+  get hasPendingRestores(): boolean {
+    return this.launches.size > 0;
+  }
+
   /** Explicit handoff writes propagate failures even during the quit freeze. */
   async save(): Promise<void> {
     await this.deps.store?.save(this.records());
@@ -393,14 +397,19 @@ export class SessionOwner {
     });
   }
 
-  /** Freeze the pre-shutdown state, before stopping PTYs reports their exits. */
-  async prepareQuit(): Promise<void> {
+  pauseRestoresForQuit(): void {
+    if (this.quitPause) return;
     this.quitAttempt++;
     let release: (() => void) | undefined;
     const pause = new Promise<void>((resolve) => {
       release = resolve;
     });
     this.quitPause = { promise: pause, resolve: () => release?.() };
+  }
+
+  /** Freeze the pre-shutdown state, before stopping PTYs reports their exits. */
+  async prepareQuit(): Promise<void> {
+    this.pauseRestoresForQuit();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, QUIT_RESTORE_GRACE_MS);
@@ -459,7 +468,7 @@ export class SessionOwner {
   }
 
   private async finishDiscovery(entries: readonly StoredSession[]): Promise<void> {
-    if (this.isQuitting) await this.waitForQuit();
+    if (this.quitPause) await this.waitForQuit();
     if (this.deps.closed()) return;
     this.importEntries(entries, true);
     this.discovery = undefined;

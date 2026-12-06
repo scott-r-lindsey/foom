@@ -70,8 +70,10 @@ attention after focus changes.
 Quit is app-scoped, inventories all running PTYs, and parents its trusted dialog
 to the focused board. It flushes every live renderer, stops PTYs, drains workspace
 persistence, and disposes the terminal host before exiting. Cancellation and failed
-shutdown retain sessions and windows. macOS activation recreates a board after the
-last one closes; Windows/Linux route the last close through confirmed quit.
+terminal shutdown retain sessions and windows. If teardown fails after terminals
+stop, the error explains that new terminals cannot start and quit can be retried.
+macOS activation recreates a board after the last one closes. Windows and Linux
+route the last close through confirmed quit.
 
 ## Settings window (#1330)
 

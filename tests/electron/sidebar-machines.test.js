@@ -160,7 +160,7 @@ wait();`,
     async () => (await window.desktop.workspace()).repositories[0].path,
   );
   gitSync(["remote", "add", "origin", origin], { cwd: repository });
-  const capture = async (name) => {
+  const checkThemes = async (checkTheme) => {
     for (const mode of ["light", "dark"]) {
       await evaluateSettings(
         page,
@@ -173,18 +173,22 @@ wait();`,
       await expect
         .poll(() => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
         .toBe(mode === "dark");
-      await page.screenshot({
-        path: evidencePath(`1024/${name}-${mode}.png`),
-        animations: "disabled",
-      });
-      if (name === "remote-worktree-field" && process.env.FOOM_POLISH_SCREENSHOTS === "1") {
-        await page.locator(".panel-header").screenshot({
-          path: evidencePath(`1045/panel-chip-${mode}.png`),
-          animations: "disabled",
-        });
-      }
+      await checkTheme(mode);
     }
   };
+  const captureTheme = async (name, mode) => {
+    await page.screenshot({
+      path: evidencePath(`1024/${name}-${mode}.png`),
+      animations: "disabled",
+    });
+    if (name === "remote-worktree-field" && process.env.FOOM_POLISH_SCREENSHOTS === "1") {
+      await page.locator(".panel-header").screenshot({
+        path: evidencePath(`1045/panel-chip-${mode}.png`),
+        animations: "disabled",
+      });
+    }
+  };
+  const capture = (name) => checkThemes((mode) => captureTheme(name, mode));
   await expect(page.getByRole("group", { name: "Machines" })).toHaveCount(0);
   await capture("single-machine");
   await evaluateSettings(page, () =>
@@ -828,15 +832,11 @@ wait();`,
   const remoteTile = page.locator(".terminal-tile").filter({
     has: page.locator(".tile-location").filter({ hasText: "remote-work" }),
   });
-  const chipStates = async (availability) => {
+  const chipStates = async (availability, captureName) => {
     await expect(remoteTile.locator(".host-chip svg")).toHaveCount(1);
     await expect(remoteWorktree.locator(".host-chip svg")).toHaveCount(0);
-    for (const mode of ["light", "dark"]) {
-      await evaluateSettings(
-        page,
-        (mode) => window.desktop.saveSetup({ interfaceTheme: `eclipse-${mode}` }),
-        mode,
-      );
+    await checkThemes(async (mode) => {
+      if (captureName) await captureTheme(captureName, mode);
       await expect(page.locator("html")).toHaveCSS("color-scheme", mode);
       for (const focused of [true, false]) {
         const target = focused
@@ -886,7 +886,7 @@ wait();`,
       }
       await width.dblclick();
       await expect(width).toHaveAttribute("aria-valuenow", "300");
-    }
+    });
   };
   const { interfaceThemes } = require("../../build/shared/interface-themes.js");
   const themeFolder = path.join(
@@ -1007,8 +1007,7 @@ wait();`,
     }),
   );
   await expect(remoteWorktree.getByLabel("Builder · Unavailable")).toBeVisible();
-  await capture("unavailable-chip");
-  await chipStates("unavailable");
+  await chipStates("unavailable", "unavailable-chip");
   await assertAccessible(page);
   await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
   await capture("compact-unavailable");
