@@ -2049,7 +2049,12 @@ test("tile and panel gradients preserve opaque controls and render bevels in lig
   const { interfaceThemes } = require("../../build/shared/interface-themes.js");
   const shadow = (width) =>
     new RegExp(`${width}px ${width}px 0px 0px inset,.*-${width}px -${width}px 0px 0px inset`);
-  const headerPixels = () => header.screenshot({ animations: "disabled" });
+  // Shell output updates the light through JavaScript even with reduced motion.
+  const headerPixels = () =>
+    header.screenshot({
+      animations: "disabled",
+      style: ".tile-title .board-light { --activity: 0 !important; }",
+    });
   const white = "rgb(255, 255, 255)";
   const black = "rgb(0, 0, 0)";
 
