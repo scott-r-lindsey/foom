@@ -185,8 +185,14 @@ test("CLI handoff reads bounded stdin or regular files and exposes only supporte
   await writeFile(path, "x".repeat(8193));
   await expect(remoteCli(["handoff", "--summary-file", path])).rejects.toThrow("Invalid");
   vi.mocked(endpointRequest).mockResolvedValue(undefined);
-  expect(await remoteCli(["whoami"])).toEqual({ error: "unavailable" });
-  expect(await remoteCli(["manual"])).toEqual({ error: "unavailable" });
+  expect(await remoteCli(["whoami"])).toEqual({
+    error: "unavailable",
+    reason: "service-unavailable",
+  });
+  expect(await remoteCli(["manual"])).toEqual({
+    error: "unavailable",
+    reason: "service-unavailable",
+  });
 });
 test("CLI attention forwards the bounded wait only for a remote orchestrator", async () => {
   const args = [
@@ -223,7 +229,7 @@ test("CLI attention forwards the bounded wait only for a remote orchestrator", a
   });
   for (const unavailable of [undefined, { type: "error", error: "unavailable" }] as const) {
     vi.mocked(endpointRequest).mockClear().mockResolvedValueOnce(unavailable);
-    expect(await remoteCli(args)).toEqual({ error: "unavailable" });
+    expect(await remoteCli(args)).toEqual({ error: "unavailable", reason: "service-unavailable" });
     expect(endpointRequest).toHaveBeenCalledExactlyOnceWith("/call", {
       method: "whoami",
       params: {},
@@ -569,6 +575,7 @@ test("remote orchestrator CLI and MCP expose only the capabilities returned by t
     .mockResolvedValueOnce(undefined);
   expect(await remoteCli(["call", "sessions", "--params", "{}"], input(""))).toEqual({
     error: "unavailable",
+    reason: "service-unavailable",
   });
   const orchestratorIdentity = {
     ...identity,

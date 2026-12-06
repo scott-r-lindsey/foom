@@ -94,7 +94,20 @@ function install(entry, { holdDiscovery, failChildChecks, holdShell, holdAgent, 
       });
     };
     dialog.showErrorBox = () => {
-      state.quitFailed = true;
+      state.synchronousQuitError = true;
+    };
+    dialog.showMessageBox = (owner, { message, detail, signal }) => {
+      state.quitFailed = { owner: owner.id, message, detail };
+      return new Promise((resolve) => {
+        signal.addEventListener(
+          "abort",
+          () => {
+            state.quitErrorDismissed = true;
+            resolve({ response: 0 });
+          },
+          { once: true },
+        );
+      });
     };
   }
   if (failChildChecks) {

@@ -324,6 +324,26 @@ test("dispatcher eligibility expires on source exit and a changed repository inv
   expect(setup(tool).counts).toEqual({});
 });
 
+test("dispatcher hides a demoted adoption when the source directory changed", async () => {
+  const { call, elevate, host, rows } = harness();
+  await elevate();
+  const id = "primary-orchestrator";
+  await expect(call("session_state", { id })).resolves.toMatchObject({ id });
+  rows.splice(2, 1, {
+    ...row(id, repository, "orchestrator"),
+    orchestration: { role: "orchestrator", active: false, children: 0, history: [] },
+  });
+  host.directoryIdentity.mockResolvedValue("replacement-proof");
+  host.directoryIdentity.mockClear();
+  for (const target of [id, "unknown"]) {
+    await expect(call("session_state", { id: target })).rejects.toMatchObject({
+      code: "not_found",
+      reason: undefined,
+    });
+  }
+  expect(host.directoryIdentity).not.toHaveBeenCalled();
+});
+
 test("dispatcher stop replay returns the original receipt after the orchestrator exits", async () => {
   const { call, elevate, host, rows } = harness();
   await elevate();

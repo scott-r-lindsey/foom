@@ -26,7 +26,9 @@ described in the [orchestration contract](../contracts/control-mutations.md).
 `{ version: 1, instanceId, method, params }`. Identity takes empty params; operation
 lookup takes exactly one of `operationId` or `idempotencyKey`. Every request checks
 the live grant and app-instance ID, including after receiving its bounded body.
-Responses contain `{ result }` or a fixed `{ error }` code. The adapter enforces
+Responses contain `{ result }` or a fixed `{ error }` code, with
+[bounded error details](../contracts/control-transport.md#control-error-details)
+available to HTTP clients that send `Foom-Control-Error-Details: 1`. The adapter enforces
 8 KiB headers, 64 KiB bodies, 32 connections and four outstanding requests per
 grant, with five-second transport deadlines. Policy and role checks stay in the service.
 

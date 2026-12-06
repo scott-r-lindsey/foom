@@ -718,6 +718,10 @@ The normal-exit assertion, shutdown deadline and forced cleanup on failure remai
 unchanged.
 
 
+The sidebar machines fixture checks unavailable chip styling and captures the
+light and dark screenshots in the same passes. This avoids a second round of
+Settings writes in the body of the test.
+
 ## Launch pressure fixtures (#1046)
 
 The development harness replaces main's local resource reader with deterministic

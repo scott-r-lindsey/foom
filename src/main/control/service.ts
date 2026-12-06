@@ -462,7 +462,7 @@ export class ControlService {
         this.orchestration.authorizeBoard(actor);
       };
       authorize();
-      if (!this.board) throw new ControlError("unavailable");
+      if (!this.board) throw new ControlError("unavailable", "feature-unavailable");
       const repository = locationId(actor.repository);
       const params = object(request["params"]);
       if (method === "board_threads") return this.board.threads(params, repository);
@@ -523,7 +523,7 @@ export class ControlService {
       if (request["version"] !== 1 || request["instanceId"] !== this.instanceId)
         throw new ControlError("invalid_request");
       if (actor.role === "cli") throw new ControlError("forbidden");
-      if (!this.previews) throw new ControlError("unavailable");
+      if (!this.previews) throw new ControlError("unavailable", "feature-unavailable");
       const result = await this.previews.call(actor, method, request["params"]);
       this.assertActive(actor);
       return result;
@@ -544,7 +544,8 @@ export class ControlService {
       if (!this.orchestration || (method !== "handoff" && actor.role !== "orchestrator"))
         throw new ControlError(method === "handoff" ? "no_parent" : "forbidden");
       if (method === "handoff" && this.dispatcher?.canReport(actor)) {
-        if (!this.orchestration.dispatcherHandoff) throw new ControlError("unavailable");
+        if (!this.orchestration.dispatcherHandoff)
+          throw new ControlError("unavailable", "feature-unavailable");
         return await this.orchestration.dispatcherHandoff(actor, params, () => {
           this.assertActive(actor);
           if (!this.dispatcher?.canReport(actor)) throw new ControlError("no_parent");

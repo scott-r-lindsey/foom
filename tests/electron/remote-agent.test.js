@@ -387,7 +387,10 @@ else {
     assert.ok(!JSON.stringify(first).includes(secret));
   assert.equal(JSON.parse(first.whoami).role, "child");
   assert.deepEqual(first.deniedWait, { status: 3, stderr: '{"error":"forbidden"}\n' });
-  assert.deepEqual(first.unavailableWait, { status: 4, stderr: '{"error":"unavailable"}\n' });
+  assert.deepEqual(first.unavailableWait, {
+    status: 4,
+    stderr: '{"error":"unavailable","reason":"service-unavailable"}\n',
+  });
   assert.match(
     JSON.parse(first.whoami).guidance,
     /Before stopping when finished, blocked, or CI fails/,

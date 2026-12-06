@@ -61,7 +61,8 @@ export function bundledManual(): Manual {
   const index: unknown = JSON.parse(
     readFileSync(join(__dirname, "../../manual/sections.json"), "utf8"),
   );
-  if (!Array.isArray(index) || index.length > 100) throw new ControlError("unavailable");
+  if (!Array.isArray(index) || index.length > 100)
+    throw new ControlError("unavailable", "storage-unavailable");
   const sections = index.map((value: unknown) => {
     const section = object(value);
     const id = section["id"];
@@ -75,7 +76,7 @@ export function bundledManual(): Manual {
       typeof text !== "string" ||
       text.length > 1_048_576
     )
-      throw new ControlError("unavailable");
+      throw new ControlError("unavailable", "storage-unavailable");
     return { id, heading, text };
   });
   return new Manual(sections);

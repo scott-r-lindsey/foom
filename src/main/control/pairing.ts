@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ControlService } from "./service";
+import { CONTROL_ERROR_DETAILS_HEADER, controlErrorBody } from "../../shared/control-errors";
 import { ControlError, exact, object } from "../../shared/control-validation";
 
 import type { PairingOptions } from "./types";
@@ -83,25 +84,29 @@ export class Pairing {
     const send = (value: unknown) => {
       response.write(`${JSON.stringify(value)}\n`);
     };
-    const fail = (status: number, error: string) => {
+    const fail = (status: number, error: ControlError) => {
       if (!response.headersSent)
         response.writeHead(status, {
           "Content-Type": "application/x-ndjson",
           "Cache-Control": "no-store",
           Connection: "close",
         });
-      send({ error });
+      send(
+        request.headers[CONTROL_ERROR_DETAILS_HEADER] === "1"
+          ? controlErrorBody(error)
+          : { error: error.code },
+      );
       response.end();
     };
     if (request.headers.authorization !== undefined) {
-      fail(403, "forbidden");
+      fail(403, new ControlError("forbidden"));
       return;
     }
     if (
       request.headers["content-type"] !== "application/json" ||
       Number(request.headers["content-length"]) > 4096
     ) {
-      fail(400, "invalid_request");
+      fail(400, new ControlError("invalid_request"));
       return;
     }
     let size = 0;
@@ -118,7 +123,7 @@ export class Pairing {
       size += chunk.length;
       if (size > 4096) {
         chunks.length = 0;
-        fail(413, "invalid_request");
+        fail(413, new ControlError("invalid_request"));
         return;
       }
       chunks.push(chunk);
@@ -144,7 +149,7 @@ export class Pairing {
         } catch (error) {
           fail(
             error instanceof ControlError && error.code === "capacity" ? 429 : 400,
-            error instanceof ControlError ? error.code : "invalid_request",
+            error instanceof ControlError ? error : new ControlError("invalid_request"),
           );
         }
       })();

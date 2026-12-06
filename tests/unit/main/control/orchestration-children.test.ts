@@ -97,6 +97,25 @@ describe("worktrees and children", () => {
     });
   });
 
+  it("keeps the launch conflict generic when a foreign terminal occupies the checkout", async () => {
+    const h = harness();
+    const tree = await h.mutate("create_worktree", { branch: "shared" });
+    h.rows.set("foreign", {
+      id: "foreign",
+      kind: "agent",
+      agent: "claude",
+      repository: repo,
+      worktree: join(repo, "trees", "shared"),
+      branch: "shared",
+      attention: "evaluator",
+      state: null,
+    });
+    await expect(
+      h.mutate("launch", { worktreeId: tree.resultId, agent: "claude" }),
+    ).rejects.toMatchObject({ code: "conflict", reason: undefined });
+    expect(h.host.launch).not.toHaveBeenCalled();
+  });
+
   it("allows four simultaneous children and denies the fifth, counting starting children", async () => {
     const h = harness();
     const trees: Operation[] = [];

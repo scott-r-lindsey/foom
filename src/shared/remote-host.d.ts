@@ -142,6 +142,8 @@ export type RemoteResponse =
       compatible?: 2;
       /** This daemon accepts launch permission and reviewer fields. */
       inventoryPermissions?: 1;
+      /** This daemon accepts optional details in orchestrator-error replies. */
+      controlErrorDetails?: 1;
       childPressure?: 1;
       hostFacts?: 1;
       hostPreflight?: 1;

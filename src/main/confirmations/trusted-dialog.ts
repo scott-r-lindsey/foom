@@ -34,6 +34,7 @@ interface Admission {
 }
 
 export const CONFIRMATION_URL = "app://confirmation/confirmation.html";
+export const CONFIRMATION_LOAD_TIMEOUT_MS = 10_000;
 // A board can have a local confirmation while it owns the shared approval queue.
 const scrims = new WeakMap<WebContents, number>();
 function restoreBoardScrim(this: WebContents): void {
@@ -43,7 +44,8 @@ function restoreBoardScrim(this: WebContents): void {
 /** Dedicated session and origin prevent process sharing or board access to this page. */
 export class TrustedDialog {
   private window: BrowserWindow | undefined;
-  private ready: Promise<void> | undefined;
+  private ready: Promise<boolean> | undefined;
+  private stopPageLoad: (() => void) | undefined;
   private pending:
     | {
         id: string;
@@ -94,7 +96,7 @@ export class TrustedDialog {
     ipcMain.on("confirmation:hide-approvals", this.hideApprovals);
     ipcMain.on("confirmation:size", this.resize);
     ipcMain.on("confirmation:copy-path", this.copyPath);
-    if (prewarm) this.prepare();
+    if (prewarm) void this.prepare();
   }
   get isDisposed(): boolean {
     return this.disposed;
@@ -401,8 +403,8 @@ export class TrustedDialog {
       this.syncBounds();
     }
   }
-  private prepare(): void {
-    if (this.disposed || this.window) return;
+  private prepare(): Promise<boolean> {
+    if (this.ready) return this.ready;
     const window = new BrowserWindow({
       width: 440,
       height: 240,
@@ -441,20 +443,27 @@ export class TrustedDialog {
     window.webContents.on("will-attach-webview", (event) => {
       event.preventDefault();
     });
-    window.on("move", this.nativeGeometry);
-    window.on("resize", this.nativeGeometry);
-    window.on("hide", this.childUnavailable);
-    window.on("minimize", this.childUnavailable);
+    const geometryChanged = () => {
+      if (this.window === window) this.nativeGeometry();
+    };
+    const becameUnavailable = () => {
+      if (this.window === window) this.childUnavailable();
+    };
+    window.on("move", geometryChanged);
+    window.on("resize", geometryChanged);
+    window.on("hide", becameUnavailable);
+    window.on("minimize", becameUnavailable);
     // Cocoa can deliver hide before key focus is relinquished. Recheck on blur
     // so ignoring occlusion of a still-key child cannot lose a real hide.
-    if (this.platform === "darwin") window.on("blur", this.childUnavailable);
+    if (this.platform === "darwin") window.on("blur", becameUnavailable);
     window.on("closed", () => {
       if (this.window !== window) return;
-      this.window = undefined;
+      this.resetWindow();
       this.cancelAdmissions("unavailable");
       this.finish(false);
     });
     window.on("close", (event) => {
+      if (this.window !== window) return;
       event.preventDefault();
       if (this.approvalFeed) this.hideApprovalQueue();
       else if (this.pluginFeed?.current()?.phase !== "running")
@@ -462,20 +471,38 @@ export class TrustedDialog {
     });
     window.webContents.on("render-process-gone", () => {
       if (this.window !== window) return;
+      this.resetWindow();
       this.cancelAdmissions("unavailable");
       this.finish(false);
-      window.destroy();
-      this.window = undefined;
+      if (!window.isDestroyed()) window.destroy();
     });
-    this.ready = window.loadURL(CONFIRMATION_URL);
-    // A failed preload/page never approves; allow the next request to retry.
-    void this.ready.catch(() => {
+    let resolveLoad: (loaded: boolean) => void = () => {};
+    const ready = new Promise<boolean>((resolve) => {
+      resolveLoad = resolve;
+    });
+    this.ready = ready;
+    const failLoad = () => {
       if (this.window !== window) return;
-      this.cancelAdmissions("unavailable");
-      this.finish(false);
-      window.destroy();
-      this.window = undefined;
-    });
+      // Only the admission awaiting this load fails. Later queue entries
+      // prepare a new child, even if destroy emits native events synchronously.
+      this.resetWindow();
+      if (!window.isDestroyed()) window.destroy();
+    };
+    this.stopPageLoad = () => {
+      resolveLoad(false);
+    };
+    void window.loadURL(CONFIRMATION_URL).then(() => {
+      if (this.window !== window) return;
+      this.stopPageLoad = undefined;
+      resolveLoad(true);
+    }, failLoad);
+    return ready;
+  }
+  private resetWindow(): void {
+    this.window = undefined;
+    this.ready = undefined;
+    this.stopPageLoad?.();
+    this.stopPageLoad = undefined;
   }
   /**
    * `activate` is only for confirmations a person started in Foom (quit, Settings).
@@ -541,18 +568,28 @@ export class TrustedDialog {
   ): Promise<boolean> {
     const present = async () => {
       if (this.parent.isDestroyed() || this.isCancelled(signal)) return false;
-      this.prepare();
-      try {
-        const ready = await declineOnAbort(
-          (this.ready ?? Promise.resolve()).then(() => true),
-          signal,
-        );
-        if (!ready) return false;
-      } catch {
+      const load = this.prepare();
+      const window = this.window;
+      // Prewarming has no waiter. Only a live admission may time out and
+      // destroy its loading child, and cancellation clears that deadline.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => {
+          if (window && this.window === window) {
+            this.resetWindow();
+            if (!window.isDestroyed()) window.destroy();
+          }
+          resolve(false);
+        }, CONFIRMATION_LOAD_TIMEOUT_MS);
+      });
+      const ready = await declineOnAbort(Promise.race([load, timeout]), signal).finally(() => {
+        clearTimeout(timer);
+      });
+      if (this.isCancelled(signal)) return false;
+      if (!ready || !window || this.window !== window) {
+        report?.("unavailable");
         return false;
       }
-      const window = this.window;
-      if (!window || this.isCancelled(signal)) return false;
       const id = randomUUID();
       const {
         feed,
@@ -1030,7 +1067,8 @@ export class TrustedDialog {
     ipcMain.removeListener("confirmation:hide-approvals", this.hideApprovals);
     ipcMain.removeListener("confirmation:size", this.resize);
     ipcMain.removeListener("confirmation:copy-path", this.copyPath);
-    if (this.window && !this.window.isDestroyed()) this.window.destroy();
-    this.window = undefined;
+    const window = this.window;
+    this.resetWindow();
+    if (window && !window.isDestroyed()) window.destroy();
   }
 }

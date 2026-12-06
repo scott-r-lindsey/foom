@@ -1,3 +1,8 @@
+import {
+  controlErrorBody,
+  formatControlError,
+  readControlErrorDetails,
+} from "../../shared/control-errors";
 import { ControlError, isAttentionWaitCommand } from "../../shared/control-validation";
 import { guardStandardOutput } from "../../shared/stdio-errors";
 import { record } from "../../shared/remote-agent-protocol";
@@ -53,12 +58,17 @@ export async function runHost(argv: readonly string[] = process.argv): Promise<v
     const mode = argv[2];
     const args = argv.slice(3);
     if (mode === "--cli" && isAttentionWaitCommand(args)) {
-      const value = await remoteCli(args).catch((failure: unknown) => ({
-        error: failure instanceof ControlError ? failure.code : "unavailable",
-      }));
-      const error = record(value) ? value["error"] : undefined;
-      if (typeof error === "string") {
-        process.stderr.write(`${JSON.stringify({ error })}\n`);
+      const value = await remoteCli(args).catch((failure: unknown) =>
+        controlErrorBody(
+          failure instanceof ControlError ? failure : new ControlError("unavailable"),
+        ),
+      );
+      if (record(value) && typeof value["error"] === "string") {
+        const error = value["error"];
+        const body = { error, ...readControlErrorDetails(value) };
+        process.stderr.write(
+          `${body.reason && !args.includes("--json") ? formatControlError(body) : JSON.stringify(body)}\n`,
+        );
         process.exitCode =
           error === "invalid_request"
             ? 2
@@ -78,12 +88,24 @@ export async function runHost(argv: readonly string[] = process.argv): Promise<v
         : mode === "--mcp"
           ? remoteMcp()
           : remoteCli(args).then((value) => {
-              process.stdout.write(`${JSON.stringify(value)}\n`);
-              if (record(value) && typeof value["error"] === "string")
+              if (record(value) && typeof value["error"] === "string") {
+                const text =
+                  readControlErrorDetails(value).reason && !args.includes("--json")
+                    ? formatControlError(value)
+                    : JSON.stringify(value);
+                process.stdout.write(`${text}\n`);
                 setExitCode(value["error"] === "no_parent" ? 3 : 1);
+              } else process.stdout.write(`${JSON.stringify(value)}\n`);
             });
-    void work.catch(() => {
-      process.stderr.write("Remote launch request unavailable\n");
+    void work.catch((failure: unknown) => {
+      if (mode === "--cli") {
+        const body = controlErrorBody(
+          failure instanceof ControlError ? failure : new ControlError("unavailable"),
+        );
+        process.stderr.write(
+          `${body.reason && !args.includes("--json") ? formatControlError(body) : JSON.stringify(body)}\n`,
+        );
+      } else process.stderr.write("Remote launch request unavailable\n");
       setExitCode(1);
     });
     return;

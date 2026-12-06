@@ -144,8 +144,17 @@ lazy-load it on quit. Its background throttling is disabled so a reused request
 can render and report dimensions while the child is still hidden. The hidden
 page starts loading Geist and Geist Mono at startup so a first request can
 measure with the default fonts already loaded. It still waits for the fonts
-used by the actual card before reporting its size. With no macOS boards, quit
-opens a board and its trusted child before asking for confirmation.
+used by the actual card before reporting its size. With no board or Settings
+owner, a quit that requires confirmation opens a board and its trusted child.
+The board load, including preview registry restoration, has a ten-second
+deadline. A failed or stalled load discards the new owner and ends the quit
+attempt.
+Main discards a child when its bundled page fails to load. An idle prewarm has
+no deadline. When a decision needs the page, main waits up to ten seconds.
+A failure or timeout discards the child and settles the waiting admission as
+unavailable. Queued decisions continue in order with a fresh child. The load
+deadline precedes the separate layout and reachability guards. The discarded child cannot complete
+the replacement's load or answer its request.
 A separate in-memory session and `app://confirmation/confirmation.html` origin
 isolate its renderer process from the board. The opaque frameless window contains only
 its raised card, with a native shadow and platform rounding where supported (square
@@ -296,8 +305,11 @@ matches the board's restrictions. React renders titles, filenames and session
 metadata as text. The page traps focus within Cancel, the confirming button, disclosure
 summaries, expanded byte boxes and (when scrolling) the content region,
 handles Escape, focuses Cancel for every request, and respects reduced motion.
-Quit inventories live terminals in main, including shells outside the workspace
-snapshot; it does not query the board. Renderer loss immediately releases a pending terminal view flush; a crashed board
+Quit inventories live terminals and dispatched restores in main, including shells
+outside the workspace snapshot. An unavailable quit confirmation shows an
+asynchronous native error attached to the owner window and leaves running
+terminals alone. A new quit request dismisses the error and asks for confirmation
+again. Renderer loss immediately releases a pending terminal view flush; a crashed board
 is not asked to flush again until it loads. The existing deadline still allows
 shutdown when a live board is unresponsive.
 

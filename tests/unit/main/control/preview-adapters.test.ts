@@ -195,7 +195,11 @@ it("returns canonical reuse, ownership and fixed errors through both adapters", 
     body: { error: "unavailable" },
   });
   expect(await client.call("list_previews")).toMatchObject({
-    result: { isError: true, content: [{ text: "unavailable" }] },
+    result: {
+      isError: true,
+      content: [{ text: "unavailable: service-unavailable." }],
+      structuredContent: { error: "unavailable", reason: "service-unavailable" },
+    },
   });
   failing.mockRestore();
 });

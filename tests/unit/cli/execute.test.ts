@@ -91,7 +91,7 @@ it("rejects malformed persistent input and emits fixed errors without raw except
   const output = io();
   vi.mocked(pair).mockRejectedValueOnce(new Error("SECRET raw I/O"));
   expect(await execute(["whoami", "--repository", "/repo"], "1", output, {}, "/foom")).toBe(4);
-  expect(output.error).toHaveBeenCalledWith('{"error":"unavailable"}\n');
+  expect(output.error).toHaveBeenCalledWith("unavailable: service-unavailable.\n");
   for (const args of [
     ["whoami", "--repository"],
     ["whoami", "--profile", "--bad"],
@@ -151,7 +151,11 @@ it.each([
   ] as const) {
     vi.mocked(call).mockRejectedValueOnce(new ControlError(error));
     expect(await execute(args, "1", output, {}, "/foom")).toBe(code);
-    expect(output.error).toHaveBeenLastCalledWith(`${JSON.stringify({ error })}\n`);
+    expect(output.error).toHaveBeenLastCalledWith(
+      error === "unavailable"
+        ? "unavailable: service-unavailable.\n"
+        : `${JSON.stringify({ error })}\n`,
+    );
   }
   expect(pair).not.toHaveBeenCalled();
   expect(JSON.stringify(vi.mocked(output.error).mock.calls)).not.toContain("SECRET");

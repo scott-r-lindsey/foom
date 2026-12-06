@@ -230,7 +230,13 @@ it("reserves at most four bodies before reading them and releases aborted upload
     for (let attempt = 0; attempt < 3; attempt++) {
       const refused = await send({ jsonrpc: "2.0", id: 10, method: "ping" });
       expect(refused.status).toBe(429);
-      expect(await refused.json()).toEqual({ error: "capacity" });
+      expect(refused.headers.get("retry-after")).toBe("1");
+      expect(await refused.json()).toEqual({
+        error: "capacity",
+        reason: "busy",
+        hint: "retry-after",
+        retryAfterMs: 1000,
+      });
     }
     expect((await send({}, { Authorization: "Bearer wrong" })).status).toBe(401);
     const first = uploads[0];

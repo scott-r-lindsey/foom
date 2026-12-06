@@ -222,7 +222,8 @@ export class Dispatcher {
     }
     let scopes: Scope[] = [];
     if (info) {
-      if (!info.isFile() || info.size > STORAGE_LIMIT) throw new ControlError("unavailable");
+      if (!info.isFile() || info.size > STORAGE_LIMIT)
+        throw new ControlError("unavailable", "storage-unavailable");
       await verifyPrivate(path, false);
       const file = await open(
         path,
@@ -237,10 +238,10 @@ export class Dispatcher {
           stat.ino !== info.ino ||
           stat.size > STORAGE_LIMIT
         )
-          throw new ControlError("unavailable");
+          throw new ControlError("unavailable", "storage-unavailable");
         const bytes = Buffer.alloc(STORAGE_LIMIT + 1);
         const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-        if (bytesRead > STORAGE_LIMIT) throw new ControlError("unavailable");
+        if (bytesRead > STORAGE_LIMIT) throw new ControlError("unavailable", "storage-unavailable");
         data = JSON.parse(bytes.subarray(0, bytesRead).toString("utf8"));
       } finally {
         await file.close();
@@ -249,13 +250,13 @@ export class Dispatcher {
       exact(record, ["version", "scopes"]);
       const entries = record["scopes"];
       if (record["version"] !== 1 || !Array.isArray(entries) || entries.length > SCOPE_LIMIT)
-        throw new ControlError("unavailable");
+        throw new ControlError("unavailable", "storage-unavailable");
       scopes = entries.map(savedScope);
       if (
         new Set(scopes.map(({ id }) => id)).size !== scopes.length ||
         new Set(scopes.map(({ directory }) => directory)).size !== scopes.length
       )
-        throw new ControlError("unavailable");
+        throw new ControlError("unavailable", "storage-unavailable");
     }
     const dispatcher = new Dispatcher(
       host,
@@ -577,10 +578,10 @@ export class Dispatcher {
 
   private async currentRepository(scope: Scope, path: string) {
     if ((await this.host.directoryIdentity(scope.directory)) !== scope.identity)
-      throw new ControlError("conflict");
+      throw new ControlError("conflict", "repository-changed");
     const repository = await this.host.repository(scope.directory, path);
     if ((await this.host.directoryIdentity(scope.directory)) !== scope.identity)
-      throw new ControlError("conflict");
+      throw new ControlError("conflict", "repository-changed");
     return repository;
   }
 
@@ -607,14 +608,14 @@ export class Dispatcher {
       const after =
         params["after"] === undefined ? undefined : dispatcherRepositoryPath(params["after"]);
       if ((await this.host.directoryIdentity(scope.directory)) !== scope.identity)
-        throw new ControlError("conflict");
+        throw new ControlError("conflict", "repository-changed");
       const repos = await this.host.repositories(scope.directory, {
         after,
         take: limit + 1,
         signal,
       });
       if ((await this.host.directoryIdentity(scope.directory)) !== scope.identity)
-        throw new ControlError("conflict");
+        throw new ControlError("conflict", "repository-changed");
       authorize();
       const rows = this.rows();
       const project = (repository: RepositoryProof) => {
@@ -740,11 +741,23 @@ export class Dispatcher {
       const current = authorize();
       const candidate = current.adopted.find((target) => target.id === id);
       if (!candidate) throw new ControlError("not_found");
-      const repository = await this.currentRepository(current, candidate.path);
-      if (repository.identity !== candidate.identity) throw new ControlError("not_found");
-      const row = this.owned(authorize(), undefined, includeExited).find((row) => row.id === id);
-      if (!row || row.repository !== repository.path) throw new ControlError("not_found");
-      return row;
+      const eligible = (scope: Scope) => {
+        const row = this.owned(scope, undefined, includeExited).find(
+          (row) => row.id === id && row.repository === candidate.path,
+        );
+        if (!row) throw new ControlError("not_found");
+        return row;
+      };
+      eligible(current);
+      try {
+        const repository = await this.currentRepository(current, candidate.path);
+        if (repository.identity !== candidate.identity || repository.path !== candidate.path)
+          throw new ControlError("not_found");
+      } catch (error) {
+        eligible(authorize());
+        throw error;
+      }
+      return eligible(authorize());
     };
     if (method === "wait_for") {
       exact(params, ["ids", "after", "timeoutMs"]);
@@ -767,7 +780,7 @@ export class Dispatcher {
       for (const value of Object.values(after)) identifier(value);
       const deadline = Date.now() + timeout;
       for (;;) {
-        if (signal?.aborted) throw new ControlError("unavailable");
+        if (signal?.aborted) throw new ControlError("unavailable", "request-cancelled");
         const rows = await Promise.all(targets.map((id) => target(id, true)));
         authorize();
         const sessions = rows.flatMap((row) =>

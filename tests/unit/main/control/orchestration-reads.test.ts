@@ -67,6 +67,19 @@ describe("stop, tail and wait_for", () => {
     await expect(h.call("tail", { id })).rejects.toThrow("not_found");
   });
 
+  it("conceals a failed host tail read after takeover", async () => {
+    const h = harness();
+    const { id } = await h.child("feature");
+    h.host.tail.mockImplementationOnce(() => {
+      h.orchestration.takeOver(id);
+      return Promise.reject(new Error("host read failed"));
+    });
+    await expect(h.call("tail", { id })).rejects.toMatchObject({
+      code: "not_found",
+      reason: undefined,
+    });
+  });
+
   it("waits for a revision change within the bound and validates its cursor", async () => {
     const h = harness();
     const { id } = await h.child("feature");

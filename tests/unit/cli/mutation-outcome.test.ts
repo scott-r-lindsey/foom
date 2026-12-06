@@ -75,10 +75,11 @@ it.each(["create_worktree", "launch", "stop", "close", "remove_worktree", "promp
   },
 );
 
-it.each(["lost", "partial", "malformed", "empty", "failed", "success"])(
+it.each(["lost", "partial", "malformed", "empty", "failed", "failed-json", "success"])(
   "preserves confirmed results and distinguishes %s mutation responses in the console",
   async (mode) => {
     const operation = { status: "succeeded", operationId: "op" };
+    const refused = mode === "failed" || mode === "failed-json";
     const server = createServer((req, res) => {
       req.resume();
       req.on("end", () => {
@@ -93,7 +94,16 @@ it.each(["lost", "partial", "malformed", "empty", "failed", "success"])(
               ? "{"
               : mode === "empty"
                 ? "{}"
-                : JSON.stringify(mode === "failed" ? { error: "conflict" } : { result: operation }),
+                : JSON.stringify(
+                    refused
+                      ? {
+                          error: "conflict",
+                          reason: "review-in-progress",
+                          reviewRound: 2,
+                          hint: "untrusted\ntext",
+                        }
+                      : { result: operation },
+                  ),
           );
       });
     });
@@ -104,7 +114,15 @@ it.each(["lost", "partial", "malformed", "empty", "failed", "success"])(
     const error = vi.fn();
     try {
       const code = await execute(
-        ["launch", "tree", "--agent", "codex", "--idempotency-key", "same-key"],
+        [
+          "launch",
+          "tree",
+          "--agent",
+          "codex",
+          "--idempotency-key",
+          "same-key",
+          ...(mode === "failed-json" ? ["--json"] : []),
+        ],
         "1",
         {
           out,
@@ -118,19 +136,16 @@ it.each(["lost", "partial", "malformed", "empty", "failed", "success"])(
         },
         "/foom",
       );
-      expect(code).toBe(mode === "success" ? 0 : mode === "failed" ? 4 : 6);
+      expect(code).toBe(mode === "success" ? 0 : refused ? 4 : 6);
       if (mode === "success")
         expect(out).toHaveBeenCalledWith(JSON.stringify({ result: operation }) + "\n");
       else
         expect(error).toHaveBeenCalledWith(
-          JSON.stringify(
-            mode === "failed"
-              ? { error: "conflict" }
-              : {
-                  error: "unknown_outcome",
-                  idempotencyKey: "same-key",
-                },
-          ) + "\n",
+          mode === "failed"
+            ? "conflict: review-in-progress (round 2). Retry when the review ends, or use stop to cancel it.\n"
+            : mode === "failed-json"
+              ? '{"error":"conflict","reason":"review-in-progress","hint":"wait-for-review-or-stop","reviewRound":2}\n'
+              : '{"error":"unknown_outcome","idempotencyKey":"same-key"}\n',
         );
     } finally {
       server.closeAllConnections();

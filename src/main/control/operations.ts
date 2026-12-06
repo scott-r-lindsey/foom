@@ -72,6 +72,17 @@ export class Operations {
     return { ...found.operation };
   }
 
+  removalPending(actor: Principal, worktreeId: string): boolean {
+    this.check(actor);
+    return [...this.records.values()].some(
+      ({ actor: owner, operation }) =>
+        owner === actor &&
+        operation.action === "remove_worktree" &&
+        operation.targetId === worktreeId &&
+        (operation.status === "pending_confirmation" || operation.status === "running"),
+    );
+  }
+
   /** Match an existing intent without reserving a new operation or resolving a live target. */
   replay(
     actor: Principal,
@@ -87,7 +98,7 @@ export class Operations {
     if (!record) return;
     const target = targetId === undefined ? record.operation.targetId : targetId;
     if (record.fingerprint !== fingerprint(action, target, confirmation, input))
-      throw new ControlError("conflict");
+      throw new ControlError("conflict", "idempotency-key-reused");
     return this.writes.then(() =>
       this.lookup(actor, { operationId: record.operation.operationId }),
     );
@@ -170,7 +181,7 @@ export class Operations {
         ...Object.keys(launchReasons),
       ].includes(reason)
     )
-      throw new ControlError("conflict");
+      throw new ControlError("conflict", "operation-state-changed");
     const record = {
       ...prior,
       operation: {
@@ -202,7 +213,7 @@ export class Operations {
       !["remove_worktree", "close"].includes(prior.operation.action) ||
       !["running", "pending_confirmation"].includes(prior.operation.status)
     )
-      throw new ControlError("conflict");
+      throw new ControlError("conflict", "operation-state-changed");
     if (prior.operation.status === "pending_confirmation") return { ...prior.operation };
     const record: StoredOperation = {
       ...prior,
@@ -228,7 +239,7 @@ export class Operations {
   ): (currentIdentity: string, accepted: boolean) => Promise<Operation> {
     this.check(actor);
     if (this.lookup(actor, { operationId }).status !== "pending_confirmation")
-      throw new ControlError("conflict");
+      throw new ControlError("conflict", "operation-state-changed");
     let consumed = false;
     return async (currentIdentity, accepted) => {
       this.check(actor);
@@ -237,7 +248,7 @@ export class Operations {
         currentIdentity !== identity ||
         this.lookup(actor, { operationId }).status !== "pending_confirmation"
       )
-        throw new ControlError("conflict");
+        throw new ControlError("conflict", "operation-state-changed");
       consumed = true;
       return this.finish(
         actor,
@@ -283,7 +294,7 @@ export class Operations {
         ...record,
         operation: { ...record.operation, status: "indeterminate", reason: "uncertain" },
       });
-      throw new ControlError("unavailable");
+      throw new ControlError("unavailable", "storage-unavailable");
     }
   }
 }

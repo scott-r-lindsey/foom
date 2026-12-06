@@ -9,12 +9,16 @@ import {
   InvalidRemoteProbe,
   SshConnectionFailure,
 } from "../../../../src/main/terminals/remote-bootstrap";
-import type { RemoteTarget } from "../../../../src/shared/remote-host";
+import type { RemoteResponse, RemoteTarget } from "../../../../src/shared/remote-host";
+import type { RemoteControlResult } from "../../../../src/shared/remote-agent";
+import { keys, record } from "../../../../src/shared/remote-agent-protocol";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   remoteFrame,
+  remoteId,
+  remoteRequest,
   remoteResponseFrames,
   RemoteFrames,
 } from "../../../../src/shared/remote-host-protocol";
@@ -723,6 +727,7 @@ async function remoteAgent(
   capable = false,
   reviewer?: "legacy" | "current",
   permissionLevel?: "workspace",
+  hello: Partial<Extract<RemoteResponse, { type: "hello" }>> = {},
 ) {
   transport.kill();
   child = new Child();
@@ -744,7 +749,7 @@ async function remoteAgent(
     ready: vi.fn(),
     hook: vi.fn(() => Promise.resolve()),
     call: vi.fn((_method: string, _params: unknown, _signal?: AbortSignal) =>
-      Promise.resolve({ type: "error" as const, error: "phase_2_restricted" as const }),
+      Promise.resolve<RemoteControlResult>({ type: "error", error: "phase_2_restricted" }),
     ),
   };
   const target: RemoteTarget = {
@@ -775,6 +780,7 @@ async function remoteAgent(
     startupTheme: 1,
     ...(capable ? { childPressure: 1 } : {}),
     ...(reviewer === "current" ? { inventoryPermissions: 1 } : {}),
+    ...hello,
   });
   return {
     ...agent,
@@ -811,8 +817,8 @@ test("a legacy daemon cannot launch a child with a managed permission level", as
   expect(transport.launchFailure).toMatchObject({ reason: "remote_prepare_refused" });
 });
 
-async function remoteStarted() {
-  const agent = await remoteAgent();
+async function remoteStarted(hello?: Parameters<typeof remoteAgent>[5]) {
+  const agent = await remoteAgent({}, false, false, undefined, undefined, hello);
   child.message({ type: "agent-prepared", id: "one" });
   await vi.advanceTimersByTimeAsync(0);
   child.message({
@@ -824,6 +830,57 @@ async function remoteStarted() {
   agent.activate();
   return agent;
 }
+
+// The agent-reply/orchestrator-error decoder branches from origin/main (2b280628).
+// Keep the legacy error key allowlist even when the current decoder gains fields.
+function legacyOrchestratorErrorReply(value: unknown): boolean {
+  if (!record(value) || value["type"] !== "agent-reply" || !remoteId(value["id"])) return false;
+  const result = value["result"];
+  return (
+    keys(value, ["type", "id", "call", "result"]) &&
+    typeof value["call"] === "number" &&
+    Number.isSafeInteger(value["call"]) &&
+    value["call"] > 0 &&
+    record(result) &&
+    result["type"] === "orchestrator-error" &&
+    keys(result, ["type", "error"]) &&
+    typeof result["error"] === "string" &&
+    /^[a-z_]{1,64}$/u.test(result["error"])
+  );
+}
+
+test.each([false, true])(
+  "remote control replies respect the daemon's error detail capability (%s)",
+  async (capable) => {
+    const agent = await remoteStarted({
+      build: "b".repeat(64),
+      ...(capable ? { controlErrorDetails: 1 } : {}),
+    });
+    const detail = {
+      type: "orchestrator-error",
+      error: "conflict",
+      reason: "worktree-in-use",
+      hint: "wait-for-worktree",
+    } as const;
+    agent.call.mockResolvedValue(detail);
+    child.message({ type: "agent-call", id: "one", call: 1, method: "prompt", params: {} });
+    await vi.advanceTimersByTimeAsync(0);
+
+    const reply = child.messages.find(
+      (message) => record(message) && message["type"] === "agent-reply",
+    );
+    expect(remoteRequest(reply)).toBe(true);
+    expect(legacyOrchestratorErrorReply(reply)).toBe(!capable);
+    expect(reply).toEqual({
+      type: "agent-reply",
+      id: "one",
+      call: 1,
+      result: capable ? detail : { type: "orchestrator-error", error: "conflict" },
+    });
+    expect(child.kill).not.toHaveBeenCalled();
+  },
+);
+
 test("remote agent preparation requires fresh main authorization and relays typed calls, hooks, input and activity", async () => {
   const agent = await remoteStarted();
   expect(agent.authorize).toHaveBeenCalledOnce();
