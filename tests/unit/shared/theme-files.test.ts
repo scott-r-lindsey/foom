@@ -11,12 +11,10 @@ const valid = () => ({
 });
 test("built-in interface palettes pass the file gate", () => {
   for (const theme of Object.values(interfaceThemes))
-    expect(
-      parseThemeFile(
-        JSON.stringify({ kind: "theme", name: theme.name, base: theme.base, colors: theme.colors }),
-        "theme",
-      ),
-    ).toMatchObject({ kind: "theme", theme });
+    expect(parseThemeFile(JSON.stringify({ kind: "theme", ...theme }), "theme")).toMatchObject({
+      kind: "theme",
+      theme,
+    });
 });
 test("built-in terminal palettes pass the portable ANSI file gate", () => {
   for (const theme of Object.values(terminalThemes)) {

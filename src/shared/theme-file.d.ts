@@ -25,6 +25,7 @@ export type ThemeReason =
   | "image-unavailable"
   | "image-format"
   | "image-status-color"
+  | "image-contrast"
   | "legacy-image-slot";
 export interface ThemeDiagnostic {
   severity?: "error" | "warning";

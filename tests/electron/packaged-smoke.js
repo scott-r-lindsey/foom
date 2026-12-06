@@ -2,6 +2,7 @@ const { fixtureEnvironment } = require("../helpers/environment.js");
 const { gitSync } = require("../helpers/git.js");
 const { assertBundledTerminalFonts } = require("./font-checks.js");
 const { installManualAgent, assertManualAgent } = require("./manual-agent.js");
+const { buildArchiveEntry } = require("./packaged-paths.js");
 const { extractFile, statFile } = require("@electron/asar");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -71,7 +72,19 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
       ? path.join(root, "Foom.app", "Contents", "Resources")
       : path.join(root, "resources");
   const archive = path.join(resources, "app.asar");
-  const metadataPath = "build/build-metadata.json";
+  for (const file of [
+    "machinist/empty.png",
+    "machinist/sidebar.png",
+    "machinist/tile-header-1.png",
+    "risograph/empty-1.png",
+    "risograph/sidebar.png",
+    "risograph/tile-header.png",
+  ]) {
+    const asset = buildArchiveEntry(`theme-art/${file}`);
+    assert.equal(statFile(archive, asset).unpacked, true);
+    assert.ok(existsSync(path.join(resources, "app.asar.unpacked", asset)));
+  }
+  const metadataPath = buildArchiveEntry("build-metadata.json");
   assert.equal(statFile(archive, metadataPath).unpacked, undefined);
   const metadata = JSON.parse(extractFile(archive, metadataPath).toString("utf8"));
   assert.equal(metadata.source, gitSync(["rev-parse", "HEAD"]).toString().trim());
@@ -315,6 +328,20 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
         ),
       )
       .toContain(repository);
+    const { evaluateSettings } = require("./harness.js");
+    const setTheme = (interfaceTheme) =>
+      evaluateSettings(
+        page,
+        (theme) => window.desktop.saveSetup({ interfaceTheme: theme }),
+        interfaceTheme,
+      );
+    await setTheme("machinist");
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-theme-bitmaps",
+      "empty sidebar tile-header",
+    );
+    await setTheme("follow");
+    await expect(page.locator("html")).toHaveAttribute("data-theme-bitmaps", "");
     const { assertCliPairing, assertConfigValidation } = require("./cli-checks.js");
     const cliExecutable = path.join(
       resources,

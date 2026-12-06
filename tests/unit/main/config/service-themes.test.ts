@@ -898,7 +898,7 @@ const art = { empty: { files: ["first.png", "second.png"] }, sidebar: { file: "s
 
 async function artFixture(deferThemeDecoding = false, watch?: ConfigServiceDependencies["watch"]) {
   const normalize = vi.fn((png: Uint8Array, _signal: AbortSignal) =>
-    Promise.resolve({ png, colors: [palette.colors.attention] }),
+    Promise.resolve({ png, colors: [palette.colors.attention], sample: Uint8Array.of(0, 0, 0, 0) }),
   );
   const load = vi.fn((...args: Parameters<ThemeBitmaps["load"]>) => bitmaps.load(...args));
   const changed = vi.fn();
@@ -1093,7 +1093,7 @@ test("a pending decoder does not delay palette decisions or settings writes", as
     f.normalize.mockImplementationOnce(async (png, signal) => {
       started.resolve(signal);
       await release.promise;
-      return { png, colors: [] };
+      return { png, colors: [], sample: Uint8Array.of(0, 0, 0, 0) };
     });
     await f.write(artFile, illustrated(art, { ...palette.colors, attention: palette.colors.ink }));
     const refresh = f.service.refresh();
@@ -1147,7 +1147,7 @@ test("deferred artwork does not gate an active palette and inactive artwork stay
     const decoding = Promise.withResolvers<undefined>();
     f.normalize.mockImplementationOnce(async () => {
       await decoding.promise;
-      return { png: Buffer.from("first artwork"), colors: [] };
+      return { png: Buffer.from("first artwork"), colors: [], sample: Uint8Array.of(0, 0, 0, 0) };
     });
     const started = f.service.startThemeDecoding();
     try {
@@ -1621,7 +1621,7 @@ test.each(["decoded", "refused", "failed", "removed"] as const)(
           started.resolve(undefined);
           await release.promise;
           if (outcome === "refused") throw new Error("Image decode failed");
-          return { png, colors: [] };
+          return { png, colors: [], sample: Uint8Array.of(0, 0, 0, 0) };
         });
       }
       await f.selectTheme("next");
@@ -1654,3 +1654,45 @@ test.each(["decoded", "refused", "failed", "removed"] as const)(
     }
   },
 );
+
+test("bundled artwork starts after the first window and switches with the displayed palette", async () => {
+  const parsed = parseThemeFile(illustrated({ empty: { file: "board.png" } }), "theme");
+  if (parsed.kind !== "theme") throw new Error("Invalid fixture");
+  const paint = { id: "a".repeat(64), opacity: 0.25, fit: "contain", anchor: "center" } as const;
+  const png = Uint8Array.of(1);
+  const image = {
+    slots: { empty: [{ source: "board.png", png, paint }] },
+    diagnostics: [],
+    warningSources: [],
+  };
+  const f = await fixture({
+    builtinThemes: new Map([
+      ["machinist", parsed],
+      ["risograph", parsed],
+    ]),
+    deferThemeDecoding: true,
+    loadBuiltinThemeBitmaps: (folder) =>
+      folder === "machinist" ? Promise.resolve(image) : Promise.reject(new Error("Bad image")),
+  });
+  const library = new ThemeLibrary(f.folder, undefined, undefined, undefined, {
+    watchFiles: false,
+    builtinBitmaps: () => f.service.activeBuiltinBitmaps(),
+  });
+  await f.service.initialize({ interfaceTheme: "machinist" });
+  expect(f.service.activeBuiltinBitmaps()).toBeUndefined();
+  await f.service.startThemeDecoding();
+  await vi.waitFor(() => {
+    expect(library.snapshot().activeBitmaps).toEqual({
+      theme: "machinist",
+      slots: { empty: [paint] },
+    });
+  });
+  expect(f.service.activeThemeImage(paint.id)).toEqual(png);
+  expect(f.service.activeThemeImage("other")).toBeUndefined();
+  await f.service.write({ interfaceTheme: "risograph" });
+  await vi.waitFor(() => {
+    expect(f.applied.at(-1)?.interfaceTheme).toBe("risograph");
+    expect(f.service.activeBuiltinBitmaps()).toBeUndefined();
+  });
+  expect(f.service.activeThemeImage(paint.id)).toBeUndefined();
+});

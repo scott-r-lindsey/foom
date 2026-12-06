@@ -1,8 +1,16 @@
+import { validateInterfaceColors } from "./interface-themes";
+import { hueSaturation } from "./theme-colors";
 import { parseThemeBitmaps } from "./theme-bitmaps";
 import type { ParsedThemeFile, ThemeKind } from "./theme-file";
 import { parseUserInterfaceTheme, userThemeWarnings } from "./user-interface-theme";
-import { ansiNames, isTerminalTheme } from "./terminal-themes";
-import { ThemeValidationError, themeColor, themeKeys, themeRecord } from "./theme-validation";
+import { ansiNames, isTerminalTheme, terminalThemes } from "./terminal-themes";
+import {
+  isUserThemeId,
+  ThemeValidationError,
+  themeColor,
+  themeKeys,
+  themeRecord,
+} from "./theme-validation";
 /** Browser-safe parser shared by the app and the future offline CLI. */
 export function parseThemeFile(text: string, kind: ThemeKind): ParsedThemeFile {
   if (new TextEncoder().encode(text).length > 65536)
@@ -23,7 +31,9 @@ export function parseThemeFile(text: string, kind: ThemeKind): ParsedThemeFile {
     kind === "theme"
       ? [
           "version",
-          ...(value["version"] === 2 ? ["areas", "states", "shape", "type", "images"] : []),
+          ...(value["version"] === 2
+            ? ["areas", "states", "shape", "type", "images", "terminalPalette"]
+            : []),
         ]
       : [],
   );
@@ -34,6 +44,17 @@ export function parseThemeFile(text: string, kind: ThemeKind): ParsedThemeFile {
     throw new ThemeValidationError("$.name", "invalid-value");
   if (kind === "theme") {
     const theme = parseUserInterfaceTheme(value);
+    if (Object.hasOwn(value, "terminalPalette")) {
+      const reference = value["terminalPalette"];
+      if (isUserThemeId(reference)) theme.terminalPalette = reference;
+      else {
+        const id = Object.keys(terminalThemes).find(
+          (id): id is keyof typeof terminalThemes => id === reference,
+        );
+        if (!id) throw new ThemeValidationError("$.terminalPalette", "invalid-value");
+        theme.terminalPalette = id;
+      }
+    }
     const warnings = userThemeWarnings(theme);
     const images = Object.hasOwn(value, "images")
       ? parseThemeBitmaps(value["images"], warnings)
@@ -60,4 +81,29 @@ export function parseThemeFile(text: string, kind: ThemeKind): ParsedThemeFile {
   };
   if (!isTerminalTheme(theme)) throw new ThemeValidationError("$", "invalid-value");
   return { kind, name, theme };
+}
+
+/** The same schema and warnings as custom files, with no advisory exceptions. */
+export function parseBuiltinThemePackage(manifest: unknown) {
+  const parsed = parseThemeFile(JSON.stringify(manifest), "theme");
+  if (parsed.kind !== "theme") throw new Error("Expected interface theme package");
+  const warning = parsed.warnings?.[0];
+  if (warning) throw new ThemeValidationError(warning.path, warning.reason);
+  const { theme } = parsed;
+  validateInterfaceColors(theme.colors);
+  if (isUserThemeId(theme.terminalPalette))
+    throw new ThemeValidationError("$.terminalPalette", "invalid-value");
+  const checkDecoration = (color: string, path: string) => {
+    const { hue, saturation } = hueSaturation(color);
+    if (saturation > 0.2 && ((hue >= 20 && hue <= 55) || (hue >= 310 && hue <= 350)))
+      throw new ThemeValidationError(path, "reserved-color");
+  };
+  for (const [state, color] of Object.entries(theme.states ?? {}))
+    checkDecoration(color, `$.states.${state}`);
+  for (const [area, paint] of Object.entries(theme.areas ?? {})) {
+    if (paint.scrollbar) checkDecoration(paint.scrollbar, `$.areas.${area}.scrollbar`);
+    for (const [index, [color]] of (paint.gradient?.stops ?? []).entries())
+      checkDecoration(color, `$.areas.${area}.gradient.stops[${String(index)}]`);
+  }
+  return parsed;
 }

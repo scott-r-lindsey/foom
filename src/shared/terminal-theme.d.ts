@@ -28,5 +28,7 @@ export type TerminalThemeId =
   | "foom-light"
   | "solarized-dark"
   | "solarized-light"
-  | "dracula";
+  | "dracula"
+  | "machinist"
+  | "risograph";
 export type TerminalThemeChoice = TerminalThemeId | UserThemeId | TerminalTheme;

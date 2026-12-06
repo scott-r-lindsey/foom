@@ -240,6 +240,12 @@ const themeSchema = schema("foom:theme", {
         kind: { const: "theme" },
         version: { const: 2 },
         name,
+        terminalPalette: {
+          anyOf: [
+            { enum: terminalThemeOptions.filter(({ id }) => id !== "follow").map(({ id }) => id) },
+            { type: "string", pattern: userThemeIdPattern.source },
+          ],
+        },
         base: { enum: ["light", "dark"] },
         colors: {
           ...areaColors,
@@ -396,7 +402,7 @@ cloning, remote agents, session recovery and troubleshooting.
   \`defaultAgent\` (provider ID or null; no provider is selected by default), \`terminalFontSize\`, \`terminalFont\` (a family name, default Hack Nerd Font Mono), \`sound\`, \`agents\`, \`agentArguments\`, \`hooks\`, \`restoreSessions\`, \`showNewChildren\` (boolean, default true; new children appear on the board), \`closeFinishedAgents\` (boolean, default true; close finished children) and \`concurrentChildren\` (integer 1–16, default 4), and \`recentRepositoryDays\` (integer 1–365, default 30). Any other key rejects the file.
   Consent records, paths and secrets are not configurable here.
   \`interfaceTheme: "follow"\` means Default, following the OS live. A fixed theme keeps its base.
-  \`terminalTheme: "follow"\` means Default, following the current interface base live.
+  \`terminalTheme: "follow"\` means Default, following the interface theme’s companion palette or its base.
   \`colorMode\` is retired. Older files migrate: follow + system becomes Default,
   follow + light/dark becomes eclipse-light/eclipse-dark; fixed themes stay selected.
   Omit colorMode in new edits; the validator reports a legacy-key warning.
@@ -646,6 +652,7 @@ export const OWNED_FILES: Readonly<Record<string, string>> = {
  * is unedited and is replaced on upgrade; anything else belongs to the user.
  */
 const GUIDE_HISTORY = [
+  "a6a12bc8b8e75663a6b9261f3a1121bd4fe49ef5ca7cd1f1a2d9b4a3a841377c",
   "775ab2327ac7d48fbc7f83746034f0e523fcaaa9a975c0bc6af2132ad333e9e4",
   "84378b75bb1296eb95aa025e07c34e3b6912ab956c108e55d2d867b76278f2c7",
   "f86073feaedc5ea73a5863927950977bef68af4fbcf6e79644139974159b0550",
@@ -719,6 +726,7 @@ export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
     "8d68f863ba8331514bba64c7a57288f4d532a0082226adf70e1a0a38a753a18c",
   ],
   "schemas/settings.schema.json": [
+    "6d297d1c5b1140b6edae8a6e9b3c7e55521070443da8c15f139f01092d0efe9f",
     "80dacff8d64637871b09f10a62f006169931cfd20b587b2d35bbdc9dea604ab8",
     "076102079ca4e438f554e48813a8521f0f1a85b724ffbad31b6d20319d523e3a",
     "a1139bb152938886dba7212dc876064fb533fc1a7bbb64a4ac6ff444cc4cb9d8",

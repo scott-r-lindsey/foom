@@ -297,3 +297,31 @@ test("a failed deferred bitmap refresh leaves the first window open", async () =
   expect(mock.window.loadURL).toHaveBeenCalledOnce();
   expect(mock.quit).not.toHaveBeenCalled();
 });
+
+test("main propagates bundled artwork refusals and keeps cancelled loads quiet", async () => {
+  const refusal = new Error("Bundled PNG failed validation");
+  const snapshot = { slots: {}, diagnostics: [], warningSources: [] };
+  const load = vi
+    .spyOn(ThemeBitmaps.prototype, "loadBuiltin")
+    .mockResolvedValueOnce(snapshot)
+    .mockRejectedValueOnce(refusal)
+    .mockRejectedValueOnce(refusal);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  await start();
+  const request = mock.config.deps?.loadBuiltinThemeBitmaps;
+  const manifest = mock.config.deps?.builtinThemes?.get("machinist");
+  if (!request || !manifest) throw new Error("Missing bundled theme loader");
+  const controller = new AbortController();
+  await expect(request("machinist", manifest, undefined, controller.signal)).resolves.toBe(
+    snapshot,
+  );
+  expect(load).toHaveBeenCalledWith("machinist", manifest, undefined, controller.signal);
+
+  const refusals = () =>
+    log.mock.calls.filter(([message]) => message === "Bundled theme artwork refused");
+  await expect(request("machinist", manifest, snapshot, controller.signal)).rejects.toBe(refusal);
+  expect(refusals()).toEqual([["Bundled theme artwork refused", "machinist", refusal]]);
+  controller.abort();
+  await expect(request("machinist", manifest, snapshot, controller.signal)).rejects.toBe(refusal);
+  expect(refusals()).toHaveLength(1);
+});

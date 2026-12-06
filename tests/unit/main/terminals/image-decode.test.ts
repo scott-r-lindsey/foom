@@ -1,3 +1,4 @@
+import { readableArtwork } from "../../../../src/main/image-decode-contrast";
 import { expect, test } from "vitest";
 import sharp from "sharp";
 import { decodeImage, decodeThemeBitmap } from "../../../../src/main/image-decode";
@@ -123,3 +124,21 @@ test.each(["png", "webp"] as const)(
     expect([output.data[3], output.data[7], output.data[11]]).toEqual([0, 128, 255]);
   },
 );
+
+test("checks the composited contrast of header ink, including image alpha and placement opacity", async () => {
+  const contrast = {
+    opacity: 0.6,
+    paints: [{ background: "#101010", ink: "#e0e0e0" }],
+  };
+  const png = (background: { r: number; g: number; b: number; alpha: number }) =>
+    sharp({ create: { width: 16, height: 8, channels: 4, background } })
+      .png()
+      .toBuffer();
+  const bright = await png({ r: 255, g: 255, b: 255, alpha: 1 });
+  const transparent = await png({ r: 255, g: 255, b: 255, alpha: 0.3 });
+  expect(readableArtwork((await decodeThemeBitmap(bright)).sample, contrast)).toBe(false);
+  expect(readableArtwork((await decodeThemeBitmap(transparent)).sample, contrast)).toBe(true);
+  expect(
+    readableArtwork((await decodeThemeBitmap(bright)).sample, { ...contrast, opacity: 0.15 }),
+  ).toBe(true);
+});

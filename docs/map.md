@@ -163,7 +163,7 @@ their feature rules here. These rows participate in the same union as those abov
 | `src/shared/terminal-link.ts`, `src/shared/terminal-clipboard.ts` | Bounded HTTP(S) terminal links, pinned OSC metadata reads and OSC 52 clipboard decoding | [Terminals](areas/terminals.md), [IPC](areas/ipc.md) |
 | `src/shared/terminal-selection.ts` | Bounded terminal selection validation | [Terminals](areas/terminals.md), [settings](areas/settings.md) |
 | `src/shared/terminal-host*` | Host wire protocol and terminal facts | [Terminals](areas/terminals.md), [shell lifecycle](areas/shells.md) |
-| `src/shared/terminal-color*`, `src/shared/terminal-theme*`, `src/shared/theme-*`, `src/shared/interface-theme*`, `src/shared/user-interface-theme.ts` | Terminal/interface palette assets and validation | [Themes](areas/themes.md), [settings](areas/settings.md), [brand](brand.md) |
+| `src/shared/terminal-color*`, `src/shared/terminal-theme*`, `src/shared/theme-*`, `src/shared/interface-theme*`, `src/shared/user-interface-theme.ts`, `src/shared/builtin-theme-packages.ts` | Terminal/interface palette assets and validation | [Themes](areas/themes.md), [settings](areas/settings.md), [brand](brand.md) |
 | `src/shared/terminal-fonts.ts` | Bundled font choices | [Fonts](areas/fonts.md), [settings](areas/settings.md) |
 | `src/shared/updates.d.ts` | Update status IPC | [Updates](areas/application.md#updates-603), [privacy](areas/privacy.md#update-requests-603) |
 | `src/shared/board-command.d.ts`, `src/shared/app-menu.d.ts`, `src/renderer/board/app-menu.tsx`, `src/renderer/board/shortcut-sheet.tsx`, `src/renderer/board/use-board-commands.ts` | Board command/menu contracts and projections | [Commands](areas/commands.md), [menus](behavior/menus.md) |

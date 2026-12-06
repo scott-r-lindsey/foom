@@ -16,7 +16,11 @@ import { RemoteTransport } from "./remote-transport";
 import type { RemoteTarget } from "../../shared/remote-host";
 import type { ChildInput } from "../../shared/child-input";
 import type { TerminalThemeChoice } from "../../shared/terminal-theme";
-import { parseTerminalThemeChoice, resolveTerminalTheme } from "../../shared/terminal-themes";
+import {
+  parseTerminalThemeChoice,
+  resolveTerminalTheme,
+  terminalPaletteKey,
+} from "../../shared/terminal-themes";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { app, utilityProcess, nativeTheme } from "electron";
@@ -119,7 +123,7 @@ export class TerminalHostClient {
 
   private readonly updateTheme = () => {
     const theme = resolveTerminalTheme(this.themeChoice, nativeTheme.shouldUseDarkColors);
-    const key = JSON.stringify(theme);
+    const key = terminalPaletteKey(theme);
     if (this.themeKey === key) return;
     this.themeKey = key;
     for (const id of this.sessions.keys())
