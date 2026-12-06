@@ -142,6 +142,14 @@ Opening Hosts must leave the entire fixture request log unchanged. Explicit chec
 retain the separate assertion against daemon and repository requests when the
 catalog is omitted.
 
+The failed Hosts snapshot recovery cases keep Git inspection held while they
+set the card's disclosure preference and observe a deliberately failed view
+revision. The resumed command can then complete independently of the failed
+view. A ready Git checklist can otherwise auto-collapse the reopened card,
+and a view read already in progress can bypass a newly installed failure stub.
+The test releases the inspection only after the renderer shows the error,
+then uses the Git row's Reload button to recover the view.
+
 The saved-check case starts with registered repositories, so startup sidebar
 inventory can still open SSH after the board compositor is ready. Its launch-time
 observer tracks current and superseded reads. The case waits for the sidebar rows
@@ -519,12 +527,22 @@ guard and descendant process audit remain enabled; packaged smoke uses the same
 controlled PATH.
 
 Development shell readiness tests use the short fixture prompt `f> ` in the
-headless tail or rendered terminal. The Bash wrapper sets it after startup,
-and the Windows bootstrap supplies it to the real PowerShell PTY with
-`-NoProfile`. This allows a cold shell to signal readiness before tests type
-and keeps the signal visible after docking. Packaged POSIX tests set the same
+headless tail or rendered terminal. The Bash wrapper skips login and startup
+profiles and retains the command-status hooks from Foom's generated rc file.
+The Windows bootstrap supplies the prompt to PowerShell with `-NoProfile`.
+Simulated remote shell PTYs use their test-owned login wrapper and a literal
+`fixture> ` prompt. This allows a cold shell to signal readiness before tests
+type and keeps the signal visible after docking. Packaged POSIX tests set the same
 prompt through their disposable Bash and zsh login profiles. Packaged Windows
 smoke observes the start of the shipped shell's first PowerShell prompt.
+
+The development bootstrap guards local PTY launches before they reach the
+terminal host. A non-fixture shell fails the test even if the app handles the
+spawn error, or if an optional screenshot would have been taken later. This
+also covers native desktop and webContents captures without requiring each
+capture call to perform its own check. The test app receives a disposable home
+and fixture identity variables. Keep direct capture invocations inside that
+isolated harness, including optional review and measurement captures.
 
 The missing-agent reload case closes Settings through the shared close helper
 and waits for its page-close event before reopening. In

@@ -8,24 +8,53 @@ const { copyFile, mkdir, symlink, writeFile } = require("node:fs/promises");
 // Keep the entire readiness signal on screen even in a narrow docked tile.
 // Some consumers flatten rows, and a raw child can exit without a newline.
 const fixturePrompt = /f>\s*$/;
+const remoteFixturePrompt = "ENV=/dev/null PS1='fixture> ' exec /bin/sh -i";
 
-function installPowerShellPrompt(entry) {
+function fixtureShellSpec(spec, shell, platform = process.platform) {
+  if (platform === "win32" && spec.command === "powershell.exe") {
+    if (spec.shellIntegration && spec.args.length === 1 && spec.args[0] === "-NoLogo")
+      return {
+        ...spec,
+        args: ["-NoLogo", "-NoProfile", "-NoExit", "-Command", "function global:prompt { 'f> ' }"],
+      };
+    // The theme fixture runs its own fixed prompt loop with ReadLine.
+    if (
+      !spec.shellIntegration &&
+      spec.env?.FIXTURE_PROMPT &&
+      spec.args.length === 5 &&
+      spec.args[0] === "-NoLogo" &&
+      spec.args[1] === "-NoProfile" &&
+      spec.args[2] === "-NonInteractive" &&
+      spec.args[3] === "-Command"
+    )
+      return spec;
+  }
+  const shellCommand =
+    /^(?:ba|da|z|k|c|tc|fi|a)?sh(?:\.exe)?$|^(?:cmd|powershell|pwsh)(?:\.exe)?$/i;
+  if (
+    spec.command !== shell &&
+    (spec.shellIntegration || shellCommand.test(path.basename(spec.command)))
+  ) {
+    throw new Error("Non-fixture shell requested by an Electron test");
+  }
+  return spec;
+}
+
+function guardFixtureShells(entry, shell, log) {
   const { TerminalHostClient } = require(
     path.join(entry, "build/main/terminals/terminal-host-client.js"),
   );
   const create = TerminalHostClient.prototype.create;
-  TerminalHostClient.prototype.create = function (spec) {
-    if (
-      !spec.remote &&
-      spec.shellIntegration &&
-      spec.command === "powershell.exe" &&
-      spec.args?.length === 1 &&
-      spec.args[0] === "-NoLogo"
-    ) {
-      spec = {
-        ...spec,
-        args: ["-NoLogo", "-NoProfile", "-NoExit", "-Command", "function global:prompt { 'f> ' }"],
-      };
+  TerminalHostClient.prototype.create = async function (spec) {
+    // Remote shell fixtures run through the test-owned SSH executable on the
+    // controlled PATH, with their own SHELL and HOME on the simulated host.
+    if (!spec.remote && !this.remote) {
+      try {
+        spec = fixtureShellSpec(spec, shell);
+      } catch (error) {
+        appendFileSync(log, `${error.message}\n`);
+        throw error;
+      }
     }
     return create.call(this, spec);
   };
@@ -179,7 +208,37 @@ async function isolatedEnvironment(root, extraPath = "") {
     // Keep the fixture quiet so prompt waits observe only shell readiness.
     await writeFile(
       shell,
-      `#!/bin/sh\nexport BASH_SILENCE_DEPRECATION_WARNING=1\nif [ "$1" = "-ilc" ]; then\n  export PATH=${shellQuote(controlled)}\n  exec /bin/bash --noprofile --norc -c "$2"\nfi\nif [ "$1" = "--rcfile" ]; then\n  { printf '%s\\n' '_foom_fixture_path=$PATH'; /bin/cat "$2"; printf '\\n%s\\n' 'export PATH=$_foom_fixture_path' 'unset _foom_fixture_path' "PS1='f> '"; } > "$2.isolated"\n  rc="$2.isolated"\n  shift 2\n  exec /bin/bash --noprofile --rcfile "$rc" "$@"\nfi\nexport PS1='f> '\nexec /bin/bash --noprofile --norc "$@"\n`,
+      `#!/bin/sh
+unset BASH_ENV ENV PROMPT_COMMAND PS0
+export BASH_SILENCE_DEPRECATION_WARNING=1
+export PS1='f> '
+if [ "$1" = "-ilc" ]; then
+  export PATH=${shellQuote(controlled)}
+  exec /bin/bash --noprofile --norc -c "$2"
+fi
+if [ "$1" = "--rcfile" ]; then
+  # Keep Foom's status hooks, skipping the profile-loading prelude entirely.
+  rc="$2.isolated"
+  (
+    while IFS= read -r line; do
+      if [ "$line" = 'unset _foom_profile' ]; then
+        /bin/cat
+        printf '\\n%s\\n' 'unset ENV' 'set +o posix' "PS1='f> '"
+        exit 0
+      fi
+    done
+    exit 1
+  ) < "$2" > "$rc" || exit 1
+  shift 2
+  # POSIX startup reads only ENV, even on Bash builds with a system bashrc.
+  ENV="$rc" exec /bin/bash --posix --noprofile --norc "$@"
+fi
+if [ "$1" = "-l" ]; then
+  shift
+  set -- -i "$@"
+fi
+exec /bin/bash --noprofile --norc "$@"
+`,
       { mode: 0o755 },
     );
   }
@@ -202,8 +261,10 @@ async function isolatedLoginProfiles(home, controlledPath) {
 module.exports = {
   assertFixtureAgent,
   fixturePrompt,
+  remoteFixturePrompt,
+  fixtureShellSpec,
   guardAgentProbes,
-  installPowerShellPrompt,
+  guardFixtureShells,
   isolatedEnvironment,
   isolatedLoginProfiles,
 };

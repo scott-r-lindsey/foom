@@ -1,3 +1,4 @@
+const { remoteFixturePrompt } = require("./agent-isolation.js");
 const { measureClose, closeTiming } = require("./close-timing.js");
 const { colorQueryFixture, oscColor } = require("./color-query-fixture.js");
 const { test } = require("./test-shard.js");
@@ -110,7 +111,7 @@ req.end(JSON.stringify({session_id:conversation,hook_event_name:"Stop"}));
   const shell = path.join(remoteBin, "fixture-shell");
   await writeFile(
     shell,
-    '#!/bin/sh\nif [ "$1" = "-ilc" ]; then printf "\\000FOOM_PATH\\000%s\\000" "$PATH"; exit 0; fi\nexec /bin/sh -i\n',
+    `#!/bin/sh\nif [ "$1" = "-ilc" ]; then printf "\\000FOOM_PATH\\000%s\\000" "$PATH"; exit 0; fi\n${remoteFixturePrompt}\n`,
     { mode: 0o700 },
   );
   await writeFile(

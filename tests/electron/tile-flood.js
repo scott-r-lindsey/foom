@@ -1,4 +1,4 @@
-// Bounded load for the manual packaged six-tile measurement.
+// Bounded load for the manual six-tile measurement.
 const line = "flood " + "0123456789".repeat(7) + "\r\n";
 let bytes = 0;
 const timer = setInterval(() => {

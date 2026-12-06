@@ -1692,7 +1692,7 @@ test("Bash command status reaches the sidebar without closing the shell", {
   await require("node:fs/promises").copyFile("/bin/sleep", path.join(root, "vim"));
   const app = await launchApp(context, {
     fixture: "running-shell",
-    env: { SHELL: "/bin/bash", PATH: root },
+    env: { PATH: root },
   });
   const page = await boardPage(app);
   const row = page.locator(".board-row[data-kind='shell']");
