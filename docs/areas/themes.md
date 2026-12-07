@@ -46,8 +46,8 @@ limited to 64 KiB. Main reads through open descriptors, checks regular-file type
 and size, and rechecks file and directory identities. Main also inspects the
 theme folder again after each manifest read and refuses changes to its structure.
 Config finishes the folder inspections and rechecks catalog admission before
-applying the palettes together and persisting their approval digests, and the theme library rechecks both the admitted folders and their
-catalogs before publishing a reload. Config reports a missing manifest while
+applying the palettes together. The theme library rechecks both the admitted
+folders and their catalogs before publishing a reload. Config reports a missing manifest while
 its theme folder remains present. The theme library can read
 a manifest symlink when its resolved target is a regular file directly inside that
 theme folder. A dangling symlink or one that points outside the folder or to a
@@ -149,10 +149,17 @@ separation from readable ink as well as failure, accent, highlight and done.
 
 The profile keys approval per folder by a digest of the normalized colors the
 attention check uses. This includes global colors, effective area overrides,
-gradient stop colors and area scrollbar colors. Artwork, placement and version
-changes preserve approval across restarts. Foom can read older digest formats when
-the loaded theme verifies against the recorded digest for the same folder. Foom
-discards legacy flat-file approvals before applying the folder approval limit.
+gradient stop colors and area scrollbar colors. Selecting the offered palette
+in the Theme menu or choosing Allow for a held theme change records approval.
+Safe edits and external selections can apply live without writing a theme
+approval. Missing files and folders retain their approvals. The profile keeps
+the 100 most recently approved palettes by folder.
+
+With the normalized digest, artwork, placement and version changes preserve
+approval across restarts. Foom also recognizes older digest formats when the
+loaded theme verifies against the original recorded digest for the same folder.
+The next explicit approval saves the normalized digest. Foom discards legacy
+flat-file approvals before applying the folder approval limit.
 Active selections display the accepted palette from the first window, including
 while artwork decodes. A held
 palette edit leaves the approved colors in use and applies the new artwork as it

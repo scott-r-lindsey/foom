@@ -284,6 +284,24 @@ test("a delayed library review cannot clear a newer held theme edit", async () =
   expect(await f.read(file)).toBe(original);
 });
 
+test("a library review can publish a safe edit without recording approval", async () => {
+  const f = await fixture();
+  await f.service.initialize();
+  const file = "themes/personal";
+  const warned = theme("Approved", { ...palette.colors, attention: palette.colors.ink });
+  await f.write(file, warned);
+  await f.selectTheme("personal");
+  const approval = f.themeBaselines.get(file);
+  expect(approval).toHaveProperty("paletteDigest");
+
+  const edited = theme("Safe edit");
+  await f.write(file, edited);
+  const parsed = parseThemeFile(edited, "theme");
+  expect((await f.service.reviewTheme(file, edited, parsed))?.parsed).toEqual(parsed);
+  expect(f.service.activePalette()?.theme?.name).toBe("Safe edit");
+  expect(f.themeBaselines.get(file)).toEqual(approval);
+});
+
 test("a delayed library review cannot resurrect a removed theme or its approval baseline", async () => {
   const f = await fixture();
   await f.service.initialize();
@@ -568,10 +586,16 @@ test("a theme this profile approved stays approved after a restart", async () =>
   expect(
     (await again.reviewTheme("themes/personal", weak, parseThemeFile(weak, "theme")))?.parsed,
   ).toEqual(parseThemeFile(weak, "theme"));
-  // Removing the file forgets its baseline.
+  const approved = f.themeBaselines.get("themes/personal");
+  await rm(path.join(f.folder, "themes/personal/theme.json"));
+  await again.refresh();
+  expect(again.activePalette()?.theme).toBeUndefined();
+  expect(f.themeBaselines.get("themes/personal")).toEqual(approved);
   await rm(path.join(f.folder, "themes/personal"), { recursive: true });
   await again.refresh();
-  expect(f.themeBaselines.has("themes/personal")).toBe(false);
+  expect(f.themeBaselines.get("themes/personal")).toEqual(approved);
+  await f.write("themes/personal", weak);
+  expect((await again.refresh()).pending).toBeNull();
 });
 
 test("an approved attention conflict does not approve a new one on the same color", async () => {
@@ -680,7 +704,7 @@ test.each(["save", "scan"])(
     }
     expect(f.applied.at(-1)?.interfaceTheme).toBe(id);
     expect(library.snapshot().interface[0]?.theme.colors.attention).toBe(palette.colors.attention);
-    expect(f.themeBaselines.get(file)).toHaveProperty("paletteDigest");
+    expect(f.themeBaselines.has(file)).toBe(false);
     expect((await f.service.refresh()).pending?.file).toBe(`${file}/theme.json`);
     expect((await restart(f)).status().pending?.file).toBe(`${file}/theme.json`);
   },
@@ -720,6 +744,7 @@ test("Allow requires a new review when a proposed palette changes during argumen
   expect(f.service.status().pending?.id).not.toBe(pending?.id);
   await f.decide("allow");
   expect(f.applied.at(-1)).toEqual(proposal);
+  expect(f.themeBaselines.get(file)).toHaveProperty("paletteDigest");
 });
 
 test("theme Revert without a cached palette preserves another profile's new selection", async () => {
@@ -1174,7 +1199,7 @@ test("deferred artwork does not gate an active palette and inactive artwork stay
 });
 
 test.each(["current", "v1 full-file", "v2 theme"] as const)(
-  "an offline artwork upgrade preserves a %s approval after migration",
+  "an offline artwork upgrade preserves a %s approval once explicitly recorded in the current format",
   async (baseline) => {
     const f = await artFixture();
     try {
@@ -1196,8 +1221,13 @@ test.each(["current", "v1 full-file", "v2 theme"] as const)(
             ? digest(original)
             : { paletteDigest: digest(JSON.stringify(parsed.theme)) },
         );
+        const legacy = f.themeBaselines.get(artFile);
         const upgraded = await restart(f);
         expect(upgraded.status().pending).toBeNull();
+        expect(upgraded.activePalette()?.theme?.colors.attention).toBe(colors.attention);
+        expect(f.themeBaselines.get(artFile)).toEqual(legacy);
+        await upgraded.write({ interfaceTheme: "moonlight" });
+        await upgraded.write({ interfaceTheme: artTheme }, digest(original));
         await upgraded.dispose();
       }
       const approved = f.themeBaselines.get(artFile);
@@ -1471,7 +1501,7 @@ test.each(["themes", "terminal-themes"] as const)(
   },
 );
 
-test("a scan finishes folder inspections before committing the active palette and approval", async () => {
+test("a scan finishes folder inspections before publishing a safe edit without changing approval", async () => {
   const f = await fixture();
   await f.service.initialize();
   const file = "themes/first";
@@ -1496,7 +1526,7 @@ test("a scan finishes folder inspections before committing the active palette an
       ["Original", before],
     ]);
     expect(f.service.activePalette()?.theme?.name).toBe("Edited");
-    expect(f.themeBaselines.get(file)).not.toEqual(before);
+    expect(f.themeBaselines.get(file)).toEqual(before);
   } finally {
     check.mockRestore();
   }
@@ -1550,44 +1580,67 @@ test("a same-name replacement after the manifest read cannot overwrite the appro
   await f.selectTheme("personal");
   await f.write(file, original);
   await f.service.refresh();
-  await f.decide("allow");
-  const approval = f.themeBaselines.get(file);
-  expect(approval).toBeDefined();
-  await f.write(file, theme("Edit from retired folder"));
-
-  const folder = path.join(f.folder, file);
-  const retired = path.join(f.root, "retired");
-  const files = new ConfigFiles({ root: f.folder });
-  const read = files.read.bind(files);
-  let replaced = false;
-  const spy = vi
-    .spyOn(ConfigFiles.prototype, "read")
-    .mockImplementation(async (relative, admitted) => {
-      const bytes = await read(relative, admitted);
-      if (!replaced && relative === `${file}/theme.json`) {
-        replaced = true;
-        await rename(folder, retired);
-        await mkdir(path.join(folder, "nested"), { recursive: true });
-      }
-      return bytes;
-    });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    await f.service.refresh();
+    await f.decide("allow");
+    const approval = f.themeBaselines.get(file);
+    expect(approval).toBeDefined();
+    const edit = theme("Edit from retired folder");
+    await f.write(file, edit);
+
+    const folder = path.join(f.folder, file);
+    const retired = path.join(f.root, "retired");
+    const files = new ConfigFiles({ root: f.folder });
+    const read = files.read.bind(files);
+    const firstRead = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    let reads = 0;
+    let replaced = false;
+    const spy = vi
+      .spyOn(ConfigFiles.prototype, "read")
+      .mockImplementation(async (relative, admitted) => {
+        const bytes = await read(relative, admitted);
+        if (relative === `${file}/theme.json`) {
+          reads++;
+          if (reads === 1) {
+            firstRead.resolve(undefined);
+            await resume.promise;
+          } else if (reads === 2) {
+            await rename(folder, retired);
+            await mkdir(path.join(folder, "nested"), { recursive: true });
+            replaced = true;
+          }
+        }
+        return bytes;
+      });
+    try {
+      // Allow schedules a background scan. Queue an explicit refresh while
+      // that scan is reading the edit, then swap the folder on the second read.
+      vi.advanceTimersByTime(1);
+      await firstRead.promise;
+      const refresh = f.service.refresh();
+      resume.resolve(undefined);
+      await refresh;
+    } finally {
+      resume.resolve(undefined);
+      spy.mockRestore();
+    }
+    expect(replaced).toBe(true);
+    expect(f.service.activePalette()?.theme).toBeUndefined();
+    expect(f.themeBaselines.get(file)).toEqual(approval);
+    expect((await f.service.refresh()).rejected).toEqual([
+      { file: `${file}/nested`, reason: "$: unsafe-file" },
+    ]);
+    expect(f.themeBaselines.get(file)).toEqual(approval);
+    await rm(folder, { recursive: true });
+    await rename(retired, folder);
+    await f.write(file, original);
+    expect((await f.service.refresh()).pending).toBeNull();
+    expect(f.service.activePalette()?.theme?.name).toBe("Approved");
   } finally {
-    spy.mockRestore();
+    await f.service.dispose();
+    vi.useRealTimers();
   }
-  expect(replaced).toBe(true);
-  expect(f.service.activePalette()?.theme).toBeUndefined();
-  expect(f.themeBaselines.get(file)).toEqual(approval);
-  expect((await f.service.refresh()).rejected).toEqual([
-    { file: `${file}/nested`, reason: "$: unsafe-file" },
-  ]);
-  expect(f.themeBaselines.get(file)).toEqual(approval);
-  await rm(folder, { recursive: true });
-  await rename(retired, folder);
-  await f.write(file, original);
-  expect((await f.service.refresh()).pending).toBeNull();
-  expect(f.service.activePalette()?.theme?.name).toBe("Approved");
 });
 
 test.each(["decoded", "refused", "failed", "removed"] as const)(

@@ -156,7 +156,9 @@ Sound catalogs still refresh when Settings → Sound opens.
 settings in force, it turns alerts off, sets alert or master volume from positive
 to 0, turns master mute on, turns hooks or an agent off, enables restoreSessions,
 or changes any agentArguments list. See the [user-visible hold rules](../behavior/settings.md#foom-config). A missing key means the default. Sizes and turning things on apply without approval. `showNewChildren` is a display preference and applies without approval in either direction: it changes placement only, leaving attention and permissions intact. Theme changes follow the
-attention-distinctness hold described below. Settings → Foom config
+[attention-distinctness hold](themes.md#user-interface-themes-version-2-246).
+Theme approvals are recorded by an explicit Theme menu selection or Allow for
+a held theme change. Settings → Foom config
 and the config footer dock show the held change in amber. The decision ID binds
 the proposal's settings bytes and any custom palette involved in a selection
 change. An active palette edit also binds the working Settings file. If either

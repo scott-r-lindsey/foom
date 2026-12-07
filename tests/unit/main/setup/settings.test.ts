@@ -1525,3 +1525,27 @@ test("legacy flat approvals leave room for folder approvals when a profile reope
   expect(reopened.themeDigest("themes/existing")).toEqual(existing);
   expect(reopened.themeDigest("themes/old-0.json")).toBeNull();
 });
+
+test("new explicit theme approvals evict the oldest at the profile limit", async () => {
+  const dir = await directory();
+  const original = { paletteDigest: "a".repeat(64) };
+  const themeDigests = Object.fromEntries(
+    Array.from({ length: 100 }, (_, index) => [`themes/old-${String(index)}`, original]),
+  );
+  await writeFile(
+    path.join(dir, "settings.json"),
+    JSON.stringify({ version: 2, settings: {}, themeDigests }),
+  );
+  const store = await SettingsStore.open(dir);
+  const approved = { paletteDigest: "b".repeat(64) };
+  await store.setThemeDigest("themes/old-0", approved);
+  await store.setConfigBaseline("c".repeat(64), '{"kind":"settings"}', {
+    file: "themes/new",
+    digest: approved,
+  });
+  const reopened = await SettingsStore.open(dir);
+  expect(reopened.themeDigest("themes/old-0")).toEqual(approved);
+  expect(reopened.themeDigest("themes/old-1")).toBeNull();
+  expect(reopened.themeDigest("themes/old-2")).toEqual(original);
+  expect(reopened.themeDigest("themes/new")).toEqual(approved);
+});

@@ -1,5 +1,4 @@
 import { verifyArgumentBaseline } from "../../shared/providers/arguments";
-import { isDeepStrictEqual } from "node:util";
 import { validThemeFolder } from "../../shared/theme-validation";
 import type { ThemeApproval } from "../../shared/theme-bitmap";
 import { parseAgentDefaults as parseStoredAgentDefaults } from "../../shared/providers/arguments";
@@ -36,7 +35,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { validAgentId } from "../../shared/providers/catalog";
 import type { ArgumentBaseline, Settings, SettingsPatch } from "../../shared/setup";
 
-/** Twice the theme folder limit, so renames settle before old entries are removed. */
+/** Keep the most recent explicit approvals, including for temporarily absent folders. */
 const MAX_THEME_DIGESTS = 100;
 const SUPERSEDED_PROFILE_WRITE = new Error("Superseded profile write");
 const hostRegistrationIdentities = new WeakMap<RegisteredHost, string>();
@@ -511,20 +510,21 @@ export class SettingsStore {
     settingsChanged(before, this.committedSettings);
   }
 
-  /** Approval baseline of the theme this profile last applied. */
+  /** The palette explicitly approved for this theme folder. */
   themeDigest(file: string): ThemeApproval | null {
     return Object.hasOwn(this.themeDigests, file) ? (this.themeDigests[file] ?? null) : null;
   }
 
+  private rememberThemeDigest(file: string, digest: ThemeApproval | null): void {
+    const entries = Object.entries(this.themeDigests).filter(([key]) => key !== file);
+    if (digest !== null) entries.push([file, digest]);
+    this.themeDigests = Object.fromEntries(entries.slice(-MAX_THEME_DIGESTS));
+  }
+
   async setThemeDigest(file: string, digest: ThemeApproval | null): Promise<void> {
-    if (isDeepStrictEqual(this.themeDigest(file), digest)) return;
-    const next: Record<string, ThemeApproval> = Object.fromEntries(
-      Object.entries(this.themeDigests).filter(([key]) => key !== file),
-    );
-    if (digest !== null) next[file] = structuredClone(digest);
-    if (Object.keys(next).length > MAX_THEME_DIGESTS) return;
+    const approval = structuredClone(digest);
     await this.write(() => {
-      this.themeDigests = next;
+      this.rememberThemeDigest(file, approval);
     });
   }
 
@@ -544,10 +544,7 @@ export class SettingsStore {
     await this.write(() => {
       this.digest = digest;
       this.text = text;
-      if (approvedTheme) {
-        const next = { ...this.themeDigests, [approvedTheme.file]: approvedTheme.digest };
-        if (Object.keys(next).length <= MAX_THEME_DIGESTS) this.themeDigests = next;
-      }
+      if (approvedTheme) this.rememberThemeDigest(approvedTheme.file, approvedTheme.digest);
     });
   }
 
