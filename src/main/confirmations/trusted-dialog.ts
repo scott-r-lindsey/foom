@@ -9,7 +9,6 @@ import type {
   MouseInputEvent,
   Rectangle,
   WebContents,
-  WebContentsDidStartNavigationEventParams,
 } from "electron";
 import type {
   DialogContent,
@@ -105,13 +104,13 @@ export class TrustedDialog {
     this.parent.once("closed", this.ownerClosed);
     this.parentContents.once("destroyed", this.ownerClosed);
     this.parentContents.on("render-process-gone", this.cancelQueued);
-    this.parentContents.on("did-start-navigation", this.ownerNavigating);
+    this.parentContents.on("did-navigate", this.ownerNavigated);
   }
   private unwatchOwner(): void {
     this.parent.removeListener("closed", this.ownerClosed);
     this.parentContents.removeListener("destroyed", this.ownerClosed);
     this.parentContents.removeListener("render-process-gone", this.cancelQueued);
-    this.parentContents.removeListener("did-start-navigation", this.ownerNavigating);
+    this.parentContents.removeListener("did-navigate", this.ownerNavigated);
   }
   private readonly ownerClosed = () => {
     this.dispose();
@@ -121,25 +120,22 @@ export class TrustedDialog {
     return this.admissions.size ? this.queue : undefined;
   }
   /** Revoke unanswered owner actions while the owner is closing or reloading. */
-  cancelOwnerActions(): void {
-    this.cancelQueued();
-    if (this.pluginFeed?.current()?.phase !== "running") this.finish(false, false, "cancelled");
+  cancelOwnerActions(outcome: "cancelled" | "owner-reloaded" = "cancelled"): void {
+    this.cancelAdmissions(outcome);
+    if (this.pluginFeed?.current()?.phase !== "running") this.finish(false, false, outcome);
   }
   private readonly cancelQueued = () => {
     this.cancelAdmissions("cancelled");
   };
   private cancelAdmissions(outcome: DialogOutcome): void {
     for (const admission of this.admissions)
-      if (!admission.active) {
+      if (!admission.active && !admission.controller.signal.aborted) {
         admission.outcome = outcome;
         admission.controller.abort();
       }
   }
-  private readonly ownerNavigating = ({
-    isMainFrame,
-    isSameDocument,
-  }: Event<WebContentsDidStartNavigationEventParams>) => {
-    if (isMainFrame && !isSameDocument) this.cancelQueued();
+  private readonly ownerNavigated = () => {
+    this.cancelAdmissions("owner-reloaded");
   };
   private readonly answer = (event: IpcMainEvent, id: unknown, accepted: unknown) => {
     const contents = this.window?.webContents;

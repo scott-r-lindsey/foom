@@ -318,7 +318,8 @@ vi.mock("../../../src/main/confirmations/trusted-dialog", () => ({
     requestOutcome = async (content: unknown, signal?: AbortSignal): Promise<DialogOutcome> => {
       mock.confirmParent(this.parent);
       mock.confirmSignal(signal);
-      const { response } = await mock.message(content);
+      const { response, outcome } = await mock.message(content);
+      if (outcome) return outcome;
       if (response === -1) return "unavailable";
       return response === 1 ? "accepted" : "declined";
     };
@@ -383,7 +384,7 @@ vi.mock("../../../src/main/workspace/workspace", () => ({
     }
     pauseRestoresForQuit = mock.workspace.pauseRestoresForQuit;
     restartSaved = async () => {};
-    prepareQuit = async () => {};
+    prepareQuit = mock.workspace.prepareQuit;
     cancelQuit = () => {};
     snapshot = () => ({
       terminals: forgeUi.rows ?? [
@@ -608,6 +609,7 @@ const mock = vi.hoisted(() => {
     restore: vi.fn<() => Promise<void>>(() => Promise.resolve()),
     hasPendingRestores: false,
     pauseRestoresForQuit: vi.fn(),
+    prepareQuit: vi.fn(() => Promise.resolve()),
     deps: undefined as WorkspaceDependencies | undefined,
     startLocalAgentInstall: vi.fn<(_id: string) => Promise<string>>(() =>
       Promise.resolve("local-install"),
@@ -791,7 +793,7 @@ const mock = vi.hoisted(() => {
     confirmLocalFocusReturn: vi.fn(() => false),
     restorePresentedFocus: vi.fn(() => false),
     pendingDecision: vi.fn<() => Promise<unknown> | undefined>(),
-    message: vi.fn<(content?: unknown) => Promise<{ response: number }>>(),
+    message: vi.fn<(content?: unknown) => Promise<{ response: number; outcome?: DialogOutcome }>>(),
     quitError:
       vi.fn<
         (owner: BrowserWindow, options: { signal?: AbortSignal }) => Promise<{ response: number }>

@@ -224,6 +224,94 @@ for (const stage of ["board load", "preview registry"]) {
   });
 }
 
+test("reloading Settings during trusted page load reports that quit was cancelled", async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const board = await boardPage(app);
+  const settings = await openSettingsScreen(board);
+  await expect
+    .poll(() =>
+      app.evaluate(
+        ({ BrowserWindow }) =>
+          BrowserWindow.getFocusedWindow()?.webContents.getURL() === "app://bundle/settings.html",
+      ),
+    )
+    .toBe(true);
+  await app.evaluate(({ BrowserWindow, dialog }) => {
+    const loadURL = BrowserWindow.prototype.loadURL;
+    const showMessageBox = dialog.showMessageBox;
+    BrowserWindow.prototype.loadURL = function (url, ...options) {
+      if (url !== "app://confirmation/confirmation.html")
+        return loadURL.call(this, url, ...options);
+      BrowserWindow.prototype.loadURL = loadURL;
+      globalThis.quitConfirmationOwner = this.getParentWindow().webContents.getURL();
+      return new Promise((resolve) => {
+        globalThis.releaseQuitConfirmation = resolve;
+      }).then(() => loadURL.call(this, url, ...options));
+    };
+    dialog.showMessageBox = (owner, { message, detail }) => {
+      dialog.showMessageBox = showMessageBox;
+      globalThis.fixtureQuitError = { owner: owner.webContents.getURL(), message, detail };
+      return Promise.resolve({ response: 0 });
+    };
+  });
+  try {
+    await app.evaluate(({ app }) => app.quit());
+    await expect
+      .poll(() => app.evaluate(() => globalThis.quitConfirmationOwner))
+      .toBe("app://bundle/settings.html");
+    await settings.reload();
+    await expect(settings.getByRole("region", { name: "Settings" })).toBeVisible();
+    await expect
+      .poll(() => app.evaluate(() => globalThis.fixtureQuitError))
+      .toEqual({
+        owner: "app://bundle/settings.html",
+        message: "Unable to quit Foom",
+        detail: "Quit was cancelled because the window reloaded. Please try again.",
+      });
+  } finally {
+    if (app.process().exitCode === null)
+      await app.evaluate(() => globalThis.releaseQuitConfirmation?.());
+  }
+
+  // A retry still inventories the running shell and requires a trusted answer.
+  await quitAndWait(app, async () => {
+    await app.evaluate(({ app }) => app.quit());
+    const prompt = await confirmationPage(app, "Quit with 1 terminal running?");
+    await prompt.getByRole("button", { name: "Stop all and quit" }).click();
+  });
+});
+
+test("Settings keeps its quit confirmation when renderer navigation is blocked", async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  await openSettingsScreen(await boardPage(app));
+  await expect
+    .poll(() =>
+      app.evaluate(
+        ({ BrowserWindow }) =>
+          BrowserWindow.getFocusedWindow()?.webContents.getURL() === "app://bundle/settings.html",
+      ),
+    )
+    .toBe(true);
+  await app.evaluate(({ app, dialog }) => {
+    dialog.showMessageBox = () => Promise.resolve({ response: 0 });
+    app.quit();
+  });
+  const prompt = await confirmationPage(app, "Quit with 1 terminal running?");
+  const blocked = await app.evaluate(async ({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows().find(
+      (window) => window.webContents.getURL() === "app://bundle/settings.html",
+    ).webContents;
+    const navigation = new Promise((resolve) => {
+      contents.once("will-navigate", (event) => resolve(event.defaultPrevented));
+    });
+    await contents.executeJavaScript('location.assign("app://bundle/index.html")');
+    return navigation;
+  });
+  assert.equal(blocked, true);
+  assert.equal(await prompt.getByRole("button", { name: "Stop all and quit" }).isVisible(), true);
+  await quitAndWait(app, () => prompt.getByRole("button", { name: "Stop all and quit" }).click());
+});
+
 test("quit retries after a failed preview registry write", async (context) => {
   const app = await launchApp(context, { fixture: "running-shell" });
   await boardPage(app);

@@ -175,6 +175,11 @@ export type WorkspaceConfirmation =
 export type ConfirmWorkspace = (request: WorkspaceConfirmation) => Promise<boolean>;
 
 /** Main-only outcome; never supplied by a renderer or sent over IPC. */
-export type DialogOutcome = "accepted" | "declined" | "cancelled" | "unavailable";
+export type DialogOutcome =
+  | "accepted"
+  | "declined"
+  | "cancelled"
+  | "owner-reloaded"
+  | "unavailable";
 /** Item removals retain the existing batching/boolean request API. */
 export type PlainDialogContent = Omit<DialogContent, "removal"> & { removal?: never };

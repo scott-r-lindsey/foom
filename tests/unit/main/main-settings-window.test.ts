@@ -78,7 +78,7 @@ test("a config confirmation queued by Settings cannot start after its document l
     isMainFrame: true,
     isSameDocument: false,
   };
-  contentsEvent("did-start-navigation")(navigation);
+  contentsEvent("did-navigate")(navigation);
   expect(signal?.aborted).toBe(true);
   await expect(original(disclosure)).resolves.toBe(false);
   const reloaded = createConfirmation();
@@ -872,9 +872,7 @@ test("Settings uses its trusted dialog for terminal links and handles native zoo
   mock.setupIpc.zoom.mockRejectedValueOnce(new Error("No display"));
   const mac = process.platform === "darwin";
   const event = { preventDefault: vi.fn(), isMainFrame: true, isSameDocument: false };
-  const sameDocument = { ...event, isSameDocument: true };
-  contentsEvent("did-start-navigation")(sameDocument);
-  contentsEvent("did-start-navigation")(event);
+  contentsEvent("did-navigate")(event);
   contentsEvent("before-input-event")(event, {
     type: "keyDown",
     key: "=",
