@@ -222,8 +222,7 @@ test.each([
     parent.webContents.isDestroyed.mockReturnValue(true);
     parent.webContents.emit("destroyed");
   } else if (cause === "board renderer crashed") parent.webContents.emit("render-process-gone");
-  else if (cause === "board navigated")
-    parent.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  else if (cause === "board navigated") parent.webContents.emit("did-navigate");
   else if (cause === "trusted renderer crashed") child.webContents.emit("render-process-gone");
   else if (cause === "trusted window destroyed") child.emit("closed");
   else actor.abort();
@@ -246,13 +245,13 @@ test("a board renderer crash leaves an already presented trusted decision usable
   const pending = dialog.request(content);
   const id = await shown();
   parent.webContents.emit("render-process-gone");
-  parent.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  parent.webContents.emit("did-navigate");
   answer(id, true);
   await expect(pending).resolves.toBe(true);
   dialog.dispose();
 });
 
-test("same-document and subframe navigation do not abandon queued decisions", async () => {
+test("blocked navigation, same-document changes and subframe loads preserve queued decisions", async () => {
   const slots = new RemovalPresentations();
   let release: (answer: boolean) => void = () => undefined;
   const front = slots.run(
@@ -280,6 +279,7 @@ test("same-document and subframe navigation do not abandon queued decisions", as
     });
   parent.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
   parent.webContents.emit("did-start-navigation", { isMainFrame: false, isSameDocument: false });
+  parent.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
   await new Promise<void>(setImmediate);
   const beforeDispose = result;
   dialog.dispose();

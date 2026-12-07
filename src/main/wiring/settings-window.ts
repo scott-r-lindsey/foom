@@ -370,7 +370,7 @@ export async function buildSettingsWindow(
     };
     window.once("closed", finish);
     configDocument.abort();
-    confirmations.cancelOwnerActions();
+    confirmations.cancelOwnerActions(reload ? "owner-reloaded" : "cancelled");
     const proceed = async () => {
       if (wiring.pendingQuit) await wiring.pendingQuit;
       if (!available()) return;
@@ -466,15 +466,13 @@ export async function buildSettingsWindow(
         true,
       );
   });
-  contents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
-    if (isMainFrame && !isSameDocument) {
-      configDocument.abort();
-      if (!transition) configDocument = new AbortController();
-      editsRendererReady = false;
-      editsFlush?.finish();
-      confirmations.cancelOwnerActions();
-      owner.setup.cancelHostTrust();
-    }
+  contents.on("did-navigate", () => {
+    configDocument.abort();
+    if (!transition) configDocument = new AbortController();
+    editsRendererReady = false;
+    editsFlush?.finish();
+    confirmations.cancelOwnerActions("owner-reloaded");
+    owner.setup.cancelHostTrust();
   });
   contents.on("before-input-event", (event, input) => {
     if (event.defaultPrevented) return;

@@ -69,6 +69,8 @@ import { buildWindow } from "./window";
 export let worktrees: WorktreeService;
 export let previewHosts: Map<number, PreviewHost>;
 
+const PREVIEW_SHUTDOWN_TIMEOUT_MS = 10_000;
+
 export function runApplication() {
   clearParentHooks(process.env);
   selectProfile(app);
@@ -166,6 +168,7 @@ export function runApplication() {
   let agentPreviews: PreviewBroker | undefined;
   previewHosts = new Map<number, PreviewHost>();
   const removingPreviewWorktrees = new Set<string>();
+  const previewRemovalShutdown = new AbortController();
   async function validatePreviewPicker(path: string): Promise<void> {
     if (removingPreviewWorktrees.has(path)) throw new Error("Worktree is being removed");
     for (const repository of worktrees.listRepositories()) {
@@ -580,6 +583,12 @@ export function runApplication() {
             { activate: true },
           );
           const outcome = await quitConfirmation;
+          if (outcome === "owner-reloaded") {
+            return {
+              owner,
+              detail: "Quit was cancelled because the window reloaded. Please try again.",
+            };
+          }
           if (outcome === "unavailable") return { owner, detail };
           if (outcome !== "accepted") return;
         } else {
@@ -626,11 +635,8 @@ export function runApplication() {
       }
       const retry =
         "Terminals have stopped and new terminals cannot start. Please try quitting again.";
-      detail = `Could not finish saving previews. ${retry}`;
-      for (const [id, host] of previewHosts) {
-        await host.dispose(true);
-        previewHosts.delete(id);
-      }
+      detail = `Could not finish shutting down previews. ${retry}`;
+      await shutdownPreviewsForQuit();
       detail = `Could not finish shutdown. ${retry}`;
       // Terminals have stopped: revoke every hook credential and stop listening.
       await forgeRuntime.close();
@@ -670,6 +676,30 @@ export function runApplication() {
       quitConfirmation = undefined;
       quitPending = false;
       quitCommitted = terminalsStoppedForQuit;
+    }
+  }
+
+  async function shutdownPreviewsForQuit(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        console.error("Preview shutdown timed out during quit. Some previews may not be restored.");
+        resolve();
+      }, PREVIEW_SHUTDOWN_TIMEOUT_MS);
+    });
+    try {
+      const saves = Promise.all(
+        Array.from(previewHosts, async ([id, host]) => {
+          await host.dispose(true);
+          previewHosts.delete(id);
+        }),
+      );
+      await Promise.race([saves, deadline]);
+      // A cleanup can still be waiting for the same registry queue or for a
+      // native view already detached from a host. Let it unwind before disposal.
+      previewRemovalShutdown.abort();
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -732,6 +762,7 @@ export function runApplication() {
     },
     previewHosts,
     previewPlacements,
+    previewRemovalSignal: previewRemovalShutdown.signal,
     publishSettings,
     publishViews,
     get quitPending() {

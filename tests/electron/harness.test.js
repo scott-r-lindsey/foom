@@ -13,9 +13,34 @@ const {
   quitAndWait,
   launchApp,
   boardPage,
+  confirmationPage,
   removeAfterApps,
   fixtureCleanup,
 } = require("./harness.js");
+
+test("confirmation lookup keeps polling past closed and closing pages", async () => {
+  const url = () => "app://confirmation/confirmation.html";
+  const closed = { isClosed: () => true, url };
+  const closing = {
+    isClosed: () => false,
+    url,
+    getByRole: () => ({
+      count: async () => {
+        throw new Error("locator.count: Target page, context or browser has been closed");
+      },
+    }),
+  };
+  const live = {
+    isClosed: () => false,
+    url,
+    getByRole: () => ({ count: async () => 1 }),
+    addLocatorHandler: async () => {},
+  };
+  let polls = 0;
+  const app = { windows: () => (++polls === 1 ? [closed, closing] : [live]) };
+
+  assert.equal(await confirmationPage(app, "Quit with 1 terminal running?"), live);
+});
 
 test("Electron fixture shells refuse unisolated interactive PTYs", () => {
   const shell = "/fixture/bash";
@@ -588,7 +613,6 @@ test("quit ordering diagnostics bound records and redact locator actionability",
 
 test("quit ordering diagnostics observe native presentation, input and answer before quit", async (context) => {
   const { startQuitOrdering } = require("./quit-diagnostics.js");
-  const { confirmationPage } = require("./harness.js");
   const app = await launchApp(context, { fixture: "running-shell" });
   const child = app.process();
   const ordering = startQuitOrdering(app);

@@ -352,15 +352,27 @@ async function confirmationPage(app, name) {
   await expect
     .poll(async () => {
       for (const candidate of app.windows()) {
-        if (candidate.url() !== "app://confirmation/confirmation.html") continue;
-        if (name && !(await candidate.getByRole("alertdialog", { name }).count())) continue;
+        if (candidate.isClosed() || candidate.url() !== "app://confirmation/confirmation.html")
+          continue;
+        try {
+          if (name && !(await candidate.getByRole("alertdialog", { name }).count())) continue;
+          await prepareConfirmationActions(app, candidate);
+        } catch (error) {
+          // A target can disappear before Playwright delivers the page's close event.
+          if (
+            error instanceof Error &&
+            error.message.includes("Target page, context or browser has been closed")
+          )
+            continue;
+          throw error;
+        }
+        if (candidate.isClosed()) continue;
         page = candidate;
         return true;
       }
       return false;
     })
     .toBe(true);
-  await prepareConfirmationActions(app, page);
   return page;
 }
 
