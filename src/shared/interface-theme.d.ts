@@ -74,4 +74,4 @@ export interface InterfaceTypography {
   "strong-weight"?: number;
 }
 export type InterfaceState = "selected" | "hover" | "focus" | "scrollbar";
-export type InterfaceShape = "radius" | "panel-radius" | "border" | "shadow";
+export type InterfaceShape = "radius" | "panel-radius" | "border" | "shadow" | "bevel";

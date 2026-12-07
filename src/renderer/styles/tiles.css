@@ -89,6 +89,9 @@
   gap: 4px;
   min-width: 0;
 }
+.tile-title button:focus-visible {
+  outline-offset: calc(-1 * var(--shape-bevel, 0px));
+}
 .tile-heading-content,
 .tile-identity {
   display: flex;
@@ -915,7 +918,8 @@
 }
 /* Match artwork on the header itself. Relational matching here slows down
    Chromium style invalidation while terminal views release their WebGL contexts. */
-.tile-title[data-header-art] {
+.tile-title[data-header-art],
+:root[data-theme-gradients~="tile-headers"] .tile-title {
   position: relative;
   isolation: isolate;
 }
@@ -927,18 +931,13 @@
   display: flex;
   flex: none;
 }
-.tile-title[data-header-art]
-  :is(
-    .tile-exit-status,
-    .preview-glyph,
-    .preview-network,
-    .tile-identity > :not(.visually-hidden, .board-agent, .host-chip),
-    .tile-number,
-    .tile-controls
-  ) {
+:is(.tile-title[data-header-art], :where(:root[data-theme-gradients~="tile-headers"]) .tile-title)
+  :is(.tile-exit-status, .preview-glyph, .preview-network, .tile-number, .tile-controls),
+.tile-title[data-header-art] .tile-identity > :not(.visually-hidden, .board-agent, .host-chip) {
   background-color: var(--surface);
 }
-.tile-title[data-header-art] .tile-light-backing::before {
+:is(.tile-title[data-header-art], :where(:root[data-theme-gradients~="tile-headers"]) .tile-title)
+  .tile-light-backing::before {
   content: "";
   position: absolute;
   z-index: -1;

@@ -449,7 +449,10 @@ test("custom artwork can warn while a built-in package rejects every bitmap diag
   await expect(unreadable.loadBuiltin("sample", header)).rejects.toThrow("image-contrast");
 });
 
-test("empty artwork checks contrast over a board gradient", async () => {
+test.each([
+  ["empty", "board"],
+  ["tile-header", "tile-headers"],
+])("%s artwork checks contrast over a %s gradient", async (slot, area) => {
   const { file } = await fixture();
   await writeFile(file, "fixture pixels");
   const bitmaps = new ThemeBitmaps(dirname(dirname(file)), (png) =>
@@ -458,34 +461,35 @@ test("empty artwork checks contrast over a board gradient", async () => {
   disposers.push(() => {
     bitmaps.dispose();
   });
-  const load = (opacity: number) => {
+  const load = (opacity: number, varied = true) => {
     const theme = parseThemeFile(
       JSON.stringify({
         ...base,
         version: 2,
         areas: {
-          board: {
+          [area]: {
             bg: "#05040a",
             gradient: {
               angle: 0,
               stops: [
                 ["#05040a", 0],
-                ["#100b1c", 100],
+                [varied ? "#100b1c" : "#05040a", 100],
               ],
             },
           },
         },
-        images: { empty: { file: "private.png", opacity } },
+        images: { [slot]: { file: "private.png", opacity } },
       }),
       "theme",
     );
     if (theme.kind !== "theme") throw Error("fixture");
     return bitmaps.load("sample", theme);
   };
-  expect((await load(0.6)).diagnostics).toEqual([
+  expect((await load(0.17, false)).diagnostics).toEqual([]);
+  expect((await load(0.17)).diagnostics).toEqual([
     {
       file: "private.png",
-      path: "$.images.empty",
+      path: `$.images.${slot}`,
       reason: "image-contrast",
       severity: "warning",
     },

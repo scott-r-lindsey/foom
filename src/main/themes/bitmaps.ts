@@ -19,7 +19,7 @@ import type {
   ThemeBitmapStyle,
   ThemeBitmapWarningSource,
 } from "../../shared/theme-bitmap";
-import type { InterfaceTheme } from "../../shared/interface-theme";
+import type { InterfaceGradient, InterfaceTheme } from "../../shared/interface-theme";
 import type { ParsedThemeFile, ThemeDiagnostic } from "../../shared/theme-file";
 
 interface BitmapPiece {
@@ -58,11 +58,33 @@ function bitmapDigest(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+function gradientBackgrounds(
+  fallback: string,
+  gradient: InterfaceGradient | undefined,
+  steps: number,
+) {
+  const backgrounds = new Set([fallback]);
+  for (const [index, [color]] of (gradient?.stops ?? []).entries()) {
+    backgrounds.add(color);
+    const next = gradient?.stops[index + 1]?.[0];
+    if (next)
+      for (let step = 1; step < steps; step++)
+        backgrounds.add(mixThemeColors(color, next, step / steps));
+  }
+  return [...backgrounds];
+}
+
 function contrastPaints(theme: InterfaceTheme, slot: ThemeBitmapSlot) {
   const { colors, areas } = theme;
   if (slot === "sidebar") return undefined;
   if (slot === "tile-header") {
     const header = { ...colors, ...(areas?.["tile-headers"] ?? areas?.tiles ?? areas?.board) };
+    const gradient = areas?.["tile-headers"]?.gradient;
+    if (gradient)
+      return gradientBackgrounds(header.bg, gradient, 255).flatMap((background) => [
+        { background, ink: header.muted },
+        { background, ink: header.ink },
+      ]);
     const focus = mixThemeColors(header.surface, header.highlight ?? header.accent, 0.1);
     const arrival = mixThemeColors(header.surface, header.accent, 0.22);
     return [
@@ -73,15 +95,10 @@ function contrastPaints(theme: InterfaceTheme, slot: ThemeBitmapSlot) {
     ];
   }
   const board = { ...colors, ...areas?.board };
-  const backgrounds = [board.bg];
-  for (const [index, [color]] of (board.gradient?.stops ?? []).entries()) {
-    backgrounds.push(color);
-    const next = board.gradient?.stops[index + 1]?.[0];
-    if (next)
-      for (const fraction of [0.25, 0.5, 0.75])
-        backgrounds.push(mixThemeColors(color, next, fraction));
-  }
-  return backgrounds.map((background) => ({ background, ink: board.muted }));
+  return gradientBackgrounds(board.bg, board.gradient, 4).map((background) => ({
+    background,
+    ink: board.muted,
+  }));
 }
 
 export class ThemeBitmaps {

@@ -114,6 +114,7 @@
   --shape-panel-radius: initial;
   --shape-border: initial;
   --shape-shadow: initial;
+  --shape-bevel: initial;
   --state-hover: initial;
   --state-selected: initial;
   --state-focus: initial;
@@ -227,6 +228,28 @@
   --raised-bottom: var(--surface);
   --raised-line: color-mix(in srgb, var(--highlight) 25%, var(--line));
   --raised-hover: var(--state-hover, color-mix(in srgb, var(--highlight) 12%, var(--raised-top)));
+}
+
+/* A missing bevel leaves the existing paint and shadow lists intact. */
+:is(
+  .tile-title,
+  .row-menu.sidebar-panel,
+  .panel-header,
+  dialog > header,
+  .confirmation-window > .dlg-head
+) {
+  --bevel-edges:
+    inset var(--shape-bevel) var(--shape-bevel) 0 color-mix(in srgb, var(--surface) 72%, white),
+    inset calc(-1 * var(--shape-bevel)) calc(-1 * var(--shape-bevel)) 0
+    color-mix(in srgb, var(--surface) 56%, black);
+}
+:is(
+  .terminal-tile[data-empty="false"] .tile-title,
+  .panel-header,
+  dialog > header,
+  .confirmation-window > .dlg-head
+) {
+  box-shadow: var(--bevel-edges, none);
 }
 
 :root[data-theme-ready] .row-menu.sidebar-panel {

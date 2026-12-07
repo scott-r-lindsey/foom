@@ -107,6 +107,7 @@ export function attachInterfaceTheme(
         value === undefined ? undefined : `${String(value)}${key === "shadow" ? "" : "px"}`,
       );
     }
+    property("--shape-bevel", theme.shape?.bevel ? `${String(theme.shape.bevel)}px` : undefined);
     target.dataset["themeReady"] = "true";
     target.style.colorScheme = theme.base;
     target.dataset["panelColor"] = settings.panelColor;

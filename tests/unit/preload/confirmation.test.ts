@@ -229,6 +229,11 @@ test("requires the complete dialog, including theme, cleanup, reply and session 
     listener({}, bad.value);
     expect(render, bad.path).toHaveBeenLastCalledWith(null);
   }
+  for (const bevel of [0, 1, 2, 1.5]) {
+    const request = { ...dialog, theme: { ...theme, shape: { ...theme.shape, bevel } } };
+    listener({}, request);
+    expect(render).toHaveBeenLastCalledWith(bevel === 1.5 ? null : request);
+  }
   for (const key of ["id", "presented", "theme", "title", "accept"]) {
     const missing = Object.fromEntries(Object.entries(dialog).filter(([name]) => name !== key));
     listener({}, missing);
