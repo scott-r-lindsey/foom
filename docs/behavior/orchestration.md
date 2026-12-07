@@ -235,6 +235,8 @@ terminal input and `send_keys` do not resume the loop. The author must keep its
 process running to receive the parent's prompt.
 
 A done author can wait up to five minutes for current-head checks to settle.
+A launch or author resume deferred for a check refresh escalates as
+`checks not green` after its five-minute deadline, even if checks later turn green.
 Failed author reports escalate, with `checks not green` when Foom verifies red
 checks for that checkout head. A reviewer who exits without a verdict or stays
 settled and idle without one for five minutes escalates as `missing verdict` and
