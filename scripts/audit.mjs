@@ -456,6 +456,29 @@ export function validateAudit(
     fail("Audit failed: unexcepted advisory.");
 }
 
+function productionBundleNames(lock, edges) {
+  const names = new Set();
+  // Bundled copies can ship inside the parent tarball without their own
+  // snapshot. Their versions cannot be inferred from other resolved copies.
+  const metadata = [
+    lock.importers["."],
+    ...edges.flatMap(({ name, version, key }) => [
+      lock.packages[`${name}@${version}`],
+      lock.snapshots[key],
+    ]),
+  ];
+  for (const entry of metadata) {
+    for (const field of ["bundledDependencies", "bundleDependencies"]) {
+      if (!Object.hasOwn(entry, field) || entry[field] === false) continue;
+      const bundled = entry[field];
+      if (!Array.isArray(bundled) || !bundled.every(packageName))
+        fail("Audit failed: unverified production dependency bundle.");
+      for (const name of bundled) names.add(name);
+    }
+  }
+  return names;
+}
+
 function classifyDevelopment(all, production, lock, graph, rootManifest) {
   if (production.length > 0) fail("Audit failed: production advisory.");
   if (all.length === 0) return [];
@@ -464,6 +487,7 @@ function classifyDevelopment(all, production, lock, graph, rootManifest) {
   const productionEdges = [...dependencyGraph(lock, false).values()].flatMap((node) => node.edges);
   if (productionEdges.some((edge) => !edge.valid))
     fail("Audit failed: incomplete production dependency graph.");
+  const bundledNames = productionBundleNames(lock, productionEdges);
 
   const rows = reportRows(
     all.map((entry) => ({
@@ -479,6 +503,7 @@ function classifyDevelopment(all, production, lock, graph, rootManifest) {
     const affected = (version) =>
       semver.satisfies(version, vulnerable, { includePrerelease: true });
     if (!range(vulnerable)) fail("Audit failed: invalid advisory range.");
+    if (bundledNames.has(name)) fail("Audit failed: production advisory in bundled dependency.");
     if (productionEdges.some((edge) => edge.name === name && affected(edge.version)))
       fail("Audit failed: production advisory in pnpm lockfile.");
 

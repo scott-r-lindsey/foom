@@ -46,13 +46,13 @@ export function reportRows(rows) {
   });
 }
 
-export function formatReport(rows) {
+export function formatReport(rows, includeRanges = true) {
   if (rows.length === 0) return recovered;
   return [
     "Nightly development dependency advisories",
     "",
     ...rows.flatMap(({ ghsa, package: name, range, paths }) => [
-      `- ${ghsa} \`${name}\` \`${range}\``,
+      `- ${ghsa} \`${name}\`${includeRanges ? ` \`${range}\`` : ""}`,
       ...paths.map((path) => `  - \`${path}\``),
     ]),
   ].join("\n");
@@ -60,7 +60,7 @@ export function formatReport(rows) {
 
 export async function reportIssue(github, context, report) {
   const rows = reportRows(report);
-  const body = formatReport(rows);
+  const body = formatReport(rows, false);
   const { owner, repo } = context.repo;
   const issues = await github.paginate(github.rest.issues.listForRepo, {
     owner,

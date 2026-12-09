@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { parse } from "yaml";
-import { reportIssue } from "./audit-dev-report.mjs";
+import { formatReport, reportIssue } from "./audit-dev-report.mjs";
 import { readAudit, runAudit, validateAudit } from "./audit.mjs";
 
 const load = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
@@ -172,6 +172,52 @@ test("nightly reports dev-only advisories and rejects explicit and omitted produ
   assert.throws(() => verify(), /incomplete production dependency graph/);
 });
 
+test("nightly fails closed on bundled production dependencies without child snapshots", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "audit-bundle-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const report = structuredClone(all);
+  const advisory = finding(report);
+  advisory.module_name = "example-lib";
+  advisory.vulnerable_versions = "<2.0.0";
+  advisory.findings = [{ version: "1.0.0", paths: [".>example-lib"] }];
+  const direct = { specifier: "1.0.0", version: "1.0.0" };
+  const lock = {
+    lockfileVersion: "9.0",
+    importers: {
+      ".": { dependencies: { runtime: direct }, devDependencies: { "example-lib": direct } },
+    },
+    packages: { "runtime@1.0.0": {}, "example-lib@1.0.0": {} },
+    snapshots: { "runtime@1.0.0": {}, "example-lib@1.0.0": {} },
+  };
+  const verify = () => {
+    writeFileSync(join(root, "pnpm-lock.yaml"), JSON.stringify(lock));
+    return validateAudit(report, prod, [], now, pathToFileURL(join(root, "package.json")), true);
+  };
+  assert.equal(verify().length, 1);
+
+  // The only snapshot for example-lib comes from the dev graph. The bundled
+  // copy in runtime's tarball has no production dependency edge.
+  lock.snapshots["runtime@1.0.0"].bundledDependencies = ["example-lib"];
+  assert.throws(verify, /production advisory in bundled dependency/);
+  lock.snapshots["runtime@1.0.0"].bundledDependencies = ["other-lib"];
+  assert.equal(verify().length, 1);
+  lock.snapshots["runtime@1.0.0"].bundledDependencies = false;
+  assert.equal(verify().length, 1);
+
+  lock.snapshots["runtime@1.0.0"].optionalDependencies = { nested: "1.0.0" };
+  lock.snapshots["nested@1.0.0"] = {};
+  const nested = { bundledDependencies: ["example-lib"] };
+  lock.packages["nested@1.0.0"] = nested;
+  assert.throws(verify, /production advisory in bundled dependency/);
+  for (const contents of [true, null, "example-lib", [null]]) {
+    nested.bundledDependencies = contents;
+    assert.throws(verify, /unverified production dependency bundle/);
+  }
+  delete nested.bundledDependencies;
+  nested.bundleDependencies = true;
+  assert.throws(verify, /unverified production dependency bundle/);
+});
+
 test("nightly fails closed on invalid reports, paths, ranges, and exceptions", (t) => {
   const { report, entry, root } = compatibleFixture(t);
   const validate = (full = report, production = prod, entries = []) =>
@@ -298,15 +344,16 @@ test("nightly issue reporter validates fields and tracks findings and recovery i
   assert.deepEqual(issue.labels, ["audit-dev"]);
   assert.equal(
     issue.body,
-    "Nightly development dependency advisories\n\n- GHSA-fc5q-39xc-vjpf `picomatch` `<=4.0.7`\n  - `.>@scope/build-tool>picomatch`",
+    "Nightly development dependency advisories\n\n- GHSA-fc5q-39xc-vjpf `picomatch`\n  - `.>@scope/build-tool>picomatch`",
   );
+  assert.match(formatReport(rows), /`picomatch` `<=4\.0\.7`/);
   await reportIssue(github, context, rows);
+  const revised = [{ ...rows[0], range: "1.0.0 - 2.0.0 || >=4.0.7-beta.1 <4.0.9" }];
+  await reportIssue(github, context, revised);
   issue.state = "closed";
-  await reportIssue(github, context, [
-    { ...rows[0], range: "1.0.0 - 2.0.0 || >=4.0.7-beta.1 <4.0.9" },
-  ]);
+  await reportIssue(github, context, revised);
   assert.equal(issue.state, "open");
-  assert.match(issue.body, />=4\.0\.7-beta\.1 <4\.0\.9/);
+  assert.doesNotMatch(issue.body, /4\.0\.[79]/);
   await reportIssue(github, context, []);
   await reportIssue(github, context, []);
   assert.deepEqual(

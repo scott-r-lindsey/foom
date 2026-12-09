@@ -43,14 +43,17 @@ Scheduled runs and manual runs on `main` with `publish_nightly` enabled require 
 clean production audit and valid exception records. Static checks verify the
 reported development paths and check every production path in the lockfile,
 including optional dependencies and paths omitted from the full report. A
-production path or an unresolved classification fails the Quality gate and
-blocks signing and publication.
+named production bundle blocks advisories for that package because the bundled
+version may differ from the lockfile version. A production bundle with unknown
+contents blocks classification of any advisory. A production path or an
+unresolved classification fails the Quality gate and blocks signing and publication.
 
 Verified development-only findings appear in the static checks summary with
 GHSA IDs, packages, vulnerable ranges and dependency paths. A separate job
-maintains one `audit-dev` tracking issue with those validated fields and comments
-when the audit returns to a clean state. The reporter alone has issues write
-permission for advisory reporting. Its contents access is read-only, and the
+maintains one `audit-dev` tracking issue with validated GHSA IDs, package names
+and dependency paths. Vulnerable ranges appear only in the static checks summary.
+The reporter comments when the audit returns to a clean state. It alone has
+issues write permission for advisory reporting. Its contents access is read-only, and the
 Quality gate and nightly publication proceed independently of the reporter.
 Production findings and invalid reports cannot trigger a recovery comment.
 Nightly reporting grants no advisory exception.
