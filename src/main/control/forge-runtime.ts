@@ -205,6 +205,12 @@ export class ForgeRuntime {
     if (!plugin || preferences.forges[plugin.manifest.id] !== true) return "unassigned";
     const remote = forgeRemote(`https://${host}/foom/auth`, plugin.manifest.remote.namespace);
     if (!remote) return "unassigned";
+    const gitlabNative =
+      plugin.manifest === gitlabManifest && preferences.gitlabTransports?.[host] === "native";
+    if (gitlabNative) {
+      const restricted = this.gitlab.gitlabRestriction(host);
+      if (restricted) return restricted;
+    }
     const revision = this.revision;
     try {
       await plugin.validate();
@@ -218,7 +224,7 @@ export class ForgeRuntime {
     } catch {
       return "not-installed";
     }
-    if (plugin.manifest === gitlabManifest && preferences.gitlabTransports?.[host] === "native") {
+    if (gitlabNative) {
       if (this.pauses.size > 0) return "unavailable";
       const status = await this.gitlab.gitlabStatus(host, path);
       this.configure();

@@ -309,15 +309,18 @@ started no CLI process.
 
 Auto prefers native HTTPS for local bundled GitLab batches and numeric decision
 subjects. Main POSTs the bundled, bounded project batch to `/api/graphql` on
-`gitlab.com` or on the exact assigned self-managed DNS host. Project and branch
-names are JSON variables. The batch selects MR head, state, mergeability and the
+`gitlab.com` or on the exact assigned self-managed DNS host. Before sending
+a credential, main checks the current GitLab config snapshot and environment
+for a different API endpoint. Windows and split-host configurations use the
+CLI in Auto. Project and branch names are JSON variables. The batch selects MR head, state, mergeability and the
 head pipeline's status and SHA. The shared interpreter publishes the same
 validated fields and head-pipeline conclusion as the CLI. Mergeability does
 not contribute to the pipeline conclusion.
 
 Numeric decision subjects use conditional GETs at
 `/api/v4/projects/<encoded-project>/merge_requests/<iid>`. Main sends an ETag
-when one was supplied for that endpoint and reuses the bounded response on 304.
+when one was supplied for that endpoint and credential. Main reuses the
+bounded response on 304.
 Each lookup retains the shared identity, head and state recheck. GraphQL POST
 does not use ETags.
 

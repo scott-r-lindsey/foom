@@ -302,7 +302,7 @@ test.each([true, false])(
   },
 );
 
-test("expired native GitLab readiness shows the assigned host's sign-in command until recovery", () => {
+test("expired native GitLab readiness explains file-backed login and Auto until recovery", () => {
   const host = "gitlab.fixture.example";
   const expired: ReadinessReport = {
     git: "ready",
@@ -312,8 +312,22 @@ test("expired native GitLab readiness shows the assigned host's sign-in command 
   const { rerender } = render(<ForgeReadinessRows report={expired} />);
   const attention = screen.getByText(/Re-authenticate to GitLab/u);
   expect(attention.getAttribute("data-attention")).toBe("true");
-  expect(screen.getByText(`glab auth login --hostname ${host}`)).toBeTruthy();
+  expect(attention.textContent).toContain(
+    "Native HTTPS needs a file-backed login. Auto uses glab.",
+  );
   rerender(<ForgeReadinessRows report={{ ...expired, forges: [{ host, status: "ready" }] }} />);
   expect(screen.getByText("Ready")).toBeTruthy();
   expect(screen.queryByText(/Re-authenticate to GitLab/u)).toBeNull();
+});
+
+test.each([
+  ["native-api-host", "Native HTTPS requires GitLab’s default API endpoint"],
+  ["native-windows", "Native GitLab HTTPS is unavailable on Windows"],
+] as const)("displays the native GitLab restriction %s", (status, label) => {
+  render(
+    <ForgeReadinessRows
+      report={{ git: "ready", platform: "linux", forges: [{ host: "gitlab.example", status }] }}
+    />,
+  );
+  expect(screen.getByText(label).getAttribute("data-attention")).toBe("true");
 });

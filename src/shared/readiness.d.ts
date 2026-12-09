@@ -4,6 +4,8 @@ export type ForgeReadiness =
   | "not-installed"
   | "not-signed-in"
   | "reauthenticate"
+  | "native-api-host"
+  | "native-windows"
   | "unavailable"
   | "unassigned";
 export interface ReadinessReport {

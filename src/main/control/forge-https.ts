@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Agent, request, type RequestOptions } from "node:https";
 import type { ClientRequest, IncomingHttpHeaders, IncomingMessage } from "node:http";
 import { forgeProject, forgeValue } from "./forge-mapping";
@@ -104,8 +105,12 @@ export class ForgeHttps {
     } catch {
       throw new ForgeExecutionError("unavailable");
     }
-    const key = url.href;
-    const cached = payload === undefined ? this.entities.get(key) : undefined;
+    // A refreshed login must not revalidate an earlier login's cached response.
+    const key =
+      payload === undefined
+        ? `${url.href} ${createHash("sha256").update(token).digest("hex")}`
+        : undefined;
+    const cached = key === undefined ? undefined : this.entities.get(key);
     try {
       const response = await this.exchange(
         url,
@@ -139,7 +144,7 @@ export class ForgeHttps {
       }
       const json = JSON.stringify(parsed);
       if (json.includes(token)) throw new ForgeExecutionError("unavailable");
-      if (payload === undefined) {
+      if (key !== undefined) {
         this.entities.delete(key);
         const etag = headers.etag;
         if (etag && /^(?:W\/)?"[\x21\x23-\x7e]{1,254}"$/u.test(etag) && !etag.includes(token)) {

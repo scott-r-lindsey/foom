@@ -1799,6 +1799,8 @@ function readinessReport(value: unknown): value is ReadinessReport {
           "not-installed",
           "not-signed-in",
           "reauthenticate",
+          "native-api-host",
+          "native-windows",
           "unavailable",
           "unassigned",
         ].includes(entry["status"]),

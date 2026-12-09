@@ -19,6 +19,8 @@ import {
 } from "./forge-required-contexts";
 import {
   readGitLabCredential,
+  gitLabNativeRestriction,
+  ForgeGitLabApiHostError,
   ForgeReauthenticationError,
   type NativeCredential,
 } from "./forge-gitlab-credential";
@@ -82,16 +84,19 @@ const githubOverrides =
 const gitlabOverrides =
   /^(?:GLAB_.*|GITLAB_.*|GIT_.*|GL_HOST|OAUTH_TOKEN|CI_JOB_TOKEN|CI_SERVER_.*|DEBUG)$/iu;
 
+type CredentialSource = { token: string } | { configFile: string; override?: string };
+type AuthenticationIssue = "reauthenticate" | "native-api-host" | "native-windows";
+
 export class NativeForge {
   private readonly pending = new Set<Promise<unknown>>();
   private session = new AbortController();
-  private readonly tokens = new Map<
+  private readonly credentialSources = new Map<
     string,
-    { result: Promise<NativeCredential>; ready: boolean }
+    { result: Promise<CredentialSource>; ready: boolean }
   >();
   private readonly blockedUntil = new Map<string, number>();
   private readonly rejected = new Map<string, string>();
-  private readonly reauthentication = new Set<string>();
+  private readonly authenticationIssues = new Map<string, AuthenticationIssue>();
   onAuthenticationChanged?: (host: string) => void;
   private readonly identities: ForgeAppIdentities = new Map();
 
@@ -105,7 +110,7 @@ export class NativeForge {
   invalidate(): void {
     this.session.abort();
     this.session = new AbortController();
-    this.tokens.clear();
+    this.credentialSources.clear();
     this.identities.clear();
     this.https.clear();
   }
@@ -114,7 +119,7 @@ export class NativeForge {
     this.invalidate();
     await Promise.allSettled(this.pending);
     this.rejected.clear();
-    this.reauthentication.clear();
+    this.authenticationIssues.clear();
   }
 
   private hold<T>(work: Promise<T>): Promise<T> {
@@ -128,12 +133,12 @@ export class NativeForge {
     return (this.blockedUntil.get(host) ?? 0) > Date.now();
   }
 
-  private authenticationChanged(host: string, needed: boolean): void {
-    if (needed === this.reauthentication.has(host)) return;
-    if (needed) {
-      if (this.reauthentication.size >= 100) this.reauthentication.clear();
-      this.reauthentication.add(host);
-    } else this.reauthentication.delete(host);
+  private authenticationChanged(host: string, issue?: AuthenticationIssue): void {
+    if (issue === this.authenticationIssues.get(host)) return;
+    if (issue) {
+      if (this.authenticationIssues.size >= 100) this.authenticationIssues.clear();
+      this.authenticationIssues.set(host, issue);
+    } else this.authenticationIssues.delete(host);
     this.onAuthenticationChanged?.(host);
   }
 
@@ -145,20 +150,55 @@ export class NativeForge {
       throw new ForgeReauthenticationError();
   }
 
+  gitlabRestriction(host: string) {
+    return gitLabNativeRestriction(host, this.environment ?? process.env, process.platform);
+  }
+
   async gitlabStatus(host: string, path: string): Promise<ForgeReadiness> {
+    const restricted = this.gitlabRestriction(host);
+    if (restricted) return restricted;
     try {
-      const credential = await this.hold(this.loadCredential(host, path, this.session.signal));
+      const { signal } = this.session;
+      const credential = await this.hold(
+        this.loadCredentialSource(host, path, signal).then((source) =>
+          this.readCredential(source, host, signal),
+        ),
+      );
       this.checkCredential(host, credential);
       return "ready";
     } catch (error) {
       if (error instanceof ForgeReauthenticationError) return "reauthenticate";
+      if (error instanceof ForgeGitLabApiHostError) return "native-api-host";
       return error instanceof ForgeExecutionError && error.state === "unauthenticated"
         ? "not-signed-in"
         : "unavailable";
     }
   }
 
-  private loadCredential(host: string, path: string, signal: AbortSignal) {
+  private readCredential(
+    source: CredentialSource,
+    host: string,
+    signal: AbortSignal,
+  ): Promise<NativeCredential> {
+    if ("token" in source) return Promise.resolve(source);
+    // glab can change the API host or OAuth metadata between native requests.
+    const env = this.environment ?? process.env;
+    if (source.override !== env["GLAB_CONFIG_DIR"])
+      return Promise.reject(new ForgeExecutionError("unavailable"));
+    return readGitLabCredential(
+      source.configFile,
+      host,
+      source.override,
+      signal,
+      env["GLAB_IS_OAUTH2"],
+    );
+  }
+
+  private loadCredentialSource(
+    host: string,
+    path: string,
+    signal: AbortSignal,
+  ): Promise<CredentialSource> {
     return forgeSlots.run(async () => {
       const github = this.forge === "github";
       const { executable } = await resolveForgeExecutable(github ? ["gh"] : ["glab"], path);
@@ -169,7 +209,7 @@ export class NativeForge {
           Object.entries(inheritedEnvironment(this.environment)).filter(([key]) =>
             github
               ? !githubOverrides.test(key)
-              : key.toUpperCase() === "GLAB_CONFIG_DIR" || !gitlabOverrides.test(key),
+              : key === "GLAB_CONFIG_DIR" || !gitlabOverrides.test(key),
           ),
         );
         const response = await executeForge(
@@ -187,15 +227,11 @@ export class NativeForge {
         );
         if (response.code !== 0) throw new ForgeExecutionError("unauthenticated");
         if (!github) {
-          const override = Object.entries(env).find(
-            ([key]) => key.toUpperCase() === "GLAB_CONFIG_DIR",
-          )?.[1];
-          return await readGitLabCredential(
-            response.stdout.trim(),
-            host,
-            override,
-            credentialSignal,
-          );
+          const override = env["GLAB_CONFIG_DIR"];
+          return {
+            configFile: response.stdout.trim(),
+            ...(override === undefined ? {} : { override }),
+          };
         }
         const token = response.stdout.trim();
         if (!/^[A-Za-z0-9_-]{20,255}$/u.test(token))
@@ -210,21 +246,25 @@ export class NativeForge {
     }, signal);
   }
 
-  private token(host: string, path: string, signal: AbortSignal): Promise<NativeCredential> {
-    const existing = this.tokens.get(host);
+  private credentialSource(
+    host: string,
+    path: string,
+    signal: AbortSignal,
+  ): Promise<CredentialSource> {
+    const existing = this.credentialSources.get(host);
     if (existing) return existing.result;
-    const token = this.loadCredential(host, path, signal);
-    const credential = { result: token, ready: false };
-    this.tokens.set(host, credential);
-    void token.then(
+    const source = this.loadCredentialSource(host, path, signal);
+    const credential = { result: source, ready: false };
+    this.credentialSources.set(host, credential);
+    void source.then(
       () => {
         credential.ready = true;
       },
       () => {
-        if (this.tokens.get(host) === credential) this.tokens.delete(host);
+        if (this.credentialSources.get(host) === credential) this.credentialSources.delete(host);
       },
     );
-    return token;
+    return source;
   }
 
   batch(
@@ -295,17 +335,25 @@ export class NativeForge {
         this.forge === "github" ? githubRequest(argv, host) : gitlabRequest(argv, remote);
       if (this.rateLimited(host) || state.authRejected)
         throw new ForgeExecutionError("unavailable");
-      const ready = this.tokens.get(host)?.ready;
-      const credential = await this.token(host, path, signal).catch((error: unknown) => {
-        if (!sampleSignal.aborted && error instanceof ForgeReauthenticationError)
-          this.authenticationChanged(host, true);
-        throw error;
-      });
-      // A cold login lookup can outlive the checkout context that selected it.
-      if (!ready || sent) await context.validate(branches);
-      sent = true;
+      const gitlab = this.forge === "gitlab";
+      const checkRoute = () => {
+        if (!gitlab) return;
+        const restricted = this.gitlabRestriction(host);
+        if (restricted) {
+          this.authenticationChanged(host, restricted);
+          throw new ForgeExecutionError("unavailable");
+        }
+      };
       try {
-        if (this.forge === "gitlab") this.checkCredential(host, credential);
+        checkRoute();
+        const ready = this.credentialSources.get(host)?.ready;
+        const source = await this.credentialSource(host, path, signal);
+        // Credential discovery can outlive the checkout context that selected it.
+        if (!ready || sent || gitlab) await context.validate(branches);
+        const credential = await this.readCredential(source, host, sampleSignal);
+        sent = true;
+        checkRoute();
+        if (gitlab) this.checkCredential(host, credential);
         return await this.https.read(
           host,
           credential.token,
@@ -320,7 +368,7 @@ export class NativeForge {
             }
             if (this.forge === "gitlab" && status === 200) {
               this.rejected.delete(host);
-              this.authenticationChanged(host, false);
+              this.authenticationChanged(host);
             }
             if (status === 401 || status === 403) {
               if (this.forge === "gitlab" && status === 401) {
@@ -329,10 +377,10 @@ export class NativeForge {
                   host,
                   createHash("sha256").update(credential.token).digest("hex"),
                 );
-                this.authenticationChanged(host, true);
+                this.authenticationChanged(host, "reauthenticate");
               }
               state.authRejected = true;
-              this.tokens.delete(host);
+              this.credentialSources.delete(host);
               this.identities.clear();
               this.https.clearEntities();
             }
@@ -340,9 +388,11 @@ export class NativeForge {
           this.forge,
         );
       } catch (error) {
-        if (error instanceof ForgeReauthenticationError) {
-          this.tokens.delete(host);
-          this.authenticationChanged(host, true);
+        if (!sampleSignal.aborted) {
+          if (error instanceof ForgeReauthenticationError)
+            this.authenticationChanged(host, "reauthenticate");
+          if (error instanceof ForgeGitLabApiHostError)
+            this.authenticationChanged(host, "native-api-host");
         }
         if (request.path === "graphql" && error instanceof ForgeOutputLimitError) failure = error;
         throw error;

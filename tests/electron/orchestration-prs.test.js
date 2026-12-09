@@ -1028,7 +1028,12 @@ esac
       );
       await settingsPage.getByRole("button", { name: "Recheck", exact: true }).click();
       await expect(hostRow).toContainText("Re-authenticate to GitLab");
-      await expect(hostRow.getByText(`glab auth login --hostname ${forge.host}`)).toBeVisible();
+      await expect(hostRow).toContainText(
+        "Native HTTPS needs a file-backed login. Auto uses glab.",
+      );
+      await writeFile(configFile, `${scopedLogin}    api_host: split.fixture.example\n`);
+      await settingsPage.getByRole("button", { name: "Recheck", exact: true }).click();
+      await expect(hostRow).toContainText("Native HTTPS requires GitLab’s default API endpoint");
     }
   });
 }

@@ -5,6 +5,8 @@ const labels = {
   "not-installed": "Not installed",
   "not-signed-in": "Not signed in",
   reauthenticate: "Re-authenticate to GitLab",
+  "native-api-host": "Native HTTPS requires GitLab’s default API endpoint",
+  "native-windows": "Native GitLab HTTPS is unavailable on Windows",
   unavailable: "Unable to check",
   unassigned: "PR status is unavailable for this host",
 };
@@ -34,16 +36,14 @@ export function ForgeReadinessRows({
               data-attention={
                 status === "not-installed" ||
                 status === "not-signed-in" ||
-                status === "reauthenticate"
+                status === "reauthenticate" ||
+                status === "native-api-host" ||
+                status === "native-windows"
               }
             >
               {labels[status]}
-              {status === "reauthenticate" && (
-                <>
-                  {" "}
-                  · Run <code>glab auth login --hostname {host}</code>
-                </>
-              )}
+              {status === "reauthenticate" &&
+                " · Native HTTPS needs a file-backed login. Auto uses glab."}
               {status === "not-signed-in" &&
                 (commands?.get(assignments?.[host] ?? "") || assignments?.[host] === "github") && (
                   <>

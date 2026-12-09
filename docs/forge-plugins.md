@@ -160,19 +160,23 @@ See [tracking](contracts/forge-tracking.md#native-github-transport-1432).
 For an enabled, exactly assigned GitLab host, main uses
 [`glab config path`](https://docs.gitlab.com/cli/config/path/) in a neutral
 directory to locate the user's config. It preserves an absolute
-`GLAB_CONFIG_DIR` selection and filters token and host overrides. Main reads a
-single bounded snapshot of the private `config.yml` and accepts a literal token
-only from the exact host entry under `hosts`. Global, keyring-only, non-private
-and ambiguous credentials are unavailable to Native HTTPS. Main keeps the
-borrowed token in memory and sends it as an HTTPS bearer token for that host.
+`GLAB_CONFIG_DIR` selection and filters token and host overrides out of the
+path command's environment. Before each request, main reads one bounded
+snapshot of the private `config.yml` and accepts a literal token only from the
+exact host entry under `hosts`. Global, keyring-only, non-private and ambiguous
+credentials are unavailable to Native HTTPS. A different configured API
+endpoint, including one selected by `GITLAB_API_HOST`, prevents a native
+request. The borrowed bearer token stays in main-process memory.
 
 Settings → Forges offers Auto (the default), Native HTTPS and GitLab CLI per
 bundled GitLab host. Auto uses the CLI when native reads are unavailable,
-subject to the same rate-limit and overflow rules. For an expired OAuth token
+subject to the same rate-limit and overflow rules. On Windows, GitLab Native
+HTTPS is unavailable and Auto uses glab. Main reads OAuth metadata from the
+host entry with the global settings as fallback and requires a current expiry
+when the metadata indicates OAuth or is ambiguous. For an expired OAuth token
 or an HTTP 401, Auto lets glab authenticate and refresh its own login. Native
-HTTPS reports **Re-authenticate to GitLab** in Settings → Forges and shows the
-sign-in command for that host. Foom reads new credentials after the user signs
-in. See [GitLab tracking](contracts/forge-tracking.md#native-gitlab-transport-1457).
+HTTPS reports **Re-authenticate to GitLab** in Settings → Forges with the
+file-backed login requirement. See [GitLab tracking](contracts/forge-tracking.md#native-gitlab-transport-1457).
 
 ## Closed format and argv
 

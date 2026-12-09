@@ -14,12 +14,41 @@ export class ForgeReauthenticationError extends ForgeExecutionError {
   }
 }
 
+export class ForgeGitLabApiHostError extends ForgeExecutionError {
+  constructor() {
+    super("unavailable");
+  }
+}
+
+export function gitLabNativeRestriction(
+  host: string,
+  environment: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): "native-api-host" | "native-windows" | undefined {
+  if (platform === "win32") return "native-windows";
+  const apiHosts = [
+    environment["GITLAB_API_HOST"],
+    environment["GLAB_ENABLE_CI_AUTOLOGIN"] && environment["CI_SERVER_FQDN"],
+  ];
+  const protocols = [environment["GLAB_API_PROTOCOL"], environment["API_PROTOCOL"]];
+  if (
+    apiHosts.some((value) => value && value !== host) ||
+    protocols.some((value) => value && value !== "https") ||
+    environment["GITLAB_SUBFOLDER"]
+  )
+    return "native-api-host";
+}
+
+const unset = (value: unknown) => value === undefined || value === "";
+const mayBeOAuth = (value: unknown) => !unset(value) && value !== false && value !== "false";
+
 /** Read literal fields under one exact host from a single private config snapshot. */
 export async function readGitLabCredential(
   file: string,
   host: string,
   override: string | undefined,
   signal: AbortSignal,
+  oauthOverride?: string,
 ): Promise<NativeCredential> {
   if (
     !isAbsolute(file) ||
@@ -43,20 +72,33 @@ export async function readGitLabCredential(
     return value.value;
   };
   const field = (key: string) => literal(entry.get(key, true));
-  const setting = (key: string) => field(key) || literal(document.get(key, true));
+  const setting = (key: string): unknown => {
+    const value = field(key);
+    return unset(value) ? literal(document.get(key, true)) : value;
+  };
   const apiHost = setting("api_host");
   const protocol = setting("api_protocol");
   const subfolder = setting("subfolder");
   const keyring = field("use_keyring");
   if (keyring === true || keyring === "true") throw new ForgeExecutionError("unavailable");
-  if ((apiHost && apiHost !== host) || (protocol && protocol !== "https") || subfolder)
-    throw new ForgeExecutionError("unavailable");
+  if (
+    (!unset(apiHost) && apiHost !== host) ||
+    (!unset(protocol) && protocol !== "https") ||
+    !unset(subfolder)
+  )
+    throw new ForgeGitLabApiHostError();
   const token = field("token");
   if (typeof token !== "string" || !/^[A-Za-z0-9_.~-]{20,255}$/u.test(token))
     throw new ForgeExecutionError("unauthenticated");
-  const oauth = field("is_oauth2");
-  if (oauth !== true && oauth !== "true") return { token };
-  const expiry = field("oauth2_expiry_date");
+  const expiry = setting("oauth2_expiry_date");
+  if (
+    !mayBeOAuth(setting("is_oauth2")) &&
+    !mayBeOAuth(oauthOverride) &&
+    unset(expiry) &&
+    unset(setting("oauth2_refresh_token")) &&
+    unset(setting("refresh_token"))
+  )
+    return { token };
   const expiresAt = typeof expiry === "string" ? Date.parse(expiry) : NaN;
   if (!Number.isFinite(expiresAt) || expiresAt <= Date.now())
     throw new ForgeReauthenticationError();
