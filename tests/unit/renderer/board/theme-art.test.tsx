@@ -119,3 +119,24 @@ test("Greenbar paints fixed paper edges while its tile header keeps its original
   expect(paper?.style.backgroundImage).toBe("");
   expect(header?.style.backgroundImage).toContain("foom-theme://bitmap/");
 });
+
+test("Night Market anchors its tube and fits the full image inside narrow headers", () => {
+  const view = render(
+    <ThemeArtContext
+      value={{
+        theme: "night-market",
+        slots: {
+          "tile-header": [{ id: "a".repeat(64), opacity: 0.16, fit: "cover", anchor: "right" }],
+        },
+      }}
+    >
+      <ThemeArt slot="tile-header" />
+    </ThemeArtContext>,
+  );
+  const header = view.container.querySelector<HTMLElement>('[data-theme-art="tile-header"]');
+  expect(header?.style.left).toBe("auto");
+  expect(header?.style.width).toBe("100%");
+  expect(header?.style.maxWidth).toBe("220px");
+  expect(header?.style.backgroundSize).toBe("100% 100%");
+  expect(header?.style.backgroundRepeat).toBe("no-repeat");
+});

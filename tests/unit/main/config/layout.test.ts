@@ -148,16 +148,23 @@ test("the settings schema and runtime parser agree on user theme IDs", () => {
       if (valid) expect(parseSettingsFile(JSON.stringify(settings))).toEqual(selection);
       else expect(() => parseSettingsFile(JSON.stringify(settings))).toThrow("invalid-value");
     }
-    const choices = themeRecord(properties[key], "$")["anyOf"];
-    if (!Array.isArray(choices)) throw new Error("Expected theme choices");
-    const named = themeRecord(choices[0], "$");
-    const ids = named["enum"];
-    if (!Array.isArray(ids)) throw new Error("Expected named themes");
-    const newThemes = new Set<unknown>(["sumi", "greenbar", "contour"]);
-    named["enum"] = ids.filter((id: unknown) => !newThemes.has(id));
   }
   const encode = () => Buffer.from(`${JSON.stringify(schema, null, 2)}\n`);
-  expect(refreshable(file, encode())).toBe(true);
+  for (const batch of [
+    ["vectorscope", "bathysphere", "night-market"],
+    ["sumi", "greenbar", "contour"],
+  ]) {
+    const added = new Set<unknown>(batch);
+    for (const key of ["interfaceTheme", "terminalTheme"]) {
+      const choices = themeRecord(properties[key], "$")["anyOf"];
+      if (!Array.isArray(choices)) throw new Error("Expected theme choices");
+      const named = themeRecord(choices[0], "$");
+      const ids = named["enum"];
+      if (!Array.isArray(ids)) throw new Error("Expected named themes");
+      named["enum"] = ids.filter((id: unknown) => !added.has(id));
+    }
+    expect(refreshable(file, encode())).toBe(true);
+  }
   for (const key of ["interfaceTheme", "terminalTheme"]) {
     const choices = themeRecord(properties[key], "$")["anyOf"];
     if (!Array.isArray(choices)) throw new Error("Expected theme choices");
