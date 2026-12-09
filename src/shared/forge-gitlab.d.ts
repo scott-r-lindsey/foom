@@ -6,6 +6,10 @@ export interface GitLabTokenState {
 export type GitLabTokenOutcome =
   | "success"
   | "invalid"
+  | "token-rejected"
+  | "access-denied"
+  | "unreachable"
+  | "server-error"
   | "insufficient-scope"
   | "storage-unavailable";
 

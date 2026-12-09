@@ -890,7 +890,9 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
     [wiring.configRoot],
     wiring.forgeRuntime.provider,
   );
-  wiring.settings = await SettingsStore.open(app.getPath("userData"));
+  wiring.settings = await SettingsStore.open(app.getPath("userData"), (hosts) =>
+    wiring.forgeRuntime.retireGitLabTokens(hosts),
+  );
   await wiring.forgeRuntime.openGitLabTokens(
     app.getPath("userData"),
     safeStorageCipher(safeStorage),

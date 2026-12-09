@@ -81,6 +81,7 @@ export class NativeForge {
   private readonly pending = new Set<Promise<unknown>>();
   private session = new AbortController();
   private readonly tokens = new Map<string, { result: Promise<string>; token?: string }>();
+  private readonly pausedTokens = new Set<string>();
   private readonly blockedUntil = new Map<string, number>();
   private readonly identities: ForgeAppIdentities = new Map();
 
@@ -101,6 +102,15 @@ export class NativeForge {
     this.https.clear();
   }
 
+  suspend(): void {
+    for (const host of this.tokens.keys()) this.pausedTokens.add(host);
+    this.invalidate();
+  }
+
+  resume(): void {
+    this.pausedTokens.clear();
+  }
+
   async close(): Promise<void> {
     this.invalidate();
     await Promise.allSettled(this.pending);
@@ -118,6 +128,7 @@ export class NativeForge {
   }
 
   checkReflection(host: string, read: () => unknown): void {
+    if (this.pausedTokens.has(host)) throw new ForgeExecutionError("unavailable");
     const token = this.tokens.get(host)?.token;
     if (token) checkedForgeJson(read(), token);
   }

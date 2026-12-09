@@ -298,10 +298,16 @@ export class SettingsStore {
   private themeDigests: Readonly<Record<string, ThemeApproval>> = {};
   private writer: ConfigWriter | undefined;
 
-  private constructor(private readonly file: string) {}
+  private constructor(
+    private readonly file: string,
+    private readonly retireForgeTokens?: (hosts: Settings["forgeHosts"]) => Promise<() => void>,
+  ) {}
 
   /** Missing, corrupt or unsupported state starts from defaults, so setup runs again. */
-  static async open(userData: string): Promise<SettingsStore> {
+  static async open(
+    userData: string,
+    retireForgeTokens?: (hosts: Settings["forgeHosts"]) => Promise<() => void>,
+  ): Promise<SettingsStore> {
     // Remove ciphertext, including interrupted atomic writes, without decrypting it.
     const files = await readdir(userData).catch((error: unknown) => {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
@@ -314,7 +320,7 @@ export class SettingsStore {
       ...files.filter((file) => temporaryKey.test(file)),
     ];
     for (const file of keys) await rm(join(userData, file), { force: true });
-    const store = new SettingsStore(join(userData, "settings.json"));
+    const store = new SettingsStore(join(userData, "settings.json"), retireForgeTokens);
     let migrated = false;
     let hasRemoteProfile = false;
     let droppedSourceDirectory = false;
@@ -695,6 +701,7 @@ export class SettingsStore {
           legacy: this.legacy,
           argumentsToMove: this.argumentsToMove,
         };
+        let release: (() => void) | undefined;
         try {
           await change();
           await mkdir(dirname(this.file), { recursive: true, mode: 0o700 });
@@ -721,6 +728,8 @@ export class SettingsStore {
               ),
               { flag: "wx", mode: 0o600 },
             );
+            if (snapshot.settings.forgeHosts !== this.settings.forgeHosts)
+              release = await this.retireForgeTokens?.(this.settings.forgeHosts);
             if (canCommit) {
               if (!canCommit()) throw SUPERSEDED_PROFILE_WRITE;
               // Keep the revision check and replacement in the same JS turn.
@@ -745,6 +754,8 @@ export class SettingsStore {
           this.argumentsToMove = snapshot.argumentsToMove;
           if (error !== SUPERSEDED_PROFILE_WRITE) throw error;
           return;
+        } finally {
+          release?.();
         }
         this.committedSettings = freezeSettings(this.settings);
         settingsChanged(snapshot.settings, this.settings);

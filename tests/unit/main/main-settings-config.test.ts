@@ -25,7 +25,7 @@ import { expect, test, vi } from "vitest";
 
 test("setup owns the settings, applies them to the workspace, and uses the local verdict classifier", async () => {
   await start();
-  expect(mock.openSettings).toHaveBeenCalledWith("/test/user-data");
+  expect(mock.openSettings).toHaveBeenCalledWith("/test/user-data", expect.any(Function));
   const deps = mock.setup.deps as {
     store: unknown;
     worktreeRoot: string;

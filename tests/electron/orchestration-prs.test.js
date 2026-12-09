@@ -993,12 +993,64 @@ esac
       const settingsPage = await openSettingsScreen(page);
       await settingsPage.getByRole("button", { name: "Forges", exact: true }).click();
       await settingsPage.getByRole("button", { name: "Add token", exact: true }).click();
+      const rendererConsole = [];
+      settingsPage.on("console", (message) => rendererConsole.push(message.text()));
       const input = settingsPage.getByLabel(`GitLab read_api token for ${forge.host}`);
+      await expect(input).toHaveAttribute("autocomplete", "off");
+      await expect(input).toHaveAttribute("spellcheck", "false");
+      const submittedField = await input.elementHandle();
       await input.fill(token);
       await settingsPage.getByRole("button", { name: "Save token", exact: true }).click();
       await expect(
         settingsPage.getByRole("status").getByText("Secure token storage unavailable"),
       ).toBeVisible();
+      await expect(input).toHaveValue("");
+      assert.deepEqual(
+        await submittedField.evaluate((element) => ({
+          attached: element.isConnected,
+          value: element.value,
+        })),
+        { attached: false, value: "" },
+      );
+      await submittedField.dispose();
+      const exposure = await input.evaluate((element, secret) => {
+        const key = Object.keys(element).find((name) => name.startsWith("__reactFiber$"));
+        const scanned = new WeakSet();
+        const contains = (value, depth = 4) => {
+          if (typeof value === "string") return value.includes(secret);
+          if (!value || typeof value !== "object" || depth === 0 || scanned.has(value))
+            return false;
+          scanned.add(value);
+          return Object.values(value).some((entry) => contains(entry, depth - 1));
+        };
+        let retained = false;
+        for (let fiber = element[key]; fiber; fiber = fiber.return) {
+          for (
+            let hook = fiber.memoizedState, index = 0;
+            hook && index < 32;
+            hook = hook.next, index++
+          ) {
+            retained ||= contains(hook.memoizedState);
+          }
+        }
+        return {
+          observed: Boolean(key),
+          retained:
+            retained ||
+            [
+              element.value,
+              document.body.textContent,
+              JSON.stringify(localStorage),
+              JSON.stringify(sessionStorage),
+            ].some((value) => value?.includes(secret)),
+        };
+      }, token);
+      assert.deepEqual(exposure, { observed: true, retained: false });
+      const reply = await settingsPage.evaluate(
+        ({ host, token }) => window.desktop.saveGitLabToken(host, token),
+        { host: forge.host, token },
+      );
+      assert.equal(reply, "storage-unavailable");
       await app.evaluate(({ safeStorage }) => {
         safeStorage.isEncryptionAvailable = () => true;
       });
@@ -1014,6 +1066,8 @@ esac
           rejected: false,
         },
       );
+      await expect(input).toHaveCount(0);
+      assert.equal(rendererConsole.join("").includes(token), false);
       assert.equal(await page.evaluate(() => typeof window.desktop.gitLabTokenState), "undefined");
       assert.equal(
         (await readFile(path.join(profile, "gitlab", "tokens.json"), "utf8")).includes(token),

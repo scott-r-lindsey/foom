@@ -47,6 +47,12 @@ function retryAt(headers: IncomingHttpHeaders, now: number): number {
 
 const secondaryLimit = (message: string) => /secondary rate limit|abuse detection/iu.test(message);
 
+export class ForgeHttpsNetworkError extends ForgeExecutionError {
+  constructor() {
+    super("unavailable");
+  }
+}
+
 export type NativeForgeId = "github" | "gitlab";
 
 function endpoint(forge: NativeForgeId, host: string, path: string, post: boolean): URL {
@@ -112,9 +118,10 @@ export class ForgeHttps {
     } catch {
       throw new ForgeExecutionError("unavailable");
     }
+    const validation = path === "personal_access_tokens/self";
     // A refreshed login must not revalidate an earlier login's cached response.
     const key =
-      payload === undefined && path !== "personal_access_tokens/self"
+      payload === undefined && !validation
         ? `${url.href} ${createHash("sha256").update(token).digest("hex")}`
         : undefined;
     const cached = key === undefined ? undefined : this.entities.get(key);
@@ -127,11 +134,13 @@ export class ForgeHttps {
         signal,
         signalStatus,
         forge,
+        validation,
       );
       if (signal.aborted) throw new ForgeExecutionError("cancelled");
       const { status, headers, body } = response;
       if (status === 304 && cached) return { code: 0, stdout: cached.body, stderr: "" };
-      if (status !== 200) throw new ForgeExecutionError("unavailable");
+      if (status !== 200 && !(validation && status === 403))
+        throw new ForgeExecutionError("unavailable");
       // Decode JSON before checking for reflected credentials, including escaped spellings.
       const parsed: unknown = JSON.parse(body);
       const errors = forgeValue(parsed, ["errors"]);
@@ -181,6 +190,7 @@ export class ForgeHttps {
     signal: AbortSignal,
     signalStatus: (status: number, until: number) => void,
     forge: NativeForgeId,
+    validation: boolean,
   ): Promise<Response> {
     if (signal.aborted) return Promise.reject(new ForgeExecutionError("cancelled"));
     return new Promise((resolve, reject) => {
@@ -212,7 +222,10 @@ export class ForgeHttps {
           // GitHub can return a secondary limit as a 403 without headers. Read
           // only that bounded diagnostic to distinguish it from ordinary auth.
           const inspectLimit = forge === "github" && status === 403 && !limited;
-          if ((status !== 200 && !inspectLimit) || signal.aborted) {
+          if (
+            (status !== 200 && !inspectLimit && !(validation && status === 403)) ||
+            signal.aborted
+          ) {
             res.destroy();
             if (signal.aborted) reject(new ForgeExecutionError("cancelled"));
             else if (status === 401 || status === 403)
@@ -234,7 +247,7 @@ export class ForgeHttps {
             } else chunks.push(chunk);
           });
           res.on("error", () => {
-            reject(new ForgeExecutionError("unavailable"));
+            reject(new ForgeHttpsNetworkError());
           });
           res.on("end", () => {
             const body = Buffer.concat(chunks).toString("utf8");
@@ -244,7 +257,7 @@ export class ForgeHttps {
             } else resolve({ status, headers: res.headers, body });
           });
           res.on("close", () => {
-            reject(new ForgeExecutionError("unavailable"));
+            reject(new ForgeHttpsNetworkError());
           });
         },
       );
@@ -256,7 +269,9 @@ export class ForgeHttps {
         clearTimeout(timer);
       });
       req.on("error", () => {
-        reject(new ForgeExecutionError(signal.aborted ? "cancelled" : "unavailable"));
+        reject(
+          signal.aborted ? new ForgeExecutionError("cancelled") : new ForgeHttpsNetworkError(),
+        );
       });
       // Keep the credential out of Node's HTTP request-options debug output.
       req.setHeader("Authorization", `Bearer ${token}`);

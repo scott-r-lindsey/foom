@@ -1,8 +1,8 @@
 import { NativeForge } from "./forge-native";
-import { ForgeHttps } from "./forge-https";
+import { ForgeHttps, ForgeHttpsNetworkError } from "./forge-https";
 import { ForgeCredentialReflectionError } from "./forge-execution";
 import type { ForgeReadiness } from "../../shared/readiness";
-import { resolveForgeExecutable } from "./forge-process";
+import { ForgeExecutionError, resolveForgeExecutable } from "./forge-process";
 import { validGitLabToken, GitLabTokens } from "./forge-gitlab-tokens";
 import { exactForgeHostname } from "../../shared/forge-manifest";
 import { forgeValue } from "./forge-mapping";
@@ -41,6 +41,7 @@ export class ForgeRuntime {
   private readonly gitlab: NativeForge;
   private nativeEpoch = 0;
   private readonly tokenEdits = new Set<string>();
+  private retiringGitLab = false;
   private readonly pauses = new Set<string>();
   onInvalidate?: () => void;
   onReadinessChanged?: () => void;
@@ -66,12 +67,29 @@ export class ForgeRuntime {
 
   async openGitLabTokens(userData: string, cipher: SecretCipher): Promise<void> {
     const tokens = await GitLabTokens.open(userData, cipher);
+    await tokens.retainAssigned(this.settings().forgeHosts);
     this.gitlabTokens = () => tokens;
+  }
+
+  async retireGitLabTokens(assignments: Settings["forgeHosts"]): Promise<() => void> {
+    const release = () => {
+      this.retiringGitLab = false;
+    };
+    this.retiringGitLab = true;
+    try {
+      this.invalidate();
+      await this.gitlabTokens()?.retainAssigned(assignments);
+      return release;
+    } catch (error) {
+      release();
+      throw error;
+    }
   }
 
   private assignedGitLab(host: unknown): host is string {
     return (
       !this.closed &&
+      !this.retiringGitLab &&
       typeof host === "string" &&
       exactForgeHostname(host) &&
       this.settings().forgeHosts[host] === gitlabManifest.id
@@ -108,8 +126,10 @@ export class ForgeRuntime {
     this.tokenEdits.add(host);
     try {
       let status = 0;
-      const result = await this.https
-        .read(
+      let body: unknown;
+      let unreachable = false;
+      try {
+        const result = await this.https.read(
           host,
           token,
           "personal_access_tokens/self",
@@ -119,14 +139,24 @@ export class ForgeRuntime {
             status = code;
           },
           "gitlab",
-        )
-        .catch(() => undefined);
+        );
+        body = JSON.parse(result.stdout);
+      } catch (error) {
+        unreachable =
+          status === 0 ||
+          error instanceof ForgeHttpsNetworkError ||
+          (error instanceof ForgeExecutionError && error.state === "timeout");
+      }
       assertAllowed();
-      if (status === 403) return "insufficient-scope";
-      if (!result) return "invalid";
-      const body: unknown = JSON.parse(result.stdout);
       const scopes = forgeValue(body, ["scopes"]);
-      if (!Array.isArray(scopes)) return "invalid";
+      const scopeList =
+        Array.isArray(scopes) && scopes.every((scope: unknown) => typeof scope === "string");
+      if (status === 401) return "token-rejected";
+      if (status === 403)
+        return scopeList && !scopes.includes("read_api") ? "insufficient-scope" : "access-denied";
+      if (status === 429 || (status >= 500 && status <= 599)) return "server-error";
+      if (unreachable) return "unreachable";
+      if (status !== 200 || !scopeList) return "invalid";
       if (scopes.length !== 1 || scopes[0] !== "read_api") return "insufficient-scope";
       if (forgeValue(body, ["active"]) !== true || forgeValue(body, ["revoked"]) !== false)
         return "invalid";
@@ -167,9 +197,12 @@ export class ForgeRuntime {
     if (paused) {
       this.pauses.add(reason);
       this.nativeEpoch++;
-      this.github.invalidate();
+      this.github.suspend();
       this.gitlab.invalidate();
-    } else this.pauses.delete(reason);
+    } else {
+      this.pauses.delete(reason);
+      if (this.pauses.size === 0) this.github.resume();
+    }
   }
 
   replace(plugins: readonly LoadedForgeManifest[]): void {
@@ -261,10 +294,11 @@ export class ForgeRuntime {
       context: sampleContext,
       checkReflection: (read) => {
         this.github.checkReflection(remote.host, read);
-        if (this.pauses.size === 0) {
-          const token = this.gitlabTokens()?.credential(remote.host, true)?.token;
-          if (token) checkedForgeJson(read(), token);
-        }
+        const store = this.gitlabTokens();
+        if (!store?.state(remote.host).present) return;
+        const token = store.credential(remote.host, true)?.token;
+        if (!token) throw new ForgeExecutionError("unavailable");
+        checkedForgeJson(read(), token);
       },
     });
     const github = plugin.manifest === githubManifest;
@@ -281,6 +315,7 @@ export class ForgeRuntime {
       ) => {
         if (this.pauses.size > 0) return undefined;
         if (gitlab) {
+          if (this.retiringGitLab) return undefined;
           const token = this.gitlabTokens()?.state(remote.host);
           if (!token?.present) return mode === "auto" ? fallback() : undefined;
           if (token.rejected) return undefined;

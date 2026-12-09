@@ -1,3 +1,4 @@
+import { SettingsStore } from "../../../../src/main/setup/settings";
 import { createServer, request } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -946,7 +947,13 @@ esac
   };
   const requests: unknown[] = [];
   const authorization: (string | undefined)[] = [];
-  const validation = { status: 200, scopes: ["read_api"], active: true, revoked: false };
+  const validation = {
+    status: 200,
+    scopes: ["read_api"],
+    active: true,
+    revoked: false,
+    disconnect: false,
+  };
   const { client, requests: routed } = await server((req, res) => {
     authorization.push(req.headers.authorization);
     if (![`Bearer ${secret}`, `Bearer ${renewedToken}`].includes(req.headers.authorization ?? "")) {
@@ -954,6 +961,10 @@ esac
       return;
     }
     if (req.url === "/api/v4/personal_access_tokens/self") {
+      if (validation.disconnect) {
+        req.socket.destroy();
+        return;
+      }
       res.writeHead(validation.status).end(JSON.stringify(validation));
       return;
     }
@@ -1034,8 +1045,8 @@ esac
     newHost,
     cipher,
     store,
-    disableStorage() {
-      secure = false;
+    setStorage(available: boolean) {
+      secure = available;
     },
     setCliTitle(title: string) {
       const output = structuredClone(rows);
@@ -1166,7 +1177,7 @@ it.skipIf(process.platform === "win32")(
     expect(f.store.credential(gitlabHost)?.token).toBe(secret);
     f.validation.scopes = ["read_api"];
     f.validation.status = 401;
-    expect(await save(f.renewedToken)).toBe("invalid");
+    expect(await save(f.renewedToken)).toBe("token-rejected");
     f.validation.status = 200;
     expect(await save(f.renewedToken)).toBe("success");
     expect(f.store.credential(gitlabHost)?.token).toBe(f.renewedToken);
@@ -1249,7 +1260,7 @@ it.skipIf(process.platform === "win32")(
   "refuses to validate or store credentials when safeStorage is unavailable",
   async () => {
     const f = await gitlabFixture(false);
-    f.disableStorage();
+    f.setStorage(false);
     expect(await f.runtime.saveGitLabToken(gitlabHost, secret, () => true)).toBe(
       "storage-unavailable",
     );
@@ -1323,5 +1334,82 @@ it.skipIf(process.platform === "win32")(
       "storage-unavailable",
     );
     expect(f.store.credential(gitlabHost)?.token).toBe(secret);
+  },
+);
+
+it.skipIf(process.platform === "win32").each(["unassign", "reassign"])(
+  "deletes the stored token when the settings commit will %s a GitLab host",
+  async (action) => {
+    const f = await gitlabFixture();
+    const prefs = await SettingsStore.open(f.root, (hosts) => f.runtime.retireGitLabTokens(hosts));
+    const assigned = { [gitlabHost]: "gitlab", [f.newHost]: "gitlab" };
+    await prefs.update({ forgeHosts: assigned });
+    await f.store.set(f.newHost, f.renewedToken, () => undefined);
+    await prefs.update({
+      forgeHosts: {
+        [f.newHost]: "gitlab",
+        ...(action === "reassign" ? { [gitlabHost]: "github" } : {}),
+      },
+    });
+    expect(f.store.state(gitlabHost).present).toBe(false);
+    await prefs.update({ forgeHosts: assigned });
+    const reopened = await GitLabTokens.open(f.root, f.cipher);
+    expect(reopened.state(gitlabHost).present).toBe(false);
+    expect(reopened.credential(f.newHost)?.token).toBe(f.renewedToken);
+  },
+);
+
+it.skipIf(process.platform === "win32").each(["lock", "sleep"])(
+  "checks GitLab CLI results with a stored token during %s and withholds them if decryption fails",
+  async (reason) => {
+    const f = await gitlabFixture();
+    f.settings.gitlabTransports = { [gitlabHost]: "cli" };
+    const provider = await f.provider();
+    f.runtime.pause(reason, true);
+    f.setCliTitle(reflectedTitle);
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    expect((await f.callList()).at(-1)).toBe("api graphql");
+    f.setCliTitle("Safe title");
+    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
+    f.setStorage(false);
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    expect(f.authorization).toEqual([]);
+    f.runtime.pause(reason, false);
+    f.setStorage(true);
+    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "withholds GitHub CLI results while a borrowed login was discarded for lock",
+  async () => {
+    const f = await fixture();
+    expect((await (await f.provider())?.batch?.(matches))?.size).toBe(2);
+    const cli = await f.provider(true);
+    f.runtime.pause("lock", true);
+    expect(await cli?.batch?.(matches)).toBeUndefined();
+    expect((await f.callList()).at(-1)).toMatch(/^auth status /u);
+    f.runtime.pause("lock", false);
+    expect((await cli?.batch?.(matches))?.size).toBe(2);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "distinguishes GitLab validation failures using only fixed outcomes",
+  async () => {
+    const f = await gitlabFixture(false);
+    const save = () => f.runtime.saveGitLabToken(gitlabHost, secret, () => true);
+    f.validation.status = 403;
+    expect(await save()).toBe("access-denied");
+    f.validation.scopes = ["read_repository"];
+    expect(await save()).toBe("insufficient-scope");
+    f.validation.status = 429;
+    expect(await save()).toBe("server-error");
+    f.validation.status = 502;
+    expect(await save()).toBe("server-error");
+    f.validation.status = 200;
+    f.validation.disconnect = true;
+    expect(await save()).toBe("unreachable");
+    expect(f.store.state(gitlabHost).present).toBe(false);
   },
 );

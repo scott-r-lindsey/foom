@@ -327,24 +327,32 @@ test("GitLab token control clears pasted input and shows only fixed outcomes", a
       .fn<GitLabTokenApi["saveGitLabToken"]>()
       .mockResolvedValueOnce("storage-unavailable")
       .mockResolvedValueOnce("invalid")
+      .mockResolvedValueOnce("token-rejected")
+      .mockResolvedValueOnce("access-denied")
+      .mockResolvedValueOnce("unreachable")
+      .mockResolvedValueOnce("server-error")
       .mockResolvedValueOnce("insufficient-scope")
       .mockResolvedValue("success"),
     removeGitLabToken: vi.fn(() => Promise.resolve()),
   };
   const { rerender } = render(<GitLabToken host={host} api={api} disabled={false} refresh={0} />);
   fireEvent.click(await screen.findByRole("button", { name: "Add token" }));
-  const field = screen.getByLabelText(`GitLab read_api token for ${host}`);
+  const field = () => screen.getByLabelText(`GitLab read_api token for ${host}`);
   for (const status of [
     "Secure token storage unavailable",
     "Invalid token",
+    "Token rejected",
+    "Access denied by server",
+    "Couldn’t reach host",
+    "Server error, try again",
     "Use a token with only the read_api scope",
   ]) {
-    fireEvent.change(field, { target: { value: token } });
+    fireEvent.change(field(), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Save token" }));
-    expect(field).toHaveProperty("value", "");
+    expect(field()).toHaveProperty("value", "");
     await screen.findByText(status);
   }
-  fireEvent.change(field, { target: { value: token } });
+  fireEvent.change(field(), { target: { value: token } });
   fireEvent.click(screen.getByRole("button", { name: "Save token" }));
   await screen.findByRole("button", { name: "Replace token" });
   expect(document.body.textContent).not.toContain(token);

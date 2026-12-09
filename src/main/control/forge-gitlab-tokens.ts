@@ -94,29 +94,43 @@ export class GitLabTokens {
     const encrypted = this.cipher.encrypt(`${host}\n${token}`).toString("base64");
     return this.update((next) => {
       next.set(host, { encrypted, rejected: false });
+      return true;
     }, beforeCommit);
   }
 
   remove(host: string, beforeCommit: () => void): Promise<void> {
+    return this.update((next) => next.delete(host), beforeCommit);
+  }
+
+  retainAssigned(assignments: Readonly<Record<string, string>>): Promise<void> {
     return this.update((next) => {
-      next.delete(host);
-    }, beforeCommit);
+      let removed = false;
+      for (const host of next.keys()) {
+        if (assignments[host] !== "gitlab") {
+          next.delete(host);
+          removed = true;
+        }
+      }
+      return removed;
+    });
   }
 
   async reject(host: string, { entry }: GitLabCredential): Promise<void> {
     if (this.entries.get(host) !== entry || entry.rejected || this.rejected.has(entry)) return;
     this.rejected.add(entry);
     await this.update((next) => {
-      if (next.get(host) === entry) next.set(host, { ...entry, rejected: true });
+      if (next.get(host) !== entry) return false;
+      next.set(host, { ...entry, rejected: true });
+      return true;
     });
   }
 
-  private update(edit: (next: Map<string, Entry>) => void, beforeCommit?: () => void) {
+  private update(edit: (next: Map<string, Entry>) => boolean, beforeCommit?: () => void) {
     const work = this.pending
       .catch(() => undefined)
       .then(async () => {
         const next = new Map(this.entries);
-        edit(next);
+        if (!edit(next)) return;
         const target = await privateDirectory(this.userData, directory);
         await atomicPrivate(target, file, Object.fromEntries(next), beforeCommit);
         this.entries = next;

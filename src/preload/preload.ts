@@ -2763,7 +2763,16 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
   saveGitLabToken: (host, token) =>
     reply(
       "gitlab-token:save",
-      literal("success", "invalid", "insufficient-scope", "storage-unavailable"),
+      literal(
+        "success",
+        "invalid",
+        "token-rejected",
+        "insufficient-scope",
+        "access-denied",
+        "unreachable",
+        "server-error",
+        "storage-unavailable",
+      ),
       host,
       token,
     ),

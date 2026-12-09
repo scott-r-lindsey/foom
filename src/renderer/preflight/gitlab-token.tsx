@@ -1,5 +1,19 @@
 import { useEffect, useState } from "react";
-import type { GitLabTokenApi, GitLabTokenState } from "../../shared/forge-gitlab";
+import type {
+  GitLabTokenApi,
+  GitLabTokenOutcome,
+  GitLabTokenState,
+} from "../../shared/forge-gitlab";
+
+const outcomes: Record<Exclude<GitLabTokenOutcome, "success">, string> = {
+  invalid: "Invalid token",
+  "token-rejected": "Token rejected",
+  "insufficient-scope": "Use a token with only the read_api scope",
+  "access-denied": "Access denied by server",
+  unreachable: "Couldn’t reach host",
+  "server-error": "Server error, try again",
+  "storage-unavailable": "Secure token storage unavailable",
+};
 
 export function GitLabToken({
   host,
@@ -13,6 +27,7 @@ export function GitLabToken({
   disabled: boolean;
 }) {
   const [state, setState] = useState<GitLabTokenState>();
+  const [attempt, setAttempt] = useState(0);
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
@@ -41,16 +56,25 @@ export function GitLabToken({
       {editing ? (
         <form
           className="agent-inline"
+          autoComplete="off"
           onSubmit={(event) => {
             event.preventDefault();
             const input = event.currentTarget.elements.namedItem("token");
             if (!(input instanceof HTMLInputElement)) return;
-            const token = input.value;
-            input.value = "";
+            let saving: Promise<GitLabTokenOutcome>;
+            try {
+              saving = api.saveGitLabToken(host, input.value);
+            } catch {
+              setMessage("Unable to save token");
+              return;
+            } finally {
+              input.value = "";
+              // Replacing the field also discards Chromium's edit/undo history.
+              setAttempt(attempt + 1);
+            }
             setPending(true);
             setMessage("");
-            void api
-              .saveGitLabToken(host, token)
+            void saving
               .then(
                 (outcome) => {
                   if (outcome === "success") {
@@ -58,13 +82,7 @@ export function GitLabToken({
                     setEditing(false);
                     setMessage("Token saved");
                   } else {
-                    setMessage(
-                      {
-                        invalid: "Invalid token",
-                        "insufficient-scope": "Use a token with only the read_api scope",
-                        "storage-unavailable": "Secure token storage unavailable",
-                      }[outcome],
-                    );
+                    setMessage(outcomes[outcome]);
                   }
                 },
                 () => {
@@ -77,10 +95,12 @@ export function GitLabToken({
           }}
         >
           <input
+            key={attempt}
             type="password"
             name="token"
             aria-label={`GitLab read_api token for ${host}`}
             autoComplete="off"
+            spellCheck={false}
             maxLength={255}
             required
             disabled={disabled || pending}
