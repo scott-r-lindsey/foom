@@ -38,14 +38,17 @@ compatible fix or a withdrawn advisory makes the exception stale.
 Unlisted advisories, production findings, expired or malformed records and audit
 failures fail the gate.
 
-For #1438 the user approved the development-only tar exceptions on 2026-12-01
-through 2026-12-15. Forge’s rebuild tooling installs node-gyp 12.4.0, which
-declares `tar ^7.5.4` and uses tar 7’s streaming extraction API. The scoped
-`node-gyp>tar` override pins 7.5.24, the newest 7.5.x release at approval.
-The reported fixes require tar 8.0.0 or 8.0.2, depending on the advisory.
-The open node-gyp PR proposes replacing tar.
-[tar fix](https://github.com/isaacs/node-tar/pull/477) ·
-[node-gyp extraction PR](https://github.com/nodejs/node-gyp/pull/3353)
+Forge’s `@electron/rebuild` 4.2.0 declares `node-gyp ^12.2.0`. The scoped
+`@electron/rebuild>node-gyp` override pins 13.2.0 outside that range because
+node-gyp 12’s streaming header extraction is incompatible with tar 8.
+Node-gyp 13.2.0 declares `tar ^8.0.2`, which the lockfile resolves to 8.1.5
+without a tar override. This removes all 22 temporary development-only tar
+exceptions from #1438. Node-gyp 13 requires Node 24.15.0 or later on the Node 24
+line. The `.nvmrc` pin satisfies that requirement.
+
+Validate changes to the override with a clean dependency audit, a header
+download into an empty node-gyp `--devdir`, an Electron native rebuild,
+focused PTY tests, and packaged smoke tests.
 
 #1249 approved an exception for GHSA-fc5q-39xc-vjpf affecting development-only
 picomatch `<=4.0.7`. #1277 removed the exception after GitHub withdrew the
