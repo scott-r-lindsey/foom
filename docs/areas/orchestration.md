@@ -156,7 +156,9 @@ It rechecks the observed PR/check facts after capacity waits and immediately bef
 spawning, so a newly red or changed head cannot pass on an earlier green result.
 If a checkout refresh makes the check result unavailable at a launch guard,
 main defers the launch and retries within the five-minute check wait. This also
-applies when resuming the author after a findings verdict.
+applies when resuming the author after a findings verdict. Once a deferred launch
+reaches its check deadline, the launch guard escalates as `checks not green` even
+if a refresh has since settled green.
 A fresh author done handoff requests a settled forge read. While evidence is
 missing, pending, unknown or for an older head, the loop waits up to five minutes
 for the tracker to report a current result. Confirmed red checks on the checkout

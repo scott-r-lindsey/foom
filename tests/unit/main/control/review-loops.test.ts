@@ -502,6 +502,44 @@ it.each(["settles", "expires"] as const)(
   },
 );
 
+it("escalates when checks settle green after the deadline during an author resume", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const h = fixture(3, undefined, Date.now);
+    await h.authorDone();
+    const green = h.host.checks("author");
+    const resume = vi.fn(() => "author");
+    const refresh = Promise.withResolvers<undefined>();
+    const guard = vi.fn(() => h.loop.reviewReady("author"));
+    vi.mocked(h.host.step).mockImplementationOnce(async () => {
+      h.setChecks(undefined);
+      guard();
+      await refresh.promise;
+      return guard() ? resume() : undefined;
+    });
+
+    await h.reviewed(findings);
+    expect(guard).toHaveReturnedWith(undefined);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(ATTENTION_STALL_MS);
+    expect(vi.getTimerCount()).toBe(0);
+    h.setChecks(green);
+    refresh.resolve(undefined);
+    await h.sync();
+
+    expect(guard).toHaveLastReturnedWith(false);
+    expect(h.loop.view("author")).toMatchObject({
+      phase: "escalated",
+      reason: "checks not green",
+      waiting: false,
+    });
+    expect(resume).not.toHaveBeenCalled();
+    expect(h.host.step).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("coalesces overlapping invalidations per loop without rescheduling idle siblings", async () => {
   const h = fixture();
   const options = { rounds: 3, agent: "claude", postFindings: false };
