@@ -115,7 +115,7 @@ export function serveHost(
   const createTerminal = (
     spec: TerminalSpec,
     id: string,
-    palette: Pick<Extract<RemoteRequest, { type: "open" }>, "dark" | "theme">,
+    appearance: Pick<Extract<RemoteRequest, { type: "open" }>, "dark" | "theme" | "cursor">,
   ) =>
     manager.create(
       {
@@ -131,7 +131,8 @@ export function serveHost(
         ],
       },
       id,
-      palette.theme ?? palette.dark ?? false,
+      appearance.theme ?? appearance.dark ?? false,
+      appearance.cursor,
     );
   const path = hostSocket(home);
   let startImages: (() => void) | undefined;
@@ -460,6 +461,7 @@ export function serveHost(
           machineHome: home,
           originTrust: 1,
           startupTheme: 1,
+          terminalCursor: 1,
         });
         return;
       }
@@ -1084,6 +1086,8 @@ export function serveHost(
             throw error;
           }
           sessions.set(id, owned);
+        } else if (message.cursor) {
+          manager.setCursor(id, message.cursor);
         }
         session.human = message.type === "open" && message.human === true;
         await opened(session, id, message.request);
@@ -1157,6 +1161,9 @@ export function serveHost(
           break;
         case "acknowledge":
           manager.acknowledge(id, message.token, message.count);
+          break;
+        case "cursor":
+          manager.setCursor(id, message.cursor);
           break;
         case "theme":
           manager.setTheme(id, message.theme ?? message.dark);

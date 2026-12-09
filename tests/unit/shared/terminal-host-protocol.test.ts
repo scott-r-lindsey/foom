@@ -125,6 +125,23 @@ test("validates complete palettes at the utility-process boundary", async () => 
   }
 });
 
+test("validates initial and live cursor preferences at the utility boundary", () => {
+  const cursor = { cursorStyle: "bar", cursorBlink: false };
+  expect(hostRequest({ ...base, type: "create", spec, cursor })).toBe(true);
+  expect(hostRequest({ ...base, type: "cursor", cursor })).toBe(true);
+  for (const invalid of [
+    null,
+    "block",
+    {},
+    { ...cursor, cursorStyle: "beam" },
+    { ...cursor, cursorBlink: 0 },
+    { ...cursor, rows: 5 },
+  ]) {
+    expect(hostRequest({ ...base, type: "create", spec, cursor: invalid })).toBe(false);
+    expect(hostRequest({ ...base, type: "cursor", cursor: invalid })).toBe(false);
+  }
+});
+
 test("validates shell lifecycle opt-in and bounded event data", () => {
   expect(hostRequest({ ...base, type: "create", spec: { ...spec, shellIntegration: true } })).toBe(
     true,

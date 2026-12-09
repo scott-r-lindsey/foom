@@ -35,7 +35,7 @@ type RunningTerminal = { id: string; command: string; cwd: string };
 export interface TerminalControl
   extends Pick<
     TerminalHostClient,
-    "runningCount" | "hasRunningSettingsRecipe" | "shutdown" | "stop" | "setTheme"
+    "runningCount" | "hasRunningSettingsRecipe" | "shutdown" | "stop" | "setTheme" | "setCursor"
   > {
   runningSessions(): readonly RunningTerminal[];
   /** Main-only launch: the window may use the new terminal like one it created. */
@@ -676,6 +676,9 @@ export function attachTerminal(
       attached.delete(id);
       broadcast("terminal:availability", [id], false);
       recipes.delete(id);
+    },
+    setCursor: (cursor: Parameters<TerminalControl["setCursor"]>[0]) => {
+      manager.setCursor(cursor);
     },
     setTheme: (choice: Parameters<TerminalControl["setTheme"]>[0]) => {
       manager.setTheme(choice);

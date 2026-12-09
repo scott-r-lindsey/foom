@@ -437,6 +437,23 @@ test("output invalidation is delivered without an attached view and rejects fore
   expect(output).toHaveBeenCalledExactlyOnceWith(id);
 });
 
+test("cursor preferences reach existing and new terminals without repeating equivalent updates", async () => {
+  const id = await create();
+  const cursor = { cursorStyle: "bar", cursorBlink: false } as const;
+  client.setCursor(cursor);
+  expect(child.postMessage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "cursor", id, cursor }),
+  );
+  child.reply();
+  const calls = child.postMessage.mock.calls.length;
+  client.setCursor({ ...cursor });
+  expect(child.postMessage.mock.calls).toHaveLength(calls);
+  await create();
+  expect(child.postMessage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "create", cursor }),
+  );
+});
+
 test("fixed themes apply to existing and new terminals and ignore interface changes", async () => {
   const { terminalThemes } = await import("../../../../src/shared/terminal-themes");
   const id = await create();

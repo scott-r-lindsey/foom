@@ -1211,6 +1211,26 @@ test("stopping publishes the exit before returning and retains an owned readable
   expect(pty(index).kill).toHaveBeenCalledOnce();
 });
 
+test("the headless host applies cursor preferences to startup, live output and exited replay", async () => {
+  const id = manager.create(spec, "cursor", false, { cursorStyle: "bar", cursorBlink: false });
+  output("\x1bP$q q\x1b\\");
+  await manager.tail(id, 1);
+  expect(pty().write).toHaveBeenLastCalledWith("\x1bP1$r6 q\x1b\\");
+  const data = vi.fn();
+  await manager.attach(id, data);
+  expect(data.mock.calls[0]?.[1]).toContain("\x1b[?12l");
+  manager.setCursor(id, { cursorStyle: "underline", cursorBlink: true });
+  output("\x1bP$q q\x1b\\");
+  await manager.tail(id, 1);
+  expect(pty().write).toHaveBeenLastCalledWith("\x1bP1$r3 q\x1b\\");
+  expect(data).toHaveBeenCalledWith(expect.any(String), "\x1b[?12h");
+  exitPty(0);
+  manager.setCursor(id, { cursorStyle: "block", cursorBlink: true });
+  const replay = vi.fn();
+  await manager.attach(id, replay);
+  expect(replay.mock.calls[0]?.[1]).toContain("\x1b[?12l");
+});
+
 test("a detached host answers foreground, background and palette queries with the chosen theme", async () => {
   const { terminalThemes } = await import("../../../../src/shared/terminal-themes");
   const id = manager.create(spec, "theme-test", terminalThemes.dracula);

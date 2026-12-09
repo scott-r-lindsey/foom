@@ -956,6 +956,8 @@ const validSettings: Validator<Settings> = shape({
   terminalFontSize: range(10, 32, true),
   terminalFont: text,
   terminalTheme: validTerminalThemeChoice,
+  terminalCursorStyle: literal("block", "bar", "underline"),
+  terminalCursorBlink: boolean,
   sound: validSoundSettings,
   codeFolder: either(nil, text),
 } satisfies Contract<Settings>);

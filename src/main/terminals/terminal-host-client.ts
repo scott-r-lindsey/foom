@@ -1,3 +1,5 @@
+import type { TerminalCursor } from "../../shared/setup";
+import { DEFAULT_TERMINAL_CURSOR } from "../../shared/terminal-cursor";
 import { WakeGuards } from "./wake-guards";
 import type { WakeInput } from "../../shared/agent-wake";
 import type { HostSnapshot, HostExitDiagnostic } from "./terminal-host-diagnostics";
@@ -114,6 +116,18 @@ export class TerminalHostClient {
 
   private themeChoice: TerminalThemeChoice = "follow";
   private themeKey = "";
+  private cursor = DEFAULT_TERMINAL_CURSOR;
+
+  setCursor(cursor: TerminalCursor): void {
+    if (
+      cursor.cursorStyle === this.cursor.cursorStyle &&
+      cursor.cursorBlink === this.cursor.cursorBlink
+    )
+      return;
+    this.cursor = cursor;
+    for (const client of this.remotes.values()) client.setCursor(cursor);
+    for (const id of this.sessions.keys()) this.notify({ type: "cursor", id, cursor });
+  }
 
   setTheme(choice: TerminalThemeChoice): void {
     for (const client of this.remotes.values()) client.setTheme(choice);
@@ -433,6 +447,7 @@ export class TerminalHostClient {
       if (this.remote) throw new Error("Nested remote target");
       const client = new TerminalHostClient(this.onExit, this.events, spec.remote);
       client.setTheme(this.themeChoice);
+      client.setCursor(this.cursor);
       this.remotes.set(id, client);
       const local = { ...spec };
       delete local.remote;
@@ -462,6 +477,7 @@ export class TerminalHostClient {
         type: "create",
         id,
         spec,
+        cursor: this.cursor,
         dark: nativeTheme.shouldUseDarkColors,
         theme: resolveTerminalTheme(this.themeChoice, nativeTheme.shouldUseDarkColors),
       });

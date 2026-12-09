@@ -1,3 +1,4 @@
+import { isTerminalCursor } from "./terminal-cursor";
 import { isWakeInput, isWakeToken } from "./agent-wake";
 import { isChildInput } from "./child-input";
 import { foregroundName } from "./foreground-name";
@@ -29,6 +30,7 @@ export function hostRequest(value: unknown): value is HostRequest {
       const spec = value["spec"];
       return (
         (value["dark"] === undefined || typeof value["dark"] === "boolean") &&
+        (value["cursor"] === undefined || isTerminalCursor(value["cursor"])) &&
         record(spec) &&
         (spec["replaceEnvironment"] === undefined ||
           typeof spec["replaceEnvironment"] === "boolean") &&
@@ -55,6 +57,8 @@ export function hostRequest(value: unknown): value is HostRequest {
         integer(spec["rows"], 2, 300)
       );
     }
+    case "cursor":
+      return isTerminalCursor(value["cursor"]);
     case "theme":
       return typeof value["dark"] === "boolean";
     case "attach":

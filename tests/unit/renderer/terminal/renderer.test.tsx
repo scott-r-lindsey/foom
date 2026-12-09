@@ -1152,6 +1152,28 @@ test("a fresh incarnation of an exited terminal discards its old exit state", as
   controller.dispose();
 });
 
+test("applies cursor preferences to an open terminal and keeps exited cursors steady", async () => {
+  mock.setupState.mockResolvedValueOnce(
+    setupState({ terminalCursorStyle: "bar", terminalCursorBlink: false }),
+  );
+  const controller = createShell(document.createElement("div"), vi.fn());
+  await waitFor(() => {
+    expect(mock.focus).toHaveBeenCalled();
+  });
+  expect(mock.options).toMatchObject({ cursorStyle: "bar", cursorBlink: false });
+  const change = mock.onSetupChange.mock.calls[0]?.[0];
+  change?.(setupState({ terminalCursorStyle: "underline", terminalCursorBlink: true }));
+  expect(mock.options).toMatchObject({ cursorStyle: "underline", cursorBlink: true });
+  mock.options.cursorBlink = false;
+  change?.(setupState({ terminalCursorStyle: "block", terminalCursorBlink: true }));
+  expect(mock.options).toMatchObject({ cursorStyle: "block", cursorBlink: false });
+  mock.onExit.mock.calls[0]?.[0]("one", 0);
+  change?.(setupState({ terminalCursorStyle: "bar", terminalCursorBlink: false }));
+  change?.(setupState({ terminalCursorStyle: "bar", terminalCursorBlink: true }));
+  expect(mock.options).toMatchObject({ cursorStyle: "bar", cursorBlink: false });
+  controller.dispose();
+});
+
 test("view controls preserve an application's steady cursor until the next snapshot", async () => {
   const controller = createShell(document.createElement("div"), vi.fn());
   await waitFor(() => {

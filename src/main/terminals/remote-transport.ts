@@ -134,6 +134,9 @@ export class RemoteTransport extends EventEmitter {
   private attachment: Extract<HostRequest, { type: "attach" }> | undefined;
   private dimensions: Extract<HostRequest, { type: "resize" }> | undefined;
   private theme: Extract<HostRequest, { type: "theme" }> | undefined;
+  private cursorSupported = false;
+  private cursor: Extract<HostRequest, { type: "cursor" }>["cursor"] | undefined;
+  private openingCursor: typeof this.cursor;
   private confirmedThemeKey: string | undefined;
   private openingThemeKey: string | undefined;
   private themeSequence = 0;
@@ -261,7 +264,9 @@ export class RemoteTransport extends EventEmitter {
     }
     this.startupSent = true;
     if (!restoring) this.openingThemeKey = this.themeKey();
+    this.openingCursor = this.cursorSupported ? this.cursor : undefined;
     const metadata = {
+      ...(this.openingCursor ? { cursor: this.openingCursor } : {}),
       dark: this.theme?.dark ?? false,
       ...(this.theme?.theme ? { theme: this.theme.theme } : {}),
       ...(this.target.profile ? { profile: this.target.profile } : {}),
@@ -296,6 +301,11 @@ export class RemoteTransport extends EventEmitter {
   private themeKey(): string {
     return JSON.stringify(this.theme?.theme ?? this.theme?.dark ?? false);
   }
+  private pendingCursor() {
+    if (this.cursorSupported && this.cursor && this.cursor !== this.openingCursor && this.session)
+      return { type: "cursor" as const, id: this.session.id, cursor: this.cursor };
+    return undefined;
+  }
   private restoreState(restoreView: boolean): void {
     // Only replay a changed palette or a replacement whose reply was lost.
     // Reapplying an acknowledged theme erases application colors.
@@ -305,6 +315,7 @@ export class RemoteTransport extends EventEmitter {
       (themeKey !== this.confirmedThemeKey || this.themeSequence > this.confirmedThemeSequence);
     for (const command of [
       missedTheme ? this.theme : undefined,
+      this.pendingCursor(),
       restoreView ? this.dimensions : undefined,
       restoreView ? this.attachment : undefined,
     ])
@@ -540,6 +551,7 @@ export class RemoteTransport extends EventEmitter {
             }
             this.childPressure = value.childPressure === 1;
             this.permissionMetadata = value.inventoryPermissions === 1;
+            this.cursorSupported = value.terminalCursor === 1;
             controlErrorDetails = value.controlErrorDetails === 1;
             // This recipe stages assets from the daemon's own executable. Protocol
             // compatibility alone cannot bind those bytes to the desktop's approval.
@@ -880,6 +892,14 @@ export class RemoteTransport extends EventEmitter {
             this.opened = true;
             if (this.openingThemeKey !== undefined) this.confirmedThemeKey = this.openingThemeKey;
             if (this.target.reattach) this.restoreState(false);
+            else {
+              const cursor = this.pendingCursor();
+              if (cursor) {
+                const request = --this.internal;
+                this.pending.set(request, cursor.id);
+                this.send({ ...cursor, request });
+              }
+            }
             this.emit("message", {
               type: "result",
               id: value.id,
@@ -1061,6 +1081,7 @@ export class RemoteTransport extends EventEmitter {
     if (message.type === "create") {
       if (this.session) throw new Error("Remote transport already owns a session");
       this.session = message;
+      this.cursor = message.cursor;
       this.theme = {
         type: "theme",
         id: message.id,
@@ -1078,6 +1099,18 @@ export class RemoteTransport extends EventEmitter {
       if (message.type === "detach") this.attachment = undefined;
       if (message.type === "resize") this.dimensions = message;
       if (message.type === "theme") this.theme = message;
+      if (message.type === "cursor") {
+        this.cursor = message.cursor;
+        if (!this.cursorSupported || !this.opened) {
+          this.emit("message", {
+            type: "result",
+            id: message.id,
+            request: message.request,
+            lines: [],
+          });
+          return;
+        }
+      }
       if (!this.ready || this.restoring !== undefined) {
         this.emit("message", { type: "error", id: message.id, request: message.request });
         return;

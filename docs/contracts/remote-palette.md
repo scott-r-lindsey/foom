@@ -44,4 +44,13 @@ management remain available without it; a busy older daemon and its sessions
 are preserved. The existing idle daemon upgrade can install the verified build
 once its sessions and outstanding work have ended.
 
+## Cursor preferences (#1473)
+
+A daemon advertising `terminalCursor: 1` accepts a validated `cursor` pair
+(`cursorStyle` and `cursorBlink`) on open, agent open and terminal-scoped cursor
+updates. The hub sends the current pair again on reconnect and reattach so
+disconnected changes reach the retained screen. Repeating a preference preserves
+the application's blink mode. Compatible older daemons continue using their
+original headless cursor defaults until upgraded.
+
 See [terminal ownership and reconnection](../areas/terminals.md#remote-shell-spike-754).

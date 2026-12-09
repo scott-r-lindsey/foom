@@ -1,3 +1,4 @@
+import { isTerminalCursorStyle } from "../../shared/terminal-cursor";
 import { useState } from "react";
 import { AgentsScopes } from "./agents-scopes";
 import { HostsSettings } from "./hosts-settings";
@@ -140,6 +141,28 @@ export function PreflightSections({
               save({ terminalFontSize: Number(size) });
             }}
           />
+          <ThemeMenu
+            label="Cursor style"
+            selected={state.settings.terminalCursorStyle}
+            choices={[
+              { id: "block", name: "Block" },
+              { id: "bar", name: "Bar" },
+              { id: "underline", name: "Underline" },
+            ]}
+            onChange={(style) => {
+              if (isTerminalCursorStyle(style)) save({ terminalCursorStyle: style });
+            }}
+          />
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={state.settings.terminalCursorBlink}
+              onChange={(event) => {
+                save({ terminalCursorBlink: event.target.checked });
+              }}
+            />
+            <span>Blink cursor</span>
+          </label>
           {navigator.platform.startsWith("Mac") && (
             <label className="check">
               <input

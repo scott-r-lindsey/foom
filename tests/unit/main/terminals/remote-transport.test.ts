@@ -204,6 +204,58 @@ test("reconnect opens the same ID, restores view state, resets snapshot and neve
   }
   expect(transport.kill()).toBe(false);
 });
+test("remote cursor preferences follow setup changes across launch and reconnect", async () => {
+  const initial = { cursorStyle: "bar", cursorBlink: false } as const;
+  const changed = { cursorStyle: "underline", cursorBlink: true } as const;
+  transport.postMessage({ ...create, cursor: initial });
+  await Promise.resolve();
+  child.header();
+  const hello = { type: "hello", build: "a".repeat(64), terminalCursor: 1 } as const;
+  child.message(hello);
+  expect(child.messages).toContainEqual(expect.objectContaining({ type: "open", cursor: initial }));
+  transport.postMessage({ type: "cursor", id: "one", request: 2, cursor: changed });
+  expect(child.messages).not.toContainEqual(expect.objectContaining({ type: "cursor" }));
+  child.message({ type: "open-result", request: 1, id: "one", state: "live" });
+  expect(child.messages).toContainEqual(
+    expect.objectContaining({ type: "cursor", cursor: changed }),
+  );
+  child.message({ type: "result", request: requestOf(child, "cursor"), id: "one", lines: [] });
+  transport.postMessage({ type: "cursor", id: "one", request: 3, cursor: initial });
+  expect(child.messages).toContainEqual(
+    expect.objectContaining({ type: "cursor", request: 3, cursor: initial }),
+  );
+  child.emit("close");
+  transport.postMessage({ type: "cursor", id: "one", request: 4, cursor: changed });
+  const replacement = new Child();
+  mock.spawn.mockReturnValue(replacement);
+  await vi.advanceTimersByTimeAsync(1000);
+  replacement.header();
+  replacement.message(hello);
+  expect(replacement.messages).toContainEqual(
+    expect.objectContaining({ type: "open", reattach: true, cursor: changed }),
+  );
+  const request = requestOf(replacement, "open");
+  transport.postMessage({ type: "cursor", id: "one", request: 5, cursor: initial });
+  replacement.message({ type: "open-result", request, id: "one", state: "live" });
+  expect(replacement.messages).toContainEqual(
+    expect.objectContaining({ type: "cursor", cursor: initial }),
+  );
+});
+
+test("older remote daemons never receive cursor preferences on the wire", async () => {
+  const cursor = { cursorStyle: "bar", cursorBlink: false } as const;
+  transport.postMessage({ ...create, cursor });
+  await Promise.resolve();
+  child.greet();
+  child.message({ type: "open-result", request: 1, id: "one", state: "live" });
+  transport.postMessage({ type: "cursor", id: "one", request: 2, cursor });
+  expect(
+    child.messages.some(
+      (value) => typeof value === "object" && value !== null && "cursor" in value,
+    ),
+  ).toBe(false);
+});
+
 test("image paste status separates a reconnecting session from a daemon without an upload grant", async () => {
   transport.postMessage(create);
   await Promise.resolve();

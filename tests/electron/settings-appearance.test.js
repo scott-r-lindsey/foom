@@ -1233,6 +1233,33 @@ test("approved theme colors survive a safe live edit and artwork changes between
   );
 });
 
+test("Terminal cursor settings update an open shell", async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const page = await boardPage(app);
+  const input = page.locator(".xterm-helper-textarea");
+  await input.focus();
+  const cursor = page.locator(".xterm-focus .xterm-cursor");
+  await expect(cursor).toHaveClass(/xterm-cursor-block/);
+
+  const settings = await openSettingsScreen(page, "terminal");
+  await settings.getByRole("button", { name: "Cursor style Block", exact: true }).click();
+  await settings.getByRole("menuitemradio", { name: "Underline", exact: true }).click();
+  await settings.getByRole("checkbox", { name: "Blink cursor", exact: true }).uncheck();
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const state = await window.desktop.setupState();
+        return [state.settings.terminalCursorStyle, state.settings.terminalCursorBlink];
+      }),
+    )
+    .toEqual(["underline", false]);
+  await closeSettingsScreen(settings);
+
+  await input.focus();
+  await expect(cursor).toHaveClass(/xterm-cursor-underline/);
+  await expect(cursor).not.toHaveClass(/xterm-cursor-blink/);
+});
+
 test("terminal font picker updates open shells and config shells and refits their grids", async (context) => {
   const app = await launchApp(context, { fixture: "running-shell" });
   const page = await boardPage(app);

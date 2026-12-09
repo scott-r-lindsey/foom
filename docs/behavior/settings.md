@@ -214,6 +214,9 @@ view, including config shells and the Settings preview. Open terminals refit the
 columns and rows. Missing fonts fall back silently to Hack Nerd Font Mono, Geist
 Mono and `monospace`.
 
+**Cursor style** offers Block, Bar and Underline. **Blink cursor** is on by default.
+Both controls apply immediately to live terminals. Exited terminals hide the cursor.
+
 Terminal font size applies to every terminal view: 10–32 pixels, 14 by default,
 with no helper line beneath the heading. Terminal includes the preview of text size, all 16
 ANSI colors, bold, dim and selection. Its **Colors** menu lists Default, Foom Light,

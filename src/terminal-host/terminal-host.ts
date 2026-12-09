@@ -66,11 +66,14 @@ port.on("message", (event: { data: unknown }) => {
       owned.clear();
     } else if (message.type === "create") {
       if (owned.has(id)) throw new Error("Duplicate terminal");
-      manager.create(message.spec, id, message.theme ?? message.dark);
+      manager.create(message.spec, id, message.theme ?? message.dark, message.cursor);
       owned.add(id);
     } else {
       if (!owned.has(id)) throw new Error("Unknown terminal");
       switch (message.type) {
+        case "cursor":
+          manager.setCursor(id, message.cursor);
+          break;
         case "theme":
           manager.setTheme(id, message.theme ?? message.dark);
           break;

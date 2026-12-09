@@ -1305,6 +1305,8 @@ test("unknown enums and out-of-range settings never enter setup state", async ()
     { panelColor: "unknown" },
     { interfaceTheme: "unknown" },
     { terminalTheme: "unknown" },
+    { terminalCursorStyle: "beam" },
+    { terminalCursorBlink: "false" },
     ...[0, 17, 1.5].map((concurrentChildren) => ({ concurrentChildren })),
     ...[0, 366, 1.5].map((recentRepositoryDays) => ({ recentRepositoryDays })),
     ...[-1, 1441, 1.5].map((unreadChildMinutes) => ({ unreadChildMinutes })),

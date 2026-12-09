@@ -692,6 +692,7 @@ const mock = vi.hoisted(() => {
         { id: "t3", command: "bash", cwd: "/home" },
       ],
       setTheme: vi.fn(),
+      setCursor: vi.fn(),
       runningCount: 0,
       setLaunchBlocked: vi.fn(),
       hasRunningSettingsRecipe: false,
