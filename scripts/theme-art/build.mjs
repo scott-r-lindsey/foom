@@ -8,13 +8,17 @@ import { encodePng, toDitheredBytes } from "../icon/png.mjs";
 import { seededRandom } from "./draw.mjs";
 import { machinist } from "./machinist.mjs";
 import { risograph } from "./risograph.mjs";
+import { sumi } from "./sumi.mjs";
+import { greenbar } from "./greenbar.mjs";
+import { contour } from "./contour.mjs";
 
-const artists = { machinist, risograph };
-const seeds = { machinist: 1463, risograph: 2045 };
+const artists = { machinist, risograph, sumi, greenbar, contour };
+const seeds = { machinist: 1463, risograph: 2045, sumi: 1494, greenbar: 3031, contour: 4087 };
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
 function dimensions(id, slot) {
   if (slot === "tile-header") return [2048, 48];
+  if (id === "greenbar") return [slot === "sidebar" ? 384 : 640, 72];
   if (slot === "sidebar") return [360, 480];
   return id === "machinist" ? [512, 512] : [1200, 480];
 }
@@ -46,8 +50,7 @@ export async function writeThemeArtwork(directory, packages) {
   for (const file of [
     "build.mjs",
     "draw.mjs",
-    "machinist.mjs",
-    "risograph.mjs",
+    ...Object.keys(artists).map((id) => `${id}.mjs`),
     "../icon/png.mjs",
   ]) {
     hash.update(await readFile(new URL(file, import.meta.url)));

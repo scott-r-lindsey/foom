@@ -220,6 +220,9 @@ test("every interface theme applies live to native chrome and passes axe on boar
     ["midnight-indigo", "Midnight Indigo", "dark", "#101027"],
     ["machinist", "Machinist", "dark", "#0e1114"],
     ["risograph", "Risograph", "light", "#f1f1e8"],
+    ["sumi", "Sumi", "light", "#f3f3ef"],
+    ["greenbar", "Greenbar", "light", "#f8f9f5"],
+    ["contour", "Contour", "light", "#f1f2e6"],
   ];
   for (const [id, name, base, background] of choices) {
     await chooseTheme(settings, name);
@@ -254,6 +257,9 @@ test("every interface theme applies live to native chrome and passes axe on boar
       moonlight: "#2f5fbf",
       machinist: "#b4cde4",
       risograph: "#00669f",
+      sumi: "#3d4f63",
+      greenbar: "#24589a",
+      contour: "#1c6585",
     }[id];
     const colors = await settings.evaluate(() => {
       const root = getComputedStyle(document.documentElement);
@@ -1561,6 +1567,9 @@ test("first-run rail shares the Theme menu and saves its live selection", async 
       "Midnight Indigo",
       "Machinist",
       "Risograph",
+      "Sumi",
+      "Greenbar",
+      "Contour",
     ]);
     await expect(page.getByRole("button", { name: "config agent", exact: true })).toHaveCount(0);
     await page.screenshot({ path: evidencePath(`screenshots-878/first-run-${mode}.png`) });
@@ -2849,6 +2858,7 @@ test("built-in theme packages paint the fixture board and drive terminal Default
       )
       .toBe(palette.background);
   };
+  const batchA = new Set(["sumi", "greenbar", "contour"]);
   for (const [id, theme] of Object.entries(interfaceThemes)) {
     await save({ interfaceTheme: id });
     await expect(page.locator("html")).toHaveCSS("--bg", theme.colors.bg);
@@ -2890,14 +2900,38 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]),
         [1600, 1000, 2],
       );
+      // Leave the sidebar so its hover panel cannot cover the artwork.
+      await page.mouse.move(1500, 140);
+      await expect(page.locator(".row-menu.sidebar-panel")).toBeHidden();
       await page.screenshot({
-        path: evidencePath(`theme-wp0/${id}.png`),
+        path: evidencePath(`${batchA.has(id) ? "theme-wp2" : "theme-wp0"}/${id}.png`),
         animations: "disabled",
         style: ".tile-location { display: none; }",
       });
+      if (batchA.has(id)) {
+        const appearance = await openSettingsScreen(page, "appearance");
+        await expect(
+          appearance.getByRole("heading", { name: `${theme.name} preview` }),
+        ).toBeVisible();
+        await appearance.screenshot({
+          path: evidencePath(`theme-wp2/${id}-appearance.png`),
+          animations: "disabled",
+        });
+        await closeSettingsScreen(appearance);
+      }
     }
   }
   const settings = await openSettingsScreen(page, "terminal");
+  await settings.getByRole("button", { name: /^Colors / }).click();
+  for (const id of batchA) {
+    await expect(
+      settings.getByRole("menuitemradio", {
+        name: `${interfaceThemes[id].name} Terminal`,
+        exact: true,
+      }),
+    ).toBeVisible();
+  }
+  await settings.keyboard.press("Escape");
   await chooseTheme(settings, "Machinist Terminal", "Colors");
   const appearance = await openSettingsScreen(page, "appearance");
   await chooseTheme(appearance, "Risograph");

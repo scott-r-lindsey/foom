@@ -364,7 +364,8 @@ CSP and has no bitmap handler. See [theme image privacy](privacy.md#theme-bitmap
 
 ## Bundled artwork
 
-Machinist and Risograph ship as v2 built-ins. Seeded drawing sources live under
+Machinist, Risograph, Sumi, Greenbar and Contour ship as v2 built-ins. Seeded drawing
+sources live under
 `scripts/theme-art/`. The build keys rendered PNG sets by the drawing sources,
 package data, and rasterizer version. It writes them to `build/theme-art/` and
 validates every declared image through the same decode and diagnostic rules as

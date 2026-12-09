@@ -318,6 +318,9 @@ const companionPalette = either(
     "dracula",
     "machinist",
     "risograph",
+    "sumi",
+    "greenbar",
+    "contour",
   ),
 );
 const validInterfaceTheme: Validator<InterfaceTheme> = shape({
@@ -453,7 +456,7 @@ const validThemeCatalog: Validator<ThemeCatalog> = shape({
   activeBitmaps: either(
     absent,
     shape({
-      theme: either(userThemeId, literal("machinist", "risograph")),
+      theme: either(userThemeId, literal("machinist", "risograph", "sumi", "greenbar", "contour")),
       slots: partial({
         empty: validBitmapSlot,
         sidebar: validBitmapSlot,
@@ -508,7 +511,7 @@ const validInterfaceThemeChoice: Validator<InterfaceThemeChoice> = either(
   literal("moonlight"),
   literal("graphite"),
   literal("midnight-indigo"),
-  literal("machinist", "risograph"),
+  literal("machinist", "risograph", "sumi", "greenbar", "contour"),
 );
 
 const validTerminalThemeChoice: Validator<TerminalThemeChoice> = either(
@@ -520,7 +523,7 @@ const validTerminalThemeChoice: Validator<TerminalThemeChoice> = either(
   literal("solarized-dark"),
   literal("solarized-light"),
   literal("dracula"),
-  literal("machinist", "risograph"),
+  literal("machinist", "risograph", "sumi", "greenbar", "contour"),
 );
 
 const validSoundChoice: Validator<SoundChoice> = shape({

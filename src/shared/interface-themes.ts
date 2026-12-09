@@ -169,6 +169,9 @@ export const interfaceThemes: Readonly<Record<InterfaceThemeId, InterfaceTheme>>
   },
   machinist: builtinThemePackages.machinist.theme,
   risograph: builtinThemePackages.risograph.theme,
+  sumi: builtinThemePackages.sumi.theme,
+  greenbar: builtinThemePackages.greenbar.theme,
+  contour: builtinThemePackages.contour.theme,
   moonlight: {
     version: 1,
     name: "Moonlight",
