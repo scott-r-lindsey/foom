@@ -75,8 +75,28 @@ const sha256 = (value: unknown): value is string =>
 export function parseThemeApproval(value: unknown): ThemeApproval | undefined {
   if (sha256(value)) return value;
   if (!record(value)) return undefined;
-  if (Object.keys(value).length === 1 && sha256(value["paletteDigest"]))
-    return { paletteDigest: value["paletteDigest"] };
+  const paletteDigest = value["paletteDigest"];
+  if (sha256(paletteDigest)) {
+    const conflicts = value["attentionConflicts"];
+    const count = Object.keys(value).length;
+    if (count === 1) return { paletteDigest };
+    if (count !== 2 || !record(conflicts)) return undefined;
+    const entries = Object.entries(conflicts);
+    const attentionConflicts: Record<string, number> = {};
+    if (entries.length > 512) return undefined;
+    for (const [pair, distance] of entries) {
+      if (
+        !/^[a-z-]{1,20}:[a-z-]{1,20}(?:\[[0-3]\])?~[a-z-]{1,20}$/u.test(pair) ||
+        typeof distance !== "number" ||
+        !Number.isFinite(distance) ||
+        distance < 0 ||
+        distance >= 40
+      )
+        return undefined;
+      attentionConflicts[pair] = distance;
+    }
+    return { paletteDigest, attentionConflicts };
+  }
   if (
     Object.keys(value).length !== 4 ||
     value["decoded"] !== true ||
@@ -408,17 +428,16 @@ export class SettingsStore {
           store.text = typeof text === "string" && text.length <= 65536 ? text : null;
           const themes = state["themeDigests"];
           if (record(themes)) {
-            const kept: Record<string, ThemeApproval> = {};
-            let count = 0;
-            for (const [file, value] of Object.entries(themes)) {
+            const kept: [string, ThemeApproval][] = [];
+            for (const [file, value] of Object.entries(themes).reverse()) {
               if (!file.startsWith("themes/") || !validThemeFolder(file.slice("themes/".length)))
                 continue;
               const approval = parseThemeApproval(value);
               if (!approval) continue;
-              kept[file] = approval;
-              if (++count === MAX_THEME_DIGESTS) break;
+              kept.push([file, approval]);
+              if (kept.length === MAX_THEME_DIGESTS) break;
             }
-            store.themeDigests = kept;
+            store.themeDigests = Object.fromEntries(kept.reverse());
           }
         } else {
           store.legacy = Object.fromEntries(

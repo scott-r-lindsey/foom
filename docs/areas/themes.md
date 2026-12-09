@@ -138,9 +138,9 @@ Parser exceptions and file contents never travel to the renderer.
 
 Both the config scanner and theme library pass through a serialized main-owned
 approval gate. An edit to the active theme's file holds the palette when it adds
-an attention conflict: a color pair within ΔE 40 of attention, globally or in an
-area, that the approved version lacks. Pairs are compared individually, so an
-approved pair never approves a new one on the same color. Selecting a warned
+an attention conflict or brings an already conflicting pair closer together.
+A conflict is a color pair within ΔE 40 of attention, globally or in an area.
+Pairs are compared individually. Selecting a warned
 theme through settings.json also holds. Inactive themes, hue-only warnings and
 direct Appearance selections of the exact offered version do not hold. If the
 file changed since it was offered, Appearance refuses the save and asks the user
@@ -150,10 +150,13 @@ separation from readable ink as well as failure, accent, highlight and done.
 The profile keys approval per folder by a digest of the normalized colors the
 attention check uses. This includes global colors, effective area overrides,
 gradient stop colors and area scrollbar colors. Selecting the offered palette
-in the Theme menu or choosing Allow for a held theme change records approval.
-Safe edits and external selections can apply live without writing a theme
-approval. Missing files and folders retain their approvals. The profile keeps
-the 100 most recently approved palettes by folder.
+in the Theme menu or choosing Allow for a held theme change records the digest
+and each conflict's distance. Safe edits and external selections can apply live
+without writing a theme approval. On restart or reload, the same folder's
+palette can use any subset of its saved conflicts at the approved distances or
+farther apart. Without saved conflict distances, a warned palette needs a
+matching digest on restart. Missing files and folders retain their approvals.
+The profile keeps the 100 most recently approved palettes by folder.
 
 With the normalized digest, artwork, placement and version changes preserve
 approval across restarts. Foom also recognizes older digest formats when the
@@ -169,9 +172,9 @@ area and state palettes) from this session and preserves other saved edits,
 including artwork.
 The writer stages the replacement manifest in the config root so a concurrent
 picker still sees the same number of entries in the theme folder.
-When there is no approved palette in this session, Keep it on
-switches `interfaceTheme` back to the default
-only if the reviewed selection is still current in the shared Settings file.
+When there is no approved palette in this session, Keep it on preserves the
+saved theme selection and uses Default colors. Foom dismisses that proposal for
+the current session and applies the saved theme when its colors pass review.
 
 ## Additional areas, typography and gradients (#1188)
 
