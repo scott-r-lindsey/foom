@@ -2518,7 +2518,12 @@ it("samples a decision PR separately from checkout tracking and retires its obse
     changed,
     provider,
     () => now,
-    (id) => Promise.resolve(id === repo ? "https://github.com/foom/private.git" : undefined),
+    (id) =>
+      Promise.resolve(
+        id === repo
+          ? { checkout: "/repo", remote: "https://github.com/foom/private.git" }
+          : undefined,
+      ),
   );
   tracker.watchDecisions([
     { repository: repo, number: 340 },
@@ -2581,7 +2586,7 @@ it("refreshes a decision subject past a cached checkout and an in-flight numeric
     changed,
     () => ({ lookup: () => Promise.resolve(pending), lookupNumber }),
     () => 0,
-    () => Promise.resolve(remote),
+    () => Promise.resolve({ remote, checkout: tree.repository }),
   );
   trackers.push(tracker);
   tracker.track(tree, pending.number);
@@ -2622,7 +2627,12 @@ it("backs off on disabled routing, bad identity and failed numeric reads", async
     { repository, number: 340 },
     { repository, number: 341 },
   ];
-  const remote = vi.fn(() => Promise.resolve<string | undefined>("https://github.com/foom/foom"));
+  const remote = vi.fn(() =>
+    Promise.resolve<{ checkout: string; remote: string } | undefined>({
+      checkout: "/repo",
+      remote: "https://github.com/foom/foom",
+    }),
+  );
   const resolve = vi.fn(() =>
     Promise.resolve({ branch: "review", state: "OPEN" as const, sameRepository: true }),
   );
@@ -2802,7 +2812,7 @@ it.each([
           "main",
         ),
       () => 0,
-      () => Promise.resolve("https://github.com/o/r"),
+      () => Promise.resolve({ remote: "https://github.com/o/r", checkout: tree.repository }),
     );
     trackers.push(tracker);
     tracker.watchDecisions([{ repository, number: row.number }]);
@@ -2823,7 +2833,7 @@ it("does not revert to a numeric watch result when a newer checkout is lost", as
     vi.fn(),
     () => ({ lookupNumber, lookup: () => Promise.resolve(moved) }),
     () => now,
-    () => Promise.resolve(origin),
+    () => Promise.resolve({ remote: origin, checkout: tree.repository }),
   );
   trackers.push(tracker);
   tracker.watchDecisions([{ repository, number: pending.number }]);

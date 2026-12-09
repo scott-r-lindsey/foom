@@ -1000,10 +1000,11 @@ esac
     );
     await expect.poll(() => authorized).toBeGreaterThanOrEqual(2);
     const cliCalls = (await readFile(calls, "utf8")).trim().split("\n").filter(Boolean);
-    assert.deepEqual(
-      cliCalls.filter((call) => call !== "status"),
-      gitlab ? ["path"] : ["auth"],
-    );
+    const authCalls = cliCalls.filter((call) => call !== "status");
+    if (gitlab) {
+      assert.ok(authCalls.length >= 2);
+      assert.ok(authCalls.every((call) => call === "path"));
+    } else assert.deepEqual(authCalls, ["auth"]);
     const ipc = await page.evaluate(async () => [
       await window.desktop.sidebarInventory(),
       await window.desktop.workspace(),
@@ -1031,9 +1032,12 @@ esac
       await expect(hostRow).toContainText(
         "Native HTTPS needs a file-backed login. Auto uses glab.",
       );
-      await writeFile(configFile, `${scopedLogin}    api_host: split.fixture.example\n`);
+      await writeFile(configFile, scopedLogin);
+      const localConfig = path.join(repo, ".git", "glab-cli");
+      await mkdir(localConfig);
+      await writeFile(path.join(localConfig, "config.yml"), "api_host: split.fixture.example\n");
       await settingsPage.getByRole("button", { name: "Recheck", exact: true }).click();
-      await expect(hostRow).toContainText("Native HTTPS requires GitLab’s default API endpoint");
+      await expect(hostRow).toContainText("Native unavailable: glab routing configured");
     }
   });
 }

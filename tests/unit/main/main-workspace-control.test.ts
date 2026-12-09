@@ -431,9 +431,9 @@ test("decision status and preview roots come from configured forge and registere
   const subjects = [{ repository: repo, number: 7, after: 3 }];
   options.subjectsChanged?.(subjects);
   expect(watchDecisions).toHaveBeenCalledWith(subjects);
-  const remote = forgeMock.open.mock.calls[0]?.[4];
-  expect(await remote?.(repo)).toBe("https://github.com/o/r");
-  expect(await remote?.("foreign")).toBeUndefined();
+  const source = forgeMock.open.mock.calls[0]?.[4];
+  expect(await source?.(repo)).toEqual({ checkout: "/repo", remote: "https://github.com/o/r" });
+  expect(await source?.("foreign")).toBeUndefined();
   expect(forgeRemote).toHaveBeenCalledWith("/repo");
   const request = { repository: repo, worktree, path: "file.html" };
   expect(await options.preview({ ...request, repository: "foreign" })).toBeNull();

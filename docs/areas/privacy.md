@@ -54,7 +54,8 @@ the exact user-assigned self-managed host. GitLab receives the same categories
 of request data with a project path, branch names and merge request IIDs. Foom
 may send an ETag for a numeric merge request lookup. Foom reads the GitLab
 access token from the exact host entry in one private glab config snapshot per
-request. A different effective glab API endpoint prevents native requests.
+request, after resolving its path anew. Native requests require an unambiguous
+config with no glab routing overrides or repository-local glab config.
 Foom never writes glab configuration or sends its refresh token. Requests contain no terminal content, local checkout paths, prompts,
 model output or diffs.
 

@@ -309,10 +309,11 @@ started no CLI process.
 
 Auto prefers native HTTPS for local bundled GitLab batches and numeric decision
 subjects. Main POSTs the bundled, bounded project batch to `/api/graphql` on
-`gitlab.com` or on the exact assigned self-managed DNS host. Before sending
-a credential, main checks the current GitLab config snapshot and environment
-for a different API endpoint. Windows and split-host configurations use the
-CLI in Auto. Project and branch names are JSON variables. The batch selects MR head, state, mergeability and the
+`gitlab.com` or on the exact assigned self-managed DNS host. Before each
+native HTTPS request, main resolves the glab config path anew and checks
+[the single-config routing policy](../forge-plugins.md#bundled-gitlab-native-reads-1457)
+against the current config, environment and checkout. Windows and configurations
+outside this policy use the CLI in Auto. Project and branch names are JSON variables. The batch selects MR head, state, mergeability and the
 head pipeline's status and SHA. The shared interpreter publishes the same
 validated fields and head-pipeline conclusion as the CLI. Mergeability does
 not contribute to the pipeline conclusion.
@@ -327,9 +328,11 @@ does not use ETags.
 GitLab shares GitHub's verified TLS, refusal of redirects, deadline and 256 KiB
 response limit. `RateLimit-Remaining`, `RateLimit-Reset` and `Retry-After` can
 defer the next read on that host. While limited, Auto suppresses CLI fallback.
-HTTP 401/403 evicts the borrowed credential. An expired OAuth token or a token
-already rejected with HTTP 401 triggers re-authentication status for the native
-mode. Auto can fall back to glab's normal auth and refresh flow. Sleep and screen
+HTTP 401/403 evicts the borrowed credential. Native admission requires at
+least five minutes remaining on an OAuth token with a valid RFC 3339 expiry.
+This exceeds the bounded HTTPS request deadline, including socket queueing.
+An insufficient or invalid expiry or an HTTP 401 triggers re-authentication
+status in native mode. Auto can fall back to glab's normal auth and refresh flow. Sleep and screen
 lock cancel in-flight
 HTTPS reads and clear credentials. Shutdown does the same. The forge tracker
 retains its serial batching, overflow handling, adaptive cadence and backoff.

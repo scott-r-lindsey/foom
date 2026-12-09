@@ -164,7 +164,8 @@ export async function initializeWorkspace(
         const repository = wiring.worktrees
           .listRepositories()
           .find((row) => locationId(row.path) === id);
-        return repository && wiring.worktrees.forgeRemote(repository.path);
+        const remote = repository && (await wiring.worktrees.forgeRemote(repository.path));
+        return repository && remote ? { checkout: repository.path, remote } : undefined;
       },
     ).catch(() => undefined);
     if (forge) {

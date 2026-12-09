@@ -305,10 +305,18 @@ export function attachWindowSetup(
     readiness: () =>
       checkReadiness(
         wiring.worktrees.listRepositories().map((repo) => repo.path),
-        (host) => wiring.forgeRuntime.hostStatus(host),
+        (host, repositories) =>
+          wiring.forgeRuntime.hostStatus(host, async () => {
+            const checkouts = new Set(repositories);
+            for (const repository of repositories) {
+              for (const row of await wiring.worktrees.listWorktrees(repository)) {
+                if (!row.bare && !row.prunable) checkouts.add(row.path);
+              }
+            }
+            return [...checkouts];
+          }),
       ),
-    gitReadiness: () =>
-      checkReadiness([], wiring.forgeRuntime.hostStatus.bind(wiring.forgeRuntime)),
+    gitReadiness: () => checkReadiness([], (host) => wiring.forgeRuntime.hostStatus(host)),
     themes: () => wiring.themes.snapshot(),
     forgeIds: () =>
       (wiring.config.status().forgePlugins ?? [])

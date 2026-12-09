@@ -5,7 +5,7 @@ const labels = {
   "not-installed": "Not installed",
   "not-signed-in": "Not signed in",
   reauthenticate: "Re-authenticate to GitLab",
-  "native-api-host": "Native HTTPS requires GitLab’s default API endpoint",
+  "native-routing": "Native unavailable: glab routing configured",
   "native-windows": "Native GitLab HTTPS is unavailable on Windows",
   unavailable: "Unable to check",
   unassigned: "PR status is unavailable for this host",
@@ -37,7 +37,7 @@ export function ForgeReadinessRows({
                 status === "not-installed" ||
                 status === "not-signed-in" ||
                 status === "reauthenticate" ||
-                status === "native-api-host" ||
+                status === "native-routing" ||
                 status === "native-windows"
               }
             >

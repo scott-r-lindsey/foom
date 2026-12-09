@@ -4,7 +4,7 @@ export type ForgeReadiness =
   | "not-installed"
   | "not-signed-in"
   | "reauthenticate"
-  | "native-api-host"
+  | "native-routing"
   | "native-windows"
   | "unavailable"
   | "unassigned";

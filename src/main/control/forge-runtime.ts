@@ -137,6 +137,7 @@ export class ForgeRuntime {
     if (!lifecycle) return undefined;
     const sampleContext = {
       identity: context.identity,
+      checkouts: context.checkouts ?? [],
       validate: async (branches?: readonly string[]) => {
         this.configure();
         if (this.closed || revision !== this.revision || lifecycle !== this.lifecycle)
@@ -197,7 +198,10 @@ export class ForgeRuntime {
   };
 
   /** Host-only auth, shared by T-0 and Settings. Isolated samples cannot race tracker state. */
-  async hostStatus(host: string): Promise<ForgeReadiness> {
+  async hostStatus(
+    host: string,
+    checkouts: () => Promise<readonly string[]> = () => Promise.resolve([]),
+  ): Promise<ForgeReadiness> {
     if (this.closed) return "unavailable";
     this.configure();
     const preferences = this.settings();
@@ -208,7 +212,7 @@ export class ForgeRuntime {
     const gitlabNative =
       plugin.manifest === gitlabManifest && preferences.gitlabTransports?.[host] === "native";
     if (gitlabNative) {
-      const restricted = this.gitlab.gitlabRestriction(host);
+      const restricted = this.gitlab.gitlabRestriction();
       if (restricted) return restricted;
     }
     const revision = this.revision;
@@ -226,9 +230,16 @@ export class ForgeRuntime {
     }
     if (gitlabNative) {
       if (this.pauses.size > 0) return "unavailable";
-      const status = await this.gitlab.gitlabStatus(host, path);
-      this.configure();
-      return revision === this.revision ? status : "unavailable";
+      try {
+        const local = await checkouts();
+        this.configure();
+        if (revision !== this.revision) return "unavailable";
+        const status = await this.gitlab.gitlabStatus(host, path, local);
+        this.configure();
+        return revision === this.revision ? status : "unavailable";
+      } catch {
+        return "unavailable";
+      }
     }
     const lifecycle = new ForgeLifecycle({ ...this.options, cacheMs: 0, path });
     lifecycle.replace([plugin]);

@@ -321,7 +321,7 @@ test("expired native GitLab readiness explains file-backed login and Auto until 
 });
 
 test.each([
-  ["native-api-host", "Native HTTPS requires GitLab’s default API endpoint"],
+  ["native-routing", "Native unavailable: glab routing configured"],
   ["native-windows", "Native GitLab HTTPS is unavailable on Windows"],
 ] as const)("displays the native GitLab restriction %s", (status, label) => {
   render(

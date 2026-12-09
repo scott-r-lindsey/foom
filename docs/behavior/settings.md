@@ -61,9 +61,9 @@ Not signed in, Unable to check or PR status unavailable, using only hosts from
 registered repositories. Recheck uses the same readiness checks as first-run
 T-0 and discloses possible CLI network access. With GitLab Native HTTPS, an
 expired or rejected access token shows **Re-authenticate to GitLab** and the
-file-backed login requirement. A different GitLab API endpoint or Windows
-platform is shown as unavailable for Native HTTPS. Auto uses glab for these
-configurations. Sign-in commands are displayed,
+file-backed login requirement. Configured glab routing, ambiguous config
+locations and Windows show an unavailable status for Native HTTPS. Auto uses
+glab for these configurations. Sign-in commands are displayed,
 never run. Requests resolve native executables through the main-owned lifecycle.
 
 General offers Foom’s folder or a location next to each repository for new worktrees, with an example
