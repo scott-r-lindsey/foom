@@ -627,12 +627,17 @@ test("custom theme files appear live, update selected colors and retain rejected
     "background-color",
     "rgb(40, 42, 54)",
   );
-  terminalTheme.background = "#101010";
-  await writeFile(terminalFile, JSON.stringify(terminalTheme));
+  const selection = page.getByLabel("Terminal theme preview").getByText("Selected text");
+  await expect(selection).toHaveCSS("background-color", "rgb(98, 114, 164)");
+  await writeFile(
+    terminalFile,
+    JSON.stringify({ ...terminalTheme, background: "#101010", selection: "#345678" }),
+  );
   await expect(page.getByLabel("Terminal theme preview")).toHaveCSS(
     "background-color",
     "rgb(16, 16, 16)",
   );
+  await expect(selection).toHaveCSS("background-color", "rgb(52, 86, 120)");
   await expect
     .poll(() =>
       board.evaluate(() =>

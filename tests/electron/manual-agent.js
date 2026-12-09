@@ -1,15 +1,20 @@
 const assert = require("node:assert/strict");
 const { publishFixtureRecord } = require("./fixture-records.js");
-const { execFileSync } = require("node:child_process");
-const { chmod, copyFile, mkdir, readFile, writeFile } = require("node:fs/promises");
+const { execFile } = require("node:child_process");
+const { chmod, copyFile, mkdir, readFile, rename, writeFile } = require("node:fs/promises");
 const path = require("node:path");
+const { promisify } = require("node:util");
 const { expect } = require("./test-policy.js");
+const run = promisify(execFile);
 
 // A native SEA fixture for the bundled Codex adapter. No config-provider installation
 // or native home override; packaged Electron resolves home independently of HOME.
-async function installManualAgent(home, bin, configSession = false) {
-  const name = "codex";
-  const executable = path.join(bin, name + (process.platform === "win32" ? ".exe" : ""));
+async function installManualAgent(home, bin, configSession = false, signal) {
+  const temporary = path.join(home, "manual-sea");
+  await mkdir(temporary);
+  const name = process.platform === "win32" ? "codex.exe" : "codex";
+  // Keep discovery from seeing the Node copy until its fixture and signature are ready.
+  const executable = path.join(temporary, name);
   await copyFile(process.execPath, executable);
   await chmod(executable, 0o755);
   const report = path.join(home, "manual-report.json");
@@ -70,8 +75,6 @@ if (process.argv.includes('--help')) { console.log('-c --no-alt-screen'); proces
 })().catch(error => publish(${JSON.stringify(report)}, JSON.stringify({ error: String(error) })));
 `,
   );
-  const temporary = path.join(home, "manual-sea");
-  await mkdir(temporary);
   const blob = path.join(temporary, "agent.blob");
   const config = path.join(temporary, "sea.json");
   await writeFile(
@@ -85,9 +88,10 @@ if (process.argv.includes('--help')) { console.log('-c --no-alt-screen'); proces
       execArgvExtension: "none",
     }),
   );
-  execFileSync(process.execPath, ["--experimental-sea-config", config], { stdio: "pipe" });
-  if (process.platform === "darwin") execFileSync("codesign", ["--remove-signature", executable]);
-  execFileSync(
+  await run(process.execPath, ["--experimental-sea-config", config], { signal });
+  if (process.platform === "darwin")
+    await run("codesign", ["--remove-signature", executable], { signal });
+  await run(
     process.execPath,
     [
       path.join(__dirname, "../../node_modules/postject/dist/cli.js"),
@@ -98,9 +102,11 @@ if (process.argv.includes('--help')) { console.log('-c --no-alt-screen'); proces
       "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2",
       ...(process.platform === "darwin" ? ["--macho-segment-name", "NODE_SEA"] : []),
     ],
-    { stdio: "pipe" },
+    { signal },
   );
-  if (process.platform === "darwin") execFileSync("codesign", ["--sign", "-", executable]);
+  if (process.platform === "darwin") await run("codesign", ["--sign", "-", executable], { signal });
+  signal?.throwIfAborted();
+  await rename(executable, path.join(bin, name));
   return report;
 }
 

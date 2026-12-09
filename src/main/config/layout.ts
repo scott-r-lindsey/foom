@@ -344,6 +344,7 @@ const terminalThemeSchema = schema("foom:terminal-theme", {
     foreground: color,
     cursor: color,
     ansi: { type: "array", minItems: 16, maxItems: 16, items: color },
+    selection: color,
   },
 });
 
@@ -414,6 +415,8 @@ cloning, remote agents, session recovery and troubleshooting.
   Select one with \`"interfaceTheme": "user:<folder>"\`.
 - \`terminal-themes/<folder>/theme.json\`: terminal colors,
   \`{ "kind": "terminal-theme", "name", "background", "foreground", "cursor", "ansi" }\`.
+  Add an optional \`"selection": "#rrggbb"\` to set the selection background.
+  It defaults to ANSI bright black (\`ansi[8]\`).
   Select one with \`"terminalTheme": "user:<folder>"\`.
 - Put decorative images directly beside that theme’s \`theme.json\`. Use direct filenames.
   Each catalog accepts up to 50 theme folders and each folder up to 50 files.
@@ -652,6 +655,7 @@ export const OWNED_FILES: Readonly<Record<string, string>> = {
  * is unedited and is replaced on upgrade; anything else belongs to the user.
  */
 const GUIDE_HISTORY = [
+  "8b55733ac05b5bd4d0e50933a7600fe00994eb1108af5568938c0a58a15b7ab8",
   "a6a12bc8b8e75663a6b9261f3a1121bd4fe49ef5ca7cd1f1a2d9b4a3a841377c",
   "775ab2327ac7d48fbc7f83746034f0e523fcaaa9a975c0bc6af2132ad333e9e4",
   "84378b75bb1296eb95aa025e07c34e3b6912ab956c108e55d2d867b76278f2c7",
@@ -727,6 +731,9 @@ export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
     "5e6687eb85d9629543b1cd512ef31e928eba2b9b9e2c5c6aa45d7b4ddfd1a562",
     "e6180cdabc7846e5aaecd3d1d25f817a37af9dfaf9a9dd7935a888352cc6ab89",
     "9b91862947ce64648b5f15f5e071e3e8955b75e9f87f2d54c2f9c3056093dff9",
+  ],
+  "schemas/terminal-theme.schema.json": [
+    "b2c07e88fd4e718edee697836cf3d52503d041d7ea5840bf10a3aac94db95bb8",
   ],
   "schemas/settings.schema.json": [
     "6d297d1c5b1140b6edae8a6e9b3c7e55521070443da8c15f139f01092d0efe9f",

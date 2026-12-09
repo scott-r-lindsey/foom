@@ -222,6 +222,7 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
   );
   const wire = await getCurrentFuseWire(executable);
   assert.equal(wire[FuseV1Options.RunAsNode], 48, "RunAsNode fuse is disabled");
+  checkpoint("package files and fuse verified");
   const env = display.env;
   delete env.ELECTRON_RUN_AS_NODE;
   // Main's inspector is disabled in the package. CDP reaches only the renderer;
@@ -250,7 +251,6 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
   );
   Object.assign(env, await isolatedEnvironment(profile));
   await isolatedLoginProfiles(profile, env.PATH);
-  const manualReport = await installManualAgent(profile, path.join(profile, "bin"));
   env.ZDOTDIR = profile;
   env.HOME = profile;
   env.USERPROFILE = profile;
@@ -308,6 +308,21 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
     }
   }, deadline(40000));
   let stderr = "";
+  // Fixture SEA injection/signing can overlap startup and the checks that do not
+  // use Codex. Join its result before scanning for the completed fake executable.
+  checkpoint("manual agent fixture started");
+  const stopFixture = new AbortController();
+  const manualFixture = installManualAgent(
+    profile,
+    path.join(profile, "bin"),
+    false,
+    AbortSignal.any([context.signal, stopFixture.signal]),
+  )
+    .then((report) => {
+      checkpoint("manual agent fixture ready");
+      return { report };
+    })
+    .catch((error) => ({ error }));
   try {
     const endpoint = await new Promise((resolve, reject) => {
       child.once("error", reject);
@@ -318,6 +333,7 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
         if (match) resolve(match[1]);
       });
     });
+    checkpoint("app CDP listening");
     browser = await chromium.connectOverCDP(endpoint, { timeout: deadline(10000) });
     await expect
       .poll(() => {
@@ -332,6 +348,7 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
     // Bridge initialization is independent of the first native window paint.
     // Packaged macOS can withhold animation frames during CDP attachment.
     await page.waitForFunction(() => window.desktop, undefined, { polling: 100 });
+    checkpoint("board bridge ready");
     assert.equal(await page.evaluate(() => window.desktop.isDevelopment), false);
     assert.equal(
       (await page.evaluate(() => window.desktop.appMenu.version())).app,
@@ -459,7 +476,10 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
     const manualIndexPath = path.join("build", "manual", "sections.json");
     const manualIndex = JSON.parse(extractFile(archive, manualIndexPath).toString("utf8"));
     assert.equal(Boolean(statFile(archive, manualIndexPath).unpacked), false);
-    await assertManualAgent(page, repository, manualReport, manualIndex);
+    const fixture = await manualFixture;
+    if ("error" in fixture) throw fixture.error;
+    checkpoint("request manual agent PTY");
+    await assertManualAgent(page, repository, fixture.report, manualIndex);
     console.info("Packaged ASAR manual served through fixture MCP");
     console.info("Packaged repository restored");
     await page.getByRole("button", { name: "Actions for Main checkout", exact: true }).click();
@@ -500,6 +520,7 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
       : ["Control+r", "Control+Shift+r", "Control+Shift+i", "F5", "F12"])
       await page.keyboard.press(key);
     assert.equal(await page.evaluate(() => window.packagedReloadSentinel), true);
+    checkpoint("request interactive shell PTY");
     await page.getByRole("menuitem", { name: /^Shell \(/ }).click();
     await page.waitForFunction(
       () =>
@@ -527,6 +548,7 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
       .last()
       .waitFor();
     console.info("Packaged interactive PTY command passed");
+    checkpoint("interactive shell PTY verified");
     if (process.platform === "win32") {
       // Exercise the packaged Node console through the app's real ConPTY, as well as pipes.
       const quote = (value) => "'" + value.replaceAll("'", "''") + "'";
@@ -625,6 +647,7 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
     await expect(cursor).toBeVisible();
     await expect(cursor).toHaveCSS("animation-name", /blink_block_/);
     console.info("Packaged new shell restores a rendered blinking cursor after exit");
+    checkpoint("PTY assertions complete");
     console.info(
       `Packaged ${process.platform}/${process.arch}: native PTY, detached headless snapshot, RunAsNode=false passed`,
     );
@@ -674,6 +697,7 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
       }
     }
   } finally {
+    stopFixture.abort();
     try {
       checkpoint("capture processes before cleanup");
       await audit.capture();
@@ -688,9 +712,7 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
         }, standalone)
         .catch(() => {});
       checkpoint("request app quit");
-      await page?.keyboard
-        .press(process.platform === "darwin" ? "Meta+q" : "Control+Shift+q")
-        .catch(() => {});
+      await page?.evaluate(() => window.desktop.appMenu.execute("quit")).catch(() => {});
       checkpoint("disconnect CDP");
       await browser?.close();
       checkpoint("wait for app exit");
@@ -722,6 +744,7 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
           await exited;
         }
       }
+      await manualFixture;
       checkpoint("remove app profile");
       rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
     } catch (error) {

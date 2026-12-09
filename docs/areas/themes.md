@@ -14,11 +14,12 @@ are optional only as a pair. Contrast remains mandatory. User themes report
 brand-policy deviations as warnings; version 2 extensions and approval rules are
 defined below. Built-in themes retain their strict validation.
 
-Terminal files contain exactly `{ "kind": "terminal-theme", "name": "…",
+Terminal files require `{ "kind": "terminal-theme", "name": "…",
 "background": "#rrggbb", "foreground": "#rrggbb", "cursor": "#rrggbb",
 "ansi": [16 colors] }`. ANSI order is black through white, then bright black
-through bright white. Selection uses ANSI bright black. Like built-in terminal
-palettes, arbitrary ANSI colors are permitted; interface status hue and contrast
+through bright white. An optional `selection` key sets the selection background
+in terminals and the Settings preview. It defaults to ANSI bright black (`ansi[8]`).
+Like built-in terminal palettes, arbitrary ANSI colors are permitted. Interface status hue and contrast
 rules do not apply to terminal output. Every color in either format is an opaque
 six-digit hex value. Names are 1–40 letters, numbers, spaces, dots, underscores
 or hyphens, with at least one nonspace character. Unknown keys, including `id`,
@@ -89,7 +90,7 @@ sandboxed preload adds no runtime imports. The board CSP permits the narrow
 
 User theme files accept `{ version: 2, name, base, colors, areas?, states?, shape?, type?, images?, terminalPalette? }`
 with optional `kind: "theme"`. Legacy kind-based files and version 1 remain valid;
-built-ins may use either version. Terminal theme file structure is unchanged.
+built-ins may use either version. Terminal theme files use their own format above.
 The global colors and optional paired highlight colors remain required as before.
 Every nested object has exact keys, colors are opaque six-digit hex, files are at
 most 64 KiB, and no file data becomes a selector or raw CSS.

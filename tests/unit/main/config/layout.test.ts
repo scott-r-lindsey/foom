@@ -69,6 +69,27 @@ test("each guide revision is appended to the digest ledger and all older revisio
   expect(refreshable("user-notes.md", new Uint8Array())).toBe(false);
 });
 
+test("the terminal palette schema accepts an optional opaque selection color and refreshes old copies", () => {
+  const file = "schemas/terminal-theme.schema.json";
+  const schema = themeRecord(JSON.parse(OWNED_FILES[file] ?? ""), "$");
+  const validate = new Ajv2020().compile(schema);
+  const palette = {
+    kind: "terminal-theme",
+    name: "Custom",
+    background: "#111111",
+    foreground: "#eeeeee",
+    cursor: "#ffffff",
+    ansi: Array.from({ length: 16 }, () => "#444444"),
+  };
+  expect(validate(palette), JSON.stringify(validate.errors)).toBe(true);
+  expect(validate({ ...palette, selection: "#345678" })).toBe(true);
+  expect(validate({ ...palette, selection: "#34567880" })).toBe(false);
+  const properties = themeRecord(schema["properties"], "$.properties");
+  delete properties["selection"];
+  const previous = Buffer.from(`${JSON.stringify(schema, null, 2)}\n`);
+  expect(refreshable(file, previous)).toBe(true);
+});
+
 test("schema accepts complete v2 manifests with files, MCP, health and setup", () => {
   const validate = new Ajv2020().compile(generated);
   for (const name of ["claude", "codex", "agy"]) {

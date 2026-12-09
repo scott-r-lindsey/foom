@@ -97,6 +97,30 @@ test("walks only the config layout, checks kind placement and rejects unexpected
     true,
   );
 });
+test("validates terminal palette selection colors offline", async () => {
+  const root = await fixture();
+  const name = "terminal-themes/custom/theme.json";
+  const palette = {
+    kind: "terminal-theme",
+    name: "Custom",
+    background: "#111111",
+    foreground: "#eeeeee",
+    cursor: "#ffffff",
+    ansi: Array.from({ length: 16 }, () => "#444444"),
+  };
+  await put(root, name, JSON.stringify({ ...palette, selection: "#345678" }));
+  expect(await validateConfig(root)).toEqual({ code: 0, problems: [] });
+  await put(root, name, JSON.stringify({ ...palette, selection: "#34567880" }));
+  expect(await validateConfig(root)).toEqual({
+    code: 1,
+    problems: [{ file: name, path: "$.selection", reason: "not-a-color" }],
+  });
+  await put(root, name, JSON.stringify({ ...palette, selectionBackground: "#345678" }));
+  expect(await validateConfig(root)).toEqual({
+    code: 1,
+    problems: [{ file: name, path: "$", reason: "unknown-key" }],
+  });
+});
 test("validates the config root while Foom holds a Settings lock", async () => {
   const root = await fixture();
   await put(root, "settings.json", '{"kind":"settings"}');
