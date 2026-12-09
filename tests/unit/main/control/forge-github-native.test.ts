@@ -1,16 +1,13 @@
 import { createServer, request } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { readFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 import { ForgeHttps } from "../../../../src/main/control/forge-https";
 import { atomicPrivate, privateDirectory } from "../../../../src/node-common/private-files";
-import {
-  gitLabNativeRestriction,
-  readGitLabCredential,
-} from "../../../../src/main/control/forge-gitlab-credential";
+import { GitLabTokens } from "../../../../src/main/control/forge-gitlab-tokens";
 import { ForgeTracking } from "../../../../src/main/control/forge-tracking";
 import { ForgeRuntime } from "../../../../src/main/control/forge-runtime";
 import {
@@ -872,67 +869,32 @@ it("bounds GitLab reads and refuses redirects, invalid credentials and reflected
   await expect(read(AbortSignal.timeout(250))).rejects.toThrow(/Forge (?:cancelled|unavailable)/u);
 });
 
-async function gitlabFixture(overrides: NodeJS.ProcessEnv = {}) {
+async function gitlabFixture(initial = true) {
   const root = await mkdtemp(join(tmpdir(), "foom-native-gitlab-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   const calls = join(root, "calls");
-  const checkout = join(root, "checkout");
-  await mkdir(join(checkout, ".git"), { recursive: true });
-  const selectedConfig = join(root, "config-selected");
-  const xdgHome = join(root, "xdg");
-  const legacy = join(root, ".config", "glab-cli", "config.yml");
-  const xdg = join(xdgHome, "glab-cli", "config.yml");
-  const configDir = join(root, "glab-selected");
-  const configFile = join(configDir, "config.yml");
-  const defaultConfig = join(root, "config.yml");
-  const nextConfig = join(root, "next-config.yml");
-  const refreshedConfig = join(root, "refreshed-config.yml");
-  const racingConfig = join(root, "racing-config.yml");
-  const configure = async (source: string) => {
-    await writeFile(nextConfig, source, { mode: 0o600 });
-    await rename(nextConfig, configFile);
+  await writeFile(calls, "");
+  const renewedToken = "renewed_" + "y".repeat(30);
+  const newHost = "alternate.fixture.example";
+  let secure = true;
+  const cipher = {
+    supported: () => true,
+    available: () => secure,
+    encrypt: (value: string) => Buffer.from(value).reverse(),
+    decrypt: vi.fn((value: Buffer) => Buffer.from(value).reverse().toString()),
   };
-  const hostConfig = (token: string, oauth = "") =>
-    `hosts:\n  ${gitlabHost}:\n    token: ${token}\n${oauth}`;
-  const renewedToken = "renewed_" + "z".repeat(30);
-  await mkdir(configDir);
-  await configure(hostConfig(secret));
-  await writeFile(defaultConfig, hostConfig("default_" + "w".repeat(30)), { mode: 0o600 });
+  const store = await GitLabTokens.open(root, cipher);
+  if (initial) await store.set(gitlabHost, secret, () => undefined);
   await writeFile(
     join(root, "glab"),
     `#!/bin/sh
 if [ "$2" = graphql ]; then
-  printf 'api graphql\\n' >> "$FIXTURE_CALLS"
+  printf '%s\n' 'api graphql' >> "$FIXTURE_CALLS"
 else
-  printf '%s\\n' "$*" >> "$FIXTURE_CALLS"
+  printf '%s\n' "$*" >> "$FIXTURE_CALLS"
 fi
 case "$*" in
-  "config path")
-    [ -z "$GITLAB_TOKEN$OAUTH_TOKEN$GITLAB_API_HOST$GITLAB_HOST$GL_HOST" ] || exit 9
-    [ "$GLAB_SEND_TELEMETRY:$GLAB_CHECK_UPDATE:$GLAB_NO_PROMPT" = "0:0:1" ] || exit 9
-    if [ -f "$FIXTURE_RACE" ]; then
-      /bin/mv "$FIXTURE_RACE" "$GLAB_CONFIG_DIR/config.yml" || exit 8
-    fi
-    if [ -f "$FIXTURE_SELECTED" ]; then
-      read -r config < "$FIXTURE_SELECTED"
-      printf '%s\\n' "$config"
-    else
-      printf '%s\\n' "\${GLAB_CONFIG_DIR:-$FIXTURE_ROOT}/config.yml"
-    fi
-    ;;
-  "config get token --host ${gitlabHost}")
-    # The old first read would return the top-level token. Rotate it before
-    # the old second read to simulate a concurrent glab configuration write.
-    printf '%s\\n' '${secret}'
-    /bin/mv "$FIXTURE_RACE" "$GLAB_CONFIG_DIR/config.yml" || exit 8
-    ;;
-  "config get token --global") printf '%s\\n' '${renewedToken}' ;;
-  "auth status --hostname ${gitlabHost}")
-    if [ -f "$FIXTURE_REFRESH" ]; then
-      /bin/mv "$FIXTURE_REFRESH" "$GLAB_CONFIG_DIR/config.yml" || exit 8
-    fi
-    exit 0
-    ;;
+  "auth status --hostname "*) exit 0 ;;
   "api graphql "*) printf '%s' "$FIXTURE_ROWS" ;;
   *) exit 8 ;;
 esac
@@ -984,10 +946,15 @@ esac
   };
   const requests: unknown[] = [];
   const authorization: (string | undefined)[] = [];
-  const { client } = await server((req, res) => {
+  const validation = { status: 200, scopes: ["read_api"], active: true, revoked: false };
+  const { client, requests: routed } = await server((req, res) => {
     authorization.push(req.headers.authorization);
     if (![`Bearer ${secret}`, `Bearer ${renewedToken}`].includes(req.headers.authorization ?? "")) {
       res.writeHead(401).end();
+      return;
+    }
+    if (req.url === "/api/v4/personal_access_tokens/self") {
+      res.writeHead(validation.status).end(JSON.stringify(validation));
       return;
     }
     if (req.method === "GET") {
@@ -1025,37 +992,24 @@ esac
   });
   const settings: Pick<Settings, "forges" | "forgeHosts" | "gitlabTransports"> = {
     forges: { gitlab: true },
-    forgeHosts: { [gitlabHost]: "gitlab" },
+    forgeHosts: { [gitlabHost]: "gitlab", [newHost]: "gitlab" },
     gitlabTransports: {},
   };
-  const environment = {
-    FIXTURE_CALLS: calls,
-    GLAB_CONFIG_DIR: configDir,
-    HOME: root,
-    XDG_CONFIG_HOME: xdgHome,
-    XDG_CONFIG_DIRS: join(root, "system-xdg"),
-    FIXTURE_ROOT: root,
-    FIXTURE_SELECTED: selectedConfig,
-    FIXTURE_REFRESH: refreshedConfig,
-    FIXTURE_RACE: racingConfig,
-    FIXTURE_ROWS: JSON.stringify(rows),
-    ...overrides,
-  };
+  const environment = { FIXTURE_CALLS: calls, FIXTURE_ROWS: JSON.stringify(rows) };
   const runtime = new ForgeRuntime(
     () => settings,
     () => Promise.resolve(root),
     { environment, timeoutMs: 1500 },
     client,
+    () => store,
   );
   cleanup.push(() => runtime.close());
-  const provider = (remoteCheckout = false, validate = () => Promise.resolve()) =>
-    runtime.provider(`https://${gitlabHost}/${gitlabProject}.git`, () =>
+  const provider = (target = gitlabHost) =>
+    runtime.provider(`https://${target}/${gitlabProject}.git`, () =>
       Promise.resolve({
         identity: "fixture",
         tracking: true,
-        remoteCheckout,
-        checkouts: [checkout],
-        validate,
+        validate: () => Promise.resolve(),
       }),
     );
   const callList = async () =>
@@ -1070,21 +1024,19 @@ esac
     settings,
     matches,
     requests,
+    routed,
     behavior,
+    validation,
     callList,
-    configure,
     authorization,
     root,
-    hostConfig,
-    refreshedConfig,
     renewedToken,
-    configFile,
-    racingConfig,
-    checkout,
-    selectedConfig,
-    legacy,
-    xdg,
-    environment,
+    newHost,
+    cipher,
+    store,
+    disableStorage() {
+      secure = false;
+    },
     setCliTitle(title: string) {
       const output = structuredClone(rows);
       output.data.project.p1.title = title;
@@ -1093,174 +1045,8 @@ esac
   };
 }
 
-it("declines native GitLab on Windows before accessing glab configuration", () => {
-  expect(gitLabNativeRestriction({}, "win32")).toBe("native-windows");
-  expect(gitLabNativeRestriction({}, "linux")).toBeUndefined();
-});
-
 it.skipIf(process.platform === "win32")(
-  "blocks GitLab Auto fallback after reflection and rejects later CLI reflections",
-  async () => {
-    const f = await gitlabFixture();
-    f.behavior.reflectTitle = true;
-    const provider = await f.provider();
-    expect(await provider?.batch?.(f.matches)).toBeUndefined();
-    expect(f.authorization).toHaveLength(1);
-    expect(await f.callList()).toEqual(["config path"]);
-
-    f.behavior.status = 502;
-    f.setCliTitle(reflectedTitle);
-    expect(await provider?.batch?.(f.matches)).toBeUndefined();
-    expect(await f.callList()).toEqual([
-      "config path",
-      "config path",
-      `auth status --hostname ${gitlabHost}`,
-      "api graphql",
-    ]);
-
-    f.setCliTitle("Fixture");
-    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
-  },
-);
-
-it.skipIf(process.platform === "win32").each([
-  ["U+0085", "# ignored by one YAML parser\u0085api_host: other.example\n"],
-  ["U+2028", "# ignored by one YAML parser\u2028api_host: other.example\n"],
-  ["U+2029", "# ignored by one YAML parser\u2029api_host: other.example\n"],
-  ["a UTF-8 BOM", "\ufeff"],
-  ["NUL", "# \u0000\n"],
-  ["a non-ASCII comment", "# \u00e9\n"],
-])("refuses a glab config containing %s before parsing YAML", async (_name, prefix) => {
-  const f = await gitlabFixture();
-  await f.configure(prefix + f.hostConfig(secret));
-  f.settings.gitlabTransports = { [gitlabHost]: "native" };
-  expect(await f.runtime.hostStatus(gitlabHost)).toBe("native-routing");
-  expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
-  expect(f.authorization).toEqual([]);
-});
-
-it.each([
-  { GITLAB_API_HOST: "split.example" },
-  { GITLAB_API_HOST: gitlabHost },
-  { GITLAB_HOST: gitlabHost },
-  { GITLAB_URI: "" },
-  { GLAB_ENABLE_CI_AUTOLOGIN: "false" },
-  { CI_SERVER_URL: "https://split.example" },
-  { CI_SERVER_PROTOCOL: "https" },
-  { CI_SERVER_FQDN: gitlabHost },
-  { CI_JOB_TOKEN: "fixture-job-token" },
-  { GLAB_API_PROTOCOL: "http" },
-  { GITLAB_SUBFOLDER: "gitlab" },
-  { GITLAB_TOKEN: "fixture-override" },
-  { GITLAB_FUTURE_SETTING: "" },
-  { GLAB_FUTURE_SETTING: "" },
-  { GLAB_CONFIG_DIR: "relative-dir" },
-  { OAUTH2_FUTURE_SETTING: "" },
-  { OAUTH_TOKEN: "fixture-override" },
-])("refuses native GitLab for ambient glab settings (%j)", (environment) => {
-  expect(gitLabNativeRestriction(environment, "linux")).toBe("native-routing");
-});
-
-it
-  .skipIf(process.platform === "win32")
-  .each([
-    { GITLAB_API_HOST: "unassigned.invalid" },
-    { GLAB_ENABLE_CI_AUTOLOGIN: "true", CI_SERVER_URL: "https://ci.fixture.example" },
-    { CI_SERVER_PROTOCOL: "http" },
-    { CI_SERVER_FQDN: "ci.fixture.example" },
-    { OAUTH2_EXPIRY_DATE: "2000-01-01T00:00:00Z" },
-  ])(
-  "refuses native requests with glab routing environment and Auto uses glab (%j)",
-  async (environment) => {
-    const f = await gitlabFixture(environment);
-    await f.configure(f.hostConfig(secret, '    oauth2_expiry_date: "2099-01-01T00:00:00Z"\n'));
-    const auto = await f.provider();
-    expect((await auto?.batch?.(f.matches))?.size).toBe(2);
-    expect(await f.callList()).toEqual([`auth status --hostname ${gitlabHost}`, "api graphql"]);
-    f.settings.gitlabTransports = { [gitlabHost]: "native" };
-    expect(await f.runtime.hostStatus(gitlabHost)).toBe("native-routing");
-    expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
-    expect(f.authorization).toEqual([]);
-  },
-);
-
-it.skipIf(process.platform === "win32").each([
-  ["an API host scalar in the global map", "editor: 'api_host'\nredirect.example: unused\n", ""],
-  [
-    "an API host scalar in the host entry",
-    "",
-    "    user: api_host\n    redirect.example: unused\n",
-  ],
-  ["an API host scalar in a nested sequence", "", "    other: [[api_host]]\n"],
-  ["an inline local map", 'local: { oauth2_expiry_date: "2000-01-01T00:00:00Z" }\n', ""],
-  ["a shadowed expiry key", 'editor: oauth2_expiry_date\n"2000-01-01T00:00:00Z": unused\n', ""],
-])("refuses a native login with %s", async (_name, global, hostFields) => {
-  const f = await gitlabFixture();
-  const oauth = 'oauth2_expiry_date: "2099-01-01T00:00:00Z"\n';
-  await f.configure(global + oauth + f.hostConfig(secret, hostFields + "    is_oauth2: true\n"));
-  f.settings.gitlabTransports = { [gitlabHost]: "native" };
-  expect(await f.runtime.hostStatus(gitlabHost)).toBe("native-routing");
-  expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
-  expect(f.authorization).toEqual([]);
-});
-
-it.skipIf(process.platform === "win32")(
-  "rereads a warm GitLab config before sending when the file switches API host",
-  async () => {
-    const f = await gitlabFixture();
-    f.settings.gitlabTransports = { [gitlabHost]: "native" };
-    const provider = await f.provider();
-    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
-    await f.configure(f.hostConfig(secret, "    api_host: split.example\n"));
-    expect(await provider?.batch?.(f.matches)).toBeUndefined();
-    expect(f.authorization).toEqual([`Bearer ${secret}`]);
-    expect(await f.callList()).toEqual(["config path", "config path"]);
-    expect(await f.runtime.hostStatus(gitlabHost)).toBe("native-routing");
-    f.settings.gitlabTransports = {};
-    expect((await (await f.provider())?.batch?.(f.matches))?.size).toBe(2);
-    expect(f.authorization).toEqual([`Bearer ${secret}`]);
-  },
-);
-
-it.skipIf(process.platform === "win32").each([
-  ["inherited OAuth and expiry", "is_oauth2: true\n", ""],
-  ["host OAuth with inherited expiry", "", "    is_oauth2: true\n"],
-  ["ambiguous OAuth classification", "is_oauth2: unknown\n", ""],
-  ["expiry without an OAuth flag", "", ""],
-])("refuses expired GitLab credentials with %s", async (_name, globalMetadata, local) => {
-  const f = await gitlabFixture();
-  await f.configure(
-    `${globalMetadata}oauth2_expiry_date: "2000-01-01T00:00:00Z"\n${f.hostConfig(secret, local)}`,
-  );
-  f.settings.gitlabTransports = { [gitlabHost]: "native" };
-  expect(await f.runtime.hostStatus(gitlabHost)).toBe("reauthenticate");
-  expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
-  expect(f.authorization).toEqual([]);
-});
-
-it.skipIf(process.platform === "win32")(
-  "uses the host expiry over the global expiry and scopes ETags to the current login",
-  async () => {
-    const f = await gitlabFixture();
-    const expiry = '    oauth2_expiry_date: "2099-01-01T00:00:00Z"\n';
-    const global = 'is_oauth2: true\noauth2_expiry_date: "2000-01-01T00:00:00Z"\n';
-    await f.configure(global + f.hostConfig(secret, expiry));
-    f.settings.gitlabTransports = { [gitlabHost]: "native" };
-    const provider = await f.provider();
-    expect(await provider?.lookupNumber?.(7)).toMatchObject({ number: 7 });
-    await f.configure(global + f.hostConfig(f.renewedToken, expiry));
-    expect(await provider?.lookupNumber?.(7)).toMatchObject({ number: 7 });
-    expect(f.requests[0]).toMatchObject({ etag: undefined });
-    expect(f.requests[4]).toMatchObject({ etag: undefined });
-    expect(await f.callList()).toEqual(Array.from({ length: 8 }, () => "config path"));
-    await f.configure(global + f.hostConfig(f.renewedToken));
-    expect(await provider?.lookupNumber?.(7)).toBeUndefined();
-    expect(f.requests).toHaveLength(8);
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "batches GitLab discovery and bound MRs and resolves the glab config for each native request",
+  "batches GitLab discovery and bound MRs without spawning glab",
   async () => {
     const f = await gitlabFixture();
     const provider = await f.provider();
@@ -1291,78 +1077,9 @@ it.skipIf(process.platform === "win32")(
       { path: `/api/v4/${gitlabPath}`, etag: undefined },
       ...Array.from({ length: 3 }, () => ({ path: `/api/v4/${gitlabPath}`, etag: '"mr"' })),
     ]);
-    expect(await f.callList()).toEqual(Array.from({ length: 6 }, () => "config path"));
+    expect(await f.callList()).toEqual([""]);
     expect(new Set(f.authorization)).toEqual(new Set([`Bearer ${secret}`]));
     expect(JSON.stringify(observed)).not.toContain(secret);
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "refuses a global GitLab credential even when legacy reads would race a config write",
-  async () => {
-    const f = await gitlabFixture();
-    await f.configure(`token: ${secret}\nhosts:\n  ${gitlabHost}: {}\n`);
-    const rotated = `token: ${f.renewedToken}\nhosts:\n  ${gitlabHost}: {}\n`;
-    await writeFile(f.racingConfig, rotated, { mode: 0o600 });
-    f.settings.gitlabTransports = { [gitlabHost]: "native" };
-    const provider = await f.provider();
-    expect(await provider?.batch?.(f.matches)).toBeUndefined();
-    expect(f.authorization).toEqual([]);
-    expect(await readFile(f.configFile, "utf8")).toBe(rotated);
-    expect(await f.callList()).toEqual(["config path"]);
-    expect((await (await f.provider(true))?.batch?.(f.matches))?.size).toBe(2);
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "keeps an expired OAuth token off the wire, reports re-authentication and lets Auto use glab",
-  async () => {
-    const f = await gitlabFixture();
-    const oauth = '    is_oauth2: true\n    oauth2_expiry_date: "2000-01-01T00:00:00Z"\n';
-    await f.configure(f.hostConfig(secret, oauth));
-    f.settings.gitlabTransports = { [gitlabHost]: "native" };
-    const changed = vi.fn();
-    f.runtime.onReadinessChanged = changed;
-    expect(await f.runtime.hostStatus(gitlabHost)).toBe("reauthenticate");
-    expect(await f.runtime.available()).toBe(false);
-    const native = await f.provider();
-    expect(await native?.batch?.(f.matches)).toBeUndefined();
-    expect(changed).toHaveBeenCalledOnce();
-    expect(f.authorization).toEqual([]);
-    expect(await f.callList()).not.toContain(`auth status --hostname ${gitlabHost}`);
-    await writeFile(
-      f.refreshedConfig,
-      f.hostConfig(f.renewedToken, oauth.replace("2000", "2099")),
-      { mode: 0o600 },
-    );
-    f.settings.gitlabTransports = {};
-    const auto = await f.provider();
-    expect((await auto?.batch?.(f.matches))?.size).toBe(2);
-    expect(await f.callList()).toContain(`auth status --hostname ${gitlabHost}`);
-    expect(f.authorization).toEqual([]);
-    expect((await auto?.batch?.(f.matches))?.size).toBe(2);
-    expect(f.authorization).toEqual([`Bearer ${f.renewedToken}`]);
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "does not resend a rejected OAuth token while waiting for a new login",
-  async () => {
-    const f = await gitlabFixture();
-    const oauth = '    is_oauth2: true\n    oauth2_expiry_date: "2099-01-01T00:00:00Z"\n';
-    await f.configure(f.hostConfig(secret, oauth));
-    f.settings.gitlabTransports = { [gitlabHost]: "native" };
-    const provider = await f.provider();
-    f.behavior.status = 401;
-    expect(await provider?.batch?.(f.matches)).toBeUndefined();
-    expect(await f.runtime.hostStatus(gitlabHost)).toBe("reauthenticate");
-    expect(await provider?.batch?.(f.matches)).toBeUndefined();
-    expect(f.authorization).toEqual([`Bearer ${secret}`]);
-    await f.configure(f.hostConfig(f.renewedToken, oauth));
-    f.behavior.status = 200;
-    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
-    expect(await f.runtime.hostStatus(gitlabHost)).toBe("ready");
-    expect(f.authorization).toEqual([`Bearer ${secret}`, `Bearer ${f.renewedToken}`]);
   },
 );
 
@@ -1425,31 +1142,139 @@ it.skipIf(process.platform === "win32").each(["same project", "another project"]
 );
 
 it.skipIf(process.platform === "win32")(
-  "evicts rejected GitLab credentials and suppresses fallback and polls at a rate limit",
+  "stores, replaces and removes a read_api token over the fixed validation endpoint",
   async () => {
-    const f = await gitlabFixture();
-    let provider = await f.provider();
-    f.behavior.status = 403;
-    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
-    f.behavior.status = 200;
-    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
-    expect((await f.callList()).filter((line) => line === "config path")).toHaveLength(2);
-    f.behavior.remaining = true;
-    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
-    const count = f.requests.length;
-    const calls = await f.callList();
-    f.runtime.pause("lock", true);
-    expect(await provider?.batch?.(f.matches)).toBeUndefined();
-    f.runtime.pause("lock", false);
-    provider = await f.provider();
-    expect(await provider?.batch?.(f.matches)).toBeUndefined();
-    expect(f.requests).toHaveLength(count);
-    expect(await f.callList()).toEqual(calls);
+    const f = await gitlabFixture(false);
+    const allow = () => true;
+    const save = (token: string) => f.runtime.saveGitLabToken(gitlabHost, token, allow);
+    expect(f.runtime.gitLabTokenState(gitlabHost)).toEqual({ present: false, rejected: false });
+    expect(await save(secret)).toBe("success");
+    const disk = join(f.root, "gitlab", "tokens.json");
+    expect(await readFile(disk, "utf8")).not.toContain(secret);
+    expect(f.runtime.gitLabTokenState(gitlabHost)).toEqual({ present: true, rejected: false });
+    expect((await GitLabTokens.open(f.root, f.cipher)).credential(gitlabHost)?.token).toBe(secret);
+    expect(f.routed).toEqual([
+      {
+        host: gitlabHost,
+        path: "/api/v4/personal_access_tokens/self",
+        tls: true,
+      },
+    ]);
+
+    f.validation.scopes = ["api"];
+    expect(await save(f.renewedToken)).toBe("insufficient-scope");
+    expect(f.store.credential(gitlabHost)?.token).toBe(secret);
+    f.validation.scopes = ["read_api"];
+    f.validation.status = 401;
+    expect(await save(f.renewedToken)).toBe("invalid");
+    f.validation.status = 200;
+    expect(await save(f.renewedToken)).toBe("success");
+    expect(f.store.credential(gitlabHost)?.token).toBe(f.renewedToken);
+    await f.runtime.removeGitLabToken(gitlabHost, allow);
+    expect(f.runtime.gitLabTokenState(gitlabHost)).toEqual({ present: false, rejected: false });
+    expect((await GitLabTokens.open(f.root, f.cipher)).credential(gitlabHost)).toBeUndefined();
   },
 );
 
 it.skipIf(process.platform === "win32")(
-  "cancels in-flight GitLab reads on sleep and shutdown",
+  "never uses a token on a different assigned host or for an invalid host",
+  async () => {
+    const f = await gitlabFixture();
+    f.settings.gitlabTransports = { [f.newHost]: "native" };
+    expect(await (await f.provider(f.newHost))?.batch?.(f.matches)).toBeUndefined();
+    expect(await f.runtime.saveGitLabToken("unassigned.example", secret, () => true)).toBe(
+      "invalid",
+    );
+    expect(
+      await f.runtime.saveGitLabToken(`${gitlabHost}@elsewhere.test`, secret, () => true),
+    ).toBe("invalid");
+    expect(f.routed).toEqual([]);
+    expect(await f.runtime.saveGitLabToken(f.newHost, f.renewedToken, () => true)).toBe("success");
+    expect((await (await f.provider(f.newHost))?.batch?.(f.matches))?.size).toBe(2);
+    expect((await (await f.provider())?.batch?.(f.matches))?.size).toBe(2);
+    expect(f.routed.map(({ host }) => host)).toEqual([f.newHost, f.newHost, gitlabHost]);
+    expect(f.authorization).toEqual([
+      `Bearer ${f.renewedToken}`,
+      `Bearer ${f.renewedToken}`,
+      `Bearer ${secret}`,
+    ]);
+  },
+);
+
+it.skipIf(process.platform === "win32").each([401, 403])(
+  "persists GitLab rejection after HTTP %i and stops polling until token replacement",
+  async (code) => {
+    const f = await gitlabFixture();
+    const provider = await f.provider();
+    f.behavior.status = code;
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    expect(await f.runtime.hostStatus(gitlabHost)).toBe("token-rejected");
+    expect(f.runtime.gitLabTokenState(gitlabHost)).toEqual({ present: true, rejected: true });
+    expect(f.authorization).toEqual([`Bearer ${secret}`]);
+    expect(await f.callList()).toEqual([""]);
+    await vi.waitFor(async () => {
+      expect((await GitLabTokens.open(f.root, f.cipher)).state(gitlabHost).rejected).toBe(true);
+    });
+    f.behavior.status = 200;
+    expect(await f.runtime.saveGitLabToken(gitlabHost, f.renewedToken, () => true)).toBe("success");
+    expect(await f.runtime.hostStatus(gitlabHost)).toBe("ready");
+    expect((await (await f.provider())?.batch?.(f.matches))?.size).toBe(2);
+    expect(f.authorization.at(-1)).toBe(`Bearer ${f.renewedToken}`);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "selects GitLab Auto by stored token presence and keeps glab working without one",
+  async () => {
+    const f = await gitlabFixture(false);
+    expect((await (await f.provider())?.batch?.(f.matches))?.size).toBe(2);
+    expect(f.authorization).toEqual([]);
+    const cli = [`auth status --hostname ${gitlabHost}`, "api graphql"];
+    expect(await f.callList()).toEqual(cli);
+    f.settings.gitlabTransports = { [gitlabHost]: "native" };
+    expect(await f.runtime.hostStatus(gitlabHost)).toBe("token-required");
+    expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
+    f.settings.gitlabTransports = {};
+    expect(await f.runtime.saveGitLabToken(gitlabHost, secret, () => true)).toBe("success");
+    expect((await (await f.provider())?.batch?.(f.matches))?.size).toBe(2);
+    expect(await f.callList()).toEqual(cli);
+    await f.runtime.removeGitLabToken(gitlabHost, () => true);
+    expect((await (await f.provider())?.batch?.(f.matches))?.size).toBe(2);
+    expect(await f.callList()).toEqual([...cli, ...cli]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "refuses to validate or store credentials when safeStorage is unavailable",
+  async () => {
+    const f = await gitlabFixture(false);
+    f.disableStorage();
+    expect(await f.runtime.saveGitLabToken(gitlabHost, secret, () => true)).toBe(
+      "storage-unavailable",
+    );
+    expect(f.runtime.gitLabTokenState(gitlabHost).present).toBe(false);
+    expect(f.authorization).toEqual([]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps GitLab credentials out of Native and explicitly selected CLI results",
+  async () => {
+    const f = await gitlabFixture();
+    f.behavior.reflectTitle = true;
+    expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
+    expect(await f.callList()).toEqual([""]);
+    f.settings.gitlabTransports = { [gitlabHost]: "cli" };
+    f.setCliTitle(reflectedTitle);
+    expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
+    expect(await f.callList()).toEqual([`auth status --hostname ${gitlabHost}`, "api graphql"]);
+    expect(f.authorization).toHaveLength(1);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "aborts GitLab reads when locked, decrypts on the next poll and honors rate limits",
   async () => {
     const f = await gitlabFixture();
     const provider = await f.provider();
@@ -1458,143 +1283,45 @@ it.skipIf(process.platform === "win32")(
     await vi.waitFor(() => {
       expect(f.requests).toHaveLength(1);
     });
-    f.runtime.pause("sleep", true);
+    f.runtime.pause("lock", true);
     expect(await sleeping).toBeUndefined();
+    const decrypts = f.cipher.decrypt.mock.calls.length;
     expect(await provider?.batch?.(f.matches)).toBeUndefined();
-    f.runtime.pause("sleep", false);
-    const closing = provider?.batch?.(f.matches);
-    await vi.waitFor(() => {
-      expect(f.requests).toHaveLength(2);
-    });
-    await f.runtime.close();
-    expect(await closing).toBeUndefined();
-    expect(await f.callList()).toEqual(["config path", "config path"]);
+    expect(f.cipher.decrypt).toHaveBeenCalledTimes(decrypts);
+    f.runtime.pause("lock", false);
+    f.behavior.slow = false;
+    f.behavior.remaining = true;
+    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
+    expect(f.cipher.decrypt).toHaveBeenCalledTimes(decrypts + 1);
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    expect(f.requests).toHaveLength(2);
   },
 );
 
-it
-  .skipIf(process.platform === "win32")
-  .each(["api_host: split.fixture.example\n", 'oauth2_expiry_date: "2000-01-01T00:00:00Z"\n'])(
-  "refuses repository-local glab config in a linked checkout and Auto uses glab (%j)",
-  async (localConfig) => {
+it.skipIf(process.platform === "win32")(
+  "keeps ciphertext bound to its saved host when a profile is reopened",
+  async () => {
     const f = await gitlabFixture();
-    await f.configure(f.hostConfig(secret, '    oauth2_expiry_date: "2099-01-01T00:00:00Z"\n'));
-    const admin = join(f.root, "linked-admin");
-    const marker = join(f.checkout, ".git");
-    await rm(marker, { recursive: true });
-    await mkdir(join(admin, "glab-cli"), { recursive: true });
-    await writeFile(marker, `gitdir: ${admin}\n`);
-    await writeFile(join(admin, "glab-cli", "config.yml"), localConfig);
-    f.settings.gitlabTransports = { [gitlabHost]: "native" };
-    expect(await f.runtime.hostStatus(gitlabHost, () => Promise.resolve([f.checkout]))).toBe(
-      "native-routing",
-    );
-    expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
-    expect(f.authorization).toEqual([]);
-    f.settings.gitlabTransports = {};
-    expect((await (await f.provider())?.batch?.(f.matches))?.size).toBe(2);
+    const disk = join(f.root, "gitlab");
+    const stored: unknown = JSON.parse(await readFile(join(disk, "tokens.json"), "utf8"));
+    await atomicPrivate(disk, "tokens.json", { [f.newHost]: forgeValue(stored, [gitlabHost]) });
+    await f.runtime.openGitLabTokens(f.root, f.cipher);
+    expect(f.runtime.gitLabTokenState(gitlabHost).present).toBe(false);
+    expect(f.runtime.gitLabTokenState(f.newHost).present).toBe(true);
+    expect(await f.runtime.hostStatus(f.newHost)).toBe("storage-unavailable");
+    expect(await (await f.provider(f.newHost))?.batch?.(f.matches)).toBeUndefined();
     expect(f.authorization).toEqual([]);
   },
 );
 
 it.skipIf(process.platform === "win32")(
-  "resolves glab's path on warm polls and refuses simultaneous legacy and XDG candidates",
+  "preserves the old token when a secure write fails",
   async () => {
-    const f = await gitlabFixture({ GLAB_CONFIG_DIR: undefined });
-    await mkdir(dirname(f.xdg), { recursive: true });
-    await mkdir(dirname(f.legacy), { recursive: true });
-    await writeFile(f.xdg, f.hostConfig(secret), { mode: 0o600 });
-    await writeFile(f.selectedConfig, `${f.xdg}\n`);
-    f.settings.gitlabTransports = { [gitlabHost]: "native" };
-    const provider = await f.provider();
-    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
-    await writeFile(f.legacy, f.hostConfig(f.renewedToken), { mode: 0o600 });
-    await writeFile(f.selectedConfig, `${f.legacy}\n`);
-    expect(await provider?.batch?.(f.matches)).toBeUndefined();
-    expect(await f.runtime.hostStatus(gitlabHost)).toBe("native-routing");
-    expect(f.authorization).toEqual([`Bearer ${secret}`]);
-    await rm(f.xdg);
-    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
-    expect(f.authorization).toEqual([`Bearer ${secret}`, `Bearer ${f.renewedToken}`]);
-  },
-);
-
-it
-  .skipIf(process.platform === "win32")
-  .each(["2099-02-29T00:00:00Z", "2099-01-01T24:00:00Z", "2099", "2099-01-01T00:00:00+24:00"])(
-  "refuses an invalid OAuth expiry that a lenient parser could accept (%s)",
-  async (expiry) => {
     const f = await gitlabFixture();
-    await f.configure(
-      f.hostConfig(secret, `    is_oauth2: true\n    oauth2_expiry_date: "${expiry}"\n`),
+    vi.spyOn(f.store, "set").mockRejectedValueOnce(new Error("private details"));
+    expect(await f.runtime.saveGitLabToken(gitlabHost, f.renewedToken, () => true)).toBe(
+      "storage-unavailable",
     );
-    f.settings.gitlabTransports = { [gitlabHost]: "native" };
-    expect(await f.runtime.hostStatus(gitlabHost)).toBe("reauthenticate");
-    expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
-    expect(f.authorization).toEqual([]);
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "admits OAuth requests only with five minutes left for the socket queue and deadline",
-  async () => {
-    const f = await gitlabFixture();
-    const time = Date.UTC(2050, 0, 1);
-    const clock = vi.spyOn(Date, "now").mockReturnValue(time);
-    await f.configure(
-      f.hostConfig(secret, '    oauth2_expiry_date: "2050-01-01T01:05:00.000+01:00"\n'),
-    );
-    f.settings.gitlabTransports = { [gitlabHost]: "native" };
-    const provider = await f.provider();
-    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
-    const delayed = await f.provider(false, () => {
-      clock.mockReturnValue(time + 1);
-      return Promise.resolve();
-    });
-    expect(await delayed?.batch?.(f.matches)).toBeUndefined();
-    clock.mockReturnValue(time + 1);
-    expect(await provider?.batch?.(f.matches)).toBeUndefined();
-    expect(await f.runtime.hostStatus(gitlabHost)).toBe("reauthenticate");
-    expect(f.authorization).toEqual([`Bearer ${secret}`]);
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "requires literal, unambiguous credentials in the selected private glab config",
-  async () => {
-    const f = await gitlabFixture();
-    const read = (path = f.configFile, override = join(f.root, "glab-selected")) =>
-      readGitLabCredential(
-        path,
-        gitlabHost,
-        { ...f.environment, GLAB_CONFIG_DIR: override },
-        new AbortController().signal,
-      );
-    for (const [path, override] of [
-      ["config.yml", undefined],
-      [f.configFile, "relative-dir"],
-      [join(f.root, "config.yml"), join(f.root, "glab-selected")],
-      [join(f.root, "other.yml"), f.root],
-    ] as const)
-      await expect(read(path, override)).rejects.toThrow("Forge unavailable");
-
-    for (const config of [
-      `hosts:\n  ${gitlabHost}:\n    token: ${secret}\n    token: ${f.renewedToken}\n`,
-      `token: &global ${secret}\nhosts:\n  ${gitlabHost}:\n    token: *global\n`,
-      f.hostConfig(secret, "    api_host: other.example\n"),
-      `api_host: other.example\n${f.hostConfig(secret)}`,
-      f.hostConfig(secret, `    api_host: ${gitlabHost}\n`),
-      `${f.hostConfig(secret)}  another.example:\n    api_host: another.example\n`,
-      f.hostConfig(secret, "    api_protocol: http\n"),
-      f.hostConfig(secret, "    subfolder: /gitlab\n"),
-      f.hostConfig(secret, "    use_keyring: true\n"),
-    ]) {
-      await f.configure(config);
-      await expect(read()).rejects.toThrow("Forge unavailable");
-    }
-    await f.configure(f.hostConfig(secret, "    is_oauth2: 'true'\n"));
-    expect(await f.runtime.hostStatus(gitlabHost)).toBe("ready"); // Auto checks glab.
-    f.settings.gitlabTransports = { [gitlabHost]: "native" };
-    expect(await f.runtime.hostStatus(gitlabHost)).toBe("reauthenticate");
+    expect(f.store.credential(gitlabHost)?.token).toBe(secret);
   },
 );

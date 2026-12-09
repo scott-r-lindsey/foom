@@ -271,3 +271,5 @@ export function attachSetup(
     zoom,
   };
 }
+
+export { attachGitLabTokens } from "./forge-token-ipc";

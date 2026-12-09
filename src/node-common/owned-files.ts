@@ -17,16 +17,6 @@ export async function readOwnedFile(
   limit: number,
   verify = verifyPrivate,
 ): Promise<string> {
-  return new TextDecoder("utf-8", { fatal: true }).decode(
-    await readOwnedBytes(target, limit, verify),
-  );
-}
-
-export async function readOwnedBytes(
-  target: string,
-  limit: number,
-  verify = verifyPrivate,
-): Promise<Buffer> {
   await verify(target, false);
   const expected = await lstat(target);
   const handle = await open(
@@ -50,7 +40,7 @@ export async function readOwnedBytes(
     await verify(target, false);
     if (bytesRead > limit || current.dev !== opened.dev || current.ino !== opened.ino)
       throw Error("Invalid owned file");
-    return buffer.subarray(0, bytesRead);
+    return new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, bytesRead));
   } finally {
     await handle.close();
   }

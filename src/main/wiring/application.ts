@@ -891,6 +891,10 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
     wiring.forgeRuntime.provider,
   );
   wiring.settings = await SettingsStore.open(app.getPath("userData"));
+  await wiring.forgeRuntime.openGitLabTokens(
+    app.getPath("userData"),
+    safeStorageCipher(safeStorage),
+  );
   await wiring.updates.recordLaunch(app.getPath("userData"));
   const placements = await loadPlacements(app.getPath("userData"));
   const legacy = wiring.settings.legacyConfig();

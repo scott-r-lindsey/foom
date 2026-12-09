@@ -1,3 +1,4 @@
+import type { GitLabTokenApi } from "./forge-gitlab";
 import type { SoundEdit } from "./sound-edit";
 import type { SetupState } from "./setup";
 import type { SettingsSection } from "./settings-window";
@@ -50,7 +51,13 @@ import type { SetupApi } from "./setup";
 import type { ConfigApi } from "./foom-config";
 import type { WorkspaceApi } from "./workspace";
 
-export interface DesktopApi extends WorkspaceApi, SetupApi, ConfigApi, EnvironmentApi, DataViewApi {
+export interface DesktopApi
+  extends WorkspaceApi,
+    SetupApi,
+    ConfigApi,
+    EnvironmentApi,
+    DataViewApi,
+    GitLabTokenApi {
   editAgent(id: string, enabled: boolean): Promise<SetupState>;
   editArguments(
     id: string,

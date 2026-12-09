@@ -3,6 +3,12 @@ import { ForgeHttps } from "./forge-https";
 import { ForgeCredentialReflectionError } from "./forge-execution";
 import type { ForgeReadiness } from "../../shared/readiness";
 import { resolveForgeExecutable } from "./forge-process";
+import { validGitLabToken, GitLabTokens } from "./forge-gitlab-tokens";
+import { exactForgeHostname } from "../../shared/forge-manifest";
+import { forgeValue } from "./forge-mapping";
+import { checkedForgeJson } from "./forge-execution";
+import type { SecretCipher } from "../../shared/secret-cipher";
+import type { GitLabTokenOutcome, GitLabTokenState } from "../../shared/forge-gitlab";
 import type { Settings } from "../../shared/setup";
 import type { LoadedForgeManifest } from "../config/plugins";
 import type { ForgeProviderFactory } from "./forge.d";
@@ -34,6 +40,7 @@ export class ForgeRuntime {
   private readonly github: NativeForge;
   private readonly gitlab: NativeForge;
   private nativeEpoch = 0;
+  private readonly tokenEdits = new Set<string>();
   private readonly pauses = new Set<string>();
   onInvalidate?: () => void;
   onReadinessChanged?: () => void;
@@ -43,14 +50,117 @@ export class ForgeRuntime {
       Partial<Pick<Settings, "githubTransports" | "gitlabTransports">>,
     private readonly discoverPath: () => Promise<string>,
     private readonly options: Omit<ForgeLifecycleOptions, "path"> = {},
-    https = new ForgeHttps(),
+    private readonly https = new ForgeHttps(),
+    private gitlabTokens: () => GitLabTokens | undefined = () => undefined,
   ) {
     this.github = new NativeForge(https, "github", options.environment, options.timeoutMs);
-    this.gitlab = new NativeForge(https, "gitlab", options.environment, options.timeoutMs);
-    this.gitlab.onAuthenticationChanged = (host) => {
-      if (!this.closed && this.settings().gitlabTransports?.[host] === "native")
-        this.onReadinessChanged?.();
+    this.gitlab = new NativeForge(
+      https,
+      "gitlab",
+      undefined,
+      options.timeoutMs,
+      () => this.gitlabTokens(),
+      () => this.onReadinessChanged?.(),
+    );
+  }
+
+  async openGitLabTokens(userData: string, cipher: SecretCipher): Promise<void> {
+    const tokens = await GitLabTokens.open(userData, cipher);
+    this.gitlabTokens = () => tokens;
+  }
+
+  private assignedGitLab(host: unknown): host is string {
+    return (
+      !this.closed &&
+      typeof host === "string" &&
+      exactForgeHostname(host) &&
+      this.settings().forgeHosts[host] === gitlabManifest.id
+    );
+  }
+
+  gitLabTokenState(host: unknown): GitLabTokenState {
+    if (!this.assignedGitLab(host)) throw new Error("GitLab host unavailable");
+    return this.gitlabTokens()?.state(host) ?? { present: false, rejected: false };
+  }
+
+  async saveGitLabToken(
+    host: unknown,
+    token: unknown,
+    allowed: () => boolean,
+  ): Promise<GitLabTokenOutcome> {
+    if (
+      !this.assignedGitLab(host) ||
+      !validGitLabToken(token) ||
+      this.tokenEdits.has(host) ||
+      this.pauses.size ||
+      !allowed()
+    )
+      return "invalid";
+    const store = this.gitlabTokens();
+    if (!store?.available()) return "storage-unavailable";
+    this.configure();
+    const signal = this.gitlab.signal();
+    const assertAllowed = () => {
+      this.configure();
+      signal.throwIfAborted();
+      if (!allowed() || !this.assignedGitLab(host)) throw new Error("GitLab host unavailable");
     };
+    this.tokenEdits.add(host);
+    try {
+      let status = 0;
+      const result = await this.https
+        .read(
+          host,
+          token,
+          "personal_access_tokens/self",
+          undefined,
+          signal,
+          (code) => {
+            status = code;
+          },
+          "gitlab",
+        )
+        .catch(() => undefined);
+      assertAllowed();
+      if (status === 403) return "insufficient-scope";
+      if (!result) return "invalid";
+      const body: unknown = JSON.parse(result.stdout);
+      const scopes = forgeValue(body, ["scopes"]);
+      if (!Array.isArray(scopes)) return "invalid";
+      if (scopes.length !== 1 || scopes[0] !== "read_api") return "insufficient-scope";
+      if (forgeValue(body, ["active"]) !== true || forgeValue(body, ["revoked"]) !== false)
+        return "invalid";
+      await store.set(host, token, assertAllowed).catch((error: unknown) => {
+        assertAllowed();
+        throw error;
+      });
+      this.tokenChanged();
+      return "success";
+    } catch {
+      return signal.aborted || !allowed() ? "invalid" : "storage-unavailable";
+    } finally {
+      this.tokenEdits.delete(host);
+    }
+  }
+
+  async removeGitLabToken(host: unknown, allowed: () => boolean): Promise<void> {
+    const store = this.gitlabTokens();
+    if (!store || !this.assignedGitLab(host) || this.tokenEdits.has(host) || !allowed())
+      throw new Error("GitLab host unavailable");
+    this.tokenEdits.add(host);
+    try {
+      await store.remove(host, () => {
+        if (!allowed() || !this.assignedGitLab(host)) throw new Error("GitLab host unavailable");
+      });
+      this.tokenChanged();
+    } finally {
+      this.tokenEdits.delete(host);
+    }
+  }
+
+  private tokenChanged(): void {
+    this.invalidate();
+    this.onReadinessChanged?.();
   }
 
   pause(reason: string, paused: boolean): void {
@@ -138,7 +248,6 @@ export class ForgeRuntime {
     if (!lifecycle) return undefined;
     const sampleContext = {
       identity: context.identity,
-      checkouts: context.checkouts ?? [],
       validate: async (branches?: readonly string[]) => {
         this.configure();
         if (this.closed || revision !== this.revision || lifecycle !== this.lifecycle)
@@ -152,25 +261,31 @@ export class ForgeRuntime {
       context: sampleContext,
       checkReflection: (read) => {
         this.github.checkReflection(remote.host, read);
-        this.gitlab.checkReflection(remote.host, read);
+        if (this.pauses.size === 0) {
+          const token = this.gitlabTokens()?.credential(remote.host, true)?.token;
+          if (token) checkedForgeJson(read(), token);
+        }
       },
     });
     const github = plugin.manifest === githubManifest;
     const native = github ? this.github : this.gitlab;
+    const gitlab = plugin.manifest === gitlabManifest;
     const modes = github ? settings.githubTransports : settings.gitlabTransports;
     const mode = modes?.[remote.host] ?? "auto";
-    if (
-      (github || plugin.manifest === gitlabManifest) &&
-      mode !== "cli" &&
-      !context.remoteCheckout
-    ) {
+    if ((github || gitlab) && mode !== "cli" && (gitlab || !context.remoteCheckout)) {
       const cliBatch = provider.batch?.bind(provider);
       const cliNumber = provider.lookupNumber?.bind(provider);
       const nativeRead = async <T>(
         sample: () => Promise<T | undefined>,
         fallback: () => Promise<T | undefined> | undefined,
       ) => {
-        if (this.pauses.size > 0 || native.rateLimited(remote.host)) return undefined;
+        if (this.pauses.size > 0) return undefined;
+        if (gitlab) {
+          const token = this.gitlabTokens()?.state(remote.host);
+          if (!token?.present) return mode === "auto" ? fallback() : undefined;
+          if (token.rejected) return undefined;
+        }
+        if (native.rateLimited(remote.host)) return undefined;
         const epoch = this.nativeEpoch;
         let result: T | undefined;
         try {
@@ -181,7 +296,7 @@ export class ForgeRuntime {
         }
         if (this.pauses.size > 0 || revision !== this.revision || epoch !== this.nativeEpoch)
           return undefined;
-        if (result !== undefined || mode === "native" || native.rateLimited(remote.host))
+        if (result !== undefined || gitlab || mode === "native" || native.rateLimited(remote.host))
           return result;
         return fallback();
       };
@@ -213,10 +328,7 @@ export class ForgeRuntime {
   };
 
   /** Host-only auth, shared by T-0 and Settings. Isolated samples cannot race tracker state. */
-  async hostStatus(
-    host: string,
-    checkouts: () => Promise<readonly string[]> = () => Promise.resolve([]),
-  ): Promise<ForgeReadiness> {
+  async hostStatus(host: string): Promise<ForgeReadiness> {
     if (this.closed) return "unavailable";
     this.configure();
     const preferences = this.settings();
@@ -224,12 +336,8 @@ export class ForgeRuntime {
     if (!plugin || preferences.forges[plugin.manifest.id] !== true) return "unassigned";
     const remote = forgeRemote(`https://${host}/foom/auth`, plugin.manifest.remote.namespace);
     if (!remote) return "unassigned";
-    const gitlabNative =
-      plugin.manifest === gitlabManifest && preferences.gitlabTransports?.[host] === "native";
-    if (gitlabNative) {
-      const restricted = this.gitlab.gitlabRestriction();
-      if (restricted) return restricted;
-    }
+    const gitlabStatus = this.gitLabReadiness(host, plugin.manifest === gitlabManifest);
+    if (gitlabStatus) return gitlabStatus;
     const revision = this.revision;
     try {
       await plugin.validate();
@@ -242,19 +350,6 @@ export class ForgeRuntime {
       await resolveForgeExecutable(plugin.manifest.executables, path);
     } catch {
       return "not-installed";
-    }
-    if (gitlabNative) {
-      if (this.pauses.size > 0) return "unavailable";
-      try {
-        const local = await checkouts();
-        this.configure();
-        if (revision !== this.revision) return "unavailable";
-        const status = await this.gitlab.gitlabStatus(host, path, local);
-        this.configure();
-        return revision === this.revision ? status : "unavailable";
-      } catch {
-        return "unavailable";
-      }
     }
     const lifecycle = new ForgeLifecycle({ ...this.options, cacheMs: 0, path });
     lifecycle.replace([plugin]);
@@ -281,12 +376,28 @@ export class ForgeRuntime {
     }
   }
 
+  private gitLabReadiness(host: string, bundled: boolean): ForgeReadiness | undefined {
+    if (!bundled) return;
+    const mode = this.settings().gitlabTransports?.[host] ?? "auto";
+    if (mode === "cli") return;
+    const store = this.gitlabTokens();
+    const state = store?.state(host);
+    if (!state?.present) return mode === "native" ? "token-required" : undefined;
+    if (state.rejected) return "token-rejected";
+    if (this.pauses.size > 0) return "unavailable";
+    return store?.credential(host) ? "ready" : "storage-unavailable";
+  }
+
   /** Neutral host-only auth preflight. The placeholder project is never sent to the CLI. */
   async available(): Promise<boolean> {
     const settings = this.settings();
     for (const [host, id] of Object.entries(settings.forgeHosts)) {
-      if (id === gitlabManifest.id && settings.gitlabTransports?.[host] === "native") {
-        if ((await this.hostStatus(host)) === "ready") return true;
+      const gitlab =
+        id === gitlabManifest.id && settings.forges[id] === true
+          ? this.gitLabReadiness(host, true)
+          : undefined;
+      if (gitlab) {
+        if (gitlab === "ready") return true;
         continue;
       }
       const provider = await this.provider(`https://${host}/foom/auth`, () =>

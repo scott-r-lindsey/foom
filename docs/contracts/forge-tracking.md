@@ -312,35 +312,37 @@ started no CLI process.
 
 ## Native GitLab transport (#1457)
 
-Auto prefers native HTTPS for local bundled GitLab batches and numeric decision
-subjects. Main POSTs the bundled, bounded project batch to `/api/graphql` on
-`gitlab.com` or on the exact assigned self-managed DNS host. Before each
-native HTTPS request, main resolves the glab config path anew and checks
-[the single-config routing policy](../forge-plugins.md#bundled-gitlab-native-reads-1457)
-against the current config, environment and checkout. Windows and configurations
-outside this policy use the CLI in Auto. Project and branch names are JSON variables. The batch selects MR head, state, mergeability and the
+Auto uses native HTTPS for bundled GitLab batches and numeric decision
+subjects when the exact assigned host has a stored token. Without a stored
+token Auto uses glab. Native HTTPS requires a stored token. GitLab CLI always
+uses its own login, and single-PR adoption and cleanup use the CLI lifecycle.
+GitLab uses a user-entered token so glab configuration and login behavior
+cannot affect native authentication or routing. GitHub continues to borrow
+the `gh` login.
+
+Main validates a personal access token scoped only to `read_api` with one GET
+to `/api/v4/personal_access_tokens/self` at the exact assigned host, then
+stores it encrypted with safeStorage. Main decrypts it as needed and holds
+no plaintext cache. Sleep, screen lock and shutdown abort in-flight reads.
+An HTTP 401 or 403 during polling marks the token rejected in the profile and
+blocks further native reads for that host until replacement.
+
+The bounded project batch POSTs to `/api/graphql`. Project and branch names
+are JSON variables. The batch selects MR head, state, mergeability and the
 head pipeline's status and SHA. The shared interpreter publishes the same
-validated fields and head-pipeline conclusion as the CLI. Mergeability does
-not contribute to the pipeline conclusion.
+validated fields and head-pipeline conclusion as the CLI. Mergeability stays
+separate from the pipeline conclusion.
 
 Numeric decision subjects use conditional GETs at
 `/api/v4/projects/<encoded-project>/merge_requests/<iid>`. Main sends an ETag
-when one was supplied for that endpoint and credential. Main reuses the
-bounded response on 304.
+for the same endpoint and credential and reuses the bounded response on 304.
 Each lookup retains the shared identity, head and state recheck. GraphQL POST
-does not use ETags.
+has no conditional-read contract.
 
-GitLab shares GitHub's verified TLS, refusal of redirects, deadline and 256 KiB
-response limit. `RateLimit-Remaining`, `RateLimit-Reset` and `Retry-After` can
-defer the next read on that host. While limited, Auto suppresses CLI fallback.
-HTTP 401/403 evicts the borrowed credential. Native admission requires at
-least five minutes remaining on an OAuth token with a valid RFC 3339 expiry.
-This exceeds the bounded HTTPS request deadline, including socket queueing.
-An insufficient or invalid expiry or an HTTP 401 triggers re-authentication
-status in native mode. Auto can fall back to glab's normal auth and refresh flow. Sleep and screen
-lock cancel in-flight
-HTTPS reads and clear credentials. Shutdown does the same. The forge tracker
-retains its serial batching, overflow handling, adaptive cadence and backoff.
-Registered remote checkout batches, readiness, adoption and cleanup use the
-CLI lifecycle. See [GitLab rate-limit headers](https://docs.gitlab.com/administration/settings/user_and_ip_rate_limits/)
+GitLab shares GitHub's verified TLS, redirect refusal, ten-second deadline,
+256 KiB response limit and credential-reflection guard. Reflected credentials
+make the poll unavailable. CLI results for the same host are checked against
+the stored credential in main. Rate limits defer native reads per host.
+Tracking retains serial batching, overflow handling, adaptive cadence and
+backoff. See [GitLab rate-limit headers](https://docs.gitlab.com/administration/settings/user_and_ip_rate_limits/)
 and [Foom's request disclosure](../areas/privacy.md#forge-requests-1432).

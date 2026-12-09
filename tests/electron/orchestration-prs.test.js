@@ -798,7 +798,7 @@ for (const forge of [
     settings: "gitlabTransports",
   },
 ]) {
-  test(`native ${forge.name} polling publishes board status without exposing the borrowed token`, {
+  test(`native ${forge.name} polling publishes board status without exposing the ${forge.name === "GitLab" ? "stored" : "borrowed"} token`, {
     skip: process.platform === "win32" && "The fixture forge CLI is a POSIX script",
   }, async (context) => {
     const { chmod, readFile, symlink } = require("node:fs/promises");
@@ -828,13 +828,7 @@ for (const forge of [
     const remote = `https://${forge.host}/${project}.git`;
     const token = "fixture_" + "x".repeat(30);
     const calls = path.join(root, "token-calls");
-    const configDir = path.join(root, "glab-selected");
-    const configFile = path.join(configDir, "config.yml");
-    const scopedLogin = `hosts:\n  ${forge.host}:\n    token: ${token}\n`;
-    if (gitlab) {
-      await mkdir(configDir);
-      await writeFile(configFile, scopedLogin, { mode: 0o600 });
-    }
+    await writeFile(calls, "");
     await writeFile(
       path.join(bin, forge.executable),
       `#!/bin/sh
@@ -842,11 +836,6 @@ case "$*" in
   "auth token --hostname ${forge.host}")
     printf '%s\n' auth >> "$TEST_NATIVE_FORGE_CALLS"
     printf '%s%s\n' 'fixture_' '${"x".repeat(30)}'
-    ;;
-  "config path")
-    printf '%s\n' path >> "$TEST_NATIVE_FORGE_CALLS"
-    [ -n "$GLAB_CONFIG_DIR" ] || exit 8
-    printf '%s\n' "$GLAB_CONFIG_DIR/config.yml"
     ;;
   "auth status --hostname "*)
     printf '%s\n' status >> "$TEST_NATIVE_FORGE_CALLS"
@@ -874,6 +863,12 @@ esac
     const head = String(git("rev-parse", "HEAD")).trim();
     let authorized = 0;
     const server = createServer({ cert, key }, async (req, res) => {
+      if (gitlab && req.method === "GET" && req.url === "/api/v4/personal_access_tokens/self") {
+        if (req.headers.authorization === `Bearer ${token}`)
+          res.end(JSON.stringify({ scopes: ["read_api"], active: true, revoked: false }));
+        else res.writeHead(401).end();
+        return;
+      }
       if (
         req.url !== forge.endpoint ||
         req.method !== "POST" ||
@@ -952,7 +947,6 @@ esac
         PATH: bin,
         TEST_NATIVE_FORGE_CALLS: calls,
         FOOM_DEBUG_SPAWNS: "1",
-        ...(gitlab ? { GLAB_CONFIG_DIR: configDir } : {}),
       },
     });
     const consoleOutput = [];
@@ -963,7 +957,13 @@ esac
     }
     const page = await boardPage(app);
     await app.evaluate(
-      ({ dialog }, { repo, port, cert, apiHost }) => {
+      ({ dialog, safeStorage }, { repo, port, cert, apiHost, gitlab }) => {
+        if (gitlab) {
+          safeStorage.isEncryptionAvailable = () => false;
+          safeStorage.getSelectedStorageBackend = () => "gnome_libsecret";
+          safeStorage.encryptString = (text) => Buffer.from([...text].reverse().join(""));
+          safeStorage.decryptString = (bytes) => [...bytes.toString()].reverse().join("");
+        }
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [repo] });
         const https = process.getBuiltinModule("node:https");
         const tls = process.getBuiltinModule("node:tls");
@@ -973,7 +973,7 @@ esac
           return tls.connect({ ...options, host: "127.0.0.1", port, servername: "", ca: cert });
         };
       },
-      { repo, port: server.address().port, cert, apiHost: forge.apiHost },
+      { repo, port: server.address().port, cert, apiHost: forge.apiHost, gitlab },
     );
     const repository = await page.evaluate(async () => (await window.desktop.addRepository()).path);
     await page.evaluate(async (repository) => {
@@ -985,10 +985,42 @@ esac
         window.desktop.saveSetup({
           [settings]: { [host]: "native" },
           ...(executable === "glab" ? { forgeHosts: { [host]: "gitlab" } } : {}),
-          showPullRequests: true,
+          showPullRequests: executable !== "glab",
         }),
       forge,
     );
+    if (gitlab) {
+      const settingsPage = await openSettingsScreen(page);
+      await settingsPage.getByRole("button", { name: "Forges", exact: true }).click();
+      await settingsPage.getByRole("button", { name: "Add token", exact: true }).click();
+      const input = settingsPage.getByLabel(`GitLab read_api token for ${forge.host}`);
+      await input.fill(token);
+      await settingsPage.getByRole("button", { name: "Save token", exact: true }).click();
+      await expect(
+        settingsPage.getByRole("status").getByText("Secure token storage unavailable"),
+      ).toBeVisible();
+      await app.evaluate(({ safeStorage }) => {
+        safeStorage.isEncryptionAvailable = () => true;
+      });
+      await input.fill(token);
+      await settingsPage.getByRole("button", { name: "Save token", exact: true }).click();
+      await expect(
+        settingsPage.getByRole("button", { name: "Replace token", exact: true }),
+      ).toBeVisible();
+      assert.deepEqual(
+        await settingsPage.evaluate((host) => window.desktop.gitLabTokenState(host), forge.host),
+        {
+          present: true,
+          rejected: false,
+        },
+      );
+      assert.equal(await page.evaluate(() => typeof window.desktop.gitLabTokenState), "undefined");
+      assert.equal(
+        (await readFile(path.join(profile, "gitlab", "tokens.json"), "utf8")).includes(token),
+        false,
+      );
+      await settingsPage.evaluate(() => window.desktop.saveSetup({ showPullRequests: true }));
+    }
     await page.getByRole("button", { name: "Expand repo", exact: true }).click();
     const mark = page.getByRole("button", {
       name: gitlab ? "Merge request !7 · passed" : /^Pull request #7/u,
@@ -1001,10 +1033,7 @@ esac
     await expect.poll(() => authorized).toBeGreaterThanOrEqual(2);
     const cliCalls = (await readFile(calls, "utf8")).trim().split("\n").filter(Boolean);
     const authCalls = cliCalls.filter((call) => call !== "status");
-    if (gitlab) {
-      assert.ok(authCalls.length >= 2);
-      assert.ok(authCalls.every((call) => call === "path"));
-    } else assert.deepEqual(authCalls, ["auth"]);
+    assert.deepEqual(authCalls, gitlab ? [] : ["auth"]);
     const ipc = await page.evaluate(async () => [
       await window.desktop.sidebarInventory(),
       await window.desktop.workspace(),
@@ -1014,7 +1043,7 @@ esac
       (_, file) => process.getBuiltinModule("node:module").createRequire(file)(file).spawnCounts(),
       path.resolve("build/main/process-spawns.js"),
     );
-    assert.equal(diagnostics.forge, cliCalls.length);
+    assert.equal(diagnostics.forge ?? 0, cliCalls.length);
     assert.equal(JSON.stringify(ipc).includes(token), false);
     assert.equal(JSON.stringify(diagnostics).includes(token), false);
     assert.equal(consoleOutput.join("").includes(token), false);
@@ -1023,21 +1052,11 @@ esac
       await settingsPage.getByRole("button", { name: "Forges", exact: true }).click();
       const hostRow = settingsPage.locator(".preflight-poll li").filter({ hasText: forge.host });
       await expect(hostRow.getByText("Ready", { exact: true })).toBeVisible();
-      await writeFile(
-        configFile,
-        `${scopedLogin}    is_oauth2: true\n    oauth2_expiry_date: "2000-01-01T00:00:00Z"\n`,
-      );
-      await settingsPage.getByRole("button", { name: "Recheck", exact: true }).click();
-      await expect(hostRow).toContainText("Re-authenticate to GitLab");
-      await expect(hostRow).toContainText(
-        "Native HTTPS needs a file-backed login. Auto uses glab.",
-      );
-      await writeFile(configFile, scopedLogin);
-      const localConfig = path.join(repo, ".git", "glab-cli");
-      await mkdir(localConfig);
-      await writeFile(path.join(localConfig, "config.yml"), "api_host: split.fixture.example\n");
-      await settingsPage.getByRole("button", { name: "Recheck", exact: true }).click();
-      await expect(hostRow).toContainText("Native unavailable: glab routing configured");
+      await settingsPage.getByRole("button", { name: "Remove token", exact: true }).click();
+      await expect(
+        settingsPage.getByRole("button", { name: "Add token", exact: true }),
+      ).toBeVisible();
+      await expect(hostRow).toContainText("Add a GitLab token");
     }
   });
 }

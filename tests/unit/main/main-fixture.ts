@@ -344,7 +344,7 @@ import type { ConfigSettings } from "../../../src/shared/config";
 import type { BrowserWindowConstructorOptions, Input } from "electron";
 
 import type * as setupModule from "../../../src/main/setup/setup";
-import type { attachSetup } from "../../../src/main/setup/setup-ipc";
+import type * as setupIpcModule from "../../../src/main/setup/setup-ipc";
 
 import { beforeEach, expect, vi } from "vitest";
 
@@ -472,7 +472,10 @@ vi.mock("../../../src/main/setup/setup", async (original) => ({
   },
 }));
 
-vi.mock("../../../src/main/setup/setup-ipc", () => ({ attachSetup: mock.attachSetup }));
+vi.mock("../../../src/main/setup/setup-ipc", async (original) => ({
+  ...(await original<typeof setupIpcModule>()),
+  attachSetup: mock.attachSetup,
+}));
 
 vi.mock("../../../src/main/workspace/worktrees", () => ({
   WorktreeService: { open: mock.openWorktrees },
@@ -722,7 +725,7 @@ const mock = vi.hoisted(() => {
     reloadThemes: vi.fn(() => Promise.resolve()),
     catalog,
     setupIpc: { dispose: vi.fn(), zoom: vi.fn<(direction: string) => Promise<void>>() },
-    attachSetup: vi.fn<typeof attachSetup>(),
+    attachSetup: vi.fn<typeof setupIpcModule.attachSetup>(),
     loadPlacements: vi.fn<() => Promise<WindowPlacement[]>>(() => Promise.resolve([])),
     savePlacements: vi.fn<
       (_userData: string, placements: readonly WindowPlacement[]) => Promise<void>

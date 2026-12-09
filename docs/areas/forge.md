@@ -25,7 +25,7 @@ trigger fallback. Settings cards show declared executables; the host status list
 `ForgeRuntime.hostStatus` path as first-run T-0. Each bounded, host-only sample
 uses registry/settings revalidation and no PR queries. CLI readiness uses
 `ForgeLifecycle` in a disposable neutral directory. Native GitLab readiness
-checks the local host credential and reports when re-authentication is needed. Results contain only fixed readiness categories.
+reports stored-token presence and rejection without an API request. Results contain only fixed readiness categories.
 Only hosts from registered repositories’ local remotes are checked; disabled or
 unassigned hosts perform no discovery or auth probes. CLI requests resolve the executable and perform mandatory auth preflight.
 Local bundled GitHub and GitLab tracking can use the [native transports](../contracts/forge-tracking.md#native-github-transport-1432)
@@ -47,9 +47,10 @@ remote/ownership validation. Optional display enrichment is isolated from status
 metadata is published and persisted with observations.
 
 Foom also reads PR and check status for board checkouts and orchestrator-owned child
-worktrees through a main-owned forge provider. GitHub and GitLab use your existing
-`gh` or `glab` login. Eligible polls contact the assigned forge API directly using a
-credential borrowed into main-process memory. Settings → Forges offers Auto,
+worktrees through a main-owned forge provider. Native GitHub borrows your existing `gh` login. Native GitLab uses a read-only
+token entered in Settings, encrypted in the profile and bound to the exact host.
+This keeps native requests independent of glab configuration and credential
+precedence. CLI modes use their respective CLI logins. Settings → Forges offers Auto,
 Native HTTPS or the provider's CLI for each bundled host. The selected transport sends
 repository and branch/PR/MR identifiers to read PR and CI metadata, and GitHub
 can receive validated bot slugs to verify GitHub App identities for required

@@ -157,35 +157,22 @@ See [tracking](contracts/forge-tracking.md#native-github-transport-1432).
 
 ### Bundled GitLab native reads (#1457)
 
-For an enabled, exactly assigned GitLab host, main runs `glab config path`
-in a neutral directory before each native request. It preserves an absolute
-`GLAB_CONFIG_DIR` selection. Native tracking requires a single unambiguous
-private config and a literal token under the exact host key. Before parsing,
-main accepts only printable ASCII, tabs, LF and CR so YAML parsers agree on
-line boundaries. Any `api_host`
-scalar key or value, inline `local` mapping, repository-local glab config, or
-additional legacy or XDG config candidate prevents native requests. glab can
-interpret scalar values as keys, so values that can shadow credential settings
-also prevent a native request. The routing gate rejects ambient `GITLAB_*`,
-`GLAB_*`, `OAUTH2_*`, `CI_SERVER_*` and `CI_JOB_TOKEN`, including empty values,
-and unprefixed routing and credential overrides such as `OAUTH_TOKEN`.
-An absolute `GLAB_CONFIG_DIR` is the sole exception among those prefixes.
-It selects the config path, and Foom verifies the path returned by glab.
-Settings reports **Native unavailable: glab routing configured**.
-Global, keyring-only and non-private credentials are unavailable to Native
-HTTPS. The borrowed bearer token stays in main-process memory.
-[GitLab config path](https://docs.gitlab.com/cli/config/path/)
+Settings → Forges lets you add, replace or remove a GitLab personal access
+token for each exactly assigned bundled GitLab host. Use only the `read_api`
+scope. Main validates the token with one HTTPS GET to
+`/api/v4/personal_access_tokens/self` on that host and stores it under that host
+using Electron safeStorage. Secure storage must be available. Settings gets
+token presence and fixed status messages. [GitLab token API](https://docs.gitlab.com/api/personal_access_tokens/)
+and [access token scopes](https://docs.gitlab.com/security/tokens/access_token_scopes/).
 
-Settings → Forges offers Auto (the default), Native HTTPS and GitLab CLI per
-bundled GitLab host. Auto uses the CLI when native reads are unavailable,
-subject to the same rate-limit and overflow rules. On Windows, GitLab Native
-HTTPS is unavailable and Auto uses glab. Main reads OAuth metadata from the
-host entry with the global settings as fallback. When the metadata indicates
-OAuth or is ambiguous, main requires a valid RFC 3339 expiry with at least
-five minutes remaining at admission. For an expired OAuth token
-or an HTTP 401, Auto lets glab authenticate and refresh its own login. Native
-HTTPS reports **Re-authenticate to GitLab** in Settings → Forges with the
-file-backed login requirement. See [GitLab tracking](contracts/forge-tracking.md#native-gitlab-transport-1457).
+Unlike GitHub's borrowed `gh` login, native GitLab uses this separate token to
+avoid inheriting glab's credential, routing and refresh behavior. Auto chooses
+native HTTPS when a token is stored, and the existing glab transport otherwise.
+Native HTTPS requires a stored token. GitLab CLI always uses its own login.
+A 401 or 403 during native polling marks the stored token rejected and stops
+native reads for that host until replacement. Settings reports **Token rejected**.
+See [tracking](contracts/forge-tracking.md#native-gitlab-transport-1457) and
+[privacy](areas/privacy.md#forge-requests-1432).
 
 ## Closed format and argv
 

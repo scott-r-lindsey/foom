@@ -36,7 +36,6 @@ test("resolves only login PATH, reads fixture version and probes only deduplicat
     "unknown.example",
   ]);
   expect(forge.mock.calls).toHaveLength(3);
-  expect(forge).toHaveBeenCalledWith("gitlab.com", [f.repo]);
   expect(await checkReadiness([], forge)).toMatchObject({ git: "ready", forges: [] });
 });
 test("missing, malformed and failing git remain fixed no-go statuses without CLI output", async () => {

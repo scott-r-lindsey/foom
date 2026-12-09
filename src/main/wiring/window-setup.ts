@@ -18,7 +18,7 @@ import { builtinAgent } from "../../shared/providers/catalog";
 import { addTailSecrets } from "../evaluator/terminal-tail";
 import { attachEnvironment } from "../setup/environment-ipc";
 import { Setup, repositoryRequirementsForProfile } from "../setup/setup";
-import { attachSetup } from "../setup/setup-ipc";
+import { attachGitLabTokens, attachSetup } from "../setup/setup-ipc";
 import type { SoundLibrary } from "../sounds/library";
 import type { ApplicationWiring } from "./application-wiring";
 
@@ -305,16 +305,7 @@ export function attachWindowSetup(
     readiness: () =>
       checkReadiness(
         wiring.worktrees.listRepositories().map((repo) => repo.path),
-        (host, repositories) =>
-          wiring.forgeRuntime.hostStatus(host, async () => {
-            const checkouts = new Set(repositories);
-            for (const repository of repositories) {
-              for (const row of await wiring.worktrees.listWorktrees(repository)) {
-                if (!row.bare && !row.prunable) checkouts.add(row.path);
-              }
-            }
-            return [...checkouts];
-          }),
+        (host) => wiring.forgeRuntime.hostStatus(host),
       ),
     gitReadiness: () => checkReadiness([], (host) => wiring.forgeRuntime.hostStatus(host)),
     themes: () => wiring.themes.snapshot(),
@@ -457,6 +448,18 @@ export function attachWindowSetup(
           acceptsActions,
         )
       : undefined;
+  const disposeGitLabTokens =
+    role === "settings"
+      ? attachGitLabTokens(
+          ipc,
+          wiring.forgeRuntime,
+          (channel) =>
+            !window.isDestroyed() &&
+            window.webContents.mainFrame.url === url &&
+            acceptsActions(channel),
+          wiring.trackSettingsWrite,
+        )
+      : undefined;
   const runningRecipes = () =>
     settingsLaunches.size > 0 ||
     wiring.workspace
@@ -514,6 +517,7 @@ export function attachWindowSetup(
     disposeDataViews();
     setupIpc.dispose();
     environmentIpc?.dispose();
+    disposeGitLabTokens?.();
   });
   return {
     setup,

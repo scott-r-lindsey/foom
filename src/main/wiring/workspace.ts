@@ -164,30 +164,29 @@ export async function initializeWorkspace(
         const repository = wiring.worktrees
           .listRepositories()
           .find((row) => locationId(row.path) === id);
-        const remote = repository && (await wiring.worktrees.forgeRemote(repository.path));
-        return repository && remote ? { checkout: repository.path, remote } : undefined;
+        return repository && wiring.worktrees.forgeRemote(repository.path);
       },
     ).catch(() => undefined);
+    powerMonitor.on("suspend", () => {
+      wiring.forgeRuntime.pause("sleep", true);
+      forge?.pause("sleep", true);
+    });
+    powerMonitor.on("resume", () => {
+      wiring.forgeRuntime.pause("sleep", false);
+      forge?.pause("sleep", false);
+    });
+    powerMonitor.on("lock-screen", () => {
+      wiring.forgeRuntime.pause("lock", true);
+      forge?.pause("lock", true);
+    });
+    powerMonitor.on("unlock-screen", () => {
+      wiring.forgeRuntime.pause("lock", false);
+      forge?.pause("lock", false);
+    });
     if (forge) {
       wiring.forgeRuntime.onInvalidate = () => {
         forge.invalidate();
       };
-      powerMonitor.on("suspend", () => {
-        wiring.forgeRuntime.pause("sleep", true);
-        forge.pause("sleep", true);
-      });
-      powerMonitor.on("resume", () => {
-        wiring.forgeRuntime.pause("sleep", false);
-        forge.pause("sleep", false);
-      });
-      powerMonitor.on("lock-screen", () => {
-        wiring.forgeRuntime.pause("lock", true);
-        forge.pause("lock", true);
-      });
-      powerMonitor.on("unlock-screen", () => {
-        wiring.forgeRuntime.pause("lock", false);
-        forge.pause("lock", false);
-      });
       forge.onCompleted = (tree, pr) => {
         const preferences = wiring.settings.get();
         if (

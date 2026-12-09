@@ -44,11 +44,6 @@ interface Entry extends ForgeWorktree {
   due: number;
 }
 
-interface DecisionSource {
-  checkout: string;
-  remote: string;
-}
-
 interface DecisionWatch {
   repository: string;
   number: number;
@@ -89,7 +84,7 @@ export class ForgeTracking {
     private readonly changed: (tree?: ForgeWorktree | null) => void,
     private readonly provider: ForgeProviderFactory = () => undefined,
     private readonly now: () => number = Date.now,
-    private readonly decisionSource?: (repository: string) => Promise<DecisionSource | undefined>,
+    private readonly decisionRemote?: (repository: string) => Promise<string | undefined>,
   ) {}
 
   static async open(
@@ -100,7 +95,7 @@ export class ForgeTracking {
     ) => Promise<string | ForgeInspection | undefined>,
     changed: (tree?: ForgeWorktree | null) => void,
     provider: ForgeProviderFactory = () => undefined,
-    decisionSource?: (repository: string) => Promise<DecisionSource | undefined>,
+    decisionRemote?: (repository: string) => Promise<string | undefined>,
   ): Promise<ForgeTracking> {
     const profile = await realpath(userData);
     const tracker = new ForgeTracking(
@@ -109,7 +104,7 @@ export class ForgeTracking {
       changed,
       provider,
       undefined,
-      decisionSource,
+      decisionRemote,
     );
     let directory: Promise<string> | undefined;
     tracker.ensureDirectory = () =>
@@ -335,7 +330,6 @@ export class ForgeTracking {
     const heads = new Map(rows.map((row) => [row, row.inspectedHead]));
     return {
       remoteCheckout: rows.some((row) => row.remoteCheckout !== undefined),
-      checkouts: rows.flatMap(({ repository, path }) => [repository, path]),
       identity: JSON.stringify(
         rows.map(({ repository, path, identity, branch, remoteCheckout, inspectedHead }) => [
           repository,
@@ -488,7 +482,7 @@ export class ForgeTracking {
   watchDecisions(
     subjects: ReadonlyArray<{ repository: string; number: number; after?: number }>,
   ): void {
-    if (!this.decisionSource || this.closed) return;
+    if (!this.decisionRemote || this.closed) return;
     const keys = new Set<string>();
     for (const { repository, number, after = 0 } of subjects) {
       const key = `${repository}:${String(number)}`;
@@ -517,21 +511,18 @@ export class ForgeTracking {
       watch.due = this.now() + 120000;
       return;
     }
-    const source = await this.decisionSource?.(watch.repository).catch(() => undefined);
+    const remote = await this.decisionRemote?.(watch.repository).catch(() => undefined);
     if (!active()) return;
     const validate = async () => {
-      if (!active()) throw new Error("Forge decision context changed");
-      const current = await this.decisionSource?.(watch.repository);
-      if (!active() || current?.remote !== source?.remote || current?.checkout !== source?.checkout)
+      if (!active() || (await this.decisionRemote?.(watch.repository)) !== remote || !active())
         throw new Error("Forge decision context changed");
     };
-    const provider = source
+    const provider = remote
       ? await Promise.resolve(
-          this.provider(source.remote, () =>
+          this.provider(remote, () =>
             Promise.resolve({
-              identity: JSON.stringify([watch.repository, source, watch.number]),
+              identity: JSON.stringify([watch.repository, remote, watch.number]),
               tracking: true,
-              checkouts: [source.checkout],
               validate,
             }),
           ),

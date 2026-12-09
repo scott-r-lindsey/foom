@@ -3,9 +3,9 @@ export type ForgeReadiness =
   | "ready"
   | "not-installed"
   | "not-signed-in"
-  | "reauthenticate"
-  | "native-routing"
-  | "native-windows"
+  | "token-required"
+  | "token-rejected"
+  | "storage-unavailable"
   | "unavailable"
   | "unassigned";
 export interface ReadinessReport {

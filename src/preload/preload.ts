@@ -1798,9 +1798,9 @@ function readinessReport(value: unknown): value is ReadinessReport {
           "ready",
           "not-installed",
           "not-signed-in",
-          "reauthenticate",
-          "native-routing",
-          "native-windows",
+          "token-required",
+          "token-rejected",
+          "storage-unavailable",
           "unavailable",
           "unassigned",
         ].includes(entry["status"]),
@@ -2758,6 +2758,16 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
     if (!validSetupState(clean)) throw new Error("Invalid setup response");
     return clean;
   },
+  gitLabTokenState: (host) =>
+    reply("gitlab-token:state", shape({ present: boolean, rejected: boolean }), host),
+  saveGitLabToken: (host, token) =>
+    reply(
+      "gitlab-token:save",
+      literal("success", "invalid", "insufficient-scope", "storage-unavailable"),
+      host,
+      token,
+    ),
+  removeGitLabToken: (host) => invokeVoid("gitlab-token:remove", host),
   environmentState: () => reply("environment:state", validEnvironmentState),
   saveEnvironment: (change) => reply("environment:save", validEnvironmentState, change),
   removeEnvironment: (scope, name, revision) =>
@@ -2923,6 +2933,9 @@ if (settingsPreload) {
     "codeSuggestions",
     "scanCode",
     "editRepositories",
+    "gitLabTokenState",
+    "saveGitLabToken",
+    "removeGitLabToken",
     "environmentState",
     "saveEnvironment",
     "removeEnvironment",
@@ -2962,6 +2975,9 @@ if (settingsPreload) {
     "listTerminalFonts",
     "listThemes",
     "openThemesFolder",
+    "gitLabTokenState",
+    "saveGitLabToken",
+    "removeGitLabToken",
     "environmentState",
     "saveEnvironment",
     "removeEnvironment",

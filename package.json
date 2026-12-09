@@ -77,7 +77,8 @@
     "semver": "7.8.5",
     "typescript": "6.0.3",
     "vite": "8.3.3",
-    "vitest": "5.0.5"
+    "vitest": "5.0.5",
+    "yaml": "2.9.1"
   },
   "dependencies": {
     "@tanstack/react-query": "5.107.1",
@@ -96,8 +97,7 @@
     "react-dom": "19.3.0",
     "sharp": "0.35.5",
     "smol-toml": "1.9.1",
-    "strtok3": "10.3.5",
-    "yaml": "2.9.1"
+    "strtok3": "10.3.5"
   },
   "packageManager": "pnpm@10.34.7",
   "pnpm": {

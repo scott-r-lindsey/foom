@@ -4,9 +4,9 @@ const labels = {
   ready: "Ready",
   "not-installed": "Not installed",
   "not-signed-in": "Not signed in",
-  reauthenticate: "Re-authenticate to GitLab",
-  "native-routing": "Native unavailable: glab routing configured",
-  "native-windows": "Native GitLab HTTPS is unavailable on Windows",
+  "token-required": "Add a GitLab token",
+  "token-rejected": "Token rejected",
+  "storage-unavailable": "Secure token storage unavailable",
   unavailable: "Unable to check",
   unassigned: "PR status is unavailable for this host",
 };
@@ -25,7 +25,7 @@ export function ForgeReadinessRows({
     <>
       <p className="preflight-intro">
         Forge readiness may contact the host through your CLI. Native GitLab readiness checks the
-        local glab login. Sign-in stays yours.
+        stored token.
       </p>
       <ul className="preflight-poll">
         {report?.forges.map(({ host, status }) => (
@@ -36,14 +36,12 @@ export function ForgeReadinessRows({
               data-attention={
                 status === "not-installed" ||
                 status === "not-signed-in" ||
-                status === "reauthenticate" ||
-                status === "native-routing" ||
-                status === "native-windows"
+                status === "token-required" ||
+                status === "token-rejected" ||
+                status === "storage-unavailable"
               }
             >
               {labels[status]}
-              {status === "reauthenticate" &&
-                " · Native HTTPS needs a file-backed login. Auto uses glab."}
               {status === "not-signed-in" &&
                 (commands?.get(assignments?.[host] ?? "") || assignments?.[host] === "github") && (
                   <>

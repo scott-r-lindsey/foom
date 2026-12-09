@@ -54,6 +54,8 @@ function endpoint(forge: NativeForgeId, host: string, path: string, post: boolea
     throw new ForgeExecutionError("unavailable");
   if (forge === "gitlab") {
     if (path === "graphql" && post) return new URL(`https://${host}/api/graphql`);
+    if (path === "personal_access_tokens/self" && !post)
+      return new URL(`https://${host}/api/v4/personal_access_tokens/self`);
     const project = /^projects\/([^/]+)\/merge_requests\/[1-9]\d*$/u.exec(path)?.[1];
     if (!post && project) {
       const decoded = decodeURIComponent(project);
@@ -112,7 +114,7 @@ export class ForgeHttps {
     }
     // A refreshed login must not revalidate an earlier login's cached response.
     const key =
-      payload === undefined
+      payload === undefined && path !== "personal_access_tokens/self"
         ? `${url.href} ${createHash("sha256").update(token).digest("hex")}`
         : undefined;
     const cached = key === undefined ? undefined : this.entities.get(key);

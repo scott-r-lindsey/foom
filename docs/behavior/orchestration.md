@@ -119,7 +119,7 @@ settings continue to govern its other data access.
 Foom reads PR or merge request and CI status for board checkouts and
 orchestrator-owned child worktrees through the bundled GitHub and GitLab forge
 manifests or enabled config manifests. Only explicitly assigned hosts are queried,
-using your existing forge login. Native GitHub and GitLab tracking sends read-only requests directly over HTTPS. Unknown remotes and unavailable
+using read-only HTTPS or the forge CLI. Native GitHub borrows your gh login. Native GitLab uses the read-only token you enter for that host in Settings. Unknown remotes and unavailable
 CLIs leave status absent. Optional display details do not change verified status.
 See [forge ownership](../areas/forge.md#forge-observations) for routing and observation
 rules.
@@ -249,7 +249,7 @@ Escalated: restored; no review step starts silently.
 
 Post findings to GitHub is optional and off by default. When enabled, the reviewer
 is told to post its verdict and findings as a PR review comment using its own
-`gh` login. Foom itself makes no forge writes and stores no tokens. Review notes
+`gh` login. Foom itself makes no forge writes. Review notes
 are untrusted data; Foom only quotes bounded structured findings inside its fixed
 resume brief. It never types loop prompts into a running terminal.
 

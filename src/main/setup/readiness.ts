@@ -11,7 +11,7 @@ const execute = promisify(execFile);
 /** Only registered repositories enter this local read. No renderer paths or CLI diagnostics escape. */
 export async function checkReadiness(
   repositories: readonly string[],
-  forgeStatus: (host: string, repositories: readonly string[]) => Promise<ForgeReadiness>,
+  forgeStatus: (host: string) => Promise<ForgeReadiness>,
 ): Promise<ReadinessReport> {
   const report: ReadinessReport = {
     git: "unavailable",
@@ -46,7 +46,7 @@ export async function checkReadiness(
   } catch {
     return report;
   }
-  const hosts = new Map<string, Set<string>>();
+  const hosts = new Set<string>();
   for (const cwd of repositories) {
     try {
       const { stdout } = await gitSlots.run(() => {
@@ -59,22 +59,14 @@ export async function checkReadiness(
       for (const line of stdout.split(/\r?\n/u)) {
         const url = line.slice(line.indexOf(" ") + 1);
         const remote = forgeRemote(url, "nested");
-        if (!remote) continue;
-        const registered = hosts.get(remote.host);
-        if (registered) registered.add(cwd);
-        else if (hosts.size < 1000) hosts.set(remote.host, new Set([cwd]));
+        if (remote && hosts.size < 1000) hosts.add(remote.host);
       }
     } catch {
       // No remotes (exit 1), removed checkout or unreadable config grants no probe authority.
     }
   }
   const forges: { host: string; status: ForgeReadiness }[] = [];
-  for (const host of [...hosts.keys()].sort())
-    forges.push({
-      host,
-      status: await forgeStatus(host, [...(hosts.get(host) ?? [])]).catch(
-        () => "unavailable" as const,
-      ),
-    });
+  for (const host of [...hosts].sort())
+    forges.push({ host, status: await forgeStatus(host).catch(() => "unavailable" as const) });
   return { ...report, git: "ready", forges };
 }

@@ -9,6 +9,7 @@ import type { Settings, SettingsPatch } from "../../shared/setup";
 import type { StepHeading } from "./preflight-step.d";
 import type { SetupSource } from "./setup-source.d";
 import { AgentBadge } from "../board/agent-badge";
+import { GitLabToken } from "./gitlab-token";
 import { message } from "./message";
 
 export function ForgesSettings({
@@ -156,6 +157,14 @@ export function ForgesSettings({
                           <option value="native">Native HTTPS</option>
                           <option value="cli">{forge.name} CLI</option>
                         </select>
+                      )}
+                      {forge.id === "gitlab" && !forge.file && source.gitLabTokens && (
+                        <GitLabToken
+                          host={host}
+                          api={source.gitLabTokens}
+                          refresh={readiness?.report}
+                          disabled={busy}
+                        />
                       )}
                       <button
                         type="button"

@@ -52,23 +52,25 @@ status. GitHub may also receive a validated App slug and an ETag for an App
 lookup. With native GitLab tracking, Foom connects directly to `gitlab.com` or
 the exact user-assigned self-managed host. GitLab receives the same categories
 of request data with a project path, branch names and merge request IIDs. Foom
-may send an ETag for a numeric merge request lookup. Foom reads the GitLab
-access token from the exact host entry in one private glab config snapshot per
-request, after resolving its path anew. Native requests require an unambiguous
-config with no glab routing overrides or repository-local glab config.
-Foom never writes glab configuration or sends its refresh token. Requests contain no terminal content, local checkout paths, prompts,
-model output or diffs.
+may send an ETag for a numeric merge request lookup. You enter a personal
+access token scoped only to `read_api` in Settings → Forges. On save, the
+assigned host receives the token in an Authorization header for one GET to
+`/api/v4/personal_access_tokens/self`. Foom uses a dedicated GitLab credential
+so glab's login, environment and routing rules cannot affect native requests.
+Requests contain no terminal content, local paths, prompts, model output or
+diffs.
 
-The borrowed credential is held only in main-process memory for native
-requests and credential-reflection checks on CLI results for the same host.
-GitLab still reads a fresh credential for each native request. Foom excludes
-the borrowed credential from command arguments, environment variables,
-logs, traces, IPC, agents, control responses and saved data. HTTP 401/403, host
-assignment or forge settings changes, sleep, screen lock and quit discard it.
-Auto can fall back to the existing CLI, and Settings → Forges can select CLI
-for a host. Registered remote checkout batches use the CLI. All forge operations
-are read-only. See the transport rules for [GitHub](../contracts/forge-tracking.md#native-github-transport-1432)
-and [GitLab](../contracts/forge-tracking.md#native-gitlab-transport-1457).
+Main stores the entered GitLab token as safeStorage ciphertext bound to its
+exact hostname in the private profile. Main decrypts it for requests or
+credential-reflection checks, with no plaintext cache. Settings receives
+presence and status only. The borrowed GitHub token remains in main-process
+memory. Both credentials are excluded from logs, argv, environment, traces,
+IPC replies, agents and forge observations. Sleep, screen lock and quit abort
+in-flight reads and clear borrowed credentials. GitLab records a rejected
+status after HTTP 401/403 until the user replaces the token. Auto uses glab
+when there is no saved GitLab token. GitHub Auto can fall back to its CLI.
+All forge operations are read-only. See [GitHub transport](../contracts/forge-tracking.md#native-github-transport-1432)
+and [GitLab transport](../contracts/forge-tracking.md#native-gitlab-transport-1457).
 
 ## Update requests (#603)
 
