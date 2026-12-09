@@ -178,10 +178,13 @@ test.skipIf(process.platform === "win32")(
       false,
       undefined,
     );
-    mock.attach.mockImplementation((_id: string, send: (token: string, data: string) => void) => {
-      send("token", "snapshot");
-      return Promise.resolve();
-    });
+    mock.attach.mockImplementation(
+      (_id: string, send: (token: string, data: string, blink?: boolean) => void) => {
+        send("token", "snapshot");
+        send("token", "", false);
+        return Promise.resolve();
+      },
+    );
     const commands = [
       { type: "attach", view: "v" },
       { type: "write", data: "input" },
@@ -195,8 +198,16 @@ test.skipIf(process.platform === "win32")(
     ] as const;
     let request = 1;
     for (const command of commands) c.send({ ...command, id: "one", request: ++request });
-    await c.wait(12);
-    expect(c.messages).toContainEqual(expect.objectContaining({ type: "data", data: "snapshot" }));
+    await c.wait(13);
+    expect(c.messages[2]).toMatchObject({ type: "data", token: "token", data: "snapshot" });
+    expect(c.messages[3]).toEqual({
+      type: "data",
+      id: "one",
+      view: "v",
+      token: "token",
+      data: "",
+      cursorBlink: false,
+    });
     expect(c.messages).toContainEqual(
       expect.objectContaining({ title: "shell", lines: ["screen"] }),
     );
@@ -212,10 +223,10 @@ test.skipIf(process.platform === "win32")(
     mock.exited("one", 3);
     await next.wait(3);
     next.send({ type: "attach", id: "one", request: 50, view: "new" });
-    await next.wait(6);
+    await next.wait(7);
     expect(next.messages).toContainEqual({ type: "exit", id: "one", code: 3 });
     next.send({ type: "kill", id: "one", request: 51 });
-    await next.wait(7);
+    await next.wait(8);
     expect(mock.kill).toHaveBeenCalledWith("one");
   },
 );

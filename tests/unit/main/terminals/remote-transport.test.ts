@@ -256,6 +256,63 @@ test("older remote daemons never receive cursor preferences on the wire", async 
   ).toBe(false);
 });
 
+test("legacy attach, hide/show and reconnect use saved blink without replacing application cursor overrides", async () => {
+  const cursor = { cursorStyle: "bar", cursorBlink: false } as const;
+  transport.postMessage({ ...create, cursor });
+  await Promise.resolve();
+  child.greet();
+  child.message({ type: "open-result", request: 1, id: "one", state: "live" });
+  const snapshot = "\x1bcprompt$ \x1b[?12h\x1b[0 q";
+  const preferred = "\x1bcprompt$ \x1b[?12l\x1b[0 q";
+  transport.postMessage({ type: "attach", id: "one", request: 2, view: "v" });
+  const data = { type: "data", id: "one", view: "v", token: "first", data: snapshot } as const;
+  child.message(data);
+  expect(events.at(-1)).toEqual({ ...data, data: preferred });
+  transport.postMessage({
+    type: "cursor",
+    id: "one",
+    request: 8,
+    cursor: { ...cursor, cursorBlink: true },
+  });
+  expect(events.at(-2)).toEqual({ ...data, data: "", cursorBlink: true });
+  transport.postMessage({ type: "cursor", id: "one", request: 9, cursor });
+  expect(events.at(-2)).toEqual({ ...data, data: "", cursorBlink: false });
+  child.message(data);
+  expect(events.at(-1)).toEqual(data);
+  transport.postMessage({ type: "detach", id: "one", request: 3 });
+  transport.postMessage({ type: "attach", id: "one", request: 4, view: "v2" });
+  const explicit = {
+    ...data,
+    view: "v2",
+    token: "second",
+    data: "\x1bcapp\x1b[?25h\x1b[?12h\x1b[5 q",
+  };
+  child.message(explicit);
+  expect(events.at(-1)).toEqual({ ...explicit, data: "\x1bcapp\x1b[?25h\x1b[?12l\x1b[5 q" });
+  child.emit("close");
+  const replacement = new Child();
+  mock.spawn.mockReturnValue(replacement);
+  await vi.advanceTimersByTimeAsync(1000);
+  replacement.greet();
+  replacement.message({
+    type: "open-result",
+    request: requestOf(replacement, "open"),
+    id: "one",
+    state: "live",
+  });
+  expect(replacement.messages).toContainEqual(
+    expect.objectContaining({ type: "attach", view: "v2" }),
+  );
+  const restored = {
+    ...data,
+    view: "v2",
+    token: "third",
+    data: "\x1bcprompt$ \x1b[?25h\x1b[?12h\x1b[0 q",
+  };
+  replacement.message(restored);
+  expect(events.at(-1)).toEqual({ ...restored, data: "\x1bcprompt$ \x1b[?25h\x1b[?12l\x1b[0 q" });
+});
+
 test("image paste status separates a reconnecting session from a daemon without an upload grant", async () => {
   transport.postMessage(create);
   await Promise.resolve();

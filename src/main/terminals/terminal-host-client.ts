@@ -62,7 +62,7 @@ type Session = {
   settingsRecipe: boolean;
   removal?: Promise<void>;
   view?: string;
-  send?: (token: string, data: string) => void;
+  send?: (token: string, data: string, cursorBlink?: boolean) => void;
 };
 
 /** Main owns capabilities; the utility process owns PTYs and parses their output. */
@@ -288,7 +288,12 @@ export class TerminalHostClient {
     } else if (message.type === "quiet") {
       if (session?.alive) this.events.onQuiet?.(message.id);
     } else if (message.type === "data") {
-      if (session?.view === message.view) session.send?.(message.token, message.data);
+      if (session?.view === message.view)
+        session.send?.(
+          message.token,
+          message.data,
+          ...(message.cursorBlink === undefined ? [] : [message.cursorBlink]),
+        );
     } else if (message.type === "exit") {
       if (!session?.alive) return;
       session.alive = false;
@@ -491,7 +496,7 @@ export class TerminalHostClient {
     return id;
   }
 
-  async attach(id: string, send: (token: string, data: string) => void): Promise<void> {
+  async attach(id: string, send: NonNullable<Session["send"]>): Promise<void> {
     if (this.remotes.has(id)) return this.remotes.get(id)?.attach(id, send);
     const session = this.sessions.get(id);
     if (!session?.available || !this.child) throw new Error("Terminal host unavailable");

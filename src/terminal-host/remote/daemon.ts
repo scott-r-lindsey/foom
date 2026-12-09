@@ -1125,11 +1125,18 @@ export function serveHost(
           let replay = Promise.resolve();
           await manager.attach(
             message.id,
-            (token, data) => {
+            (token, data, cursorBlink) => {
               if (sessions.get(message.id)?.connection === socket) {
                 const sent = send(
                   socket,
-                  { type: "data", id: message.id, view: message.view, token, data },
+                  {
+                    type: "data",
+                    id: message.id,
+                    view: message.view,
+                    token,
+                    data,
+                    ...(cursorBlink === undefined ? {} : { cursorBlink }),
+                  },
                   snapshot,
                 );
                 if (snapshot) replay = sent;

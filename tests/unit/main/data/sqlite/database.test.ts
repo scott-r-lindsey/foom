@@ -973,6 +973,68 @@ test("settings importer quarantines invalid consent, retired secrets and unappro
   );
 });
 
+test("cursor settings migration upgrades a prepared profile and imports both JSON preferences", async () => {
+  const { importProfileSettings } = await import("../../../../../src/main/data-import/settings");
+  const profile = await mkdtemp(join(tmpdir(), "foom-sqlite-cursor-upgrade-"));
+  roots.push(profile);
+  const directory = await privateFiles.privateDirectory(profile, "data");
+  const file = join(directory, "profile.sqlite");
+  await (await privateFiles.createPrivateFile(file)).close();
+  const migrations = join(process.cwd(), "src/main/data/sqlite/migrations");
+  const old = (await readdir(migrations))
+    .sort()
+    .filter((name) => name <= "20261122063752_board_questions");
+  const scripts = await Promise.all(
+    old.map((name) => readFile(join(migrations, name, "migration.sql"), "utf8")),
+  );
+  inspect(file, (raw) => {
+    raw.exec("CREATE TABLE _schema (version INTEGER PRIMARY KEY, digest TEXT NOT NULL) STRICT");
+    for (const [index, script] of scripts.entries()) {
+      raw.exec(script);
+      raw
+        .prepare("INSERT INTO _schema VALUES (?, ?)")
+        .run(index + 1, createHash("sha256").update(script).digest("hex"));
+    }
+    raw.exec(`PRAGMA user_version=${String(scripts.length)}`);
+    raw.exec("INSERT INTO profile_settings VALUES ('terminalClipboardWrites','true')");
+    expect(() => {
+      raw.exec("INSERT INTO profile_settings VALUES ('terminalCursorBlink','false')");
+    }).toThrow(/CHECK/u);
+  });
+
+  const original = JSON.stringify({
+    version: 2,
+    settings: {
+      terminalCursorStyle: "underline",
+      terminalCursorBlink: false,
+    },
+  });
+  await writeFile(join(profile, "settings.json"), original, { mode: 0o600 });
+  const db = await ProfileDatabase.open(profile, undefined, encryptedFixture());
+  connections.push(db);
+  const result = await importProfileSettings(db, profile);
+  expect(result.value.report).toContain('"quarantined":0');
+  expect(await readFile(join(profile, "settings.json"), "utf8")).toBe(original);
+  inspect(file, (raw) => {
+    expect(raw.prepare("SELECT * FROM profile_settings ORDER BY key").all()).toEqual([
+      { key: "terminalClipboardWrites", value: "true" },
+      { key: "terminalCursorBlink", value: "false" },
+      { key: "terminalCursorStyle", value: '"underline"' },
+    ]);
+    expect(() => {
+      raw.exec("UPDATE profile_settings SET value='0' WHERE key='terminalCursorBlink'");
+    }).toThrow(/CHECK/u);
+    expect(() => {
+      raw.exec("UPDATE profile_settings SET value='null' WHERE key='terminalCursorStyle'");
+    }).toThrow(/CHECK/u);
+    expect(
+      raw
+        .prepare("SELECT COUNT(*) AS count FROM _changes WHERE table_name='profile_settings'")
+        .get()?.["count"],
+    ).toBe(3);
+  });
+});
+
 test("settings migration upgrades an existing first-group database without losing rows", async () => {
   const { db, file, profile } = await fixture();
   await executeDataCommand(db, {

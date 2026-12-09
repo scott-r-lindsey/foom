@@ -80,8 +80,15 @@ port.on("message", (event: { data: unknown }) => {
         case "attach":
           await manager.attach(
             id,
-            (token, data) => {
-              send({ type: "data", id, view: message.view, token, data });
+            (token, data, cursorBlink) => {
+              send({
+                type: "data",
+                id,
+                view: message.view,
+                token,
+                data,
+                ...(cursorBlink === undefined ? {} : { cursorBlink }),
+              });
             },
             true,
           );

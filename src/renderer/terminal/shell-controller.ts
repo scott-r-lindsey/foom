@@ -207,6 +207,7 @@ export function createShell(
   container.addEventListener("paste", clipboardPaste, true);
   let parsedFrame = false;
   let frameGeneration = 0;
+  let attachmentToken: string | undefined;
   const frame = terminal.onRender(() => {
     if (!attached || !parsedFrame || view.firstFrame) return;
     view.firstFrame = true;
@@ -219,6 +220,7 @@ export function createShell(
   const visibility = (visible: boolean) => {
     if (!visible) {
       ++frameGeneration;
+      attachmentToken = undefined;
       parsedFrame = false;
       view.attaching = false;
     }
@@ -285,8 +287,17 @@ export function createShell(
       if (selected) suspended = { id, request };
     }
   });
-  const offData = window.desktop.onData((id, token, data) => {
+  const offData = window.desktop.onData((id, token, data, cursorBlinkUpdate) => {
     if (id !== activeId || !attached) return;
+    if (cursorBlinkUpdate !== undefined) {
+      if (token !== attachmentToken) return;
+      terminal.write("", () => {
+        if (!isDisposed() && token === attachmentToken && !exited)
+          terminal.options.cursorBlink = cursorBlinkUpdate;
+      });
+      return;
+    }
+    attachmentToken = token;
     // A restored snapshot may show the cursor again; keep exited screens read-only.
     const current = frameGeneration;
     terminal.write(exited ? `${data}\x1b[?25l` : data, () => {
@@ -411,7 +422,12 @@ export function createShell(
     terminal.options.cursorStyle = state.settings.terminalCursorStyle;
     if (cursorBlink !== state.settings.terminalCursorBlink) {
       cursorBlink = state.settings.terminalCursorBlink;
-      terminal.options.cursorBlink = !exited && cursorBlink;
+      const next = cursorBlink;
+      // Attached views receive the blink change in their ordered output stream.
+      if (attachmentToken === undefined)
+        terminal.write("", () => {
+          if (!isDisposed()) terminal.options.cursorBlink = !exited && next;
+        });
     }
     applyFont(state.settings.terminalFontSize, state.settings.terminalFont);
     applyTheme(selectedTheme(state));

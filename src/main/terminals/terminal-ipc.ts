@@ -251,9 +251,9 @@ export function attachTerminal(
         leases.set(id, new AbortController());
         attached.set(id, event.sender);
         try {
-          await manager.attach(id, (token, data) => {
+          await manager.attach(id, (token, data, ...options) => {
             if (attached.get(id) === event.sender && windows.has(event.sender))
-              event.sender.send("terminal:data", id, token, data);
+              event.sender.send("terminal:data", id, token, data, ...options);
           });
         } catch (error) {
           // A refresh replaces an existing snapshot, not its capability. Retain

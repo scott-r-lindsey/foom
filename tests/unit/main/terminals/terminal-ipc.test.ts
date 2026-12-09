@@ -1219,11 +1219,21 @@ test("the headless host applies cursor preferences to startup, live output and e
   const data = vi.fn();
   await manager.attach(id, data);
   expect(data.mock.calls[0]?.[1]).toContain("\x1b[?12l");
+  const first = "\x1b[3";
+  const second = "1mcolored";
+  output(first);
   manager.setCursor(id, { cursorStyle: "underline", cursorBlink: true });
+  output(second);
   output("\x1bP$q q\x1b\\");
   await manager.tail(id, 1);
   expect(pty().write).toHaveBeenLastCalledWith("\x1bP1$r3 q\x1b\\");
-  expect(data).toHaveBeenCalledWith(expect.any(String), "\x1b[?12h");
+  const token: unknown = data.mock.calls[0]?.[0];
+  expect(data.mock.calls.slice(1, 4)).toEqual([
+    [token, first],
+    [token, "", true],
+    [token, second],
+  ]);
+  expect(await manager.tail(id, 1)).toEqual(["colored"]);
   exitPty(0);
   manager.setCursor(id, { cursorStyle: "block", cursorBlink: true });
   const replay = vi.fn();

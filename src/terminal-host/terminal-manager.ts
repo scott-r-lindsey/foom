@@ -18,7 +18,10 @@ import { Terminal } from "@xterm/headless";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import type { TerminalTelemetry, TerminalSpec } from "../shared/desktop";
 
-type View = { token: string; send: (token: string, data: string) => void };
+type View = {
+  token: string;
+  send: (token: string, data: string, cursorBlink?: boolean) => void;
+};
 type Session = {
   evidence: AgentEvidence;
   evidenceChanged: boolean;
@@ -337,8 +340,8 @@ export class TerminalManager {
       session.screen.options.cursorStyle = cursor.cursorStyle;
       if (!session.exited && cursor.cursorBlink !== session.cursor.cursorBlink) {
         session.screen.options.cursorBlink = cursor.cursorBlink;
-        // Keep the renderer ordered with snapshots already in flight.
-        this.deliver(session, cursor.cursorBlink ? "\x1b[?12h" : "\x1b[?12l");
+        // Order the option with output without inserting bytes into a partial escape sequence.
+        session.view?.send(session.view.token, "", cursor.cursorBlink);
       }
       session.cursor = cursor;
     });

@@ -2817,8 +2817,17 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
     };
   },
   onData(callback) {
-    const listener = (_event: IpcRendererEvent, id: unknown, token: unknown, data: unknown) => {
-      if (nonempty(id) && nonempty(token) && typeof data === "string") callback(id, token, data);
+    const listener = (
+      _event: IpcRendererEvent,
+      id: unknown,
+      token: unknown,
+      data: unknown,
+      cursorBlink?: unknown,
+    ) => {
+      if (!nonempty(id) || !nonempty(token) || typeof data !== "string") return;
+      if (cursorBlink === undefined) callback(id, token, data);
+      else if (data === "" && typeof cursorBlink === "boolean")
+        callback(id, token, data, cursorBlink);
     };
     ipcRenderer.on("terminal:data", listener);
     return () => {

@@ -45,5 +45,5 @@ export type HostResponse =
       rows?: number;
     }
   | { type: "error"; request: number; id: string }
-  | { type: "data"; id: string; view: string; token: string; data: string }
+  | { type: "data"; id: string; view: string; token: string; data: string; cursorBlink?: boolean }
   | { type: "exit"; id: string; code: number };

@@ -135,7 +135,13 @@ export function hostResponse(value: unknown): value is HostResponse {
     case "error":
       return integer(value["request"], 1, Number.MAX_SAFE_INTEGER);
     case "data":
-      return text(value["view"]) && text(value["token"]) && typeof value["data"] === "string";
+      return (
+        text(value["view"]) &&
+        text(value["token"]) &&
+        typeof value["data"] === "string" &&
+        (value["cursorBlink"] === undefined ||
+          (value["data"] === "" && typeof value["cursorBlink"] === "boolean"))
+      );
     case "exit":
       return integer(value["code"], -2147483648, 4294967295);
     default:

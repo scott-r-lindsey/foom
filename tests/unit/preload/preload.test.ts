@@ -119,10 +119,16 @@ test("strips event objects, validates events, and removes listeners", async () =
   const dataHandler = mock.on.mock.calls[0]?.[1];
   const exitHandler = mock.on.mock.calls[1]?.[1];
   dataHandler?.({}, "one", "view", "hello");
+  dataHandler?.({}, "one", "view", "", false);
+  dataHandler?.({}, "one", "view", "hello", true);
+  dataHandler?.({}, "one", "view", "", "false");
   dataHandler?.({}, null);
   exitHandler?.({}, "one", 0);
   exitHandler?.({}, "bad");
-  expect(data.mock.calls).toEqual([["one", "view", "hello"]]);
+  expect(data.mock.calls).toEqual([
+    ["one", "view", "hello"],
+    ["one", "view", "", false],
+  ]);
   expect(exit.mock.calls).toEqual([["one", 0]]);
   offData();
   offExit();

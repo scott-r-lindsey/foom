@@ -50,7 +50,15 @@ A daemon advertising `terminalCursor: 1` accepts a validated `cursor` pair
 (`cursorStyle` and `cursorBlink`) on open, agent open and terminal-scoped cursor
 updates. The hub sends the current pair again on reconnect and reattach so
 disconnected changes reach the retained screen. Repeating a preference preserves
-the application's blink mode. Compatible older daemons continue using their
-original headless cursor defaults until upgraded.
+the application's blink mode. Live blink changes go to the view as a typed
+option tagged with the current attachment token, ordered with snapshots and
+PTY writes. Option messages carry no PTY bytes.
+
+Compatible older daemons keep their original headless cursor defaults. For each
+legacy attachment and reconnect, the hub reconciles the serializer's trailing
+DEC mode 12 default with the saved desktop preference. It preserves an explicit
+steady mode, any DECSCUSR application override and all subsequent PTY output.
+Legacy snapshots encode an explicit DECSET 12 identically to their blinking
+default. That encoding follows the saved desktop preference on replay.
 
 See [terminal ownership and reconnection](../areas/terminals.md#remote-shell-spike-754).

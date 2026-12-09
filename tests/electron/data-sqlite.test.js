@@ -135,6 +135,8 @@ test("data SQLite: profile settings and consent import preserve JSON and publish
       version: 2,
       settings: {
         terminalClipboardWrites: false,
+        terminalCursorStyle: "underline",
+        terminalCursorBlink: false,
         agentBypassAcknowledged: { "custom-agent": true },
       },
     });
@@ -167,6 +169,11 @@ test("data SQLite: profile settings and consent import preserve JSON and publish
       try {
         return {
           pushed,
+          cursor: connection
+            .prepare(
+              "SELECT value FROM profile_settings WHERE key IN ('terminalCursorStyle','terminalCursorBlink') ORDER BY key",
+            )
+            .all(),
           consent: connection.prepare("SELECT identity FROM agent_consents").get().identity,
           unchanged: (await fs.readFile(path.join(profile, "settings.json"), "utf8")) === original,
         };
@@ -179,6 +186,7 @@ test("data SQLite: profile settings and consent import preserve JSON and publish
   }, path.resolve("build/main/data/sqlite/database.js"));
   assert.equal(result.unchanged, true);
   assert.equal(result.consent, null);
+  assert.deepEqual(result.cursor, [{ value: "false" }, { value: '"underline"' }]);
   assert.deepEqual(
     result.pushed.map((row) => row.value),
     ["false", "true", "true"],

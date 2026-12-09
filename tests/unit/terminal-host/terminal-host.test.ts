@@ -82,9 +82,12 @@ test("dispatches validated terminal operations and reports events with IDs", asy
   const cursor = { cursorStyle: "bar", cursorBlink: false };
   await message({ type: "create", id: "one", request: 1, spec, cursor });
   expect(mock.create).toHaveBeenCalledWith(spec, "one", undefined, cursor);
-  mock.attach.mockImplementation((_id: string, send: (token: string, data: string) => void) => {
-    send("view", "snapshot");
-  });
+  mock.attach.mockImplementation(
+    (_id: string, send: (token: string, data: string, blink?: boolean) => void) => {
+      send("view", "snapshot");
+      send("view", "", false);
+    },
+  );
   mock.tail.mockResolvedValue(["tail"]);
   for (const operation of [
     { type: "attach", view: "view" },
@@ -111,6 +114,14 @@ test("dispatches validated terminal operations and reports events with IDs", asy
     id: "one",
     token: "view",
     data: "snapshot",
+  });
+  expect(port.postMessage).toHaveBeenCalledWith({
+    type: "data",
+    view: "view",
+    id: "one",
+    token: "view",
+    data: "",
+    cursorBlink: false,
   });
   expect(port.postMessage).toHaveBeenCalledWith({
     type: "result",

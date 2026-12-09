@@ -52,6 +52,21 @@ test("validates every request shape, dimensions, arguments and bounded values", 
   expect(hostRequest({ ...base, type: "tail", lines: 40 })).toBe(true);
   expect(hostRequest({ ...base, type: "tail", lines: 10001 })).toBe(false);
 });
+test("cursor blink updates carry no PTY bytes and require an attachment token", () => {
+  const update = {
+    type: "data",
+    id: "one",
+    view: "view",
+    token: "token",
+    data: "",
+    cursorBlink: false,
+  };
+  expect(hostResponse(update)).toBe(true);
+  expect(hostResponse({ ...update, data: "\x1b[" })).toBe(false);
+  expect(hostResponse({ ...update, token: "" })).toBe(false);
+  expect(hostResponse({ ...update, cursorBlink: "false" })).toBe(false);
+});
+
 test("rejects malformed host replies and events before main uses them", () => {
   for (const value of [
     null,
