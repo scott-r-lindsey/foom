@@ -14,7 +14,9 @@ export function greenbar(w, h, kind, colors, random) {
   const edges = kind === "sidebar" ? [1] : [1, -1];
   for (const edge of edges) {
     const x = (edge === 1 ? 0 : w) + edge * 11;
-    const perforation = x + edge * 11;
+    // At 2× raster scale the stroke ends 9px before the 48px CSS slice.
+    // This paper gutter keeps resampling from pulling ink into the stretched center.
+    const perforation = x + edge * 8;
     const radius = decimal(3.5 + random() * 0.4);
     drawing += `<path d="M${perforation},0v${h}" stroke="${perforationInk}" stroke-dasharray="2 4"/>`;
     for (let y = feed / 2; y < h; y += feed) {
