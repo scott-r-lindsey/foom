@@ -167,39 +167,45 @@ test("nightly reports dev-only advisories and rejects explicit and omitted produ
   finding(report).findings[0].paths.push(".>runtime>picomatch");
   assert.throws(() => verify(), /production advisory in pnpm lockfile/);
 
-  delete lock.snapshots["runtime@1.0.0"];
-  writeLock();
-  assert.throws(() => verify(), /incomplete production dependency graph/);
+  for (const entries of [lock.packages, lock.snapshots]) {
+    const runtimeEntry = entries["runtime@1.0.0"];
+    delete entries["runtime@1.0.0"];
+    writeLock();
+    assert.throws(() => verify(), /missing production package or snapshot in pnpm lockfile/);
+    entries["runtime@1.0.0"] = runtimeEntry;
+  }
 });
 
-test("nightly fails closed on bundled production dependencies without child snapshots", (t) => {
+test("nightly blocks production bundles whose transitive contents may be absent from the lockfile", (t) => {
   const root = mkdtempSync(join(tmpdir(), "audit-bundle-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const report = structuredClone(all);
   const advisory = finding(report);
-  advisory.module_name = "example-lib";
+  advisory.module_name = "dep-x";
   advisory.vulnerable_versions = "<2.0.0";
-  advisory.findings = [{ version: "1.0.0", paths: [".>example-lib"] }];
+  advisory.findings = [{ version: "1.0.0", paths: [".>dep-x"] }];
   const direct = { specifier: "1.0.0", version: "1.0.0" };
   const lock = {
     lockfileVersion: "9.0",
     importers: {
-      ".": { dependencies: { runtime: direct }, devDependencies: { "example-lib": direct } },
+      ".": { dependencies: { runtime: direct }, devDependencies: { "dep-x": direct } },
     },
-    packages: { "runtime@1.0.0": {}, "example-lib@1.0.0": {} },
-    snapshots: { "runtime@1.0.0": {}, "example-lib@1.0.0": {} },
+    packages: { "runtime@1.0.0": {}, "dep-x@1.0.0": {} },
+    snapshots: { "runtime@1.0.0": {}, "dep-x@1.0.0": {} },
   };
-  const verify = () => {
+  const verify = (full = report) => {
     writeFileSync(join(root, "pnpm-lock.yaml"), JSON.stringify(lock));
-    return validateAudit(report, prod, [], now, pathToFileURL(join(root, "package.json")), true);
+    return validateAudit(full, prod, [], now, pathToFileURL(join(root, "package.json")), true);
   };
   assert.equal(verify().length, 1);
 
-  // The only snapshot for example-lib comes from the dev graph. The bundled
-  // copy in runtime's tarball has no production dependency edge.
+  // Runtime bundles example-lib, which can carry dep-x inside the tarball.
+  // The audit reports only the separate dev installation of dep-x.
   lock.snapshots["runtime@1.0.0"].bundledDependencies = ["example-lib"];
-  assert.throws(verify, /production advisory in bundled dependency/);
-  lock.snapshots["runtime@1.0.0"].bundledDependencies = ["other-lib"];
+  const bundleError = { message: "Audit failed: unverified production dependency bundle" };
+  assert.throws(verify, bundleError);
+  assert.throws(() => verify(prod), bundleError);
+  lock.snapshots["runtime@1.0.0"].bundledDependencies = [];
   assert.equal(verify().length, 1);
   lock.snapshots["runtime@1.0.0"].bundledDependencies = false;
   assert.equal(verify().length, 1);
@@ -208,14 +214,17 @@ test("nightly fails closed on bundled production dependencies without child snap
   lock.snapshots["nested@1.0.0"] = {};
   const nested = { bundledDependencies: ["example-lib"] };
   lock.packages["nested@1.0.0"] = nested;
-  assert.throws(verify, /production advisory in bundled dependency/);
+  assert.throws(verify, bundleError);
   for (const contents of [true, null, "example-lib", [null]]) {
     nested.bundledDependencies = contents;
-    assert.throws(verify, /unverified production dependency bundle/);
+    assert.throws(verify, bundleError);
   }
   delete nested.bundledDependencies;
-  nested.bundleDependencies = true;
-  assert.throws(verify, /unverified production dependency bundle/);
+  lock.importers["."].bundleDependencies = true;
+  assert.throws(verify, bundleError);
+  delete lock.importers["."].bundleDependencies;
+  lock.packages["dep-x@1.0.0"].bundledDependencies = true;
+  assert.equal(verify().length, 1);
 });
 
 test("nightly fails closed on invalid reports, paths, ranges, and exceptions", (t) => {

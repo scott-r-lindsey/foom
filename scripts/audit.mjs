@@ -240,12 +240,16 @@ function dependencyGraph(lock, includeDev = true) {
           : separator < 0
             ? `${alias}@${resolved}`
             : resolved;
+      const packageEntry = lock.packages[`${name}@${version}`];
+      const childSnapshot = lock.snapshots[child];
+      if (!includeDev && (!object(packageEntry) || !object(childSnapshot)))
+        fail("Audit failed: missing production package or snapshot in pnpm lockfile.");
       const valid =
         packageName(alias) &&
         packageName(name) &&
         semver.valid(version) !== null &&
-        object(lock.packages[`${name}@${version}`]) &&
-        object(lock.snapshots[child]);
+        object(packageEntry) &&
+        object(childSnapshot);
       const optional = Object.hasOwn(snapshot.optionalDependencies ?? {}, alias);
       // Retain incomplete resolutions so reported paths and affected
       // descendants still require complete lockfile evidence.
@@ -456,10 +460,8 @@ export function validateAudit(
     fail("Audit failed: unexcepted advisory.");
 }
 
-function productionBundleNames(lock, edges) {
-  const names = new Set();
-  // Bundled copies can ship inside the parent tarball without their own
-  // snapshot. Their versions cannot be inferred from other resolved copies.
+function checkProductionBundles(lock, edges) {
+  // Bundles can ship transitive dependencies that have no lockfile entry.
   const metadata = [
     lock.importers["."],
     ...edges.flatMap(({ name, version, key }) => [
@@ -471,23 +473,21 @@ function productionBundleNames(lock, edges) {
     for (const field of ["bundledDependencies", "bundleDependencies"]) {
       if (!Object.hasOwn(entry, field) || entry[field] === false) continue;
       const bundled = entry[field];
-      if (!Array.isArray(bundled) || !bundled.every(packageName))
-        fail("Audit failed: unverified production dependency bundle.");
-      for (const name of bundled) names.add(name);
+      if (!Array.isArray(bundled) || bundled.length !== 0)
+        fail("Audit failed: unverified production dependency bundle");
     }
   }
-  return names;
 }
 
 function classifyDevelopment(all, production, lock, graph, rootManifest) {
   if (production.length > 0) fail("Audit failed: production advisory.");
-  if (all.length === 0) return [];
   lock ??= readLockfile(rootManifest);
-  graph ??= dependencyGraph(lock);
   const productionEdges = [...dependencyGraph(lock, false).values()].flatMap((node) => node.edges);
   if (productionEdges.some((edge) => !edge.valid))
     fail("Audit failed: incomplete production dependency graph.");
-  const bundledNames = productionBundleNames(lock, productionEdges);
+  checkProductionBundles(lock, productionEdges);
+  if (all.length === 0) return [];
+  graph ??= dependencyGraph(lock);
 
   const rows = reportRows(
     all.map((entry) => ({
@@ -503,7 +503,6 @@ function classifyDevelopment(all, production, lock, graph, rootManifest) {
     const affected = (version) =>
       semver.satisfies(version, vulnerable, { includePrerelease: true });
     if (!range(vulnerable)) fail("Audit failed: invalid advisory range.");
-    if (bundledNames.has(name)) fail("Audit failed: production advisory in bundled dependency.");
     if (productionEdges.some((edge) => edge.name === name && affected(edge.version)))
       fail("Audit failed: production advisory in pnpm lockfile.");
 

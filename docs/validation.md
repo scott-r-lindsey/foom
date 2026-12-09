@@ -42,11 +42,11 @@ publication also fail on every unexcepted development advisory.
 Scheduled runs and manual runs on `main` with `publish_nightly` enabled require a
 clean production audit and valid exception records. Static checks verify the
 reported development paths and check every production path in the lockfile,
-including optional dependencies and paths omitted from the full report. A
-named production bundle blocks advisories for that package because the bundled
-version may differ from the lockfile version. A production bundle with unknown
-contents blocks classification of any advisory. A production path or an
-unresolved classification fails the Quality gate and blocks signing and publication.
+including optional dependencies and paths omitted from the full report. Any
+non-empty production bundle declaration blocks the nightly audit because the
+bundle can contain transitive dependencies absent from the lockfile. A
+production path or an unresolved classification fails the Quality gate and
+blocks signing and publication.
 
 Verified development-only findings appear in the static checks summary with
 GHSA IDs, packages, vulnerable ranges and dependency paths. A separate job
