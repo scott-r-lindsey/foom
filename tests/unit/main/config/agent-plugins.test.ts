@@ -26,21 +26,12 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "foom-config-plugins-"));
   roots.push(root);
   const folder = join(root, "config");
-  const digests = new Map<string, string>();
-  const baseline = {
-    get: (file: string) => digests.get(file) ?? null,
-    set: (file: string, value: string | null) => {
-      if (value === null) digests.delete(file);
-      else digests.set(file, value);
-      return Promise.resolve();
-    },
-  };
   const dependencies = {
     root: folder,
     defaults: configPart(DEFAULT_SETTINGS),
     apply: vi.fn((_values: ConfigSettings) => undefined),
     baseline: { get: () => null, set: () => Promise.resolve() },
-    themeBaseline: baseline,
+    themeBaseline: { get: () => null, set: () => Promise.resolve() },
     applyPlugins: replaceConfigProviders,
     watch: () => ({ close: () => undefined }),
   };

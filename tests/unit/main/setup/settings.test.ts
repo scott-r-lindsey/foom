@@ -701,7 +701,10 @@ test("attaching Foom config moves agent-editable values out of the profile exact
     jsonDigest: "b".repeat(64),
     sources: { board: "c".repeat(64) },
   };
-  const paletteApproval = { paletteDigest: "d".repeat(64) };
+  const paletteApproval = {
+    paletteDigest: "d".repeat(64),
+    attentionConflicts: { "colors:attention~ink": 0, "sidebar:gradient[2]~attention": 24.6 },
+  };
   await reopened.setConfigBaseline("a".repeat(64), '{"kind":"settings"}', {
     file: "themes/art",
     digest: paletteApproval,
@@ -716,7 +719,13 @@ test("attaching Foom config moves agent-editable values out of the profile exact
         "themes/ok": "c".repeat(64),
         "themes/art": bitmapApproval,
         "themes/bad-palette": { paletteDigest: "not-a-hash" },
-        "themes/extra-palette": { ...paletteApproval, extra: true },
+        "themes/extra-palette": { paletteDigest: paletteApproval.paletteDigest, extra: true },
+        "themes/bad-conflicts": { ...paletteApproval, attentionConflicts: [] },
+        "themes/bad-conflict-key": { ...paletteApproval, attentionConflicts: { ink: 20 } },
+        "themes/bad-distance": {
+          ...paletteApproval,
+          attentionConflicts: { "colors:attention~ink": 40 },
+        },
         "themes/bad-assets": { ...bitmapApproval, sources: { sidebar: "not-a-hash" } },
         "themes/bad-slot": { ...bitmapApproval, sources: { terminal: "a".repeat(64) } },
         "themes/old-bitmap": {
@@ -735,6 +744,9 @@ test("attaching Foom config moves agent-editable values out of the profile exact
   expect(filtered.themeDigest("themes/art")).toBe(bitmapApproval.jsonDigest);
   expect(filtered.themeDigest("themes/bad-palette")).toBeNull();
   expect(filtered.themeDigest("themes/extra-palette")).toBeNull();
+  expect(filtered.themeDigest("themes/bad-conflicts")).toBeNull();
+  expect(filtered.themeDigest("themes/bad-conflict-key")).toBeNull();
+  expect(filtered.themeDigest("themes/bad-distance")).toBeNull();
   expect(filtered.themeDigest("themes/bad-assets")).toBeNull();
   expect(filtered.themeDigest("themes/bad-slot")).toBeNull();
   expect(filtered.themeDigest("themes/old-bitmap")).toBeNull();
@@ -1524,4 +1536,32 @@ test("legacy flat approvals leave room for folder approvals when a profile reope
   expect(reopened.themeDigest("themes/sky")).toEqual(approved);
   expect(reopened.themeDigest("themes/existing")).toEqual(existing);
   expect(reopened.themeDigest("themes/old-0.json")).toBeNull();
+});
+
+test("new explicit theme approvals evict the oldest at the profile limit", async () => {
+  const dir = await directory();
+  const original = { paletteDigest: "a".repeat(64) };
+  const themeDigests = Object.fromEntries(
+    Array.from({ length: 101 }, (_, index) => [`themes/old-${String(index)}`, original]),
+  );
+  await writeFile(
+    path.join(dir, "settings.json"),
+    JSON.stringify({ version: 2, settings: {}, themeDigests }),
+  );
+  const store = await SettingsStore.open(dir);
+  expect(store.themeDigest("themes/old-0")).toBeNull();
+  expect(store.themeDigest("themes/old-1")).toEqual(original);
+  expect(store.themeDigest("themes/old-100")).toEqual(original);
+  const approved = { paletteDigest: "b".repeat(64) };
+  await store.setThemeDigest("themes/old-1", approved);
+  await store.setConfigBaseline("c".repeat(64), '{"kind":"settings"}', {
+    file: "themes/new",
+    digest: approved,
+  });
+  const reopened = await SettingsStore.open(dir);
+  expect(reopened.themeDigest("themes/old-1")).toEqual(approved);
+  expect(reopened.themeDigest("themes/old-2")).toBeNull();
+  expect(reopened.themeDigest("themes/old-3")).toEqual(original);
+  expect(reopened.themeDigest("themes/old-100")).toEqual(original);
+  expect(reopened.themeDigest("themes/new")).toEqual(approved);
 });

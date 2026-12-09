@@ -138,42 +138,44 @@ function palette(value: unknown, path: string, partial = false): Partial<Interfa
 }
 
 /** Colors within ΔE 40 of attention, as `role~other`. The paired attention ink shares its hue. */
-function attentionPartners(colors: InterfaceTheme["colors"]): string[] {
-  const partners: string[] = [];
+function attentionPartners(colors: InterfaceTheme["colors"]): Record<string, number> {
+  const partners: Record<string, number> = {};
   for (const other of colorNames) {
     const color = colors[other];
-    if (
-      !other.startsWith("attention") &&
-      color !== undefined &&
-      colorDistance(colors.attention, color) < 40
-    )
-      partners.push(`attention~${other}`);
+    if (other.startsWith("attention") || color === undefined) continue;
+    const distance = colorDistance(colors.attention, color);
+    if (distance < 40) partners[`attention~${other}`] = distance;
   }
-  for (const other of ["failed-ink", "accent"] as const)
-    if (colorDistance(colors["attention-ink"], colors[other]) < 40)
-      partners.push(`attention-ink~${other}`);
+  for (const other of ["failed-ink", "accent"] as const) {
+    const distance = colorDistance(colors["attention-ink"], colors[other]);
+    if (distance < 40) partners[`attention-ink~${other}`] = distance;
+  }
   return partners;
 }
 
 /**
- * Every pair that makes needs-you hard to tell apart, globally and per area. An area
- * lists only pairs the global palette doesn't already have, so adding an area that
- * inherits an approved pair is not new. The approval hold compares these sets.
+ * Distances for conflicting pairs globally and for areas with new or closer pairs.
+ * An area that inherits an approved pair introduces no additional conflict.
  */
-export function attentionConflicts(theme: InterfaceTheme): string[] {
+export function attentionConflicts(theme: InterfaceTheme): Record<string, number> {
   const global = attentionPartners(theme.colors);
-  const conflicts = global.map((partner) => `colors:${partner}`);
+  const conflicts: Record<string, number> = Object.fromEntries(
+    Object.entries(global).map(([pair, distance]) => [`colors:${pair}`, distance]),
+  );
   for (const area of interfaceAreas) {
     const colors = theme.areas?.[area];
     if (!colors) continue;
     const effective = { ...theme.colors, ...colors };
-    for (const partner of attentionPartners(effective))
-      if (!global.includes(partner)) conflicts.push(`${area}:${partner}`);
-    for (const [index, [stop]] of (colors.gradient?.stops ?? []).entries())
-      if (colorDistance(effective.attention, stop) < 40)
-        conflicts.push(`${area}:gradient[${String(index)}]~attention`);
-    if (colors.scrollbar && colorDistance(effective.attention, colors.scrollbar) < 40)
-      conflicts.push(`${area}:attention~scrollbar`);
+    for (const [pair, distance] of Object.entries(attentionPartners(effective)))
+      if (distance < (global[pair] ?? 40)) conflicts[`${area}:${pair}`] = distance;
+    for (const [index, [stop]] of (colors.gradient?.stops ?? []).entries()) {
+      const distance = colorDistance(effective.attention, stop);
+      if (distance < 40) conflicts[`${area}:gradient[${String(index)}]~attention`] = distance;
+    }
+    if (colors.scrollbar) {
+      const distance = colorDistance(effective.attention, colors.scrollbar);
+      if (distance < 40) conflicts[`${area}:attention~scrollbar`] = distance;
+    }
   }
   return conflicts;
 }
@@ -211,7 +213,7 @@ export function userThemeWarnings(theme: InterfaceTheme): ThemeDiagnostic[] {
     }
     if (colors.highlight !== undefined && colorDistance(colors.accent, colors.highlight) < 40)
       warn(`${path}.accent`, "color-distance");
-    for (const partner of attentionPartners(colors))
+    for (const partner of Object.keys(attentionPartners(colors)))
       warn(`${path}.${partner.split("~")[0] ?? "attention"}`, "attention-distinctness");
     for (const [a, b] of [
       ["failed", "accent"],

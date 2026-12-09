@@ -204,29 +204,10 @@ test("window size defaults to 60 percent and survives a normal quit and relaunch
   await quitAndWait(restored, () => restored.evaluate(({ app }) => app.quit()));
 });
 
-test("every interface theme applies live to native chrome and passes axe on board and Settings", {
-  timeout: deadline(55000),
-}, async (context) => {
+async function checkInterfaceThemes(context, choices, checkSystemDefault) {
   const app = await launchApp(context, { fixture: "running-shell" });
   const page = await boardPage(app);
   const settings = await openSettingsScreen(page, "appearance");
-  const choices = [
-    ["eclipse-light", "Eclipse Light", "light", "#f3f0fa"],
-    ["eclipse-dark", "Eclipse Dark", "dark", "#05040a"],
-    ["high-contrast", "High Contrast", "dark", "#000000"],
-    ["deep-field", "Deep Field", "dark", "#080f1e"],
-    ["moonlight", "Moonlight", "light", "#f5f7fc"],
-    ["graphite", "Graphite", "dark", "#18181b"],
-    ["midnight-indigo", "Midnight Indigo", "dark", "#101027"],
-    ["machinist", "Machinist", "dark", "#0e1114"],
-    ["risograph", "Risograph", "light", "#f1f1e8"],
-    ["sumi", "Sumi", "light", "#f3f3ef"],
-    ["greenbar", "Greenbar", "light", "#f8f9f5"],
-    ["contour", "Contour", "light", "#f1f2e6"],
-    ["vectorscope", "Vectorscope", "dark", "#060908"],
-    ["bathysphere", "Bathysphere", "dark", "#03161a"],
-    ["night-market", "Night Market", "dark", "#0b0714"],
-  ];
   for (const [id, name, base, background] of choices) {
     await chooseTheme(settings, name);
     await expect(
@@ -301,6 +282,7 @@ test("every interface theme applies live to native chrome and passes axe on boar
     );
     await assertAccessible(page);
   }
+  if (!checkSystemDefault) return;
   await chooseTheme(settings, "Default");
   await expect
     .poll(() => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource))
@@ -325,7 +307,47 @@ test("every interface theme applies live to native chrome and passes axe on boar
   });
   await assertAccessible(page);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-});
+}
+
+for (const { label, choices, checkSystemDefault } of [
+  {
+    label: "Eclipse, High Contrast, Deep Field and Moonlight",
+    checkSystemDefault: true,
+    choices: [
+      ["eclipse-light", "Eclipse Light", "light", "#f3f0fa"],
+      ["eclipse-dark", "Eclipse Dark", "dark", "#05040a"],
+      ["high-contrast", "High Contrast", "dark", "#000000"],
+      ["deep-field", "Deep Field", "dark", "#080f1e"],
+      ["moonlight", "Moonlight", "light", "#f5f7fc"],
+    ],
+  },
+  {
+    label: "Graphite, Midnight Indigo, Machinist, Risograph and Sumi",
+    choices: [
+      ["graphite", "Graphite", "dark", "#18181b"],
+      ["midnight-indigo", "Midnight Indigo", "dark", "#101027"],
+      ["machinist", "Machinist", "dark", "#0e1114"],
+      ["risograph", "Risograph", "light", "#f1f1e8"],
+      ["sumi", "Sumi", "light", "#f3f3ef"],
+    ],
+  },
+  {
+    label: "Greenbar, Contour, Vectorscope, Bathysphere and Night Market",
+    choices: [
+      ["greenbar", "Greenbar", "light", "#f8f9f5"],
+      ["contour", "Contour", "light", "#f1f2e6"],
+      ["vectorscope", "Vectorscope", "dark", "#060908"],
+      ["bathysphere", "Bathysphere", "dark", "#03161a"],
+      ["night-market", "Night Market", "dark", "#0b0714"],
+    ],
+  },
+]) {
+  test(`every interface theme applies live to native chrome and passes axe on board and Settings (${label})`, {
+    timeout: deadline(55000),
+  }, async (context) => {
+    await checkInterfaceThemes(context, choices, checkSystemDefault);
+  });
+}
 
 test("neutral identity badges keep labels and geometry across themes and interface scales", async (context) => {
   const app = await launchApp(context, { fixture: "running-shell" });
@@ -1156,7 +1178,7 @@ test("version 2 themes scope portaled colors, shape and warnings and hold attent
   await expect(page.locator("html")).toHaveCSS("--attention", originalAttention);
 });
 
-test("approved theme artwork placement can change between launches", async (context) => {
+test("approved theme colors survive a safe live edit and artwork changes between launches", async (context) => {
   const home = await mkdtemp(path.join(tmpdir(), "foom-art-restart-"));
   removeAfterApps(context, home);
   const options = { home, args: [`--user-data-dir=${path.join(home, "profile")}`] };
@@ -1169,7 +1191,7 @@ test("approved theme artwork placement can change between launches", async (cont
     ...base,
     version: 1,
     name: "Approved artwork",
-    colors: { ...base.colors, attention: base.colors.ink },
+    colors: { ...base.colors },
   };
   const themes = path.join(home, ".foom/config/themes");
   const file = await themeManifest(themes, "art");
@@ -1182,6 +1204,18 @@ test("approved theme artwork placement can change between launches", async (cont
   await closeSettingsScreen(settings);
   const artwork = '.tile-area [data-theme-art="empty"]';
   await expect(page.locator("html")).toHaveCSS("--attention", theme.colors.attention);
+  const config = await openSettingsScreen(page, "config");
+  const pending = config.getByRole("region", { name: "Change waiting for approval" });
+  theme.colors.attention = base.colors.ink;
+  await writeFile(file, JSON.stringify(theme));
+  await expect(pending).toContainText("needs-you is hard to tell apart");
+  await config.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect(pending).toHaveCount(0);
+  await closeSettingsScreen(config);
+  await expect(page.locator("html")).toHaveCSS("--attention", theme.colors.attention);
+  theme.colors.bg = "#000000";
+  await writeFile(file, JSON.stringify(theme));
+  await expect(page.locator("html")).toHaveCSS("--bg", theme.colors.bg);
   await quitAndWait(app, () => app.evaluate(({ app }) => app.quit()));
 
   await writeFile(
@@ -1191,6 +1225,7 @@ test("approved theme artwork placement can change between launches", async (cont
   const restored = await launchApp(context, { ...options, fixture: "restored" });
   const board = await boardPage(restored);
   await expect(board.locator("html")).toHaveCSS("--attention", theme.colors.attention);
+  await expect(board.locator("html")).toHaveCSS("--bg", theme.colors.bg);
   await expect(board.locator(artwork)).toHaveCSS("opacity", "0.5");
   assert.equal(
     await board.evaluate(async () => (await window.desktop.configStatus()).pending),
@@ -2801,7 +2836,9 @@ test("built-in theme packages paint the fixture board and drive terminal Default
   });
   const page = await boardPage(app);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await sizeTileBoard(app, page, 1600, 1000);
+  // Exercise a short grid before growing to the full-height Linux review capture.
+  const captureBoard = process.platform === "linux";
+  await sizeTileBoard(app, page, 1600, captureBoard ? 670 : 1000);
   const transcripts = [
     [
       "$ pnpm test",
@@ -2843,14 +2880,11 @@ test("built-in theme packages paint the fixture board and drive terminal Default
     const notify = TerminalHostClient.prototype.notify;
     globalThis.fixtureHostPalettes = [];
     TerminalHostClient.prototype.notify = function (message) {
+      globalThis.fixtureThemeHost = this;
       if (message.type === "theme") globalThis.fixtureHostPalettes.push(message.theme.background);
       return notify.call(this, message);
     };
   });
-  const startShell = async () => {
-    await page.getByRole("button", { name: "Actions for Home shell", exact: true }).press("Enter");
-    await page.getByRole("menuitem", { name: "New shell", exact: true }).press("Enter");
-  };
   await app.evaluate(({ app }) => {
     const load = process
       .getBuiltinModule("node:module")
@@ -2894,68 +2928,110 @@ test("built-in theme packages paint the fixture board and drive terminal Default
   });
   await page.reload();
   const shellRows = page.locator('.board-row[data-kind="shell"]');
-  await startShell();
-  await expect(shellRows).toHaveCount(1);
-  // The startup row is visible while another identical launch is still suppressed.
-  // The tile menu enables after the first terminal frame releases that guard.
-  await expect(page.getByRole("button", { name: "Tile 1 menu", exact: true })).toBeEnabled();
-  await startShell();
-  await expect(shellRows).toHaveCount(2);
-  await expect(page.getByRole("button", { name: "Tile 2 menu", exact: true })).toBeEnabled();
-  await page.evaluate(async () => {
-    const { terminals } = await window.desktop.workspace();
-    const ids = terminals.filter(({ kind }) => kind === "shell").map(({ id }) => id);
-    const leaf = (id, session) => ({
-      kind: "tile",
-      id,
-      content: session ? { kind: "terminal", session } : null,
-    });
-    const tileLayout = {
-      version: 2,
-      focused: "left-terminal",
-      sidebarWidth: 416,
-      sidebarCollapsed: false,
-      tree: {
-        kind: "split",
-        id: "board-split",
-        direction: "horizontal",
-        ratio: 0.61,
-        first: {
+  const startShell = async (previousIds) => {
+    await page.getByRole("button", { name: "Actions for Home shell", exact: true }).press("Enter");
+    await page.getByRole("menuitem", { name: "New shell", exact: true }).press("Enter");
+    await expect(shellRows).toHaveCount(previousIds.length + 1);
+    // The first terminal frame releases the duplicate-launch guard.
+    await expect(
+      page.getByRole("button", { name: `Tile ${previousIds.length + 1} menu`, exact: true }),
+    ).toBeEnabled();
+    const ids = await shellRows.evaluateAll((rows) => rows.map((row) => row.dataset.dragSession));
+    const id = ids.find((id) => !previousIds.includes(id));
+    assert.ok(id);
+    return id;
+  };
+  const firstId = await startShell([]);
+  const secondId = await startShell([firstId]);
+  await page.evaluate(
+    (ids) => {
+      const leaf = (id, session) => ({
+        kind: "tile",
+        id,
+        content: session ? { kind: "terminal", session } : null,
+      });
+      const tileLayout = {
+        version: 2,
+        focused: "left-terminal",
+        sidebarWidth: 416,
+        sidebarCollapsed: false,
+        tree: {
           kind: "split",
-          id: "left-split",
-          direction: "vertical",
-          ratio: 0.45,
-          first: leaf("left-terminal", ids[0]),
-          second: leaf("left-empty"),
+          id: "board-split",
+          direction: "horizontal",
+          ratio: 0.61,
+          first: {
+            kind: "split",
+            id: "left-split",
+            direction: "vertical",
+            ratio: 0.45,
+            first: leaf("left-terminal", ids[0]),
+            second: leaf("left-empty"),
+          },
+          second: {
+            kind: "split",
+            id: "right-split",
+            direction: "vertical",
+            ratio: 0.45,
+            first: leaf("right-terminal", ids[1]),
+            second: leaf("right-empty"),
+          },
         },
-        second: {
-          kind: "split",
-          id: "right-split",
-          direction: "vertical",
-          ratio: 0.45,
-          first: leaf("right-terminal", ids[1]),
-          second: leaf("right-empty"),
-        },
-      },
-    };
-    localStorage.setItem(`foom.tiles.v1.${window.desktop.windows.id}`, JSON.stringify(tileLayout));
-  });
+      };
+      localStorage.setItem(
+        `foom.tiles.v1.${window.desktop.windows.id}`,
+        JSON.stringify(tileLayout),
+      );
+    },
+    [firstId, secondId],
+  );
   await page.reload();
   const occupied = page.locator(".terminal-tile[data-empty=false]");
   await expect(occupied).toHaveCount(2);
   const empty = page.locator('.terminal-tile[data-empty="true"]');
   await expect(empty).toHaveCount(2);
-  for (const tile of await occupied.all()) {
+  const fixtures = [
+    { id: firstId, tile: page.locator('[data-tile="left-terminal"]'), transcript: transcripts[0] },
+    {
+      id: secondId,
+      tile: page.locator('[data-tile="right-terminal"]'),
+      transcript: transcripts[1],
+    },
+  ];
+  const redrawTranscript = async ({ tile, transcript }) => {
+    const rows = tile.locator(".xterm-rows");
     const input = tile.locator(".xterm-helper-textarea");
     await tile.locator(".xterm-screen").click({ position: { x: 30, y: 40 } });
     await expect(input).toBeFocused();
     await input.press("Enter");
+    await expect(rows).toContainText(transcript.at(-1).trim());
+    await expect(rows).toHaveText(/fixture>\s*$/);
+  };
+  for (const fixture of fixtures) {
+    await redrawTranscript(fixture);
+    // A short viewport scrolls the command header offscreen but retains it in the PTY tail.
     await expect
-      .poll(async () => (await tile.locator(".xterm-rows").textContent()).trim())
-      .toMatch(/fixture>$/);
+      .poll(() => page.evaluate((id) => window.desktop.tail(id, 80), fixture.id))
+      .toContain(fixture.transcript[0]);
   }
-  for (const [command] of transcripts)
-    await expect(occupied.locator(".xterm-rows").filter({ hasText: command })).toHaveCount(1);
+  if (captureBoard) {
+    await sizeTileBoard(app, page, 1600, 1000);
+    for (const fixture of fixtures) {
+      const rows = fixture.tile.locator(".xterm-rows");
+      const lines = fixture.transcript.length + 2; // Blank separator and prompt.
+      await expect.poll(() => rows.locator(":scope > div").count()).toBeGreaterThanOrEqual(lines);
+      await expect
+        .poll(() =>
+          app.evaluate(
+            async (_electron, id) => (await globalThis.fixtureThemeHost.screen(id)).rows,
+            fixture.id,
+          ),
+        )
+        .toBeGreaterThanOrEqual(lines);
+      await redrawTranscript(fixture);
+      await expect(rows).toContainText(fixture.transcript[0]);
+    }
+  }
   for (const state of ["working", "needs_input", "done", "failed"])
     await expect(
       page.locator(`.board-row[data-kind="agent"][data-state="${state}"]`),
@@ -3038,7 +3114,7 @@ test("built-in theme packages paint the fixture board and drive terminal Default
       assert.ok(artwork.every((image) => image.includes("foom-theme://bitmap/")));
       assert.equal(new Set(artwork).size, 2);
     }
-    if (process.platform === "linux") {
+    if (captureBoard) {
       assert.deepEqual(
         await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]),
         [1600, 1000, 2],

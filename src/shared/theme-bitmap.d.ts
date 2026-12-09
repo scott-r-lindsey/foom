@@ -50,8 +50,13 @@ export interface ThemeBitmapSnapshot {
   warningSources: readonly ThemeBitmapWarningSource[];
 }
 
-/** Private profile baseline. Older records contain the full theme JSON digest. */
-export type ThemeApproval = string | { readonly paletteDigest: string };
+/** Private profile baseline. Older records have a digest only. */
+export type ThemeApproval =
+  | string
+  | {
+      readonly paletteDigest: string;
+      readonly attentionConflicts?: Readonly<Record<string, number>>;
+    };
 
 /** Effective opaque paints supplied by the main-owned theme loader. */
 export interface ThemeBitmapContrast {
