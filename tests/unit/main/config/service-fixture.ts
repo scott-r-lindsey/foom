@@ -62,8 +62,7 @@ export async function fixture({
     themeBaseline: {
       get: (file) => themeBaselines.get(file) ?? null,
       set: (file, value) => {
-        if (value === null) themeBaselines.delete(file);
-        else themeBaselines.set(file, value);
+        themeBaselines.set(file, value);
         return Promise.resolve();
       },
     },
@@ -124,12 +123,18 @@ export async function restart(
     root: f.folder,
     defaults: configPart({ ...DEFAULT_SETTINGS, agents: { claude: true, codex: true, agy: true } }),
     apply: () => {},
-    baseline: { get: f.baseline, copy: f.copy, set: () => Promise.resolve() },
+    baseline: {
+      get: f.baseline,
+      copy: f.copy,
+      set: (_digest, _text, theme) => {
+        if (theme) f.themeBaselines.set(theme.file, theme.digest);
+        return Promise.resolve();
+      },
+    },
     themeBaseline: {
       get: (file) => f.themeBaselines.get(file) ?? null,
       set: (file, value) => {
-        if (value === null) f.themeBaselines.delete(file);
-        else f.themeBaselines.set(file, value);
+        f.themeBaselines.set(file, value);
         return Promise.resolve();
       },
     },

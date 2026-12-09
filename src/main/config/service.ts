@@ -78,10 +78,10 @@ export interface ConfigServiceDependencies {
       theme?: { file: string; digest: ThemeApproval },
     ): Promise<void>;
   };
-  /** The profile's approval baseline for each applied interface theme, by config path. */
+  /** The profile's explicit interface theme approvals, by config path. */
   themeBaseline: {
     get(file: string): ThemeApproval | null;
-    set(file: string, value: ThemeApproval | null): Promise<void>;
+    set(file: string, value: ThemeApproval): Promise<void>;
   };
   applyPlugins?(providers: readonly AgentProvider[]): void;
   /** Catalog only: loading grants no enablement, executable or host authority. */
@@ -139,19 +139,33 @@ interface ArtworkRequest {
 }
 
 function themeApproval(parsed: ParsedInterfaceTheme) {
-  return { paletteDigest: digest(JSON.stringify(attentionPalette(parsed.theme))) };
+  return {
+    paletteDigest: digest(JSON.stringify(attentionPalette(parsed.theme))),
+    attentionConflicts: attentionConflicts(parsed.theme),
+  };
+}
+
+function conflictsCovered(
+  candidate: Readonly<Record<string, number>>,
+  approved: Readonly<Record<string, number>>,
+): boolean {
+  return Object.entries(candidate).every(([conflict, distance]) => {
+    const pair = conflict.slice(conflict.indexOf(":") + 1);
+    const minimum = approved[conflict] ?? approved[`colors:${pair}`];
+    return minimum !== undefined && distance >= minimum;
+  });
 }
 
 function matchesThemeApproval(
   parsed: ParsedInterfaceTheme,
   source: string,
-  approval: ReturnType<typeof themeApproval>,
+  paletteDigest: string,
   baseline: ThemeApproval | null,
 ): boolean {
   if (typeof baseline === "string") return source === baseline;
   return (
     baseline !== null &&
-    (approval.paletteDigest === baseline.paletteDigest ||
+    (paletteDigest === baseline.paletteDigest ||
       (parsed.theme.version === 2 &&
         digest(JSON.stringify(parsed.theme)) === baseline.paletteDigest))
   );
@@ -245,10 +259,12 @@ export class ConfigService {
     {
       proposal: Palette & { parsed: ParsedInterfaceTheme };
       previous: Palette | undefined;
+      paletteDigest: string;
       settings: string | null;
       id: string;
     }
   >();
+  private declinedTheme: { file: string; paletteDigest: string } | undefined;
   /** Each rejected file: the digest of the bytes rejected and a fixed reason. */
   private rejected = new Map<string, { object: string; reason: string; label?: string }>();
   private queue: Promise<unknown> = Promise.resolve();
@@ -551,10 +567,9 @@ export class ConfigService {
         }
       }
     }
-    // Finish asynchronous inspections before checking admission. Commit the admitted
-    // candidates together, then serialize their profile writes on the service queue.
-    const approvals = new Map<string, ThemeApproval | null>();
-    const { paths, problems, catalogs } = await this.plugins.themePaths(initial.catalogs);
+    // Finish asynchronous inspections before checking admission, then apply
+    // the admitted palettes together.
+    const { paths, problems } = await this.plugins.themePaths(initial.catalogs);
     this.themeProblems = problems;
     const eligible = new Set(paths);
     for (const path of initial.paths) {
@@ -567,8 +582,7 @@ export class ConfigService {
         this.schedule();
         continue;
       }
-      const approval = this.scanTheme(path, candidate.read, settingsDigest);
-      if (approval !== undefined) approvals.set(path, approval);
+      this.scanTheme(path, candidate.read, settingsDigest);
     }
     for (const path of new Set([
       ...this.appliedThemes.keys(),
@@ -578,11 +592,8 @@ export class ConfigService {
       const kind = themeKind(path);
       if (!kind || eligible.has(path)) continue;
       this.forgetTheme(path);
-      if (kind === "theme" && catalogs.has(THEME_FOLDERS[kind])) approvals.set(path, null);
       this.rejected.delete(path);
     }
-    for (const [file, approval] of approvals)
-      await settle(this.deps.themeBaseline.set(file, approval), undefined);
     this.publish();
   }
 
@@ -762,7 +773,11 @@ export class ConfigService {
     }
   }
 
-  private async applyValues(applied: Applied, selection?: Selection): Promise<void> {
+  private async applyValues(
+    applied: Applied,
+    selection?: Selection,
+    approveSelection = false,
+  ): Promise<void> {
     const palette = selection?.palette;
     if (selection) {
       if (palette) this.acceptTheme(selection.file, palette);
@@ -773,6 +788,7 @@ export class ConfigService {
     const next = effective(this.deps.defaults, applied.values).interfaceTheme;
     this.applied = applied;
     if (previous !== next) {
+      this.declinedTheme = undefined;
       if (isUserThemeId(previous)) this.heldThemes.delete(`themes/${previous.slice(5)}`);
       this.switchArtwork(next);
     }
@@ -783,7 +799,7 @@ export class ConfigService {
       .set(
         digest(applied.text),
         applied.text,
-        selection && palette?.parsed.kind === "theme"
+        approveSelection && palette?.parsed.kind === "theme" && palette.digest === selection?.source
           ? { file: selection.file, digest: themeApproval(palette.parsed) }
           : undefined,
       )
@@ -823,9 +839,7 @@ export class ConfigService {
       }
       if (!(await settle(this.catalogForTheme(file, catalog), null))) return;
       if (matches) {
-        const approval = this.reviewThemeValue(file, readPalette(text, parsed), settingsDigest);
-        if (approval !== undefined)
-          await settle(this.deps.themeBaseline.set(file, approval), undefined);
+        this.reviewThemeValue(file, readPalette(text, parsed), settingsDigest);
         this.refreshActiveArt(file, parsed);
         this.publish();
       }
@@ -859,35 +873,36 @@ export class ConfigService {
     return settings && digest(settings);
   }
 
-  private reviewThemeValue(
-    file: string,
-    candidate: Palette,
-    settingsDigest: string | null,
-  ): ThemeApproval | undefined {
+  private reviewThemeValue(file: string, candidate: Palette, settingsDigest: string | null): void {
     const { parsed } = candidate;
-    if (parsed.kind !== "theme") {
-      this.appliedThemes.set(file, candidate);
+    if (parsed.kind !== "theme" || !this.isActiveTheme(file)) {
+      this.acceptTheme(file, candidate);
       return;
     }
-    const active = this.isActiveTheme(file);
     const baseline = this.deps.themeBaseline.get(file);
-    const approval = themeApproval(parsed);
-    const verified = matchesThemeApproval(parsed, candidate.digest, approval, baseline);
-    const previous = this.appliedThemes.get(file) ?? (verified ? candidate : undefined);
-    const approved = new Set(
-      previous?.parsed.kind === "theme" ? attentionConflicts(previous.parsed.theme) : [],
-    );
-    if (active && attentionConflicts(parsed.theme).some((conflict) => !approved.has(conflict))) {
-      this.heldThemes.set(file, {
-        proposal: { ...candidate, parsed },
-        previous,
-        settings: settingsDigest,
-        id: digest(JSON.stringify([settingsDigest, file, approval.paletteDigest])),
-      });
+    const { paletteDigest, attentionConflicts: conflicts } = themeApproval(parsed);
+    const saved = typeof baseline === "object" ? baseline?.attentionConflicts : undefined;
+    const previous = this.appliedThemes.get(file);
+    const live = previous?.parsed.kind === "theme" ? attentionConflicts(previous.parsed.theme) : {};
+    if (
+      matchesThemeApproval(parsed, candidate.digest, paletteDigest, baseline) ||
+      (saved && conflictsCovered(conflicts, saved)) ||
+      conflictsCovered(conflicts, live)
+    ) {
+      this.acceptTheme(file, candidate);
       return;
     }
-    this.acceptTheme(file, candidate);
-    return (active || verified) && !isDeepStrictEqual(approval, baseline) ? approval : undefined;
+    if (this.declinedTheme?.file === file) {
+      if (this.declinedTheme.paletteDigest === paletteDigest) return;
+      this.declinedTheme = undefined;
+    }
+    this.heldThemes.set(file, {
+      proposal: { ...candidate, parsed },
+      previous,
+      paletteDigest,
+      settings: settingsDigest,
+      id: digest(JSON.stringify([settingsDigest, file, paletteDigest])),
+    });
   }
 
   /** Keep the displayed selection and its asset snapshot paired until the new decode settles. */
@@ -1020,6 +1035,7 @@ export class ConfigService {
   }
 
   private acceptTheme(file: string, candidate: Palette): void {
+    if (this.declinedTheme?.file === file) this.declinedTheme = undefined;
     this.heldThemes.delete(file);
     if (this.artworkWarnings.get(file)?.digest !== candidate.digest)
       this.artworkWarnings.delete(file);
@@ -1094,6 +1110,7 @@ export class ConfigService {
   }
 
   private forgetTheme(file: string): void {
+    if (this.declinedTheme?.file === file) this.declinedTheme = undefined;
     this.appliedThemes.delete(file);
     this.artworkWarnings.delete(file);
     this.heldThemes.delete(file);
@@ -1107,11 +1124,7 @@ export class ConfigService {
       this.artworkSwitch.palette = undefined;
   }
 
-  private scanTheme(
-    relative: string,
-    read: ThemeRead,
-    settingsDigest: string | null,
-  ): ThemeApproval | null | undefined {
+  private scanTheme(relative: string, read: ThemeRead, settingsDigest: string | null): void {
     const kind = themeKind(relative);
     if (!kind) return;
     if (read && "error" in read) {
@@ -1131,15 +1144,14 @@ export class ConfigService {
       this.forgetTheme(relative);
       const reason = invalid(new ThemeFolderError("theme.json", "missing-key"));
       this.reject(relative, reason, reason);
-      return kind === "theme" ? null : undefined;
+      return;
     }
     try {
       const text = decode(bytes);
       const parsed = parseThemeFile(text, kind);
-      const approval = this.reviewThemeValue(relative, readPalette(text, parsed), settingsDigest);
+      this.reviewThemeValue(relative, readPalette(text, parsed), settingsDigest);
       this.refreshActiveArt(relative, parsed, true);
       this.rejected.delete(relative);
-      return approval;
     } catch (error) {
       this.heldThemes.delete(relative);
       this.refreshLastGoodArt(relative);
@@ -1409,7 +1421,7 @@ export class ConfigService {
       approved = fallback;
       reviewed = undefined;
     }
-    await this.applyValues(approved, reviewed);
+    await this.applyValues(approved, reviewed, offeredThemeDigest !== undefined);
   }
 
   private settingsFile(values: ConfigSettings): Applied {
@@ -1477,7 +1489,8 @@ export class ConfigService {
           if (!(await this.matchesSettings(current, current.selection))) return false;
         }
       }
-      await this.applyValues(current, current.selection);
+      const approveTheme = current.weak.some(({ field }) => field[0] === "interfaceTheme");
+      await this.applyValues(current, current.selection, approveTheme);
       return true;
     });
     if (!committed) await this.changedProposal();
@@ -1534,11 +1547,7 @@ export class ConfigService {
         if (decision === "allow") {
           this.acceptTheme(file, proposal.proposal);
           await settle(this.deps.themeBaseline.set(file, themeApproval(parsed)), undefined);
-        } else
-          await this.writeSettingsLocked(
-            { interfaceTheme: this.deps.defaults.interfaceTheme },
-            await this.inspectSettings(current),
-          );
+        } else this.declinedTheme = { file, paletteDigest: proposal.paletteDigest };
       }
       this.heldThemes.delete(file);
       return true;

@@ -1150,7 +1150,7 @@ test("version 2 themes scope portaled colors, shape and warnings and hold attent
   await expect(page.locator("html")).toHaveCSS("--attention", originalAttention);
 });
 
-test("approved theme artwork placement can change between launches", async (context) => {
+test("approved theme colors survive a safe live edit and artwork changes between launches", async (context) => {
   const home = await mkdtemp(path.join(tmpdir(), "foom-art-restart-"));
   removeAfterApps(context, home);
   const options = { home, args: [`--user-data-dir=${path.join(home, "profile")}`] };
@@ -1163,7 +1163,7 @@ test("approved theme artwork placement can change between launches", async (cont
     ...base,
     version: 1,
     name: "Approved artwork",
-    colors: { ...base.colors, attention: base.colors.ink },
+    colors: { ...base.colors },
   };
   const themes = path.join(home, ".foom/config/themes");
   const file = await themeManifest(themes, "art");
@@ -1176,6 +1176,18 @@ test("approved theme artwork placement can change between launches", async (cont
   await closeSettingsScreen(settings);
   const artwork = '.tile-area [data-theme-art="empty"]';
   await expect(page.locator("html")).toHaveCSS("--attention", theme.colors.attention);
+  const config = await openSettingsScreen(page, "config");
+  const pending = config.getByRole("region", { name: "Change waiting for approval" });
+  theme.colors.attention = base.colors.ink;
+  await writeFile(file, JSON.stringify(theme));
+  await expect(pending).toContainText("needs-you is hard to tell apart");
+  await config.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect(pending).toHaveCount(0);
+  await closeSettingsScreen(config);
+  await expect(page.locator("html")).toHaveCSS("--attention", theme.colors.attention);
+  theme.colors.bg = "#000000";
+  await writeFile(file, JSON.stringify(theme));
+  await expect(page.locator("html")).toHaveCSS("--bg", theme.colors.bg);
   await quitAndWait(app, () => app.evaluate(({ app }) => app.quit()));
 
   await writeFile(
@@ -1185,6 +1197,7 @@ test("approved theme artwork placement can change between launches", async (cont
   const restored = await launchApp(context, { ...options, fixture: "restored" });
   const board = await boardPage(restored);
   await expect(board.locator("html")).toHaveCSS("--attention", theme.colors.attention);
+  await expect(board.locator("html")).toHaveCSS("--bg", theme.colors.bg);
   await expect(board.locator(artwork)).toHaveCSS("opacity", "0.5");
   assert.equal(
     await board.evaluate(async () => (await window.desktop.configStatus()).pending),

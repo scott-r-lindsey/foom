@@ -1,5 +1,4 @@
 import { verifyArgumentBaseline } from "../../shared/providers/arguments";
-import { isDeepStrictEqual } from "node:util";
 import { validThemeFolder } from "../../shared/theme-validation";
 import type { ThemeApproval } from "../../shared/theme-bitmap";
 import { parseAgentDefaults as parseStoredAgentDefaults } from "../../shared/providers/arguments";
@@ -36,7 +35,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { validAgentId } from "../../shared/providers/catalog";
 import type { ArgumentBaseline, Settings, SettingsPatch } from "../../shared/setup";
 
-/** Twice the theme folder limit, so renames settle before old entries are removed. */
+/** Keep the most recent explicit approvals, including for temporarily absent folders. */
 const MAX_THEME_DIGESTS = 100;
 const SUPERSEDED_PROFILE_WRITE = new Error("Superseded profile write");
 const hostRegistrationIdentities = new WeakMap<RegisteredHost, string>();
@@ -76,8 +75,28 @@ const sha256 = (value: unknown): value is string =>
 export function parseThemeApproval(value: unknown): ThemeApproval | undefined {
   if (sha256(value)) return value;
   if (!record(value)) return undefined;
-  if (Object.keys(value).length === 1 && sha256(value["paletteDigest"]))
-    return { paletteDigest: value["paletteDigest"] };
+  const paletteDigest = value["paletteDigest"];
+  if (sha256(paletteDigest)) {
+    const conflicts = value["attentionConflicts"];
+    const count = Object.keys(value).length;
+    if (count === 1) return { paletteDigest };
+    if (count !== 2 || !record(conflicts)) return undefined;
+    const entries = Object.entries(conflicts);
+    const attentionConflicts: Record<string, number> = {};
+    if (entries.length > 512) return undefined;
+    for (const [pair, distance] of entries) {
+      if (
+        !/^[a-z-]{1,20}:[a-z-]{1,20}(?:\[[0-3]\])?~[a-z-]{1,20}$/u.test(pair) ||
+        typeof distance !== "number" ||
+        !Number.isFinite(distance) ||
+        distance < 0 ||
+        distance >= 40
+      )
+        return undefined;
+      attentionConflicts[pair] = distance;
+    }
+    return { paletteDigest, attentionConflicts };
+  }
   if (
     Object.keys(value).length !== 4 ||
     value["decoded"] !== true ||
@@ -409,17 +428,16 @@ export class SettingsStore {
           store.text = typeof text === "string" && text.length <= 65536 ? text : null;
           const themes = state["themeDigests"];
           if (record(themes)) {
-            const kept: Record<string, ThemeApproval> = {};
-            let count = 0;
-            for (const [file, value] of Object.entries(themes)) {
+            const kept: [string, ThemeApproval][] = [];
+            for (const [file, value] of Object.entries(themes).reverse()) {
               if (!file.startsWith("themes/") || !validThemeFolder(file.slice("themes/".length)))
                 continue;
               const approval = parseThemeApproval(value);
               if (!approval) continue;
-              kept[file] = approval;
-              if (++count === MAX_THEME_DIGESTS) break;
+              kept.push([file, approval]);
+              if (kept.length === MAX_THEME_DIGESTS) break;
             }
-            store.themeDigests = kept;
+            store.themeDigests = Object.fromEntries(kept.reverse());
           }
         } else {
           store.legacy = Object.fromEntries(
@@ -511,20 +529,21 @@ export class SettingsStore {
     settingsChanged(before, this.committedSettings);
   }
 
-  /** Approval baseline of the theme this profile last applied. */
+  /** The palette explicitly approved for this theme folder. */
   themeDigest(file: string): ThemeApproval | null {
     return Object.hasOwn(this.themeDigests, file) ? (this.themeDigests[file] ?? null) : null;
   }
 
+  private rememberThemeDigest(file: string, digest: ThemeApproval | null): void {
+    const entries = Object.entries(this.themeDigests).filter(([key]) => key !== file);
+    if (digest !== null) entries.push([file, digest]);
+    this.themeDigests = Object.fromEntries(entries.slice(-MAX_THEME_DIGESTS));
+  }
+
   async setThemeDigest(file: string, digest: ThemeApproval | null): Promise<void> {
-    if (isDeepStrictEqual(this.themeDigest(file), digest)) return;
-    const next: Record<string, ThemeApproval> = Object.fromEntries(
-      Object.entries(this.themeDigests).filter(([key]) => key !== file),
-    );
-    if (digest !== null) next[file] = structuredClone(digest);
-    if (Object.keys(next).length > MAX_THEME_DIGESTS) return;
+    const approval = structuredClone(digest);
     await this.write(() => {
-      this.themeDigests = next;
+      this.rememberThemeDigest(file, approval);
     });
   }
 
@@ -544,10 +563,7 @@ export class SettingsStore {
     await this.write(() => {
       this.digest = digest;
       this.text = text;
-      if (approvedTheme) {
-        const next = { ...this.themeDigests, [approvedTheme.file]: approvedTheme.digest };
-        if (Object.keys(next).length <= MAX_THEME_DIGESTS) this.themeDigests = next;
-      }
+      if (approvedTheme) this.rememberThemeDigest(approvedTheme.file, approvedTheme.digest);
     });
   }
 
