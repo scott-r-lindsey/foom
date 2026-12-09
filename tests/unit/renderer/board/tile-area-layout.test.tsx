@@ -28,6 +28,37 @@ test("an occupied tile paints theme art only in its header, outside the terminal
   expect(terminal?.outerHTML).not.toContain("foom-theme:");
 });
 
+test("Contour shows distinct landscapes on two empty tiles and retains them through a resize", () => {
+  localStorage.setItem(
+    TILE_STORAGE,
+    JSON.stringify({
+      version: 2,
+      focused: "left",
+      tree: {
+        kind: "split",
+        id: "split",
+        direction: "horizontal",
+        ratio: 0.5,
+        first: { kind: "tile", id: "left", content: null },
+        second: { kind: "tile", id: "right", content: null },
+      },
+    }),
+  );
+  const { screen } = setup({}, {}, { ...artFixture, theme: "contour" });
+  const artwork = () =>
+    Array.from(
+      screen.container.querySelectorAll<HTMLElement>('.terminal-tile > [data-theme-art="empty"]'),
+      (element) => element.style.backgroundImage,
+    );
+  const first = artwork();
+  expect(first).toHaveLength(2);
+  expect(new Set(first).size).toBe(2);
+  const gutter = screen.getByRole("separator", { name: "Resize tiles" });
+  fireEvent.keyDown(gutter, { key: "ArrowRight" });
+  expect(gutter.getAttribute("aria-valuenow")).toBe("55");
+  expect(artwork()).toEqual(first);
+});
+
 test("irregular splits and maximize retain leaf elements and mounted controllers", async () => {
   const { screen, views, click, send } = setup();
   click(0);

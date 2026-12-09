@@ -373,3 +373,9 @@ user artwork. Any warning or read error fails the build. Forge bundles the PNGs
 as unpacked resources so main can use the same descriptor and identity checks.
 Only the active built-in is decoded during ordinary use. Its normalized artwork
 travels through the existing bitmap response and settings view.
+
+Greenbar stretches the paper bands across empty tiles and the sidebar, with
+fixed-width tractor-feed margins and vertical repetition. Contour assigns
+distinct landscapes to empty tiles until it runs out of variants. Existing
+tiles keep their landscape through layout changes whenever a variant is still
+available for that tile.

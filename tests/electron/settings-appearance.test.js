@@ -2713,6 +2713,34 @@ test("theme artwork paints separate empty regions and tile headers with a narrow
   assert.deepEqual(await widths(), decoratedWidths);
 });
 
+async function assertGreenbarMargins(art, minimumWidth, rightMargin) {
+  const sharp = require("sharp");
+  await expect(art).toHaveCSS("border-image-repeat", "stretch repeat");
+  const { data, info } = await sharp(await art.screenshot({ scale: "css" }))
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const { width, height, channels } = info;
+  assert.ok(width > minimumWidth, `Expected an artwork surface wider than ${minimumWidth}px`);
+  const red = (x, y) => data[(y * width + x) * channels];
+  const center = Math.floor(width / 2);
+  const bands = new Set();
+  let leftHoles = 0;
+  let rightHoles = 0;
+  for (let y = 2; y < height - 2; y++) {
+    const paper = red(center, y);
+    bands.add(paper);
+    if (red(22, y) > paper + 8) leftHoles++;
+    if (red(width - 23, y) > paper + 8) rightHoles++;
+    for (let x = 49; x < width - 49; x++) {
+      assert.ok(Math.abs(red(x, y) - paper) <= 2, `Feed marking inside the paper at ${x},${y}`);
+    }
+  }
+  assert.ok(Math.max(...bands) - Math.min(...bands) > 10, "Paper bands span the surface");
+  assert.ok(leftHoles > 10, "Left feed holes appear along the edge");
+  assert.equal(rightHoles > 10, rightMargin, "Right feed holes match the artwork surface");
+}
+
 test("built-in theme packages paint the fixture board and drive terminal Default", {
   timeout: deadline(55000),
 }, async (context) => {
@@ -2802,14 +2830,21 @@ test("built-in theme packages paint the fixture board and drive terminal Default
     const tileLayout = {
       version: 2,
       focused: "left-terminal",
-      sidebarWidth: 330,
+      sidebarWidth: 416,
       sidebarCollapsed: false,
       tree: {
         kind: "split",
         id: "board-split",
         direction: "horizontal",
-        ratio: 0.5,
-        first: leaf("left-terminal", ids[0]),
+        ratio: 0.61,
+        first: {
+          kind: "split",
+          id: "left-split",
+          direction: "vertical",
+          ratio: 0.45,
+          first: leaf("left-terminal", ids[0]),
+          second: leaf("left-empty"),
+        },
         second: {
           kind: "split",
           id: "right-split",
@@ -2825,7 +2860,8 @@ test("built-in theme packages paint the fixture board and drive terminal Default
   await page.reload();
   const occupied = page.locator(".terminal-tile[data-empty=false]");
   await expect(occupied).toHaveCount(2);
-  await expect(page.locator('.terminal-tile[data-empty="true"]')).toHaveCount(1);
+  const empty = page.locator('.terminal-tile[data-empty="true"]');
+  await expect(empty).toHaveCount(2);
   for (const tile of await occupied.all()) {
     const input = tile.locator(".xterm-helper-textarea");
     await tile.locator(".xterm-screen").click({ position: { x: 30, y: 40 } });
@@ -2894,6 +2930,20 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         )
         .toEqual(images.map(() => true));
       await verifyPalette(theme.terminalPalette);
+    }
+    if (id === "contour") {
+      const landscapes = await empty
+        .locator("[data-theme-art=empty]")
+        .evaluateAll((elements) =>
+          elements.map((element) => getComputedStyle(element).backgroundImage),
+        );
+      assert.equal(landscapes.length, 2);
+      assert.ok(landscapes.every((image) => image.includes("foom-theme://bitmap/")));
+      assert.equal(new Set(landscapes).size, 2);
+    }
+    if (id === "greenbar" && process.platform === "linux") {
+      await assertGreenbarMargins(page.locator('[data-tile="left-empty"] > .theme-art'), 640, true);
+      await assertGreenbarMargins(page.locator(".sidebar-bitmap"), 384, false);
     }
     if (process.platform === "linux") {
       assert.deepEqual(

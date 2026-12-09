@@ -166,6 +166,7 @@ export const position = (rect: TileRect): CSSProperties => ({
 
 export function Tile({
   tile,
+  emptyArtworkId,
   rect,
   number,
   source,
@@ -199,6 +200,7 @@ export function Tile({
   rows: readonly BoardRow[];
   startupReady?: ((id: string) => void) | undefined;
   tile: TileLeaf;
+  emptyArtworkId?: string | undefined;
   rect: TileRect;
   number: number;
   source: BoardSource;
@@ -453,7 +455,7 @@ export function Tile({
         }
       }}
     >
-      {!occupied && <ThemeArt slot="empty" />}
+      {!occupied && <ThemeArt slot="empty" artworkId={emptyArtworkId} />}
       {occupied && (
         <header
           className="tile-title"

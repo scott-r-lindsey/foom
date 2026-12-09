@@ -1,10 +1,10 @@
-import { ThemeArt } from "./theme-art";
+import { assignDistinctThemeArt, ThemeArt, ThemeArtContext } from "./theme-art";
 import type { TerminalFocusRestoration } from "../terminal/terminal-view-source.d";
 import { Tile, position } from "./terminal-tile";
 
 import type { PreviewSummary } from "../../shared/workspace";
 
-import { useState } from "react";
+import { use, useState } from "react";
 import type { DragEvent } from "react";
 import type { BoardSource } from "./board-source.d";
 import type { BoardRow } from "./board.d";
@@ -175,6 +175,19 @@ export function TileArea({
     lastPreview?.drag === drag && lastPreview?.token === foreign ? lastPreview : undefined;
   const noop = preview && isDropOnOrigin(layout, drag, preview.tile);
   const geometry = rectangles(layout.tree);
+  const art = use(ThemeArtContext);
+  const [emptyArt, setEmptyArt] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const contourPieces = art?.theme === "contour" ? art.slots.empty : undefined;
+  const contourArt = assignDistinctThemeArt(
+    contourPieces ?? [],
+    contourPieces
+      ? geometry.tiles
+          .filter(({ tile, rect }) => !tile.content && rect.width > 0 && rect.height > 0)
+          .map(({ tile }) => tile.id)
+      : [],
+    emptyArt,
+  );
+  if (contourArt !== emptyArt) setEmptyArt(contourArt);
   const refusal = preview && dropReason(layout, drag, preview.tile, preview.zone, measure?.());
   const placing =
     preview && !geometry.tiles.find(({ tile }) => tile.id === preview.tile)?.tile.content;
@@ -302,6 +315,7 @@ export function TileArea({
         <Tile
           key={tile.id}
           tile={tile}
+          emptyArtworkId={contourArt.get(tile.id)}
           rect={rect}
           number={terminals(layout.tree).findIndex((item) => item.id === tile.id) + 1}
           layout={layout}

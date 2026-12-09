@@ -18,7 +18,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 
 function dimensions(id, slot) {
   if (slot === "tile-header") return [2048, 48];
-  if (id === "greenbar") return [slot === "sidebar" ? 384 : 640, 72];
+  if (id === "greenbar") return [112, 72];
   if (slot === "sidebar") return [360, 480];
   return id === "machinist" ? [512, 512] : [1200, 480];
 }
