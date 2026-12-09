@@ -4,10 +4,14 @@ import type { ClientRequest, IncomingHttpHeaders, IncomingMessage } from "node:h
 import { forgeProject, forgeValue } from "./forge-mapping";
 import { forgeHost } from "../../shared/forge-manifest";
 import type { ForgeResponse } from "./forge.d";
-import { FORGE_OUTPUT_LIMIT, ForgeOutputLimitError } from "./forge-execution";
+import {
+  checkedForgeJson,
+  FORGE_OUTPUT_LIMIT,
+  ForgeCredentialReflectionError,
+  ForgeOutputLimitError,
+} from "./forge-execution";
 import { isFoomDraftActionsPath } from "./forge-required-contexts";
 import { ForgeExecutionError } from "./forge-process";
-import { normalizeForgeText } from "./forge";
 
 type Request = (
   url: URL,
@@ -143,13 +147,7 @@ export class ForgeHttps {
         if (retryAt(headers, Date.now()) <= Date.now()) signalStatus(status, Date.now() + 60000);
         throw new ForgeExecutionError("unavailable");
       }
-      const json = JSON.stringify(parsed, (_key: string, value: unknown) => {
-        // Display normalization can join fragments of a reflected token.
-        if (typeof value === "string" && normalizeForgeText(value).includes(token))
-          throw new ForgeExecutionError("unavailable");
-        return value;
-      });
-      if (json.includes(token)) throw new ForgeExecutionError("unavailable");
+      const json = checkedForgeJson(parsed, token);
       if (key !== undefined) {
         this.entities.delete(key);
         const etag = headers.etag;
@@ -163,7 +161,11 @@ export class ForgeHttps {
       }
       return { code: 0, stdout: json, stderr: "" };
     } catch (error) {
-      if (error instanceof ForgeExecutionError || error instanceof ForgeOutputLimitError)
+      if (
+        error instanceof ForgeExecutionError ||
+        error instanceof ForgeOutputLimitError ||
+        error instanceof ForgeCredentialReflectionError
+      )
         throw error;
       throw new ForgeExecutionError("unavailable");
     }

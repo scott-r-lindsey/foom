@@ -524,13 +524,29 @@ esac
 }
 
 it.skipIf(process.platform === "win32")(
-  "withholds a native GitHub observation with a title that normalizes to the bearer token",
+  "blocks GitHub Auto fallback after reflection and rejects later CLI reflections",
   async () => {
     const f = await fixture();
+    f.current.githubTransports = {};
     f.behavior.reflectTitle = true;
     const provider = await f.provider();
     expect(await provider?.batch?.(matches)).toBeUndefined();
     expect(f.queries).toHaveLength(1);
+    expect(await f.callList()).toEqual(["auth token --hostname github.com"]);
+
+    f.behavior.status = 502;
+    const reflectedRows = structuredClone(rows);
+    reflectedRows.data.repository.p1.title = reflectedTitle;
+    f.environment["FIXTURE_ROWS"] = JSON.stringify(reflectedRows);
+    expect(await provider?.batch?.(matches)).toBeUndefined();
+    expect(await f.callList()).toEqual([
+      "auth token --hostname github.com",
+      "auth status --hostname github.com",
+      "api graphql",
+    ]);
+
+    f.environment["FIXTURE_ROWS"] = JSON.stringify(rows);
+    expect((await provider?.batch?.(matches))?.size).toBe(2);
   },
 );
 
@@ -1069,6 +1085,11 @@ esac
     legacy,
     xdg,
     environment,
+    setCliTitle(title: string) {
+      const output = structuredClone(rows);
+      output.data.project.p1.title = title;
+      environment.FIXTURE_ROWS = JSON.stringify(output);
+    },
   };
 }
 
@@ -1078,15 +1099,45 @@ it("declines native GitLab on Windows before accessing glab configuration", () =
 });
 
 it.skipIf(process.platform === "win32")(
-  "withholds a native GitLab observation with a title that normalizes to the bearer token",
+  "blocks GitLab Auto fallback after reflection and rejects later CLI reflections",
   async () => {
     const f = await gitlabFixture();
     f.behavior.reflectTitle = true;
-    f.settings.gitlabTransports = { [gitlabHost]: "native" };
-    expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
+    const provider = await f.provider();
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
     expect(f.authorization).toHaveLength(1);
+    expect(await f.callList()).toEqual(["config path"]);
+
+    f.behavior.status = 502;
+    f.setCliTitle(reflectedTitle);
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    expect(await f.callList()).toEqual([
+      "config path",
+      "config path",
+      `auth status --hostname ${gitlabHost}`,
+      "api graphql",
+    ]);
+
+    f.setCliTitle("Fixture");
+    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
   },
 );
+
+it.skipIf(process.platform === "win32").each([
+  ["U+0085", "# ignored by one YAML parser\u0085api_host: other.example\n"],
+  ["U+2028", "# ignored by one YAML parser\u2028api_host: other.example\n"],
+  ["U+2029", "# ignored by one YAML parser\u2029api_host: other.example\n"],
+  ["a UTF-8 BOM", "\ufeff"],
+  ["NUL", "# \u0000\n"],
+  ["a non-ASCII comment", "# \u00e9\n"],
+])("refuses a glab config containing %s before parsing YAML", async (_name, prefix) => {
+  const f = await gitlabFixture();
+  await f.configure(prefix + f.hostConfig(secret));
+  f.settings.gitlabTransports = { [gitlabHost]: "native" };
+  expect(await f.runtime.hostStatus(gitlabHost)).toBe("native-routing");
+  expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
+  expect(f.authorization).toEqual([]);
+});
 
 it.each([
   { GITLAB_API_HOST: "split.example" },

@@ -59,8 +59,10 @@ config with no glab routing overrides or repository-local glab config.
 Foom never writes glab configuration or sends its refresh token. Requests contain no terminal content, local checkout paths, prompts,
 model output or diffs.
 
-The borrowed credential is held only in main-process memory and used for this
-transport. Foom excludes it from command arguments, environment variables,
+The borrowed credential is held only in main-process memory for native
+requests and credential-reflection checks on CLI results for the same host.
+GitLab still reads a fresh credential for each native request. Foom excludes
+the borrowed credential from command arguments, environment variables,
 logs, traces, IPC, agents, control responses and saved data. HTTP 401/403, host
 assignment or forge settings changes, sleep, screen lock and quit discard it.
 Auto can fall back to the existing CLI, and Settings → Forges can select CLI

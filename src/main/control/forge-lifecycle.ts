@@ -19,7 +19,12 @@ import type {
 } from "./forge-lifecycle-types";
 import type { ForgeAppIdentities } from "./forge-required-contexts";
 import { manifestForgeProvider } from "./forge-interpreter";
-import { expandForgeArguments, ForgeOutputLimitError } from "./forge-execution";
+import {
+  expandForgeArguments,
+  ForgeCredentialReflectionError,
+  forgeOutputValue,
+  ForgeOutputLimitError,
+} from "./forge-execution";
 import { executeForge, ForgeExecutionError, resolveForgeExecutable } from "./forge-process";
 
 function authFailure(stdout: string, stderr: string): boolean {
@@ -105,7 +110,7 @@ export class ForgeLifecycle {
       let reading = false;
       const execution: {
         expired: boolean;
-        failure?: ForgeExecutionError | ForgeOutputLimitError;
+        failure?: ForgeExecutionError | ForgeOutputLimitError | ForgeCredentialReflectionError;
       } = { expired: false };
       const assertCurrent = () => {
         if (controller.signal.aborted)
@@ -147,6 +152,7 @@ export class ForgeLifecycle {
         if (cached && cached.until > Date.now()) {
           await revalidate();
           assertCurrent();
+          selection.checkReflection?.(() => cached.value);
           this.currentState = "ready";
           return structuredClone(cached.value);
         }
@@ -192,11 +198,16 @@ export class ForgeLifecycle {
                 },
                 optional ? commandController.signal : controller.signal,
               );
+              selection.checkReflection?.(() => forgeOutputValue(response.stdout));
               if (authFailure(response.code === 0 ? "" : response.stdout, response.stderr))
                 throw new ForgeExecutionError("unauthenticated");
               return response;
             }, controller.signal);
           } catch (error) {
+            if (error instanceof ForgeCredentialReflectionError) {
+              execution.failure = error;
+              throw error;
+            }
             if (optional) throw error;
             execution.failure =
               error instanceof ForgeExecutionError || error instanceof ForgeOutputLimitError
@@ -242,6 +253,7 @@ export class ForgeLifecycle {
         await revalidate();
         assertCurrent();
         if (value === undefined) throw new ForgeExecutionError("unavailable");
+        selection.checkReflection?.(() => value);
         this.currentState = "ready";
         if (cache.size >= 1000) cache.clear();
         cache.set(cacheKey, { until: Date.now() + this.cacheMs, value: structuredClone(value) });

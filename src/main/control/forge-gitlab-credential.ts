@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import { isMap, isScalar, parseDocument, visit } from "yaml";
 import { checkoutGitDirectory } from "../../node-common/checkout-git-directory";
-import { readOwnedFile } from "../../node-common/owned-files";
+import { readOwnedBytes } from "../../node-common/owned-files";
 import { ForgeExecutionError } from "./forge-process";
 
 export interface NativeCredential {
@@ -127,8 +127,10 @@ export async function readGitLabCredential(
   )
     throw new ForgeExecutionError("unavailable");
   await ensureSingleConfig(file, environment);
-  const source = await readOwnedFile(file, 256 * 1024);
+  // Preserve every byte, including a BOM, before restricting the YAML input.
+  const source = (await readOwnedBytes(file, 256 * 1024)).toString("latin1");
   signal.throwIfAborted();
+  if (/[^ -~\t\n\r]/u.test(source)) throw new ForgeGitLabRoutingError();
   const document = parseDocument(source);
   if (document.errors.length || document.warnings.length)
     throw new ForgeExecutionError("unavailable");

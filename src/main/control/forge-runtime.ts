@@ -1,5 +1,6 @@
 import { NativeForge } from "./forge-native";
 import { ForgeHttps } from "./forge-https";
+import { ForgeCredentialReflectionError } from "./forge-execution";
 import type { ForgeReadiness } from "../../shared/readiness";
 import { resolveForgeExecutable } from "./forge-process";
 import type { Settings } from "../../shared/setup";
@@ -145,7 +146,15 @@ export class ForgeRuntime {
         await context.validate(branches);
       },
     };
-    const provider = lifecycle.provider({ plugin, remote, context: sampleContext });
+    const provider = lifecycle.provider({
+      plugin,
+      remote,
+      context: sampleContext,
+      checkReflection: (read) => {
+        this.github.checkReflection(remote.host, read);
+        this.gitlab.checkReflection(remote.host, read);
+      },
+    });
     const github = plugin.manifest === githubManifest;
     const native = github ? this.github : this.gitlab;
     const modes = github ? settings.githubTransports : settings.gitlabTransports;
@@ -163,7 +172,13 @@ export class ForgeRuntime {
       ) => {
         if (this.pauses.size > 0 || native.rateLimited(remote.host)) return undefined;
         const epoch = this.nativeEpoch;
-        const result = await sample();
+        let result: T | undefined;
+        try {
+          result = await sample();
+        } catch (error) {
+          if (error instanceof ForgeCredentialReflectionError) return undefined;
+          throw error;
+        }
         if (this.pauses.size > 0 || revision !== this.revision || epoch !== this.nativeEpoch)
           return undefined;
         if (result !== undefined || mode === "native" || native.rateLimited(remote.host))

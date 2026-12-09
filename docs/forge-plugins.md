@@ -160,7 +160,9 @@ See [tracking](contracts/forge-tracking.md#native-github-transport-1432).
 For an enabled, exactly assigned GitLab host, main runs `glab config path`
 in a neutral directory before each native request. It preserves an absolute
 `GLAB_CONFIG_DIR` selection. Native tracking requires a single unambiguous
-private config and a literal token under the exact host key. Any `api_host`
+private config and a literal token under the exact host key. Before parsing,
+main accepts only printable ASCII, tabs, LF and CR so YAML parsers agree on
+line boundaries. Any `api_host`
 scalar key or value, inline `local` mapping, repository-local glab config, or
 additional legacy or XDG config candidate prevents native requests. glab can
 interpret scalar values as keys, so values that can shadow credential settings

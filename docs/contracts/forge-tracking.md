@@ -284,7 +284,10 @@ minute. Auto skips CLI fallback while the limit is active. Scheduling retains
 the existing adaptive cadence and unavailable backoff. A 401 or 403 discards
 the borrowed login. Raw error bodies are reduced to fixed local states. Both
 native transports reject responses that contain the borrowed bearer token in
-any string field after display text normalization.
+any string field after display text normalization. Auto reports a reflected
+credential as unavailable for that poll. While main holds a borrowed
+credential, it applies the same check to CLI responses and results for that
+host before publication or persistence.
 See [GitHub's request guidance](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)
 and [Foom's request disclosure](../areas/privacy.md#forge-requests-1432).
 
