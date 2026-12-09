@@ -89,25 +89,29 @@ test("brand deviations warn and contrast still rejects", () => {
 
 test("attention conflicts name each pair, and areas list only pairs the palette lacks", () => {
   const colors = { ...base.colors, attention: base.colors.done };
-  expect(attentionConflicts({ ...base, colors })).toEqual([
+  expect(Object.keys(attentionConflicts({ ...base, colors }))).toEqual([
     "colors:attention~done",
     "colors:attention~done-ink",
   ]);
   // An area inheriting the global pair adds nothing; its own new pair is listed.
   expect(
-    attentionConflicts({
-      ...base,
-      colors,
-      areas: { sidebar: {}, menus: { muted: base.colors.done } },
-    }),
+    Object.keys(
+      attentionConflicts({
+        ...base,
+        colors,
+        areas: { sidebar: {}, menus: { muted: base.colors.done } },
+      }),
+    ),
   ).toEqual(["colors:attention~done", "colors:attention~done-ink", "menus:attention~muted"]);
   expect(
-    attentionConflicts({
-      ...base,
-      colors: { ...base.colors, "attention-ink": base.colors["failed-ink"] },
-    }),
+    Object.keys(
+      attentionConflicts({
+        ...base,
+        colors: { ...base.colors, "attention-ink": base.colors["failed-ink"] },
+      }),
+    ),
   ).toContain("colors:attention-ink~failed-ink");
-  expect(attentionConflicts(base)).toEqual([]);
+  expect(attentionConflicts(base)).toEqual({});
 });
 
 test("new areas, per-area scrollbars and all allowlisted typography choices round trip", () => {
@@ -436,7 +440,7 @@ test("gradient stops and local scrollbars participate in warnings and approval p
     ]),
   );
   if (parsed.kind !== "theme") throw Error("Wrong kind");
-  expect(attentionConflicts(parsed.theme)).toEqual(
+  expect(Object.keys(attentionConflicts(parsed.theme))).toEqual(
     expect.arrayContaining([
       "sidebar:gradient[0]~attention",
       "sidebar:gradient[1]~attention",
@@ -452,7 +456,7 @@ test.each([darkGradientSample, lightGradientSample])(
     expect(parsed.kind).toBe("theme");
     if (parsed.kind !== "theme") throw Error("Wrong kind");
     expect(parsed.warnings ?? []).toEqual([]);
-    expect(attentionConflicts(parsed.theme)).toEqual([]);
+    expect(attentionConflicts(parsed.theme)).toEqual({});
     for (const area of ["sidebar", "board"] as const) {
       const stops = parsed.theme.areas?.[area]?.gradient?.stops;
       const first = stops?.[0]?.[0],
