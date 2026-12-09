@@ -228,7 +228,6 @@ test("nightly probe runs independently with narrowly scoped permissions and no p
   );
   assert.doesNotMatch(job, /needs:|contents: write|secrets\.|continue-on-error|pull_request/);
   assert.match(job, /permissions:\n {6}contents: read\n {6}issues: write/);
-  assert.equal(workflow.match(/issues: write/g).length, 1);
   assert.equal(workflow.match(/contents: write/g).length, 1);
   assert.match(job, /group: mcp-probe-issue\n {6}cancel-in-progress: false/);
   assert.match(job, /persist-credentials: false/);

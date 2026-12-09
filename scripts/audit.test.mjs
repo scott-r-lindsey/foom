@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
+import { parse } from "yaml";
+import { reportIssue } from "./audit-dev-report.mjs";
 import { readAudit, runAudit, validateAudit } from "./audit.mjs";
 
 const load = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
@@ -134,6 +136,218 @@ function compatibleFixture(t, affectedVersion, declaredRange = "^4.0.0") {
     validateAudit(report, production, [entry], date, pathToFileURL(join(root, "package.json")));
   return { entry, report, parent, root, install, lock, writeLock, writeManifest, verify };
 }
+
+test("nightly reports dev-only advisories and rejects explicit and omitted production paths", (t) => {
+  const { report, lock, root, writeLock } = compatibleFixture(t);
+  const verify = (production = prod) =>
+    validateAudit(report, production, [], now, pathToFileURL(join(root, "package.json")), true);
+  assert.deepEqual(verify(), [
+    {
+      ghsa: "GHSA-fc5q-39xc-vjpf",
+      package: "picomatch",
+      range: "<=4.0.7",
+      paths: [".>build-tool>picomatch"],
+    },
+  ]);
+  assert.throws(() => verify(report), /production advisory/);
+
+  const runtime = { specifier: "1.0.0", version: "1.0.0" };
+  lock.importers["."].dependencies = { runtime };
+  lock.packages["runtime@1.0.0"] = {};
+  lock.snapshots["runtime@1.0.0"] = { optionalDependencies: { picomatch: "5.0.0" } };
+  lock.packages["picomatch@5.0.0"] = {};
+  lock.snapshots["picomatch@5.0.0"] = {};
+  writeLock();
+  assert.equal(verify().length, 1);
+
+  // The registry's full report can omit a production path to a shared snapshot.
+  lock.snapshots["runtime@1.0.0"].optionalDependencies.picomatch = "4.0.7";
+  writeLock();
+  assert.throws(() => verify(), /production advisory in pnpm lockfile/);
+  finding(report).findings[0].paths.push(".>runtime>picomatch");
+  assert.throws(() => verify(), /production advisory in pnpm lockfile/);
+
+  delete lock.snapshots["runtime@1.0.0"];
+  writeLock();
+  assert.throws(() => verify(), /incomplete production dependency graph/);
+});
+
+test("nightly fails closed on invalid reports, paths, ranges, and exceptions", (t) => {
+  const { report, entry, root } = compatibleFixture(t);
+  const validate = (full = report, production = prod, entries = []) =>
+    validateAudit(full, production, entries, now, pathToFileURL(join(root, "package.json")), true);
+  assert.deepEqual(validate(prod), []);
+  assert.equal(validate(report, prod, [entry]).length, 1);
+  assert.throws(() => validate(prod, prod, [entry]), /stale exception/);
+  assert.throws(
+    () => validate(report, prod, [{ ...entry, expires: "2026-11-16" }]),
+    /expired exception/,
+  );
+  assert.throws(() => validate(report, prod, [{ ...entry, expires: null }]), /malformed exception/);
+  assert.throws(() => validate(report, { ...prod, advisories: null }), /invalid audit report/);
+  assert.throws(() => validate({ ...report, muted: ["ignored"] }), /invalid audit report/);
+  assert.throws(() => validate(report, report, [entry]), /exception found in production/);
+
+  const advisory = finding(report);
+  advisory.vulnerable_versions = "01.0.0";
+  assert.throws(() => validate(), /invalid advisory range/);
+  advisory.vulnerable_versions = "<=4.0.7";
+  advisory.findings[0].version = "4.0.8";
+  assert.throws(() => validate(), /inconsistent advisory version/);
+  advisory.findings[0].version = "4.0.7";
+  advisory.findings[0].paths = [".>unresolved>picomatch"];
+  assert.throws(() => validate(), /advisory path disagrees with pnpm lockfile/);
+  advisory.findings[0].paths = [".>unresolved>wrong-package"];
+  assert.throws(() => validate(), /invalid development advisory report/);
+});
+
+test("only nightly publication events on main write the development report", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "audit-ci-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const summary = join(root, "summary");
+  const output = join(root, "output");
+  for (const event of ["pull_request", "push", "workflow_dispatch", "schedule"]) {
+    for (const ref of ["refs/heads/main", "refs/heads/topic"]) {
+      for (const publish of ["true", "false", undefined]) {
+        const nightly =
+          ref === "refs/heads/main" &&
+          (event === "schedule" || (event === "workflow_dispatch" && publish === "true"));
+        const env = {
+          GITHUB_EVENT_NAME: event,
+          GITHUB_REF: ref,
+          FOOM_PUBLISH_NIGHTLY: publish,
+          GITHUB_STEP_SUMMARY: summary,
+          GITHUB_OUTPUT: output,
+        };
+        writeFileSync(output, "");
+        writeFileSync(summary, "");
+        runAudit(() => prod, now, [], env);
+        if (nightly) {
+          assert.equal(readFileSync(output, "utf8"), "dev_audit_report=[]\n");
+          assert.match(readFileSync(summary, "utf8"), /audit is clear/);
+        } else {
+          assert.equal(readFileSync(output, "utf8"), "");
+          assert.equal(readFileSync(summary, "utf8"), "");
+          const read = (args) => (args.includes("--prod") ? prod : all);
+          assert.throws(() => runAudit(read, now, [], env), /unexcepted advisory/);
+        }
+      }
+    }
+  }
+});
+
+test("nightly issue reporter validates fields and tracks findings and recovery in one issue", async () => {
+  const calls = [];
+  const title = "Nightly development dependency audit";
+  const rows = [
+    {
+      ghsa: "GHSA-fc5q-39xc-vjpf",
+      package: "picomatch",
+      range: "<=4.0.7",
+      paths: [".>@scope/build-tool>picomatch"],
+      description: "secret upstream prose",
+    },
+  ];
+  const context = { repo: { owner: "owner", repo: "repo" } };
+  let issue;
+  let labelError;
+  const github = {
+    paginate: async (list, options) => list(options),
+    rest: {
+      issues: {
+        listForRepo: (options) => {
+          assert.equal(options.labels, "audit-dev");
+          assert.equal(options.state, "all");
+          return [{ pull_request: {}, title }, ...(issue ? [issue] : [])];
+        },
+        createLabel: (options) => {
+          calls.push(["label", options]);
+          if (labelError) throw labelError;
+        },
+        create: (options) => {
+          calls.push(["create", options]);
+          issue = { ...options, number: 42, state: "open" };
+        },
+        update: (options) => {
+          calls.push(["update", options]);
+          issue = { ...issue, ...options };
+        },
+        createComment: (options) => calls.push(["comment", options]),
+      },
+    },
+  };
+  await reportIssue(github, context, []);
+  for (const bad of [
+    null,
+    [null],
+    [{ ...rows[0], ghsa: "GHSA-invalid" }],
+    [{ ...rows[0], package: "@someone" }],
+    [{ ...rows[0], range: "secret upstream prose" }],
+    [{ ...rows[0], range: ">=1.0.0\n# injected" }],
+    [{ ...rows[0], paths: [".>https://example.org>picomatch"] }],
+    [{ ...rows[0], paths: [".>picomatch\n"] }],
+    [{ ...rows[0], paths: [] }],
+    [{ ...rows[0], paths: [0] }],
+  ])
+    await assert.rejects(reportIssue(github, context, bad), /Audit failed:/);
+  assert.deepEqual(calls, []);
+  labelError = { status: 403 };
+  await assert.rejects(reportIssue(github, context, rows), (error) => error === labelError);
+  labelError = { status: 422 };
+  await reportIssue(github, context, rows);
+  assert.deepEqual(issue.labels, ["audit-dev"]);
+  assert.equal(
+    issue.body,
+    "Nightly development dependency advisories\n\n- GHSA-fc5q-39xc-vjpf `picomatch` `<=4.0.7`\n  - `.>@scope/build-tool>picomatch`",
+  );
+  await reportIssue(github, context, rows);
+  issue.state = "closed";
+  await reportIssue(github, context, [
+    { ...rows[0], range: "1.0.0 - 2.0.0 || >=4.0.7-beta.1 <4.0.9" },
+  ]);
+  assert.equal(issue.state, "open");
+  assert.match(issue.body, />=4\.0\.7-beta\.1 <4\.0\.9/);
+  await reportIssue(github, context, []);
+  await reportIssue(github, context, []);
+  assert.deepEqual(
+    calls.map(([method]) => method),
+    ["label", "label", "create", "update", "comment", "update"],
+  );
+  assert.equal(calls[4][1].issue_number, 42);
+  assert.match(calls[4][1].body, /audit is clear/);
+});
+
+test("CI passes only the nightly input to the blocking audit and isolates issue permissions", () => {
+  const workflow = parse(
+    readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"),
+  );
+  const { checks, quality, nightly, "audit-dev": reporter } = workflow.jobs;
+  const audit = checks.steps.find((step) => step.id === "audit");
+  assert.equal(audit.run, "pnpm run audit");
+  assert.equal(audit.if, undefined);
+  assert.equal(audit["continue-on-error"], undefined);
+  assert.equal(audit.env.FOOM_PUBLISH_NIGHTLY, "${{ inputs.publish_nightly }}");
+  assert.equal(checks.outputs.dev_audit_report, "${{ steps.audit.outputs.dev_audit_report }}");
+  assert.deepEqual(workflow.permissions, { contents: "read" });
+  assert.equal(checks.permissions, undefined);
+  assert.deepEqual(reporter.permissions, { contents: "read", issues: "write" });
+  assert.equal(reporter.needs, "checks");
+  assert.equal(reporter.concurrency.group, "audit-dev-issue");
+  assert.match(reporter.if, /needs\.checks\.outputs\.dev_audit_report != ''/);
+  assert.match(reporter.if, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(
+    reporter.if,
+    /github\.event_name == 'schedule' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.publish_nightly && !inputs\.check_macos_credentials\)/,
+  );
+  assert.deepEqual(
+    Object.keys(workflow.jobs).filter((id) => workflow.jobs[id].permissions?.issues === "write"),
+    ["audit-dev", "mcp-probe"],
+  );
+  assert.ok(quality.needs.includes("checks"));
+  assert.ok(nightly.needs.includes("quality"));
+  assert.ok(!quality.needs.includes("audit-dev"));
+  assert.ok(!nightly.needs.includes("audit-dev"));
+});
 
 test("a compatible exception requires every reported path to have the recorded blocking parent", (t) => {
   const { entry, report, parent, install, root, lock, writeLock, verify } = compatibleFixture(t);
