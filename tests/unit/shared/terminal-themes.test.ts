@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { contrast } from "../../../src/shared/theme-colors";
+import { contrast, mixThemeColors } from "../../../src/shared/theme-colors";
 import { parseThemeFile } from "../../../src/shared/theme-files";
 import { interfaceThemes } from "../../../src/shared/interface-themes";
 import {
@@ -96,13 +96,29 @@ test.each(["sumi", "greenbar", "contour"] as const)(
 );
 
 test.each(["vectorscope", "bathysphere", "night-market"] as const)(
-  "%s selected terminal text reaches 4.5:1 for foreground and all ANSI colors",
+  "%s preserves ANSI black backgrounds and legible terminal selection",
   (id) => {
     const palette = terminalThemes[id];
-    for (const name of ["foreground", ...ansiNames] as const) {
-      expect(contrast(palette[name], palette.selectionBackground), name).toBeGreaterThanOrEqual(
-        4.5,
-      );
+    // WebGL uses the opaque selection color on default cells. For explicit SGR backgrounds,
+    // xterm's CellColorResolver blends that color over the cell with an alpha byte of 0x80.
+    const backgrounds = {
+      "ANSI black": palette.black,
+      "selection over ANSI black": mixThemeColors(
+        palette.black,
+        palette.selectionBackground,
+        0x80 / 0xff,
+      ),
+      "selection over default background": palette.selectionBackground,
+    };
+    const foregrounds = ["foreground", ...ansiNames] as const;
+    for (const [label, background] of Object.entries(backgrounds)) {
+      const belowMinimum = foregrounds.filter((name) => contrast(palette[name], background) < 4.5);
+      // SGR 40 and 100 share the black inks. Keep these slots usable as dark backgrounds.
+      expect(belowMinimum, label).toEqual(["black", "brightBlack"]);
     }
+    expect(
+      contrast(palette.foreground, palette.brightBlack),
+      "ANSI bright black background",
+    ).toBeGreaterThanOrEqual(4.5);
   },
 );
