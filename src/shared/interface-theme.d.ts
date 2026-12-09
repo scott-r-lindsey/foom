@@ -46,7 +46,10 @@ export type InterfaceThemeId =
   | "risograph"
   | "sumi"
   | "greenbar"
-  | "contour";
+  | "contour"
+  | "vectorscope"
+  | "bathysphere"
+  | "night-market";
 /** The stored follow ID is shown as Default and follows OS appearance live. */
 export type InterfaceThemeChoice = "follow" | InterfaceThemeId | UserThemeId | InterfaceTheme;
 

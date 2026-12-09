@@ -86,7 +86,7 @@ test("v2 files accept available companion identifiers and reject other reference
   ).toThrow("unknown-key");
 });
 
-test.each(["sumi", "greenbar", "contour"] as const)(
+test.each(["sumi", "greenbar", "contour", "vectorscope", "bathysphere", "night-market"] as const)(
   "%s selected terminal text reaches 4.5:1 contrast",
   (id) => {
     const { foreground, selectionBackground } = terminalThemes[id];

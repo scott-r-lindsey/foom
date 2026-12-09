@@ -223,6 +223,9 @@ test("every interface theme applies live to native chrome and passes axe on boar
     ["sumi", "Sumi", "light", "#f3f3ef"],
     ["greenbar", "Greenbar", "light", "#f8f9f5"],
     ["contour", "Contour", "light", "#f1f2e6"],
+    ["vectorscope", "Vectorscope", "dark", "#060908"],
+    ["bathysphere", "Bathysphere", "dark", "#03161a"],
+    ["night-market", "Night Market", "dark", "#0b0714"],
   ];
   for (const [id, name, base, background] of choices) {
     await chooseTheme(settings, name);
@@ -260,6 +263,9 @@ test("every interface theme applies live to native chrome and passes axe on boar
       sumi: "#3d4f63",
       greenbar: "#24589a",
       contour: "#1c6585",
+      vectorscope: "#80bfff",
+      bathysphere: "#3ddcf5",
+      "night-market": "#3ef0ff",
     }[id];
     const colors = await settings.evaluate(() => {
       const root = getComputedStyle(document.documentElement);
@@ -1570,6 +1576,9 @@ test("first-run rail shares the Theme menu and saves its live selection", async 
       "Sumi",
       "Greenbar",
       "Contour",
+      "Vectorscope",
+      "Bathysphere",
+      "Night Market",
     ]);
     await expect(page.getByRole("button", { name: "config agent", exact: true })).toHaveCount(0);
     await page.screenshot({ path: evidencePath(`screenshots-878/first-run-${mode}.png`) });
@@ -1946,6 +1955,7 @@ async function useThemeFixturePrompt(app, prompt) {
     const create = TerminalHostClient.prototype.create;
     const home = app.getPath("home");
     const windows = process.platform === "win32";
+    let launchIndex = 0;
     TerminalHostClient.prototype.create = function (spec) {
       if (
         !spec.shellIntegration ||
@@ -1979,7 +1989,7 @@ async function useThemeFixturePrompt(app, prompt) {
           HOME: home,
           USERPROFILE: home,
           PATH: process.env.PATH,
-          FIXTURE_PROMPT: prompt,
+          FIXTURE_PROMPT: Array.isArray(prompt) ? prompt[launchIndex++] : prompt,
           HISTFILE: "",
           BASH_ENV: "",
           ENV: "",
@@ -2751,7 +2761,26 @@ test("built-in theme packages paint the fixture board and drive terminal Default
   const page = await boardPage(app);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await sizeTileBoard(app, page, 1600, 1000);
-  await useThemeFixturePrompt(app, "fixture>");
+  const transcripts = [
+    [
+      "$ pnpm test",
+      " PASS  src/shared/theme-colors.test.ts",
+      " PASS  src/shared/terminal-themes.test.ts",
+      "",
+      " Test Files  2 passed",
+      " Tests       36 passed",
+    ],
+    [
+      "$ git status --short --branch",
+      "## feature/theme-review",
+      " M docs/brand.md",
+      " M src/shared/builtin-theme-packages.ts",
+    ],
+  ];
+  await useThemeFixturePrompt(
+    app,
+    transcripts.map((lines) => [...lines, "", "fixture>"].join("\r\n")),
+  );
   await app.evaluate(({ app }) => {
     const load = process
       .getBuiltinModule("node:module")
@@ -2869,8 +2898,10 @@ test("built-in theme packages paint the fixture board and drive terminal Default
     await input.press("Enter");
     await expect
       .poll(async () => (await tile.locator(".xterm-rows").textContent()).trim())
-      .toBe("fixture>");
+      .toMatch(/fixture>$/);
   }
+  for (const [command] of transcripts)
+    await expect(occupied.locator(".xterm-rows").filter({ hasText: command })).toHaveCount(1);
   for (const state of ["working", "needs_input", "done", "failed"])
     await expect(
       page.locator(`.board-row[data-kind="agent"][data-state="${state}"]`),
@@ -2894,7 +2925,21 @@ test("built-in theme packages paint the fixture board and drive terminal Default
       )
       .toBe(palette.background);
   };
-  const batchA = new Set(["sumi", "greenbar", "contour"]);
+  const wp2 = new Set(["sumi", "greenbar", "contour"]);
+  const wp3 = new Map([
+    ["vectorscope", 6],
+    ["bathysphere", 4],
+    ["night-market", 5],
+  ]);
+  const emptyArtwork = () =>
+    empty
+      .locator('[data-theme-art="empty"]')
+      .evaluateAll((elements) =>
+        elements.map(
+          (element) =>
+            element.querySelector("img")?.src ?? getComputedStyle(element).backgroundImage,
+        ),
+      );
   for (const [id, theme] of Object.entries(interfaceThemes)) {
     await save({ interfaceTheme: id });
     await expect(page.locator("html")).toHaveCSS("--bg", theme.colors.bg);
@@ -2903,13 +2948,15 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         "data-theme-bitmaps",
         "empty sidebar tile-header",
       );
-      const images = await page.evaluate(async () => {
+      const slots = await page.evaluate(async () => {
         const { themes } = await window.desktop.setupState();
-        return Object.values(themes.activeBitmaps.slots)
-          .flat()
-          .map(({ id }) => id);
+        return themes.activeBitmaps.slots;
       });
+      const images = Object.values(slots)
+        .flat()
+        .map(({ id }) => id);
       assert.ok(images.length >= 3);
+      if (wp3.has(id)) assert.equal(slots.empty.length, wp3.get(id));
       await expect
         .poll(() =>
           page.evaluate(
@@ -2931,15 +2978,18 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         .toEqual(images.map(() => true));
       await verifyPalette(theme.terminalPalette);
     }
-    if (id === "contour") {
-      const landscapes = await empty
-        .locator("[data-theme-art=empty]")
-        .evaluateAll((elements) =>
-          elements.map((element) => getComputedStyle(element).backgroundImage),
-        );
-      assert.equal(landscapes.length, 2);
-      assert.ok(landscapes.every((image) => image.includes("foom-theme://bitmap/")));
-      assert.equal(new Set(landscapes).size, 2);
+    if (id === "contour" || wp3.has(id)) {
+      const artwork = await emptyArtwork();
+      assert.equal(artwork.length, 2);
+      assert.ok(artwork.every((image) => image.includes("foom-theme://bitmap/")));
+      assert.equal(new Set(artwork).size, 2);
+    }
+    if (id === "night-market") {
+      const tubes = occupied.locator('.tile-title [data-theme-art="tile-header"]');
+      for (const tube of await tubes.all()) {
+        await expect(tube).toHaveCSS("background-position", "100% 50%");
+        await expect(tube).toHaveCSS("background-size", "auto 100%");
+      }
     }
     if (id === "greenbar" && process.platform === "linux") {
       await assertGreenbarMargins(page.locator('[data-tile="left-empty"] > .theme-art'), 640, true);
@@ -2950,21 +3000,42 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]),
         [1600, 1000, 2],
       );
-      // Leave the sidebar so its hover panel cannot cover the artwork.
-      await page.mouse.move(1500, 140);
+      // Leave the sidebar at a point inside even the default Xvfb screen at 2x.
+      await page.mouse.move(500, 140);
       await expect(page.locator(".row-menu.sidebar-panel")).toBeHidden();
+      const evidenceFolder = wp3.has(id) ? "theme-wp3" : wp2.has(id) ? "theme-wp2" : "theme-wp0";
       await page.screenshot({
-        path: evidencePath(`${batchA.has(id) ? "theme-wp2" : "theme-wp0"}/${id}.png`),
+        path: evidencePath(`${evidenceFolder}/${id}.png`),
         animations: "disabled",
         style: ".tile-location { display: none; }",
       });
-      if (batchA.has(id)) {
+      if (id === "vectorscope") {
+        const done = page.locator('.board-row[data-kind="agent"][data-state="done"]');
+        const working = page.locator('.board-row[data-kind="agent"][data-state="working"]');
+        await expect(done.locator(".board-light")).toHaveAttribute("data-exited", "true");
+        await expect(done.locator(".board-reason")).toHaveCSS("color", "rgb(111, 224, 163)");
+        await expect(working.locator(".session-name")).toHaveCSS("color", "rgb(220, 255, 233)");
+        const first = await working.boundingBox();
+        const last = await done.boundingBox();
+        assert.ok(first && last);
+        await page.screenshot({
+          path: evidencePath("theme-wp3/vectorscope-done-versus-ink.png"),
+          clip: {
+            x: first.x,
+            y: first.y,
+            width: first.width,
+            height: last.y + last.height - first.y,
+          },
+          animations: "disabled",
+        });
+      }
+      if (wp2.has(id) || wp3.has(id)) {
         const appearance = await openSettingsScreen(page, "appearance");
         await expect(
           appearance.getByRole("heading", { name: `${theme.name} preview` }),
         ).toBeVisible();
         await appearance.screenshot({
-          path: evidencePath(`theme-wp2/${id}-appearance.png`),
+          path: evidencePath(`${evidenceFolder}/${id}-appearance.png`),
           animations: "disabled",
         });
         await closeSettingsScreen(appearance);
@@ -2973,7 +3044,7 @@ test("built-in theme packages paint the fixture board and drive terminal Default
   }
   const settings = await openSettingsScreen(page, "terminal");
   await settings.getByRole("button", { name: /^Colors / }).click();
-  for (const id of batchA) {
+  for (const id of [...wp2, ...wp3.keys()]) {
     await expect(
       settings.getByRole("menuitemradio", {
         name: `${interfaceThemes[id].name} Terminal`,

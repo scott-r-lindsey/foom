@@ -12,14 +12,39 @@ import { sumi } from "./sumi.mjs";
 import { greenbar } from "./greenbar.mjs";
 import { contour } from "./contour.mjs";
 
-const artists = { machinist, risograph, sumi, greenbar, contour };
-const seeds = { machinist: 1463, risograph: 2045, sumi: 1494, greenbar: 3031, contour: 4087 };
+import { vectorscope } from "./vectorscope.mjs";
+import { bathysphere } from "./bathysphere.mjs";
+import { nightMarket } from "./night-market.mjs";
+
+const artists = {
+  machinist,
+  risograph,
+  sumi,
+  greenbar,
+  contour,
+  vectorscope,
+  bathysphere,
+  "night-market": nightMarket,
+};
+const seeds = {
+  machinist: 1463,
+  risograph: 2045,
+  sumi: 1494,
+  greenbar: 3031,
+  contour: 4087,
+  vectorscope: 5237,
+  bathysphere: 6379,
+  "night-market": 7541,
+};
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
 function dimensions(id, slot) {
   if (slot === "tile-header") return [2048, 48];
   if (id === "greenbar") return [112, 72];
   if (slot === "sidebar") return [360, 480];
+  if (id === "vectorscope") return [800, 640];
+  if (id === "bathysphere") return [2048, 2048];
+  if (id === "night-market") return [640, 320];
   return id === "machinist" ? [512, 512] : [1200, 480];
 }
 
@@ -35,7 +60,7 @@ export async function renderThemeArtwork(id, { theme, images }) {
     for (const [variant, { file }] of pieces.entries()) {
       if (files.has(file)) throw new Error(`Duplicate built-in artwork file: ${file}`);
       const seed = seeds[id] + slotIndex * 11 + variant;
-      const shapes = draw(w, h, region, theme.colors, seededRandom(seed));
+      const shapes = draw(w, h, region, theme.colors, seededRandom(seed), variant);
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${w} ${h}">${shapes}</svg>`;
       const pixels = await sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer();
       const normalized = Float32Array.from(pixels, (channel) => channel / 255);

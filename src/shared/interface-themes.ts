@@ -172,6 +172,9 @@ export const interfaceThemes: Readonly<Record<InterfaceThemeId, InterfaceTheme>>
   sumi: builtinThemePackages.sumi.theme,
   greenbar: builtinThemePackages.greenbar.theme,
   contour: builtinThemePackages.contour.theme,
+  vectorscope: builtinThemePackages.vectorscope.theme,
+  bathysphere: builtinThemePackages.bathysphere.theme,
+  "night-market": builtinThemePackages["night-market"].theme,
   moonlight: {
     version: 1,
     name: "Moonlight",

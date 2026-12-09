@@ -61,6 +61,9 @@ Badges and chips use the badge fills and stay neutral: no amber, magenta, or sta
 | Sumi | Light | Layered ink-wash ridges and rice-paper surfaces |
 | Greenbar | Light | Pale green line-printer paper with tractor-feed holes |
 | Contour | Light | Survey-map paper, olive contour lines and blue shorelines |
+| Vectorscope | Dark | Green phosphor traces and graticules in a black instrument bezel |
+| Bathysphere | Dark | Teal-black water with bioluminescent plankton and sonar rings |
+| Night Market | Dark | Cyan and violet neon tubes over violet-black surfaces |
 
 Themes are complete color-token data, not CSS. `src/shared/interface-theme.d.ts`
 defines the original version 1 schema: `{ version: 1, name, base, colors }`. `colors` contains
