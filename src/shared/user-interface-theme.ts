@@ -38,7 +38,14 @@ const inkNames = [
   "failed-ink",
   "highlight",
 ] as const;
-const gradientAreas = new Set(["sidebar", "board", "titlebar", "dialog-headers"]);
+const gradientAreas = new Set([
+  "sidebar",
+  "board",
+  "titlebar",
+  "tile-headers",
+  "panels",
+  "dialog-headers",
+]);
 
 function bounded(value: unknown, path: string, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max)
@@ -90,6 +97,7 @@ export const interfaceShapeBounds = {
   "panel-radius": 16,
   border: 2,
   shadow: 1,
+  bevel: 2,
 } as const;
 const colorNames = [...interfaceColorNames, ...interfaceHighlightNames];
 
@@ -225,16 +233,25 @@ export function userThemeWarnings(theme: InterfaceTheme): ThemeDiagnostic[] {
     if (override.scrollbar && colorDistance(colors.attention, override.scrollbar) < 40)
       warn(`${path}.scrollbar`, "attention-distinctness");
     const stops = override.gradient?.stops ?? [];
+    const foregrounds = inkNames.map((ink) => ({
+      color: colors[ink] ?? colors.accent,
+      minimum: 4.5,
+    }));
+    const focus = theme.states?.focus;
+    if (stops.length && area === "tile-headers" && focus) {
+      foregrounds.push({ color: focus, minimum: 3 });
+      if (theme.shape?.bevel && contrast(colors.surface, focus) < 3)
+        throw new ThemeValidationError(`${path}.surface`, "contrast");
+    }
     for (const [index, [stop]] of stops.entries()) {
       const stopPath = `${path}.gradient.stops[${String(index)}]`;
       if (colorDistance(colors.attention, stop) < 40) warn(stopPath, "attention-distinctness");
-      for (const ink of inkNames) {
-        const foreground = colors[ink] ?? colors.accent;
-        if (contrast(stop, foreground) < 4.5) throw new ThemeValidationError(stopPath, "contrast");
+      for (const { color, minimum } of foregrounds) {
+        if (contrast(stop, color) < minimum) throw new ThemeValidationError(stopPath, "contrast");
         const next = stops[index + 1];
         if (next)
           for (let sample = 0; sample < 256; sample++)
-            if (interpolatedContrast(stop, next[0], foreground, sample / 255) < 4.5)
+            if (interpolatedContrast(stop, next[0], color, sample / 255) < minimum)
               throw new ThemeValidationError(`${path}.gradient`, "contrast");
       }
     }
@@ -369,14 +386,15 @@ export function parseUserInterfaceTheme(value: Record<string, unknown>): Interfa
     const shape = themeRecord(value["shape"], "$.shape");
     themeKeys(shape, [], "$.shape", Object.keys(interfaceShapeBounds));
     theme.shape = {};
-    for (const key of ["radius", "panel-radius", "border", "shadow"] as const) {
+    for (const key of ["radius", "panel-radius", "border", "shadow", "bevel"] as const) {
       if (!Object.hasOwn(shape, key)) continue;
       const number = shape[key];
       if (
         typeof number !== "number" ||
         !Number.isFinite(number) ||
         number < 0 ||
-        number > interfaceShapeBounds[key]
+        number > interfaceShapeBounds[key] ||
+        (key === "bevel" && !Number.isInteger(number))
       )
         throw new ThemeValidationError(`$.shape.${key}`, "invalid-value");
       theme.shape[key] = number;

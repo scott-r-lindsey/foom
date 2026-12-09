@@ -1182,8 +1182,9 @@
   width: 720px;
   padding: 4px;
   border-radius: var(--shape-panel-radius, 10px);
+  --panel-bevel: var(--bevel-edges),;
   box-shadow:
-    0 1px 0 rgb(255 255 255 / calc(5% * var(--shape-shadow, 1))) inset,
+    var(--panel-bevel,) 0 1px 0 rgb(255 255 255 / calc(5% * var(--shape-shadow, 1))) inset,
     0 22px 48px -12px var(--raised-shadow),
     0 8px 16px -8px var(--raised-shadow),
     0 0 28px -8px
@@ -1215,7 +1216,7 @@
 .panel-header::before {
   content: "";
   position: absolute;
-  inset: 0 0 auto;
+  inset: var(--shape-bevel, 0px) var(--shape-bevel, 0px) auto;
   height: 2px;
   border-radius: var(--shape-panel-radius, 7px) var(--shape-panel-radius, 7px) 0 0;
   background: linear-gradient(90deg, var(--highlight), var(--highlight-deep) 45%, transparent);

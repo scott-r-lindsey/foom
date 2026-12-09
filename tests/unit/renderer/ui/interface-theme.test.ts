@@ -113,7 +113,7 @@ test("v2 installs portal-area, state and shape values and removes them on theme 
     version: 2 as const,
     areas: { panels: { surface: "#111111" }, menus: { surface: "#222222" } },
     states: { selected: "#123456" },
-    shape: { radius: 0, shadow: 0.4 },
+    shape: { radius: 0, shadow: 0.4, bevel: 2 },
   };
   const dispose = attachInterfaceTheme({
     state: () => Promise.resolve(setupState({ interfaceTheme: theme })),
@@ -130,6 +130,9 @@ test("v2 installs portal-area, state and shape values and removes them on theme 
   expect(style.getPropertyValue("--shape-radius")).toBe("0px");
   expect(style.getPropertyValue("--shape-panel-radius")).toBe("0px");
   expect(style.getPropertyValue("--shape-shadow")).toBe("0.4");
+  expect(style.getPropertyValue("--shape-bevel")).toBe("2px");
+  changed?.(setupState({ interfaceTheme: { ...theme, shape: { bevel: 0 } } }));
+  expect(style.getPropertyValue("--shape-bevel")).toBe("");
   changed?.(setupState());
   expect(style.getPropertyValue("--shape-radius")).toBe("");
   expect(style.getPropertyValue("--state-selected")).toBe("");

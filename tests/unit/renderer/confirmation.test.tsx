@@ -82,7 +82,7 @@ test("focuses Cancel for every request, traps Tab, and renders untrusted content
       },
       type: { family: "system", scale: 1.1, weight: 450, "strong-weight": 650 },
       states: { focus: "#223344" },
-      shape: { radius: 0, shadow: 0.4 },
+      shape: { radius: 0, shadow: 0.4, bevel: 1 },
     },
   };
   act(() => {
@@ -104,6 +104,9 @@ test("focuses Cancel for every request, traps Tab, and renders untrusted content
   expect(
     view.container.querySelector<HTMLElement>(".dlg-head")?.style.getPropertyValue("--ink"),
   ).toBe("#112233");
+  expect(
+    view.container.querySelector<HTMLElement>(".dlg-head")?.style.getPropertyValue("--shape-bevel"),
+  ).toBe("1px");
   expect(document.documentElement.style.getPropertyValue("--shape-radius")).toBe("0px");
   expect(document.documentElement.style.getPropertyValue("--shape-shadow")).toBe("0.4");
   expect(document.documentElement.style.getPropertyValue("--state-focus")).toBe("#223344");

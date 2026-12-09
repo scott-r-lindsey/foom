@@ -36,6 +36,28 @@
   background-color: var(--bg);
   background-image: var(--theme-titlebar-gradient, none);
 }
+:root[data-theme-gradients~="tile-headers"] .terminal-tile[data-empty="false"] .tile-title {
+  background-color: var(--bg);
+  background-image: var(--theme-tile-headers-gradient);
+}
+:root[data-theme-gradients~="panels"] .row-menu.sidebar-panel {
+  background-color: var(--bg);
+  background-image: var(--theme-panels-gradient);
+}
+:root[data-theme-gradients~="panels"] .row-menu.sidebar-panel::before {
+  background-color: var(--bg);
+}
+/* Keep panel text on the validated paint and let explicit dialog headers paint separately. */
+:root[data-theme-gradients~="panels"]:not([data-theme-areas~="dialog-headers"])
+  .sidebar-panel
+  .panel-header,
+:root[data-theme-gradients~="panels"] .sidebar-panel .row-menu-items {
+  background-image: none;
+}
+:root[data-theme-gradients~="panels"] .sidebar-panel :is(.panel-kind, .panel-chip),
+:root[data-theme-gradients~="dialog-headers"] .panel-header :is(.panel-kind, .panel-chip) {
+  background: var(--surface);
+}
 :root[data-theme-areas~="dialog-headers"]
   :is(.panel-header, dialog > header, .confirmation-window > header) {
   background-color: var(--bg);

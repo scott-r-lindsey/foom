@@ -16,7 +16,7 @@ test("version 1 and 2 preserve palettes and optional area, state and shape data"
     ...theme(),
     areas: { sidebar: { bg: "#010101", highlight: "#ffffff" }, menus: {} },
     states: { selected: "#123456", hover: "#123456", focus: "#123456", scrollbar: "#123456" },
-    shape: { radius: 0, "panel-radius": 16, border: 2, shadow: 1 },
+    shape: { radius: 0, "panel-radius": 16, border: 2, shadow: 1, bevel: 2 },
   };
   expect(parse(value)).toMatchObject({ kind: "theme", theme: value });
   expect(validateConfigJson(JSON.stringify(value))).toEqual([]);
@@ -37,6 +37,10 @@ test.each([
   [{ shape: { border: 3 } }, "$.shape.border", "invalid-value"],
   [{ shape: { shadow: 1.1 } }, "$.shape.shadow", "invalid-value"],
   [{ shape: { shadow: "1" } }, "$.shape.shadow", "invalid-value"],
+  [{ shape: { bevel: -1 } }, "$.shape.bevel", "invalid-value"],
+  [{ shape: { bevel: 1.5 } }, "$.shape.bevel", "invalid-value"],
+  [{ shape: { bevel: 2.1 } }, "$.shape.bevel", "invalid-value"],
+  [{ shape: { bevel: "1px" } }, "$.shape.bevel", "invalid-value"],
   [{ shape: { other: 1 } }, "$.shape", "unknown-key"],
   [{ shape: null }, "$.shape", "invalid-value"],
 ])("rejects invalid nested input with a fixed path (%#)", (patch, path, reason) => {
@@ -138,7 +142,7 @@ const darkGradient = {
   ],
 };
 test("gradients accept 2–4 ordered stops on only the fixed safe roots", () => {
-  for (const area of ["sidebar", "board", "titlebar", "dialog-headers"]) {
+  for (const area of ["sidebar", "board", "titlebar", "dialog-headers", "tile-headers", "panels"]) {
     for (const stops of [
       darkGradient.stops,
       [
@@ -284,10 +288,11 @@ test.each([
 });
 
 test("gradients require a solid fallback and refuse terminal-content roots with a fixed reason", () => {
-  expect(() => parse({ ...theme(), areas: { sidebar: { gradient: darkGradient } } })).toThrow(
-    expect.objectContaining({ path: "$.areas.sidebar.bg", reason: "missing-key" }),
-  );
-  for (const area of ["tiles", "tile-headers", "panels", "dialogs", "menus", "badges", "wordmark"])
+  for (const area of ["sidebar", "tile-headers", "panels"])
+    expect(() => parse({ ...theme(), areas: { [area]: { gradient: darkGradient } } })).toThrow(
+      expect.objectContaining({ path: `$.areas.${area}.bg`, reason: "missing-key" }),
+    );
+  for (const area of ["tiles", "dialogs", "menus", "badges", "wordmark"])
     expect(() =>
       parse({ ...theme(), areas: { [area]: { bg: "#000000", gradient: darkGradient } } }),
     ).toThrow(
@@ -295,61 +300,120 @@ test("gradients require a solid fallback and refuse terminal-content roots with 
     );
 });
 
-test("rejects both straddling and red-to-green sRGB interior contrast failures", () => {
-  const inks = ["ink", "muted", "accent", "attention-ink", "done-ink", "failed-ink", "highlight"];
-  for (const [ink, bg, stops] of [
-    [
-      "#000000",
-      "#ffffff",
+test.each(["sidebar", "tile-headers", "panels"])(
+  "%s rejects both straddling and red-to-green sRGB interior contrast failures",
+  (area) => {
+    const inks = ["ink", "muted", "accent", "attention-ink", "done-ink", "failed-ink", "highlight"];
+    for (const [ink, bg, stops] of [
       [
-        ["#ff0000", 0],
-        ["#009400", 100],
+        "#000000",
+        "#ffffff",
+        [
+          ["#ff0000", 0],
+          ["#009400", 100],
+        ],
       ],
-    ],
-    [
-      "#757575",
-      "#000000",
       [
-        ["#000000", 0],
-        ["#ffffff", 100],
+        "#757575",
+        "#000000",
+        [
+          ["#000000", 0],
+          ["#ffffff", 100],
+        ],
       ],
-    ],
-  ] as const) {
-    const colors = {
-      ...base.colors,
-      bg,
-      surface: bg,
-      "highlight-deep": "#010101",
-      ...Object.fromEntries(inks.map((role) => [role, ink])),
-    };
-    const value = {
-      ...theme(),
-      colors,
-      areas: { sidebar: { bg, gradient: { angle: 45, stops } } },
-    };
-    // Each endpoint alone passes: the failure is inside the interpolated segment.
-    for (const [color] of stops)
-      expect(() =>
-        parse({
-          ...value,
-          areas: {
-            sidebar: {
-              bg,
-              gradient: {
-                angle: 45,
-                stops: [
-                  [color, 0],
-                  [color, 100],
-                ],
+    ] as const) {
+      const colors = {
+        ...base.colors,
+        bg,
+        surface: bg,
+        "highlight-deep": "#010101",
+        ...Object.fromEntries(inks.map((role) => [role, ink])),
+      };
+      const value = {
+        ...theme(),
+        colors,
+        areas: { [area]: { bg, gradient: { angle: 45, stops } } },
+      };
+      // Each endpoint alone passes: the failure is inside the interpolated segment.
+      for (const [color] of stops)
+        expect(() =>
+          parse({
+            ...value,
+            areas: {
+              [area]: {
+                bg,
+                gradient: {
+                  angle: 45,
+                  stops: [
+                    [color, 0],
+                    [color, 100],
+                  ],
+                },
               },
             },
-          },
-        }),
-      ).not.toThrow();
-    expect(() => parse(value)).toThrow(
-      expect.objectContaining({ path: "$.areas.sidebar.gradient", reason: "contrast" }),
-    );
-  }
+          }),
+        ).not.toThrow();
+      expect(() => parse(value)).toThrow(
+        expect.objectContaining({ path: `$.areas.${area}.gradient`, reason: "contrast" }),
+      );
+    }
+  },
+);
+
+test("tile-header gradients check explicit focus contrast at stops and between them", () => {
+  const bg = "#ffffff";
+  const colors = {
+    ...interfaceThemes["eclipse-light"].colors,
+    ink: "#000000",
+    muted: "#000000",
+    accent: "#000000",
+    highlight: "#000000",
+    "highlight-deep": "#000000",
+    "attention-ink": "#000000",
+    "done-ink": "#000000",
+    "failed-ink": "#000000",
+  };
+  const stops: [string, number][] = [
+    ["#ff8888", 0],
+    ["#00c800", 100],
+  ];
+  const value = (focus: string, colorsAtStops = stops) => ({
+    ...theme(),
+    base: "light",
+    colors,
+    states: { focus },
+    areas: { "tile-headers": { bg, gradient: { angle: 0, stops: colorsAtStops } } },
+  });
+  expect(() => parse(value("#333333"))).not.toThrow();
+  expect(() => parse(value("#ff8888"))).toThrow(
+    expect.objectContaining({ path: "$.areas.tile-headers.gradient.stops[0]", reason: "contrast" }),
+  );
+  for (const [color] of stops)
+    expect(() =>
+      parse(
+        value("#555555", [
+          [color, 0],
+          [color, 100],
+        ]),
+      ),
+    ).not.toThrow();
+  expect(() => parse(value("#555555"))).toThrow(
+    expect.objectContaining({ path: "$.areas.tile-headers.gradient", reason: "contrast" }),
+  );
+});
+
+test("beveled tile-header gradients check focus contrast on the control surface", () => {
+  const value = {
+    ...theme(),
+    states: { focus: "#606060" },
+    areas: {
+      "tile-headers": { bg: "#000000", surface: "#211532", gradient: darkGradient },
+    },
+  };
+  expect(() => parse(value)).not.toThrow();
+  expect(() => parse({ ...value, shape: { bevel: 2 } })).toThrow(
+    expect.objectContaining({ path: "$.areas.tile-headers.surface", reason: "contrast" }),
+  );
 });
 
 test("gradient stops and local scrollbars participate in warnings and approval pair comparisons", () => {

@@ -323,7 +323,7 @@ const themeSchema = schema("foom:theme", {
           properties: Object.fromEntries(
             Object.entries(interfaceShapeBounds).map(([key, maximum]) => [
               key,
-              { type: "number", minimum: 0, maximum },
+              { type: key === "bevel" ? "integer" : "number", minimum: 0, maximum },
             ]),
           ),
         },
@@ -724,6 +724,7 @@ export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
     "d1f8e5722da3ab7688b91b0b8a55c4508815d74fa844ca3df73da11e35ee9a3a",
     "0c8a287551a0341666770ee0748475662354ffe3a3685817d88445893ef214f4",
     "8d68f863ba8331514bba64c7a57288f4d532a0082226adf70e1a0a38a753a18c",
+    "5e6687eb85d9629543b1cd512ef31e928eba2b9b9e2c5c6aa45d7b4ddfd1a562",
   ],
   "schemas/settings.schema.json": [
     "6d297d1c5b1140b6edae8a6e9b3c7e55521070443da8c15f139f01092d0efe9f",

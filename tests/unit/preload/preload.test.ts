@@ -9,6 +9,7 @@ import {
   config,
   requestId,
   previewId,
+  theme,
   scan,
   state,
   workspace,
@@ -1337,6 +1338,20 @@ test("unknown enums and out-of-range settings never enter setup state", async ()
     });
     await expect(api.setupState()).resolves.toBeDefined();
   }
+});
+
+test("setup state rejects fractional bevel widths and projects whole pixels", async () => {
+  const api = await bridge();
+  for (const bevel of [0, 1, 2]) {
+    const settings = { ...setup.settings, interfaceTheme: { ...theme, shape: { bevel } } };
+    mock.invoke.mockResolvedValue({ ...setup, settings });
+    await expect(api.setupState()).resolves.toMatchObject({ settings });
+  }
+  mock.invoke.mockResolvedValue({
+    ...setup,
+    settings: { ...setup.settings, interfaceTheme: { ...theme, shape: { bevel: 1.5 } } },
+  });
+  await expect(api.setupState()).rejects.toThrow("Invalid setup response");
 });
 
 test("nullable replies and alternate union branches remain valid", async () => {

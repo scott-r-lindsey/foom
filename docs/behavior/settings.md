@@ -535,8 +535,8 @@ Optional `type` selects `geist`, `geist-mono`, `system` or `system-mono`, a size
 scale from 0.85 to 1.25, normal weight 400–600 and strong weight 500–800. This does
 not change terminal fonts or sizes.
 
-Sidebar, board, title bar and dialog headers may use a linear gradient over a
-required solid `bg`. Provide `gradient: { "angle": 120, "stops": [["#000000", 0],
+Sidebar, board, title bar, tile headers, panels and dialog headers may use a linear
+gradient over a required solid `bg`. Provide `gradient: { "angle": 120, "stops": [["#000000", 0],
 ["#020202", 100]] }` inside an area. There must be 2–4 opaque hex stops with
 increasing percentages from 0 to 100. Foom uses sRGB interpolation and checks text
 contrast at every stop and 256 points on every segment. Unreadable gradients,
