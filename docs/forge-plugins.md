@@ -161,11 +161,15 @@ For an enabled, exactly assigned GitLab host, main runs `glab config path`
 in a neutral directory before each native request. It preserves an absolute
 `GLAB_CONFIG_DIR` selection. Native tracking requires a single unambiguous
 private config and a literal token under the exact host key. Any `api_host`
-key, repository-local glab config, routing environment override, or
-additional legacy or XDG config candidate prevents native requests. The routing
-gate includes `GITLAB_API_HOST`, `GITLAB_HOST`, `GITLAB_URI`,
-`GLAB_ENABLE_CI_AUTOLOGIN`, `CI_SERVER_*` and `CI_JOB_TOKEN`, even when set to
-an empty value. Settings reports **Native unavailable: glab routing configured**.
+scalar key or value, inline `local` mapping, repository-local glab config, or
+additional legacy or XDG config candidate prevents native requests. glab can
+interpret scalar values as keys, so values that can shadow credential settings
+also prevent a native request. The routing gate rejects ambient `GITLAB_*`,
+`GLAB_*`, `OAUTH2_*`, `CI_SERVER_*` and `CI_JOB_TOKEN`, including empty values,
+and unprefixed routing and credential overrides such as `OAUTH_TOKEN`.
+An absolute `GLAB_CONFIG_DIR` is the sole exception among those prefixes.
+It selects the config path, and Foom verifies the path returned by glab.
+Settings reports **Native unavailable: glab routing configured**.
 Global, keyring-only and non-private credentials are unavailable to Native
 HTTPS. The borrowed bearer token stays in main-process memory.
 [GitLab config path](https://docs.gitlab.com/cli/config/path/)

@@ -282,7 +282,9 @@ Retry-After and rate-limit reset headers defer the next native request on that
 host. A secondary limit without a deadline defers requests by at least one
 minute. Auto skips CLI fallback while the limit is active. Scheduling retains
 the existing adaptive cadence and unavailable backoff. A 401 or 403 discards
-the borrowed login. Raw error bodies are reduced to fixed local states.
+the borrowed login. Raw error bodies are reduced to fixed local states. Both
+native transports reject responses that contain the borrowed bearer token in
+any string field after display text normalization.
 See [GitHub's request guidance](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)
 and [Foom's request disclosure](../areas/privacy.md#forge-requests-1432).
 

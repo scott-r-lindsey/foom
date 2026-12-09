@@ -24,7 +24,7 @@ export class ForgeGitLabRoutingError extends ForgeExecutionError {
 }
 
 const routingEnvironment =
-  /^(?:GITLAB_API_HOST|GITLAB_HOST|GITLAB_URI|GITLAB_REPO|GL_HOST|GLAB_API_PROTOCOL|API_PROTOCOL|GITLAB_SUBFOLDER|GLAB_ENABLE_CI_AUTOLOGIN|CI_SERVER_.*|CI_JOB_TOKEN|GIT_DIR|GIT_COMMON_DIR|GIT_WORK_TREE)$/iu;
+  /^(?:(?:GITLAB|GLAB|OAUTH2|CI_SERVER)_|(?:CI_JOB_TOKEN|GL_HOST|API_PROTOCOL|OAUTH_TOKEN|JOB_TOKEN|REFRESH_TOKEN|USE_KEYRING|PROXY|GIT_DIR|GIT_COMMON_DIR|GIT_WORK_TREE)$)/iu;
 
 export function gitLabNativeRestriction(
   environment: NodeJS.ProcessEnv,
@@ -33,7 +33,9 @@ export function gitLabNativeRestriction(
   if (platform === "win32") return "native-windows";
   if (
     Object.entries(environment).some(
-      ([key, value]) => value !== undefined && routingEnvironment.test(key),
+      ([key, value]) =>
+        value !== undefined &&
+        (key === "GLAB_CONFIG_DIR" ? !isAbsolute(value) : routingEnvironment.test(key)),
     )
   )
     return "native-routing";
@@ -104,6 +106,8 @@ function rfc3339Expiry(value: unknown): number {
 
 const unset = (value: unknown) => value === undefined || value === "";
 const mayBeOAuth = (value: unknown) => !unset(value) && value !== false && value !== "false";
+const shadowedConfigKeys =
+  /^(?:hosts|api_protocol|token|use_keyring|is_oauth2|oauth2_expiry_date|oauth2_refresh_token|refresh_token)$/u;
 
 /** Read literal fields under one exact host from a single private config snapshot. */
 export async function readGitLabCredential(
@@ -132,12 +136,18 @@ export async function readGitLabCredential(
     Alias() {
       throw new ForgeGitLabRoutingError();
     },
+    Scalar(_, node) {
+      // glab's FindEntry can match a scalar value as though it were a key.
+      if (node.value === "api_host" || node.value === "subfolder" || node.value === "local")
+        throw new ForgeGitLabRoutingError();
+    },
     Pair(_, pair) {
       if (
         !isScalar(pair.key) ||
         typeof pair.key.value !== "string" ||
-        pair.key.value === "api_host" ||
-        pair.key.value === "subfolder" ||
+        (isScalar(pair.value) &&
+          typeof pair.value.value === "string" &&
+          shadowedConfigKeys.test(pair.value.value)) ||
         (pair.key.value === "api_protocol" &&
           (!isScalar(pair.value) || pair.value.value !== "https"))
       )
@@ -164,7 +174,6 @@ export async function readGitLabCredential(
   const expiry = setting("oauth2_expiry_date");
   if (
     !mayBeOAuth(setting("is_oauth2")) &&
-    !mayBeOAuth(environment["GLAB_IS_OAUTH2"]) &&
     unset(expiry) &&
     unset(setting("oauth2_refresh_token")) &&
     unset(setting("refresh_token"))

@@ -21,6 +21,7 @@ import { forgeValue } from "../../../../src/main/control/forge-mapping";
 import type { Settings } from "../../../../src/shared/setup";
 
 const secret = "fixture_" + "x".repeat(30);
+const reflectedTitle = `${secret.slice(0, 8)}\u200b${secret.slice(8, 16)}\u0000${secret.slice(16)}`;
 const host = "github.com";
 const repo = "https://github.com/o/r";
 const head = "a".repeat(40);
@@ -441,6 +442,7 @@ esac
               },
             }
           : repository.p1;
+        if (behavior.reflectTitle) bound.title = reflectedTitle;
         if (behavior.draft) {
           Object.assign(bound, {
             foomIsDraft: true,
@@ -479,6 +481,7 @@ esac
     pinned: false,
     exhausted: false,
     draft: false,
+    reflectTitle: false,
   };
   const current: Pick<Settings, "forges" | "forgeHosts" | "githubTransports"> = {
     forges: { github: true },
@@ -519,6 +522,17 @@ esac
     validate,
   };
 }
+
+it.skipIf(process.platform === "win32")(
+  "withholds a native GitHub observation with a title that normalizes to the bearer token",
+  async () => {
+    const f = await fixture();
+    f.behavior.reflectTitle = true;
+    const provider = await f.provider();
+    expect(await provider?.batch?.(matches)).toBeUndefined();
+    expect(f.queries).toHaveLength(1);
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "borrows the fixture CLI login once and publishes validated batched observations",
@@ -945,7 +959,13 @@ esac
     project_id: 12,
     head_pipeline: { sha: head, status: "success" },
   };
-  const behavior = { status: 200, remaining: false, slow: false, closed: false };
+  const behavior = {
+    status: 200,
+    remaining: false,
+    slow: false,
+    closed: false,
+    reflectTitle: false,
+  };
   const requests: unknown[] = [];
   const authorization: (string | undefined)[] = [];
   const { client } = await server((req, res) => {
@@ -970,13 +990,16 @@ esac
       if (behavior.remaining) res.setHeader("RateLimit-Remaining", "0");
       res.writeHead(behavior.status);
       if (behavior.slow) res.write("{");
-      else if (behavior.closed)
+      else if (behavior.closed || behavior.reflectTitle)
         res.end(
           JSON.stringify({
             data: {
               project: {
                 ...rows.data.project,
-                p0: { ...row, state: "closed" },
+                ...(behavior.closed ? { p0: { ...row, state: "closed" } } : {}),
+                ...(behavior.reflectTitle
+                  ? { p1: { ...rows.data.project.p1, title: reflectedTitle } }
+                  : {}),
               },
             },
           }),
@@ -1000,8 +1023,6 @@ esac
     FIXTURE_REFRESH: refreshedConfig,
     FIXTURE_RACE: racingConfig,
     FIXTURE_ROWS: JSON.stringify(rows),
-    GITLAB_TOKEN: "wrong",
-    OAUTH_TOKEN: "wrong",
     ...overrides,
   };
   const runtime = new ForgeRuntime(
@@ -1056,6 +1077,17 @@ it("declines native GitLab on Windows before accessing glab configuration", () =
   expect(gitLabNativeRestriction({}, "linux")).toBeUndefined();
 });
 
+it.skipIf(process.platform === "win32")(
+  "withholds a native GitLab observation with a title that normalizes to the bearer token",
+  async () => {
+    const f = await gitlabFixture();
+    f.behavior.reflectTitle = true;
+    f.settings.gitlabTransports = { [gitlabHost]: "native" };
+    expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
+    expect(f.authorization).toHaveLength(1);
+  },
+);
+
 it.each([
   { GITLAB_API_HOST: "split.example" },
   { GITLAB_API_HOST: gitlabHost },
@@ -1068,7 +1100,13 @@ it.each([
   { CI_JOB_TOKEN: "fixture-job-token" },
   { GLAB_API_PROTOCOL: "http" },
   { GITLAB_SUBFOLDER: "gitlab" },
-])("refuses an alternate native endpoint from glab environment settings (%j)", (environment) => {
+  { GITLAB_TOKEN: "fixture-override" },
+  { GITLAB_FUTURE_SETTING: "" },
+  { GLAB_FUTURE_SETTING: "" },
+  { GLAB_CONFIG_DIR: "relative-dir" },
+  { OAUTH2_FUTURE_SETTING: "" },
+  { OAUTH_TOKEN: "fixture-override" },
+])("refuses native GitLab for ambient glab settings (%j)", (environment) => {
   expect(gitLabNativeRestriction(environment, "linux")).toBe("native-routing");
 });
 
@@ -1079,10 +1117,12 @@ it
     { GLAB_ENABLE_CI_AUTOLOGIN: "true", CI_SERVER_URL: "https://ci.fixture.example" },
     { CI_SERVER_PROTOCOL: "http" },
     { CI_SERVER_FQDN: "ci.fixture.example" },
+    { OAUTH2_EXPIRY_DATE: "2000-01-01T00:00:00Z" },
   ])(
   "refuses native requests with glab routing environment and Auto uses glab (%j)",
   async (environment) => {
     const f = await gitlabFixture(environment);
+    await f.configure(f.hostConfig(secret, '    oauth2_expiry_date: "2099-01-01T00:00:00Z"\n'));
     const auto = await f.provider();
     expect((await auto?.batch?.(f.matches))?.size).toBe(2);
     expect(await f.callList()).toEqual([`auth status --hostname ${gitlabHost}`, "api graphql"]);
@@ -1092,6 +1132,26 @@ it
     expect(f.authorization).toEqual([]);
   },
 );
+
+it.skipIf(process.platform === "win32").each([
+  ["an API host scalar in the global map", "editor: 'api_host'\nredirect.example: unused\n", ""],
+  [
+    "an API host scalar in the host entry",
+    "",
+    "    user: api_host\n    redirect.example: unused\n",
+  ],
+  ["an API host scalar in a nested sequence", "", "    other: [[api_host]]\n"],
+  ["an inline local map", 'local: { oauth2_expiry_date: "2000-01-01T00:00:00Z" }\n', ""],
+  ["a shadowed expiry key", 'editor: oauth2_expiry_date\n"2000-01-01T00:00:00Z": unused\n', ""],
+])("refuses a native login with %s", async (_name, global, hostFields) => {
+  const f = await gitlabFixture();
+  const oauth = 'oauth2_expiry_date: "2099-01-01T00:00:00Z"\n';
+  await f.configure(global + oauth + f.hostConfig(secret, hostFields + "    is_oauth2: true\n"));
+  f.settings.gitlabTransports = { [gitlabHost]: "native" };
+  expect(await f.runtime.hostStatus(gitlabHost)).toBe("native-routing");
+  expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
+  expect(f.authorization).toEqual([]);
+});
 
 it.skipIf(process.platform === "win32")(
   "rereads a warm GitLab config before sending when the file switches API host",
@@ -1361,16 +1421,19 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it.skipIf(process.platform === "win32")(
-  "refuses repository-local glab routing in a linked checkout and Auto uses glab",
-  async () => {
+it
+  .skipIf(process.platform === "win32")
+  .each(["api_host: split.fixture.example\n", 'oauth2_expiry_date: "2000-01-01T00:00:00Z"\n'])(
+  "refuses repository-local glab config in a linked checkout and Auto uses glab (%j)",
+  async (localConfig) => {
     const f = await gitlabFixture();
+    await f.configure(f.hostConfig(secret, '    oauth2_expiry_date: "2099-01-01T00:00:00Z"\n'));
     const admin = join(f.root, "linked-admin");
     const marker = join(f.checkout, ".git");
     await rm(marker, { recursive: true });
     await mkdir(join(admin, "glab-cli"), { recursive: true });
     await writeFile(marker, `gitdir: ${admin}\n`);
-    await writeFile(join(admin, "glab-cli", "config.yml"), "api_host: split.fixture.example\n");
+    await writeFile(join(admin, "glab-cli", "config.yml"), localConfig);
     f.settings.gitlabTransports = { [gitlabHost]: "native" };
     expect(await f.runtime.hostStatus(gitlabHost, () => Promise.resolve([f.checkout]))).toBe(
       "native-routing",

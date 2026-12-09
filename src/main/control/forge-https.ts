@@ -7,6 +7,7 @@ import type { ForgeResponse } from "./forge.d";
 import { FORGE_OUTPUT_LIMIT, ForgeOutputLimitError } from "./forge-execution";
 import { isFoomDraftActionsPath } from "./forge-required-contexts";
 import { ForgeExecutionError } from "./forge-process";
+import { normalizeForgeText } from "./forge";
 
 type Request = (
   url: URL,
@@ -142,7 +143,12 @@ export class ForgeHttps {
         if (retryAt(headers, Date.now()) <= Date.now()) signalStatus(status, Date.now() + 60000);
         throw new ForgeExecutionError("unavailable");
       }
-      const json = JSON.stringify(parsed);
+      const json = JSON.stringify(parsed, (_key: string, value: unknown) => {
+        // Display normalization can join fragments of a reflected token.
+        if (typeof value === "string" && normalizeForgeText(value).includes(token))
+          throw new ForgeExecutionError("unavailable");
+        return value;
+      });
       if (json.includes(token)) throw new ForgeExecutionError("unavailable");
       if (key !== undefined) {
         this.entities.delete(key);

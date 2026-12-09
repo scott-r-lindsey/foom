@@ -84,7 +84,7 @@ function gitlabRequest(argv: readonly string[], { host, project }: ForgeRemote) 
 const githubOverrides =
   /^(?:GH_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN|GH_DEBUG)$/iu;
 const gitlabOverrides =
-  /^(?:GLAB_.*|GITLAB_.*|GIT_.*|GL_HOST|OAUTH_TOKEN|CI_JOB_TOKEN|CI_SERVER_.*|DEBUG)$/iu;
+  /^(?:(?:GLAB_|GITLAB_|GIT_|OAUTH2_|CI_SERVER_).*|GL_HOST|OAUTH_TOKEN|CI_JOB_TOKEN|DEBUG)$/iu;
 
 type AuthenticationIssue = "reauthenticate" | "native-routing" | "native-windows";
 
@@ -190,6 +190,8 @@ export class NativeForge {
       const credentialSignal = AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]);
       try {
         const inherited = inheritedEnvironment(this.environment);
+        if (!github && gitLabNativeRestriction(inherited, process.platform))
+          throw new ForgeGitLabRoutingError();
         const env = Object.fromEntries(
           Object.entries(inherited).filter(([key]) =>
             github

@@ -67,11 +67,13 @@ export function pullRequest(value: unknown): PullRequest | undefined {
   };
 }
 
+export function normalizeForgeText(value: string): string {
+  return value.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cs}\u2028\u2029]/gu, "");
+}
+
 /** Display text is bounded before removing invisible and non-text characters. */
 export function forgeTitle(value: unknown): string | undefined {
-  return typeof value === "string" && value.length <= 1024
-    ? value.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cs}\u2028\u2029]/gu, "")
-    : undefined;
+  return typeof value === "string" && value.length <= 1024 ? normalizeForgeText(value) : undefined;
 }
 
 /** Reject raw spellings that URL normalization could conceal. */
