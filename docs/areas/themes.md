@@ -364,7 +364,8 @@ CSP and has no bitmap handler. See [theme image privacy](privacy.md#theme-bitmap
 
 ## Bundled artwork
 
-Machinist and Risograph ship as v2 built-ins. Seeded drawing sources live under
+Machinist, Risograph, Sumi, Greenbar and Contour ship as v2 built-ins. Seeded drawing
+sources live under
 `scripts/theme-art/`. The build keys rendered PNG sets by the drawing sources,
 package data, and rasterizer version. It writes them to `build/theme-art/` and
 validates every declared image through the same decode and diagnostic rules as
@@ -372,3 +373,9 @@ user artwork. Any warning or read error fails the build. Forge bundles the PNGs
 as unpacked resources so main can use the same descriptor and identity checks.
 Only the active built-in is decoded during ordinary use. Its normalized artwork
 travels through the existing bitmap response and settings view.
+
+Greenbar stretches the paper bands across empty tiles and the sidebar, with
+fixed-width tractor-feed margins and vertical repetition. Contour assigns
+distinct landscapes to empty tiles until it runs out of variants. Existing
+tiles keep their landscape through layout changes whenever a variant is still
+available for that tile.

@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { contrast } from "../../../src/shared/theme-colors";
 import { parseThemeFile } from "../../../src/shared/theme-files";
 import { interfaceThemes } from "../../../src/shared/interface-themes";
 import {
@@ -84,3 +85,11 @@ test("v2 files accept available companion identifiers and reject other reference
     parseThemeFile(JSON.stringify({ ...theme, version: 1, terminalPalette: "dracula" }), "theme"),
   ).toThrow("unknown-key");
 });
+
+test.each(["sumi", "greenbar", "contour"] as const)(
+  "%s selected terminal text reaches 4.5:1 contrast",
+  (id) => {
+    const { foreground, selectionBackground } = terminalThemes[id];
+    expect(contrast(foreground, selectionBackground)).toBeGreaterThanOrEqual(4.5);
+  },
+);

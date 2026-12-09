@@ -43,7 +43,10 @@ export type InterfaceThemeId =
   | "graphite"
   | "midnight-indigo"
   | "machinist"
-  | "risograph";
+  | "risograph"
+  | "sumi"
+  | "greenbar"
+  | "contour";
 /** The stored follow ID is shown as Default and follows OS appearance live. */
 export type InterfaceThemeChoice = "follow" | InterfaceThemeId | UserThemeId | InterfaceTheme;
 
