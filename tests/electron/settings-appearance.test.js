@@ -3038,10 +3038,6 @@ test("built-in theme packages paint the fixture board and drive terminal Default
       assert.ok(artwork.every((image) => image.includes("foom-theme://bitmap/")));
       assert.equal(new Set(artwork).size, 2);
     }
-    if (id === "greenbar" && process.platform === "linux") {
-      await assertGreenbarMargins(page.locator('[data-tile="left-empty"] > .theme-art'), 640, true);
-      await assertGreenbarMargins(page.locator(".sidebar-bitmap"), 384, false);
-    }
     if (process.platform === "linux") {
       assert.deepEqual(
         await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]),
@@ -3050,6 +3046,14 @@ test("built-in theme packages paint the fixture board and drive terminal Default
       // Leave the sidebar at a point inside even the default Xvfb screen at 2x.
       await page.mouse.move(500, 140);
       await expect(page.locator(".row-menu.sidebar-panel")).toBeHidden();
+      if (id === "greenbar") {
+        await assertGreenbarMargins(
+          page.locator('[data-tile="left-empty"] > .theme-art'),
+          640,
+          true,
+        );
+        await assertGreenbarMargins(page.locator(".sidebar-bitmap"), 384, false);
+      }
       const evidenceFolder = wp3.has(id) ? "theme-wp3" : wp2.has(id) ? "theme-wp2" : "theme-wp0";
       await page.screenshot({
         path: evidencePath(`${evidenceFolder}/${id}.png`),
