@@ -71,6 +71,7 @@ export function ThemeArt({
   const url = `foom-theme://bitmap/${paint.id}`;
   const paperFeed = art.theme === "greenbar" && slot !== "tile-header";
   const intrinsic = paint.fit === "none";
+  const edgeTube = art.theme === "night-market" && slot === "tile-header";
   const limit = paint.size === undefined ? undefined : `${String(paint.size)}cqmin`;
   return (
     <div
@@ -84,11 +85,12 @@ export function ThemeArt({
       style={{
         ...style,
         opacity: paint.opacity,
+        ...(edgeTube && { left: "auto", width: "100%", maxWidth: 220 }),
         ...(paperFeed && { borderImageSource: `url("${url}")` }),
         ...(!intrinsic &&
           !paperFeed && {
             backgroundImage: `url("${url}")`,
-            backgroundSize: paint.fit === "tile" ? "auto" : paint.fit,
+            backgroundSize: edgeTube ? "100% 100%" : paint.fit === "tile" ? "auto" : paint.fit,
             backgroundRepeat: paint.fit === "tile" ? "repeat" : "no-repeat",
             backgroundPosition: paint.anchor.replace("-", " "),
           }),

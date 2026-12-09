@@ -88,6 +88,15 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
     "contour/empty-6.png",
     "contour/sidebar.png",
     "contour/tile-header.png",
+    "vectorscope/empty-6.png",
+    "vectorscope/sidebar.png",
+    "vectorscope/tile-header.png",
+    "bathysphere/empty-4.png",
+    "bathysphere/sidebar.png",
+    "bathysphere/tile-header.png",
+    "night-market/empty-5.png",
+    "night-market/sidebar.png",
+    "night-market/tile-header.png",
   ]) {
     const asset = buildArchiveEntry(`theme-art/${file}`);
     assert.equal(statFile(archive, asset).unpacked, true);

@@ -33,5 +33,8 @@ export type TerminalThemeId =
   | "risograph"
   | "sumi"
   | "greenbar"
-  | "contour";
+  | "contour"
+  | "vectorscope"
+  | "bathysphere"
+  | "night-market";
 export type TerminalThemeChoice = TerminalThemeId | UserThemeId | TerminalTheme;

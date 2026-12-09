@@ -647,9 +647,6 @@
         "every Settings section passes axe in light and dark, including the narrow layout": [
           13.834, 17.104, 10.141
         ],
-        "every interface theme applies live to native chrome and passes axe on board and Settings": [
-          20.022, 27.218, 20.896
-        ],
         "fake Codex receives inline flag only when help advertises it": [2.774, 0, 11.249],
         "first-use repository launch exposes each fixed clone failure and Settings has no clone control": [
           6.481, 0, 12.31
@@ -1785,9 +1782,6 @@
         "eight fixture CLI launches with startup output keep every terminal alive": [
           1.898, 9.964, 3.979
         ],
-        "every interface theme applies live to native chrome and passes axe on board and Settings": [
-          20.022, 27.218, 20.896
-        ],
         "first-run rail shares the Theme menu and saves its live selection": [2.578, 8.17, 9.481],
         "flight samples baked assets with WebGL, freezes reduced motion and stops after closing": [
           6.679, 12.408, 10.715
@@ -2905,9 +2899,6 @@
         ],
         "document readiness awaits native navigation and releases listeners on success or failure": [
           0.001, 0.002, 0.003
-        ],
-        "every interface theme applies live to native chrome and passes axe on board and Settings": [
-          20.022, 27.218, 20.896
         ],
         "failed quit refuses a restored agent when its checkout changes during the spawn pause": [
           3.858, 0, 7.333
