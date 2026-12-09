@@ -30,5 +30,8 @@ export type TerminalThemeId =
   | "solarized-light"
   | "dracula"
   | "machinist"
-  | "risograph";
+  | "risograph"
+  | "sumi"
+  | "greenbar"
+  | "contour";
 export type TerminalThemeChoice = TerminalThemeId | UserThemeId | TerminalTheme;

@@ -58,6 +58,9 @@ Badges and chips use the badge fills and stay neutral: no amber, magenta, or sta
 | Midnight Indigo | Dark | Rich indigo surfaces with a lavender-violet accent |
 | Machinist | Dark | Brushed steel, engraved scales and cool highlights |
 | Risograph | Light | Warm paper and overlapping blue and teal halftones |
+| Sumi | Light | Layered ink-wash ridges and rice-paper surfaces |
+| Greenbar | Light | Pale green line-printer paper with tractor-feed holes |
+| Contour | Light | Survey-map paper, olive contour lines and blue shorelines |
 
 Themes are complete color-token data, not CSS. `src/shared/interface-theme.d.ts`
 defines the original version 1 schema: `{ version: 1, name, base, colors }`. `colors` contains

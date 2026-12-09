@@ -866,6 +866,13 @@
 .theme-art {
   pointer-events: none;
 }
+/* Greenbar's 48px feed strips stay fixed while the unmarked center stretches.
+   The strips and center repeat vertically at the original line spacing. */
+.theme-art[data-paper-feed="true"] {
+  border-image-slice: 0 48 fill;
+  border-image-width: 0 min(48px, 50%);
+  border-image-repeat: stretch repeat;
+}
 .theme-art[data-fit="none"] {
   container-type: size;
 }
