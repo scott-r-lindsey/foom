@@ -58,8 +58,10 @@ CLI for local tracking. Auto tries HTTPS first and can fall back to the CLI. The
 control production routing and polling. Disabling a forge stops
 its probes/polls and retires observations; declarations cannot claim hosts. Cards show declared executables. A shared host list shows Ready, Not installed,
 Not signed in, Unable to check or PR status unavailable, using only hosts from
-registered repositories. Recheck uses the same auth-status checks as first-run
-T-0 and discloses possible CLI network access. Sign-in commands are displayed,
+registered repositories. Recheck uses the same readiness checks as first-run
+T-0 and discloses possible CLI network access. With GitLab Native HTTPS, an
+expired or rejected access token shows **Re-authenticate to GitLab** and the
+host-specific login command. Sign-in commands are displayed,
 never run. Requests resolve native executables through the main-owned lifecycle.
 
 General offers Foom’s folder or a location next to each repository for new worktrees, with an example

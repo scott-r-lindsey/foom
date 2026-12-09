@@ -235,6 +235,9 @@ and actual branch; lookup/batch matching uses the resolved PR branch and number.
 Binding requires an open same-repository resolve plus validated lookup before
 launch. Provider/remote invalidation retires this binding like other observations.
 The private forge envelope retains the resolved branch for restart validation.
+The explicitly compatible bundled GitLab mergeability-query upgrade preserves
+the saved MR number and resolved branch for the same host and project. Fresh
+ownership, checkout and MR validation still gate publication.
 
 ## Decision subjects (#1297)
 
@@ -321,7 +324,10 @@ does not use ETags.
 GitLab shares GitHub's verified TLS, refusal of redirects, deadline and 256 KiB
 response limit. `RateLimit-Remaining`, `RateLimit-Reset` and `Retry-After` can
 defer the next read on that host. While limited, Auto suppresses CLI fallback.
-HTTP 401/403 evicts the borrowed credential. Sleep and screen lock cancel in-flight
+HTTP 401/403 evicts the borrowed credential. An expired OAuth token or a token
+already rejected with HTTP 401 triggers re-authentication status for the native
+mode. Auto can fall back to glab's normal auth and refresh flow. Sleep and screen
+lock cancel in-flight
 HTTPS reads and clear credentials. Shutdown does the same. The forge tracker
 retains its serial batching, overflow handling, adaptive cadence and backoff.
 Registered remote checkout batches, readiness, adoption and cleanup use the

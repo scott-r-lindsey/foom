@@ -2,9 +2,11 @@ import { renderWithErrors as render } from "../../../fixtures/render-with-errors
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ForgeReadinessRows } from "../../../../src/renderer/preflight/forge-readiness";
 import { ForgesSettings } from "../../../../src/renderer/preflight/forges-settings";
 import { Preflight } from "../../../../src/renderer/preflight/preflight-view";
 import type { SettingsPatch } from "../../../../src/shared/setup";
+import type { ReadinessReport } from "../../../../src/shared/readiness";
 import type { ConfigStatus } from "../../../../src/shared/foom-config";
 import type { SetupSource } from "../../../../src/renderer/preflight/setup-source.d";
 import { setupState, report } from "../../../fixtures/setup";
@@ -299,3 +301,19 @@ test.each([true, false])(
     });
   },
 );
+
+test("expired native GitLab readiness shows the assigned host's sign-in command until recovery", () => {
+  const host = "gitlab.fixture.example";
+  const expired: ReadinessReport = {
+    git: "ready",
+    platform: "linux",
+    forges: [{ host, status: "reauthenticate" }],
+  };
+  const { rerender } = render(<ForgeReadinessRows report={expired} />);
+  const attention = screen.getByText(/Re-authenticate to GitLab/u);
+  expect(attention.getAttribute("data-attention")).toBe("true");
+  expect(screen.getByText(`glab auth login --hostname ${host}`)).toBeTruthy();
+  rerender(<ForgeReadinessRows report={{ ...expired, forges: [{ host, status: "ready" }] }} />);
+  expect(screen.getByText("Ready")).toBeTruthy();
+  expect(screen.queryByText(/Re-authenticate to GitLab/u)).toBeNull();
+});

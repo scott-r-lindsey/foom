@@ -1794,9 +1794,14 @@ function readinessReport(value: unknown): value is ReadinessReport {
           entry["host"],
         ) &&
         typeof entry["status"] === "string" &&
-        ["ready", "not-installed", "not-signed-in", "unavailable", "unassigned"].includes(
-          entry["status"],
-        ),
+        [
+          "ready",
+          "not-installed",
+          "not-signed-in",
+          "reauthenticate",
+          "unavailable",
+          "unassigned",
+        ].includes(entry["status"]),
     )
   );
 }

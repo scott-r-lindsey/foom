@@ -3,6 +3,7 @@ export type ForgeReadiness =
   | "ready"
   | "not-installed"
   | "not-signed-in"
+  | "reauthenticate"
   | "unavailable"
   | "unassigned";
 export interface ReadinessReport {

@@ -364,7 +364,9 @@ export class ForgeTracking {
   private bind(entry: Entry, provider: ForgeProvider | undefined): void {
     if (provider?.binding === undefined) return;
     if (
-      (entry.binding !== undefined && entry.binding !== provider.binding) ||
+      (entry.binding !== undefined &&
+        entry.binding !== provider.binding &&
+        entry.binding !== provider.compatibleBinding) ||
       (entry.restored && entry.binding === undefined && !provider.acceptLegacyBinding)
     ) {
       delete entry.batchLimit;

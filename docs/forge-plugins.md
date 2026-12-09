@@ -157,17 +157,22 @@ See [tracking](contracts/forge-tracking.md#native-github-transport-1432).
 
 ### Bundled GitLab native reads (#1457)
 
-For an enabled, exactly assigned GitLab host, main borrows the existing glab
-login with `glab config get token --host <host>` in a neutral directory. Because
-glab can fall back to a global token, main also checks the global value and
-requires the host value to be distinct. CLI credential and host environment
-overrides are removed. The same in-memory and cancellation rules as GitHub
-apply. Foom sends the host credential as an HTTPS bearer token.
+For an enabled, exactly assigned GitLab host, main uses
+[`glab config path`](https://docs.gitlab.com/cli/config/path/) in a neutral
+directory to locate the user's config. It preserves an absolute
+`GLAB_CONFIG_DIR` selection and filters token and host overrides. Main reads a
+single bounded snapshot of the private `config.yml` and accepts a literal token
+only from the exact host entry under `hosts`. Global, keyring-only, non-private
+and ambiguous credentials are unavailable to Native HTTPS. Main keeps the
+borrowed token in memory and sends it as an HTTPS bearer token for that host.
 
 Settings → Forges offers Auto (the default), Native HTTPS and GitLab CLI per
 bundled GitLab host. Auto uses the CLI when native reads are unavailable,
-subject to the same rate-limit and overflow rules. See
-[GitLab tracking](contracts/forge-tracking.md#native-gitlab-transport-1457).
+subject to the same rate-limit and overflow rules. For an expired OAuth token
+or an HTTP 401, Auto lets glab authenticate and refresh its own login. Native
+HTTPS reports **Re-authenticate to GitLab** in Settings → Forges and shows the
+sign-in command for that host. Foom reads new credentials after the user signs
+in. See [GitLab tracking](contracts/forge-tracking.md#native-gitlab-transport-1457).
 
 ## Closed format and argv
 
@@ -565,7 +570,10 @@ worktree identity, branch and bound number. Reinspect identity/branch before net
 work and before publish. Removal/replacement retires observations. Saved narrowed
 metadata remains private/atomic in a version-1 `{version, entries}` envelope in
 `control/forge.json`. Saved number bindings include manifest ID/digest and selected
-host/project. A changed provider clears the binding before a new request. Legacy
+host/project. A changed provider clears the binding before a new request.
+The bundled GitLab query's mergeability-only digest upgrade accepts the previous
+digest for the same host and project and records the new digest on the next
+save. Legacy
 array records may retain numbers only for the bundled GitHub manifest on
 `github.com`, after remote/ownership revalidation; config copies start with a fresh
 lookup. Loaded metadata stays hidden until a fresh successful sample. Unknown versions/corrupt data grant no authority and

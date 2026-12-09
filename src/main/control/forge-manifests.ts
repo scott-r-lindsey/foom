@@ -19,6 +19,10 @@ export const githubManifest = bundledForge(
   "608c2d1e3a2325e32b317bddbbc9225ce93087fc44a28cee6da3ac77561c2a31",
 );
 
+/** The prior bundled query differed only by the addition of the mergeable field. */
+export const gitlabBindingBeforeMergeability =
+  "4a9367675596445af47426677f5b939c751b00662eaf8e308c7af8815bb12fdc";
+
 export const gitlabManifest = bundledForge(
   gitlab,
   "gitlab",

@@ -88,6 +88,9 @@ export function runApplication() {
     () => settings.get(),
     async () => (await loginPath()).path,
   );
+  forgeRuntime.onReadinessChanged = () => {
+    viewChanges.publish("readiness");
+  };
   let environment: EnvironmentStore;
   let themes: ThemeLibrary;
   let config: ConfigService;

@@ -11,6 +11,7 @@ const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
   evaluateSettings,
+  openSettingsScreen,
   FAKE_ORCHESTRATED_CLAUDE,
   assertAccessible,
   boardPage,
@@ -827,15 +828,26 @@ for (const forge of [
     const remote = `https://${forge.host}/${project}.git`;
     const token = "fixture_" + "x".repeat(30);
     const calls = path.join(root, "token-calls");
+    const configDir = path.join(root, "glab-selected");
+    const configFile = path.join(configDir, "config.yml");
+    const scopedLogin = `hosts:\n  ${forge.host}:\n    token: ${token}\n`;
+    if (gitlab) {
+      await mkdir(configDir);
+      await writeFile(configFile, scopedLogin, { mode: 0o600 });
+    }
     await writeFile(
       path.join(bin, forge.executable),
       `#!/bin/sh
 case "$*" in
-  "${gitlab ? `config get token --host ${forge.host}` : `auth token --hostname ${forge.host}`}")
+  "auth token --hostname ${forge.host}")
     printf '%s\n' auth >> "$TEST_NATIVE_FORGE_CALLS"
     printf '%s%s\n' 'fixture_' '${"x".repeat(30)}'
     ;;
-  "config get token --global") printf '%s\n' global >> "$TEST_NATIVE_FORGE_CALLS" ;;
+  "config path")
+    printf '%s\n' path >> "$TEST_NATIVE_FORGE_CALLS"
+    [ -n "$GLAB_CONFIG_DIR" ] || exit 8
+    printf '%s\n' "$GLAB_CONFIG_DIR/config.yml"
+    ;;
   "auth status --hostname "*)
     printf '%s\n' status >> "$TEST_NATIVE_FORGE_CALLS"
     [ "$4" = '${forge.host}' ]
@@ -935,7 +947,13 @@ esac
     const app = await launchApp(context, {
       fixture: "running-shell",
       args: [`--user-data-dir=${profile}`],
-      env: { HOME: home, PATH: bin, TEST_NATIVE_FORGE_CALLS: calls, FOOM_DEBUG_SPAWNS: "1" },
+      env: {
+        HOME: home,
+        PATH: bin,
+        TEST_NATIVE_FORGE_CALLS: calls,
+        FOOM_DEBUG_SPAWNS: "1",
+        ...(gitlab ? { GLAB_CONFIG_DIR: configDir } : {}),
+      },
     });
     const consoleOutput = [];
     for (const stream of [app.process().stdout, app.process().stderr]) {
@@ -984,7 +1002,7 @@ esac
     const cliCalls = (await readFile(calls, "utf8")).trim().split("\n").filter(Boolean);
     assert.deepEqual(
       cliCalls.filter((call) => call !== "status"),
-      gitlab ? ["auth", "global"] : ["auth"],
+      gitlab ? ["path"] : ["auth"],
     );
     const ipc = await page.evaluate(async () => [
       await window.desktop.sidebarInventory(),
@@ -999,6 +1017,19 @@ esac
     assert.equal(JSON.stringify(ipc).includes(token), false);
     assert.equal(JSON.stringify(diagnostics).includes(token), false);
     assert.equal(consoleOutput.join("").includes(token), false);
+    if (gitlab) {
+      const settingsPage = await openSettingsScreen(page);
+      await settingsPage.getByRole("button", { name: "Forges", exact: true }).click();
+      const hostRow = settingsPage.locator(".preflight-poll li").filter({ hasText: forge.host });
+      await expect(hostRow.getByText("Ready", { exact: true })).toBeVisible();
+      await writeFile(
+        configFile,
+        `${scopedLogin}    is_oauth2: true\n    oauth2_expiry_date: "2000-01-01T00:00:00Z"\n`,
+      );
+      await settingsPage.getByRole("button", { name: "Recheck", exact: true }).click();
+      await expect(hostRow).toContainText("Re-authenticate to GitLab");
+      await expect(hostRow.getByText(`glab auth login --hostname ${forge.host}`)).toBeVisible();
+    }
   });
 }
 

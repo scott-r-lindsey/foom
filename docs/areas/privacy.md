@@ -52,7 +52,9 @@ status. GitHub may also receive a validated App slug and an ETag for an App
 lookup. With native GitLab tracking, Foom connects directly to `gitlab.com` or
 the exact user-assigned self-managed host. GitLab receives the same categories
 of request data with a project path, branch names and merge request IIDs. Foom
-may send an ETag for a numeric merge request lookup. Requests contain no terminal content, local checkout paths, prompts,
+may send an ETag for a numeric merge request lookup. Foom reads the GitLab
+access token from the exact host entry in one private glab config snapshot.
+Foom never writes glab configuration or sends its refresh token. Requests contain no terminal content, local checkout paths, prompts,
 model output or diffs.
 
 The borrowed credential is held only in main-process memory and used for this

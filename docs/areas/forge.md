@@ -23,8 +23,9 @@ tracking, adoption and merged-PR hints. Only enabled entries in the user's exact
 `forgeHosts` assignments authorize routing; declarations cannot claim hosts or
 trigger fallback. Settings cards show declared executables; the host status list uses the same
 `ForgeRuntime.hostStatus` path as first-run T-0. Each bounded, host-only sample
-uses `ForgeLifecycle` in a disposable neutral directory, with registry/settings
-revalidation and no PR queries. Results contain only fixed readiness categories.
+uses registry/settings revalidation and no PR queries. CLI readiness uses
+`ForgeLifecycle` in a disposable neutral directory. Native GitLab readiness
+checks the local host credential and reports when re-authentication is needed. Results contain only fixed readiness categories.
 Only hosts from registered repositories’ local remotes are checked; disabled or
 unassigned hosts perform no discovery or auth probes. CLI requests resolve the executable and perform mandatory auth preflight.
 Local bundled GitHub and GitLab tracking can use the [native transports](../contracts/forge-tracking.md#native-github-transport-1432)

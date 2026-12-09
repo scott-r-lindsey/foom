@@ -7,7 +7,12 @@ import type { LoadedForgeManifest } from "../config/plugins";
 import type { ForgeProviderFactory } from "./forge.d";
 import { forgeRemote } from "./forge-mapping";
 import { ForgeLifecycle } from "./forge-lifecycle";
-import { githubManifest, gitlabManifest, bundledForgeEntries } from "./forge-manifests";
+import {
+  githubManifest,
+  gitlabManifest,
+  bundledForgeEntries,
+  gitlabBindingBeforeMergeability,
+} from "./forge-manifests";
 import type { ForgeLifecycleOptions } from "./forge-lifecycle-types";
 
 const bundled: LoadedForgeManifest[] = bundledForgeEntries.map((entry) => ({
@@ -30,6 +35,7 @@ export class ForgeRuntime {
   private nativeEpoch = 0;
   private readonly pauses = new Set<string>();
   onInvalidate?: () => void;
+  onReadinessChanged?: () => void;
 
   constructor(
     private readonly settings: () => Pick<Settings, "forges" | "forgeHosts"> &
@@ -40,6 +46,10 @@ export class ForgeRuntime {
   ) {
     this.github = new NativeForge(https, "github", options.environment, options.timeoutMs);
     this.gitlab = new NativeForge(https, "gitlab", options.environment, options.timeoutMs);
+    this.gitlab.onAuthenticationChanged = (host) => {
+      if (!this.closed && this.settings().gitlabTransports?.[host] === "native")
+        this.onReadinessChanged?.();
+    };
   }
 
   pause(reason: string, paused: boolean): void {
@@ -173,6 +183,13 @@ export class ForgeRuntime {
       }
     }
     provider.binding = JSON.stringify([plugin.manifest.id, plugin.digest, remote]);
+    if (plugin.manifest === gitlabManifest) {
+      provider.compatibleBinding = JSON.stringify([
+        gitlabManifest.id,
+        gitlabBindingBeforeMergeability,
+        remote,
+      ]);
+    }
     provider.acceptLegacyBinding =
       plugin.manifest === githubManifest && remote.host === "github.com";
     if (!plugin.manifest.operations.batchStatus) delete provider.batch;
@@ -201,6 +218,12 @@ export class ForgeRuntime {
     } catch {
       return "not-installed";
     }
+    if (plugin.manifest === gitlabManifest && preferences.gitlabTransports?.[host] === "native") {
+      if (this.pauses.size > 0) return "unavailable";
+      const status = await this.gitlab.gitlabStatus(host, path);
+      this.configure();
+      return revision === this.revision ? status : "unavailable";
+    }
     const lifecycle = new ForgeLifecycle({ ...this.options, cacheMs: 0, path });
     lifecycle.replace([plugin]);
     this.readiness.add(lifecycle);
@@ -228,7 +251,12 @@ export class ForgeRuntime {
 
   /** Neutral host-only auth preflight. The placeholder project is never sent to the CLI. */
   async available(): Promise<boolean> {
-    for (const host of Object.keys(this.settings().forgeHosts)) {
+    const settings = this.settings();
+    for (const [host, id] of Object.entries(settings.forgeHosts)) {
+      if (id === gitlabManifest.id && settings.gitlabTransports?.[host] === "native") {
+        if ((await this.hostStatus(host)) === "ready") return true;
+        continue;
+      }
       const provider = await this.provider(`https://${host}/foom/auth`, () =>
         Promise.resolve({
           identity: `auth:${host}`,
