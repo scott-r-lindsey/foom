@@ -934,6 +934,7 @@ const validSettings: Validator<Settings> = shape({
   forges: dictionary(boolean),
   forgeHosts: dictionary(text),
   githubTransports: dictionary(literal("auto", "native", "cli")),
+  gitlabTransports: dictionary(literal("auto", "native", "cli")),
   agents: dictionary(boolean),
   agentArguments: dictionary(array(text)),
   agentPermissions: either(

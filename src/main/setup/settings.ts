@@ -12,7 +12,7 @@ import {
 import type { RegisteredHost } from "../../shared/registered-hosts.d";
 import type { AgentPermissionSettings } from "../../shared/agent-permissions";
 import { settingsChanged } from "../data/settings-changes";
-import { parseForgeEnablement, parseForgeHosts, parseGitHubTransports } from "./forge-settings";
+import { parseForgeEnablement, parseForgeHosts, parseForgeTransports } from "./forge-settings";
 import { legacyBypassIdentities } from "../agents/providers/bundled";
 import { DEFAULT_TERMINAL_FONT } from "../../shared/terminal-fonts";
 import {
@@ -115,6 +115,7 @@ export const DEFAULT_SETTINGS: Settings = freezeSettings({
   autoRemoveMergedWorktrees: false,
   forges: Object.freeze({ github: true, gitlab: true }),
   githubTransports: Object.freeze({}),
+  gitlabTransports: Object.freeze({}),
   forgeHosts: Object.freeze({ "github.com": "github", "gitlab.com": "gitlab" }),
   agents: Object.freeze({}),
   agentArguments: EMPTY_AGENT_ARGUMENTS,
@@ -239,7 +240,8 @@ export function parseSettingsPatch(value: unknown): SettingsPatch {
       patch.registeredHosts = entry.map((host) => ({ ...host }));
     else if (key === "forges") patch.forges = parseForgeEnablement(entry);
     else if (key === "forgeHosts") patch.forgeHosts = parseForgeHosts(entry);
-    else if (key === "githubTransports") patch.githubTransports = parseGitHubTransports(entry);
+    else if (key === "githubTransports" || key === "gitlabTransports")
+      patch[key] = parseForgeTransports(entry);
     else if (key === "agentPermissions" && agentPermissions(entry))
       patch.agentPermissions = structuredClone(entry);
     else if (key === "agentArguments") patch.agentArguments = parseAgentDefaults(entry);

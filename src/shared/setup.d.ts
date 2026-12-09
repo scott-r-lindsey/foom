@@ -54,6 +54,7 @@ export interface Settings {
   forges: Readonly<Record<string, boolean>>;
   forgeHosts: Readonly<Record<string, string>>;
   githubTransports: Readonly<Record<string, "auto" | "native" | "cli">>;
+  gitlabTransports: Readonly<Record<string, "auto" | "native" | "cli">>;
   agents: AgentValues<boolean>;
   agentArguments: AgentValues<readonly string[]>;
   /** Profile-only launch preferences. Full access carries main-owned consent. */

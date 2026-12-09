@@ -151,9 +151,23 @@ Settings → Forges offers Auto (the default), Native HTTPS and GitHub CLI
 per bundled GitHub host. Auto falls back to CLI after an unavailable native
 sample, subject to GitHub's rate limit and the tracker's existing output cap.
 Native HTTPS reports unavailable when the native sample fails. GitHub CLI
-uses the existing manifest lifecycle. Config manifests, GitLab, registered
+uses the existing manifest lifecycle. Config manifests and registered
 remote checkout batches, readiness, adoption and cleanup keep their CLI paths.
 See [tracking](contracts/forge-tracking.md#native-github-transport-1432).
+
+### Bundled GitLab native reads (#1457)
+
+For an enabled, exactly assigned GitLab host, main borrows the existing glab
+login with `glab config get token --host <host>` in a neutral directory. Because
+glab can fall back to a global token, main also checks the global value and
+requires the host value to be distinct. CLI credential and host environment
+overrides are removed. The same in-memory and cancellation rules as GitHub
+apply. Foom sends the host credential as an HTTPS bearer token.
+
+Settings → Forges offers Auto (the default), Native HTTPS and GitLab CLI per
+bundled GitLab host. Auto uses the CLI when native reads are unavailable,
+subject to the same rate-limit and overflow rules. See
+[GitLab tracking](contracts/forge-tracking.md#native-gitlab-transport-1457).
 
 ## Closed format and argv
 
@@ -561,10 +575,11 @@ today; they never reuse a previously green check result. Stop all work on shutdo
 Shared disclosure:
 
 > Foom uses your existing forge login to read pull request, merge request and
-> check status. With native GitHub tracking, Foom sends repository, branch and
-> pull request identifiers directly to GitHub over HTTPS and keeps the borrowed
-> login token in memory during the session. Other forge reads use the selected
-> CLI. Foom makes read-only requests and sends no terminal content.
+> check status. With native tracking, Foom sends repository, branch and pull or
+> merge request identifiers directly to the assigned GitHub or GitLab API over
+> HTTPS. Foom keeps the borrowed login token in memory during the session. Other
+> forge reads use the selected CLI. Foom makes read-only requests and sends no
+> terminal content.
 
 Queries and validated remote IDs/SHA may also be sent as read-only request data;
 no local worktree paths, prompts, model output, diffs, titles or terminal bytes are

@@ -27,7 +27,7 @@ uses `ForgeLifecycle` in a disposable neutral directory, with registry/settings
 revalidation and no PR queries. Results contain only fixed readiness categories.
 Only hosts from registered repositories’ local remotes are checked; disabled or
 unassigned hosts perform no discovery or auth probes. CLI requests resolve the executable and perform mandatory auth preflight.
-Local bundled GitHub tracking can use the [native transport](../contracts/forge-tracking.md#native-github-transport-1432)
+Local bundled GitHub and GitLab tracking can use the [native transports](../contracts/forge-tracking.md#native-github-transport-1432)
 with the same manifest and result validators. Disabled
 or unassigned manifests perform no discovery/probes. First-use board enablement
 uses host-only auth preflight through this same lifecycle.
@@ -47,9 +47,9 @@ metadata is published and persisted with observations.
 
 Foom also reads PR and check status for board checkouts and orchestrator-owned child
 worktrees through a main-owned forge provider. GitHub and GitLab use your existing
-`gh` or `glab` login. Eligible GitHub polls contact the GitHub API directly using a
-credential borrowed into main-process memory. The per-host mode in Settings →
-Forges is Auto, Native HTTPS or GitHub CLI. The selected transport sends
+`gh` or `glab` login. Eligible polls contact the assigned forge API directly using a
+credential borrowed into main-process memory. Settings → Forges offers Auto,
+Native HTTPS or the provider's CLI for each bundled host. The selected transport sends
 repository and branch/PR/MR identifiers to read PR and CI metadata, and GitHub
 can receive validated bot slugs to verify GitHub App identities for required
 commit statuses. Foom makes read-only requests and sends no terminal content. Unknown remotes and missing, logged-out or
@@ -89,6 +89,8 @@ positive safe integer IDs and requires source = target = queried project ID.
 Discovery checks remain unknown until the next bound sample. GraphQL errors,
 partial discovery connections and stale pipeline SHAs cannot produce success.
 Batching retains one bounded prefix per serial tick with no per-MR fallback loop.
+[Native GitLab tracking](../contracts/forge-tracking.md#native-gitlab-transport-1457)
+uses the same GraphQL batch and head-pipeline validators as the CLI.
 Ordinary REST lookup/resolve/refresh/checks remain available for single-MR callers;
 check-plan fallback runs only on command failure or invalid JSON.
 

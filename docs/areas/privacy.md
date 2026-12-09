@@ -49,7 +49,10 @@ exact user-assigned GitHub Enterprise Server host. GitHub receives the client
 IP, normal HTTPS request metadata, the borrowed CLI login in the Authorization
 header, and the repository, branch and pull request identifiers used to read
 status. GitHub may also receive a validated App slug and an ETag for an App
-lookup. Requests contain no terminal content, local checkout paths, prompts,
+lookup. With native GitLab tracking, Foom connects directly to `gitlab.com` or
+the exact user-assigned self-managed host. GitLab receives the same categories
+of request data with a project path, branch names and merge request IIDs. Foom
+may send an ETag for a numeric merge request lookup. Requests contain no terminal content, local checkout paths, prompts,
 model output or diffs.
 
 The borrowed credential is held only in main-process memory and used for this
@@ -57,8 +60,9 @@ transport. Foom excludes it from command arguments, environment variables,
 logs, traces, IPC, agents, control responses and saved data. HTTP 401/403, host
 assignment or forge settings changes, sleep, screen lock and quit discard it.
 Auto can fall back to the existing CLI, and Settings → Forges can select CLI
-for a host. GitLab and registered remote checkout batches retain their CLI
-path. All forge operations are read-only. See [forge transport and cadence](../contracts/forge-tracking.md#native-github-transport-1432).
+for a host. Registered remote checkout batches use the CLI. All forge operations
+are read-only. See the transport rules for [GitHub](../contracts/forge-tracking.md#native-github-transport-1432)
+and [GitLab](../contracts/forge-tracking.md#native-gitlab-transport-1457).
 
 ## Update requests (#603)
 

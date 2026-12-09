@@ -48,11 +48,11 @@ export function parseForgeHosts(value: unknown): Readonly<Record<string, string>
   );
 }
 
-export function parseGitHubTransports(value: unknown): Settings["githubTransports"] {
+export function parseForgeTransports(value: unknown): Settings["githubTransports"] {
   return Object.fromEntries(
     entries(value).map(([host, mode]) => {
       if (!exactHostname(host) || (mode !== "auto" && mode !== "native" && mode !== "cli"))
-        throw new Error("Use a lowercase DNS hostname and a valid GitHub transport.");
+        throw new Error("Use a lowercase DNS hostname and a valid forge transport.");
       return [host, mode];
     }),
   );

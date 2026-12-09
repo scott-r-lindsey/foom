@@ -1,6 +1,6 @@
 import { Agent, request, type RequestOptions } from "node:https";
 import type { ClientRequest, IncomingHttpHeaders, IncomingMessage } from "node:http";
-import { forgeValue } from "./forge-mapping";
+import { forgeProject, forgeValue } from "./forge-mapping";
 import { forgeHost } from "../../shared/forge-manifest";
 import type { ForgeResponse } from "./forge.d";
 import { FORGE_OUTPUT_LIMIT, ForgeOutputLimitError } from "./forge-execution";
@@ -23,20 +23,57 @@ function seconds(value: unknown): number {
   return typeof value === "string" && /^\d{1,12}$/u.test(value) ? Number(value) * 1000 : 0;
 }
 
+function remaining(headers: IncomingHttpHeaders) {
+  return headers["x-ratelimit-remaining"] ?? headers["ratelimit-remaining"];
+}
+
 function retryAt(headers: IncomingHttpHeaders, now: number): number {
   const raw = headers["retry-after"];
   const after = typeof raw === "string" ? raw : undefined;
   const delay = after && !/^\d+$/u.test(after) ? Date.parse(after) : now + seconds(after);
   return Math.max(
     Number.isFinite(delay) ? delay : now,
-    headers["x-ratelimit-remaining"] === "0" ? seconds(headers["x-ratelimit-reset"]) : 0,
+    remaining(headers) === "0"
+      ? seconds(headers["x-ratelimit-reset"] ?? headers["ratelimit-reset"])
+      : 0,
   );
 }
 
 const secondaryLimit = (message: string) => /secondary rate limit|abuse detection/iu.test(message);
 
-/** A fixed GitHub endpoint and one bounded, non-redirecting request implementation. */
-export class GitHubHttps {
+export type NativeForgeId = "github" | "gitlab";
+
+function endpoint(forge: NativeForgeId, host: string, path: string, post: boolean): URL {
+  if (!forgeHost(host) || new URL(`https://${host}`).hostname !== host)
+    throw new ForgeExecutionError("unavailable");
+  if (forge === "gitlab") {
+    if (path === "graphql" && post) return new URL(`https://${host}/api/graphql`);
+    const project = /^projects\/([^/]+)\/merge_requests\/[1-9]\d*$/u.exec(path)?.[1];
+    if (!post && project) {
+      const decoded = decodeURIComponent(project);
+      if (forgeProject(decoded, "nested") && encodeURIComponent(decoded) === project)
+        return new URL(`https://${host}/api/v4/${path}`);
+    }
+    throw new ForgeExecutionError("unavailable");
+  }
+  const tenant = host.endsWith(".ghe.com");
+  if (host === "ghe.com" || (tenant && host.split(".").length !== 3))
+    throw new ForgeExecutionError("unavailable");
+  if (
+    path !== "graphql" &&
+    !/^apps\/[a-z0-9][a-z0-9-]{0,99}$/u.test(path) &&
+    !(host === "github.com" && !post && isFoomDraftActionsPath(`/${path}`))
+  )
+    throw new ForgeExecutionError("unavailable");
+  return new URL(
+    host === "github.com" || tenant
+      ? `https://api.${host}/${path}`
+      : `https://${host}/${path === "graphql" ? "api" : "api/v3"}/${path}`,
+  );
+}
+
+/** One bounded HTTPS client for the bundled forges' fixed endpoints. */
+export class ForgeHttps {
   private readonly agent = new Agent({ keepAlive: true, maxSockets: 2, maxTotalSockets: 2 });
   private readonly entities = new Map<string, { etag: string; body: string }>();
 
@@ -58,28 +95,27 @@ export class GitHubHttps {
     payload: string | undefined,
     signal: AbortSignal,
     signalStatus: (status: number, until: number) => void,
+    forge: NativeForgeId = "github",
   ): Promise<ForgeResponse> {
-    if (!forgeHost(host) || new URL(`https://${host}`).hostname !== host)
+    // GraphQL POST has no conditional-read contract. REST GET can return an ETag.
+    let url: URL;
+    try {
+      url = endpoint(forge, host, path, payload !== undefined);
+    } catch {
       throw new ForgeExecutionError("unavailable");
-    const tenant = host.endsWith(".ghe.com");
-    if (host === "ghe.com" || (tenant && host.split(".").length !== 3))
-      throw new ForgeExecutionError("unavailable");
-    if (
-      path !== "graphql" &&
-      !/^apps\/[a-z0-9][a-z0-9-]{0,99}$/u.test(path) &&
-      !(host === "github.com" && payload === undefined && isFoomDraftActionsPath(`/${path}`))
-    )
-      throw new ForgeExecutionError("unavailable");
-    const url = new URL(
-      host === "github.com" || tenant
-        ? `https://api.${host}/${path}`
-        : `https://${host}/${path === "graphql" ? "api" : "api/v3"}/${path}`,
-    );
-    // GraphQL POST has no conditional-read contract. GitHub REST GET supports ETags.
+    }
     const key = url.href;
     const cached = payload === undefined ? this.entities.get(key) : undefined;
     try {
-      const response = await this.exchange(url, token, payload, cached?.etag, signal, signalStatus);
+      const response = await this.exchange(
+        url,
+        token,
+        payload,
+        cached?.etag,
+        signal,
+        signalStatus,
+        forge,
+      );
       if (signal.aborted) throw new ForgeExecutionError("cancelled");
       const { status, headers, body } = response;
       if (status === 304 && cached) return { code: 0, stdout: cached.body, stderr: "" };
@@ -88,6 +124,7 @@ export class GitHubHttps {
       const parsed: unknown = JSON.parse(body);
       const errors = forgeValue(parsed, ["errors"]);
       if (
+        forge === "github" &&
         Array.isArray(errors) &&
         errors.some((error: unknown) => {
           const message = forgeValue(error, ["message"]);
@@ -128,6 +165,7 @@ export class GitHubHttps {
     etag: string | undefined,
     signal: AbortSignal,
     signalStatus: (status: number, until: number) => void,
+    forge: NativeForgeId,
   ): Promise<Response> {
     if (signal.aborted) return Promise.reject(new ForgeExecutionError("cancelled"));
     return new Promise((resolve, reject) => {
@@ -139,7 +177,7 @@ export class GitHubHttps {
           signal,
           method: payload === undefined ? "GET" : "POST",
           headers: {
-            Accept: "application/vnd.github+json",
+            Accept: forge === "github" ? "application/vnd.github+json" : "application/json",
             "User-Agent": "Foom",
             ...(payload === undefined
               ? {}
@@ -154,12 +192,11 @@ export class GitHubHttps {
           const status = res.statusCode ?? 0;
           const now = Date.now();
           const until = retryAt(res.headers, now);
-          const limited =
-            status === 429 || until > now || res.headers["x-ratelimit-remaining"] === "0";
+          const limited = status === 429 || until > now || remaining(res.headers) === "0";
           signalStatus(status, limited ? (until > now ? until : now + 60000) : 0);
           // GitHub can return a secondary limit as a 403 without headers. Read
           // only that bounded diagnostic to distinguish it from ordinary auth.
-          const inspectLimit = status === 403 && !limited;
+          const inspectLimit = forge === "github" && status === 403 && !limited;
           if ((status !== 200 && !inspectLimit) || signal.aborted) {
             res.destroy();
             if (signal.aborted) reject(new ForgeExecutionError("cancelled"));

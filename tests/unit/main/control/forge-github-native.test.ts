@@ -5,9 +5,12 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
-import { GitHubHttps } from "../../../../src/main/control/forge-github-https";
+import { ForgeHttps } from "../../../../src/main/control/forge-https";
 import { ForgeRuntime } from "../../../../src/main/control/forge-runtime";
-import { FORGE_OUTPUT_LIMIT } from "../../../../src/main/control/forge-execution";
+import {
+  FORGE_OUTPUT_LIMIT,
+  ForgeOutputLimitError,
+} from "../../../../src/main/control/forge-execution";
 import { forgeValue } from "../../../../src/main/control/forge-mapping";
 import type { Settings } from "../../../../src/shared/setup";
 
@@ -41,7 +44,7 @@ async function server(reply: (req: IncomingMessage, res: ServerResponse) => void
   const address = https.address();
   if (address === null || typeof address === "string") throw new Error("Missing fixture address");
   const requests: { host: string; path: string; tls: boolean | undefined }[] = [];
-  const client = new GitHubHttps((url, options, callback) => {
+  const client = new ForgeHttps((url, options, callback) => {
     requests.push({
       host: new URL(String(url)).hostname,
       path: new URL(String(url)).pathname,
@@ -87,7 +90,7 @@ it.each([
   `${"a".repeat(64)}.ghe.com`,
 ])("refuses %s before sending a native request", async (host) => {
   const send = vi.fn();
-  const client = new GitHubHttps(send);
+  const client = new ForgeHttps(send);
   await expect(
     client.read(host, secret, "graphql", "{}", new AbortController().signal, vi.fn()),
   ).rejects.toThrow("Forge unavailable");
@@ -742,5 +745,339 @@ it.skipIf(process.platform === "win32")(
     }
     expect(results.map(({ ghStarts }) => ghStarts)).toEqual([60, 1]);
     console.info(JSON.stringify(results));
+  },
+);
+
+const gitlabHost = "gitlab.fixture.example";
+const gitlabProject = "group/subgroup/project";
+const gitlabPath = "projects/group%2Fsubgroup%2Fproject/merge_requests/7";
+
+it("uses GitLab's exact HTTPS endpoints and revalidates REST ETags", async () => {
+  const seen: unknown[] = [];
+  const { client, requests } = await server((req, res) => {
+    seen.push([req.method, req.headers["if-none-match"], req.headers.authorization]);
+    if (req.headers["if-none-match"] === '"mr"') res.writeHead(304).end();
+    else res.writeHead(200, { ETag: '"mr"' }).end('{"iid":7}');
+  });
+  const signal = new AbortController().signal;
+  for (const [host, path, payload] of [
+    [gitlabHost, gitlabPath, undefined],
+    [gitlabHost, gitlabPath, undefined],
+    ["gitlab.com", "graphql", "{}"],
+    ["gitlab.com", "graphql", "{}"],
+  ] as const) {
+    expect(await client.read(host, secret, path, payload, signal, vi.fn(), "gitlab")).toEqual({
+      code: 0,
+      stdout: '{"iid":7}',
+      stderr: "",
+    });
+  }
+  expect(requests).toEqual([
+    { host: gitlabHost, path: `/api/v4/${gitlabPath}`, tls: true },
+    { host: gitlabHost, path: `/api/v4/${gitlabPath}`, tls: true },
+    { host: "gitlab.com", path: "/api/graphql", tls: true },
+    { host: "gitlab.com", path: "/api/graphql", tls: true },
+  ]);
+  expect(seen).toEqual([
+    ["GET", undefined, `Bearer ${secret}`],
+    ["GET", '"mr"', `Bearer ${secret}`],
+    ["POST", undefined, `Bearer ${secret}`],
+    ["POST", undefined, `Bearer ${secret}`],
+  ]);
+  for (const [host, path, payload] of [
+    ["127.1", "graphql", "{}"],
+    [gitlabHost, "graphql", undefined],
+    [gitlabHost, gitlabPath, "{}"],
+    [gitlabHost, "projects/%2E%2E%2Fescape/merge_requests/7", undefined],
+    [gitlabHost, "projects/%xx/merge_requests/7", undefined],
+  ] as const)
+    await expect(
+      client.read(host, secret, path, payload, signal, vi.fn(), "gitlab"),
+    ).rejects.toThrow("Forge unavailable");
+  expect(requests).toHaveLength(4);
+});
+
+it("bounds GitLab reads and refuses redirects, invalid credentials and reflected tokens", async () => {
+  let reply: (res: ServerResponse) => void = (res) => {
+    res.writeHead(302, { Location: "https://unassigned.invalid/api/graphql" }).end();
+  };
+  const { client, requests } = await server((_req, res) => {
+    reply(res);
+  });
+  const onStatus = vi.fn();
+  const read = (signal = new AbortController().signal) =>
+    client.read(gitlabHost, secret, "graphql", "{}", signal, onStatus, "gitlab");
+  await expect(read()).rejects.toThrow("Forge unavailable");
+  expect(requests).toHaveLength(1);
+  for (const status of [401, 403]) {
+    reply = (res) => {
+      res.writeHead(status).end(secret);
+    };
+    await expect(read()).rejects.toThrow("Forge unauthenticated");
+    expect(onStatus).toHaveBeenLastCalledWith(status, 0);
+  }
+  reply = (res) => {
+    res.end(`{"data":"\\u0066${secret.slice(1)}"}`);
+  };
+  await expect(read()).rejects.toThrow("Forge unavailable");
+  reply = (res) => {
+    res.end("x".repeat(FORGE_OUTPUT_LIMIT + 1));
+  };
+  await expect(read()).rejects.toThrow(ForgeOutputLimitError);
+  const reset = Math.ceil(Date.now() / 1000) + 120;
+  reply = (res) => {
+    res.writeHead(429, { "RateLimit-Remaining": 0, "RateLimit-Reset": reset }).end(secret);
+  };
+  await expect(read()).rejects.toThrow("Forge unavailable");
+  expect(onStatus).toHaveBeenLastCalledWith(429, reset * 1000);
+  reply = (res) => {
+    res.writeHead(200).write("{");
+  };
+  await expect(read(AbortSignal.timeout(250))).rejects.toThrow(/Forge (?:cancelled|unavailable)/u);
+});
+
+async function gitlabFixture() {
+  const root = await mkdtemp(join(tmpdir(), "foom-native-gitlab-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const calls = join(root, "calls");
+  const globalToken = join(root, "global-token");
+  await writeFile(globalToken, "");
+  await writeFile(
+    join(root, "glab"),
+    `#!/bin/sh
+if [ "$2" = graphql ]; then
+  printf 'api graphql\\n' >> "$FIXTURE_CALLS"
+else
+  printf '%s\\n' "$*" >> "$FIXTURE_CALLS"
+fi
+case "$*" in
+  "config get token --host ${gitlabHost}")
+    [ -z "$GITLAB_TOKEN$OAUTH_TOKEN$GITLAB_API_HOST" ] || exit 9
+    [ "$GLAB_SEND_TELEMETRY:$GLAB_CHECK_UPDATE:$GLAB_NO_PROMPT" = "0:0:1" ] || exit 9
+    printf '%s\\n' '${secret}'
+    ;;
+  "config get token --global") read -r token < "$FIXTURE_GLOBAL"; printf '%s\\n' "$token" ;;
+  "auth status --hostname ${gitlabHost}") exit 0 ;;
+  "api graphql "*) printf '%s' "$FIXTURE_ROWS" ;;
+  *) exit 8 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+
+  const id = "gid://gitlab/Project/12";
+  const project = { id, fullPath: gitlabProject };
+  const row = {
+    iid: "7",
+    title: "Fixture",
+    sourceBranch: "feature/a",
+    diffHeadSha: head,
+    state: "opened",
+    mergeable: true,
+    sourceProject: project,
+    targetProject: project,
+    headPipeline: { sha: head, status: "SUCCESS" },
+  };
+  const rows = {
+    data: {
+      project: {
+        id,
+        repository: { rootRef: "main" },
+        p0: { pageInfo: { hasNextPage: false }, nodes: [row] },
+        p1: { ...row, iid: "8", sourceBranch: "feature/b" },
+      },
+    },
+  };
+  const rest = {
+    iid: 7,
+    title: row.title,
+    web_url: `https://${gitlabHost}/${gitlabProject}/-/merge_requests/7`,
+    source_branch: row.sourceBranch,
+    sha: head,
+    state: row.state,
+    source_project_id: 12,
+    target_project_id: 12,
+    project_id: 12,
+    head_pipeline: { sha: head, status: "success" },
+  };
+  const behavior = { status: 200, remaining: false, slow: false };
+  const requests: unknown[] = [];
+  const { client } = await server((req, res) => {
+    if (req.headers.authorization !== `Bearer ${secret}`) {
+      res.writeHead(401).end();
+      return;
+    }
+    if (req.method === "GET") {
+      requests.push({ path: req.url, etag: req.headers["if-none-match"] });
+      if (req.headers["if-none-match"] === '"mr"') res.writeHead(304).end();
+      else res.writeHead(200, { ETag: '"mr"' }).end(JSON.stringify(rest));
+      return;
+    }
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      const query: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      requests.push(query);
+      if (behavior.remaining) res.setHeader("RateLimit-Remaining", "0");
+      res.writeHead(behavior.status);
+      if (behavior.slow) res.write("{");
+      else res.end(JSON.stringify(rows));
+    });
+  });
+  const settings: Pick<Settings, "forges" | "forgeHosts" | "gitlabTransports"> = {
+    forges: { gitlab: true },
+    forgeHosts: { [gitlabHost]: "gitlab" },
+    gitlabTransports: {},
+  };
+  const runtime = new ForgeRuntime(
+    () => settings,
+    () => Promise.resolve(root),
+    {
+      environment: {
+        FIXTURE_CALLS: calls,
+        FIXTURE_GLOBAL: globalToken,
+        FIXTURE_ROWS: JSON.stringify(rows),
+        GITLAB_TOKEN: "wrong",
+        OAUTH_TOKEN: "wrong",
+        GITLAB_API_HOST: "unassigned.invalid",
+      },
+      timeoutMs: 1500,
+    },
+    client,
+  );
+  cleanup.push(() => runtime.close());
+  const provider = (remoteCheckout = false) =>
+    runtime.provider(`https://${gitlabHost}/${gitlabProject}.git`, () =>
+      Promise.resolve({
+        identity: "fixture",
+        tracking: true,
+        remoteCheckout,
+        validate: async () => {},
+      }),
+    );
+  const callList = async () =>
+    (await readFile(calls, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => line.trimEnd());
+  const matches = [{ branch: "feature/a" }, { branch: "feature/b", number: 8 }];
+  return { runtime, provider, settings, matches, requests, behavior, callList, globalToken };
+}
+
+it.skipIf(process.platform === "win32")(
+  "batches GitLab discovery and bound MRs with one cached host credential",
+  async () => {
+    const f = await gitlabFixture();
+    const provider = await f.provider();
+    const observed = await provider?.batch?.(f.matches);
+    expect(observed?.get("feature/a")).toMatchObject({
+      number: 7,
+      headSha: head,
+      requiredChecks: "unknown",
+    });
+    expect(observed?.get("feature/b")).toMatchObject({
+      number: 8,
+      headSha: head,
+      requiredChecks: "success",
+      checksMeaning: "head-pipeline",
+    });
+    expect(f.requests).toHaveLength(1);
+    expect(f.requests[0]).toMatchObject({ variables: { project: gitlabProject, b0: "feature/a" } });
+    expect(forgeValue(f.requests[0], ["query"])).toMatch(
+      /p0: mergeRequests[\s\S]+mergeable[\s\S]+p1: mergeRequest[\s\S]+headPipeline/u,
+    );
+    expect(await provider?.batch?.(f.matches)).toEqual(observed);
+
+    expect(await provider?.lookupNumber?.(7)).toMatchObject({
+      number: 7,
+      requiredChecks: "success",
+    });
+    expect(f.requests.slice(2)).toEqual([
+      { path: `/api/v4/${gitlabPath}`, etag: undefined },
+      ...Array.from({ length: 3 }, () => ({ path: `/api/v4/${gitlabPath}`, etag: '"mr"' })),
+    ]);
+    expect(await f.callList()).toEqual([
+      `config get token --host ${gitlabHost}`,
+      "config get token --global",
+    ]);
+    expect(JSON.stringify(observed)).not.toContain(secret);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "falls back to CLI in Auto and refuses a global GitLab credential",
+  async () => {
+    const f = await gitlabFixture();
+    await writeFile(f.globalToken, `${secret}\n`);
+    const provider = await f.provider();
+    expect((await provider?.batch?.(f.matches))?.get("feature/b")?.requiredChecks).toBe("success");
+    expect(f.requests).toHaveLength(0);
+    expect(await f.callList()).toEqual([
+      `config get token --host ${gitlabHost}`,
+      "config get token --global",
+      `auth status --hostname ${gitlabHost}`,
+      expect.stringMatching(/^api graphql/u),
+    ]);
+    f.settings.gitlabTransports = { [gitlabHost]: "native" };
+    expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
+    expect(f.requests).toHaveLength(0);
+    expect((await (await f.provider(true))?.batch?.(f.matches))?.size).toBe(2);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "evicts rejected GitLab credentials and suppresses fallback and polls at a rate limit",
+  async () => {
+    const f = await gitlabFixture();
+    let provider = await f.provider();
+    f.behavior.status = 403;
+    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
+    f.behavior.status = 200;
+    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
+    expect(
+      (await f.callList()).filter((line) => line.startsWith("config get token --host")),
+    ).toHaveLength(2);
+    f.behavior.remaining = true;
+    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
+    const count = f.requests.length;
+    const calls = await f.callList();
+    f.runtime.pause("lock", true);
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    f.runtime.pause("lock", false);
+    provider = await f.provider();
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    expect(f.requests).toHaveLength(count);
+    expect(await f.callList()).toEqual(calls);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "cancels in-flight GitLab reads on sleep and shutdown",
+  async () => {
+    const f = await gitlabFixture();
+    const provider = await f.provider();
+    f.behavior.slow = true;
+    const sleeping = provider?.batch?.(f.matches);
+    await vi.waitFor(() => {
+      expect(f.requests).toHaveLength(1);
+    });
+    f.runtime.pause("sleep", true);
+    expect(await sleeping).toBeUndefined();
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    f.runtime.pause("sleep", false);
+    const closing = provider?.batch?.(f.matches);
+    await vi.waitFor(() => {
+      expect(f.requests).toHaveLength(2);
+    });
+    await f.runtime.close();
+    expect(await closing).toBeUndefined();
+    expect(await f.callList()).toEqual([
+      `config get token --host ${gitlabHost}`,
+      "config get token --global",
+      `config get token --host ${gitlabHost}`,
+      "config get token --global",
+    ]);
   },
 );

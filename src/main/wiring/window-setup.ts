@@ -81,6 +81,7 @@ export function attachWindowSetup(
                 "forges",
                 "forgeHosts",
                 "githubTransports",
+                "gitlabTransports",
               ]
             : ["interfaceScale"]
           ).includes(key),

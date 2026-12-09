@@ -96,6 +96,7 @@ export function ForgesSettings({
       <div className="agent-cards">
         {(catalog?.forgePlugins ?? []).map((forge) => {
           const enabled = settings.forges[forge.id] === true;
+          const transportKey = forge.id === "gitlab" ? "gitlabTransports" : "githubTransports";
           const assigned = forge.reason
             ? []
             : Object.entries(settings.forgeHosts).filter(([, id]) => id === forge.id);
@@ -138,22 +139,22 @@ export function ForgesSettings({
                   {assigned.map(([host]) => (
                     <div className="agent-inline" key={host}>
                       <code>{host}</code>
-                      {forge.id === "github" && !forge.file && (
+                      {(forge.id === "github" || forge.id === "gitlab") && !forge.file && (
                         <select
-                          aria-label={`GitHub transport for ${host}`}
-                          value={settings.githubTransports[host] ?? "auto"}
+                          aria-label={`${forge.name} transport for ${host}`}
+                          value={settings[transportKey][host] ?? "auto"}
                           disabled={busy || !enabled}
                           onChange={(event) => {
                             const mode = event.target.value;
                             if (mode === "auto" || mode === "native" || mode === "cli")
                               void persist({
-                                githubTransports: { ...settings.githubTransports, [host]: mode },
+                                [transportKey]: { ...settings[transportKey], [host]: mode },
                               });
                           }}
                         >
                           <option value="auto">Auto</option>
                           <option value="native">Native HTTPS</option>
-                          <option value="cli">GitHub CLI</option>
+                          <option value="cli">{forge.name} CLI</option>
                         </select>
                       )}
                       <button

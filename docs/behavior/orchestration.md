@@ -119,7 +119,7 @@ settings continue to govern its other data access.
 Foom reads PR or merge request and CI status for board checkouts and
 orchestrator-owned child worktrees through the bundled GitHub and GitLab forge
 manifests or enabled config manifests. Only explicitly assigned hosts are queried,
-using your existing forge login. Native GitHub tracking sends read-only requests directly over HTTPS. Unknown remotes and unavailable
+using your existing forge login. Native GitHub and GitLab tracking sends read-only requests directly over HTTPS. Unknown remotes and unavailable
 CLIs leave status absent. Optional display details do not change verified status.
 See [forge ownership](../areas/forge.md#forge-observations) for routing and observation
 rules.
