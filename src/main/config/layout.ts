@@ -726,6 +726,7 @@ export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
     "8d68f863ba8331514bba64c7a57288f4d532a0082226adf70e1a0a38a753a18c",
     "5e6687eb85d9629543b1cd512ef31e928eba2b9b9e2c5c6aa45d7b4ddfd1a562",
     "e6180cdabc7846e5aaecd3d1d25f817a37af9dfaf9a9dd7935a888352cc6ab89",
+    "9b91862947ce64648b5f15f5e071e3e8955b75e9f87f2d54c2f9c3056093dff9",
   ],
   "schemas/settings.schema.json": [
     "6d297d1c5b1140b6edae8a6e9b3c7e55521070443da8c15f139f01092d0efe9f",
@@ -742,6 +743,7 @@ export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
     "29d7ba557c6979de9e6a2b9bbb98524350046e847f36739ca13cbfeec4603e6a",
     "42873dc0068e251a5fd89261fe4b5ddf00247c1aeeb03ad8cfb22c123a1066bc",
     "0375c408640086f52904e0d2c854b170a7398de142addec5d7834afe24968e78",
+    "410ccc776dedfc8e764d72d1992613539560ffc5de77f438aa0c643f87a245c4",
   ],
 };
 

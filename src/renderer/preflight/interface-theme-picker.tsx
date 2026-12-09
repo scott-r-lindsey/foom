@@ -25,6 +25,9 @@ const choices: readonly InterfaceThemeId[] = [
   "sumi",
   "greenbar",
   "contour",
+  "vectorscope",
+  "bathysphere",
+  "night-market",
 ];
 const states = [
   { state: "working", label: "Working", reason: "Output is arriving", ink: "accent" },

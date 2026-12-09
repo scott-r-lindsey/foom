@@ -83,7 +83,12 @@ Biome owns formatting, and Oxlint owns lint rules. Strict TypeScript includes ch
 
 ## Dependency maintenance
 
-The required static-checks job runs `pnpm run audit` across the full dependency tree and the production subset. Registry failures and production findings fail the job. Scheduled and manual publishing runs on main report verified development-only findings, and other runs block unexcepted advisories. The validation guide records the nightly policy, exception criteria and scoped node-gyp tar override. [Dependency audit](validation.md#dependency-audit)
+The required static-checks job runs `pnpm run audit` across the full dependency
+tree and the production subset. Registry failures and production findings fail
+the job. Scheduled runs and manual publishing runs on `main` report verified
+development-only findings. Other runs block advisories outside the approved,
+expiring exceptions. The validation guide records the nightly policy, exception
+criteria and scoped node-gyp override for Electron Rebuild. [Dependency audit](validation.md#dependency-audit)
 
 Forge CLI, installer/ZIP makers, GitHub publisher, and fuses plugin are pinned together at 8.0.1, with `@electron/fuses` 2.1.3 to satisfy the plugin peer requirement. Forge 8 removes the vulnerable `braces` and `http-cache-semantics` dependency chains that blocked the audit gate. Its maintained rebuild and Packager dependencies also replace the older chains, so the previous rebuild, ZIP-extractor, and temporary-file overrides are no longer needed.
 

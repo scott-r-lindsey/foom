@@ -204,26 +204,10 @@ test("window size defaults to 60 percent and survives a normal quit and relaunch
   await quitAndWait(restored, () => restored.evaluate(({ app }) => app.quit()));
 });
 
-test("every interface theme applies live to native chrome and passes axe on board and Settings", {
-  timeout: deadline(55000),
-}, async (context) => {
+async function checkInterfaceThemes(context, choices, checkSystemDefault) {
   const app = await launchApp(context, { fixture: "running-shell" });
   const page = await boardPage(app);
   const settings = await openSettingsScreen(page, "appearance");
-  const choices = [
-    ["eclipse-light", "Eclipse Light", "light", "#f3f0fa"],
-    ["eclipse-dark", "Eclipse Dark", "dark", "#05040a"],
-    ["high-contrast", "High Contrast", "dark", "#000000"],
-    ["deep-field", "Deep Field", "dark", "#080f1e"],
-    ["moonlight", "Moonlight", "light", "#f5f7fc"],
-    ["graphite", "Graphite", "dark", "#18181b"],
-    ["midnight-indigo", "Midnight Indigo", "dark", "#101027"],
-    ["machinist", "Machinist", "dark", "#0e1114"],
-    ["risograph", "Risograph", "light", "#f1f1e8"],
-    ["sumi", "Sumi", "light", "#f3f3ef"],
-    ["greenbar", "Greenbar", "light", "#f8f9f5"],
-    ["contour", "Contour", "light", "#f1f2e6"],
-  ];
   for (const [id, name, base, background] of choices) {
     await chooseTheme(settings, name);
     await expect(
@@ -260,6 +244,9 @@ test("every interface theme applies live to native chrome and passes axe on boar
       sumi: "#3d4f63",
       greenbar: "#24589a",
       contour: "#1c6585",
+      vectorscope: "#80bfff",
+      bathysphere: "#3ddcf5",
+      "night-market": "#3ef0ff",
     }[id];
     const colors = await settings.evaluate(() => {
       const root = getComputedStyle(document.documentElement);
@@ -295,6 +282,7 @@ test("every interface theme applies live to native chrome and passes axe on boar
     );
     await assertAccessible(page);
   }
+  if (!checkSystemDefault) return;
   await chooseTheme(settings, "Default");
   await expect
     .poll(() => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource))
@@ -319,7 +307,47 @@ test("every interface theme applies live to native chrome and passes axe on boar
   });
   await assertAccessible(page);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-});
+}
+
+for (const { label, choices, checkSystemDefault } of [
+  {
+    label: "Eclipse, High Contrast, Deep Field and Moonlight",
+    checkSystemDefault: true,
+    choices: [
+      ["eclipse-light", "Eclipse Light", "light", "#f3f0fa"],
+      ["eclipse-dark", "Eclipse Dark", "dark", "#05040a"],
+      ["high-contrast", "High Contrast", "dark", "#000000"],
+      ["deep-field", "Deep Field", "dark", "#080f1e"],
+      ["moonlight", "Moonlight", "light", "#f5f7fc"],
+    ],
+  },
+  {
+    label: "Graphite, Midnight Indigo, Machinist, Risograph and Sumi",
+    choices: [
+      ["graphite", "Graphite", "dark", "#18181b"],
+      ["midnight-indigo", "Midnight Indigo", "dark", "#101027"],
+      ["machinist", "Machinist", "dark", "#0e1114"],
+      ["risograph", "Risograph", "light", "#f1f1e8"],
+      ["sumi", "Sumi", "light", "#f3f3ef"],
+    ],
+  },
+  {
+    label: "Greenbar, Contour, Vectorscope, Bathysphere and Night Market",
+    choices: [
+      ["greenbar", "Greenbar", "light", "#f8f9f5"],
+      ["contour", "Contour", "light", "#f1f2e6"],
+      ["vectorscope", "Vectorscope", "dark", "#060908"],
+      ["bathysphere", "Bathysphere", "dark", "#03161a"],
+      ["night-market", "Night Market", "dark", "#0b0714"],
+    ],
+  },
+]) {
+  test(`every interface theme applies live to native chrome and passes axe on board and Settings (${label})`, {
+    timeout: deadline(55000),
+  }, async (context) => {
+    await checkInterfaceThemes(context, choices, checkSystemDefault);
+  });
+}
 
 test("neutral identity badges keep labels and geometry across themes and interface scales", async (context) => {
   const app = await launchApp(context, { fixture: "running-shell" });
@@ -1583,6 +1611,9 @@ test("first-run rail shares the Theme menu and saves its live selection", async 
       "Sumi",
       "Greenbar",
       "Contour",
+      "Vectorscope",
+      "Bathysphere",
+      "Night Market",
     ]);
     await expect(page.getByRole("button", { name: "config agent", exact: true })).toHaveCount(0);
     await page.screenshot({ path: evidencePath(`screenshots-878/first-run-${mode}.png`) });
@@ -1959,6 +1990,7 @@ async function useThemeFixturePrompt(app, prompt) {
     const create = TerminalHostClient.prototype.create;
     const home = app.getPath("home");
     const windows = process.platform === "win32";
+    let launchIndex = 0;
     TerminalHostClient.prototype.create = function (spec) {
       if (
         !spec.shellIntegration ||
@@ -1992,7 +2024,7 @@ async function useThemeFixturePrompt(app, prompt) {
           HOME: home,
           USERPROFILE: home,
           PATH: process.env.PATH,
-          FIXTURE_PROMPT: prompt,
+          FIXTURE_PROMPT: Array.isArray(prompt) ? prompt[launchIndex++] : prompt,
           HISTFILE: "",
           BASH_ENV: "",
           ENV: "",
@@ -2754,6 +2786,47 @@ async function assertGreenbarMargins(art, minimumWidth, rightMargin) {
   assert.equal(rightHoles > 10, rightMargin, "Right feed holes match the artwork surface");
 }
 
+async function assertNightMarketTubeAtMinimumWidth(tile) {
+  const title = tile.locator(".tile-title");
+  const art = title.locator('[data-theme-art="tile-header"]');
+  const initialWidth = await tile.evaluate((element) => {
+    const rows = element.querySelector(".xterm-rows");
+    const probe = document.createElement("span");
+    // Measure the board minimum of 12 columns at the smallest supported terminal size.
+    probe.style.cssText = `position:absolute;visibility:hidden;font:10px ${getComputedStyle(rows).fontFamily}`;
+    probe.textContent = "MMMMMMMMMMMM";
+    document.body.append(probe);
+    const minimumWidth = probe.getBoundingClientRect().width;
+    probe.remove();
+    const initialWidth = element.style.width;
+    element.style.width = `${minimumWidth}px`;
+    return initialWidth;
+  });
+  try {
+    assert.ok((await art.boundingBox()).width <= 84, "Expected the narrow header crop");
+    const sharp = require("sharp");
+    const readHeader = async (style) =>
+      sharp(await title.screenshot({ scale: "css", animations: "disabled", style }))
+        .removeAlpha()
+        .raw()
+        .toBuffer();
+    const painted = await readHeader();
+    const bare = await readHeader(
+      '.tile-title > [data-theme-art="tile-header"] { visibility: hidden; }',
+    );
+    assert.equal(painted.length, bare.length);
+    let visiblePixels = 0;
+    for (let i = 0; i < painted.length; i += 3) {
+      if (painted[i + 1] - bare[i + 1] >= 8 && painted[i + 2] - bare[i + 2] >= 8) visiblePixels++;
+    }
+    assert.ok(visiblePixels >= 10, `Expected visible cyan tube pixels, found ${visiblePixels}`);
+  } finally {
+    await tile.evaluate((element, width) => {
+      element.style.width = width;
+    }, initialWidth);
+  }
+}
+
 test("built-in theme packages paint the fixture board and drive terminal Default", {
   timeout: deadline(55000),
 }, async (context) => {
@@ -2763,8 +2836,42 @@ test("built-in theme packages paint the fixture board and drive terminal Default
   });
   const page = await boardPage(app);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await sizeTileBoard(app, page, 1600, 1000);
-  await useThemeFixturePrompt(app, "fixture>");
+  // Exercise a short grid before growing to the full-height Linux review capture.
+  const captureBoard = process.platform === "linux";
+  await sizeTileBoard(app, page, 1600, captureBoard ? 670 : 1000);
+  const transcripts = [
+    [
+      "$ pnpm test",
+      "",
+      " RUN  theme palette checks",
+      "",
+      " Interface palettes",
+      "   working and attention hues",
+      "   failure and done inks",
+      "   focus and header contrast",
+      "",
+      " Terminal palettes",
+      "   default foreground",
+      "   ANSI colors on background",
+      "   ANSI colors on selection",
+      "",
+      " \x1b[32mPASS\x1b[0m  src/shared/theme-colors.test.ts",
+      " \x1b[32mPASS\x1b[0m  src/shared/terminal-themes.test.ts",
+      "",
+      " Test Files  2 passed",
+      " Tests       36 passed",
+    ],
+    [
+      "$ git status --short --branch",
+      "## feature/theme-review",
+      " M docs/brand.md",
+      " M src/shared/builtin-theme-packages.ts",
+    ],
+  ];
+  await useThemeFixturePrompt(
+    app,
+    transcripts.map((lines) => [...lines, "", "fixture>"].join("\r\n")),
+  );
   await app.evaluate(({ app }) => {
     const load = process
       .getBuiltinModule("node:module")
@@ -2773,14 +2880,11 @@ test("built-in theme packages paint the fixture board and drive terminal Default
     const notify = TerminalHostClient.prototype.notify;
     globalThis.fixtureHostPalettes = [];
     TerminalHostClient.prototype.notify = function (message) {
+      globalThis.fixtureThemeHost = this;
       if (message.type === "theme") globalThis.fixtureHostPalettes.push(message.theme.background);
       return notify.call(this, message);
     };
   });
-  const startShell = async () => {
-    await page.getByRole("button", { name: "Actions for Home shell", exact: true }).press("Enter");
-    await page.getByRole("menuitem", { name: "New shell", exact: true }).press("Enter");
-  };
   await app.evaluate(({ app }) => {
     const load = process
       .getBuiltinModule("node:module")
@@ -2824,65 +2928,109 @@ test("built-in theme packages paint the fixture board and drive terminal Default
   });
   await page.reload();
   const shellRows = page.locator('.board-row[data-kind="shell"]');
-  await startShell();
-  await expect(shellRows).toHaveCount(1);
-  // The startup row is visible while another identical launch is still suppressed.
-  // The tile menu enables after the first terminal frame releases that guard.
-  await expect(page.getByRole("button", { name: "Tile 1 menu", exact: true })).toBeEnabled();
-  await startShell();
-  await expect(shellRows).toHaveCount(2);
-  await expect(page.getByRole("button", { name: "Tile 2 menu", exact: true })).toBeEnabled();
-  await page.evaluate(async () => {
-    const { terminals } = await window.desktop.workspace();
-    const ids = terminals.filter(({ kind }) => kind === "shell").map(({ id }) => id);
-    const leaf = (id, session) => ({
-      kind: "tile",
-      id,
-      content: session ? { kind: "terminal", session } : null,
-    });
-    const tileLayout = {
-      version: 2,
-      focused: "left-terminal",
-      sidebarWidth: 416,
-      sidebarCollapsed: false,
-      tree: {
-        kind: "split",
-        id: "board-split",
-        direction: "horizontal",
-        ratio: 0.61,
-        first: {
+  const startShell = async (previousIds) => {
+    await page.getByRole("button", { name: "Actions for Home shell", exact: true }).press("Enter");
+    await page.getByRole("menuitem", { name: "New shell", exact: true }).press("Enter");
+    await expect(shellRows).toHaveCount(previousIds.length + 1);
+    // The first terminal frame releases the duplicate-launch guard.
+    await expect(
+      page.getByRole("button", { name: `Tile ${previousIds.length + 1} menu`, exact: true }),
+    ).toBeEnabled();
+    const ids = await shellRows.evaluateAll((rows) => rows.map((row) => row.dataset.dragSession));
+    const id = ids.find((id) => !previousIds.includes(id));
+    assert.ok(id);
+    return id;
+  };
+  const firstId = await startShell([]);
+  const secondId = await startShell([firstId]);
+  await page.evaluate(
+    (ids) => {
+      const leaf = (id, session) => ({
+        kind: "tile",
+        id,
+        content: session ? { kind: "terminal", session } : null,
+      });
+      const tileLayout = {
+        version: 2,
+        focused: "left-terminal",
+        sidebarWidth: 416,
+        sidebarCollapsed: false,
+        tree: {
           kind: "split",
-          id: "left-split",
-          direction: "vertical",
-          ratio: 0.45,
-          first: leaf("left-terminal", ids[0]),
-          second: leaf("left-empty"),
+          id: "board-split",
+          direction: "horizontal",
+          ratio: 0.61,
+          first: {
+            kind: "split",
+            id: "left-split",
+            direction: "vertical",
+            ratio: 0.45,
+            first: leaf("left-terminal", ids[0]),
+            second: leaf("left-empty"),
+          },
+          second: {
+            kind: "split",
+            id: "right-split",
+            direction: "vertical",
+            ratio: 0.45,
+            first: leaf("right-terminal", ids[1]),
+            second: leaf("right-empty"),
+          },
         },
-        second: {
-          kind: "split",
-          id: "right-split",
-          direction: "vertical",
-          ratio: 0.45,
-          first: leaf("right-terminal", ids[1]),
-          second: leaf("right-empty"),
-        },
-      },
-    };
-    localStorage.setItem(`foom.tiles.v1.${window.desktop.windows.id}`, JSON.stringify(tileLayout));
-  });
+      };
+      localStorage.setItem(
+        `foom.tiles.v1.${window.desktop.windows.id}`,
+        JSON.stringify(tileLayout),
+      );
+    },
+    [firstId, secondId],
+  );
   await page.reload();
   const occupied = page.locator(".terminal-tile[data-empty=false]");
   await expect(occupied).toHaveCount(2);
   const empty = page.locator('.terminal-tile[data-empty="true"]');
   await expect(empty).toHaveCount(2);
-  for (const tile of await occupied.all()) {
+  const fixtures = [
+    { id: firstId, tile: page.locator('[data-tile="left-terminal"]'), transcript: transcripts[0] },
+    {
+      id: secondId,
+      tile: page.locator('[data-tile="right-terminal"]'),
+      transcript: transcripts[1],
+    },
+  ];
+  const redrawTranscript = async ({ tile, transcript }) => {
+    const rows = tile.locator(".xterm-rows");
     const input = tile.locator(".xterm-helper-textarea");
     await tile.locator(".xterm-screen").click({ position: { x: 30, y: 40 } });
     await expect(input).toBeFocused();
     await input.press("Enter");
+    await expect(rows).toContainText(transcript.at(-1).trim());
+    await expect(rows).toHaveText(/fixture>\s*$/);
+  };
+  for (const fixture of fixtures) {
+    await redrawTranscript(fixture);
+    // A short viewport scrolls the command header offscreen but retains it in the PTY tail.
     await expect
-      .poll(async () => (await tile.locator(".xterm-rows").textContent()).trim())
-      .toBe("fixture>");
+      .poll(() => page.evaluate((id) => window.desktop.tail(id, 80), fixture.id))
+      .toContain(fixture.transcript[0]);
+  }
+  if (captureBoard) {
+    await sizeTileBoard(app, page, 1600, 1000);
+    for (const fixture of fixtures) {
+      const rows = fixture.tile.locator(".xterm-rows");
+      const lines = fixture.transcript.length + 2; // Blank separator and prompt.
+      await expect.poll(() => rows.locator(":scope > div").count()).toBeGreaterThanOrEqual(lines);
+      await expect
+        .poll(() =>
+          app.evaluate(
+            async (_electron, id) => (await globalThis.fixtureThemeHost.screen(id)).rows,
+            fixture.id,
+          ),
+        )
+        .toBeGreaterThanOrEqual(lines);
+      await redrawTranscript(fixture);
+      await expect(rows).toContainText(fixture.transcript[0]);
+    }
   }
   for (const state of ["working", "needs_input", "done", "failed"])
     await expect(
@@ -2907,7 +3055,21 @@ test("built-in theme packages paint the fixture board and drive terminal Default
       )
       .toBe(palette.background);
   };
-  const batchA = new Set(["sumi", "greenbar", "contour"]);
+  const wp2 = new Set(["sumi", "greenbar", "contour"]);
+  const wp3 = new Map([
+    ["vectorscope", 6],
+    ["bathysphere", 4],
+    ["night-market", 5],
+  ]);
+  const emptyArtwork = () =>
+    empty
+      .locator('[data-theme-art="empty"]')
+      .evaluateAll((elements) =>
+        elements.map(
+          (element) =>
+            element.querySelector("img")?.src ?? getComputedStyle(element).backgroundImage,
+        ),
+      );
   for (const [id, theme] of Object.entries(interfaceThemes)) {
     await save({ interfaceTheme: id });
     await expect(page.locator("html")).toHaveCSS("--bg", theme.colors.bg);
@@ -2916,13 +3078,15 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         "data-theme-bitmaps",
         "empty sidebar tile-header",
       );
-      const images = await page.evaluate(async () => {
+      const slots = await page.evaluate(async () => {
         const { themes } = await window.desktop.setupState();
-        return Object.values(themes.activeBitmaps.slots)
-          .flat()
-          .map(({ id }) => id);
+        return themes.activeBitmaps.slots;
       });
+      const images = Object.values(slots)
+        .flat()
+        .map(({ id }) => id);
       assert.ok(images.length >= 3);
+      if (wp3.has(id)) assert.equal(slots.empty.length, wp3.get(id));
       await expect
         .poll(() =>
           page.evaluate(
@@ -2944,23 +3108,19 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         .toEqual(images.map(() => true));
       await verifyPalette(theme.terminalPalette);
     }
-    if (id === "contour") {
-      const landscapes = await empty
-        .locator("[data-theme-art=empty]")
-        .evaluateAll((elements) =>
-          elements.map((element) => getComputedStyle(element).backgroundImage),
-        );
-      assert.equal(landscapes.length, 2);
-      assert.ok(landscapes.every((image) => image.includes("foom-theme://bitmap/")));
-      assert.equal(new Set(landscapes).size, 2);
+    if (id === "contour" || wp3.has(id)) {
+      const artwork = await emptyArtwork();
+      assert.equal(artwork.length, 2);
+      assert.ok(artwork.every((image) => image.includes("foom-theme://bitmap/")));
+      assert.equal(new Set(artwork).size, 2);
     }
-    if (process.platform === "linux") {
+    if (captureBoard) {
       assert.deepEqual(
         await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]),
         [1600, 1000, 2],
       );
-      // Leave the sidebar so its hover panel cannot cover the artwork.
-      await page.mouse.move(1500, 140);
+      // Leave the sidebar at a point inside even the default Xvfb screen at 2x.
+      await page.mouse.move(500, 140);
       await expect(page.locator(".row-menu.sidebar-panel")).toBeHidden();
       if (id === "greenbar") {
         await assertGreenbarMargins(
@@ -2970,27 +3130,57 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         );
         await assertGreenbarMargins(page.locator(".sidebar-bitmap"), 384, false);
       }
+      const evidenceFolder = wp3.has(id) ? "theme-wp3" : wp2.has(id) ? "theme-wp2" : "theme-wp0";
       await page.screenshot({
-        path: evidencePath(`${batchA.has(id) ? "theme-wp2" : "theme-wp0"}/${id}.png`),
+        path: evidencePath(`${evidenceFolder}/${id}.png`),
         animations: "disabled",
         style: ".tile-location { display: none; }",
       });
-      if (batchA.has(id)) {
+      if (id === "vectorscope") {
+        const done = page.locator('.board-row[data-kind="agent"][data-state="done"]');
+        const terminal = occupied.locator(".xterm-rows").filter({ hasText: transcripts[0][0] });
+        const ansiGreen = terminal.locator(".xterm-fg-2").filter({ hasText: /^PASS$/ });
+        await expect(ansiGreen).toHaveCount(2);
+        await expect(ansiGreen.first()).toHaveCSS("color", "rgb(95, 242, 154)");
+        await expect(
+          terminal.getByText("src/shared/theme-colors.test.ts", { exact: true }),
+        ).toHaveCSS("color", "rgb(191, 245, 210)");
+        await expect(done.locator(".board-light")).toHaveAttribute("data-exited", "true");
+        await expect(done.locator(".board-reason")).toHaveCSS("color", "rgb(111, 224, 163)");
+        const needsYou = page.locator('.board-row[data-kind="agent"][data-state="needs_input"]');
+        const [status, needs, firstGreen, lastGreen] = await Promise.all([
+          done.boundingBox(),
+          needsYou.boundingBox(),
+          ansiGreen.first().boundingBox(),
+          ansiGreen.last().boundingBox(),
+        ]);
+        assert.ok(status && needs && firstGreen && lastGreen);
+        const x = status.x - 5;
+        const y = Math.min(needs.y, firstGreen.y) - 10;
+        const bottom = Math.max(status.y + status.height, lastGreen.y + lastGreen.height);
+        await page.screenshot({
+          path: evidencePath("theme-wp3/vectorscope-done-versus-ink.png"),
+          clip: { x, y, width: firstGreen.x + 405 - x, height: bottom + 13 - y },
+          animations: "disabled",
+        });
+      }
+      if (wp2.has(id) || wp3.has(id)) {
         const appearance = await openSettingsScreen(page, "appearance");
         await expect(
           appearance.getByRole("heading", { name: `${theme.name} preview` }),
         ).toBeVisible();
         await appearance.screenshot({
-          path: evidencePath(`theme-wp2/${id}-appearance.png`),
+          path: evidencePath(`${evidenceFolder}/${id}-appearance.png`),
           animations: "disabled",
         });
         await closeSettingsScreen(appearance);
       }
     }
+    if (id === "night-market") await assertNightMarketTubeAtMinimumWidth(occupied.first());
   }
   const settings = await openSettingsScreen(page, "terminal");
   await settings.getByRole("button", { name: /^Colors / }).click();
-  for (const id of batchA) {
+  for (const id of [...wp2, ...wp3.keys()]) {
     await expect(
       settings.getByRole("menuitemradio", {
         name: `${interfaceThemes[id].name} Terminal`,

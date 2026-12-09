@@ -33,6 +33,13 @@ import {
   sessionId,
 } from "./tiles";
 
+const themesWithDistinctEmptyArt = new Set([
+  "contour",
+  "vectorscope",
+  "bathysphere",
+  "night-market",
+]);
+
 function Gutter({
   node,
   rect,
@@ -177,17 +184,18 @@ export function TileArea({
   const geometry = rectangles(layout.tree);
   const art = use(ThemeArtContext);
   const [emptyArt, setEmptyArt] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const contourPieces = art?.theme === "contour" ? art.slots.empty : undefined;
-  const contourArt = assignDistinctThemeArt(
-    contourPieces ?? [],
-    contourPieces
+  const distinctPieces =
+    art && themesWithDistinctEmptyArt.has(art.theme) ? art.slots.empty : undefined;
+  const assignedArt = assignDistinctThemeArt(
+    distinctPieces ?? [],
+    distinctPieces
       ? geometry.tiles
           .filter(({ tile, rect }) => !tile.content && rect.width > 0 && rect.height > 0)
           .map(({ tile }) => tile.id)
       : [],
     emptyArt,
   );
-  if (contourArt !== emptyArt) setEmptyArt(contourArt);
+  if (assignedArt !== emptyArt) setEmptyArt(assignedArt);
   const refusal = preview && dropReason(layout, drag, preview.tile, preview.zone, measure?.());
   const placing =
     preview && !geometry.tiles.find(({ tile }) => tile.id === preview.tile)?.tile.content;
@@ -315,7 +323,7 @@ export function TileArea({
         <Tile
           key={tile.id}
           tile={tile}
-          emptyArtworkId={contourArt.get(tile.id)}
+          emptyArtworkId={assignedArt.get(tile.id)}
           rect={rect}
           number={terminals(layout.tree).findIndex((item) => item.id === tile.id) + 1}
           layout={layout}
