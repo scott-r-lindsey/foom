@@ -11,7 +11,7 @@ import {
   themeKeys,
   themeRecord,
 } from "./theme-validation";
-/** Browser-safe parser shared by the app and the future offline CLI. */
+/** Browser-safe parser shared by the app and the offline CLI. */
 export function parseThemeFile(text: string, kind: ThemeKind): ParsedThemeFile {
   if (new TextEncoder().encode(text).length > 65536)
     throw new ThemeValidationError("$", "too-large");
@@ -35,7 +35,7 @@ export function parseThemeFile(text: string, kind: ThemeKind): ParsedThemeFile {
             ? ["areas", "states", "shape", "type", "images", "terminalPalette"]
             : []),
         ]
-      : [],
+      : ["selection"],
   );
   if ((Object.hasOwn(value, "kind") || kind !== "theme") && value["kind"] !== kind)
     throw new ThemeValidationError("$.kind", "invalid-value");
@@ -71,13 +71,14 @@ export function parseThemeFile(text: string, kind: ThemeKind): ParsedThemeFile {
   const palette = Object.fromEntries(
     ansiNames.map((key, index) => [key, themeColor(ansi[index], `$.ansi[${String(index)}]`)]),
   );
-  // The file format has no selection field. ANSI bright black is the selection fill.
   const theme = {
     ...palette,
     background,
     foreground,
     cursor,
-    selectionBackground: themeColor(ansi[8], "$.ansi[8]"),
+    selectionBackground: Object.hasOwn(value, "selection")
+      ? themeColor(value["selection"], "$.selection")
+      : themeColor(ansi[8], "$.ansi[8]"),
   };
   if (!isTerminalTheme(theme)) throw new ThemeValidationError("$", "invalid-value");
   return { kind, name, theme };
