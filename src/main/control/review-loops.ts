@@ -294,6 +294,12 @@ export class ReviewLoops {
     seq: number,
     launching = false,
   ): PullRequest | undefined {
+    const key = `checks:${String(seq)}`;
+    const activeDeadline = loop.deadline;
+    if (launching && activeDeadline?.key === key && activeDeadline.at <= this.now()) {
+      this.finish(loop, "checks not green");
+      return undefined;
+    }
     const checks = this.host.checks(loop.state.authorId);
     if (checks && green(checks, head, loop.number)) {
       // A later spawn guard can see another refresh. Keep the same deadline
@@ -309,7 +315,7 @@ export class ReviewLoops {
     ) {
       this.finish(loop, "checks not green");
     } else {
-      this.waitUntil(loop, `checks:${String(seq)}`, ATTENTION_STALL_MS, "checks not green");
+      this.waitUntil(loop, key, ATTENTION_STALL_MS, "checks not green");
       const deadline = loop.deadline;
       // An unchanged green result can settle a refresh without changing the
       // displayed PR. Resume this loop from the sample itself.
