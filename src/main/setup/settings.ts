@@ -300,13 +300,17 @@ export class SettingsStore {
 
   private constructor(
     private readonly file: string,
-    private readonly retireForgeTokens?: (hosts: Settings["forgeHosts"]) => Promise<() => void>,
+    private readonly retireForgeTokens?: (
+      hosts: Settings["forgeHosts"],
+    ) => Promise<(committed: boolean) => Promise<void>>,
   ) {}
 
   /** Missing, corrupt or unsupported state starts from defaults, so setup runs again. */
   static async open(
     userData: string,
-    retireForgeTokens?: (hosts: Settings["forgeHosts"]) => Promise<() => void>,
+    retireForgeTokens?: (
+      hosts: Settings["forgeHosts"],
+    ) => Promise<(committed: boolean) => Promise<void>>,
   ): Promise<SettingsStore> {
     // Remove ciphertext, including interrupted atomic writes, without decrypting it.
     const files = await readdir(userData).catch((error: unknown) => {
@@ -701,7 +705,8 @@ export class SettingsStore {
           legacy: this.legacy,
           argumentsToMove: this.argumentsToMove,
         };
-        let release: (() => void) | undefined;
+        let finishRetirement: ((committed: boolean) => Promise<void>) | undefined;
+        let committed = false;
         try {
           await change();
           await mkdir(dirname(this.file), { recursive: true, mode: 0o700 });
@@ -729,7 +734,7 @@ export class SettingsStore {
               { flag: "wx", mode: 0o600 },
             );
             if (snapshot.settings.forgeHosts !== this.settings.forgeHosts)
-              release = await this.retireForgeTokens?.(this.settings.forgeHosts);
+              finishRetirement = await this.retireForgeTokens?.(this.settings.forgeHosts);
             if (canCommit) {
               if (!canCommit()) throw SUPERSEDED_PROFILE_WRITE;
               // Keep the revision check and replacement in the same JS turn.
@@ -737,6 +742,7 @@ export class SettingsStore {
             } else {
               await rename(temporary, this.file);
             }
+            committed = true;
           } finally {
             await rm(temporary, { force: true });
           }
@@ -755,7 +761,7 @@ export class SettingsStore {
           if (error !== SUPERSEDED_PROFILE_WRITE) throw error;
           return;
         } finally {
-          release?.();
+          await finishRetirement?.(committed);
         }
         this.committedSettings = freezeSettings(this.settings);
         settingsChanged(snapshot.settings, this.settings);

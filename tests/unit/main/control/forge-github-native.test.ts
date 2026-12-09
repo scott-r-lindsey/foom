@@ -874,6 +874,7 @@ async function gitlabFixture(initial = true) {
   const root = await mkdtemp(join(tmpdir(), "foom-native-gitlab-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   const calls = join(root, "calls");
+  const cliGate = join(root, "cli-ready");
   await writeFile(calls, "");
   const renewedToken = "renewed_" + "y".repeat(30);
   const newHost = "alternate.fixture.example";
@@ -896,7 +897,12 @@ else
 fi
 case "$*" in
   "auth status --hostname "*) exit 0 ;;
-  "api graphql "*) printf '%s' "$FIXTURE_ROWS" ;;
+  "api graphql "*)
+    if [ -n "$FIXTURE_CLI_GATE" ]; then
+      until [ -f "$FIXTURE_CLI_GATE" ]; do /bin/sleep 0.01; done
+    fi
+    printf '%s' "$FIXTURE_ROWS"
+    ;;
   *) exit 8 ;;
 esac
 `,
@@ -953,6 +959,7 @@ esac
     active: true,
     revoked: false,
     disconnect: false,
+    html: false,
   };
   const { client, requests: routed } = await server((req, res) => {
     authorization.push(req.headers.authorization);
@@ -965,7 +972,9 @@ esac
         req.socket.destroy();
         return;
       }
-      res.writeHead(validation.status).end(JSON.stringify(validation));
+      res
+        .writeHead(validation.status)
+        .end(validation.html ? "<html>Sign in</html>" : JSON.stringify(validation));
       return;
     }
     if (req.method === "GET") {
@@ -1006,7 +1015,11 @@ esac
     forgeHosts: { [gitlabHost]: "gitlab", [newHost]: "gitlab" },
     gitlabTransports: {},
   };
-  const environment = { FIXTURE_CALLS: calls, FIXTURE_ROWS: JSON.stringify(rows) };
+  const environment = {
+    FIXTURE_CALLS: calls,
+    FIXTURE_ROWS: JSON.stringify(rows),
+    FIXTURE_CLI_GATE: "",
+  };
   const runtime = new ForgeRuntime(
     () => settings,
     () => Promise.resolve(root),
@@ -1045,6 +1058,11 @@ esac
     newHost,
     cipher,
     store,
+    async delayCli() {
+      environment.FIXTURE_CLI_GATE = cliGate;
+      await rm(cliGate, { force: true });
+    },
+    releaseCli: () => writeFile(cliGate, ""),
     setStorage(available: boolean) {
       secure = available;
     },
@@ -1338,7 +1356,7 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32").each(["unassign", "reassign"])(
-  "deletes the stored token when the settings commit will %s a GitLab host",
+  "deletes the stored token after settings %s a GitLab host",
   async (action) => {
     const f = await gitlabFixture();
     const prefs = await SettingsStore.open(f.root, (hosts) => f.runtime.retireGitLabTokens(hosts));
@@ -1410,6 +1428,79 @@ it.skipIf(process.platform === "win32")(
     f.validation.status = 200;
     f.validation.disconnect = true;
     expect(await save()).toBe("unreachable");
+    expect(f.store.state(gitlabHost).present).toBe(false);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "preserves the GitLab token on a failed settings rename and retries a failed post-commit deletion on startup",
+  async () => {
+    const f = await gitlabFixture();
+    const prefs = await SettingsStore.open(f.root, (hosts) => f.runtime.retireGitLabTokens(hosts));
+    const assigned = { [gitlabHost]: "gitlab" };
+    await prefs.update({ forgeHosts: assigned });
+    const file = join(f.root, "settings.json");
+    await rm(file);
+    await mkdir(file);
+    await expect(prefs.update({ forgeHosts: {} })).rejects.toThrow();
+    expect(prefs.get().forgeHosts).toEqual(assigned);
+    expect((await GitLabTokens.open(f.root, f.cipher)).credential(gitlabHost)?.token).toBe(secret);
+
+    await rm(file, { recursive: true });
+    const prune = vi.spyOn(f.store, "retainAssigned");
+    prune.mockRejectedValueOnce(new Error("delete failed"));
+    await prefs.update({ forgeHosts: {} });
+    f.settings.forgeHosts = (await SettingsStore.open(f.root)).get().forgeHosts;
+    expect(f.settings.forgeHosts).toEqual({});
+    expect(await f.provider()).toBeUndefined();
+    prune.mockRejectedValueOnce(new Error("delete still unavailable"));
+    await expect(prefs.update({ forgeHosts: assigned })).rejects.toThrow(
+      "delete still unavailable",
+    );
+    expect(prefs.get().forgeHosts).toEqual({});
+    expect((await GitLabTokens.open(f.root, f.cipher)).state(gitlabHost).present).toBe(true);
+    await f.runtime.openGitLabTokens(f.root, f.cipher);
+    expect((await GitLabTokens.open(f.root, f.cipher)).state(gitlabHost).present).toBe(false);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "drops an in-flight CLI read across lock and unlock without checking its response",
+  async () => {
+    const f = await gitlabFixture();
+    f.settings.gitlabTransports = { [gitlabHost]: "cli" };
+    const provider = await f.provider();
+    for (const beganPaused of [false, true]) {
+      if (beganPaused) f.runtime.pause("lock", true);
+      await f.delayCli();
+      const count = (await f.callList()).filter((call) => call === "api graphql").length;
+      const pending = provider?.batch?.(f.matches);
+      await vi.waitFor(async () => {
+        expect((await f.callList()).filter((call) => call === "api graphql")).toHaveLength(
+          count + 1,
+        );
+      });
+      const comparisons = f.cipher.decrypt.mock.calls.length;
+      if (!beganPaused) f.runtime.pause("lock", true);
+      f.runtime.pause("lock", false);
+      await f.releaseCli();
+      expect(await pending).toBeUndefined();
+      expect(f.cipher.decrypt).toHaveBeenCalledTimes(comparisons);
+    }
+    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "reports an unavailable GitLab validation endpoint for 404 and HTML success pages",
+  async () => {
+    const f = await gitlabFixture(false);
+    const save = () => f.runtime.saveGitLabToken(gitlabHost, secret, () => true);
+    f.validation.status = 404;
+    expect(await save()).toBe("host-validation-failed");
+    f.validation.status = 200;
+    f.validation.html = true;
+    expect(await save()).toBe("host-validation-failed");
     expect(f.store.state(gitlabHost).present).toBe(false);
   },
 );

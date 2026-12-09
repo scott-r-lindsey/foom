@@ -2766,6 +2766,7 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
       literal(
         "success",
         "invalid",
+        "host-validation-failed",
         "token-rejected",
         "insufficient-scope",
         "access-denied",

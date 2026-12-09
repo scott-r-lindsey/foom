@@ -327,6 +327,7 @@ test("GitLab token control clears pasted input and shows only fixed outcomes", a
       .fn<GitLabTokenApi["saveGitLabToken"]>()
       .mockResolvedValueOnce("storage-unavailable")
       .mockResolvedValueOnce("invalid")
+      .mockResolvedValueOnce("host-validation-failed")
       .mockResolvedValueOnce("token-rejected")
       .mockResolvedValueOnce("access-denied")
       .mockResolvedValueOnce("unreachable")
@@ -341,6 +342,7 @@ test("GitLab token control clears pasted input and shows only fixed outcomes", a
   for (const status of [
     "Secure token storage unavailable",
     "Invalid token",
+    "Couldn't validate token on this host",
     "Token rejected",
     "Access denied by server",
     "Couldn’t reach host",

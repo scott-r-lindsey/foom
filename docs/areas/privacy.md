@@ -64,8 +64,8 @@ Requests contain no terminal content, local paths, prompts, model output or
 diffs.
 
 Main stores the entered GitLab token as safeStorage ciphertext bound to its
-exact hostname in the private profile. Removing or reassigning that host deletes
-the saved token. Main decrypts it for requests or
+exact hostname in the private profile. Foom deletes the saved token after
+committing a host removal or reassignment and retries failed deletions on startup. Main decrypts it for requests or
 credential-reflection checks, with no plaintext cache. Settings receives
 presence and status only. The borrowed GitHub token remains in main-process
 memory. Both credentials are excluded from logs, argv, environment, traces,

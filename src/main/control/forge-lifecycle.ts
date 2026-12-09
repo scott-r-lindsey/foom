@@ -198,6 +198,7 @@ export class ForgeLifecycle {
                 },
                 optional ? commandController.signal : controller.signal,
               );
+              assertCurrent();
               selection.checkReflection?.(() => forgeOutputValue(response.stdout));
               if (authFailure(response.code === 0 ? "" : response.stdout, response.stderr))
                 throw new ForgeExecutionError("unauthenticated");

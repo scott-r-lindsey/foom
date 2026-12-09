@@ -67,23 +67,40 @@ export class ForgeRuntime {
 
   async openGitLabTokens(userData: string, cipher: SecretCipher): Promise<void> {
     const tokens = await GitLabTokens.open(userData, cipher);
-    await tokens.retainAssigned(this.settings().forgeHosts);
+    await tokens.retainAssigned(this.settings().forgeHosts).catch(() => undefined);
     this.gitlabTokens = () => tokens;
   }
 
-  async retireGitLabTokens(assignments: Settings["forgeHosts"]): Promise<() => void> {
-    const release = () => {
-      this.retiringGitLab = false;
-    };
+  async retireGitLabTokens(
+    assignments: Settings["forgeHosts"],
+  ): Promise<(committed: boolean) => Promise<void>> {
+    const store = this.gitlabTokens();
+    const previous = this.settings().forgeHosts;
     this.retiringGitLab = true;
     try {
       this.invalidate();
-      await this.gitlabTokens()?.retainAssigned(assignments);
-      return release;
+      // An earlier deletion may have failed. Never make an orphan token eligible again.
+      if (
+        store &&
+        Object.entries(assignments).some(
+          ([host, id]) =>
+            id === "gitlab" && previous[host] !== "gitlab" && store.state(host).present,
+        )
+      )
+        await store.retainAssigned(previous);
     } catch (error) {
-      release();
+      this.retiringGitLab = false;
       throw error;
     }
+    return async (committed) => {
+      try {
+        if (committed) await store?.retainAssigned(assignments);
+      } catch {
+        // The assignment is durable. Start-up retries deletion of the unused token.
+      } finally {
+        this.retiringGitLab = false;
+      }
+    };
   }
 
   private assignedGitLab(host: unknown): host is string {
@@ -156,10 +173,13 @@ export class ForgeRuntime {
         return scopeList && !scopes.includes("read_api") ? "insufficient-scope" : "access-denied";
       if (status === 429 || (status >= 500 && status <= 599)) return "server-error";
       if (unreachable) return "unreachable";
-      if (status !== 200 || !scopeList) return "invalid";
+      if (status !== 200) return status === 404 ? "host-validation-failed" : "invalid";
+      const active = forgeValue(body, ["active"]);
+      const revoked = forgeValue(body, ["revoked"]);
+      if (!scopeList || typeof active !== "boolean" || typeof revoked !== "boolean")
+        return "host-validation-failed";
       if (scopes.length !== 1 || scopes[0] !== "read_api") return "insufficient-scope";
-      if (forgeValue(body, ["active"]) !== true || forgeValue(body, ["revoked"]) !== false)
-        return "invalid";
+      if (!active || revoked) return "invalid";
       await store.set(host, token, assertAllowed).catch((error: unknown) => {
         assertAllowed();
         throw error;
@@ -200,9 +220,11 @@ export class ForgeRuntime {
       this.github.suspend();
       this.gitlab.invalidate();
     } else {
-      this.pauses.delete(reason);
-      if (this.pauses.size === 0) this.github.resume();
+      if (!this.pauses.delete(reason) || this.pauses.size > 0) return;
+      this.github.resume();
     }
+    this.lifecycle?.invalidate();
+    for (const lifecycle of this.readiness) lifecycle.invalidate();
   }
 
   replace(plugins: readonly LoadedForgeManifest[]): void {
@@ -295,7 +317,11 @@ export class ForgeRuntime {
       checkReflection: (read) => {
         this.github.checkReflection(remote.host, read);
         const store = this.gitlabTokens();
-        if (!store?.state(remote.host).present) return;
+        if (
+          this.settings().forgeHosts[remote.host] !== "gitlab" ||
+          !store?.state(remote.host).present
+        )
+          return;
         const token = store.credential(remote.host, true)?.token;
         if (!token) throw new ForgeExecutionError("unavailable");
         checkedForgeJson(read(), token);

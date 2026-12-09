@@ -7,6 +7,7 @@ import type {
 
 const outcomes: Record<Exclude<GitLabTokenOutcome, "success">, string> = {
   invalid: "Invalid token",
+  "host-validation-failed": "Couldn't validate token on this host",
   "token-rejected": "Token rejected",
   "insufficient-scope": "Use a token with only the read_api scope",
   "access-denied": "Access denied by server",
