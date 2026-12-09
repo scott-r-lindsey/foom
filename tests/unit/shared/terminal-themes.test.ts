@@ -3,6 +3,7 @@ import { contrast } from "../../../src/shared/theme-colors";
 import { parseThemeFile } from "../../../src/shared/theme-files";
 import { interfaceThemes } from "../../../src/shared/interface-themes";
 import {
+  ansiNames,
   isTerminalTheme,
   parseTerminalThemeChoice,
   resolveTerminalTheme,
@@ -86,10 +87,22 @@ test("v2 files accept available companion identifiers and reject other reference
   ).toThrow("unknown-key");
 });
 
-test.each(["sumi", "greenbar", "contour", "vectorscope", "bathysphere", "night-market"] as const)(
+test.each(["sumi", "greenbar", "contour"] as const)(
   "%s selected terminal text reaches 4.5:1 contrast",
   (id) => {
     const { foreground, selectionBackground } = terminalThemes[id];
     expect(contrast(foreground, selectionBackground)).toBeGreaterThanOrEqual(4.5);
+  },
+);
+
+test.each(["vectorscope", "bathysphere", "night-market"] as const)(
+  "%s selected terminal text reaches 4.5:1 for foreground and all ANSI colors",
+  (id) => {
+    const palette = terminalThemes[id];
+    for (const name of ["foreground", ...ansiNames] as const) {
+      expect(contrast(palette[name], palette.selectionBackground), name).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    }
   },
 );

@@ -39,7 +39,7 @@ const seeds = {
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
 function dimensions(id, slot) {
-  if (slot === "tile-header") return [2048, 48];
+  if (slot === "tile-header") return id === "night-market" ? [352, 48] : [2048, 48];
   if (id === "greenbar") return [112, 72];
   if (slot === "sidebar") return [360, 480];
   if (id === "vectorscope") return [800, 640];

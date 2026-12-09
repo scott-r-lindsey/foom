@@ -26,10 +26,10 @@ export function nightMarket(w, h, kind, colors, random, variant) {
   let drawing =
     '<defs><filter id="neon" x="-50%" y="-100%" width="200%" height="300%"><feGaussianBlur stdDeviation="5"/></filter></defs>';
   if (kind === "header") {
-    // Leave room at the edge for the opaque tile controls.
-    const right = w - 82;
+    // Run the tube just above the opaque controls when the header gets narrow.
+    const right = w - 56;
     const left = right - 80;
-    const y = Math.round(h * (0.44 + random() * 0.12));
+    const y = 2 + Math.round(random());
     return (
       drawing +
       tube(`M${left},${y + 3}q6,0 9,-3 H${right}`, colors.highlight) +

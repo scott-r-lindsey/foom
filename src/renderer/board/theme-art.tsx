@@ -85,11 +85,12 @@ export function ThemeArt({
       style={{
         ...style,
         opacity: paint.opacity,
+        ...(edgeTube && { left: "auto", width: "100%", maxWidth: 220 }),
         ...(paperFeed && { borderImageSource: `url("${url}")` }),
         ...(!intrinsic &&
           !paperFeed && {
             backgroundImage: `url("${url}")`,
-            backgroundSize: edgeTube ? "auto 100%" : paint.fit === "tile" ? "auto" : paint.fit,
+            backgroundSize: edgeTube ? "100% 100%" : paint.fit === "tile" ? "auto" : paint.fit,
             backgroundRepeat: paint.fit === "tile" ? "repeat" : "no-repeat",
             backgroundPosition: paint.anchor.replace("-", " "),
           }),

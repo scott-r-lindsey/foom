@@ -2751,6 +2751,47 @@ async function assertGreenbarMargins(art, minimumWidth, rightMargin) {
   assert.equal(rightHoles > 10, rightMargin, "Right feed holes match the artwork surface");
 }
 
+async function assertNightMarketTubeAtMinimumWidth(tile) {
+  const title = tile.locator(".tile-title");
+  const art = title.locator('[data-theme-art="tile-header"]');
+  const initialWidth = await tile.evaluate((element) => {
+    const rows = element.querySelector(".xterm-rows");
+    const probe = document.createElement("span");
+    // Measure the board minimum of 12 columns at the smallest supported terminal size.
+    probe.style.cssText = `position:absolute;visibility:hidden;font:10px ${getComputedStyle(rows).fontFamily}`;
+    probe.textContent = "MMMMMMMMMMMM";
+    document.body.append(probe);
+    const minimumWidth = probe.getBoundingClientRect().width;
+    probe.remove();
+    const initialWidth = element.style.width;
+    element.style.width = `${minimumWidth}px`;
+    return initialWidth;
+  });
+  try {
+    assert.ok((await art.boundingBox()).width <= 84, "Expected the narrow header crop");
+    const sharp = require("sharp");
+    const readHeader = async (style) =>
+      sharp(await title.screenshot({ scale: "css", animations: "disabled", style }))
+        .removeAlpha()
+        .raw()
+        .toBuffer();
+    const painted = await readHeader();
+    const bare = await readHeader(
+      '.tile-title > [data-theme-art="tile-header"] { visibility: hidden; }',
+    );
+    assert.equal(painted.length, bare.length);
+    let visiblePixels = 0;
+    for (let i = 0; i < painted.length; i += 3) {
+      if (painted[i + 1] - bare[i + 1] >= 8 && painted[i + 2] - bare[i + 2] >= 8) visiblePixels++;
+    }
+    assert.ok(visiblePixels >= 10, `Expected visible cyan tube pixels, found ${visiblePixels}`);
+  } finally {
+    await tile.evaluate((element, width) => {
+      element.style.width = width;
+    }, initialWidth);
+  }
+}
+
 test("built-in theme packages paint the fixture board and drive terminal Default", {
   timeout: deadline(55000),
 }, async (context) => {
@@ -2764,8 +2805,21 @@ test("built-in theme packages paint the fixture board and drive terminal Default
   const transcripts = [
     [
       "$ pnpm test",
-      " PASS  src/shared/theme-colors.test.ts",
-      " PASS  src/shared/terminal-themes.test.ts",
+      "",
+      " RUN  theme palette checks",
+      "",
+      " Interface palettes",
+      "   working and attention hues",
+      "   failure and done inks",
+      "   focus and header contrast",
+      "",
+      " Terminal palettes",
+      "   default foreground",
+      "   ANSI colors on background",
+      "   ANSI colors on selection",
+      "",
+      " \x1b[32mPASS\x1b[0m  src/shared/theme-colors.test.ts",
+      " \x1b[32mPASS\x1b[0m  src/shared/terminal-themes.test.ts",
       "",
       " Test Files  2 passed",
       " Tests       36 passed",
@@ -2984,13 +3038,6 @@ test("built-in theme packages paint the fixture board and drive terminal Default
       assert.ok(artwork.every((image) => image.includes("foom-theme://bitmap/")));
       assert.equal(new Set(artwork).size, 2);
     }
-    if (id === "night-market") {
-      const tubes = occupied.locator('.tile-title [data-theme-art="tile-header"]');
-      for (const tube of await tubes.all()) {
-        await expect(tube).toHaveCSS("background-position", "100% 50%");
-        await expect(tube).toHaveCSS("background-size", "auto 100%");
-      }
-    }
     if (id === "greenbar" && process.platform === "linux") {
       await assertGreenbarMargins(page.locator('[data-tile="left-empty"] > .theme-art'), 640, true);
       await assertGreenbarMargins(page.locator(".sidebar-bitmap"), 384, false);
@@ -3011,21 +3058,29 @@ test("built-in theme packages paint the fixture board and drive terminal Default
       });
       if (id === "vectorscope") {
         const done = page.locator('.board-row[data-kind="agent"][data-state="done"]');
-        const working = page.locator('.board-row[data-kind="agent"][data-state="working"]');
+        const terminal = occupied.locator(".xterm-rows").filter({ hasText: transcripts[0][0] });
+        const ansiGreen = terminal.locator(".xterm-fg-2").filter({ hasText: /^PASS$/ });
+        await expect(ansiGreen).toHaveCount(2);
+        await expect(ansiGreen.first()).toHaveCSS("color", "rgb(95, 242, 154)");
+        await expect(
+          terminal.getByText("src/shared/theme-colors.test.ts", { exact: true }),
+        ).toHaveCSS("color", "rgb(191, 245, 210)");
         await expect(done.locator(".board-light")).toHaveAttribute("data-exited", "true");
         await expect(done.locator(".board-reason")).toHaveCSS("color", "rgb(111, 224, 163)");
-        await expect(working.locator(".session-name")).toHaveCSS("color", "rgb(220, 255, 233)");
-        const first = await working.boundingBox();
-        const last = await done.boundingBox();
-        assert.ok(first && last);
+        const needsYou = page.locator('.board-row[data-kind="agent"][data-state="needs_input"]');
+        const [status, needs, firstGreen, lastGreen] = await Promise.all([
+          done.boundingBox(),
+          needsYou.boundingBox(),
+          ansiGreen.first().boundingBox(),
+          ansiGreen.last().boundingBox(),
+        ]);
+        assert.ok(status && needs && firstGreen && lastGreen);
+        const x = status.x - 5;
+        const y = Math.min(needs.y, firstGreen.y) - 10;
+        const bottom = Math.max(status.y + status.height, lastGreen.y + lastGreen.height);
         await page.screenshot({
           path: evidencePath("theme-wp3/vectorscope-done-versus-ink.png"),
-          clip: {
-            x: first.x,
-            y: first.y,
-            width: first.width,
-            height: last.y + last.height - first.y,
-          },
+          clip: { x, y, width: firstGreen.x + 405 - x, height: bottom + 13 - y },
           animations: "disabled",
         });
       }
@@ -3041,6 +3096,7 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         await closeSettingsScreen(appearance);
       }
     }
+    if (id === "night-market") await assertNightMarketTubeAtMinimumWidth(occupied.first());
   }
   const settings = await openSettingsScreen(page, "terminal");
   await settings.getByRole("button", { name: /^Colors / }).click();
