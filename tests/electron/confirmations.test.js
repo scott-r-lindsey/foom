@@ -1497,6 +1497,9 @@ test("trusted card follows interface scale and clears its scrim on every dismiss
   }
   await app.evaluate(({ app }) => app.quit());
   await expect(dialog.getByRole("alertdialog")).toBeVisible();
+  // Chromium can render the hidden card before main shows its native window.
+  // Main enables the commit button only after presenting the card.
+  await expect(dialog.getByRole("button", { name: "Stop all and quit" })).toBeEnabled();
   const dialogPid = await app.evaluate(({ BrowserWindow, dialog }) => {
     const contents = BrowserWindow.getAllWindows().find(
       (w) => w.isVisible() && w.webContents.getURL() === "app://confirmation/confirmation.html",

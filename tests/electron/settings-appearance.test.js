@@ -2773,10 +2773,15 @@ test("built-in theme packages paint the fixture board and drive terminal Default
     };
   });
   await page.reload();
+  const shellRows = page.locator('.board-row[data-kind="shell"]');
   await startShell();
-  await expect(page.locator('.board-row[data-kind="shell"]')).toHaveCount(1);
+  await expect(shellRows).toHaveCount(1);
+  // The startup row is visible while another identical launch is still suppressed.
+  // The tile menu enables after the first terminal frame releases that guard.
+  await expect(page.getByRole("button", { name: "Tile 1 menu", exact: true })).toBeEnabled();
   await startShell();
-  await expect(page.locator('.board-row[data-kind="shell"]')).toHaveCount(2);
+  await expect(shellRows).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Tile 2 menu", exact: true })).toBeEnabled();
   await page.evaluate(async () => {
     const { terminals } = await window.desktop.workspace();
     const ids = terminals.filter(({ kind }) => kind === "shell").map(({ id }) => id);
