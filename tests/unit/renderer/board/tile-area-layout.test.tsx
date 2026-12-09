@@ -59,6 +59,75 @@ test("Contour shows distinct landscapes on two empty tiles and retains them thro
   expect(artwork()).toEqual(first);
 });
 
+test.each([
+  { direction: "horizontal", dimension: "width", pointerAxis: "clientX" },
+  { direction: "vertical", dimension: "height", pointerAxis: "clientY" },
+] as const)(
+  "Contour keeps a blank tile's landscape through a zero-$dimension drag",
+  ({ direction, dimension, pointerAxis }) => {
+    const [first, second] = artFixture.slots.empty ?? [];
+    if (!first || !second) throw new Error("Missing art fixture");
+    const third = { ...second, id: "c".repeat(64) };
+    localStorage.setItem(
+      TILE_STORAGE,
+      JSON.stringify({
+        version: 2,
+        focused: "left",
+        tree: {
+          kind: "split",
+          id: "outer",
+          direction,
+          ratio: 0.33,
+          first: { kind: "tile", id: "left", content: null },
+          second: {
+            kind: "split",
+            id: "inner",
+            direction,
+            ratio: 0.5,
+            first: { kind: "tile", id: "middle", content: null },
+            second: { kind: "tile", id: "right", content: null },
+          },
+        },
+      }),
+    );
+    const { screen } = setup(
+      {},
+      {},
+      {
+        ...artFixture,
+        theme: "contour",
+        slots: { ...artFixture.slots, empty: [first, second, third] },
+      },
+    );
+    const area = screen.getByRole("group", { name: "Terminal tiles" });
+    const left = area.querySelector('[data-tile="left"]');
+    const right = area.querySelector<HTMLElement>('[data-tile="right"]');
+    if (!left || !right) throw new Error("Missing blank tile");
+    const landscape = () =>
+      right.querySelector<HTMLElement>('[data-theme-art="empty"]')?.style.backgroundImage;
+    expect(landscape()).toContain(third.id);
+
+    fireEvent.contextMenu(left);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Close space" }));
+    expect(area.contains(left)).toBe(false);
+    vi.spyOn(area, "getBoundingClientRect").mockReturnValue(
+      DOMRect.fromRect({ width: 1000, height: 1000 }),
+    );
+    const gutter = screen.getByRole("separator", { name: "Resize tiles" });
+    gutter.setPointerCapture = vi.fn();
+    gutter.releasePointerCapture = vi.fn();
+    vi.stubGlobal("PointerEvent", MouseEvent);
+    fireEvent.pointerDown(gutter, { [pointerAxis]: 500 });
+    fireEvent.pointerMove(gutter, { [pointerAxis]: 1000 });
+    expect(right.style[dimension]).toBe("0%");
+    fireEvent.pointerMove(gutter, { [pointerAxis]: 500 });
+    fireEvent.pointerUp(gutter);
+    expect(right.style[dimension]).toBe("50%");
+    expect(area.querySelector('[data-tile="right"]')).toBe(right);
+    expect(landscape()).toContain(third.id);
+  },
+);
+
 test("irregular splits and maximize retain leaf elements and mounted controllers", async () => {
   const { screen, views, click, send } = setup();
   click(0);
