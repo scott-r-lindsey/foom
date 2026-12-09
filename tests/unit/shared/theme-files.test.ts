@@ -32,7 +32,7 @@ test("built-in terminal palettes pass the portable ANSI file gate", () => {
     expect(result).toMatchObject({
       kind: "terminal-theme",
       name: "Terminal",
-      theme: { background: theme.background, foreground: theme.foreground, red: theme.red },
+      theme: { ...theme, selectionBackground: theme.brightBlack },
     });
   }
 });
@@ -79,26 +79,47 @@ test.each([
     expect(() => parseThemeFile(text, "theme")).toThrow(expect.objectContaining({ reason, path }));
   },
 );
+const terminal = terminalThemes["foom-dark"];
+const terminalFile = {
+  kind: "terminal-theme",
+  name: "Terminal",
+  background: terminal.background,
+  foreground: terminal.foreground,
+  cursor: terminal.cursor,
+  ansi: ansiNames.map((key) => terminal[key]),
+};
+test("terminal selection can be set independently of ANSI bright black", () => {
+  const selection = "#123aBC";
+  const text = JSON.stringify({ ...terminalFile, selection });
+  expect(parseThemeFile(text, "terminal-theme")).toMatchObject({
+    theme: { selectionBackground: selection, brightBlack: terminal.brightBlack },
+  });
+});
+test.each(["#12345678", "#123456ff", "#123", "#xx1234", "#123456\n", "transparent", null, 123456])(
+  "rejects invalid terminal selection %j at its JSON path",
+  (selection) => {
+    const text = JSON.stringify({ ...terminalFile, selection });
+    expect(() => parseThemeFile(text, "terminal-theme")).toThrow(
+      expect.objectContaining({ path: "$.selection", reason: "not-a-color" }),
+    );
+  },
+);
 test("terminal syntax and exact keys are enforced", () => {
-  const theme = terminalThemes["foom-dark"];
-  const file = {
-    kind: "terminal-theme",
-    name: "Terminal",
-    background: theme.background,
-    foreground: theme.foreground,
-    cursor: theme.cursor,
-    ansi: ansiNames.map((key) => theme[key]),
-  };
   for (const patch of [
     { ansi: [] },
     { ansi: null },
-    { ansi: [...file.ansi.slice(0, 15), "url(x)"] },
+    { ansi: [...terminalFile.ansi.slice(0, 15), "url(x)"] },
     { cursor: "#fff" },
-    { id: "dracula" },
   ])
-    expect(() => parseThemeFile(JSON.stringify({ ...file, ...patch }), "terminal-theme")).toThrow(
-      ThemeValidationError,
-    );
+    expect(() =>
+      parseThemeFile(JSON.stringify({ ...terminalFile, ...patch }), "terminal-theme"),
+    ).toThrow(ThemeValidationError);
+  expect(() =>
+    parseThemeFile(
+      JSON.stringify({ ...terminalFile, selectionBackground: "#123456" }),
+      "terminal-theme",
+    ),
+  ).toThrow(expect.objectContaining({ path: "$", reason: "unknown-key" }));
 });
 test("user IDs accept bounded folder names and legacy filenames", () => {
   expect(isUserThemeId("user:my-theme")).toBe(true);
