@@ -187,7 +187,7 @@ for (const scenario of [
     const { existsSync } = require("node:fs");
     const started = performance.now();
     const phase = (name) => {
-      if (["one-shot", "concurrent", "fix", "binding"].includes(scenario)) {
+      if (["one-shot", "concurrent", "fix", "binding", "red", "codex-bypass"].includes(scenario)) {
         // Node buffers context.diagnostic until the case finishes. Keep the
         // current phase in the job log even if the worker watchdog fires.
         console.info(
@@ -271,7 +271,7 @@ esac
     const credentials = path.join(root, "credentials.json");
     const findingsRound = ["binding", "fix"].includes(scenario);
     const readiness = findingsRound ? await reviewReadiness(context) : undefined;
-    const handoffDriven = ["fix", "codex-bypass"].includes(scenario);
+    const handoffDriven = ["fix", "codex-bypass", "red"].includes(scenario);
     const options = {
       fixture: "agent",
       args: [`--user-data-dir=${profile}`],
@@ -704,12 +704,14 @@ esac
         })
         .toMatchObject({ number: 340, headSha, state: "OPEN", requiredChecks: "success" });
       await go("build");
+      phase("wait for bypass escalation after author handoff");
       try {
         await expect.poll(state).toMatchObject({ phase: "escalated", reason: "launch failed" });
       } catch (error) {
         await diagnoseParticipants();
         throw error;
       }
+      phase("observed bypass escalation");
       assert.equal(existsSync(path.join(root, "codex-spawned")), false);
       const workspace = await page.evaluate(() => window.desktop.workspace());
       assert.equal(
@@ -888,8 +890,15 @@ esac
       await waitStep("unblocked");
     }
     if (scenario === "red") {
-      await expect.poll(async () => (await state())?.phase).toBe("escalated");
+      phase("wait for red-check escalation after author handoff");
+      try {
+        await expect.poll(async () => (await state())?.phase).toBe("escalated");
+      } catch (error) {
+        await diagnoseParticipants();
+        throw error;
+      }
       assert.deepEqual(await fixtureErrors(), []);
+      phase("observed red-check escalation");
       assert.equal((await state()).reason, "checks not green");
       assert.notEqual((await call("session_state", { id: authorId })).state, "exited");
       assert.equal(existsSync(`${credentials}.review-1`), false);

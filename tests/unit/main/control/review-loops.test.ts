@@ -909,6 +909,29 @@ it("pressure waiting remains bounded if the parent's child slots fill during the
   }
 });
 
+it("refreshes checks alongside the author's snapshot and can use that snapshot once they settle", async () => {
+  const h = fixture();
+  const snapshot = Promise.withResolvers<{ head: string; digest: string }>();
+  vi.mocked(h.host.snapshot).mockReturnValue(snapshot.promise);
+  const refreshChecks = vi.fn(() => {
+    h.setChecks(undefined);
+  });
+  h.host.refreshChecks = refreshChecks;
+  h.handoff("author");
+  await h.sync();
+
+  expect(refreshChecks).toHaveBeenCalledExactlyOnceWith("author");
+  expect(h.host.stop).not.toHaveBeenCalled();
+  h.setChecks({ number: 7, state: "OPEN", headSha: "head", requiredChecks: "failure" });
+  await h.sync();
+  snapshot.resolve({ head: "head", digest: "initial" });
+  await h.sync();
+
+  expect(h.loop.view("author")).toMatchObject({ phase: "escalated", reason: "checks not green" });
+  expect(h.host.snapshot).toHaveBeenCalledOnce();
+  expect(h.host.stop).not.toHaveBeenCalled();
+});
+
 it("advances again after a fixing author's fresh forge read settles on the new head", async () => {
   const h = fixture();
   await h.authorDone();
