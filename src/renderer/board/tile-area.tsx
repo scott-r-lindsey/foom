@@ -189,9 +189,7 @@ export function TileArea({
   const assignedArt = assignDistinctThemeArt(
     distinctPieces ?? [],
     distinctPieces
-      ? geometry.tiles
-          .filter(({ tile, rect }) => !tile.content && rect.width > 0 && rect.height > 0)
-          .map(({ tile }) => tile.id)
+      ? geometry.tiles.filter(({ tile }) => !tile.content).map(({ tile }) => tile.id)
       : [],
     emptyArt,
   );
