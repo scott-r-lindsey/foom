@@ -97,7 +97,9 @@ export interface DesktopApi
   tail(id: string, lines: number): Promise<string[]>;
   onBoardCommand(callback: (command: BoardCommand) => void): () => void;
   onActivity(callback: (batch: TerminalActivity[]) => void): () => void;
-  onData(callback: (id: string, token: string, data: string) => void): () => void;
+  onData(
+    callback: (id: string, token: string, data: string, cursorBlink?: boolean) => void,
+  ): () => void;
   onTerminalAvailability(
     callback: (id: string, available: boolean, reset?: boolean, launchVersion?: number) => void,
   ): () => void;

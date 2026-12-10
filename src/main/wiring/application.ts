@@ -136,6 +136,10 @@ export function runApplication() {
   }
   function applyTerminalThemeSettings(next: Settings = settings.get()) {
     const catalog = themes.snapshot();
+    terminals.setCursor({
+      cursorStyle: next.terminalCursorStyle,
+      cursorBlink: next.terminalCursorBlink,
+    });
     terminals.setTheme(
       terminalChoiceForInterface(
         next.terminalTheme,

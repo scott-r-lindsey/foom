@@ -96,6 +96,7 @@ type Connection = {
   deadline: ReturnType<typeof setTimeout> | undefined;
   grace: ReturnType<typeof setTimeout> | undefined;
   sentThemeKey: string | undefined;
+  legacySnapshotView?: string;
   disposeDiagnostic?: () => void;
 };
 
@@ -134,6 +135,10 @@ export class RemoteTransport extends EventEmitter {
   private attachment: Extract<HostRequest, { type: "attach" }> | undefined;
   private dimensions: Extract<HostRequest, { type: "resize" }> | undefined;
   private theme: Extract<HostRequest, { type: "theme" }> | undefined;
+  private cursorSupported = false;
+  private cursor: Extract<HostRequest, { type: "cursor" }>["cursor"] | undefined;
+  private openingCursor: typeof this.cursor;
+  private legacyToken: string | undefined;
   private confirmedThemeKey: string | undefined;
   private openingThemeKey: string | undefined;
   private themeSequence = 0;
@@ -261,7 +266,9 @@ export class RemoteTransport extends EventEmitter {
     }
     this.startupSent = true;
     if (!restoring) this.openingThemeKey = this.themeKey();
+    this.openingCursor = this.cursorSupported ? this.cursor : undefined;
     const metadata = {
+      ...(this.openingCursor ? { cursor: this.openingCursor } : {}),
       dark: this.theme?.dark ?? false,
       ...(this.theme?.theme ? { theme: this.theme.theme } : {}),
       ...(this.target.profile ? { profile: this.target.profile } : {}),
@@ -296,6 +303,11 @@ export class RemoteTransport extends EventEmitter {
   private themeKey(): string {
     return JSON.stringify(this.theme?.theme ?? this.theme?.dark ?? false);
   }
+  private pendingCursor() {
+    if (this.cursorSupported && this.cursor && this.cursor !== this.openingCursor && this.session)
+      return { type: "cursor" as const, id: this.session.id, cursor: this.cursor };
+    return undefined;
+  }
   private restoreState(restoreView: boolean): void {
     // Only replay a changed palette or a replacement whose reply was lost.
     // Reapplying an acknowledged theme erases application colors.
@@ -305,6 +317,7 @@ export class RemoteTransport extends EventEmitter {
       (themeKey !== this.confirmedThemeKey || this.themeSequence > this.confirmedThemeSequence);
     for (const command of [
       missedTheme ? this.theme : undefined,
+      this.pendingCursor(),
       restoreView ? this.dimensions : undefined,
       restoreView ? this.attachment : undefined,
     ])
@@ -326,6 +339,8 @@ export class RemoteTransport extends EventEmitter {
           sequence: ++this.themeSequence,
         });
       }
+      if (message.type === "attach" && !this.cursorSupported)
+        connection.legacySnapshotView = message.view;
       connection.child.stdin.write(remoteFrame(message));
     } catch {
       if (connection) this.retireConnection(connection, "failure");
@@ -540,6 +555,7 @@ export class RemoteTransport extends EventEmitter {
             }
             this.childPressure = value.childPressure === 1;
             this.permissionMetadata = value.inventoryPermissions === 1;
+            this.cursorSupported = value.terminalCursor === 1;
             controlErrorDetails = value.controlErrorDetails === 1;
             // This recipe stages assets from the daemon's own executable. Protocol
             // compatibility alone cannot bind those bytes to the desktop's approval.
@@ -880,6 +896,14 @@ export class RemoteTransport extends EventEmitter {
             this.opened = true;
             if (this.openingThemeKey !== undefined) this.confirmedThemeKey = this.openingThemeKey;
             if (this.target.reattach) this.restoreState(false);
+            else {
+              const cursor = this.pendingCursor();
+              if (cursor) {
+                const request = --this.internal;
+                this.pending.set(request, cursor.id);
+                this.send({ ...cursor, request });
+              }
+            }
             this.emit("message", {
               type: "result",
               id: value.id,
@@ -912,6 +936,29 @@ export class RemoteTransport extends EventEmitter {
           }
           if (value.type === "data") {
             if (value.view !== this.attachment?.view) return;
+            if (value.view === connection.legacySnapshotView) {
+              delete connection.legacySnapshotView;
+              this.legacyToken = value.token;
+              // Legacy snapshots end in DEC mode 12 and DECSCUSR, with cursor
+              // visibility on newer legacy builds. The default DECSET 12 is
+              // indistinguishable from an app explicitly enabling that mode.
+              const blinkDefault = "\x1b[?12h";
+              const blink = value.data.length - "\x1b[?12h\x1b[0 q".length;
+              if (
+                this.cursor?.cursorBlink === false &&
+                value.data.startsWith(blinkDefault + "\x1b", blink) &&
+                /^\[[0-6] q$/.test(value.data.slice(blink + blinkDefault.length + 1))
+              ) {
+                this.emit("message", {
+                  ...value,
+                  data:
+                    value.data.slice(0, blink) +
+                    "\x1b[?12l" +
+                    value.data.slice(blink + blinkDefault.length),
+                });
+                return;
+              }
+            }
           }
           this.emit("message", value);
         });
@@ -1061,6 +1108,7 @@ export class RemoteTransport extends EventEmitter {
     if (message.type === "create") {
       if (this.session) throw new Error("Remote transport already owns a session");
       this.session = message;
+      this.cursor = message.cursor;
       this.theme = {
         type: "theme",
         id: message.id,
@@ -1074,10 +1122,34 @@ export class RemoteTransport extends EventEmitter {
     } else {
       if (message.id !== this.session?.id || (message.type === "child-input" && !this.target.agent))
         throw new Error("Unsupported remote operation");
-      if (message.type === "attach") this.attachment = message;
-      if (message.type === "detach") this.attachment = undefined;
+      if (message.type === "attach" || message.type === "detach") {
+        this.legacyToken = undefined;
+        this.attachment = message.type === "attach" ? message : undefined;
+      }
       if (message.type === "resize") this.dimensions = message;
       if (message.type === "theme") this.theme = message;
+      if (message.type === "cursor") {
+        const blinkChanged = this.cursor?.cursorBlink !== message.cursor.cursorBlink;
+        this.cursor = message.cursor;
+        if (!this.cursorSupported || !this.opened) {
+          if (!this.cursorSupported && blinkChanged && this.legacyToken && this.attachment)
+            this.emit("message", {
+              type: "data",
+              id: message.id,
+              view: this.attachment.view,
+              token: this.legacyToken,
+              data: "",
+              cursorBlink: message.cursor.cursorBlink,
+            });
+          this.emit("message", {
+            type: "result",
+            id: message.id,
+            request: message.request,
+            lines: [],
+          });
+          return;
+        }
+      }
       if (!this.ready || this.restoring !== undefined) {
         this.emit("message", { type: "error", id: message.id, request: message.request });
         return;

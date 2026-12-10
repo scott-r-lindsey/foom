@@ -93,7 +93,10 @@ const mock = vi.hoisted(() => {
     getSelection: vi.fn<() => string>(),
     paste: vi.fn(),
     onInput: vi.fn<(callback: (data: string) => void) => void>(),
-    onData: vi.fn<(callback: (id: string, token: string, data: string) => void) => () => void>(),
+    onData:
+      vi.fn<
+        (callback: (id: string, token: string, data: string, blink?: boolean) => void) => () => void
+      >(),
     onTerminalAvailability:
       vi.fn<(callback: (id: string, available: boolean, reset?: boolean) => void) => () => void>(),
     onExit: vi.fn<(callback: (id: string, code: number) => void) => () => void>(),
@@ -1150,6 +1153,69 @@ test("a fresh incarnation of an exited terminal discards its old exit state", as
     expect.objectContaining({ state: "quiet_ok", status: "Terminal" }),
   );
   controller.dispose();
+});
+
+test("applies cursor preferences to an open terminal and keeps exited cursors steady", async () => {
+  mock.setupState.mockResolvedValueOnce(
+    setupState({ terminalCursorStyle: "bar", terminalCursorBlink: false }),
+  );
+  const controller = createShell(document.createElement("div"), vi.fn());
+  await waitFor(() => {
+    expect(mock.focus).toHaveBeenCalled();
+  });
+  expect(mock.options).toMatchObject({ cursorStyle: "bar", cursorBlink: false });
+  const change = mock.onSetupChange.mock.calls[0]?.[0];
+  change?.(setupState({ terminalCursorStyle: "underline", terminalCursorBlink: true }));
+  expect(mock.options).toMatchObject({ cursorStyle: "underline", cursorBlink: true });
+  mock.options.cursorBlink = false;
+  change?.(setupState({ terminalCursorStyle: "block", terminalCursorBlink: true }));
+  expect(mock.options).toMatchObject({ cursorStyle: "block", cursorBlink: false });
+  mock.onExit.mock.calls[0]?.[0]("one", 0);
+  change?.(setupState({ terminalCursorStyle: "bar", terminalCursorBlink: false }));
+  change?.(setupState({ terminalCursorStyle: "bar", terminalCursorBlink: true }));
+  expect(mock.options).toMatchObject({ cursorStyle: "bar", cursorBlink: false });
+  controller.dispose();
+});
+
+test("attachment cursor updates preserve split CSI parsing and cannot change a replacement view", async () => {
+  const view = new HeadlessTerminal({ allowProposedApi: true });
+  const controller = createShell(document.createElement("div"), vi.fn());
+  try {
+    await waitFor(() => {
+      expect(mock.focus).toHaveBeenCalled();
+    });
+    mock.write.mockImplementation((data, done) => {
+      view.write(data, done);
+    });
+    const receive = mock.onData.mock.calls[0]?.[0];
+    if (!receive) throw new Error("Missing terminal data subscription");
+
+    receive("one", "view", "\x1b[3");
+    receive("one", "view", "", false);
+    receive("one", "view", "1mred");
+    await new Promise<void>((resolve) => {
+      view.write("", resolve);
+    });
+    expect(view.buffer.active.getLine(0)?.translateToString(true)).toBe("red");
+    expect(view.buffer.active.getLine(0)?.getCell(0)?.getFgColor()).toBe(1);
+    expect(mock.options.cursorBlink).toBe(false);
+    expect(mock.acknowledge.mock.calls).toEqual([
+      ["one", "view", 3],
+      ["one", "view", 5],
+    ]);
+
+    receive("one", "view", "", true);
+    receive("one", "replacement", "\x1bcprompt");
+    receive("one", "view", "", true);
+    await new Promise<void>((resolve) => {
+      view.write("", resolve);
+    });
+    expect(mock.options.cursorBlink).toBe(false);
+    expect(view.buffer.active.getLine(0)?.translateToString(true)).toBe("prompt");
+  } finally {
+    controller.dispose();
+    view.dispose();
+  }
 });
 
 test("view controls preserve an application's steady cursor until the next snapshot", async () => {

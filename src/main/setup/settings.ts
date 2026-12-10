@@ -1,3 +1,4 @@
+import { DEFAULT_TERMINAL_CURSOR, isTerminalCursorStyle } from "../../shared/terminal-cursor";
 import { verifyArgumentBaseline } from "../../shared/providers/arguments";
 import { validThemeFolder } from "../../shared/theme-validation";
 import type { ThemeApproval } from "../../shared/theme-bitmap";
@@ -146,6 +147,8 @@ export const DEFAULT_SETTINGS: Settings = freezeSettings({
   terminalFontSize: 14,
   terminalFont: DEFAULT_TERMINAL_FONT,
   terminalTheme: "follow",
+  terminalCursorStyle: DEFAULT_TERMINAL_CURSOR.cursorStyle,
+  terminalCursorBlink: DEFAULT_TERMINAL_CURSOR.cursorBlink,
   sound: structuredClone(DEFAULT_SOUND),
   codeFolder: null,
 });
@@ -199,10 +202,13 @@ export function parseSettingsPatch(value: unknown): SettingsPatch {
         key === "showNestedRepositoryNames" ||
         key === "middleClickPaste" ||
         key === "copyOnSelect" ||
-        key === "terminalClipboardWrites") &&
+        key === "terminalClipboardWrites" ||
+        key === "terminalCursorBlink") &&
       typeof entry === "boolean"
     )
       patch[key] = entry;
+    else if (key === "terminalCursorStyle" && isTerminalCursorStyle(entry))
+      patch.terminalCursorStyle = entry;
     else if (key === "worktreeLocation" && (entry === "root" || entry === "adjacent"))
       patch.worktreeLocation = entry;
     else if (
@@ -405,6 +411,8 @@ export class SettingsStore {
         const recoveredHosts = recoverStoredHostNicknames(storedHosts);
         const recoveredHostNicknames = storedHosts !== recoveredHosts;
         if (recoveredHostNicknames) kept["registeredHosts"] = recoveredHosts;
+        if (!isTerminalCursorStyle(kept["terminalCursorStyle"])) delete kept["terminalCursorStyle"];
+        if (typeof kept["terminalCursorBlink"] !== "boolean") delete kept["terminalCursorBlink"];
         const parsed = parseSettingsPatch(kept);
         store.settings = {
           ...DEFAULT_SETTINGS,

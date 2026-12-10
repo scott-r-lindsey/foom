@@ -52,6 +52,48 @@ test.each([1, 2])("profile version %s drops the retired source directory once", 
   }
 });
 
+test.each([
+  [{}, { terminalCursorStyle: "block", terminalCursorBlink: true }],
+  [
+    { terminalCursorStyle: "beam", terminalCursorBlink: false },
+    { terminalCursorStyle: "block", terminalCursorBlink: false },
+  ],
+  [
+    { terminalCursorStyle: "underline", terminalCursorBlink: 0 },
+    { terminalCursorStyle: "underline", terminalCursorBlink: true },
+  ],
+])(
+  "loads cursor preferences independently from a stored profile (%j)",
+  async (stored, expected) => {
+    const root = await directory();
+    await writeFile(
+      path.join(root, "settings.json"),
+      JSON.stringify({
+        version: 2,
+        settings: { setupComplete: true, ...stored },
+      }),
+    );
+    const store = await SettingsStore.open(root);
+    expect(store.get()).toMatchObject({ setupComplete: true, ...expected });
+    await store.update({ terminalCursorStyle: "bar", terminalCursorBlink: false });
+    expect((await SettingsStore.open(root)).get()).toMatchObject({
+      setupComplete: true,
+      terminalCursorStyle: "bar",
+      terminalCursorBlink: false,
+    });
+  },
+);
+
+test("validates cursor preferences in main Settings patches", () => {
+  for (const terminalCursorStyle of ["block", "bar", "underline"])
+    expect(parseSettingsPatch({ terminalCursorStyle, terminalCursorBlink: false })).toEqual({
+      terminalCursorStyle,
+      terminalCursorBlink: false,
+    });
+  expect(() => parseSettingsPatch({ terminalCursorStyle: "beam" })).toThrow("Invalid settings");
+  expect(() => parseSettingsPatch({ terminalCursorBlink: "false" })).toThrow("Invalid settings");
+});
+
 test("a profile write can be superseded after its temporary file is staged", async () => {
   const root = await directory();
   const store = await SettingsStore.open(root);

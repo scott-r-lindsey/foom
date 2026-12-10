@@ -39,6 +39,7 @@ const mock = vi.hoisted(() => ({
   write: vi.fn(),
   resize: vi.fn(),
   setTheme: vi.fn(),
+  setCursor: vi.fn(),
   acknowledge: vi.fn(),
   tail: vi.fn(),
   screen: vi.fn(),
@@ -64,6 +65,7 @@ vi.mock("../../../../src/terminal-host/terminal-manager", () => ({
     write = mock.write;
     resize = mock.resize;
     setTheme = mock.setTheme;
+    setCursor = mock.setCursor;
     acknowledge = mock.acknowledge;
     tail = mock.tail;
     screen = mock.screen;
@@ -174,11 +176,15 @@ test.skipIf(process.platform === "win32")(
       },
       "one",
       false,
+      undefined,
     );
-    mock.attach.mockImplementation((_id: string, send: (token: string, data: string) => void) => {
-      send("token", "snapshot");
-      return Promise.resolve();
-    });
+    mock.attach.mockImplementation(
+      (_id: string, send: (token: string, data: string, blink?: boolean) => void) => {
+        send("token", "snapshot");
+        send("token", "", false);
+        return Promise.resolve();
+      },
+    );
     const commands = [
       { type: "attach", view: "v" },
       { type: "write", data: "input" },
@@ -192,8 +198,16 @@ test.skipIf(process.platform === "win32")(
     ] as const;
     let request = 1;
     for (const command of commands) c.send({ ...command, id: "one", request: ++request });
-    await c.wait(12);
-    expect(c.messages).toContainEqual(expect.objectContaining({ type: "data", data: "snapshot" }));
+    await c.wait(13);
+    expect(c.messages[2]).toMatchObject({ type: "data", token: "token", data: "snapshot" });
+    expect(c.messages[3]).toEqual({
+      type: "data",
+      id: "one",
+      view: "v",
+      token: "token",
+      data: "",
+      cursorBlink: false,
+    });
     expect(c.messages).toContainEqual(
       expect.objectContaining({ title: "shell", lines: ["screen"] }),
     );
@@ -209,10 +223,10 @@ test.skipIf(process.platform === "win32")(
     mock.exited("one", 3);
     await next.wait(3);
     next.send({ type: "attach", id: "one", request: 50, view: "new" });
-    await next.wait(6);
+    await next.wait(7);
     expect(next.messages).toContainEqual({ type: "exit", id: "one", code: 3 });
     next.send({ type: "kill", id: "one", request: 51 });
-    await next.wait(7);
+    await next.wait(8);
     expect(mock.kill).toHaveBeenCalledWith("one");
   },
 );
@@ -429,6 +443,7 @@ test.skipIf(process.platform === "win32").each(["close", "takeover"])(
         agentSettings: 1,
         originTrust: 1,
         startupTheme: 1,
+        terminalCursor: 1,
         humanMachines: 1,
         machineHome: root,
       });
@@ -1620,6 +1635,7 @@ test.skipIf(process.platform === "win32")(
       agentSettings: 1,
       originTrust: 1,
       startupTheme: 1,
+      terminalCursor: 1,
       humanMachines: 1,
       machineHome: root,
     });
@@ -2005,6 +2021,7 @@ test.skipIf(process.platform === "win32")(
         agentSettings: 1,
         originTrust: 1,
         startupTheme: 1,
+        terminalCursor: 1,
         humanMachines: 1,
         machineHome: root,
       });
@@ -2611,6 +2628,7 @@ test.skipIf(process.platform === "win32")(
       expect.objectContaining({ cwd: checkout.path }),
       "human",
       false,
+      undefined,
     );
     const read = await client();
     read.send({ type: "hello", build });
@@ -2667,6 +2685,7 @@ test.skipIf(process.platform === "win32")(
       }),
       "recipe",
       false,
+      undefined,
     );
     c.socket.destroy();
     const next = await client();
@@ -2825,6 +2844,7 @@ test.skipIf(process.platform === "win32")(
       }),
       "machine",
       false,
+      undefined,
     );
     expect(mock.owner).not.toHaveBeenCalled();
     const inventory = await client();
@@ -2958,6 +2978,7 @@ test.skipIf(process.platform === "win32")(
       expect.objectContaining({ cwd: root, args: terminalArgs("/bin/sh", ["-i", "-l"]) }),
       "shell-machine",
       false,
+      undefined,
     );
     mock.create.mockClear();
     for (const agent of ["unknown-agent", undefined]) {
@@ -3032,6 +3053,7 @@ test.skipIf(process.platform === "win32")(
           }),
           "clone-clean",
           false,
+          undefined,
         );
         c.socket.destroy();
         await closed;
@@ -3119,6 +3141,7 @@ test.skipIf(process.platform === "win32")(
       }),
       "trust",
       false,
+      undefined,
     );
   },
 );
@@ -3177,6 +3200,43 @@ test.skipIf(process.platform === "win32")(
       screen.dispose();
       view.dispose();
     }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "applies remote cursor settings at launch, while connected and on reattach",
+  async () => {
+    await start();
+    const c = await client();
+    c.send({ type: "hello", build });
+    await c.wait(1);
+    expect(c.messages[0]).toMatchObject({ terminalCursor: 1 });
+    const opening = { cursorStyle: "bar", cursorBlink: false } as const;
+    const openRequest = {
+      type: "open",
+      id: "one",
+      request: 1,
+      profile: "f".repeat(32),
+      cols: 80,
+      rows: 24,
+    } as const;
+    c.send({ ...openRequest, cursor: opening, reattach: false });
+    await c.wait(2);
+    expect(mock.create.mock.calls[0]?.[3]).toEqual(opening);
+    const live = { cursorStyle: "underline", cursorBlink: true } as const;
+    c.send({ type: "cursor", id: "one", request: 2, cursor: live });
+    await c.wait(3);
+    expect(c.messages[2]).toMatchObject({ type: "result", request: 2 });
+    expect(mock.setCursor).toHaveBeenLastCalledWith("one", live);
+    await disconnect(c);
+    const restored = await client();
+    restored.send({ type: "hello", build });
+    await restored.wait(1);
+    restored.send({ ...openRequest, cursor: opening, reattach: true });
+    await restored.wait(2);
+    expect(restored.messages[1]).toMatchObject({ type: "open-result", state: "live" });
+    expect(mock.setCursor).toHaveBeenLastCalledWith("one", opening);
+    expect(mock.create).toHaveBeenCalledOnce();
   },
 );
 
@@ -3513,6 +3573,7 @@ test.skipIf(process.platform === "win32")(
       }),
       "workspace-machine",
       false,
+      undefined,
     );
     for (const inventoryPermissions of [false, true]) {
       const inventory = await client();

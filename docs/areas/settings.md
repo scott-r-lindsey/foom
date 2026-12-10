@@ -178,6 +178,10 @@ The board theme subscription is separate from terminal output and activity.
 The existing preload channels project the fixed bitmap metadata. The board image
 CSP follows the [theme bitmap rules](themes.md#decorative-bitmaps-1189).
 
+The profile stores `terminalCursorStyle` (block, bar or underline) and
+`terminalCursorBlink` (boolean). Missing or invalid stored values default
+independently to block and blinking. Live Settings patches must supply valid values.
+
 Terminal colors are independently stored as `terminalTheme`: `follow` (default), a built-in ID (`foom-light`, `foom-dark`, `solarized-light`, `solarized-dark`, `dracula`, `machinist`, `risograph`, `sumi`, `greenbar`, `contour`), a `user:<folder>` ID, or a portable palette object accepted by profile/IPC validation. Config files use the named choices; custom palette files have the format in [Custom theme files](themes.md#custom-theme-files-205). The object has exactly foreground, background, cursor, selectionBackground and the 16 named ANSI colors (black through brightWhite), each a six-digit `#RRGGBB` color. Main validates every key and value; the host protocol validates palettes again. Both processes and the renderer share the same resolver. Default follows the active interface theme’s companion palette when available, otherwise Foom Light or Foom Dark according to the interface base. Existing stored choices use the same IDs. Palette replacement resets OSC overrides; OSC 104 restores the active theme's ANSI defaults. Settings previews all 16 colors, bold, dim and selection. Third-party palette licenses are bundled in the packaged notices.
 
 The renderer shows preflight until setup is complete; subsequent configuration lives in Settings. The default worktree location applies to the New worktree flow.

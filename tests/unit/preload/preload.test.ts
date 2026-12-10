@@ -119,10 +119,16 @@ test("strips event objects, validates events, and removes listeners", async () =
   const dataHandler = mock.on.mock.calls[0]?.[1];
   const exitHandler = mock.on.mock.calls[1]?.[1];
   dataHandler?.({}, "one", "view", "hello");
+  dataHandler?.({}, "one", "view", "", false);
+  dataHandler?.({}, "one", "view", "hello", true);
+  dataHandler?.({}, "one", "view", "", "false");
   dataHandler?.({}, null);
   exitHandler?.({}, "one", 0);
   exitHandler?.({}, "bad");
-  expect(data.mock.calls).toEqual([["one", "view", "hello"]]);
+  expect(data.mock.calls).toEqual([
+    ["one", "view", "hello"],
+    ["one", "view", "", false],
+  ]);
   expect(exit.mock.calls).toEqual([["one", 0]]);
   offData();
   offExit();
@@ -1305,6 +1311,8 @@ test("unknown enums and out-of-range settings never enter setup state", async ()
     { panelColor: "unknown" },
     { interfaceTheme: "unknown" },
     { terminalTheme: "unknown" },
+    { terminalCursorStyle: "beam" },
+    { terminalCursorBlink: "false" },
     ...[0, 17, 1.5].map((concurrentChildren) => ({ concurrentChildren })),
     ...[0, 366, 1.5].map((recentRepositoryDays) => ({ recentRepositoryDays })),
     ...[-1, 1441, 1.5].map((unreadChildMinutes) => ({ unreadChildMinutes })),

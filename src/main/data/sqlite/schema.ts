@@ -135,16 +135,20 @@ export const profileSettings = sqliteTable(
   (t) => [
     check(
       "profile_settings_key",
-      sql`${t.key} IN ('setupComplete','checkForUpdates','agyPluginOfferAnswered','hooks','agentHooks','restoreSessions','showNewChildren','closeFinishedAgents','wakeOrchestrator','wakeIntervalMinutes','concurrentChildren','defaultAgent','recentRepositoryDays','unreadChildMinutes','autoRemoveMergedWorktrees','showPullRequests','showNestedRepositoryNames','middleClickPaste','copyOnSelect','terminalClipboardWrites','forges','forgeHosts','agents','agentArguments','worktreeLocation','panelColor','interfaceTheme','interfaceScale','terminalFontSize','terminalFont','terminalTheme','sound','codeFolder')`,
+      sql`${t.key} IN ('setupComplete','checkForUpdates','agyPluginOfferAnswered','hooks','agentHooks','restoreSessions','showNewChildren','closeFinishedAgents','wakeOrchestrator','wakeIntervalMinutes','concurrentChildren','defaultAgent','recentRepositoryDays','unreadChildMinutes','autoRemoveMergedWorktrees','showPullRequests','showNestedRepositoryNames','middleClickPaste','copyOnSelect','terminalClipboardWrites','forges','forgeHosts','agents','agentArguments','worktreeLocation','panelColor','interfaceTheme','interfaceScale','terminalFontSize','terminalFont','terminalTheme','terminalCursorStyle','terminalCursorBlink','sound','codeFolder')`,
     ),
     check("profile_settings_json", sql`json_valid(${t.value})`),
     check(
       "profile_settings_boolean",
-      sql`${t.key} NOT IN ('setupComplete','checkForUpdates','agyPluginOfferAnswered','hooks','restoreSessions','showNewChildren','closeFinishedAgents','wakeOrchestrator','autoRemoveMergedWorktrees','showPullRequests','showNestedRepositoryNames','middleClickPaste','copyOnSelect','terminalClipboardWrites') OR json_type(${t.value}) IN ('true','false')`,
+      sql`${t.key} NOT IN ('setupComplete','checkForUpdates','agyPluginOfferAnswered','hooks','restoreSessions','showNewChildren','closeFinishedAgents','wakeOrchestrator','autoRemoveMergedWorktrees','showPullRequests','showNestedRepositoryNames','middleClickPaste','copyOnSelect','terminalClipboardWrites','terminalCursorBlink') OR json_type(${t.value}) IN ('true','false')`,
     ),
     check(
       "profile_settings_location",
       sql`${t.key} != 'worktreeLocation' OR COALESCE(json_extract(${t.value}, '$') IN ('root','adjacent'), 0)`,
+    ),
+    check(
+      "profile_settings_cursor_style",
+      sql`${t.key} != 'terminalCursorStyle' OR COALESCE(json_extract(${t.value}, '$') IN ('block','bar','underline'), 0)`,
     ),
     check(
       "profile_settings_panel",

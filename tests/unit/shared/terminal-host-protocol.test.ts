@@ -52,6 +52,21 @@ test("validates every request shape, dimensions, arguments and bounded values", 
   expect(hostRequest({ ...base, type: "tail", lines: 40 })).toBe(true);
   expect(hostRequest({ ...base, type: "tail", lines: 10001 })).toBe(false);
 });
+test("cursor blink updates carry no PTY bytes and require an attachment token", () => {
+  const update = {
+    type: "data",
+    id: "one",
+    view: "view",
+    token: "token",
+    data: "",
+    cursorBlink: false,
+  };
+  expect(hostResponse(update)).toBe(true);
+  expect(hostResponse({ ...update, data: "\x1b[" })).toBe(false);
+  expect(hostResponse({ ...update, token: "" })).toBe(false);
+  expect(hostResponse({ ...update, cursorBlink: "false" })).toBe(false);
+});
+
 test("rejects malformed host replies and events before main uses them", () => {
   for (const value of [
     null,
@@ -122,6 +137,23 @@ test("validates complete palettes at the utility-process boundary", async () => 
     for (const theme of [null, {}, "dracula", { ...terminalThemes.dracula, cursor: "red" }]) {
       expect(hostRequest({ ...base, type, spec, dark: false, theme })).toBe(false);
     }
+  }
+});
+
+test("validates initial and live cursor preferences at the utility boundary", () => {
+  const cursor = { cursorStyle: "bar", cursorBlink: false };
+  expect(hostRequest({ ...base, type: "create", spec, cursor })).toBe(true);
+  expect(hostRequest({ ...base, type: "cursor", cursor })).toBe(true);
+  for (const invalid of [
+    null,
+    "block",
+    {},
+    { ...cursor, cursorStyle: "beam" },
+    { ...cursor, cursorBlink: 0 },
+    { ...cursor, rows: 5 },
+  ]) {
+    expect(hostRequest({ ...base, type: "create", spec, cursor: invalid })).toBe(false);
+    expect(hostRequest({ ...base, type: "cursor", cursor: invalid })).toBe(false);
   }
 });
 

@@ -15,6 +15,7 @@ const mock = vi.hoisted(() => {
     wakeInput: vi.fn(),
     resize: vi.fn(),
     setTheme: vi.fn(),
+    setCursor: vi.fn(),
     acknowledge: vi.fn(),
     tail: vi.fn(),
     screen: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock("../../../src/terminal-host/terminal-manager", () => ({
     wakeInput = mock.wakeInput;
     resize = mock.resize;
     setTheme = mock.setTheme;
+    setCursor = mock.setCursor;
     acknowledge = mock.acknowledge;
     tail = mock.tail;
     screen = mock.screen;
@@ -77,17 +79,22 @@ async function message(data: unknown) {
   await Promise.resolve();
 }
 test("dispatches validated terminal operations and reports events with IDs", async () => {
-  await message({ type: "create", id: "one", request: 1, spec });
-  expect(mock.create).toHaveBeenCalledWith(spec, "one", undefined);
-  mock.attach.mockImplementation((_id: string, send: (token: string, data: string) => void) => {
-    send("view", "snapshot");
-  });
+  const cursor = { cursorStyle: "bar", cursorBlink: false };
+  await message({ type: "create", id: "one", request: 1, spec, cursor });
+  expect(mock.create).toHaveBeenCalledWith(spec, "one", undefined, cursor);
+  mock.attach.mockImplementation(
+    (_id: string, send: (token: string, data: string, blink?: boolean) => void) => {
+      send("view", "snapshot");
+      send("view", "", false);
+    },
+  );
   mock.tail.mockResolvedValue(["tail"]);
   for (const operation of [
     { type: "attach", view: "view" },
     { type: "detach" },
     { type: "stop" },
     { type: "theme", dark: true },
+    { type: "cursor", cursor },
     { type: "write", data: "input" },
     { type: "resize", cols: 90, rows: 25 },
     { type: "acknowledge", token: "view", count: 8 },
@@ -98,6 +105,7 @@ test("dispatches validated terminal operations and reports events with IDs", asy
   expect(mock.attach).toHaveBeenCalledWith("one", expect.any(Function), true);
   expect(mock.write).toHaveBeenCalledWith("one", "input");
   expect(mock.setTheme).toHaveBeenCalledWith("one", true);
+  expect(mock.setCursor).toHaveBeenCalledWith("one", cursor);
   expect(mock.resize).toHaveBeenCalledWith("one", 90, 25);
   expect(mock.acknowledge).toHaveBeenCalledWith("one", "view", 8);
   expect(port.postMessage).toHaveBeenCalledWith({
@@ -106,6 +114,14 @@ test("dispatches validated terminal operations and reports events with IDs", asy
     id: "one",
     token: "view",
     data: "snapshot",
+  });
+  expect(port.postMessage).toHaveBeenCalledWith({
+    type: "data",
+    view: "view",
+    id: "one",
+    token: "view",
+    data: "",
+    cursorBlink: false,
   });
   expect(port.postMessage).toHaveBeenCalledWith({
     type: "result",
