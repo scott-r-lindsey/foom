@@ -812,6 +812,11 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
         `app.setPath("sessionData", ${JSON.stringify(sessionData)});`,
         `app.setAppPath(${JSON.stringify(entry)});`,
         `isolation.guardFixtureShells(${JSON.stringify(entry)}, ${JSON.stringify(isolated.SHELL)}, ${JSON.stringify(isolationLog)});`,
+        ...(options.unreadReminderClock
+          ? [
+              `if (!app.isPackaged) require(${JSON.stringify(path.join(__dirname, "main-timer-fixture.js"))}).installUnreadReminderClock(${JSON.stringify(entry)});`,
+            ]
+          : []),
         ...(options.trackSidebarReads
           ? [
               `const workspaceModule = require(${JSON.stringify(path.join(entry, "build/main/workspace/workspace.js"))});`,
