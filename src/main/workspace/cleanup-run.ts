@@ -8,6 +8,7 @@ import type {
   CleanupProgress,
   CleanupReason,
 } from "../../shared/cleanup";
+import type { PendingRemoval } from "./worktree-state.d";
 import type { Worktree } from "../../shared/worktrees";
 
 export interface CleanupCandidate {
@@ -15,6 +16,7 @@ export interface CleanupCandidate {
   reason: CleanupReason | undefined;
   identity?: string;
   changes?: string;
+  retryIdentity?: Readonly<PendingRemoval>;
 }
 
 interface CleanupActions {

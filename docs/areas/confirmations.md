@@ -299,6 +299,11 @@ for a batch removal. Legacy direct removal-feed presentations group removals by 
 rotates the request ID on list changes. A single removal keeps the ordinary
 boolean confirmation. The board cannot submit either answer. Board frames, stale IDs
 and malformed answers are ignored.
+Cleanup progress uses the fixed intents `hide`, `done` and `auto-close` on that
+same channel. Only Done or an authorized auto-close dismisses a completed
+checklist. Main accepts auto-close only after this request has presented running
+progress and all selected worktrees have been removed. Hide and Escape retain
+results even if completion reaches main before the intent.
 Closing, renderer failure and disposal cancel. A failed window is recreated for
 the next request. This main-only content API also serves merged-worktree cleanup and can later serve #119.
 

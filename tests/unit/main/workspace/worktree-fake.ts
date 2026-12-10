@@ -29,6 +29,8 @@ export function worktreeFake(
     removalIdentity: vi.fn(() => Promise.resolve("identity")),
     changes: vi.fn(() => Promise.resolve("")),
     cleanupBrokenWorktree: vi.fn(async () => {}),
+    pendingRemovalIdentity: vi.fn(),
+    retryPlannedRemoval: vi.fn(async () => {}),
     cleanupStatus: vi.fn(() => Promise.resolve("")),
     cleanupChanges: vi.fn(() => Promise.resolve("")),
     mergedFetchTime: vi.fn(() => 1000),

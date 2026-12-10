@@ -145,12 +145,14 @@ export interface DialogRequest
   presented: boolean;
   theme: InterfaceTheme;
 }
+export type CleanupDismissIntent = "hide" | "done" | "auto-close";
+
 export interface ConfirmationWindowApi {
   render(callback: (request: DialogRequest | null) => void): () => void;
   hideApprovals(): void;
   copyPath(id: string, pathId: string): Promise<void>;
   size(value: { width: number; height: number }): void;
-  answer(id: string, accepted: boolean | readonly string[]): void;
+  answer(id: string, accepted: boolean | readonly string[] | CleanupDismissIntent): void;
 }
 
 /** Main-only requests: click-again is misclick protection, not a trust boundary. */

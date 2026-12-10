@@ -338,6 +338,7 @@ export function ConfirmationCard({
   const cancelRef = useRef<HTMLButtonElement>(null);
   const acceptRef = useRef<HTMLButtonElement>(null);
   const [closeWhenCompleted, setCloseWhenCompleted] = useState(true);
+  const runningIdRef = useRef<string | undefined>(undefined);
   const closedIdRef = useRef<string | undefined>(undefined);
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [nowTick, setNowTick] = useState(Date.now);
@@ -469,11 +470,14 @@ export function ConfirmationCard({
   }, [requestId, wide, bounded, embedded]);
   useEffect(() => {
     const cleanup = request?.cleanup;
+    if (!request?.presented || cleanup?.stage !== "run" || cleanup.reviewOnly) return;
+    if (cleanup.progress.phase !== "finished") {
+      runningIdRef.current = request.id;
+      return;
+    }
     if (
-      request &&
+      runningIdRef.current === request.id &&
       closeWhenCompleted &&
-      cleanup?.stage === "run" &&
-      cleanup.progress.phase === "finished" &&
       !cleanup.error &&
       cleanup.progress.total > 0 &&
       cleanup.progress.items.filter((item) => item.state === "removed").length ===
@@ -481,7 +485,7 @@ export function ConfirmationCard({
       closedIdRef.current !== request.id
     ) {
       closedIdRef.current = request.id;
-      window.confirmation.answer(request.id, false);
+      window.confirmation.answer(request.id, "auto-close");
     }
   }, [request, closeWhenCompleted]);
   if (!request) return null;
@@ -498,8 +502,12 @@ export function ConfirmationCard({
     cleanup?.stage === "checking" ||
     (cleanup?.stage === "ready" && cleanup.progress.total === 0) ||
     (running && cleanup.progress.stopped);
-  const answer = (accepted: boolean) => {
+  const answer = (accepted: boolean, escape = false) => {
     if (plugin?.phase === "running") return;
+    if (!accepted && running) {
+      window.confirmation.answer(request.id, finished && !escape ? "done" : "hide");
+      return;
+    }
     window.confirmation.answer(
       request.id,
       accepted && request.dispatcherRepositories
@@ -593,7 +601,7 @@ export function ConfirmationCard({
         if (embedded) return;
         if (event.key === "Escape" && event.isTrusted) {
           event.preventDefault();
-          answer(false);
+          answer(false, true);
         }
         if (event.key === "Tab") {
           event.preventDefault();
@@ -994,7 +1002,7 @@ export function ConfirmationCard({
           <button
             type="button"
             ref={cancelRef}
-            disabled={(embedded && !request.presented) || plugin?.phase === "running"}
+            disabled={((embedded || running) && !request.presented) || plugin?.phase === "running"}
             data-approval-decision={embedded ? request.id : undefined}
             onClick={(event) => {
               decide(event, false);

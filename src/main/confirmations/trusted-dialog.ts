@@ -52,6 +52,7 @@ export class TrustedDialog {
         resolve: (answer: boolean, outcome: DialogOutcome) => void;
         activate: boolean;
         localOnly: boolean;
+        cleanupWasRunning: boolean;
         selectDispatcherRepositories?: NonNullable<DialogContent["selectDispatcherRepositories"]>;
       }
     | undefined;
@@ -137,7 +138,9 @@ export class TrustedDialog {
   private readonly ownerNavigated = () => {
     this.cancelAdmissions("owner-reloaded");
   };
-  private readonly answer = (event: IpcMainEvent, id: unknown, accepted: unknown) => {
+  private readonly answer = (event: IpcMainEvent, ...args: unknown[]) => {
+    if (args.length !== 2) return;
+    const [id, accepted] = args;
     const contents = this.window?.webContents;
     if (
       !contents ||
@@ -170,6 +173,28 @@ export class TrustedDialog {
         accepted.every((value: unknown) => typeof value === "string")
       )
         this.approvalFeed.answer(id, accepted);
+      return;
+    }
+    if (typeof accepted === "string") {
+      const { request, cleanupWasRunning } = this.pending;
+      const cleanup = request.cleanup;
+      if (!this.feed || !request.presented || cleanup?.stage !== "run" || cleanup.reviewOnly)
+        return;
+      if (accepted !== "hide") {
+        if (cleanup.progress.phase !== "finished") return;
+        if (accepted === "auto-close") {
+          const { total, items } = cleanup.progress;
+          if (
+            !cleanupWasRunning ||
+            cleanup.error ||
+            total === 0 ||
+            items.filter((item) => item.state === "removed").length !== total
+          )
+            return;
+        } else if (accepted !== "done") return;
+        this.feed.dismissResults?.();
+      }
+      this.finish(false, true, "declined");
       return;
     }
     // A trusted renderer/ID alone is not evidence that the person can see consent.
@@ -387,6 +412,18 @@ export class TrustedDialog {
     this.parent.removeListener("hide", this.parentUnavailable);
     this.parent.removeListener("minimize", this.parentUnavailable);
   }
+  private recordCleanupPresentation(): void {
+    const pending = this.pending;
+    const cleanup = pending?.request.cleanup;
+    if (
+      pending?.request.presented &&
+      cleanup?.stage === "run" &&
+      !cleanup.reviewOnly &&
+      cleanup.progress.phase !== "finished"
+    )
+      pending.cleanupWasRunning = true;
+  }
+
   /** Called after the board's scale or resolved theme changes. */
   refresh(): void {
     if (!this.window || this.disposed) return;
@@ -395,6 +432,7 @@ export class TrustedDialog {
     this.window.setBackgroundColor(theme.colors.surface);
     if (this.pending) {
       this.pending.request = { ...this.pending.request, theme };
+      this.recordCleanupPresentation();
       this.window.webContents.send("confirmation:render", this.pending.request);
       this.syncBounds();
     }
@@ -630,6 +668,7 @@ export class TrustedDialog {
           },
           activate,
           localOnly: localOnly === true,
+          cleanupWasRunning: false,
           ...(selectDispatcherRepositories ? { selectDispatcherRepositories } : {}),
         };
       });
@@ -915,6 +954,7 @@ export class TrustedDialog {
     }
     if (this.pending && !this.pending.request.presented) {
       this.pending.request = { ...this.pending.request, presented: true };
+      this.recordCleanupPresentation();
       window.webContents.send("confirmation:render", this.pending.request);
     }
   }
@@ -1000,7 +1040,6 @@ export class TrustedDialog {
   ): void {
     const pending = this.pending;
     if (!pending) return;
-    if (outcome === "declined" && pending.request.presented) this.feed?.dismissResults?.();
     // Decide before hide() relinquishes native focus. Availability failures must
     // never activate the board, nor may an abort after the person switches apps.
     const restore =

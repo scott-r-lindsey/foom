@@ -145,9 +145,10 @@ The trusted window checks the feed at admission and before showing it. Approval
 requires the current run and its live repository reservation. Cancellation
 revokes approval before releasing the reservation. A replacement that ends
 before approval restores the previous checklist if it is still undismissed.
-Closing a presented, finished checklist records dismissal against that exact run,
-even if another board has started a replacement. An unavailable or stale queued
-presentation leaves the previous results available.
+Done or automatic closure of a presented, successful run records dismissal
+against the exact run, even if another board has started a replacement. Hide
+and Escape preserve results even when completion arrives first. An unavailable
+or stale queued presentation leaves the previous results available.
 
 Before deletion begins, cleanup drains all
 existing scans, including superseded scans whose results will be discarded, so
@@ -179,8 +180,8 @@ An incomplete removal stays an error in the checklist; its presentation label
 includes the main-validated leftover path and manual-cleanup guidance. Persisted retry entries remain visible as fixed Removal failed rows with a Clean up action. `CleanupFeed` is a main-only subscription capability, stripped before
 sending any dialog request. The trusted window receives branch labels and opaque
 row IDs, never cleanup paths. Its existing ID-scoped, exact-window/top-frame/URL
-validated boolean answer approves only a ready plan, stops only an active run,
-or closes the presentation. Checking cannot approve. Main publishes current state
+validated boolean approval approves only a ready plan or stops an active run.
+The trusted dialog distinguishes Hide, Done and successful auto-close. Checking cannot approve. Main publishes current state
 on the existing render channel; stale IDs and non-boolean payloads are ignored.
 Hide/close/Escape unsubscribe without stopping; reopening subscribes to the same
 run. The repository reservation lasts until workers settle, including while hidden.
@@ -224,6 +225,11 @@ with normal removal, this does not isolate filesystem entries from another local
 process replacing them concurrently.
 
 ## Additional group cleanup candidates (#729)
+
+Group plans bind each persisted leftover to its exact main-owned retry record.
+The retry rechecks that record after waiting for mutation admission and refuses
+a missing or replaced record. The group approval grants only that retry and
+cannot prune a checkout that later appears at the same path.
 
 The existing explicit removal contract above is unchanged, including external
 linked checkouts and trusted confirmation of tracked changes. Group cleanup also

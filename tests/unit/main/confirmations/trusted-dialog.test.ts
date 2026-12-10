@@ -831,6 +831,54 @@ test("live cleanup updates stay in the trusted window; malformed actions cannot 
   dialog.dispose();
 });
 
+test.each(["hide", "done", "auto-close"] as const)(
+  "a cleanup %s only dismisses results when its intent grants dismissal",
+  async (intent) => {
+    const dialog = setup();
+    let phase: "remove" | "finished" = intent === "done" ? "finished" : "remove";
+    let publish = () => {};
+    const dismissResults = vi.fn();
+    const feed = {
+      current: () => ({
+        stage: "run" as const,
+        progress: {
+          total: 1,
+          done: phase === "finished" ? 1 : 0,
+          phase,
+          stopped: false,
+          items: [
+            {
+              id: "tree",
+              branch: "feature",
+              state: phase === "finished" ? ("removed" as const) : ("removing" as const),
+            },
+          ],
+        },
+      }),
+      subscribe: (listener: () => void) => {
+        publish = listener;
+        return () => {};
+      },
+      dismissResults,
+      act: vi.fn(),
+    };
+    const result = dialog.request({ ...content, feed });
+    const id = await shown();
+    // A finished snapshot can be published before the running card's Hide reaches main.
+    phase = "finished";
+    publish();
+    answer(id, "unknown");
+    answer("stale", "done");
+    if (intent === "done") answer(id, "auto-close"); // Reopened directly on finished results.
+    expect(dismissResults).not.toHaveBeenCalled();
+    expect(window().hide).not.toHaveBeenCalled();
+    answer(id, intent);
+    expect(await result).toBe(false);
+    expect(dismissResults).toHaveBeenCalledTimes(intent === "hide" ? 0 : 1);
+    dialog.dispose();
+  },
+);
+
 test("live removal batches reject stale, forged and malformed selections and resolve every item", async () => {
   const dialog = setup();
   const removal = (id: string, group = "actor") => ({

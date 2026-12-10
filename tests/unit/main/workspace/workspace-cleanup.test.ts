@@ -584,6 +584,13 @@ test("an unavailable config plugin still protects its recorded conversation from
 test("approved merged cleanup retries one pending removal without Git authorization or branch deletion", async () => {
   const workspace = new Workspace(deps);
   workspace.configure({ hooks: true, agents: ENABLED_AGENTS });
+  const retryIdentity = {
+    repository: repo.path,
+    path: tree.path,
+    root: "/trees",
+    directoryIdentity: "original",
+  };
+  vi.mocked(deps.worktrees.pendingRemovalIdentity).mockReturnValue(retryIdentity);
   vi.mocked(deps.worktrees.listWorktrees).mockResolvedValue([
     { ...tree, branch: null, head: null, prunable: true, removalFailed: true },
   ]);
@@ -592,12 +599,44 @@ test("approved merged cleanup retries one pending removal without Git authorizat
     { kind: "delete-merged-worktrees", repository: repo.path, startNew: true },
     () => Promise.resolve(true),
   );
-  expect(deps.worktrees.cleanupBrokenWorktree).toHaveBeenCalledExactlyOnceWith(
-    repo.path,
-    tree.path,
-  );
+  expect(deps.worktrees.retryPlannedRemoval).toHaveBeenCalledExactlyOnceWith(retryIdentity);
+  expect(deps.worktrees.cleanupBrokenWorktree).not.toHaveBeenCalled();
   expect(deps.worktrees.removeWorktree).not.toHaveBeenCalled();
   expect(deps.worktrees.removalIdentity).not.toHaveBeenCalled();
   expect(deps.worktrees.deleteMergedBranches).toHaveBeenCalledWith(repo.path, []);
   await workspace.dispose();
+});
+
+test("an approved stale leftover plan cannot prune a replacement checkout", async () => {
+  const workspace = new Workspace(deps);
+  const replacement = { ...tree, prunable: true };
+  vi.mocked(deps.worktrees.listWorktrees).mockResolvedValue([
+    { ...replacement, branch: null, head: null, removalFailed: true },
+  ]);
+  vi.mocked(deps.worktrees.pendingRemovalIdentity).mockReturnValue({
+    repository: repo.path,
+    path: tree.path,
+    root: "/trees",
+    directoryIdentity: "original",
+  });
+  const command = {
+    kind: "delete-merged-worktrees",
+    repository: repo.path,
+    startNew: true,
+  } as const;
+  try {
+    await cleanupCommand(workspace, command, () => {
+      vi.mocked(deps.worktrees.pendingRemovalIdentity).mockReturnValue(undefined);
+      vi.mocked(deps.worktrees.listWorktrees).mockResolvedValue([replacement]);
+      return Promise.resolve(true);
+    });
+    expect(deps.worktrees.cleanupBrokenWorktree).not.toHaveBeenCalled();
+    expect(deps.worktrees.retryPlannedRemoval).not.toHaveBeenCalled();
+    expect(deps.worktrees.removeWorktree).not.toHaveBeenCalled();
+    expect((await workspace.sidebarInventory()).repositories[0]?.cleanup?.items).toMatchObject([
+      { state: "kept", reason: "worktree changed" },
+    ]);
+  } finally {
+    await workspace.dispose();
+  }
 });

@@ -30,7 +30,8 @@ export interface CleanupOwnerDependencies {
     | "removalIdentity"
     | "launchIdentity"
     | "removeWorktree"
-    | "cleanupBrokenWorktree"
+    | "pendingRemovalIdentity"
+    | "retryPlannedRemoval"
     | "removeRepository"
     | "mergedDefault"
     | "mergedFetchTime"
@@ -586,7 +587,12 @@ export class CleanupOwner {
     const plan = await Promise.all(
       trees.map(async (tree) => {
         let reason: CleanupReason | undefined;
-        if (tree.removalFailed) return { tree, reason: this.sessionSkip(tree.path) };
+        if (tree.removalFailed) {
+          const retryIdentity = this.deps.worktrees.pendingRemovalIdentity(repository, tree.path);
+          return retryIdentity
+            ? { tree, reason: this.sessionSkip(tree.path), retryIdentity }
+            : { tree, reason: "worktree changed" as const };
+        }
         if (tree.path === repository || tree.bare) reason = "main checkout";
         else if (tree.host || tree.locked || tree.prunable) reason = "unavailable";
         else reason = this.sessionSkip(tree.path);
@@ -721,22 +727,30 @@ export class CleanupOwner {
             releases.clear();
           }
         },
-        remove: async ({ tree, identity, changes = "" }, base) => {
+        remove: async ({ tree, identity, changes = "", retryIdentity }, base) => {
           requireReservation();
           if (tree.removalFailed) {
             // The prior approved removal grants only the persisted identity-bound exception.
             // Do not route an unregistered folder through Git-based removal authorization.
-            this.requireIdleWorktree(tree.path);
-            if (this.deps.terminals().some((entry) => entry.worktree === tree.path))
-              throw new KeptWorktree("unavailable");
+            if (!retryIdentity) throw new KeptWorktree("worktree changed");
+            const validateRetry = () => {
+              if (
+                this.deps.worktrees.pendingRemovalIdentity(repository, tree.path) !== retryIdentity
+              )
+                throw new KeptWorktree("worktree changed");
+              this.requireIdleWorktree(tree.path);
+              if (this.deps.terminals().some((entry) => entry.worktree === tree.path))
+                throw new KeptWorktree("unavailable");
+            };
+            validateRetry();
             const hold = this.deps.checkoutHolds.acquire(tree.path);
             if (!hold) throw new KeptWorktree("unavailable");
             try {
               const release = await this.deps.prepareWorktreeRemoval?.(tree.path);
               try {
                 requireReservation();
-                this.requireIdleWorktree(tree.path);
-                await this.deps.worktrees.cleanupBrokenWorktree(repository, tree.path);
+                validateRetry();
+                await this.deps.worktrees.retryPlannedRemoval(retryIdentity);
                 await this.deps.worktreeRemoved?.(tree.path);
               } finally {
                 release?.();

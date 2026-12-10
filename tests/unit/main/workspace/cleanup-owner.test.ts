@@ -66,7 +66,8 @@ function fixture() {
       events.push("remove");
       return Promise.resolve();
     }),
-    cleanupBrokenWorktree: vi.fn(async () => {}),
+    pendingRemovalIdentity: vi.fn(),
+    retryPlannedRemoval: vi.fn(async () => {}),
     removeRepository: vi.fn(async () => {}),
     mergedDefault: vi.fn(() => Promise.resolve("base")),
     mergedFetchTime: vi.fn(() => 500),
