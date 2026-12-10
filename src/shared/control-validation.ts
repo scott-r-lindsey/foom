@@ -18,6 +18,8 @@ export class ControlError extends Error {
       | "conflict"
       | "capacity"
       | "unavailable"
+      | "bypass_default"
+      | "pr_head_mismatch"
       | "pr_binding_unresolved"
       | "review_worktree_changed"
       | "forge_unavailable"
@@ -30,6 +32,7 @@ export class ControlError extends Error {
       | "remote_review_unsupported",
     readonly reason?: ControlErrorReason,
     readonly reviewRound?: number,
+    readonly agent?: string,
   ) {
     super(code);
   }

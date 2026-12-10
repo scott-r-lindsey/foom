@@ -311,3 +311,64 @@ it("ordinary, child and human credentials cannot use any CLI orchestration comma
     await runtime.close();
   }
 });
+
+it.each([
+  [{ error: "bypass_default", agent: "codex" }, "Settings › Agents › Codex", "Remove it"],
+  [{ error: "pr_head_mismatch" }, "checkout HEAD differs", "Push the intended commits"],
+])(
+  "prints launch refusal %j with recovery guidance and a JSON code",
+  async (body, cause, remedy) => {
+    const { execute } = await import("../../../src/cli/execute");
+    const server = createServer((_req, res) => {
+      res.writeHead(body.error === "bypass_default" ? 403 : 400);
+      res.end(JSON.stringify(body));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("missing address");
+    const env = {
+      FOOM_CONTROL_URL: `http://127.0.0.1:${String(address.port)}/control/v1`,
+      FOOM_CONTROL_TOKEN: "a".repeat(64),
+      FOOM_CONTROL_INSTANCE: "instance",
+    };
+    try {
+      for (const json of [false, true]) {
+        let error = "";
+        const code = await execute(
+          [
+            "launch",
+            "tree",
+            "--agent",
+            "codex",
+            "--idempotency-key",
+            "key",
+            ...(json ? ["--json"] : []),
+          ],
+          "1",
+          {
+            out: () => undefined,
+            error: (line) => {
+              error += line;
+            },
+            input: (async function* () {})(),
+          },
+          env,
+          "/foom",
+        );
+        expect(code).toBe(body.error === "bypass_default" ? 3 : 4);
+        if (json) expect(error).toBe(`${JSON.stringify(body)}\n`);
+        else {
+          expect(error).toContain(body.error);
+          expect(error).toContain(cause);
+          expect(error).toContain(remedy);
+        }
+      }
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    }
+  },
+);

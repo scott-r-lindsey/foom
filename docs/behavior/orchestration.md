@@ -317,7 +317,9 @@ An orchestrator can launch another author in its own existing worktree after all
 earlier sessions there have exited and closed. The PR binding and review settings
 remain attached. `launch --pull-request N` binds an existing PR explicitly, even
 when the checkout branch has another name. An unavailable binding refuses before
-launch with `pr_binding_unresolved`.
+launch with `pr_binding_unresolved`. If a binding check finds the checkout HEAD
+differs from the PR head, launch refuses with `pr_head_mismatch`. Push the
+intended commits to the PR branch or reset the checkout to the PR head.
 
 `review --pull-request N [--agent PROVIDER] [--since SHA] [--focus TEXT] --idempotency-key KEY`
 launches one read-only reviewer using the selected provider. Add `--author CHILD_ID`

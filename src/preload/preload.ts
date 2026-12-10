@@ -1167,6 +1167,7 @@ const validReviewReason: Validator<ReviewReason> = literal(
   "checks not green",
   "worktree changed",
   "launch failed",
+  "bypass_default",
   "resume unavailable",
   "stopped",
   "restored",

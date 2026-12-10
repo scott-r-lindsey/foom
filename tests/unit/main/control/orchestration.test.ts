@@ -9,6 +9,24 @@ import { ControlService } from "../../../../src/main/control/service";
 
 import { harness, history, other, repo } from "./orchestration-helpers";
 
+it("reports the selected provider when child launch refuses bypass defaults", async () => {
+  const h = harness({ bypassDefaults: (agent) => agent === "codex" });
+  try {
+    const tree = await h.mutate("create_worktree", { branch: "feature" });
+    const idempotencyKey = "bypass-default";
+    await expect(
+      h.mutate("launch", { worktreeId: tree.resultId, agent: "codex", idempotencyKey }),
+    ).rejects.toMatchObject({ code: "bypass_default", agent: "codex" });
+    await expect(h.call("operation_status", { idempotencyKey })).resolves.toMatchObject({
+      status: "failed",
+      reason: "bypass_default",
+    });
+    expect(h.host.launch).not.toHaveBeenCalled();
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
+});
+
 describe("orchestrator slots and authority", () => {
   it("reserves one parent per repository, offers the existing one and frees the slot on exit", () => {
     const { orchestration, exit } = harness();

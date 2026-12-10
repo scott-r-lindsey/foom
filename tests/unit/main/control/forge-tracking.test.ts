@@ -2208,7 +2208,7 @@ it.each(["missing-head", "different-head", "moving-head"])(
     tracker.track(tree);
     await expect(
       tracker.bindPullRequest(tree.repository, tree.path, pending.number),
-    ).rejects.toThrow("pr_binding_unresolved");
+    ).rejects.toThrow(mode === "missing-head" ? "pr_binding_unresolved" : "pr_head_mismatch");
     expect(tracker.read(tree.repository, tree.path)).toBeUndefined();
   },
 );
@@ -2430,7 +2430,7 @@ it.each([false, true])(
     tracker.track(remoteTree);
     if (changed)
       await expect(tracker.bindPullRequest(tree.repository, remoteTree.path, 340)).rejects.toThrow(
-        "pr_binding_unresolved",
+        "pr_head_mismatch",
       );
     else {
       await tracker.bindPullRequest(tree.repository, remoteTree.path, 340);

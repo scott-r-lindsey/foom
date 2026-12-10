@@ -121,10 +121,11 @@ export class ReviewEffects {
       const ready = this.reviews().reviewReady(authorId);
       if (ready === false) throw new ControlError("conflict");
       const current = this.reviews().view(authorId);
+      if (current?.phase !== state.phase || current.round !== state.round)
+        throw new ControlError("conflict");
+      if (this.host.bypassDefaults?.(agent))
+        throw new ControlError("bypass_default", undefined, undefined, agent);
       if (
-        current?.phase !== state.phase ||
-        current.round !== state.round ||
-        this.host.bypassDefaults?.(agent) ||
         this.host
           .terminals()
           .some(

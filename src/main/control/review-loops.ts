@@ -1,3 +1,4 @@
+import { ControlError } from "../../shared/control-validation";
 import { LaunchFailure } from "../../shared/launch-failure";
 import type { ReviewOptions, ReviewReason, ReviewState, ReviewVerdict } from "../../shared/review";
 import type { ReviewLoop, ReviewLoopHost, ReviewSnapshot } from "./review-loops.d";
@@ -235,7 +236,12 @@ export class ReviewLoops {
             return;
           }
         }
-        this.finish(loop, "launch failed");
+        this.finish(
+          loop,
+          error instanceof ControlError && error.code === "bypass_default"
+            ? "bypass_default"
+            : "launch failed",
+        );
       })
       .finally(() => {
         loop.busy = false;

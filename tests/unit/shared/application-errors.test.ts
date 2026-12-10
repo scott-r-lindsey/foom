@@ -172,3 +172,17 @@ test("typed host Git failures retain their closed reason through IPC error prese
   const error = new ApplicationError("worktree-missing");
   expect(capabilityError(error)).toBe(error);
 });
+
+test.each([
+  ["bypass_default", "bypass-default", "Remove it"],
+  ["pr_head_mismatch", "pr-head-mismatch", "Push the intended commits"],
+] as const)(
+  "shows recovery guidance for the typed %s launch refusal",
+  async (reason, code, remedy) => {
+    const { capabilityError } = await import("../../../src/shared/application-errors");
+    const { ControlError } = await import("../../../src/shared/control-validation");
+    const error = capabilityError(new ControlError(reason));
+    expect(applicationErrorCode(error)).toBe(code);
+    expect(errorMessage(error)).toContain(remedy);
+  },
+);

@@ -89,9 +89,10 @@ export async function runHost(argv: readonly string[] = process.argv): Promise<v
           ? remoteMcp()
           : remoteCli(args).then((value) => {
               if (record(value) && typeof value["error"] === "string") {
+                const message = formatControlError(value);
                 const text =
-                  readControlErrorDetails(value).reason && !args.includes("--json")
-                    ? formatControlError(value)
+                  message !== value["error"] && !args.includes("--json")
+                    ? message
                     : JSON.stringify(value);
                 process.stdout.write(`${text}\n`);
                 setExitCode(value["error"] === "no_parent" ? 3 : 1);

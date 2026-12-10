@@ -1,4 +1,5 @@
-import { controlErrorBody } from "../../shared/control-errors";
+import { isLaunchRefusal } from "../../shared/launch-failure";
+import { controlErrorBody, formatControlError } from "../../shared/control-errors";
 import { CHILD_GUIDANCE } from "../../shared/control-guidance";
 import type { Readable } from "node:stream";
 import { negotiateMcpVersion } from "../../shared/mcp-protocol";
@@ -346,7 +347,15 @@ export async function remoteMcp(
           jsonrpc: "2.0",
           id,
           result: {
-            content: [{ type: "text", text: JSON.stringify(publicResult) }],
+            content: [
+              {
+                type: "text",
+                text:
+                  result?.type === "orchestrator-error" && isLaunchRefusal(result.error)
+                    ? formatControlError(result)
+                    : JSON.stringify(publicResult),
+              },
+            ],
             structuredContent: publicResult,
             isError: !result || result.type === "error" || result.type === "orchestrator-error",
           },

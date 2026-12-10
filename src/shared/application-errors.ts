@@ -1,4 +1,5 @@
-import { LaunchFailure, launchReasons } from "./launch-failure";
+import { ControlError } from "./control-validation";
+import { LaunchFailure, launchReasons, launchRefusals } from "./launch-failure";
 import type { CopyableErrorId, ApplicationErrorCode } from "./application-error";
 
 const messages = {
@@ -10,6 +11,8 @@ const messages = {
   "launch-cancel-incomplete": "Terminal may still be running.",
   "remote-host-unavailable": "Remote host artifact unavailable in this local build.",
   "session-has-children": "Close its children first.",
+  "bypass-default": launchRefusals.bypass_default,
+  "pr-head-mismatch": launchRefusals.pr_head_mismatch,
   "agent-permission-conflict":
     "Remove permission options from Settings → Agents → Global default arguments before using a permission level.",
   "agent-permission-acknowledgement": "Clear and choose Full access again in Settings → Agents.",
@@ -55,6 +58,10 @@ export class ApplicationError extends Error {
 /** Preserve only typed, closed host Git failures through desktop IPC. */
 export function capabilityError(error: unknown): ApplicationError {
   if (error instanceof ApplicationError) return error;
+  if (error instanceof ControlError) {
+    if (error.code === "bypass_default") return new ApplicationError("bypass-default");
+    if (error.code === "pr_head_mismatch") return new ApplicationError("pr-head-mismatch");
+  }
   if (error instanceof LaunchFailure) {
     switch (error.reason) {
       case "origin-auth":

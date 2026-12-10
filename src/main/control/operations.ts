@@ -1,10 +1,11 @@
-import { launchReasons } from "../../shared/launch-failure";
+import { isLaunchRefusal, launchReasons, launchRefusals } from "../../shared/launch-failure";
 import { removalReasons } from "../workspace/worktree-outcome";
 import { createHash, randomUUID } from "node:crypto";
 import { ControlError, exact, identifier } from "../../shared/control-validation";
 import type { Action, Operation, Principal, Reason, Status, StoredOperation } from "./types";
 
 function failureDetail(reason: Reason): { detail?: string } {
+  if (isLaunchRefusal(reason)) return { detail: launchRefusals[reason] };
   if (reason === "origin-auth") return { detail: launchReasons[reason] };
   if (reason === "dispatcher_capacity")
     return { detail: "The dispatcher has reached its limit of 128 retained orchestrators." };
@@ -179,6 +180,7 @@ export class Operations {
         "dispatcher_capacity",
         ...Object.keys(removalReasons),
         ...Object.keys(launchReasons),
+        ...Object.keys(launchRefusals),
       ].includes(reason)
     )
       throw new ControlError("conflict", "operation-state-changed");

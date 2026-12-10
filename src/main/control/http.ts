@@ -191,7 +191,7 @@ export class ControlHttp {
           end(
             code === "unauthorized"
               ? 401
-              : code === "forbidden" || code === "no_parent"
+              : code === "forbidden" || code === "no_parent" || code === "bypass_default"
                 ? 403
                 : code === "not_found"
                   ? 404

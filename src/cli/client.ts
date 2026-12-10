@@ -157,6 +157,8 @@ function serverError(value: Record<string, unknown>): ControlError {
     "forbidden",
     "no_parent",
     "remote_review_unsupported",
+    "bypass_default",
+    "pr_head_mismatch",
     "pr_binding_unresolved",
     "review_worktree_changed",
     "pr_not_open",
@@ -169,7 +171,7 @@ function serverError(value: Record<string, unknown>): ControlError {
   ] as const;
   const code = codes.find((known) => known === value["error"]) ?? "unavailable";
   const details = readControlErrorDetails({ ...value, error: code });
-  return new ControlError(code, details.reason, details.reviewRound);
+  return new ControlError(code, details.reason, details.reviewRound, details.agent);
 }
 
 /** A mutation may have reached main; never present a transport failure as a refusal. */

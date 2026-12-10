@@ -240,20 +240,22 @@ export class ForgeTracking {
       if (!resolved.sameRepository) throw new ControlError("pr_from_fork");
       if (!forgeBranch(resolved.branch)) throw new ControlError("invalid_branch");
       const pr = pullRequest(await provider.lookup(resolved.branch, number));
-      if (!pr || pr.number !== number || pr.state !== "OPEN" || head !== pr.headSha)
+      if (!pr || pr.number !== number || pr.state !== "OPEN" || !head)
         throw new ControlError("pr_binding_unresolved");
+      if (head !== pr.headSha) throw new ControlError("pr_head_mismatch");
       if (
         this.closed ||
         this.generation !== generation ||
         this.entries.get(path) !== entry ||
         (await this.inspect(entry, true).catch(() => undefined)) !== remote ||
-        entry.inspectedHead !== head
+        !entry.inspectedHead
       )
         throw new ControlError("pr_binding_unresolved");
       // The inspection may yield to Settings invalidation or checkout replacement.
       // Recheck the captured tracker state before publishing any binding.
       if (this.stopped() || this.generation !== generation || this.entries.get(path) !== entry)
         throw new ControlError("pr_binding_unresolved");
+      if (entry.inspectedHead !== head) throw new ControlError("pr_head_mismatch");
       this.bind(entry, provider);
       // Retire in-flight samples captured before this explicit binding.
       const bound: Entry = {

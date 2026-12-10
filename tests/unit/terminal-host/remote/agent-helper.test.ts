@@ -588,7 +588,9 @@ test("remote orchestrator CLI and MCP expose only the capabilities returned by t
     .mockResolvedValueOnce({
       ...orchestratorIdentity,
       capabilities: ["whoami", "sessions", "handoff"],
-    });
+    })
+    .mockResolvedValueOnce({ type: "orchestrator-error", error: "bypass_default" })
+    .mockResolvedValueOnce({ type: "orchestrator-error", error: "pr_head_mismatch" });
   const out = output();
   await remoteMcp(
     input(
@@ -605,6 +607,8 @@ test("remote orchestrator CLI and MCP expose only the capabilities returned by t
         },
         { jsonrpc: "2.0", method: "notifications/initialized" },
         { jsonrpc: "2.0", id: 2, method: "tools/list" },
+        { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "launch" } },
+        { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "launch" } },
       ]
         .map((value) => JSON.stringify(value))
         .join("\n") + "\n",
@@ -625,4 +629,12 @@ test("remote orchestrator CLI and MCP expose only the capabilities returned by t
       ],
     },
   });
+  expect(messages[2]).toMatchObject({
+    result: { isError: true, structuredContent: { error: "bypass_default" } },
+  });
+  expect(JSON.stringify(messages[2])).toContain("Remove it, or use a permission level.");
+  expect(messages[3]).toMatchObject({
+    result: { isError: true, structuredContent: { error: "pr_head_mismatch" } },
+  });
+  expect(JSON.stringify(messages[3])).toContain("Push the intended commits");
 });

@@ -171,8 +171,15 @@ and [CLI flags](console.md).
 one bounded code-only line. No remote text, host output or stderr is returned or
 logged. Ownership/grant refusals retain their existing control error semantics.
 
+Launch admission can also return the two control errors below. The failed
+operation records the same reason with fixed recovery guidance in `detail`.
+For a bypass refusal, the control error details can carry the selected provider
+ID. The HEAD mismatch error carries only the code.
+
 | Code | Meaning |
 | --- | --- |
+| `bypass_default` | Settings › Agents default arguments contain a permission bypass. Children and reviewers refuse it. Remove it, or use a permission level. |
+| `pr_head_mismatch` | The checkout HEAD differs from the PR head. Push the intended commits to the PR branch or reset the checkout to the PR head. |
 | `host_busy` | Retryable host pressure refusal; wait and retry with a new key or choose another host |
 | `agent_disabled` | Local agent disabled in Settings |
 | `agent_unavailable` | Local agent not installed or discoverable |
@@ -250,7 +257,9 @@ SSH inventory; `sessions` retains on-demand inventory refresh (#1025).
 
 `launch` accepts optional `pullRequest: N` (console `--pull-request N`). Main
 resolves an open same-repository PR before spawning, independently of the actual
-checkout branch, and requires the checkout commit to match the PR head both before and after resolution. Unresolvable bindings return `pr_binding_unresolved`; closed PRs
+checkout branch, and requires the checkout commit to match the PR head both
+before and after resolution. A known mismatch returns `pr_head_mismatch`.
+Unresolvable bindings return `pr_binding_unresolved`. Closed PRs
 and forks return `pr_not_open` and `pr_from_fork`. Identity inspection still uses
 the actual checkout branch. Review steps follow the bound number and require its
 current head to match the checkout HEAD and green required checks at every existing gate.

@@ -60,7 +60,7 @@ it("revalidates a standalone snapshot after preparation through the workspace la
         { pullRequest: 7, agent: "claude", idempotencyKey: "standalone" },
         operations,
       ),
-    ).rejects.toThrow("pr_binding_unresolved");
+    ).rejects.toThrow("pr_head_mismatch");
     expect(snapshot).toHaveBeenCalledTimes(2);
     expect(spawned).not.toHaveBeenCalled();
   } finally {
