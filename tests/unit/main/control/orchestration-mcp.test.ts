@@ -457,10 +457,12 @@ it("pins bounded server and discovery wording to the orchestration contract", as
   expect(descriptions.get("whoami")).toContain("manual section orchestrator-playbook");
   expect(instructions).toContain("manual section orchestrator-playbook");
   expect(instructions).not.toContain("in a background command");
-  expect(descriptions.get("wait_for")).toContain("Repeat one bounded call at a time");
+  expect(descriptions.get("wait_for")).toContain(
+    "Omit ids to follow all your children and reviewers",
+  );
   expect(descriptions.get("wait_for")).toContain("passing cursor and boardAfter");
   expect(descriptions.get("launch")).toContain("one task, acceptance criteria and limits");
-  expect(descriptions.get("wait_for")).toContain("foom wait-for --attention");
+  expect(descriptions.get("wait_for")).toContain("Set until to handoff");
   expect(descriptions.get("read_handoff")).toContain(
     "you own integration and reporting to the human",
   );
@@ -522,7 +524,7 @@ it("advertises only current capabilities with CLI fallbacks accepted by the real
           attentionWait:
             "foom wait-for --attention [--cursor CURSOR] [--board-after EVENT] [--timeout SECONDS]",
           longWait:
-            "foom wait-for [ID...] --until-event [--after JSON_ID_TO_EVENT] [--timeout SECONDS]",
+            "foom wait-for [ID...] --until-event [--until handoff|attention] [--after JSON_ID_TO_EVENT] [--timeout SECONDS]",
         }
       : {}),
   }));

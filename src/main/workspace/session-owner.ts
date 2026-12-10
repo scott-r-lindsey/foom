@@ -19,6 +19,7 @@ export interface SessionOwnerDependencies {
     Orchestration,
     | "identity"
     | "handoffs"
+    | "handoffReadCursor"
     | "acceptedReview"
     | "view"
     | "savedWorktrees"
@@ -174,6 +175,7 @@ export class SessionOwner {
       if (!entry.parentId || ids.has(entry.parentId)) return entry;
       const row = { ...entry };
       delete row.parentId;
+      delete row.readHandoff;
       return row;
     });
   }
@@ -310,6 +312,7 @@ export class SessionOwner {
       delete row.orchestrator;
       delete row.parentId;
       delete row.handoffs;
+      delete row.readHandoff;
       this.deps.restoreRow(row);
       // Reserve eligible saved tiles before the first window requests inventory.
       if (restorePlan([entry], this.restoreEnabled).length) this.restoring.add(entry.id);
@@ -351,6 +354,11 @@ export class SessionOwner {
                     : this.savedParentCurrent(pendingParent, entry.worktree))
                 ? pendingParent
                 : undefined;
+          const readHandoff = parentId
+            ? role
+              ? this.deps.orchestration.handoffReadCursor(parentId, entry.id)
+              : saved?.readHandoff
+            : undefined;
           return {
             ...entry,
             ...(sharedReview ? { sharedReview } : {}),
@@ -359,6 +367,7 @@ export class SessionOwner {
             ...(acceptedReview ? { acceptedReview } : {}),
             ...(restoring && saved?.orchestrator ? { orchestrator: saved.orchestrator } : {}),
             ...(parentId ? { parentId } : {}),
+            ...(readHandoff === undefined ? {} : { readHandoff }),
             running: restoring || !entry.exited,
             ...(role?.role === "orchestrator" && role.active && identity !== undefined
               ? {

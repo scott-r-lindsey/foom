@@ -115,7 +115,7 @@ describe("blocking child-event waits", () => {
       { untilEvent: true, timeoutMs: -1 },
       { untilEvent: true, timeoutMs: 2147483648 },
       { untilEvent: true, timeoutMs: "5" },
-      { untilEvent: true, after: { foreign: "revision" } },
+      { untilEvent: true, after: { "invalid key": "revision" } },
       { untilEvent: true, ids: ["parent"] },
     ])
       await expect(h.call("wait_for", params)).rejects.toThrow(
@@ -139,7 +139,7 @@ describe("blocking child-event waits", () => {
           };
         },
       );
-      const wait = h.call("wait_for", { untilEvent: true });
+      const wait = h.call("wait_for", { ids: [id], untilEvent: true });
       const rejected = expect(wait).rejects.toThrow();
       if (action === "revoke") h.orchestration.revoke("parent");
       if (action === "dispose") h.grant.dispose();
@@ -175,6 +175,54 @@ describe("blocking child-event waits", () => {
       await rejected;
     },
   );
+});
+
+it.each([undefined, []])(
+  "follows children launched after an implicit wait starts (%j)",
+  async (ids) => {
+    const h = harness();
+    const wait = h.call("wait_for", { ids, untilEvent: true, timeoutMs: 1000 });
+    const child = await h.child("new-during-wait");
+    expect(await wait).toMatchObject({
+      sessions: [{ id: child.id }],
+      changed: [child.id],
+      timedOut: false,
+    });
+  },
+);
+
+it("filters ordinary state changes and wakes only for matching attention", async () => {
+  const h = harness();
+  const { id } = await h.child("filtered");
+  const row = h.rows.get(id);
+  if (!row) throw new Error("missing child");
+  const waiting = h.call("wait_for", { until: "attention" });
+  h.rows.set(id, {
+    ...row,
+    execution: { terminalId: id, launch: 1, turn: 1, revision: 1, phase: "working" },
+  });
+  h.orchestration.childEvents.publish();
+  await Promise.resolve();
+  expect(await h.call("wait_for", { until: "attention", timeoutMs: 0 })).toMatchObject({
+    changed: [],
+    timedOut: true,
+  });
+  h.rows.set(id, {
+    ...row,
+    execution: { terminalId: id, launch: 1, turn: 1, revision: 2, phase: "blocked" },
+  });
+  h.orchestration.childEvents.publish();
+  expect(await waiting).toMatchObject({
+    changed: [id],
+    sessions: [{ state: "needs_input" }],
+    timedOut: false,
+  });
+  expect(await h.call("wait_for", { until: "handoff", timeoutMs: 0 })).toMatchObject({
+    changed: [],
+    timedOut: true,
+  });
+  for (const until of [null, false, "working", ["attention"]])
+    await expect(h.call("wait_for", { until })).rejects.toThrow("invalid_request");
 });
 
 it.each([false, true])(

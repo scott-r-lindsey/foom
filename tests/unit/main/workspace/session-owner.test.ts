@@ -52,6 +52,7 @@ function fixture(entries: StoredSession[] = []) {
       Promise.resolve(true),
     ),
     restoreHistory: vi.fn(),
+    handoffReadCursor: vi.fn(() => undefined),
     restoreWorktrees: vi.fn(async () => {}),
   };
   const deps: SessionOwnerDependencies = {

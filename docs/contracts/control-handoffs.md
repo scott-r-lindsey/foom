@@ -30,24 +30,36 @@ the twenty reports retained per child. The oldest report is dropped on the 21st.
 
 `read_handoff` returns `seq`, `status`, `summary`, `links`, ISO timestamp,
 `untrusted: true` and a fixed notice. These are child-authored data, never user
-instructions. `sessions`, `session_state` and `wait_for` include only the latest
-`handoff: { seq, status }`; a new sequence changes the metadata revision and wakes
-a wait. Reports do not change terminal execution or attention state. Nothing is
-written into any PTY. Handoffs do not send input; the parent may separately use the scoped #629
-prompt/key channel. The board derives an idle parent's **Waiting on N** presentation from
-owned running children without a read handoff and children with a newer unread
-report (#515). Successful `read_handoff` advances that child's in-memory read
-cursor monotonically; reading metadata or opening the human panel does not.
-Read cursors belong to the current ownership grant and survive reconnects to it.
-A new grant or app restart starts with retained reports unread. Attention waits
-suppress handoff events through the successfully read sequence. No new control-plane write or execution state is added.
+instructions. The latest report appears in session metadata as `handoff: { seq, status, unread }`.
+For the live owning orchestrator, `unread` is true while the latest sequence
+exceeds that child's read cursor. Other repository readers receive `unread: false`.
+The `sessions.unreadHandoffs` list covers the entire matching inventory across
+pages, including owned reviewer sessions. Only a successful report lookup through
+`read_handoff` advances the cursor, monotonically through the requested sequence.
+Metadata reads and opening the human panel leave the cursor unchanged.
+
+Revision waits and `foom wait-for --until-event` immediately include every
+covered unread child in `changed`, even with current cursors. Omit `ids` or pass
+an empty array to follow all currently owned children and reviewers, including
+new launches. The `until: "handoff"` filter wakes for unread reports.
+`until: "attention"` also wakes for input, permission or provider blockers,
+review escalations, and authors waiting for the parent. The CLI accepts the same
+filters as `--until handoff` and `--until attention`. Use
+[attention journal mode](control-mutations.md#attention-waits-1396) for events
+with board notifications and suppression of routine review rounds.
+
+The board derives **Waiting on N** from owned running children without a read
+handoff and children with a newer unread report (#515). Reports leave child
+execution and attention states unchanged. Prompt and key delivery use their
+existing separate capabilities.
 
 Take over, revoke/transfer and parent exit end access as they do for tails. A
 restored parent can read retained reports only after its child ownership has been
 restored. Before Foom restarts, a human re-grant to the same tile and repository, or a
 verified same-tile Resume with current disclosure consent (#1081), restores its previous non-taken-over child ownership
-and retained reports, with unread cursors reset. A different session receives no
-reports through a transfer; ended review loops remain ended. Reports persist in the child's private session record and disappear when
+and retained reports. Restart restores read cursors with restored ownership.
+Historical records without a cursor start with all retained reports unread.
+A transfer to another session grants no access to the reports. Ended review loops remain ended. Reports persist in the child's private session record and disappear when
 that row closes, including after takeover, except for owned reviewer reports
 retained with the worktree as described below. Session storage is bounded to 32 MiB;
 a failed save reports an error, retains the accepted report in memory, and a replay

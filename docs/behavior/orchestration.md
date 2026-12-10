@@ -95,8 +95,9 @@ Reminders are transient and restart with new observations after an app restart.
 
 The parent pulls a report with `read_handoff` or `foom read-handoff ID [--seq N]`.
 That MCP tool is listed only to orchestrators; the CLI remains available after
-elevation when a client has cached its original tool list. `wait_for` wakes on a
-new report and returns only its sequence and status. Foom never types reports
+elevation when a client has cached its original tool list. Revision waits return
+while a covered report is unread. Session metadata includes its sequence, status
+and unread flag, and `sessions` lists the IDs with unread reports for the owner. Foom never types reports
 into a terminal, changes the child's light based on a report, or treats reports as
 instructions. Take over, revoke/transfer and parent exit end access. Reports
 persist with the child until its row closes; restored ownership restores access.

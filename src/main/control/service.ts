@@ -96,7 +96,7 @@ export class ControlService {
     this.metadata = new SessionMetadata(
       source,
       (row) => this.orchestration?.pullRequest?.(row),
-      (row) => this.orchestration?.handoffMetadata?.(row),
+      (row, actor) => this.orchestration?.handoffMetadata?.(row, actor),
       (row) => this.orchestration?.reviewMetadata?.(row) ?? row.review,
       (row, actor) => this.orchestration?.canReadReview?.(actor, row.id) ?? false,
     );
@@ -299,7 +299,7 @@ export class ControlService {
                   attentionWait:
                     "foom wait-for --attention [--cursor CURSOR] [--board-after EVENT] [--timeout SECONDS]",
                   longWait:
-                    "foom wait-for [ID...] --until-event [--after JSON_ID_TO_EVENT] [--timeout SECONDS]",
+                    "foom wait-for [ID...] --until-event [--until handoff|attention] [--after JSON_ID_TO_EVENT] [--timeout SECONDS]",
                 }
               : {}),
           })),

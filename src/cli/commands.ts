@@ -301,13 +301,15 @@ function orchestration(name: string | undefined, words: string[]): Command {
     }
     case "wait-for": {
       const ids = positional.map(identifier);
-      if (
-        (ids.length < 1 && !params["untilEvent"] && !flags.has("--board-after")) ||
-        ids.length > 16 ||
-        new Set(ids).size !== ids.length
-      )
+      if (ids.length > 16 || new Set(ids).size !== ids.length)
         throw new ControlError("invalid_request");
       if (ids.length || (!params["untilEvent"] && flags.has("--board-after"))) params["ids"] = ids;
+      const until = take("--until");
+      if (until !== undefined) {
+        if (until !== "handoff" && until !== "attention") throw new ControlError("invalid_request");
+        params["until"] = until;
+        params["untilEvent"] = true;
+      }
       if (flags.has("--timeout")) {
         if (!params["untilEvent"] || flags.has("--timeout-ms"))
           throw new ControlError("invalid_request");

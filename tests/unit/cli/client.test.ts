@@ -91,6 +91,7 @@ it("negotiates the instance, pairs on the pending connection, and calls the same
     expect(await call(connection, command(["whoami"]))).toMatchObject({ role: "cli" });
     expect(await call(connection, command(["sessions"]))).toEqual({
       sessions: [],
+      unreadHandoffs: [],
       nextCursor: null,
     });
     await expect(call(connection, command(["session-state", "foreign"]))).rejects.toThrow(

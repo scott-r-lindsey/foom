@@ -141,11 +141,23 @@ repository-root and checkout identities; another tile’s interim grant cannot
 replace that proof. Re-grant validates both before the dialog and again before
 revoking a current orchestrator, and binding refuses mismatched records. It restores its retained prior children, retained handoffs and created
 worktrees. Main carries those records into a new authority object, retaining host
-placement and takeover flags and resetting handoff read cursors. Old capabilities,
+placement, takeover flags and handoff read cursors. Restart restores the cursor
+from the private child record when that relationship is revalidated. Legacy
+records without a saved cursor treat all retained reports as unread. Old capabilities,
 waits, operations and confirmations remain invalid. Existing checkout identity and
 removal checks still apply. Taken-over children stay under human control; transfer
 to another session grants none of the former parent's children. Ended review loops
 stay ended; recovery never restarts automation or replays actions.
+
+## Unread child handoffs (#1280)
+
+Revision and long waits re-evaluate the live child set when IDs are omitted or
+empty. Explicit lists retain their per-child checks and configured limit. An
+unread report always includes its child in the changed IDs, even when the
+client supplied a current revision or event cursor. The `until` filters restrict
+wakes to handoffs alone or to handoffs plus actionable child and review states.
+The `sessions` summary includes unread owned reviewer reports across pages.
+See the [handoff contract](../contracts/control-handoffs.md#child-handoffs-514).
 
 ## Optional child build/review loop (#690)
 

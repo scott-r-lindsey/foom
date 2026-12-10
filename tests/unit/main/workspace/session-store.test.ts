@@ -286,8 +286,14 @@ test("retains bounded child handoffs across restart and deletes them with the ro
       timestamp: "2026-10-15T00:00:00.000Z",
     },
   ];
-  await store.save(readSessions([{ ...record, parentId: "parent", handoffs }]));
-  expect((await store.load())[0]?.handoffs).toEqual(handoffs);
+  const entry = { ...record, parentId: "parent", handoffs };
+  await store.save(readSessions([{ ...entry, readHandoff: 6 }]));
+  expect((await store.load())[0]).toMatchObject({ handoffs, readHandoff: 6 });
+  for (const readHandoff of [null, "6", -1, 0, 6.5, 8])
+    expect(() => readSessions([{ ...entry, readHandoff }])).toThrow("Invalid handoff read cursor");
+  expect(() => readSessions([{ ...entry, parentId: undefined, readHandoff: 7 }])).toThrow(
+    "Invalid handoff read cursor",
+  );
   await store.save([]);
   expect(await store.load()).toEqual([]);
   expect(() =>

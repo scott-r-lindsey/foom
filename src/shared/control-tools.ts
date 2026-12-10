@@ -372,9 +372,10 @@ const orchestration = (childLimit: number, agents: readonly string[]) =>
     {
       name: "wait_for",
       description:
-        "Use mode attention to wait for actionable child events and addressed board posts. It follows all your children and reviewers automatically. Repeat one bounded call at a time, passing cursor and boardAfter from the previous response. Read handoff text with read_handoff. CLI fallback: foom wait-for --attention. For raw child revisions supply ids and after instead.",
+        "Omit ids to follow all your children and reviewers, or supply specific ids. Unread handoffs wake revision waits even when the cursor is current. Set until to handoff for unread reports, or attention to also wake for prompts and review escalations or parent waits. Use mode attention for the actionable event journal and board posts, passing cursor and boardAfter from its last response. Read report text with read_handoff.",
       properties: {
         mode: { type: "string", enum: ["attention"] },
+        until: { type: "string", enum: ["handoff", "attention"] },
         cursor: id,
         ids: { type: "array", items: id, minItems: 0, maxItems: childLimit },
         boardAfter: id,
@@ -405,10 +406,11 @@ const orchestration = (childLimit: number, agents: readonly string[]) =>
             oneOf: [
               {
                 required: ["mode"],
-                not: { anyOf: [{ required: ["ids"] }, { required: ["after"] }] },
+                not: {
+                  anyOf: [{ required: ["ids"] }, { required: ["after"] }, { required: ["until"] }],
+                },
               },
               {
-                required: ["ids"],
                 not: { anyOf: [{ required: ["mode"] }, { required: ["cursor"] }] },
               },
             ],

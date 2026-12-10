@@ -131,6 +131,69 @@ describe("child handoff ownership and waits", () => {
     await h.call("read_handoff", { id: child.id, seq: 1 });
     expect(h.orchestration.waitingOn("parent")).toBe(0);
   });
+
+  it("lists unread reviewer reports across pages and wakes even with current cursors", async () => {
+    const { h, child, actor, report } = await setup();
+    const id = child.id;
+    await report({ status: "done", review: { verdict: "clean" } });
+    h.exit(id);
+    const state = (await h.call("session_state", { id })) as { revision: string };
+    const handoff = { seq: 1, status: "done", unread: true };
+    expect(state).toMatchObject({ handoff });
+    expect(await h.call("sessions", { limit: 1 })).toMatchObject({ unreadHandoffs: [id] });
+    const listed = (await h.service.call(actor, {
+      version: 1,
+      instanceId: h.service.instanceId,
+      method: "sessions",
+      params: {},
+    })) as { sessions: { id: string }[] };
+    expect(listed).toMatchObject({ unreadHandoffs: [] });
+    expect(listed.sessions.find((row) => row.id === id)).toMatchObject({
+      handoff: { ...handoff, unread: false },
+    });
+    const observed = { changed: [id], timedOut: false, sessions: [{ id, handoff }] };
+    expect(await h.call("wait_for", { ids: [], after: { [id]: state.revision } })).toMatchObject(
+      observed,
+    );
+    const first = (await h.call("wait_for", { untilEvent: true, timeoutMs: 0 })) as {
+      sessions: { event: string }[];
+    };
+    expect(first).toMatchObject(observed);
+    expect(
+      await h.call("wait_for", {
+        untilEvent: true,
+        after: { [id]: first.sessions[0]?.event },
+        timeoutMs: 0,
+      }),
+    ).toMatchObject(observed);
+    expect(await h.call("wait_for", { until: "handoff", timeoutMs: 0 })).toMatchObject(observed);
+    expect(await h.call("read_handoff", { id })).toMatchObject({ review: { verdict: "clean" } });
+    expect(await h.call("sessions")).toMatchObject({ unreadHandoffs: [] });
+    expect(await h.call("session_state", { id })).toMatchObject({
+      handoff: { ...handoff, unread: false },
+    });
+    expect(await h.call("wait_for", { untilEvent: true, timeoutMs: 0 })).toMatchObject({
+      changed: [],
+      timedOut: true,
+    });
+  });
+
+  it("restores the last read sequence when the same parent tile recovers ownership", async () => {
+    const {
+      h,
+      child: { id },
+      report,
+    } = await setup();
+    await report();
+    await h.call("read_handoff", { id });
+    h.exit("parent");
+    h.grant.dispose();
+    const resumed = h.launchParent("parent");
+    expect(await resumed.call("sessions")).toMatchObject({ unreadHandoffs: [] });
+    expect(await resumed.call("session_state", { id })).toMatchObject({
+      handoff: { seq: 1, unread: false },
+    });
+  });
   it.each(["exit", "takeover", "revoke", "parent-exit", "close"])(
     "clears waiting on the last child's %s",
     async (change) => {

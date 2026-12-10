@@ -98,7 +98,7 @@ under the existing launch/removal locks. Git and processes use argument arrays.
 | `send_keys` | Orchestrator, own child only | 1–64 allowlisted logical keys, validated together before writing; no human review |
 | `stop` | Orchestrator, own child only | Graceful stop with existing bounded termination fallback; retains worktree and final screen |
 | `remove_worktree` | Orchestrator, own created worktree only | Requests an app confirmation unless Auto-remove merged worktrees is enabled in Settings → General; no force option or deleting branches |
-| `wait_for` | Orchestrator, own children only | Up to the configured child limit of IDs, after-revision cursor, timeout 0–30 seconds; returns state/PR/handoff metadata or timeout |
+| `wait_for` | Orchestrator, own children only | Follows owned children by default or up to the configured child limit of explicit IDs. Supports a cursor, a handoff or attention filter, and a timeout of 0–30 seconds. |
 | `operation_status` | Orchestrator or authorized human CLI grant, own operations only | Exactly one of operation ID or idempotency key; returns the operation record described below, never child output |
 
 `create_worktree({ pullRequest: N, idempotencyKey })` (#337) uses the #340

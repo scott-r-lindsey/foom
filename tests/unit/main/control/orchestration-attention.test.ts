@@ -308,8 +308,8 @@ describe("attention waits", () => {
     h.exit("parent");
     h.grant.dispose();
     expect(await wait(h.launchParent("parent"))).toMatchObject({
-      overflow: true,
-      events: result.events,
+      overflow: false,
+      events: result.events.slice(1),
     });
   });
 

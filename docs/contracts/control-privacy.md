@@ -5,8 +5,11 @@
 [Attention waits](control-mutations.md#attention-waits-1396) expose only owned
 child IDs, event kinds, fixed reasons, handoff sequences and cursor metadata.
 Board wakes carry the existing board cursor. Read report text separately through
-`read_handoff`; it remains child-authored, untrusted data.
-
+`read_handoff`; it remains child-authored, untrusted data. Repository session
+metadata exposes report sequence and status. The live owner also sees unread
+flags and the unread child IDs. Handoff summaries and links stay behind
+`read_handoff`. Read cursors are private session metadata bound to the restored
+parent relationship.
 
 `tail` reads only the child's headless screen through main's existing host client,
 without attaching a view or pausing a hidden terminal. Apply the evaluator's

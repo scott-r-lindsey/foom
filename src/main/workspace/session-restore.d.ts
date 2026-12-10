@@ -50,6 +50,8 @@ export interface StoredSession extends WorkspaceTerminal {
   /** Transient discovery marker; never persisted or supplied to the renderer. */
   recovered?: true;
   handoffs?: readonly Handoff[];
+  /** Private read cursor scoped to the saved parent relationship. */
+  readHandoff?: number;
   running?: boolean;
   orchestrator?: {
     identity: string;

@@ -27,7 +27,7 @@ for actionable refusals and retry guidance.
 | `handoff` (child only) | `status`, `summary`, optional `links` and `review`, `idempotencyKey` | `{ seq, status, timestamp }` |
 | `read_handoff` (orchestrator only) | `id`, optional `seq` | Bounded report with `untrusted: true` |
 | `tail` | `id`, optional `lines` 1–40 | `{ id, revision, timestamp, lines, truncated, untrusted: true, notice }` |
-| `wait_for` | `ids` (0–configured child limit with the board), optional `after` map of ID → revision, `boardAfter`, `timeoutMs` 0–30000 | `{ sessions, changed, timedOut, board }`; see the [board cursor](#local-message-board-973) |
+| `wait_for` | Optional `ids` (omit or leave empty to follow all owned children), `after` map of ID → revision or event, `boardAfter`, `timeoutMs` 0–30000, `until` (`handoff` or `attention`) | `{ sessions, changed, timedOut, board }`; see the [board cursor](#local-message-board-973) |
 | `wait_for` (attention mode) | `mode: "attention"`, optional `cursor`, `boardAfter`, `timeoutMs` 0–30000 | `{ events, cursor, overflow, timedOut, board? }`; see [attention waits](#attention-waits-1396) |
 
 An existing refusal to create a local child worktree can carry the named

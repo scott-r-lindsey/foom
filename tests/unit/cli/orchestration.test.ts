@@ -33,6 +33,17 @@ it.each([
     { ids: ["a", "b"], after: { a: "rev" }, timeoutMs: 30000 },
   ],
   [["wait-for", "a"], "wait_for", { ids: ["a"] }],
+  [["wait-for"], "wait_for", {}],
+  [
+    ["wait-for", "--until", "attention", "--timeout", "25"],
+    "wait_for",
+    { untilEvent: true, until: "attention", timeoutMs: 25000 },
+  ],
+  [
+    ["wait-for", "a", "--until-event", "--until", "handoff"],
+    "wait_for",
+    { ids: ["a"], untilEvent: true, until: "handoff" },
+  ],
 ] as const)("maps command %j to the control API", (args, method, params) => {
   expect(command(args)).toEqual({ method, params });
 });
@@ -58,7 +69,8 @@ it.each([
   ["tail", "child", "--lines"],
   ["tail", "child", "--lines", "1", "--lines", "2"],
   ["tail"],
-  ["wait-for"],
+  ["wait-for", "--until", "working"],
+  ["wait-for", "--until", "handoff", "--until", "attention"],
   ["wait-for", "a", "a"],
   ["wait-for", ...Array.from({ length: 17 }, (_, i) => `child-${String(i)}`)],
   ["wait-for", "a", "--after", "bad"],

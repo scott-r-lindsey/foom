@@ -113,7 +113,6 @@ describe("stop, tail and wait_for", () => {
     h.rows.set(id, { ...(h.rows.get(id) as WorkspaceTerminal), exited: true });
     expect(await waiting).toMatchObject({ changed: [id], timedOut: false });
     for (const params of [
-      { ids: [] },
       { ids: ["a", "b", "c", "d", "e"] },
       { ids: [id, id] },
       { ids: id },
