@@ -1,3 +1,5 @@
+import { MAX_TERMINAL_TAIL_LENGTH } from "../../shared/terminal-tail";
+
 /** Likely-secret redaction, not a guarantee for arbitrary unlabelled secrets. */
 let secrets: readonly string[] = [];
 
@@ -19,7 +21,7 @@ export function clearTailSecrets(): void {
 
 export function prepareTail(tail: readonly string[]): string {
   const raw = tail.join("\n").replace(/\r\n?/g, "\n");
-  if (raw.length > 131_072) throw new Error("Tail too large");
+  if (raw.length > MAX_TERMINAL_TAIL_LENGTH) throw new Error("Tail too large");
   // The host may already have removed either PEM marker when selecting its tail.
   // Preserve physical lines throughout redaction so trimming never expands that boundary.
   const visible = raw

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { terminalThemes } from "../../../../src/shared/terminal-themes";
 import { ApplicationError } from "../../../../src/shared/application-errors";
+import { ControlError } from "../../../../src/shared/control-validation";
 import { LaunchFailure, ReviewChecksPending } from "../../../../src/shared/launch-failure";
 import {
   UnsupportedRemotePlatform,
@@ -940,6 +941,60 @@ async function remoteStarted(hello?: Parameters<typeof remoteAgent>[5]) {
   return agent;
 }
 
+test("a disconnected child delivers its final tail before the exit notification", async () => {
+  await remoteStarted({ exitTailRecovery: 1 });
+  const launch = child.messages.find((value) => record(value) && value["type"] === "agent-open");
+  if (!record(launch) || typeof launch["exitTailKey"] !== "string")
+    throw new Error("Missing recovery capability");
+  const key = launch["exitTailKey"];
+  expect(key).toMatch(/^[a-f0-9]{64}$/u);
+  expect(JSON.stringify(launch["spec"])).not.toContain(key);
+  child.emit("close");
+  child = new Child();
+  mock.spawn.mockReturnValue(child);
+  await vi.advanceTimersByTimeAsync(1000);
+  child.header();
+  child.message({ type: "hello", build: "a".repeat(64), exitTailRecovery: 1 });
+  expect(child.messages).toContainEqual(
+    expect.objectContaining({ type: "open", exitTailKey: key }),
+  );
+  const observed = vi.fn();
+  transport.on("message", (message: unknown) => {
+    observed(message, transport.rawExitTail);
+  });
+  child.message({
+    type: "open-result",
+    id: "one",
+    request: requestOf(child, "open"),
+    state: "exited",
+    code: 24,
+    rawExitTail: ["final screen"],
+  });
+  expect(observed).toHaveBeenCalledExactlyOnceWith({ type: "exit", id: "one", code: 24 }, [
+    "final screen",
+  ]);
+  expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+});
+
+test("ignores retained screen lines from a daemon without capability support", async () => {
+  await remoteStarted();
+  child.emit("close");
+  child = new Child();
+  mock.spawn.mockReturnValue(child);
+  await vi.advanceTimersByTimeAsync(1000);
+  child.greet();
+  child.message({
+    type: "open-result",
+    id: "one",
+    request: requestOf(child, "open"),
+    state: "exited",
+    code: 24,
+    rawExitTail: ["previously unprotected text"],
+  });
+  expect(events.at(-1)).toEqual({ type: "exit", id: "one", code: 24 });
+  expect(transport.rawExitTail).toBeUndefined();
+});
+
 // The agent-reply/orchestrator-error decoder branches from origin/main (2b280628).
 // Keep the legacy error key allowlist even when the current decoder gains fields.
 function legacyOrchestratorErrorReply(value: unknown): boolean {
@@ -980,7 +1035,7 @@ test.each([false, true])(
     );
     expect(remoteRequest(reply)).toBe(true);
     expect(legacyOrchestratorErrorReply(reply)).toBe(!capable);
-    expect(agent.call).toHaveBeenCalledWith("prompt", {}, expect.any(AbortSignal), false);
+    expect(agent.call).toHaveBeenCalledWith("prompt", {}, expect.any(AbortSignal), false, false);
     expect(reply).toEqual({
       type: "agent-reply",
       id: "one",
@@ -991,13 +1046,18 @@ test.each([false, true])(
   },
 );
 
-test.each([false, true])(
-  "generic error details alone do not enable named refusals (%s)",
-  async (namedRefusals) => {
+test.each([
+  [false, false],
+  [true, false],
+  [true, true],
+])(
+  "remote refusal negotiation keeps no-commits (%s) and extended receipt support (%s)",
+  async (namedRefusals, receipts) => {
     const agent = await remoteStarted({
       build: "b".repeat(64),
       controlErrorDetails: 1,
       ...(namedRefusals ? { controlLaunchRefusals: 2 } : {}),
+      ...(receipts ? { controlLaunchRefusalReceipts: 1 } : {}),
     });
     agent.call.mockImplementation((_method, _params, _signal, optedIn) =>
       Promise.resolve({ type: "orchestrator-error", error: optedIn ? "no_commits" : "not_found" }),
@@ -1010,6 +1070,7 @@ test.each([false, true])(
       params,
       expect.any(AbortSignal),
       namedRefusals,
+      receipts,
     );
     expect(child.messages).toContainEqual({
       type: "agent-reply",
@@ -1030,7 +1091,7 @@ test("remote agent preparation requires fresh main authorization and relays type
   expect(JSON.stringify(child.messages)).not.toContain("NEVER SENT");
   child.message({ type: "agent-call", id: "one", call: 1, method: "sessions", params: {} });
   await vi.advanceTimersByTimeAsync(0);
-  expect(agent.call).toHaveBeenCalledWith("sessions", {}, expect.any(AbortSignal), false);
+  expect(agent.call).toHaveBeenCalledWith("sessions", {}, expect.any(AbortSignal), false, false);
   expect(child.messages).toContainEqual({
     type: "agent-reply",
     id: "one",
@@ -1134,8 +1195,9 @@ test("remote wait cancellation cannot cancel a relayed mutation", async () => {
 
 test("final synchronous authority check can revoke a prepared launch before agent-start", async () => {
   const agent = await remoteAgent();
+  const refusal = new ControlError("forbidden");
   agent.start.mockImplementationOnce(() => {
-    throw new Error("parent replaced");
+    throw refusal;
   });
   child.message({ type: "agent-prepared", id: "one" });
   await vi.advanceTimersByTimeAsync(0);
@@ -1143,7 +1205,10 @@ test("final synchronous authority check can revoke a prepared launch before agen
   expect(agent.start).toHaveBeenCalledOnce();
   expect(child.messages).not.toContainEqual({ type: "agent-start", id: "one" });
   expect(child.kill).toHaveBeenCalled();
-  expect(transport.launchFailure).toMatchObject({ reason: "remote_host_unreachable" });
+  expect(transport.launchFailure).toMatchObject({
+    reason: "remote_host_unreachable",
+    cause: refusal,
+  });
 });
 
 test("a review check refresh after host preparation defers startup and closes the connection", async () => {

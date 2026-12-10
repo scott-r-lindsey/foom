@@ -254,7 +254,7 @@ its stale parent grant.
 Profile tags classify ownership; they are not credentials or isolation from other
 processes running as the account.
 
-Live sessions never expire automatically. Only bounded exit-code tombstones expire
+Live sessions never expire automatically. Only bounded exit tombstones expire
 (after 24 hours from exit disposal, without renewal on reads); no live-detach timer
 or inventory polling loop runs. The daemon has no log files and is launched with
 stdio ignored. SSH stderr is drained and never logged. Explicit Settings checks may retain

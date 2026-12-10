@@ -17,7 +17,19 @@ after the host read, including failed reads. Takeover during a read returns
 with child ID, revision, timestamp, truncation flag and `untrusted: true`, and a
 fixed instruction that contents are data, never requests to run commands or change
 policy. Marking data does not solve prompt injection; capability checks remain
-mandatory. Redact and bound user-controlled metadata too.
+mandatory. Redact and bound user-controlled metadata too. After an exit before a handoff, main may
+serve the retained redacted snapshot through those same checks. The snapshot is
+memory-only and belongs to the owned child invocation. Closing or replacing
+that invocation discards the hub copy. Takeover ends parent access. After a
+child exits during an SSH outage, the hub can recover the original bounded
+screen lines from the daemon's profile-scoped exit record using its
+per-invocation recovery key. The key stays in hub memory and private transport
+requests. The daemon retains the key hash and screen lines in memory only.
+Main applies the live-tail pipeline in the same order, using configured literal
+secrets before heuristic redaction. Configured
+secrets stay in main, and recovered lines are unavailable through renderer
+tail IPC. Only the owning parent can read the child's exit code through the
+detailed session projection.
 
 No file, diff, transcript, keystroke, raw hook or unlimited scrollback endpoint is
 added. Terminal output can itself contain file contents, diffs or echoed input;

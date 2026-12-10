@@ -258,6 +258,42 @@ test("agent failures are a fixed enum and cleanup requests cannot carry commands
     expect(remoteResponse(value)).toBe(false);
 });
 
+test("negotiates bounded original screen lines on an exited open reply only", () => {
+  const reply = { type: "open-result", id: "one", request: 1, state: "exited", code: 7 };
+  expect(remoteResponse({ type: "hello", build: "a".repeat(64), exitTailRecovery: 1 })).toBe(true);
+  expect(remoteResponse({ type: "hello", build: "a".repeat(64), exitTailRecovery: true })).toBe(
+    false,
+  );
+  const open = { type: "open", id: "one", request: 1, cols: 80, rows: 24, reattach: true };
+  const key = "a".repeat(64);
+  expect(remoteRequest({ ...open, exitTailKey: key })).toBe(true);
+  expect(remoteRequest({ ...open, exitTailKey: "public-profile" })).toBe(false);
+  expect(remoteRequest({ ...open, exitTailKey: key, reattach: false })).toBe(false);
+  expect(remoteRequest({ ...open, exitTailKey: key, human: true })).toBe(false);
+  expect(remoteResponse({ ...reply, rawExitTail: ["line with embedded\ncontent", "last"] })).toBe(
+    true,
+  );
+  expect(remoteResponse({ ...reply, rawExitTail: [] })).toBe(true);
+  expect(remoteResponse({ ...reply, rawExitTail: "last screen" })).toBe(false);
+  expect(remoteResponse({ ...reply, rawExitTail: [1] })).toBe(false);
+  expect(remoteResponse({ ...reply, rawExitTail: ["x".repeat(131_072), ""] })).toBe(false);
+  expect(remoteResponse({ ...reply, rawExitTail: Array.from({ length: 80 }, () => "") })).toBe(
+    true,
+  );
+  expect(remoteResponse({ ...reply, rawExitTail: Array.from({ length: 81 }, () => "") })).toBe(
+    false,
+  );
+  expect(
+    remoteResponse({
+      type: "open-result",
+      id: "one",
+      request: 1,
+      state: "live",
+      rawExitTail: ["x"],
+    }),
+  ).toBe(false);
+});
+
 test("profile inventory and confirmed cleanup are closed, bounded and incarnation-scoped", () => {
   const profile = "a".repeat(32);
   const foreign = { id: "other", generation: "b".repeat(32) };
@@ -355,6 +391,10 @@ test("control error details require the exact daemon capability version", () => 
   expect(remoteResponse(hello)).toBe(true);
   expect(remoteResponse({ ...hello, controlErrorDetails: 1 })).toBe(true);
   expect(remoteResponse({ ...hello, controlLaunchRefusals: 2 })).toBe(true);
+  expect(
+    remoteResponse({ ...hello, controlLaunchRefusals: 2, controlLaunchRefusalReceipts: 1 }),
+  ).toBe(true);
+  expect(remoteResponse({ ...hello, controlLaunchRefusalReceipts: 2 })).toBe(false);
   expect(remoteResponse({ ...hello, controlLaunchRefusals: 1 })).toBe(false);
   expect(remoteResponse({ ...hello, controlLaunchRefusals: "2" })).toBe(false);
   expect(remoteResponse({ ...hello, controlErrorDetails: 2 })).toBe(false);

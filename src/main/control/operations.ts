@@ -157,6 +157,7 @@ export class Operations {
     resultId: string | null = null,
     placement?: Operation["placement"],
     pressure?: Operation["pressure"],
+    legacyLaunchReason?: Operation["legacyLaunchReason"],
   ): Promise<Operation> {
     this.check(actor);
     if (resultId !== null) identifier(resultId);
@@ -193,6 +194,7 @@ export class Operations {
         ...failureDetail(reason),
         ...(placement ? { placement } : {}),
         ...(pressure ? { pressure } : {}),
+        ...(legacyLaunchReason ? { legacyLaunchReason } : {}),
         resultId,
         updatedAt: new Date().toISOString(),
       },

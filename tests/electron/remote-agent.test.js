@@ -47,6 +47,17 @@ test("a local orchestrator launches and resumes a remote child with private hook
   const repo = path.join(root, "app");
   const home = path.join(root, "home");
   const remoteRepo = path.join(root, "remote-repo");
+  const literalSecrets = [
+    "literal-prefix Bearer fixture-credential",
+    "other-prefix password=fixture-other",
+  ];
+  const parityScreen =
+    [
+      "PARITY_FINAL_SCREEN",
+      ...literalSecrets,
+      "Bearer fixture-unconfigured",
+      "password=fixture-secret",
+    ].join("\r\n") + "\r\n";
   const remoteTree = path.join(root, "remote-tree");
   for (const dir of [bin, remoteBin, repo, home, remoteRepo, remoteTree])
     await mkdir(dir, { mode: 0o700 });
@@ -71,7 +82,17 @@ test("a local orchestrator launches and resumes a remote child with private hook
   );
   await writeFile(
     path.join(bin, "claude"),
-    FAKE_ORCHESTRATED_CLAUDE +
+    FAKE_ORCHESTRATED_CLAUDE.replace(
+      'process.stdout.write("FOOM_AGENT_READY',
+      `if (args.some((arg) => arg.includes("EXIT_BEFORE_HANDOFF"))) {
+  process.stdin.setRawMode(true);
+  process.stdin.on("data", (bytes) => { if (bytes.toString() === "y") process.exit(23); });
+  process.stdin.resume();
+  process.stdout.write(${JSON.stringify(parityScreen)});
+  return;
+}
+process.stdout.write("FOOM_AGENT_READY`,
+    ) +
       `
 const conversation = "saved-" + path.basename(process.cwd());
 const req = require("node:http").request(process.env.FOOM_HOOK_URL, { method:"POST", headers:{Authorization:process.env.FOOM_TOKEN,"X-Foom-Session":process.env.FOOM_SESSION,"Content-Type":"application/json","X-Foom-Channel":process.env.FOOM_CHANNEL_lifecycle} }, res => res.resume());
@@ -129,6 +150,8 @@ else process.exit(2);
   const colorRecord = path.join(root, "agent-colors.json");
   const mcpRecord = path.join(root, "remote-mcp.json");
   const imageRecord = path.join(root, "remote-image.json");
+  const exitEndpoint = path.join(root, "exit-endpoint");
+  const exitRelease = path.join(root, "exit-release");
   await writeFile(
     path.join(remoteBin, "claude"),
     `#!${process.execPath}
@@ -137,6 +160,20 @@ const { writeFileSync, renameSync } = require('node:fs');
 const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('2.1.296 (Claude Code)'); process.exit(0); }
 if (args[0] === '--help') { console.log('--settings --mcp-config'); process.exit(0); }
+if (args.some((arg) => arg.includes('EXIT_BEFORE_HANDOFF'))) {
+  const fs = require('node:fs');
+  const release = ${JSON.stringify(exitRelease)};
+  const watcher = fs.watch(${JSON.stringify(root)}, finish);
+  fs.writeFileSync(${JSON.stringify(exitEndpoint + ".tmp")}, process.env.FOOM_REMOTE_SOCKET);
+  fs.renameSync(${JSON.stringify(exitEndpoint + ".tmp")}, ${JSON.stringify(exitEndpoint)});
+  finish();
+  function finish() {
+    if (!fs.existsSync(release)) return;
+    watcher.close();
+    process.stdout.write(${JSON.stringify(parityScreen)}, () => process.exit(24));
+  }
+  return;
+}
 (async () => {
 ${colorQueryFixture(colorRecord)}
 const env = process.env;
@@ -259,15 +296,18 @@ else {
     },
   });
   cleanup.apps.push(cleanup.apps.shift());
-  const call = async (method, params = {}) => {
-    const response = await fetch(parent.controlUrl, {
+  const request = (method, params = {}, headers = {}) =>
+    fetch(parent.controlUrl, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${parent.controlToken}`,
         "Content-Type": "application/json",
+        ...headers,
       },
       body: JSON.stringify({ version: 1, instanceId: parent.instanceId, method, params }),
     });
+  const call = async (method, params = {}, headers) => {
+    const response = await request(method, params, headers);
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.ok(body.result, JSON.stringify(body));
@@ -336,6 +376,60 @@ else {
   });
   assert.equal(unavailable.status, "failed");
   assert.equal(unavailable.reason, "agent_unavailable");
+  const detailed = { "Foom-Control-Launch-Refusals": "1" };
+  const localPath = await page.evaluate(
+    async (repository) =>
+      (await window.desktop.worktrees(repository)).find((entry) => entry.branch === "child-local")
+        .path,
+    repo,
+  );
+  const marker = path.join(localPath, ".git");
+  const backup = path.join(root, "original-worktree-marker");
+  await rename(marker, backup);
+  try {
+    // Git sees an identical checkout mapping, but the bound filesystem entry changed.
+    await writeFile(marker, await readFile(backup));
+    const args = {
+      worktreeId: localTree.resultId,
+      idempotencyKey: "replaced-checkout",
+      agent: "claude",
+    };
+    const conflict = await call("launch", args, detailed);
+    assert.equal(conflict.status, "failed");
+    assert.equal(conflict.reason, "conflict");
+    assert.equal((await call("launch", args)).reason, "launch_failed");
+    assert.deepEqual(
+      await call("operation_status", { idempotencyKey: args.idempotencyKey }, detailed),
+      conflict,
+    );
+  } finally {
+    await rename(backup, marker);
+  }
+  // Save the managed permission first. The later defaults edit permits this
+  // non-bypass flag, so the ordinary child admission check sees the conflict.
+  await evaluateSettings(page, () =>
+    window.desktop.saveSetup({ agentPermissions: { global: { codex: { level: "ask" } } } }),
+  );
+  await evaluateSettings(page, () =>
+    window.desktop.saveSetup({ agentArguments: { codex: ["--sandbox", "workspace-write"] } }),
+  );
+  const permission = {
+    worktreeId: localTree.resultId,
+    idempotencyKey: "conflicting-permission",
+    agent: "codex",
+  };
+  const forbidden = await call("launch", permission, detailed);
+  assert.equal(forbidden.status, "failed");
+  assert.equal(forbidden.reason, "forbidden");
+  assert.equal((await call("launch", permission)).reason, "launch_failed");
+  assert.deepEqual(
+    await call("operation_status", { idempotencyKey: permission.idempotencyKey }, detailed),
+    forbidden,
+  );
+  await evaluateSettings(page, () => window.desktop.saveSetup({ agentArguments: { codex: [] } }));
+  await evaluateSettings(page, () =>
+    window.desktop.saveSetup({ agentPermissions: { global: { codex: null } } }),
+  );
   await evaluateSettings(page, async () => {
     const { settings } = await window.desktop.setupState();
     await window.desktop.saveSetup({ agents: { ...settings.agents, claude: false } });
@@ -351,6 +445,73 @@ else {
     const { settings } = await window.desktop.setupState();
     await window.desktop.saveSetup({ agents: { ...settings.agents, claude: true } });
   });
+  // Register fixture literals in the hub's production redaction registry.
+  await app.evaluate(
+    (_electron, { modulePath, secrets }) => {
+      const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+      load(modulePath).addTailSecrets(secrets);
+    },
+    { modulePath: path.resolve("build/main/evaluator/terminal-tail.js"), secrets: literalSecrets },
+  );
+  let liveTail;
+  for (const [kind, worktreeId, exitCode] of [
+    ["LOCAL", localTree.resultId, 23],
+    ["REMOTE", tree.resultId, 24],
+  ]) {
+    const child = await settle("launch", {
+      worktreeId,
+      agent: "claude",
+      prompt: "EXIT_BEFORE_HANDOFF",
+      idempotencyKey: `early-${kind}`,
+    });
+    const id = child.resultId;
+    if (kind === "REMOTE") {
+      await expect.poll(() => existsSync(exitEndpoint)).toBe(true);
+      const agentSocket = await readFile(exitEndpoint, "utf8");
+      assert.ok(existsSync(agentSocket));
+      const connected = (await readFile(pids, "utf8")).trim().split("\n");
+      await writeFile(slowClose, "");
+      try {
+        process.kill(Number(connected.at(-1)), "SIGTERM");
+        await expect.poll(() => existsSync(slowCloseReached)).toBe(true);
+        await writeFile(exitRelease, "");
+        // The daemon revokes the fixture endpoint on exit. Keep SSH disconnected
+        // until that happens, before requesting any control tail.
+        await expect.poll(() => existsSync(agentSocket)).toBe(false);
+      } finally {
+        await rm(slowClose);
+        await rm(slowCloseReached, { force: true });
+      }
+    }
+    if (kind === "LOCAL") {
+      await expect
+        .poll(() => page.evaluate(async (id) => (await window.desktop.tail(id, 80)).join("\n"), id))
+        .toContain("PARITY_FINAL_SCREEN");
+      assert.notEqual((await call("session_state", { id })).state, "exited");
+      liveTail = await call("tail", { id });
+      assert.deepEqual(liveTail.lines, [
+        "PARITY_FINAL_SCREEN",
+        "[REDACTED SECRET]",
+        "[REDACTED SECRET]",
+        "Bearer [REDACTED]",
+        "[REDACTED CREDENTIAL]",
+      ]);
+      await settle("send_keys", { id, keys: ["y"], idempotencyKey: "finish-live-parity" });
+    }
+    await expect.poll(async () => (await call("session_state", { id })).exitCode).toBe(exitCode);
+    const state = await call("session_state", { id });
+    assert.equal(state.state, "exited");
+    assert.equal(state.handoff, undefined);
+    if (kind === "REMOTE") {
+      const tail = await call("tail", { id });
+      assert.equal(tail.untrusted, true);
+      assert.deepEqual(tail.lines, liveTail.lines);
+      assert.equal(tail.truncated, liveTail.truncated);
+      await assert.rejects(page.evaluate((id) => window.desktop.tail(id, 80), id));
+    }
+    await settle("close", { id, idempotencyKey: `close-early-${kind}` });
+    assert.equal((await request("tail", { id })).status, 404);
+  }
   const localChild = await settle("launch", {
     worktreeId: localTree.resultId,
     agent: "claude",
@@ -445,7 +606,9 @@ else {
   const connectedPids = (await readFile(pids, "utf8")).trim().split("\n");
   const firstSsh = Number(connectedPids.at(-1));
   process.kill(firstSsh, "SIGTERM");
-  await expect.poll(async () => (await readFile(pids, "utf8")).trim().split("\n").length).toBe(2);
+  await expect
+    .poll(async () => (await readFile(pids, "utf8")).trim().split("\n").length)
+    .toBe(connectedPids.length + 1);
   await expect
     .poll(() =>
       page.evaluate(async (id) => {

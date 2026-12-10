@@ -120,12 +120,18 @@ export interface OrchestrationHost {
   auditHandoff?(actor: Principal, report: Handoff): Promise<void>;
 }
 
+export interface ChildTail {
+  lines: string[];
+  truncated: boolean;
+}
+
 export interface Child {
   readonly worktreeId: string;
   readonly reviewer?: true;
   exited: boolean;
   takenOver: boolean;
   tailAt: number;
+  finalTail?: Promise<ChildTail | undefined>;
   readHandoff?: number;
 }
 /** Filesystem identities captured by main for this parent's repository and checkout. */

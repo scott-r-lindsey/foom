@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   controlErrorBody,
   formatControlError,
+  legacyLaunchRefusalResult,
   readControlErrorDetails,
   validControlErrorDetails,
 } from "../../../src/shared/control-errors";
@@ -79,4 +80,30 @@ it("validates review rounds, ignores free text and regenerates retry hints", () 
   expect(validControlErrorDetails({ ...busy, retryAfterMs: 1e9 })).toBe(false);
   expect(readControlErrorDetails({ ...busy, retryAfterMs: 1e9 }).retryAfterMs).toBe(1000);
   expect(formatControlError(busy)).toBe("capacity: busy. Retry after 1000 ms.");
+});
+
+it("negotiates recorded launch refusals independently of no-commits", () => {
+  const failed = {
+    action: "launch",
+    status: "failed",
+    reason: "conflict",
+    detail: "fixed",
+  };
+  const legacy = { action: "launch", status: "failed", reason: "refused" };
+  expect(legacyLaunchRefusalResult(failed, true, false)).toEqual(legacy);
+  expect(legacyLaunchRefusalResult(failed, false, true)).toEqual(failed);
+  expect(legacyLaunchRefusalResult({ ...failed, reason: "no-commits" }, false, true)).toEqual(
+    legacy,
+  );
+  const close = { ...failed, action: "close" };
+  expect(legacyLaunchRefusalResult(close)).toEqual(close);
+  const discovery = {
+    launchReasons: { "no-commits": "empty", conflict: "busy", bypass_default: "policy" },
+  };
+  expect(legacyLaunchRefusalResult(discovery, true, false)).toEqual({
+    launchReasons: { "no-commits": "empty", bypass_default: "policy" },
+  });
+  expect(legacyLaunchRefusalResult(discovery, false, true)).toEqual({
+    launchReasons: { conflict: "busy", bypass_default: "policy" },
+  });
 });

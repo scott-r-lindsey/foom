@@ -92,6 +92,7 @@ export type RemoteRequest =
       theme?: TerminalTheme;
       cursor?: TerminalCursor;
       reattach: boolean;
+      exitTailKey?: string;
       checkout?: { repository: string; path: string; identity: string };
       profile?: string;
       context?: RemoteSessionContext;
@@ -107,6 +108,7 @@ export type RemoteRequest =
       theme?: TerminalTheme;
       cursor?: TerminalCursor;
       spec: RemoteAgentSpec;
+      exitTailKey?: string;
       profile?: string;
       context?: RemoteSessionContext;
     }
@@ -126,7 +128,7 @@ export type RemoteFragment = {
 export type RemoteOpenResult = { type: "open-result"; request: number; id: string } & (
   | { state: "live"; imageOwner?: string }
   | { state: "gone" }
-  | { state: "exited"; code: number }
+  | { state: "exited"; code: number; rawExitTail?: string[] }
 );
 export type RemoteResponse =
   | RemoteInventoryResult
@@ -148,6 +150,9 @@ export type RemoteResponse =
       /** This daemon accepts optional details in orchestrator-error replies. */
       controlErrorDetails?: 1;
       controlLaunchRefusals?: 2;
+      /** The helper projects receipt reasons for the current remote client. */
+      controlLaunchRefusalReceipts?: 1;
+      exitTailRecovery?: 1;
       childPressure?: 1;
       hostFacts?: 1;
       hostPreflight?: 1;

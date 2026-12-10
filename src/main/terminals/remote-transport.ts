@@ -15,7 +15,12 @@ import {
   HOST_MANAGEMENT_TIMEOUT_MS,
   HOST_PREPARATION_TIMEOUT_MS,
 } from "../../shared/registered-hosts";
-import { LaunchFailure, ReviewChecksPending } from "../../shared/launch-failure";
+import {
+  LaunchFailure,
+  LocalLaunchRefusal,
+  ReviewChecksPending,
+} from "../../shared/launch-failure";
+import { ControlError } from "../../shared/control-validation";
 import { remoteControlResult } from "../../shared/remote-agent-protocol";
 import { ApplicationError } from "../../shared/application-errors";
 import { EventEmitter } from "node:events";
@@ -114,6 +119,7 @@ export class RemoteTransport extends EventEmitter {
   managementFailure: HostFailure = "unreachable";
   private artifactUnavailable = false;
   launchFailure: LaunchFailure | ReviewChecksPending | undefined;
+  rawExitTail: string[] | undefined;
 
   /** Only local metadata or artifact validation may select this trusted reason. */
   get failureReason(): "remote-host-unavailable" | undefined {
@@ -128,6 +134,8 @@ export class RemoteTransport extends EventEmitter {
   private opened = false;
   private childPressure = false;
   private permissionMetadata = false;
+  private readonly exitTailKey: string | undefined;
+  private exitTailRecovery = false;
   private upgrades = 0;
   private retries = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -160,6 +168,9 @@ export class RemoteTransport extends EventEmitter {
   ) {
     super();
     this.expectedVersion = expectedVersion;
+    // This invocation's secret stays in the transport and its private SSH requests.
+    if (target.agent && !target.reattach && !target.agent.spec.orchestratorOrigin)
+      this.exitTailKey = randomBytes(32).toString("hex");
     this.freshConnection =
       checkConnection || management?.type === "manage" || management?.type === "inventory";
     if (!remoteHost(target.host)) throw new Error("Invalid SSH host");
@@ -273,6 +284,7 @@ export class RemoteTransport extends EventEmitter {
       ...(this.theme?.theme ? { theme: this.theme.theme } : {}),
       ...(this.target.profile ? { profile: this.target.profile } : {}),
       ...(context ? { context } : {}),
+      ...(this.exitTailRecovery && this.exitTailKey ? { exitTailKey: this.exitTailKey } : {}),
     };
     if (agent && !this.childPressure) delete agent.childPressure;
     return agent
@@ -350,7 +362,7 @@ export class RemoteTransport extends EventEmitter {
   private retireConnection(
     connection: Connection,
     reason: "failure" | "exit" | "close" | "dispose" | "upgrade",
-    deferral?: ReviewChecksPending,
+    launchFailure?: LaunchFailure | ReviewChecksPending,
   ): void {
     if (connection.dead) return;
     // Detach synchronously, before signalling or notifying callers. Neither a
@@ -388,7 +400,7 @@ export class RemoteTransport extends EventEmitter {
       if (!connection.exited) signal("SIGTERM");
     }
     if (!this.opened && reason !== "dispose")
-      this.launchFailure ??= deferral ?? new LaunchFailure("remote_host_unreachable");
+      this.launchFailure ??= launchFailure ?? new LaunchFailure("remote_host_unreachable");
     for (const [request, id] of pending) this.emit("message", { type: "error", request, id });
     if (reason === "dispose" || reason === "upgrade" || this.closed) return;
     // Reserve one of five reconnect attempts exactly once, independently of close.
@@ -479,6 +491,7 @@ export class RemoteTransport extends EventEmitter {
     let agentPrepared = false;
     let controlErrorDetails = false;
     let controlLaunchRefusals = false;
+    let controlLaunchRefusalReceipts = false;
     let deadline = setTimeout(() => {
       this.retireConnection(connection, "failure");
     }, 120000);
@@ -556,9 +569,11 @@ export class RemoteTransport extends EventEmitter {
             }
             this.childPressure = value.childPressure === 1;
             this.permissionMetadata = value.inventoryPermissions === 1;
+            this.exitTailRecovery = value.exitTailRecovery === 1;
             this.cursorSupported = value.terminalCursor === 1;
             controlErrorDetails = value.controlErrorDetails === 1;
             controlLaunchRefusals = value.controlLaunchRefusals === 2;
+            controlLaunchRefusalReceipts = value.controlLaunchRefusalReceipts === 1;
             // This recipe stages assets from the daemon's own executable. Protocol
             // compatibility alone cannot bind those bytes to the desktop's approval.
             if (
@@ -791,7 +806,11 @@ export class RemoteTransport extends EventEmitter {
                   this.retireConnection(
                     connection,
                     "failure",
-                    error instanceof ReviewChecksPending ? error : undefined,
+                    error instanceof ReviewChecksPending
+                      ? error
+                      : error instanceof ControlError || error instanceof LocalLaunchRefusal
+                        ? new LaunchFailure("remote_host_unreachable", undefined, { cause: error })
+                        : undefined,
                   );
                 });
             } else if (value.type === "agent-ready") {
@@ -826,7 +845,13 @@ export class RemoteTransport extends EventEmitter {
               const abort = new AbortController();
               agentCalls.set(value.call, { method: value.method, abort });
               void agent
-                .call(value.method, value.params, abort.signal, controlLaunchRefusals)
+                .call(
+                  value.method,
+                  value.params,
+                  abort.signal,
+                  controlLaunchRefusals,
+                  controlLaunchRefusalReceipts,
+                )
                 .then((result) => {
                   if (abort.signal.aborted || this.closed || this.connection !== connection) return;
                   if (!remoteControlResult(result)) throw new Error("Invalid relay result");
@@ -854,6 +879,8 @@ export class RemoteTransport extends EventEmitter {
               if (value.state !== "live") {
                 // A definitive terminal outcome preserves the last displayed
                 // screen and cannot consume/restart a transport retry allowance.
+                if (value.state === "exited" && this.exitTailRecovery && this.exitTailKey)
+                  this.rawExitTail = value.rawExitTail;
                 this.kill();
                 this.emit("message", {
                   type: "exit",

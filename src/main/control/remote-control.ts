@@ -78,6 +78,7 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
     params: unknown,
     signal?: AbortSignal,
     launchRefusals = false,
+    launchRefusalReceipts = false,
   ): Promise<RemoteControlResult> => {
     const waitSignal = method === "wait_for" ? signal : undefined;
     let release: (() => void) | undefined;
@@ -110,7 +111,13 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
         return { type: "identity", alias, role: "orchestrator", capabilities };
       const result = {
         type: "orchestrator-result",
-        payload: JSON.stringify(launchRefusals ? value : legacyLaunchRefusalResult(value)),
+        // The current helper knows the individual client's opt-ins. Keep the
+        // legacy fallback on this private relay until that helper projects it.
+        payload: JSON.stringify(
+          launchRefusals && launchRefusalReceipts
+            ? value
+            : legacyLaunchRefusalResult(value, launchRefusals),
+        ),
       };
       if (!remoteControlResult(result)) throw new ControlError("capacity");
       return result;

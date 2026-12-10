@@ -135,6 +135,11 @@ follows child launches and closes, ignores routine review transitions, and
 detects stalls from idle authors and reviewers, and idle children with red checks. Continue with the
 returned attention and board cursors. The bundled manual's
 `orchestrator-playbook` covers waiting, CI observation and cleanup.
+After a lost launch reply, the orchestrator can look up the original operation
+and use its [fixed reason](../contracts/control-mutations.md#launch-failure-reasons)
+to distinguish a refusal from a temporary failure. If an owned child exits
+before reporting, its exit code and final bounded tail remain readable until
+the child is closed, including on a registered remote host.
 See [attention waits](../contracts/control-mutations.md#attention-waits-1396).
 Tracking survives restart without transferring
 authority over old children, pauses during sleep and screen lock, and stops on

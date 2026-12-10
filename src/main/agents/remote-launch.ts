@@ -133,9 +133,9 @@ export async function launchRemoteChild(
             beforeSpawn();
             authorized = true;
           },
-          call: (method, params, signal, launchRefusals) =>
+          call: (method, params, signal, launchRefusals, launchRefusalReceipts) =>
             active && bound && control.remoteCall
-              ? control.remoteCall(method, params, signal, launchRefusals)
+              ? control.remoteCall(method, params, signal, launchRefusals, launchRefusalReceipts)
               : Promise.resolve({ type: "error", error: "unavailable" }),
           ready: (value) => {
             if (!live()) return;

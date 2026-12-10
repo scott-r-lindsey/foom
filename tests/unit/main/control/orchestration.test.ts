@@ -6,6 +6,8 @@ import {
 import { vi } from "vitest";
 import { describe, expect, it } from "vitest";
 import { remoteOrchestratorControl } from "../../../../src/main/control/remote-control";
+import { ControlError } from "../../../../src/shared/control-validation";
+import { remotePublicResult } from "../../../../src/shared/remote-agent-protocol";
 import { NoCommitsError } from "../../../../src/main/workspace/worktree-outcome";
 import { ControlService } from "../../../../src/main/control/service";
 
@@ -177,6 +179,26 @@ it("projects the unborn checkout refusal for remote clients and preserves lookup
     reason: undefined,
   });
   expect(h.host.launch).not.toHaveBeenCalled();
+});
+
+it("keeps the legacy launch outcome through both generations of remote helper", async () => {
+  const h = harness();
+  const tree = await h.mutate("create_worktree", { branch: "remote-failed" });
+  const error = new LaunchFailure("remote_host_unreachable", undefined, {
+    cause: new ControlError("forbidden"),
+  });
+  h.host.launch.mockRejectedValueOnce(error);
+  const idempotencyKey = "prepared-remote-child";
+  await h.mutate("launch", { worktreeId: tree.resultId, idempotencyKey });
+  const call = remoteOrchestratorControl(h.service, () => h.actor);
+  const lookup = { idempotencyKey };
+  const old = await call("operation_status", lookup, undefined, true);
+  expect(remotePublicResult(old)).toMatchObject({ reason: "remote_host_unreachable" });
+  const current = await call("operation_status", lookup, undefined, true, true);
+  expect(remotePublicResult(current, false)).toEqual(remotePublicResult(old));
+  const optedIn = remotePublicResult(current, true);
+  expect(optedIn).toMatchObject({ status: "failed", reason: "forbidden" });
+  expect(optedIn).not.toHaveProperty("legacyLaunchReason");
 });
 
 it.each(Object.keys(launchReasons))(

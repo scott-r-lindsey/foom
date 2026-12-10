@@ -288,7 +288,7 @@ export function remotePublicResult(result: RemoteControlResult, launchRefusals =
   if (result.type === "manual") return result.value;
   if (result.type === "orchestrator-result") {
     const value: unknown = JSON.parse(result.payload);
-    return launchRefusals ? value : legacyLaunchRefusalResult(value);
+    return legacyLaunchRefusalResult(value, launchRefusals, launchRefusals);
   }
   if (result.type === "identity")
     return {

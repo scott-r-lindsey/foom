@@ -1,3 +1,4 @@
+import { isBoundedRawTail } from "./terminal-tail";
 import { agentPermissionLevel } from "./agent-permission-arguments";
 import { hostPressure } from "./host-pressure";
 import { recipeLaunch } from "./registered-host-recipes";
@@ -41,7 +42,9 @@ function hello(value: object): boolean {
     (!("inventoryPermissions" in value) || value.inventoryPermissions === 1) &&
     (!("controlErrorDetails" in value) || value.controlErrorDetails === 1) &&
     (!("controlLaunchRefusals" in value) || value.controlLaunchRefusals === 2) &&
+    (!("controlLaunchRefusalReceipts" in value) || value.controlLaunchRefusalReceipts === 1) &&
     (!("agentWaitCancel" in value) || value.agentWaitCancel === 1) &&
+    (!("exitTailRecovery" in value) || value.exitTailRecovery === 1) &&
     (!("startupTheme" in value) || value.startupTheme === 1) &&
     (!("terminalCursor" in value) || value.terminalCursor === 1) &&
     (!("originTrust" in value) || value.originTrust === 1) &&
@@ -91,6 +94,10 @@ export function sessionContext(value: unknown): boolean {
     /^[a-z][a-z0-9-]{0,63}$/u.test(value["agent"])
   );
 }
+function validExitTailKey(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
+}
+
 export function remoteRequest(value: unknown): value is RemoteRequest {
   if (!record(value)) return false;
   if (typeof value["type"] !== "string") return false;
@@ -138,7 +145,7 @@ export function remoteRequest(value: unknown): value is RemoteRequest {
       remoteControlResult(value["result"])
     );
   if (value["type"] === "agent-open") {
-    const { spec, ...open } = value;
+    const { spec, exitTailKey, ...open } = value;
     return (
       record(value) &&
       keys(value, [
@@ -148,12 +155,14 @@ export function remoteRequest(value: unknown): value is RemoteRequest {
         "cols",
         "rows",
         "spec",
+        "exitTailKey",
         "profile",
         "context",
         "dark",
         "theme",
         "cursor",
       ]) &&
+      (exitTailKey === undefined || validExitTailKey(exitTailKey)) &&
       remoteAgentSpec(spec) &&
       remoteRequest({ ...open, type: "open", reattach: false })
     );
@@ -172,12 +181,17 @@ export function remoteRequest(value: unknown): value is RemoteRequest {
         "theme",
         "cursor",
         "reattach",
+        "exitTailKey",
         "human",
         "machine",
         "trustOrigin",
         "recipe",
         "checkout",
       ]) &&
+      (value["exitTailKey"] === undefined ||
+        (value["reattach"] === true &&
+          value["human"] !== true &&
+          validExitTailKey(value["exitTailKey"]))) &&
       (value["trustOrigin"] === undefined ||
         (originSshArgs(value["trustOrigin"]) !== undefined &&
           value["human"] === true &&
@@ -348,6 +362,8 @@ export function remoteResponse(value: unknown): value is RemoteResponse {
       hostResponse({ type: "error", id: value.id, request: value.request }) &&
       "state" in value &&
       (!("imageOwner" in value) || (value.state === "live" && imageNonce(value.imageOwner))) &&
+      (!("rawExitTail" in value) ||
+        (value.state === "exited" && isBoundedRawTail(value.rawExitTail))) &&
       (((value.state === "live" || value.state === "gone") && !("code" in value)) ||
         (value.state === "exited" &&
           "code" in value &&

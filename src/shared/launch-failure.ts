@@ -29,10 +29,36 @@ export const launchRefusals = {
     "Settings › Agents default arguments contain a permission bypass. Children and reviewers refuse it. Remove it, or use a permission level.",
   pr_head_mismatch:
     "The checkout HEAD differs from the pull request head. Push the intended commits to the PR branch or reset the checkout to the PR head.",
+  forbidden: "Current orchestration policy refused the launch.",
+  pr_binding_unresolved: "Foom could not verify the checkout's binding to the pull request.",
+  pr_not_open: "The pull request is no longer open.",
+  pr_from_fork: "The pull request comes from another repository.",
+  invalid_branch: "The pull request branch could not be validated.",
+  review_worktree_changed: "The checkout changed during review preparation.",
+  host_unavailable: "The selected host is no longer available for this launch.",
+  conflict: "The checkout or session state conflicts with the launch.",
+  capacity: "The launch exceeds an orchestration limit.",
+  unavailable: "A service required for launch is unavailable.",
+  remote_review_unsupported: "This placement does not support the requested review.",
 } as const;
 
 export function isLaunchRefusal(code: unknown): code is keyof typeof launchRefusals {
   return typeof code === "string" && Object.hasOwn(launchRefusals, code);
+}
+
+/** These operation reasons were previously recorded as generic refusals. */
+export function isDetailedLaunchRefusal(
+  code: unknown,
+): code is Exclude<
+  keyof typeof launchRefusals,
+  "no-commits" | "bypass_default" | "pr_head_mismatch"
+> {
+  return (
+    isLaunchRefusal(code) &&
+    code !== "no-commits" &&
+    code !== "bypass_default" &&
+    code !== "pr_head_mismatch"
+  );
 }
 
 export type LaunchReason = keyof typeof launchReasons;
@@ -43,8 +69,9 @@ export class LaunchFailure extends Error {
   constructor(
     readonly reason: LaunchReason,
     readonly pressure?: HostPressure,
+    options?: ErrorOptions,
   ) {
-    super(launchReasons[reason]);
+    super(launchReasons[reason], options);
   }
 }
 

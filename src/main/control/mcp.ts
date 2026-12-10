@@ -6,8 +6,9 @@ import { randomUUID } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { ControlService } from "./service";
 import type { Principal } from "./types";
-import { isLaunchRefusal } from "../../shared/launch-failure";
+import { isDetailedLaunchRefusal, isLaunchRefusal } from "../../shared/launch-failure";
 import {
+  CONTROL_LAUNCH_REFUSALS_HEADER,
   CONTROL_NO_COMMITS_HEADER,
   controlErrorBody,
   legacyLaunchRefusalResult,
@@ -168,6 +169,7 @@ export class ControlMcp {
     }
     if (request["method"] === "tools/call") {
       const noCommits = headers[CONTROL_NO_COMMITS_HEADER] === "1";
+      const launchRefusals = headers[CONTROL_LAUNCH_REFUSALS_HEADER] === "1";
       requireField(typeof params["name"] === "string", "params.name");
       if (params["arguments"] !== undefined) record(params["arguments"], "params.arguments");
       // Foom does not advertise task-augmented execution. Never silently run a
@@ -193,7 +195,7 @@ export class ControlMcp {
         );
         return {
           status: 200,
-          body: mcpToolResponse(id, noCommits ? value : legacyLaunchRefusalResult(value)),
+          body: mcpToolResponse(id, legacyLaunchRefusalResult(value, noCommits, launchRefusals)),
         };
       } catch (error) {
         if (!(error instanceof ControlError) || error.code === "unauthorized") throw error;
@@ -206,7 +208,9 @@ export class ControlMcp {
           !noCommits && error.code === "no-commits" ? new ControlError("not_found") : error,
         );
         return result({
-          ...(body.reason || isLaunchRefusal(body.error) ? { structuredContent: body } : {}),
+          ...(body.reason || (isLaunchRefusal(body.error) && !isDetailedLaunchRefusal(body.error))
+            ? { structuredContent: body }
+            : {}),
           content: [
             {
               type: "text",

@@ -8,9 +8,10 @@ by client policy. Antigravity's current opt-in Foom plugin supplies MCP using
 only inherited launch credentials; other installations retain the CLI fallback.
 
 **Tools.** Every mutation takes an `idempotencyKey` (`[a-zA-Z0-9_-]{1,200}`) and
-returns the operation record. Limits and foreign targets are recorded as
-`failed`/`refused` and then rejected (`capacity`, `conflict` or `not_found`), so a
-retry with the same key returns that record. See [control error details](control-transport.md#control-error-details)
+returns the operation record. Limits and foreign targets are recorded as failed operations and then rejected
+(`capacity`, `conflict` or `not_found`), so a retry with the same key returns that record.
+Most use the reason `refused`. See [launch failure reasons](#launch-failure-reasons)
+for the negotiated launch reasons. See [control error details](control-transport.md#control-error-details)
 for actionable refusals and retry guidance.
 
 | Tool | Parameters | Result |
@@ -65,7 +66,12 @@ removal recheck it, so a replacement at the same path is refused. A human Resume
 New conversation on a child's row ends the orchestrator's ownership of that ID. Tails are rate-limited to one per child per second,
 read 80 host lines, redact with `prepareTail` (which fails closed above 128 KiB),
 then keep the requested lines and trim whole lines from the start to 16 KiB (a
-single oversized line keeps its end on a UTF-8 boundary). The HTTP adapter extends
+single oversized line keeps its end on a UTF-8 boundary). On an exit before a handoff, main retains
+that bounded, redacted tail in memory while the child remains owned and open,
+including when the remote PTY is no longer available. After an observed exit,
+the owning parent's `session_state` and explicit child waits include the numeric
+`exitCode` when available, even if the child never sent a handoff.
+The HTTP adapter extends
 the socket deadline to 65 seconds after a request body arrives, allowing the CLI's
 60-second mutation deadline and bounded `wait_for` calls.
 
@@ -197,15 +203,37 @@ and [CLI flags](console.md).
 one bounded code-only line. No remote text, host output or stderr is returned or
 logged. Ownership/grant refusals retain their existing control error semantics.
 
-Launch admission can also return the two control errors below. The failed
-operation records the same reason with fixed recovery guidance in `detail`.
-For a bypass refusal, the control error details can carry the selected provider
-ID. The HEAD mismatch error carries only the code.
+The launch operation records its outcome even if the caller disconnects before
+the reply. Look it up with `operation_status` using the original key. A refusal
+can still return its existing direct control error. Operation records carry only
+fixed reasons and fixed recovery guidance in `detail` when defined. A direct
+`bypass_default` error may also carry the selected provider ID.
+
+`Foom-Control-Launch-Refusals: 1` enables the new recorded reasons from
+`forbidden` through `remote_review_unsupported` below, including lookup,
+same-key replay and the `whoami` catalog. Without the opt-in, those receipts
+retain `refused` or the previous generic launch failure when a transport or
+provider wrapped a local refusal. A one-shot review records a nested launch
+failure on the caller's original key, including policy refusals. The direct
+response for a failed nested receipt remains `unavailable`, and the legacy
+lookup retains `refused`. The earlier named reasons and the separate `no-commits` opt-in
+preserve their existing behavior. See [transport negotiation](control-transport.md#control-error-details).
 
 | Code | Meaning |
 | --- | --- |
 | `bypass_default` | Settings › Agents default arguments contain a permission bypass. Children and reviewers refuse it. Remove it, or use a permission level. |
 | `pr_head_mismatch` | The checkout HEAD differs from the PR head. Push the intended commits to the PR branch or reset the checkout to the PR head. |
+| `forbidden` | Current orchestration policy refused the launch |
+| `pr_binding_unresolved` | Foom could not verify the checkout's PR binding |
+| `pr_not_open` | The PR is no longer open |
+| `pr_from_fork` | The PR comes from another repository |
+| `invalid_branch` | The PR branch could not be validated |
+| `review_worktree_changed` | The checkout changed during shared review preparation |
+| `host_unavailable` | The selected host is no longer available for this launch |
+| `conflict` | Checkout or session state conflicts with the launch |
+| `capacity` | The launch exceeds an orchestration limit |
+| `unavailable` | A required service is unavailable |
+| `remote_review_unsupported` | The placement does not support the requested review |
 | `host_busy` | Retryable host pressure refusal; wait and retry with a new key or choose another host |
 | `agent_disabled` | Local agent disabled in Settings |
 | `agent_unavailable` | Local agent not installed or discoverable |
@@ -225,6 +253,17 @@ ID. The HEAD mismatch error carries only the code.
 | `timed-out` | Host Git subprocess deadline exceeded |
 | `checkout-invalid` | Host checkout validation or unclassified Git failure |
 | `launch_failed` | Other local launch failure |
+
+A settled `failed` receipt permits a new key for a retry only after the
+condition clears. For `host_busy`, `host_unavailable`,
+`remote_host_unreachable`, `origin-unreachable`, `timed-out` and
+`unavailable`, verify availability first. For `conflict` and `capacity`,
+refresh checkout, session and limit state and verify that the relevant
+reservation or limit has cleared. Some limits require closing retained children
+or choosing a different checkout. Every other reason requires investigation or
+a corrected request before another launch, including all PR binding failures.
+A policy refusal such as `forbidden` or `bypass_default` is never retryable.
+An `indeterminate` receipt still requires reconciliation before any new attempt.
 
 Successful `launch` results include `placement: {kind: "local"}` or
 `placement: {kind: "remote", host: SSH_ALIAS}`, also returned by `sessions` and

@@ -56,11 +56,13 @@ vi.mock("../../../../src/main/terminals/terminal-host-log", () => ({
   flushHostExits: () => Promise.resolve(),
 }));
 vi.mock("electron", () => ({ app: mock.app, utilityProcess: mock, nativeTheme: mock.theme }));
+import { RemoteTransport } from "../../../../src/main/terminals/remote-transport";
 import { TerminalHostClient } from "../../../../src/main/terminals/terminal-host-client";
 class Child extends EventEmitter {
   postMessage = vi.fn<(message: HostRequest | "shutdown") => void>();
   kill = vi.fn();
   pid = 123;
+  rawExitTail?: string[];
   stderr = new EventEmitter();
   data(id: string, data: string, view?: string, cursorBlink?: boolean) {
     const attachment = this.postMessage.mock.calls
@@ -846,6 +848,30 @@ test.each([0, 7, -1])(
     expect(send).toHaveBeenCalledExactlyOnceWith("view", "last received screen");
   },
 );
+
+test("a recovered tail stays readable after remote transport cleanup, without another exit", async () => {
+  const remote = remoteChild();
+  // Give the remote fake its transport identity while retaining Child's mock methods.
+  Object.setPrototypeOf(RemoteTransport.prototype, Child.prototype);
+  Object.setPrototypeOf(remote, RemoteTransport.prototype);
+  mock.remote.mockReturnValue(remote);
+  const id = await client.create({
+    ...spec,
+    remote: { host: "fixture", artifact: "/fixture/foom-host" },
+  });
+  remote.emit("message", { type: "exit", id, code: 24 });
+  remote.rawExitTail = ["earlier line", "final screen\noriginal physical line"];
+  remote.emit("message", { type: "exit", id, code: 24 });
+  remote.emit("exit", 0);
+  expect(exited).toHaveBeenCalledExactlyOnceWith(id, 24);
+  await expect(client.tail(id, 1, { recover: true })).resolves.toEqual([
+    "final screen\noriginal physical line",
+  ]);
+  await expect(client.tail(id, 1)).rejects.toThrow("Terminal host unavailable");
+  await expect(client.tail(id, 0, { recover: true })).rejects.toThrow("Invalid tail length");
+  await client.kill(id);
+  await expect(client.tail(id, 1, { recover: true })).rejects.toThrow("Terminal host unavailable");
+});
 
 test("remote recipe removal settles the exit listener if the host only acknowledges removal", async () => {
   const remote = remoteChild();

@@ -67,6 +67,7 @@ export interface RemoteAgentBinding {
     params: unknown,
     signal?: AbortSignal,
     launchRefusals?: boolean,
+    launchRefusalReceipts?: boolean,
   ): Promise<RemoteControlResult>;
   hook(signal: HookSignal): void | Promise<void>;
   ready(value: RemoteAgentReady): void;

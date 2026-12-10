@@ -5,6 +5,8 @@ import { v2Provider } from "../../../../src/main/agents/providers/v2";
 import { locationId } from "../../../../src/main/control/metadata";
 import { UncertainEffect } from "../../../../src/main/workspace/worktree-outcome";
 import type { Operation } from "../../../../src/main/control/types";
+import { LaunchFailure, LocalLaunchRefusal } from "../../../../src/shared/launch-failure";
+import { legacyLaunchRefusalResult } from "../../../../src/shared/control-errors";
 import { ControlError } from "../../../../src/shared/control-validation";
 import { parseAgentManifest } from "../../../../src/shared/agent-plugin-parser";
 import pluginFixture from "../../../fixtures/agent-plugin.json";
@@ -448,3 +450,76 @@ it("refuses remote branch shorthand before creating an operation or contacting a
   ).rejects.toThrow("invalid_request");
   expect(h.host.createWorktree).not.toHaveBeenCalled();
 });
+
+it.each([
+  "forbidden",
+  "pr_binding_unresolved",
+  "host_unavailable",
+  "conflict",
+  "capacity",
+] as const)(
+  "preserves a late %s in the operation and releases the launch reservation",
+  async (code) => {
+    const h = harness();
+    const tree = await h.mutate("create_worktree", { branch: "late-failure" });
+    const launch = { worktreeId: tree.resultId, idempotencyKey: "late" };
+    const error = new ControlError(code);
+    error.message = "Unsanitized fixture /private/path";
+    h.host.launch.mockRejectedValueOnce(error);
+    await expect(h.mutate("launch", launch)).rejects.toMatchObject({ code });
+    const receipt = await h.call("operation_status", { idempotencyKey: "late" });
+    expect(receipt).toMatchObject({
+      action: "launch",
+      status: "failed",
+      reason: code,
+      resultId: null,
+    });
+    expect(JSON.stringify(receipt)).not.toContain(error.message);
+    expect(h.persist.mock.lastCall?.[0].operation).toEqual(receipt);
+    expect(await h.mutate("launch", launch)).toEqual(receipt);
+    expect(await h.mutate("launch", { worktreeId: tree.resultId })).toMatchObject({
+      status: "succeeded",
+    });
+  },
+);
+
+it.each([
+  [
+    new LaunchFailure("remote_host_unreachable", undefined, {
+      cause: new ControlError("pr_binding_unresolved"),
+    }),
+    "pr_binding_unresolved",
+    "remote_host_unreachable",
+  ],
+  [
+    new LaunchFailure("remote_host_unreachable", undefined, {
+      cause: new ControlError("not_found"),
+    }),
+    "host_unavailable",
+    "remote_host_unreachable",
+  ],
+  [
+    new LocalLaunchRefusal("agent-environment-conflict", "private environment"),
+    "forbidden",
+    "launch_failed",
+  ],
+] as const)(
+  "keeps the late refusal behind an existing launch failure",
+  async (error, reason, legacy) => {
+    const h = harness();
+    const tree = await h.mutate("create_worktree", { branch: "wrapped-refusal" });
+    h.host.launch.mockRejectedValueOnce(error);
+    const receipt = await h.mutate("launch", {
+      worktreeId: tree.resultId,
+      idempotencyKey: "wrapped",
+    });
+    expect(receipt).toMatchObject({ status: "failed", reason });
+    expect(JSON.stringify(receipt)).not.toContain(error.message);
+    const lookup = await h.call("operation_status", { idempotencyKey: "wrapped" });
+    expect(lookup).toEqual(receipt);
+    expect(legacyLaunchRefusalResult(lookup)).toMatchObject({ reason: legacy });
+    expect(legacyLaunchRefusalResult(lookup)).not.toHaveProperty("legacyLaunchReason");
+    expect(legacyLaunchRefusalResult(lookup, false, true)).toMatchObject({ reason });
+    expect(legacyLaunchRefusalResult(lookup, false, true)).not.toHaveProperty("legacyLaunchReason");
+  },
+);
