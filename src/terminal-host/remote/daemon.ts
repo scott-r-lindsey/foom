@@ -12,7 +12,7 @@ import type { TerminalSpec } from "../../shared/desktop";
 import { legacyDaemon, endLegacyDaemon } from "./legacy";
 import type { LegacyDaemon } from "./legacy";
 import { RemoteImages } from "./image-files";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { imagePng, IMAGE_TIMEOUT_MS, imagePasteRecipient } from "../../shared/image-paste";
 import {
   HOST_HANDSHAKE_TIMEOUT_MS,
@@ -84,7 +84,20 @@ export function remoteShell(shell = process.env["SHELL"], accountShell = () => u
 }
 
 type Expiry = { timer?: ReturnType<typeof setTimeout>; expired?: boolean };
-type Tombstone = { code: number; expiry: Expiry; profile?: string; rawExitTail?: string[] };
+type Tombstone = {
+  code: number;
+  expiry: Expiry;
+  profile?: string;
+  recovery?: { keyHash: Buffer; lines: string[] };
+};
+
+function hashExitTailKey(key: string): Buffer {
+  return createHash("sha256").update(key).digest();
+}
+
+function matchesExitTailKey(key: string | undefined, expected: Buffer): boolean {
+  return key !== undefined && timingSafeEqual(hashExitTailKey(key), expected);
+}
 type Session = {
   admission?: { pressure: HostPressure; release(): void };
   generation: string;
@@ -98,7 +111,7 @@ type Session = {
   imagePaste?: boolean;
   imageUpload?: Promise<unknown>;
   exited?: number;
-  ownedChild?: true;
+  exitTailKeyHash?: Buffer;
   expiry?: Expiry;
   removing?: Promise<void>;
   worktree?: string;
@@ -273,17 +286,18 @@ export function serveHost(
           const code = session.exited;
           // Capture the original lines after the parser drains. Only main has
           // the literal secrets needed to redact in the same order as a live tail.
-          let rawExitTail: string[] | undefined;
+          let recovery: Tombstone["recovery"];
           if (
             rememberExit &&
             !shuttingDown &&
             code !== undefined &&
-            session.ownedChild &&
+            session.exitTailKeyHash &&
             !session.human
           ) {
             try {
               const tail = await manager.tail(id, RECOVERED_TAIL_LINES);
-              if (isBoundedRawTail(tail)) rawExitTail = tail;
+              if (isBoundedRawTail(tail))
+                recovery = { keyHash: session.exitTailKeyHash, lines: tail };
             } catch {
               // A missing or oversized screen still leaves a definitive exit code.
             }
@@ -302,7 +316,7 @@ export function serveHost(
                 code,
                 expiry,
                 ...(session.profile ? { profile: session.profile } : {}),
-                ...(rawExitTail === undefined ? {} : { rawExitTail }),
+                ...(recovery ? { recovery } : {}),
               });
             // Map insertion order is exit/disposal order; reads never renew it.
             for (const [oldId, old] of tombstones) {
@@ -386,12 +400,12 @@ export function serveHost(
     const frames = new RemoteFrames();
     let negotiated = false;
     let permissionMetadata = false;
-    let rawExitTails = false;
+    let exitTailAuthorized = false;
     let id: string | undefined;
     let prepared:
       | {
           session: Session;
-          open: Extract<RemoteRequest, { type: "agent-open" }>;
+          open: Omit<Extract<RemoteRequest, { type: "agent-open" }>, "exitTailKey">;
           timer: ReturnType<typeof setTimeout>;
         }
       | undefined;
@@ -462,7 +476,6 @@ export function serveHost(
         }
         negotiated = true;
         permissionMetadata = message.inventoryPermissions === 1;
-        rawExitTails = message.rawExitTail === 1;
         if (message.agentWaitCancel === 1) waitCancellationSockets.add(socket);
         await send(socket, {
           type: "hello",
@@ -472,6 +485,7 @@ export function serveHost(
           controlErrorDetails: 1,
           controlLaunchRefusals: 2,
           controlLaunchRefusalReceipts: 1,
+          exitTailRecovery: 1,
           childPressure: 1,
           hostFacts: 1,
           hostPreflight: 1,
@@ -741,6 +755,7 @@ export function serveHost(
         sessions.set(id, pending.session);
         pending.session.admission?.release();
         delete pending.session.admission;
+        exitTailAuthorized = pending.session.exitTailKeyHash !== undefined;
         await opened(pending.session, id, pending.open.request);
         return;
       }
@@ -749,20 +764,29 @@ export function serveHost(
         id = message.id;
         let session = sessions.get(id);
         if (session && session.profile !== message.profile) throw new Error("Profile mismatch");
-        const recoverExitTail =
-          rawExitTails && message.type === "open" && message.reattach && !message.human;
-        if (
-          recoverExitTail &&
-          session?.ownedChild &&
-          !session.human &&
-          session.exited !== undefined
-        ) {
+        const recoveryKey =
+          message.type === "open" && message.reattach && !message.human
+            ? message.exitTailKey
+            : undefined;
+        const existingTombstone = tombstones.get(id);
+        if (message.type === "agent-open" && (session || existingTombstone))
+          throw new Error("Agent launch ID already exists");
+        if (session?.exitTailKeyHash && session.exited !== undefined) {
+          // Rebinding an exited PTY would expose its screen through ordinary tail.
+          if (!matchesExitTailKey(recoveryKey, session.exitTailKeyHash)) {
+            await send(socket, {
+              type: "open-result",
+              id,
+              request: message.request,
+              state: "exited",
+              code: session.exited,
+            });
+            return;
+          }
           session.expiry ??= scheduleExpiry(id);
           await remove(id, session, true).catch(() => undefined);
         }
         const tombstone = tombstones.get(id);
-        if (message.type === "agent-open" && (session || tombstone))
-          throw new Error("Agent launch ID already exists");
         if (
           (session?.removing && !tombstone) ||
           (!session && !tombstone && message.type === "open" && message.reattach)
@@ -778,8 +802,8 @@ export function serveHost(
             request: message.request,
             state: "exited",
             code: tombstone.code,
-            ...(recoverExitTail && tombstone.rawExitTail !== undefined
-              ? { rawExitTail: tombstone.rawExitTail }
+            ...(tombstone.recovery && matchesExitTailKey(recoveryKey, tombstone.recovery.keyHash)
+              ? { rawExitTail: tombstone.recovery.lines }
               : {}),
           });
           return;
@@ -795,8 +819,9 @@ export function serveHost(
           };
           const owned = session;
           if (message.type === "agent-open") {
-            if (rawExitTails && message.spec.orchestratorOrigin === undefined)
-              owned.ownedChild = true;
+            const { exitTailKey, ...open } = message;
+            if (exitTailKey && open.spec.orchestratorOrigin === undefined)
+              owned.exitTailKeyHash = hashExitTailKey(exitTailKey);
             if (removingWorktrees.has(message.spec.worktree))
               throw new Error("Worktree is being removed");
             if (operations.size >= MAX_PENDING_CONNECTIONS) throw new Error("Preparation limit");
@@ -909,7 +934,7 @@ export function serveHost(
             }
             prepared = {
               session: owned,
-              open: message,
+              open,
               timer: setTimeout(() => socket.destroy(), HOST_PREPARATION_TIMEOUT_MS),
             };
             await send(socket, {
@@ -1128,10 +1153,14 @@ export function serveHost(
           manager.setCursor(id, message.cursor);
         }
         session.human = message.type === "open" && message.human === true;
+        exitTailAuthorized =
+          session.exitTailKeyHash !== undefined &&
+          matchesExitTailKey(recoveryKey, session.exitTailKeyHash);
         await opened(session, id, message.request);
         return;
       }
-      if (!id || message.id !== id || sessions.get(id)?.connection !== socket)
+      const bound = id === undefined ? undefined : sessions.get(id);
+      if (!id || message.id !== id || bound?.connection !== socket)
         throw new Error("Foreign session");
       if (message.type === "agent-activate") {
         const agent = sessions.get(id)?.agent;
@@ -1154,6 +1183,11 @@ export function serveHost(
         call.resolve(message.result);
         return;
       }
+      const screenRequest =
+        message.type === "attach" || message.type === "screen" || message.type === "tail";
+      const mayReadScreen = () =>
+        bound.exited === undefined || bound.exitTailKeyHash === undefined || exitTailAuthorized;
+      if (screenRequest && !mayReadScreen()) throw new Error("Exited screen unavailable");
       let lines: string[] = [];
       let signaled: boolean | undefined;
       let screen: { title: string; cols: number; rows: number } | undefined;
@@ -1164,7 +1198,7 @@ export function serveHost(
           await manager.attach(
             message.id,
             (token, data, cursorBlink) => {
-              if (sessions.get(message.id)?.connection === socket) {
+              if (sessions.get(message.id)?.connection === socket && mayReadScreen()) {
                 const sent = send(
                   socket,
                   {
@@ -1232,6 +1266,7 @@ export function serveHost(
           }
           break;
       }
+      if (screenRequest && !mayReadScreen()) throw new Error("Exited screen unavailable");
       await send(socket, {
         type: "result",
         request: message.request,

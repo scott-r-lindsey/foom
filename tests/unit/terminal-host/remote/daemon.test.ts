@@ -436,6 +436,7 @@ test.skipIf(process.platform === "win32").each(["close", "takeover"])(
         controlErrorDetails: 1,
         controlLaunchRefusals: 2,
         controlLaunchRefusalReceipts: 1,
+        exitTailRecovery: 1,
         childPressure: 1,
         hostFacts: 1,
         hostPreflight: 1,
@@ -796,20 +797,19 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32").each([
-  {
-    lines: ["last screen", "password=fixture-secret"],
-    retained: true,
-  },
+  { lines: ["last screen", "password=fixture-secret"], retained: true },
   { lines: ["x".repeat(131_073)], retained: false },
 ])(
-  "recovers a disconnected child's bounded, profile-scoped exit tail",
+  "requires the invocation capability for a bounded remote exit tail",
   async ({ lines, retained }) => {
     await start();
     const c = await client();
     const id = "disconnected-child";
     const profile = "f".repeat(32);
-    c.send({ type: "hello", build, rawExitTail: 1 });
+    const exitTailKey = "e".repeat(64);
+    c.send({ type: "hello", build });
     await c.wait(1);
+    expect(c.messages[0]).toMatchObject({ exitTailRecovery: 1 });
     c.send({
       type: "agent-open",
       profile,
@@ -817,6 +817,7 @@ test.skipIf(process.platform === "win32").each([
       request: 1,
       cols: 80,
       rows: 24,
+      exitTailKey,
       spec: {
         agent: "claude",
         repository: "/remote/repo",
@@ -828,13 +829,12 @@ test.skipIf(process.platform === "win32").each([
     await c.wait(2);
     c.send({ type: "agent-start", id });
     await c.wait(4);
-    await disconnect(c);
-    mock.tail.mockResolvedValueOnce(lines);
-    mock.exited(id, 24);
+    expect(JSON.stringify(mock.create.mock.calls)).not.toContain(exitTailKey);
+    expect(JSON.stringify(c.messages)).not.toContain(exitTailKey);
     const base = { type: "open-result", id, request: 1, state: "exited", code: 24 };
-    const reuse = async (owner: string, optIn: boolean) => {
+    const reuse = async (owner: string, options: { exitTailKey?: string; human?: true } = {}) => {
       const retry = await client();
-      retry.send({ type: "hello", build, ...(optIn ? { rawExitTail: 1 } : { exitTail: 1 }) });
+      retry.send({ type: "hello", build });
       await retry.wait(1);
       retry.send({
         type: "open",
@@ -844,20 +844,50 @@ test.skipIf(process.platform === "win32").each([
         request: 1,
         cols: 80,
         rows: 24,
+        ...options,
       });
       return retry;
     };
-    const matching = await reuse(profile, true);
+    // A profile-only live reattach keeps its existing behavior while the PTY runs.
+    const live = retained ? await reuse(profile) : c;
+    if (live !== c) {
+      await live.wait(2);
+      expect(live.messages[1]).toMatchObject({ type: "agent-ready" });
+      await live.wait(3);
+      expect(live.messages[2]).toMatchObject({ state: "live" });
+    }
+    mock.tail.mockResolvedValueOnce(lines);
+    mock.exited(id, 24);
+    await live.wait(live === c ? 5 : 4);
+    // A same-profile peer cannot bind an exited session to get at the live PTY.
+    const impostor = await reuse(profile, { human: true });
+    await impostor.wait(2);
+    expect(impostor.messages[1]).toEqual(base);
+    const rejected = once(impostor.socket, "close");
+    impostor.send({ type: "tail", id, request: 2, lines: 80 });
+    await rejected;
+    expect(impostor.messages).toHaveLength(2);
+    expect(mock.tail).not.toHaveBeenCalled();
+    if (live === c) await disconnect(c);
+    else {
+      const rejectedRead = once(live.socket, "close");
+      live.send({ type: "tail", id, request: 2, lines: 80 });
+      await rejectedRead;
+      expect(live.messages).toHaveLength(4);
+    }
+    const matching = await reuse(profile, { exitTailKey });
     await matching.wait(2);
     expect(matching.messages[1]).toEqual(retained ? { ...base, rawExitTail: lines } : base);
     expect(mock.tail).toHaveBeenCalledExactlyOnceWith(id, 80);
     expect(mock.tail.mock.invocationCallOrder[0]).toBeLessThan(
       mock.kill.mock.invocationCallOrder[0] ?? 0,
     );
-    const legacy = await reuse(profile, false);
-    await legacy.wait(2);
-    expect(legacy.messages[1]).toEqual(base);
-    const foreign = await reuse("a".repeat(32), true);
+    for (const options of [{}, { exitTailKey: "d".repeat(64) }]) {
+      const unauthorized = await reuse(profile, options);
+      await unauthorized.wait(2);
+      expect(unauthorized.messages[1]).toEqual(base);
+    }
+    const foreign = await reuse("a".repeat(32), { exitTailKey });
     await once(foreign.socket, "close");
     expect(foreign.messages).toHaveLength(1);
   },
@@ -1698,6 +1728,7 @@ test.skipIf(process.platform === "win32")(
       controlErrorDetails: 1,
       controlLaunchRefusals: 2,
       controlLaunchRefusalReceipts: 1,
+      exitTailRecovery: 1,
       childPressure: 1,
       hostFacts: 1,
       hostPreflight: 1,
@@ -2086,6 +2117,7 @@ test.skipIf(process.platform === "win32")(
         controlErrorDetails: 1,
         controlLaunchRefusals: 2,
         controlLaunchRefusalReceipts: 1,
+        exitTailRecovery: 1,
         childPressure: 1,
         hostFacts: 1,
         hostPreflight: 1,

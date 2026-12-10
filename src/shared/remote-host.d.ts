@@ -78,7 +78,7 @@ export type RemoteRequest =
   | RemoteInventory
   | ImagePut
   | HostManagement
-  | { type: "hello"; build: string; inventoryPermissions?: 1; agentWaitCancel?: 1; rawExitTail?: 1 }
+  | { type: "hello"; build: string; inventoryPermissions?: 1; agentWaitCancel?: 1 }
   | {
       type: "open";
       machine?: MachineLaunch;
@@ -92,6 +92,7 @@ export type RemoteRequest =
       theme?: TerminalTheme;
       cursor?: TerminalCursor;
       reattach: boolean;
+      exitTailKey?: string;
       checkout?: { repository: string; path: string; identity: string };
       profile?: string;
       context?: RemoteSessionContext;
@@ -107,6 +108,7 @@ export type RemoteRequest =
       theme?: TerminalTheme;
       cursor?: TerminalCursor;
       spec: RemoteAgentSpec;
+      exitTailKey?: string;
       profile?: string;
       context?: RemoteSessionContext;
     }
@@ -150,6 +152,7 @@ export type RemoteResponse =
       controlLaunchRefusals?: 2;
       /** The helper projects receipt reasons for the current remote client. */
       controlLaunchRefusalReceipts?: 1;
+      exitTailRecovery?: 1;
       childPressure?: 1;
       hostFacts?: 1;
       hostPreflight?: 1;

@@ -513,12 +513,16 @@ Live sessions never end automatically and have no detach expiry timer (#757).
 Profile-scoped reconciliation and confirmed cleanup of foreign/untagged sessions
 follow [Hosts](hosts.md#persistent-remote-sessions-757-pr-2). Disconnected exited
 sessions dispose their PTY and headless screen and retain an exit code, profile
-tag and bounded expiry timer. For a remote child launched by a hub that requests
-`rawExitTail: 1` in its hello, the daemon retains up to 80 original headless lines
-in memory before reaping, within the fixed input length limit. The corresponding
-exited open reply can deliver those lines to an opted-in hub with the same profile
-and terminal ID. Older peers receive the exit code alone. At most 64 tombstones
-survive, oldest first, independently of the 32 live-session slots. They expire 24
+tag and bounded expiry timer. A compatible daemon advertises
+`exitTailRecovery: 1`. The hub generates a random 256-bit key per child invocation,
+sends it in the private spawn request and retains it in the transport's memory.
+The daemon keeps a hash and retains up to 80 original headless lines in memory
+before reaping, within the fixed input length limit. The exited open reply
+includes those lines only for the same profile, terminal ID and matching key.
+Peers presenting only the profile and terminal ID receive the exit code. Live
+`attach` and `tail` use the socket bound by an accepted open. Once a protected
+child exits, screen reads require a socket that proved possession of its key.
+At most 64 tombstones survive, oldest first, independently of the 32 live-session slots. They expire 24
 hours after exit/disposal starts. Queries do not renew expiry. Missing/dropped IDs
 report `gone`. The hub applies the same ordered redaction and ownership checks
 as for a live tail. Configured hub secrets stay in main. Shells and human-owned

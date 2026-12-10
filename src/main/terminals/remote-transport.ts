@@ -134,6 +134,8 @@ export class RemoteTransport extends EventEmitter {
   private opened = false;
   private childPressure = false;
   private permissionMetadata = false;
+  private readonly exitTailKey: string | undefined;
+  private exitTailRecovery = false;
   private upgrades = 0;
   private retries = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -166,6 +168,9 @@ export class RemoteTransport extends EventEmitter {
   ) {
     super();
     this.expectedVersion = expectedVersion;
+    // This invocation's secret stays in the transport and its private SSH requests.
+    if (target.agent && !target.reattach && !target.agent.spec.orchestratorOrigin)
+      this.exitTailKey = randomBytes(32).toString("hex");
     this.freshConnection =
       checkConnection || management?.type === "manage" || management?.type === "inventory";
     if (!remoteHost(target.host)) throw new Error("Invalid SSH host");
@@ -279,6 +284,7 @@ export class RemoteTransport extends EventEmitter {
       ...(this.theme?.theme ? { theme: this.theme.theme } : {}),
       ...(this.target.profile ? { profile: this.target.profile } : {}),
       ...(context ? { context } : {}),
+      ...(this.exitTailRecovery && this.exitTailKey ? { exitTailKey: this.exitTailKey } : {}),
     };
     if (agent && !this.childPressure) delete agent.childPressure;
     return agent
@@ -528,9 +534,6 @@ export class RemoteTransport extends EventEmitter {
               build: artifact.sha256,
               inventoryPermissions: 1,
               agentWaitCancel: 1,
-              ...(this.target.agent && !this.target.agent.spec.orchestratorOrigin
-                ? { rawExitTail: 1 }
-                : {}),
             });
             bytes = header;
             header = Buffer.alloc(0);
@@ -566,6 +569,7 @@ export class RemoteTransport extends EventEmitter {
             }
             this.childPressure = value.childPressure === 1;
             this.permissionMetadata = value.inventoryPermissions === 1;
+            this.exitTailRecovery = value.exitTailRecovery === 1;
             this.cursorSupported = value.terminalCursor === 1;
             controlErrorDetails = value.controlErrorDetails === 1;
             controlLaunchRefusals = value.controlLaunchRefusals === 2;
@@ -875,11 +879,7 @@ export class RemoteTransport extends EventEmitter {
               if (value.state !== "live") {
                 // A definitive terminal outcome preserves the last displayed
                 // screen and cannot consume/restart a transport retry allowance.
-                if (
-                  value.state === "exited" &&
-                  this.target.agent &&
-                  !this.target.agent.spec.orchestratorOrigin
-                )
+                if (value.state === "exited" && this.exitTailRecovery && this.exitTailKey)
                   this.rawExitTail = value.rawExitTail;
                 this.kill();
                 this.emit("message", {

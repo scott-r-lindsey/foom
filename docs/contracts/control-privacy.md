@@ -22,9 +22,11 @@ serve the retained redacted snapshot through those same checks. The snapshot is
 memory-only and belongs to the owned child invocation. Closing or replacing
 that invocation discards the hub copy. Takeover ends parent access. After a
 child exits during an SSH outage, the hub can recover the original bounded
-screen lines from the daemon's profile-scoped exit record. The daemon retains
-those lines in memory only. Main applies the live-tail pipeline in the same
-order, using configured literal secrets before heuristic redaction. Configured
+screen lines from the daemon's profile-scoped exit record using its
+per-invocation recovery key. The key stays in hub memory and private transport
+requests. The daemon retains the key hash and screen lines in memory only.
+Main applies the live-tail pipeline in the same order, using configured literal
+secrets before heuristic redaction. Configured
 secrets stay in main, and recovered lines are unavailable through renderer
 tail IPC. Only the owning parent can read the child's exit code through the
 detailed session projection.

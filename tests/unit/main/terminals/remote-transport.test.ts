@@ -942,13 +942,22 @@ async function remoteStarted(hello?: Parameters<typeof remoteAgent>[5]) {
 }
 
 test("a disconnected child delivers its final tail before the exit notification", async () => {
-  await remoteStarted();
-  expect(child.messages).toContainEqual(expect.objectContaining({ type: "hello", rawExitTail: 1 }));
+  await remoteStarted({ exitTailRecovery: 1 });
+  const launch = child.messages.find((value) => record(value) && value["type"] === "agent-open");
+  if (!record(launch) || typeof launch["exitTailKey"] !== "string")
+    throw new Error("Missing recovery capability");
+  const key = launch["exitTailKey"];
+  expect(key).toMatch(/^[a-f0-9]{64}$/u);
+  expect(JSON.stringify(launch["spec"])).not.toContain(key);
   child.emit("close");
   child = new Child();
   mock.spawn.mockReturnValue(child);
   await vi.advanceTimersByTimeAsync(1000);
-  child.greet();
+  child.header();
+  child.message({ type: "hello", build: "a".repeat(64), exitTailRecovery: 1 });
+  expect(child.messages).toContainEqual(
+    expect.objectContaining({ type: "open", exitTailKey: key }),
+  );
   const observed = vi.fn();
   transport.on("message", (message: unknown) => {
     observed(message, transport.rawExitTail);
@@ -967,22 +976,21 @@ test("a disconnected child delivers its final tail before the exit notification"
   expect(child.kill).toHaveBeenCalledWith("SIGTERM");
 });
 
-test("ignores a previously redacted exit reply from an older daemon", async () => {
+test("ignores retained screen lines from a daemon without capability support", async () => {
   await remoteStarted();
   child.emit("close");
   child = new Child();
   mock.spawn.mockReturnValue(child);
   await vi.advanceTimersByTimeAsync(1000);
   child.greet();
-  const legacyReply = {
+  child.message({
     type: "open-result",
     id: "one",
     request: requestOf(child, "open"),
     state: "exited",
     code: 24,
-    exitTail: "partially redacted text",
-  } as const;
-  child.message(legacyReply);
+    rawExitTail: ["previously unprotected text"],
+  });
   expect(events.at(-1)).toEqual({ type: "exit", id: "one", code: 24 });
   expect(transport.rawExitTail).toBeUndefined();
 });

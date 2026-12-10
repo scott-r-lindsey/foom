@@ -260,8 +260,16 @@ test("agent failures are a fixed enum and cleanup requests cannot carry commands
 
 test("negotiates bounded original screen lines on an exited open reply only", () => {
   const reply = { type: "open-result", id: "one", request: 1, state: "exited", code: 7 };
-  expect(remoteRequest({ type: "hello", build: "a".repeat(64), rawExitTail: 1 })).toBe(true);
-  expect(remoteRequest({ type: "hello", build: "a".repeat(64), rawExitTail: true })).toBe(false);
+  expect(remoteResponse({ type: "hello", build: "a".repeat(64), exitTailRecovery: 1 })).toBe(true);
+  expect(remoteResponse({ type: "hello", build: "a".repeat(64), exitTailRecovery: true })).toBe(
+    false,
+  );
+  const open = { type: "open", id: "one", request: 1, cols: 80, rows: 24, reattach: true };
+  const key = "a".repeat(64);
+  expect(remoteRequest({ ...open, exitTailKey: key })).toBe(true);
+  expect(remoteRequest({ ...open, exitTailKey: "public-profile" })).toBe(false);
+  expect(remoteRequest({ ...open, exitTailKey: key, reattach: false })).toBe(false);
+  expect(remoteRequest({ ...open, exitTailKey: key, human: true })).toBe(false);
   expect(remoteResponse({ ...reply, rawExitTail: ["line with embedded\ncontent", "last"] })).toBe(
     true,
   );
