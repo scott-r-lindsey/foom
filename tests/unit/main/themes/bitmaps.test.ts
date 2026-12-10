@@ -458,6 +458,40 @@ test("custom artwork can warn while a built-in package rejects every bitmap diag
   await expect(unreadable.loadBuiltin("sample", header)).rejects.toThrow("image-contrast");
 });
 
+test("tile-header artwork checks the global palette when only the board has an override", async () => {
+  const { directory, file } = await fixture();
+  await sharp({
+    create: { width: 1, height: 1, channels: 3, background: "#dcdcdc" },
+  })
+    .png()
+    .toFile(file);
+  const bitmaps = new ThemeBitmaps(dirname(directory), decodeThemeBitmap);
+  disposers.push(() => {
+    bitmaps.dispose();
+  });
+  const theme = parseThemeFile(
+    JSON.stringify({
+      ...interfaceThemes["eclipse-light"],
+      version: 2,
+      areas: { board: { surface: "#ffffff", muted: "#111111" } },
+      images: {
+        "tile-header": { file: "private.png", opacity: 0.6, blend: "multiply" },
+      },
+    }),
+    "theme",
+  );
+  if (theme.kind !== "theme") throw Error("fixture");
+  const result = await bitmaps.load("sample", theme);
+  expect(result.diagnostics).toEqual([
+    {
+      file: "private.png",
+      path: "$.images.tile-header",
+      severity: "warning",
+      reason: "image-contrast",
+    },
+  ]);
+});
+
 test.each([
   ["empty", "board"],
   ["tile-header", "tile-headers"],

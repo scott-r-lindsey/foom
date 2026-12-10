@@ -343,7 +343,7 @@ Transparent PNG and WebP artwork retains its alpha.
 It samples the three most prevalent alpha-weighted color buckets and reports a
 warning within ΔE 40 of a relevant attention or failure color. Empty artwork
 checks the global, board, tiles and tile-header palettes. Tile-header artwork
-uses the tiles palette when no header palette is defined. An explicit
+uses `tile-headers`, then `tiles`, then the global palette. An explicit
 decoder refusal is cached for identical bytes. For empty
 art and tile headers, the decoder retains the lightest and darkest value of
 each sRGB channel at each alpha across the source. The bitmap loader blends
