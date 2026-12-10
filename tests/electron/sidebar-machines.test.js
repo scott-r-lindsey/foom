@@ -188,7 +188,10 @@ wait();`,
       });
     }
   };
-  const capture = (name) => checkThemes((mode) => captureTheme(name, mode));
+  const capture = async (name) => {
+    if (process.env.FOOM_POLISH_SCREENSHOTS === "1")
+      await checkThemes((mode) => captureTheme(name, mode));
+  };
   await expect(page.getByRole("group", { name: "Machines" })).toHaveCount(0);
   await capture("single-machine");
   await evaluateSettings(page, () =>
@@ -836,7 +839,8 @@ wait();`,
     await expect(remoteTile.locator(".host-chip svg")).toHaveCount(1);
     await expect(remoteWorktree.locator(".host-chip svg")).toHaveCount(0);
     await checkThemes(async (mode) => {
-      if (captureName) await captureTheme(captureName, mode);
+      if (captureName && process.env.FOOM_POLISH_SCREENSHOTS === "1")
+        await captureTheme(captureName, mode);
       await expect(page.locator("html")).toHaveCSS("color-scheme", mode);
       for (const focused of [true, false]) {
         const target = focused
@@ -1010,6 +1014,7 @@ wait();`,
   await chipStates("unavailable", "unavailable-chip");
   await assertAccessible(page);
   await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Expand sidebar", exact: true })).toBeVisible();
   await capture("compact-unavailable");
   const observed = (await readFile(calls, "utf8"))
     .trim()

@@ -6,7 +6,7 @@ const { gitSync: isolatedGit } = require("../helpers/git.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { mkdir, mkdtemp, writeFile, rm } = require("node:fs/promises");
+const { mkdir, mkdtemp, rename, writeFile, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
@@ -167,7 +167,13 @@ for (const scenario of [
     await expect(input).toBeFocused();
     await evaluateSettings(
       page,
-      (showNewChildren) => window.desktop.saveSetup({ showNewChildren }),
+      (showNewChildren) =>
+        window.desktop.saveSetup({
+          showNewChildren,
+          // Child tracking continues while board polling is off. Enable it once
+          // after publishing the merge so a second toggle cannot invalidate Close.
+          ...(showNewChildren ? { showPullRequests: false } : {}),
+        }),
       showNewChildren,
     );
     const tree = await call("create_worktree", { pullRequest: 340, idempotencyKey: "adopt-tree" });
@@ -413,9 +419,11 @@ for (const scenario of [
     }
     let close;
     if (showNewChildren) {
-      await writeFile(forgeState, JSON.stringify({ pr: { state: "MERGED" }, checks: [] }));
-      // Toggle the already-enabled setting to request a fresh forge observation.
-      await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: false }));
+      await writeFile(
+        `${forgeState}.next`,
+        JSON.stringify({ pr: { state: "MERGED", headRefOid: authorHead }, checks: [] }),
+      );
+      await rename(`${forgeState}.next`, forgeState);
       await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: true }));
       await expect
         .poll(
