@@ -151,9 +151,28 @@ Settings → Forges offers Auto (the default), Native HTTPS and GitHub CLI
 per bundled GitHub host. Auto falls back to CLI after an unavailable native
 sample, subject to GitHub's rate limit and the tracker's existing output cap.
 Native HTTPS reports unavailable when the native sample fails. GitHub CLI
-uses the existing manifest lifecycle. Config manifests, GitLab, registered
+uses the existing manifest lifecycle. Config manifests and registered
 remote checkout batches, readiness, adoption and cleanup keep their CLI paths.
 See [tracking](contracts/forge-tracking.md#native-github-transport-1432).
+
+### Bundled GitLab native reads (#1457)
+
+Settings → Forges lets you add, replace or remove a GitLab personal access
+token for each exactly assigned bundled GitLab host. Use only the `read_api`
+scope. Main validates the token with one HTTPS GET to
+`/api/v4/personal_access_tokens/self` on that host and stores it under that host
+using Electron safeStorage. Secure storage must be available. Settings gets
+token presence and fixed status messages. [GitLab token API](https://docs.gitlab.com/api/personal_access_tokens/)
+and [access token scopes](https://docs.gitlab.com/security/tokens/access_token_scopes/).
+
+Unlike GitHub's borrowed `gh` login, native GitLab uses this separate token to
+avoid inheriting glab's credential, routing and refresh behavior. Auto chooses
+native HTTPS when a token is stored, and the existing glab transport otherwise.
+Native HTTPS requires a stored token. GitLab CLI always uses its own login.
+A 401 or 403 during native polling marks the stored token rejected and stops
+native reads for that host until replacement. Settings reports **Token rejected**.
+See [tracking](contracts/forge-tracking.md#native-gitlab-transport-1457) and
+[privacy](areas/privacy.md#forge-requests-1432).
 
 ## Closed format and argv
 
@@ -551,7 +570,10 @@ worktree identity, branch and bound number. Reinspect identity/branch before net
 work and before publish. Removal/replacement retires observations. Saved narrowed
 metadata remains private/atomic in a version-1 `{version, entries}` envelope in
 `control/forge.json`. Saved number bindings include manifest ID/digest and selected
-host/project. A changed provider clears the binding before a new request. Legacy
+host/project. A changed provider clears the binding before a new request.
+The bundled GitLab query's mergeability-only digest upgrade accepts the previous
+digest for the same host and project and records the new digest on the next
+save. Legacy
 array records may retain numbers only for the bundled GitHub manifest on
 `github.com`, after remote/ownership revalidation; config copies start with a fresh
 lookup. Loaded metadata stays hidden until a fresh successful sample. Unknown versions/corrupt data grant no authority and
@@ -561,10 +583,11 @@ today; they never reuse a previously green check result. Stop all work on shutdo
 Shared disclosure:
 
 > Foom uses your existing forge login to read pull request, merge request and
-> check status. With native GitHub tracking, Foom sends repository, branch and
-> pull request identifiers directly to GitHub over HTTPS and keeps the borrowed
-> login token in memory during the session. Other forge reads use the selected
-> CLI. Foom makes read-only requests and sends no terminal content.
+> check status. With native tracking, Foom sends repository, branch and pull or
+> merge request identifiers directly to the assigned GitHub or GitLab API over
+> HTTPS. Foom keeps the borrowed login token in memory during the session. Other
+> forge reads use the selected CLI. Foom makes read-only requests and sends no
+> terminal content.
 
 Queries and validated remote IDs/SHA may also be sent as read-only request data;
 no local worktree paths, prompts, model output, diffs, titles or terminal bytes are

@@ -77,3 +77,23 @@ test("each window subscribes to its own views and cannot request the other windo
     }),
   ).rejects.toThrow("foom-error:operation-failed");
 });
+
+test("GitLab token status is available only to Settings for an assigned host", async () => {
+  const settings = mock.settingsStore.get();
+  vi.spyOn(mock.settingsStore, "get").mockReturnValue({
+    ...settings,
+    forgeHosts: { "gitlab.com": "gitlab" },
+  });
+  await start();
+  await invokeWindow(0, "settings:open", "forges");
+  await expect(invokeWindow(1, "gitlab-token:state", "gitlab.com")).resolves.toEqual({
+    present: false,
+    rejected: false,
+  });
+  await expect(invokeWindow(0, "gitlab-token:state", "gitlab.com")).rejects.toThrow(
+    "foom-error:operation-failed",
+  );
+  await expect(invokeWindow(1, "gitlab-token:state", "unassigned.example")).rejects.toThrow(
+    "foom-error:operation-failed",
+  );
+});

@@ -89,7 +89,7 @@ wait authority over those children.
 
 Board and child observations share one tracker. Repository polls use one bounded
 GraphQL request with branch variables and validated numeric PR aliases. Both
-bundled GitHub transports use the same batch plan and result validators.
+native and CLI transports for each bundled forge use the same batch plan and result validators.
 Discovery requires one open same-repository head and excludes the repository’s
 reported default branch. Bound PRs retain CLOSED/MERGED observations. The query
 returns title (plain text), head, state and at most 100 check contexts per sampled
@@ -114,7 +114,7 @@ to 1,000 checkouts and command output to 256 KiB.
 Settings → General → Show pull requests and checks defaults from the first
 selected enabled forge CLI auth preflight (`gh auth status --hostname github.com`
 for the default assignment). The shared disclosure covers the existing login,
-direct HTTPS requests for native GitHub tracking, CLI reads and the metadata sent. Disabling it hides board observations and
+direct HTTPS requests for native GitHub and GitLab tracking, CLI reads and the metadata sent. Disabling it hides board observations and
 stops non-orchestrator polling; orchestrator metadata and `wait_for` remain active.
 
 A private, atomically written version-1 `control/forge.json` envelope stores checkout identity, branch,
@@ -123,7 +123,7 @@ restart, parent exit and a new orchestrator generation; saved data grants no
 capabilities and remains absent from public metadata until ownership and the forge
 result have been checked again. Local worktree paths and identities never enter
 MCP results. Forge requests use the existing login and send the identifiers used
-for read-only status requests. The borrowed GitHub token stays in memory and
+for read-only status requests. The borrowed forge token stays in memory and
 terminal/model output plays no part in discovering PRs.
 
 Startup checks existing observations without provisioning the cache directory.
@@ -235,6 +235,9 @@ and actual branch; lookup/batch matching uses the resolved PR branch and number.
 Binding requires an open same-repository resolve plus validated lookup before
 launch. Provider/remote invalidation retires this binding like other observations.
 The private forge envelope retains the resolved branch for restart validation.
+The explicitly compatible bundled GitLab mergeability-query upgrade preserves
+the saved MR number and resolved branch for the same host and project. Fresh
+ownership, checkout and MR validation still gate publication.
 
 ## Decision subjects (#1297)
 
@@ -279,7 +282,12 @@ Retry-After and rate-limit reset headers defer the next native request on that
 host. A secondary limit without a deadline defers requests by at least one
 minute. Auto skips CLI fallback while the limit is active. Scheduling retains
 the existing adaptive cadence and unavailable backoff. A 401 or 403 discards
-the borrowed login. Raw error bodies are reduced to fixed local states.
+the borrowed login. Raw error bodies are reduced to fixed local states. Both
+native transports reject responses that contain the borrowed bearer token in
+any string field after display text normalization. Auto reports a reflected
+credential as unavailable for that poll. While main holds a borrowed
+credential, it applies the same check to CLI responses and results for that
+host before publication or persistence.
 See [GitHub's request guidance](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)
 and [Foom's request disclosure](../areas/privacy.md#forge-requests-1432).
 
@@ -301,3 +309,40 @@ subprocess CPU, and live checkout inspection.
 
 The native start borrowed the token on the first poll. The other 29 polls
 started no CLI process.
+
+## Native GitLab transport (#1457)
+
+Auto uses native HTTPS for bundled GitLab batches and numeric decision
+subjects when the exact assigned host has a stored token. Without a stored
+token Auto uses glab. Native HTTPS requires a stored token. GitLab CLI always
+uses its own login, and single-PR adoption and cleanup use the CLI lifecycle.
+GitLab uses a user-entered token so glab configuration and login behavior
+cannot affect native authentication or routing. GitHub continues to borrow
+the `gh` login.
+
+Main validates a personal access token scoped only to `read_api` with one GET
+to `/api/v4/personal_access_tokens/self` at the exact assigned host, then
+stores it encrypted with safeStorage. Main decrypts it as needed and holds
+no plaintext cache. Sleep, screen lock and shutdown abort in-flight reads.
+An HTTP 401 or 403 during polling marks the token rejected in the profile and
+blocks further native reads for that host until replacement.
+
+The bounded project batch POSTs to `/api/graphql`. Project and branch names
+are JSON variables. The batch selects MR head, state, mergeability and the
+head pipeline's status and SHA. The shared interpreter publishes the same
+validated fields and head-pipeline conclusion as the CLI. Mergeability stays
+separate from the pipeline conclusion.
+
+Numeric decision subjects use conditional GETs at
+`/api/v4/projects/<encoded-project>/merge_requests/<iid>`. Main sends an ETag
+for the same endpoint and credential and reuses the bounded response on 304.
+Each lookup retains the shared identity, head and state recheck. GraphQL POST
+has no conditional-read contract.
+
+GitLab shares GitHub's verified TLS, redirect refusal, ten-second deadline,
+256 KiB response limit and credential-reflection guard. Reflected credentials
+make the poll unavailable. CLI results for the same host are checked against
+the stored credential in main. Rate limits defer native reads per host.
+Tracking retains serial batching, overflow handling, adaptive cadence and
+backoff. See [GitLab rate-limit headers](https://docs.gitlab.com/administration/settings/user_and_ip_rate_limits/)
+and [Foom's request disclosure](../areas/privacy.md#forge-requests-1432).

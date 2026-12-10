@@ -120,3 +120,11 @@ test("persists forge preferences through config attachment and restart, with wri
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("GitLab transport choices are bounded profile settings", () => {
+  const gitlabTransports = { "gitlab.com": "native", "gitlab.example": "cli" };
+  expect(DEFAULT_SETTINGS.gitlabTransports).toEqual({});
+  expect(parseSettingsPatch({ gitlabTransports })).toEqual({ gitlabTransports });
+  expect(() => parseConfigSettings({ gitlabTransports })).toThrow();
+  expect(() => parseSettingsPatch({ gitlabTransports: { "gitlab.com": "other" } })).toThrow();
+});

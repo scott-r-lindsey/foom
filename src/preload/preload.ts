@@ -937,6 +937,7 @@ const validSettings: Validator<Settings> = shape({
   forges: dictionary(boolean),
   forgeHosts: dictionary(text),
   githubTransports: dictionary(literal("auto", "native", "cli")),
+  gitlabTransports: dictionary(literal("auto", "native", "cli")),
   agents: dictionary(boolean),
   agentArguments: dictionary(array(text)),
   agentPermissions: either(
@@ -1793,9 +1794,16 @@ function readinessReport(value: unknown): value is ReadinessReport {
           entry["host"],
         ) &&
         typeof entry["status"] === "string" &&
-        ["ready", "not-installed", "not-signed-in", "unavailable", "unassigned"].includes(
-          entry["status"],
-        ),
+        [
+          "ready",
+          "not-installed",
+          "not-signed-in",
+          "token-required",
+          "token-rejected",
+          "storage-unavailable",
+          "unavailable",
+          "unassigned",
+        ].includes(entry["status"]),
     )
   );
 }
@@ -2750,6 +2758,26 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
     if (!validSetupState(clean)) throw new Error("Invalid setup response");
     return clean;
   },
+  gitLabTokenState: (host) =>
+    reply("gitlab-token:state", shape({ present: boolean, rejected: boolean }), host),
+  saveGitLabToken: (host, token) =>
+    reply(
+      "gitlab-token:save",
+      literal(
+        "success",
+        "invalid",
+        "host-validation-failed",
+        "token-rejected",
+        "insufficient-scope",
+        "access-denied",
+        "unreachable",
+        "server-error",
+        "storage-unavailable",
+      ),
+      host,
+      token,
+    ),
+  removeGitLabToken: (host) => invokeVoid("gitlab-token:remove", host),
   environmentState: () => reply("environment:state", validEnvironmentState),
   saveEnvironment: (change) => reply("environment:save", validEnvironmentState, change),
   removeEnvironment: (scope, name, revision) =>
@@ -2915,6 +2943,9 @@ if (settingsPreload) {
     "codeSuggestions",
     "scanCode",
     "editRepositories",
+    "gitLabTokenState",
+    "saveGitLabToken",
+    "removeGitLabToken",
     "environmentState",
     "saveEnvironment",
     "removeEnvironment",
@@ -2954,6 +2985,9 @@ if (settingsPreload) {
     "listTerminalFonts",
     "listThemes",
     "openThemesFolder",
+    "gitLabTokenState",
+    "saveGitLabToken",
+    "removeGitLabToken",
     "environmentState",
     "saveEnvironment",
     "removeEnvironment",

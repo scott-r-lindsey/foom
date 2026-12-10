@@ -317,10 +317,10 @@ export function PreflightSections({
         </label>
         <p>
           Foom uses your existing forge login to read pull request, merge request and check status.
-          With native GitHub tracking, Foom sends repository, branch and pull request identifiers
-          directly to GitHub over HTTPS and keeps the borrowed login token in memory during the
-          session. Other forge reads use the selected CLI. Foom makes read-only requests and sends
-          no terminal content.
+          With native tracking, Foom sends repository, branch and pull or merge request identifiers
+          directly to the assigned GitHub or GitLab API over HTTPS. Foom keeps the borrowed login
+          token in memory during the session. Other forge reads use the selected CLI. Foom makes
+          read-only requests and sends no terminal content.
         </p>
         <label className="check">
           <input

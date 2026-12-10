@@ -1,17 +1,25 @@
+import { SettingsStore } from "../../../../src/main/setup/settings";
 import { createServer, request } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { readFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
-import { GitHubHttps } from "../../../../src/main/control/forge-github-https";
+import { ForgeHttps } from "../../../../src/main/control/forge-https";
+import { atomicPrivate, privateDirectory } from "../../../../src/node-common/private-files";
+import { GitLabTokens } from "../../../../src/main/control/forge-gitlab-tokens";
+import { ForgeTracking } from "../../../../src/main/control/forge-tracking";
 import { ForgeRuntime } from "../../../../src/main/control/forge-runtime";
-import { FORGE_OUTPUT_LIMIT } from "../../../../src/main/control/forge-execution";
+import {
+  FORGE_OUTPUT_LIMIT,
+  ForgeOutputLimitError,
+} from "../../../../src/main/control/forge-execution";
 import { forgeValue } from "../../../../src/main/control/forge-mapping";
 import type { Settings } from "../../../../src/shared/setup";
 
 const secret = "fixture_" + "x".repeat(30);
+const reflectedTitle = `${secret.slice(0, 8)}\u200b${secret.slice(8, 16)}\u0000${secret.slice(16)}`;
 const host = "github.com";
 const repo = "https://github.com/o/r";
 const head = "a".repeat(40);
@@ -41,7 +49,7 @@ async function server(reply: (req: IncomingMessage, res: ServerResponse) => void
   const address = https.address();
   if (address === null || typeof address === "string") throw new Error("Missing fixture address");
   const requests: { host: string; path: string; tls: boolean | undefined }[] = [];
-  const client = new GitHubHttps((url, options, callback) => {
+  const client = new ForgeHttps((url, options, callback) => {
     requests.push({
       host: new URL(String(url)).hostname,
       path: new URL(String(url)).pathname,
@@ -87,7 +95,7 @@ it.each([
   `${"a".repeat(64)}.ghe.com`,
 ])("refuses %s before sending a native request", async (host) => {
   const send = vi.fn();
-  const client = new GitHubHttps(send);
+  const client = new ForgeHttps(send);
   await expect(
     client.read(host, secret, "graphql", "{}", new AbortController().signal, vi.fn()),
   ).rejects.toThrow("Forge unavailable");
@@ -432,6 +440,7 @@ esac
               },
             }
           : repository.p1;
+        if (behavior.reflectTitle) bound.title = reflectedTitle;
         if (behavior.draft) {
           Object.assign(bound, {
             foomIsDraft: true,
@@ -470,6 +479,7 @@ esac
     pinned: false,
     exhausted: false,
     draft: false,
+    reflectTitle: false,
   };
   const current: Pick<Settings, "forges" | "forgeHosts" | "githubTransports"> = {
     forges: { github: true },
@@ -510,6 +520,33 @@ esac
     validate,
   };
 }
+
+it.skipIf(process.platform === "win32")(
+  "blocks GitHub Auto fallback after reflection and rejects later CLI reflections",
+  async () => {
+    const f = await fixture();
+    f.current.githubTransports = {};
+    f.behavior.reflectTitle = true;
+    const provider = await f.provider();
+    expect(await provider?.batch?.(matches)).toBeUndefined();
+    expect(f.queries).toHaveLength(1);
+    expect(await f.callList()).toEqual(["auth token --hostname github.com"]);
+
+    f.behavior.status = 502;
+    const reflectedRows = structuredClone(rows);
+    reflectedRows.data.repository.p1.title = reflectedTitle;
+    f.environment["FIXTURE_ROWS"] = JSON.stringify(reflectedRows);
+    expect(await provider?.batch?.(matches)).toBeUndefined();
+    expect(await f.callList()).toEqual([
+      "auth token --hostname github.com",
+      "auth status --hostname github.com",
+      "api graphql",
+    ]);
+
+    f.environment["FIXTURE_ROWS"] = JSON.stringify(rows);
+    expect((await provider?.batch?.(matches))?.size).toBe(2);
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "borrows the fixture CLI login once and publishes validated batched observations",
@@ -742,5 +779,728 @@ it.skipIf(process.platform === "win32")(
     }
     expect(results.map(({ ghStarts }) => ghStarts)).toEqual([60, 1]);
     console.info(JSON.stringify(results));
+  },
+);
+
+const gitlabHost = "gitlab.fixture.example";
+const gitlabProject = "group/subgroup/project";
+const gitlabPath = "projects/group%2Fsubgroup%2Fproject/merge_requests/7";
+
+it("uses GitLab's exact HTTPS endpoints and revalidates REST ETags", async () => {
+  const seen: unknown[] = [];
+  const { client, requests } = await server((req, res) => {
+    seen.push([req.method, req.headers["if-none-match"], req.headers.authorization]);
+    if (req.headers["if-none-match"] === '"mr"') res.writeHead(304).end();
+    else res.writeHead(200, { ETag: '"mr"' }).end('{"iid":7}');
+  });
+  const signal = new AbortController().signal;
+  for (const [host, path, payload] of [
+    [gitlabHost, gitlabPath, undefined],
+    [gitlabHost, gitlabPath, undefined],
+    ["gitlab.com", "graphql", "{}"],
+    ["gitlab.com", "graphql", "{}"],
+  ] as const) {
+    expect(await client.read(host, secret, path, payload, signal, vi.fn(), "gitlab")).toEqual({
+      code: 0,
+      stdout: '{"iid":7}',
+      stderr: "",
+    });
+  }
+  expect(requests).toEqual([
+    { host: gitlabHost, path: `/api/v4/${gitlabPath}`, tls: true },
+    { host: gitlabHost, path: `/api/v4/${gitlabPath}`, tls: true },
+    { host: "gitlab.com", path: "/api/graphql", tls: true },
+    { host: "gitlab.com", path: "/api/graphql", tls: true },
+  ]);
+  expect(seen).toEqual([
+    ["GET", undefined, `Bearer ${secret}`],
+    ["GET", '"mr"', `Bearer ${secret}`],
+    ["POST", undefined, `Bearer ${secret}`],
+    ["POST", undefined, `Bearer ${secret}`],
+  ]);
+  for (const [host, path, payload] of [
+    ["127.1", "graphql", "{}"],
+    [gitlabHost, "graphql", undefined],
+    [gitlabHost, gitlabPath, "{}"],
+    [gitlabHost, "projects/%2E%2E%2Fescape/merge_requests/7", undefined],
+    [gitlabHost, "projects/%xx/merge_requests/7", undefined],
+  ] as const)
+    await expect(
+      client.read(host, secret, path, payload, signal, vi.fn(), "gitlab"),
+    ).rejects.toThrow("Forge unavailable");
+  expect(requests).toHaveLength(4);
+});
+
+it("bounds GitLab reads and refuses redirects, invalid credentials and reflected tokens", async () => {
+  let reply: (res: ServerResponse) => void = (res) => {
+    res.writeHead(302, { Location: "https://unassigned.invalid/api/graphql" }).end();
+  };
+  const { client, requests } = await server((_req, res) => {
+    reply(res);
+  });
+  const onStatus = vi.fn();
+  const read = (signal = new AbortController().signal) =>
+    client.read(gitlabHost, secret, "graphql", "{}", signal, onStatus, "gitlab");
+  await expect(read()).rejects.toThrow("Forge unavailable");
+  expect(requests).toHaveLength(1);
+  for (const status of [401, 403]) {
+    reply = (res) => {
+      res.writeHead(status).end(secret);
+    };
+    await expect(read()).rejects.toThrow("Forge unauthenticated");
+    expect(onStatus).toHaveBeenLastCalledWith(status, 0);
+  }
+  reply = (res) => {
+    res.end(`{"data":"\\u0066${secret.slice(1)}"}`);
+  };
+  await expect(read()).rejects.toThrow("Forge unavailable");
+  reply = (res) => {
+    res.end("x".repeat(FORGE_OUTPUT_LIMIT + 1));
+  };
+  await expect(read()).rejects.toThrow(ForgeOutputLimitError);
+  const reset = Math.ceil(Date.now() / 1000) + 120;
+  reply = (res) => {
+    res.writeHead(429, { "RateLimit-Remaining": 0, "RateLimit-Reset": reset }).end(secret);
+  };
+  await expect(read()).rejects.toThrow("Forge unavailable");
+  expect(onStatus).toHaveBeenLastCalledWith(429, reset * 1000);
+  reply = (res) => {
+    res.writeHead(200).write("{");
+  };
+  await expect(read(AbortSignal.timeout(250))).rejects.toThrow(/Forge (?:cancelled|unavailable)/u);
+});
+
+async function gitlabFixture(initial = true) {
+  const root = await mkdtemp(join(tmpdir(), "foom-native-gitlab-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const calls = join(root, "calls");
+  const cliGate = join(root, "cli-ready");
+  await writeFile(calls, "");
+  const renewedToken = "renewed_" + "y".repeat(30);
+  const newHost = "alternate.fixture.example";
+  let secure = true;
+  const cipher = {
+    supported: () => true,
+    available: () => secure,
+    encrypt: (value: string) => Buffer.from(value).reverse(),
+    decrypt: vi.fn((value: Buffer) => Buffer.from(value).reverse().toString()),
+  };
+  const store = await GitLabTokens.open(root, cipher);
+  if (initial) await store.set(gitlabHost, secret, () => undefined);
+  await writeFile(
+    join(root, "glab"),
+    `#!/bin/sh
+if [ "$2" = graphql ]; then
+  printf '%s\n' 'api graphql' >> "$FIXTURE_CALLS"
+else
+  printf '%s\n' "$*" >> "$FIXTURE_CALLS"
+fi
+case "$*" in
+  "auth status --hostname "*) exit 0 ;;
+  "api graphql "*)
+    if [ -n "$FIXTURE_CLI_GATE" ]; then
+      until [ -f "$FIXTURE_CLI_GATE" ]; do /bin/sleep 0.01; done
+    fi
+    printf '%s' "$FIXTURE_ROWS"
+    ;;
+  *) exit 8 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+
+  const id = "gid://gitlab/Project/12";
+  const project = { id, fullPath: gitlabProject };
+  const row = {
+    iid: "7",
+    title: "Fixture",
+    sourceBranch: "feature/a",
+    diffHeadSha: head,
+    state: "opened",
+    mergeable: true,
+    sourceProject: project,
+    targetProject: project,
+    headPipeline: { sha: head, status: "SUCCESS" },
+  };
+  const rows = {
+    data: {
+      project: {
+        id,
+        repository: { rootRef: "main" },
+        p0: { pageInfo: { hasNextPage: false }, nodes: [row] },
+        p1: { ...row, iid: "8", sourceBranch: "feature/b" },
+      },
+    },
+  };
+  const rest = {
+    iid: 7,
+    title: row.title,
+    web_url: `https://${gitlabHost}/${gitlabProject}/-/merge_requests/7`,
+    source_branch: row.sourceBranch,
+    sha: head,
+    state: row.state,
+    source_project_id: 12,
+    target_project_id: 12,
+    project_id: 12,
+    head_pipeline: { sha: head, status: "success" },
+  };
+  const behavior = {
+    status: 200,
+    remaining: false,
+    slow: false,
+    closed: false,
+    reflectTitle: false,
+  };
+  const requests: unknown[] = [];
+  const authorization: (string | undefined)[] = [];
+  const validation = {
+    status: 200,
+    scopes: ["read_api"],
+    active: true,
+    revoked: false,
+    disconnect: false,
+    html: false,
+  };
+  const { client, requests: routed } = await server((req, res) => {
+    authorization.push(req.headers.authorization);
+    if (![`Bearer ${secret}`, `Bearer ${renewedToken}`].includes(req.headers.authorization ?? "")) {
+      res.writeHead(401).end();
+      return;
+    }
+    if (req.url === "/api/v4/personal_access_tokens/self") {
+      if (validation.disconnect) {
+        req.socket.destroy();
+        return;
+      }
+      res
+        .writeHead(validation.status)
+        .end(validation.html ? "<html>Sign in</html>" : JSON.stringify(validation));
+      return;
+    }
+    if (req.method === "GET") {
+      requests.push({ path: req.url, etag: req.headers["if-none-match"] });
+      if (req.headers["if-none-match"] === '"mr"') res.writeHead(304).end();
+      else res.writeHead(200, { ETag: '"mr"' }).end(JSON.stringify(rest));
+      return;
+    }
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      const query: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      requests.push(query);
+      if (behavior.remaining) res.setHeader("RateLimit-Remaining", "0");
+      res.writeHead(behavior.status);
+      if (behavior.slow) res.write("{");
+      else if (behavior.closed || behavior.reflectTitle)
+        res.end(
+          JSON.stringify({
+            data: {
+              project: {
+                ...rows.data.project,
+                ...(behavior.closed ? { p0: { ...row, state: "closed" } } : {}),
+                ...(behavior.reflectTitle
+                  ? { p1: { ...rows.data.project.p1, title: reflectedTitle } }
+                  : {}),
+              },
+            },
+          }),
+        );
+      else res.end(JSON.stringify(rows));
+    });
+  });
+  const settings: Pick<Settings, "forges" | "forgeHosts" | "gitlabTransports"> = {
+    forges: { gitlab: true },
+    forgeHosts: { [gitlabHost]: "gitlab", [newHost]: "gitlab" },
+    gitlabTransports: {},
+  };
+  const environment = {
+    FIXTURE_CALLS: calls,
+    FIXTURE_ROWS: JSON.stringify(rows),
+    FIXTURE_CLI_GATE: "",
+  };
+  const runtime = new ForgeRuntime(
+    () => settings,
+    () => Promise.resolve(root),
+    { environment, timeoutMs: 1500 },
+    client,
+    () => store,
+  );
+  cleanup.push(() => runtime.close());
+  const provider = (target = gitlabHost) =>
+    runtime.provider(`https://${target}/${gitlabProject}.git`, () =>
+      Promise.resolve({
+        identity: "fixture",
+        tracking: true,
+        validate: () => Promise.resolve(),
+      }),
+    );
+  const callList = async () =>
+    (await readFile(calls, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => line.trimEnd());
+  const matches = [{ branch: "feature/a" }, { branch: "feature/b", number: 8 }];
+  return {
+    runtime,
+    provider,
+    settings,
+    matches,
+    requests,
+    routed,
+    behavior,
+    validation,
+    callList,
+    authorization,
+    root,
+    renewedToken,
+    newHost,
+    cipher,
+    store,
+    async delayCli() {
+      environment.FIXTURE_CLI_GATE = cliGate;
+      await rm(cliGate, { force: true });
+    },
+    releaseCli: () => writeFile(cliGate, ""),
+    setStorage(available: boolean) {
+      secure = available;
+    },
+    setCliTitle(title: string) {
+      const output = structuredClone(rows);
+      output.data.project.p1.title = title;
+      environment.FIXTURE_ROWS = JSON.stringify(output);
+    },
+  };
+}
+
+it.skipIf(process.platform === "win32")(
+  "batches GitLab discovery and bound MRs without spawning glab",
+  async () => {
+    const f = await gitlabFixture();
+    const provider = await f.provider();
+    const observed = await provider?.batch?.(f.matches);
+    expect(observed?.get("feature/a")).toMatchObject({
+      number: 7,
+      headSha: head,
+      requiredChecks: "unknown",
+    });
+    expect(observed?.get("feature/b")).toMatchObject({
+      number: 8,
+      headSha: head,
+      requiredChecks: "success",
+      checksMeaning: "head-pipeline",
+    });
+    expect(f.requests).toHaveLength(1);
+    expect(f.requests[0]).toMatchObject({ variables: { project: gitlabProject, b0: "feature/a" } });
+    expect(forgeValue(f.requests[0], ["query"])).toMatch(
+      /p0: mergeRequests[\s\S]+mergeable[\s\S]+p1: mergeRequest[\s\S]+headPipeline/u,
+    );
+    expect(await provider?.batch?.(f.matches)).toEqual(observed);
+
+    expect(await provider?.lookupNumber?.(7)).toMatchObject({
+      number: 7,
+      requiredChecks: "success",
+    });
+    expect(f.requests.slice(2)).toEqual([
+      { path: `/api/v4/${gitlabPath}`, etag: undefined },
+      ...Array.from({ length: 3 }, () => ({ path: `/api/v4/${gitlabPath}`, etag: '"mr"' })),
+    ]);
+    expect(await f.callList()).toEqual([""]);
+    expect(new Set(f.authorization)).toEqual(new Set([`Bearer ${secret}`]));
+    expect(JSON.stringify(observed)).not.toContain(secret);
+  },
+);
+
+it.skipIf(process.platform === "win32").each(["same project", "another project"])(
+  "migrates an explicit closed GitLab review binding only for the same route (%s)",
+  async (scope) => {
+    const f = await gitlabFixture();
+    const remote = `https://${gitlabHost}/${gitlabProject}.git`;
+    const directory = await privateDirectory(f.root);
+    const checkout = {
+      repository: join(f.root, "repo"),
+      path: join(f.root, "review"),
+      identity: "registered-review",
+      branch: "review-checkout",
+    };
+    for (const path of [checkout.repository, checkout.path])
+      await mkdir(join(path, ".git"), { recursive: true });
+    const oldBinding = JSON.stringify([
+      "gitlab",
+      "4a9367675596445af47426677f5b939c751b00662eaf8e308c7af8815bb12fdc",
+      { host: gitlabHost, project: scope === "same project" ? gitlabProject : "another/project" },
+    ]);
+    await atomicPrivate(directory, "forge.json", {
+      version: 1,
+      entries: [
+        {
+          ...checkout,
+          remote,
+          binding: oldBinding,
+          number: 7,
+          prBranch: "feature/a",
+          pr: { number: 7, headSha: head, state: "OPEN", requiredChecks: "pending" },
+        },
+      ],
+    });
+    const inspect = vi.fn(() => Promise.resolve(remote));
+    const tracker = new ForgeTracking(directory, inspect, vi.fn(), f.runtime.provider);
+    cleanup.push(() => tracker.close());
+    f.behavior.closed = true;
+    await tracker.load();
+    expect(tracker.read(checkout.repository, checkout.path)).toBeUndefined();
+    await tracker.poll();
+    const request = tracker.read(checkout.repository, checkout.path);
+    if (scope === "another project") {
+      expect(request).toBeUndefined();
+      expect(forgeValue(f.requests[0], ["variables", "b0"])).toBe(checkout.branch);
+      return;
+    }
+    expect(request).toMatchObject({ number: 7, state: "CLOSED" });
+    expect(inspect).toHaveBeenCalledWith(expect.objectContaining(checkout), true);
+    expect(forgeValue(f.requests[0], ["query"])).toContain('p0: mergeRequest(iid: "7")');
+    const saved: unknown = JSON.parse(await readFile(join(directory, "forge.json"), "utf8"));
+    expect(forgeValue(saved, ["entries", 0])).toMatchObject({
+      ...checkout,
+      prBranch: "feature/a",
+      number: 7,
+      binding: (await f.provider())?.binding,
+    });
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "stores, replaces and removes a read_api token over the fixed validation endpoint",
+  async () => {
+    const f = await gitlabFixture(false);
+    const allow = () => true;
+    const save = (token: string) => f.runtime.saveGitLabToken(gitlabHost, token, allow);
+    expect(f.runtime.gitLabTokenState(gitlabHost)).toEqual({ present: false, rejected: false });
+    expect(await save(secret)).toBe("success");
+    const disk = join(f.root, "gitlab", "tokens.json");
+    expect(await readFile(disk, "utf8")).not.toContain(secret);
+    expect(f.runtime.gitLabTokenState(gitlabHost)).toEqual({ present: true, rejected: false });
+    expect((await GitLabTokens.open(f.root, f.cipher)).credential(gitlabHost)?.token).toBe(secret);
+    expect(f.routed).toEqual([
+      {
+        host: gitlabHost,
+        path: "/api/v4/personal_access_tokens/self",
+        tls: true,
+      },
+    ]);
+
+    f.validation.scopes = ["api"];
+    expect(await save(f.renewedToken)).toBe("insufficient-scope");
+    expect(f.store.credential(gitlabHost)?.token).toBe(secret);
+    f.validation.scopes = ["read_api"];
+    f.validation.status = 401;
+    expect(await save(f.renewedToken)).toBe("token-rejected");
+    f.validation.status = 200;
+    expect(await save(f.renewedToken)).toBe("success");
+    expect(f.store.credential(gitlabHost)?.token).toBe(f.renewedToken);
+    await f.runtime.removeGitLabToken(gitlabHost, allow);
+    expect(f.runtime.gitLabTokenState(gitlabHost)).toEqual({ present: false, rejected: false });
+    expect((await GitLabTokens.open(f.root, f.cipher)).credential(gitlabHost)).toBeUndefined();
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "never uses a token on a different assigned host or for an invalid host",
+  async () => {
+    const f = await gitlabFixture();
+    f.settings.gitlabTransports = { [f.newHost]: "native" };
+    expect(await (await f.provider(f.newHost))?.batch?.(f.matches)).toBeUndefined();
+    expect(await f.runtime.saveGitLabToken("unassigned.example", secret, () => true)).toBe(
+      "invalid",
+    );
+    expect(
+      await f.runtime.saveGitLabToken(`${gitlabHost}@elsewhere.test`, secret, () => true),
+    ).toBe("invalid");
+    expect(f.routed).toEqual([]);
+    expect(await f.runtime.saveGitLabToken(f.newHost, f.renewedToken, () => true)).toBe("success");
+    expect((await (await f.provider(f.newHost))?.batch?.(f.matches))?.size).toBe(2);
+    expect((await (await f.provider())?.batch?.(f.matches))?.size).toBe(2);
+    expect(f.routed.map(({ host }) => host)).toEqual([f.newHost, f.newHost, gitlabHost]);
+    expect(f.authorization).toEqual([
+      `Bearer ${f.renewedToken}`,
+      `Bearer ${f.renewedToken}`,
+      `Bearer ${secret}`,
+    ]);
+  },
+);
+
+it.skipIf(process.platform === "win32").each([401, 403])(
+  "persists GitLab rejection after HTTP %i and stops polling until token replacement",
+  async (code) => {
+    const f = await gitlabFixture();
+    const provider = await f.provider();
+    f.behavior.status = code;
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    expect(await f.runtime.hostStatus(gitlabHost)).toBe("token-rejected");
+    expect(f.runtime.gitLabTokenState(gitlabHost)).toEqual({ present: true, rejected: true });
+    expect(f.authorization).toEqual([`Bearer ${secret}`]);
+    expect(await f.callList()).toEqual([""]);
+    await vi.waitFor(async () => {
+      expect((await GitLabTokens.open(f.root, f.cipher)).state(gitlabHost).rejected).toBe(true);
+    });
+    f.behavior.status = 200;
+    expect(await f.runtime.saveGitLabToken(gitlabHost, f.renewedToken, () => true)).toBe("success");
+    expect(await f.runtime.hostStatus(gitlabHost)).toBe("ready");
+    expect((await (await f.provider())?.batch?.(f.matches))?.size).toBe(2);
+    expect(f.authorization.at(-1)).toBe(`Bearer ${f.renewedToken}`);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "selects GitLab Auto by stored token presence and keeps glab working without one",
+  async () => {
+    const f = await gitlabFixture(false);
+    expect((await (await f.provider())?.batch?.(f.matches))?.size).toBe(2);
+    expect(f.authorization).toEqual([]);
+    const cli = [`auth status --hostname ${gitlabHost}`, "api graphql"];
+    expect(await f.callList()).toEqual(cli);
+    f.settings.gitlabTransports = { [gitlabHost]: "native" };
+    expect(await f.runtime.hostStatus(gitlabHost)).toBe("token-required");
+    expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
+    f.settings.gitlabTransports = {};
+    expect(await f.runtime.saveGitLabToken(gitlabHost, secret, () => true)).toBe("success");
+    expect((await (await f.provider())?.batch?.(f.matches))?.size).toBe(2);
+    expect(await f.callList()).toEqual(cli);
+    await f.runtime.removeGitLabToken(gitlabHost, () => true);
+    expect((await (await f.provider())?.batch?.(f.matches))?.size).toBe(2);
+    expect(await f.callList()).toEqual([...cli, ...cli]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "refuses to validate or store credentials when safeStorage is unavailable",
+  async () => {
+    const f = await gitlabFixture(false);
+    f.setStorage(false);
+    expect(await f.runtime.saveGitLabToken(gitlabHost, secret, () => true)).toBe(
+      "storage-unavailable",
+    );
+    expect(f.runtime.gitLabTokenState(gitlabHost).present).toBe(false);
+    expect(f.authorization).toEqual([]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps GitLab credentials out of Native and explicitly selected CLI results",
+  async () => {
+    const f = await gitlabFixture();
+    f.behavior.reflectTitle = true;
+    expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
+    expect(await f.callList()).toEqual([""]);
+    f.settings.gitlabTransports = { [gitlabHost]: "cli" };
+    f.setCliTitle(reflectedTitle);
+    expect(await (await f.provider())?.batch?.(f.matches)).toBeUndefined();
+    expect(await f.callList()).toEqual([`auth status --hostname ${gitlabHost}`, "api graphql"]);
+    expect(f.authorization).toHaveLength(1);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "aborts GitLab reads when locked, decrypts on the next poll and honors rate limits",
+  async () => {
+    const f = await gitlabFixture();
+    const provider = await f.provider();
+    f.behavior.slow = true;
+    const sleeping = provider?.batch?.(f.matches);
+    await vi.waitFor(() => {
+      expect(f.requests).toHaveLength(1);
+    });
+    f.runtime.pause("lock", true);
+    expect(await sleeping).toBeUndefined();
+    const decrypts = f.cipher.decrypt.mock.calls.length;
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    expect(f.cipher.decrypt).toHaveBeenCalledTimes(decrypts);
+    f.runtime.pause("lock", false);
+    f.behavior.slow = false;
+    f.behavior.remaining = true;
+    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
+    expect(f.cipher.decrypt).toHaveBeenCalledTimes(decrypts + 1);
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    expect(f.requests).toHaveLength(2);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps ciphertext bound to its saved host when a profile is reopened",
+  async () => {
+    const f = await gitlabFixture();
+    const disk = join(f.root, "gitlab");
+    const stored: unknown = JSON.parse(await readFile(join(disk, "tokens.json"), "utf8"));
+    await atomicPrivate(disk, "tokens.json", { [f.newHost]: forgeValue(stored, [gitlabHost]) });
+    await f.runtime.openGitLabTokens(f.root, f.cipher);
+    expect(f.runtime.gitLabTokenState(gitlabHost).present).toBe(false);
+    expect(f.runtime.gitLabTokenState(f.newHost).present).toBe(true);
+    expect(await f.runtime.hostStatus(f.newHost)).toBe("storage-unavailable");
+    expect(await (await f.provider(f.newHost))?.batch?.(f.matches)).toBeUndefined();
+    expect(f.authorization).toEqual([]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "preserves the old token when a secure write fails",
+  async () => {
+    const f = await gitlabFixture();
+    vi.spyOn(f.store, "set").mockRejectedValueOnce(new Error("private details"));
+    expect(await f.runtime.saveGitLabToken(gitlabHost, f.renewedToken, () => true)).toBe(
+      "storage-unavailable",
+    );
+    expect(f.store.credential(gitlabHost)?.token).toBe(secret);
+  },
+);
+
+it.skipIf(process.platform === "win32").each(["unassign", "reassign"])(
+  "deletes the stored token after settings %s a GitLab host",
+  async (action) => {
+    const f = await gitlabFixture();
+    const prefs = await SettingsStore.open(f.root, (hosts) => f.runtime.retireGitLabTokens(hosts));
+    const assigned = { [gitlabHost]: "gitlab", [f.newHost]: "gitlab" };
+    await prefs.update({ forgeHosts: assigned });
+    await f.store.set(f.newHost, f.renewedToken, () => undefined);
+    await prefs.update({
+      forgeHosts: {
+        [f.newHost]: "gitlab",
+        ...(action === "reassign" ? { [gitlabHost]: "github" } : {}),
+      },
+    });
+    expect(f.store.state(gitlabHost).present).toBe(false);
+    await prefs.update({ forgeHosts: assigned });
+    const reopened = await GitLabTokens.open(f.root, f.cipher);
+    expect(reopened.state(gitlabHost).present).toBe(false);
+    expect(reopened.credential(f.newHost)?.token).toBe(f.renewedToken);
+  },
+);
+
+it.skipIf(process.platform === "win32").each(["lock", "sleep"])(
+  "checks GitLab CLI results with a stored token during %s and withholds them if decryption fails",
+  async (reason) => {
+    const f = await gitlabFixture();
+    f.settings.gitlabTransports = { [gitlabHost]: "cli" };
+    const provider = await f.provider();
+    f.runtime.pause(reason, true);
+    f.setCliTitle(reflectedTitle);
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    expect((await f.callList()).at(-1)).toBe("api graphql");
+    f.setCliTitle("Safe title");
+    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
+    f.setStorage(false);
+    expect(await provider?.batch?.(f.matches)).toBeUndefined();
+    expect(f.authorization).toEqual([]);
+    f.runtime.pause(reason, false);
+    f.setStorage(true);
+    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "withholds GitHub CLI results while a borrowed login was discarded for lock",
+  async () => {
+    const f = await fixture();
+    expect((await (await f.provider())?.batch?.(matches))?.size).toBe(2);
+    const cli = await f.provider(true);
+    f.runtime.pause("lock", true);
+    expect(await cli?.batch?.(matches)).toBeUndefined();
+    expect((await f.callList()).at(-1)).toMatch(/^auth status /u);
+    f.runtime.pause("lock", false);
+    expect((await cli?.batch?.(matches))?.size).toBe(2);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "distinguishes GitLab validation failures using only fixed outcomes",
+  async () => {
+    const f = await gitlabFixture(false);
+    const save = () => f.runtime.saveGitLabToken(gitlabHost, secret, () => true);
+    f.validation.status = 403;
+    expect(await save()).toBe("access-denied");
+    f.validation.scopes = ["read_repository"];
+    expect(await save()).toBe("insufficient-scope");
+    f.validation.status = 429;
+    expect(await save()).toBe("server-error");
+    f.validation.status = 502;
+    expect(await save()).toBe("server-error");
+    f.validation.status = 200;
+    f.validation.disconnect = true;
+    expect(await save()).toBe("unreachable");
+    expect(f.store.state(gitlabHost).present).toBe(false);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "preserves the GitLab token on a failed settings rename and retries a failed post-commit deletion on startup",
+  async () => {
+    const f = await gitlabFixture();
+    const prefs = await SettingsStore.open(f.root, (hosts) => f.runtime.retireGitLabTokens(hosts));
+    const assigned = { [gitlabHost]: "gitlab" };
+    await prefs.update({ forgeHosts: assigned });
+    const file = join(f.root, "settings.json");
+    await rm(file);
+    await mkdir(file);
+    await expect(prefs.update({ forgeHosts: {} })).rejects.toThrow();
+    expect(prefs.get().forgeHosts).toEqual(assigned);
+    expect((await GitLabTokens.open(f.root, f.cipher)).credential(gitlabHost)?.token).toBe(secret);
+
+    await rm(file, { recursive: true });
+    const prune = vi.spyOn(f.store, "retainAssigned");
+    prune.mockRejectedValueOnce(new Error("delete failed"));
+    await prefs.update({ forgeHosts: {} });
+    f.settings.forgeHosts = (await SettingsStore.open(f.root)).get().forgeHosts;
+    expect(f.settings.forgeHosts).toEqual({});
+    expect(await f.provider()).toBeUndefined();
+    prune.mockRejectedValueOnce(new Error("delete still unavailable"));
+    await expect(prefs.update({ forgeHosts: assigned })).rejects.toThrow(
+      "delete still unavailable",
+    );
+    expect(prefs.get().forgeHosts).toEqual({});
+    expect((await GitLabTokens.open(f.root, f.cipher)).state(gitlabHost).present).toBe(true);
+    await f.runtime.openGitLabTokens(f.root, f.cipher);
+    expect((await GitLabTokens.open(f.root, f.cipher)).state(gitlabHost).present).toBe(false);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "drops an in-flight CLI read across lock and unlock without checking its response",
+  async () => {
+    const f = await gitlabFixture();
+    f.settings.gitlabTransports = { [gitlabHost]: "cli" };
+    const provider = await f.provider();
+    for (const beganPaused of [false, true]) {
+      if (beganPaused) f.runtime.pause("lock", true);
+      await f.delayCli();
+      const count = (await f.callList()).filter((call) => call === "api graphql").length;
+      const pending = provider?.batch?.(f.matches);
+      await vi.waitFor(async () => {
+        expect((await f.callList()).filter((call) => call === "api graphql")).toHaveLength(
+          count + 1,
+        );
+      });
+      const comparisons = f.cipher.decrypt.mock.calls.length;
+      if (!beganPaused) f.runtime.pause("lock", true);
+      f.runtime.pause("lock", false);
+      await f.releaseCli();
+      expect(await pending).toBeUndefined();
+      expect(f.cipher.decrypt).toHaveBeenCalledTimes(comparisons);
+    }
+    expect((await provider?.batch?.(f.matches))?.size).toBe(2);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "reports an unavailable GitLab validation endpoint for 404 and HTML success pages",
+  async () => {
+    const f = await gitlabFixture(false);
+    const save = () => f.runtime.saveGitLabToken(gitlabHost, secret, () => true);
+    f.validation.status = 404;
+    expect(await save()).toBe("host-validation-failed");
+    f.validation.status = 200;
+    f.validation.html = true;
+    expect(await save()).toBe("host-validation-failed");
+    expect(f.store.state(gitlabHost).present).toBe(false);
   },
 );

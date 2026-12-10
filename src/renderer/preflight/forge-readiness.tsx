@@ -4,6 +4,9 @@ const labels = {
   ready: "Ready",
   "not-installed": "Not installed",
   "not-signed-in": "Not signed in",
+  "token-required": "Add a GitLab token",
+  "token-rejected": "Token rejected",
+  "storage-unavailable": "Secure token storage unavailable",
   unavailable: "Unable to check",
   unassigned: "PR status is unavailable for this host",
 };
@@ -21,8 +24,8 @@ export function ForgeReadinessRows({
   return (
     <>
       <p className="preflight-intro">
-        Forge checks use your CLI’s auth status command, which may contact its host. Sign-in stays
-        yours.
+        Forge readiness may contact the host through your CLI. Native GitLab readiness checks the
+        stored token.
       </p>
       <ul className="preflight-poll">
         {report?.forges.map(({ host, status }) => (
@@ -30,7 +33,13 @@ export function ForgeReadinessRows({
             <span className="preflight-system">{host}</span>
             <span
               className="preflight-detail"
-              data-attention={status === "not-installed" || status === "not-signed-in"}
+              data-attention={
+                status === "not-installed" ||
+                status === "not-signed-in" ||
+                status === "token-required" ||
+                status === "token-rejected" ||
+                status === "storage-unavailable"
+              }
             >
               {labels[status]}
               {status === "not-signed-in" &&

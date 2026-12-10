@@ -1,6 +1,6 @@
 import type { ForgeArgument, ForgeCommand, ForgeSlot } from "../../shared/forge-plugin";
 import type { ForgeBindings, ForgeResponse } from "./forge.d";
-import { forgeBranch } from "./forge";
+import { forgeBranch, normalizeForgeText } from "./forge";
 import { forgeProject } from "./forge-mapping";
 import { forgeHost } from "../../shared/forge-manifest";
 export const FORGE_OUTPUT_LIMIT = 256 * 1024;
@@ -9,6 +9,33 @@ export const FORGE_OUTPUT_LIMIT = 256 * 1024;
 export class ForgeOutputLimitError extends Error {
   constructor() {
     super("Forge output too large");
+  }
+}
+
+/** Keep the transport decision opaque to callers and keep credentials out of errors. */
+export class ForgeCredentialReflectionError extends Error {
+  constructor() {
+    super("Forge unavailable");
+  }
+}
+
+export function checkedForgeJson(parsed: unknown, token: string): string {
+  if (parsed === undefined) return "";
+  const json = JSON.stringify(parsed, (_key: string, value: unknown) => {
+    // Display normalization can join fragments of a reflected token.
+    if (typeof value === "string" && normalizeForgeText(value).includes(token))
+      throw new ForgeCredentialReflectionError();
+    return value instanceof Map ? [...value] : value;
+  });
+  if (json.includes(token)) throw new ForgeCredentialReflectionError();
+  return json;
+}
+
+export function forgeOutputValue(output: string): unknown {
+  try {
+    return JSON.parse(output);
+  } catch {
+    return output;
   }
 }
 

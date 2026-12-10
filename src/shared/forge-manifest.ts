@@ -38,6 +38,16 @@ export function forgeHost(value: string): boolean {
     value.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
   );
 }
+/** Exact lowercase DNS names with no URL normalization or reserved object keys. */
+export function exactForgeHostname(host: string): boolean {
+  if (!forgeHost(host) || unsafe.includes(host)) return false;
+  try {
+    return new URL(`https://${host}`).hostname === host;
+  } catch {
+    return false;
+  }
+}
+
 const pathValue = array((value, path): string | number => {
   if (typeof value === "number") return integer(value, path, 999);
   const key = text(value, path, 64);
