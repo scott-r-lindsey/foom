@@ -186,6 +186,7 @@ export function generateFeed(packages, info) {
       checksums(downloads.map(({ key, data }) => ({ name: key.split("/").at(-1), data }))),
     ),
   );
+  const sumsText = { ...sums, key: `${sums.key}.txt` };
   const manifest = metadata(
     "latest.json",
     Buffer.from(
@@ -207,7 +208,7 @@ export function generateFeed(packages, info) {
   );
   return [
     ...immutable,
-    ...[...downloads, sums, manifest, ...feeds].map((object) => ({
+    ...[...downloads, sums, sumsText, manifest, ...feeds].map((object) => ({
       ...object,
       commit: info.sha,
       commitDate: info.date,
@@ -296,7 +297,7 @@ export function uploadFeed(
         if (previous.commit !== object.commit && previousTime >= publishTime)
           throw new Error("Refusing to move nightly feed backwards");
         // Only the fixed packages are expensive to rewrite. Keep verifying all
-        // identities before any writes, then publish the checksum and JSON as usual.
+        // identities before any writes, then publish the checksums and JSON as usual.
         if (
           object.filename &&
           previous.commit === object.commit &&
@@ -337,7 +338,7 @@ export function uploadFeed(
         "--content-type",
         object.key.endsWith(".json")
           ? "application/json"
-          : object.key.endsWith("/SHA256SUMS")
+          : /\/SHA256SUMS(?:\.txt)?$/.test(object.key)
             ? "text/plain"
             : "application/octet-stream",
         ...(object.filename

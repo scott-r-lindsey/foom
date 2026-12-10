@@ -734,19 +734,24 @@ queued commits even before its JSON pointers advance. Existing JSON feeds retain
 their body-based identity check for compatibility. It refuses older
 or equal-time different commits, including same-day earlier commits. All immutable
 artifacts are uploaded first using S3 conditional creates, followed by the seven
-fixed downloads, `download/SHA256SUMS`, `download/latest.json`, then the app update
-feeds. Fixed files have `Cache-Control: no-cache,max-age=0,must-revalidate`;
-package Content-Disposition uses the versioned immutable filename. Checksums
-cover the fixed filenames, while the manifest records version, commit, commitDate
-and per-file fixed name, SHA-256 and immutable URL (see the
+fixed downloads, both checksum objects, `download/latest.json`, then the app update
+feeds. Fixed files have `Cache-Control: no-cache,max-age=0,must-revalidate`.
+Package Content-Disposition uses the versioned immutable filename. The publisher
+writes identical `text/plain` bytes to `download/SHA256SUMS` and
+`download/SHA256SUMS.txt`, with SHA-256 verification on both uploads.
+Use `download/SHA256SUMS.txt` on the site. Public access to the extensionless
+compatibility path depends on site routing. Checksums cover the fixed filenames,
+while the manifest records version, commit, commitDate and per-file fixed name,
+SHA-256 and immutable URL (see the
 [stable URL contract](architecture.md#nightly-update-feed-604)).
 
 Failure before metadata publication leaves previous JSON pointers intact.
-Failure between mutable writes can leave downloads or architectures on different
-nightlies; each published JSON pointer references complete immutable artifacts.
+Failure between mutable writes can leave downloads, checksum copies or architectures
+on different nightlies. Each published JSON pointer references complete immutable
+artifacts.
 A same-commit retry reuses a fixed download only when its HEAD reports the
 expected commit, timestamp, SHA-256 and length. It completes pending downloads
-before writing the checksum file and JSON pointers. Each object replacement is
+before writing both checksum files and the JSON pointers. Each object replacement is
 atomic. PUTs allow one retry for the transient responses documented for
 [AWS CLI v2 Standard mode](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-retries.html#cli-configure-retries-modes-standard)
 and recognized process and S3 server errors. Each AWS CLI call keeps its
@@ -774,6 +779,7 @@ One invalidation contains exactly these paths after all writes succeed:
 - `/updates/nightly/download/Foom-nightly-win32-x64-setup.exe`
 - `/updates/nightly/download/Foom-nightly-win32-x64.zip`
 - `/updates/nightly/download/SHA256SUMS`
+- `/updates/nightly/download/SHA256SUMS.txt`
 - `/updates/nightly/download/latest.json`
 - `/updates/nightly/darwin-arm64/latest-mac.json`
 - `/updates/nightly/linux-x64/latest.json`
@@ -783,8 +789,8 @@ No wildcard website invalidation or artifact invalidation is issued. The uploade
 never deletes S3 objects or overwrites immutable artifacts. After merge, the user
 may run the already-existing main `publish_nightly` dispatch to verify real OIDC,
 CloudFront delivery and notarized update installation. Also download all seven
-stable URLs, verify `SHA256SUMS` and manifest hashes against the downloaded bytes,
-and verify the macOS DMG/ZIP pass Gatekeeper. No new permissions, secrets or
+stable package URLs, verify `SHA256SUMS.txt` and manifest hashes against the
+downloaded bytes, and verify the macOS DMG/ZIP pass Gatekeeper. No new permissions, secrets or
 variables are required; all keys remain under the existing `updates/nightly/*`
 grant and the single invalidation uses the existing distribution
 `EWHI9NJ60HNKA`. Implementation never

@@ -22,6 +22,8 @@ const packages = [
   })),
 ];
 const config = { bucket: "example-site", distribution: "EXAMPLE123", region: "us-east-1" };
+const checksumKey = "updates/nightly/download/SHA256SUMS";
+const checksumTextKey = `${checksumKey}.txt`;
 const objects = () => generateFeed([...packages, { name: "test-RELEASES", data: zip }], info);
 const awsError = (code, operation = "PutObject", prefix = "") =>
   Object.assign(new Error("private diagnostic"), {
@@ -31,7 +33,7 @@ const timeout = () => Object.assign(new Error("private diagnostic"), { code: "ET
 
 test("feed paths and immutable URLs bind version, full commit, architecture and checksum", () => {
   const result = objects();
-  assert.equal(result.length, 20);
+  assert.equal(result.length, 21);
   assert.equal(
     result.some(({ key }) => key.endsWith("RELEASES")),
     false,
@@ -148,7 +150,7 @@ test("uploads immutable bytes, downloads, manifest and feeds, then invalidates e
   const { calls, aws } = fakeAws();
   uploadFeed(objects(), config, aws);
   const puts = calls.filter((a) => a[1] === "put-object");
-  assert.equal(puts.length, 20);
+  assert.equal(puts.length, 21);
   assert.equal(
     puts.slice(0, 8).every((a) => a.includes("--if-none-match") && a.includes("*")),
     true,
@@ -179,7 +181,7 @@ test("identical immutable bytes are reused; changed bytes refuse all writes", ()
   );
   let fixture = fakeAws({ existing });
   uploadFeed(objects(), config, fixture.aws);
-  assert.equal(fixture.calls.filter((a) => a[1] === "put-object").length, 12);
+  assert.equal(fixture.calls.filter((a) => a[1] === "put-object").length, 13);
   existing.set(objects()[0].key, { ...objects()[0], sha256: "b".repeat(64) });
   fixture = fakeAws({ existing });
   assert.throws(() => uploadFeed(objects(), config, fixture.aws), /Immutable/);
@@ -286,13 +288,29 @@ test("stable names, bytes, checksums and manifest agree with immutable tested pa
     });
     sums += `${sha256}  ${name}\n`;
   }
-  assert.equal(result.find((o) => o.key.endsWith("/SHA256SUMS")).data.toString(), sums);
-  const { calls, aws } = fakeAws();
+  const { calls, aws } = fakeAws({ expected: result });
   uploadFeed(result, config, aws);
+  const puts = calls.filter((a) => a[1] === "put-object");
+  const putKeys = puts.map((a) => a[a.indexOf("--key") + 1]);
   assert.deepEqual(
-    calls.filter((a) => a[1] === "put-object").map((a) => a[a.indexOf("--key") + 1]),
+    putKeys,
     result.map((o) => o.key),
   );
+  assert.deepEqual(putKeys.slice(-6, -3), [
+    checksumKey,
+    checksumTextKey,
+    "updates/nightly/download/latest.json",
+  ]);
+  const checksum = Buffer.from(sums);
+  const checksumDigest = createHash("sha256").update(checksum).digest("base64");
+  for (const key of [checksumKey, checksumTextKey]) {
+    assert.deepEqual(result.find((o) => o.key === key).data, checksum);
+    const put = puts.find((a) => a.includes(key));
+    assert.equal(put[put.indexOf("--content-type") + 1], "text/plain");
+    assert.equal(put[put.indexOf("--cache-control") + 1], "no-cache,max-age=0,must-revalidate");
+    assert.equal(put[put.indexOf("--checksum-sha256") + 1], checksumDigest);
+    assert.ok(calls.at(-1).includes(`/${key}`));
+  }
   for (const download of downloads) {
     const put = calls.find((a) => a[1] === "put-object" && a.includes(download.key));
     assert.equal(
@@ -351,26 +369,24 @@ function publication(commit, date) {
   );
 }
 
-test("interrupted newer downloads refuse a queued older commit before any write; same-commit retry repairs", () => {
+test("an interruption between checksum writes blocks older commits and a retry restores both copies", () => {
   const baseline = publication("c", "2026-10-23T00:00:00Z");
   const older = publication("a", "2026-10-23T01:00:00Z");
   const newer = publication("b", "2026-10-23T02:00:00Z");
-  const manifestKey = "updates/nightly/download/latest.json";
   const existing = new Map();
   uploadFeed(baseline, config, fakeAws({ existing, expected: baseline }).aws);
-  const interrupted = fakeAws({ existing, expected: newer, failPut: manifestKey });
+  const interrupted = fakeAws({ existing, expected: newer, failPut: checksumTextKey });
   assert.throws(() => uploadFeed(newer, config, interrupted.aws), /put-object failed/);
-  // Every JSON pointer still describes P, while every fixed file describes B.
+  assert.ok(!interrupted.calls.some((a) => a[1] === "create-invalidation"));
   for (const object of baseline.filter((o) => !o.immutable && o.key.endsWith(".json"))) {
     assert.deepEqual(existing.get(object.key).data, object.data);
   }
-  const fixed = newer.filter((o) => !o.immutable && !o.key.endsWith(".json"));
-  assert.equal(fixed.length, 8);
-  for (const object of fixed) {
-    assert.deepEqual(existing.get(object.key).data, object.data);
-    assert.equal(existing.get(object.key).metadata.commit, "b".repeat(40));
-    assert.equal(existing.get(object.key).metadata.commitdate, "2026-10-23T02:00:00Z");
-  }
+  assert.deepEqual(existing.get(checksumKey).data, newer.find((o) => o.key === checksumKey).data);
+  assert.deepEqual(
+    existing.get(checksumTextKey).data,
+    baseline.find((o) => o.key === checksumTextKey).data,
+  );
+  assert.notDeepEqual(existing.get(checksumKey).data, existing.get(checksumTextKey).data);
   const before = new Map(existing);
   const queued = fakeAws({ existing, expected: older });
   assert.throws(() => uploadFeed(older, config, queued.aws), /backwards/);
@@ -378,9 +394,10 @@ test("interrupted newer downloads refuse a queued older commit before any write;
   assert.deepEqual(existing, before);
   const retry = fakeAws({ existing, expected: newer });
   uploadFeed(newer, config, retry.aws);
-  assert.equal(retry.calls.filter((a) => a[1] === "put-object").length, 5);
+  assert.equal(retry.calls.filter((a) => a[1] === "put-object").length, 6);
   assert.equal(retry.calls.filter((a) => a[1] === "create-invalidation").length, 1);
   for (const object of newer) assert.deepEqual(existing.get(object.key).data, object.data);
+  assert.deepEqual(existing.get(checksumKey).data, existing.get(checksumTextKey).data);
 });
 
 test("each fixed object's HEAD identity independently blocks older/equal-time commits and invalid metadata", () => {
@@ -431,7 +448,7 @@ test("same-commit retry repairs fixed files split between the baseline and an in
   const retry = fakeAws({ existing, expected: newer });
   uploadFeed(newer, config, retry.aws);
   for (const object of newer) assert.deepEqual(existing.get(object.key).data, object.data);
-  assert.equal(retry.calls.filter((a) => a[1] === "put-object").length, 9);
+  assert.equal(retry.calls.filter((a) => a[1] === "put-object").length, 10);
   assert.equal(retry.calls.filter((a) => a[1] === "create-invalidation").length, 1);
 });
 
