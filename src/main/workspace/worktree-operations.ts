@@ -5,10 +5,10 @@ import { lstat, mkdir, realpath, rmdir } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { ControlError } from "../../shared/control-validation";
-import type { CreatedWorktree, CreateWorktreeOptions } from "../../shared/worktrees";
+import type { CreatedWorktree, CreateWorktreeOptions, Worktree } from "../../shared/worktrees";
 import { forgeBranch } from "../control/forge";
 import type { ForgeProviderFactory } from "../control/forge.d";
-import { UncertainEffect } from "./worktree-outcome";
+import { NoCommitsError, UncertainEffect } from "./worktree-outcome";
 import type {
   AdoptionService,
   CreationContext,
@@ -446,6 +446,12 @@ export async function forgeProviderFor(
   });
 }
 
+/** Git reports an all-zero HEAD for an unborn branch in worktree porcelain. */
+export function unbornHead(trees: readonly Worktree[], path: string): boolean {
+  const tree = trees.find((tree) => tree.path === path);
+  return tree?.branch != null && /^0{40}(?:0{24})?$/u.test(tree.head ?? "");
+}
+
 /**
  * Creates a checkout for a validated branch: an existing local branch, a branch on
  * the remote tracking it, and otherwise a new branch from HEAD. A branch that is already
@@ -459,9 +465,9 @@ export async function createWorktree(
 ): Promise<CreatedWorktree> {
   const repository = context.repository(repositoryPath);
   await context.validateBranch(repositoryPath, branch);
-  const checkedOut = (await context.listWorktrees(repository.path)).find(
-    (tree) => tree.branch === branch,
-  );
+  const trees = await context.listWorktrees(repository.path);
+  const checkedOut = trees.find((tree) => tree.branch === branch);
+  if (options.newBranch && unbornHead(trees, repository.path)) throw new NoCommitsError();
   if (checkedOut && options.detachedHead === undefined) {
     if (options.trackOrigin) throw new ControlError("branch_in_use");
     if (options.newBranch) throw new Error("Branch already exists");

@@ -1146,11 +1146,13 @@ export class OrchestrationAuthority {
     const code = error.code;
     if (operation.action === "launch") console.error("Agent launch failed: refused");
     const reason =
-      operation.action === "remove_worktree"
-        ? code === "not_found"
-          ? "not_owned"
-          : "busy"
-        : "refused";
+      error.reason === "no-commits"
+        ? "no-commits"
+        : operation.action === "remove_worktree"
+          ? code === "not_found"
+            ? "not_owned"
+            : "busy"
+          : "refused";
     const record = await operations.finish(actor, operation.operationId, "failed", reason);
     this.note(parent, this.entry(record, label));
     throw error;

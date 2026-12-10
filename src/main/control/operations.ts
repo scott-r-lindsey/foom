@@ -1,3 +1,4 @@
+import { NO_COMMITS_MESSAGE } from "../../shared/control-errors";
 import { launchReasons } from "../../shared/launch-failure";
 import { removalReasons } from "../workspace/worktree-outcome";
 import { createHash, randomUUID } from "node:crypto";
@@ -5,11 +6,27 @@ import { ControlError, exact, identifier } from "../../shared/control-validation
 import type { Action, Operation, Principal, Reason, Status, StoredOperation } from "./types";
 
 function failureDetail(reason: Reason): { detail?: string } {
+  if (reason === "no-commits") return { detail: NO_COMMITS_MESSAGE };
   if (reason === "origin-auth") return { detail: launchReasons[reason] };
   if (reason === "dispatcher_capacity")
     return { detail: "The dispatcher has reached its limit of 128 retained orchestrators." };
   const entry = Object.entries(removalReasons).find(([code]) => code === reason);
   return entry ? { detail: entry[1] } : {};
+}
+
+/** Details added after the v1 operation format are gated by the transport opt-in. */
+export function legacyOperationResult(result: unknown): unknown {
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("reason" in result) ||
+    result.reason !== "no-commits" ||
+    !("action" in result)
+  )
+    return result;
+  const legacy: Record<string, unknown> = { ...result };
+  delete legacy["detail"];
+  return { ...legacy, reason: result.action === "launch" ? "refused" : "error" };
 }
 
 const actions: readonly string[] = [
@@ -177,6 +194,7 @@ export class Operations {
         "uncertain",
         "error",
         "dispatcher_capacity",
+        "no-commits",
         ...Object.keys(removalReasons),
         ...Object.keys(launchReasons),
       ].includes(reason)

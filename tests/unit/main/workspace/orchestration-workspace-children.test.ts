@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { NoCommitsError } from "../../../../src/main/workspace/worktree-outcome";
 import { Operations } from "../../../../src/main/control/operations";
 import type { Operation } from "../../../../src/main/control/types";
 import type { WorkspaceConfirmation } from "../../../../src/shared/confirmation";
@@ -15,6 +16,32 @@ import {
   principal,
   createWorkspace,
 } from "./orchestration-workspace-fixture";
+
+it("records an empty repository refusal before attempting to identify a new worktree", async () => {
+  const workspace = createWorkspace(deps);
+  await orchestrate(workspace);
+  vi.mocked(deps.worktrees.createWorktree).mockRejectedValueOnce(new NoCommitsError());
+  const operations = new Operations(
+    () => Promise.resolve(),
+    () => undefined,
+  );
+  await expect(
+    workspace.orchestration.call(
+      principal(),
+      "create_worktree",
+      { idempotencyKey: "empty", branch: child.branch },
+      operations,
+    ),
+  ).resolves.toMatchObject({ status: "failed", reason: "no-commits" });
+  await expect(
+    workspace.orchestration.call(
+      principal(),
+      "launch",
+      { idempotencyKey: "missing", worktreeId: "not-owned", agent: "claude" },
+      operations,
+    ),
+  ).rejects.toMatchObject({ code: "not_found", reason: undefined });
+});
 
 it.each([
   ["claude", ["--dangerously-skip-permissions"]],

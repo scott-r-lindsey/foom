@@ -1,3 +1,11 @@
+import { NO_COMMITS_MESSAGE } from "../../shared/control-errors";
+
+export class NoCommitsError extends Error {
+  constructor() {
+    super(NO_COMMITS_MESSAGE);
+  }
+}
+
 /** The checkout may exist although creation reported an error. */
 export class UncertainEffect extends Error {}
 

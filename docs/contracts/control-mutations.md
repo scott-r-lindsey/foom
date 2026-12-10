@@ -29,6 +29,16 @@ for actionable refusals and retry guidance.
 | `wait_for` | `ids` (0–configured child limit with the board), optional `after` map of ID → revision, `boardAfter`, `timeoutMs` 0–30000 | `{ sessions, changed, timedOut, board }`; see the [board cursor](#local-message-board-973) |
 | `wait_for` (attention mode) | `mode: "attention"`, optional `cursor`, `boardAfter`, `timeoutMs` 0–30000 | `{ events, cursor, overflow, timedOut, board? }`; see [attention waits](#attention-waits-1396) |
 
+Creating a local child branch from an unborn HEAD returns a failed
+`create_worktree` operation with reason `no-commits`. When `launch` has no
+owned worktree for the supplied ID and the local repository has an unborn HEAD,
+it returns `not_found` with the same reason. The message asks the user to make
+an initial commit on the default branch first. The same reason and message are
+available on the recorded operation and same-key retries. Clients without
+[error-details support](control-transport.md#control-error-details) receive
+the legacy operation reasons `error` for creation and `refused` for launch,
+and the initial launch error is the legacy `{ error: "not_found" }` envelope.
+
 Initial launch prompts and branch names reject control characters other than newline and tab,
 Unicode format characters, and a leading `-`, so they cannot become options.
 Children receive the user's Settings default arguments for their agent, with only

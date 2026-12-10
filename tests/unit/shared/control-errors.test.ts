@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   controlErrorBody,
+  NO_COMMITS_MESSAGE,
   formatControlError,
   readControlErrorDetails,
   validControlErrorDetails,
@@ -8,6 +9,7 @@ import {
 import { ControlError } from "../../../src/shared/control-validation";
 
 it.each([
+  ["not_found", "no-commits", "make-initial-commit"],
   ["conflict", "state-changed", "refresh-state"],
   ["conflict", "idempotency-key-reused", "use-new-key"],
   ["conflict", "operation-state-changed", "check-operation-status"],
@@ -32,6 +34,7 @@ it.each([
     error,
     reason,
     ...(hint ? { hint } : {}),
+    ...(reason === "no-commits" ? { message: NO_COMMITS_MESSAGE } : {}),
     ...(reason === "busy" ? { retryAfterMs: 1000 } : {}),
   });
   expect(validControlErrorDetails(body)).toBe(true);

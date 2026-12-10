@@ -54,6 +54,11 @@ foom wait-for [ID...] --until-event [--after '{"ID":"EVENT"}'] [--timeout SECOND
 foom wait-for --attention [--cursor CURSOR] [--board-after EVENT] [--timeout SECONDS]
 ```
 
+When a local child branch cannot start because the repository has no commits,
+`create-worktree` reports `no-commits` and asks for an initial commit on the
+default branch. `launch` gives the same guidance when there is no owned checkout
+for the supplied ID and the repository has an unborn HEAD.
+
 Every mutation requires an idempotency key. After losing a response, query
 `operation-status --idempotency-key KEY`; reusing a key with different input is
 refused. Removal follows the [trusted confirmation and narrow automatic-removal policies](control-mutations.md#orchestrators-and-children-155).

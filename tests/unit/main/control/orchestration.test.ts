@@ -5,6 +5,8 @@ import {
 } from "../../../../src/shared/launch-failure";
 import { vi } from "vitest";
 import { describe, expect, it } from "vitest";
+import { remoteOrchestratorControl } from "../../../../src/main/control/remote-control";
+import { NoCommitsError } from "../../../../src/main/workspace/worktree-outcome";
 import { ControlService } from "../../../../src/main/control/service";
 
 import { harness, history, other, repo } from "./orchestration-helpers";
@@ -120,6 +122,41 @@ describe("orchestrator slots and authority", () => {
       h.orchestration.takeOver("parent");
     }).toThrow("no orchestrator");
   });
+});
+
+it("projects the unborn checkout refusal for remote clients and preserves lookup", async () => {
+  const unbornHead = vi.fn(() => Promise.resolve(true));
+  const h = harness({ unbornHead });
+  const failure = new NoCommitsError();
+  h.host.createWorktree.mockRejectedValueOnce(failure);
+  const call = remoteOrchestratorControl(h.service, () => h.actor);
+  const params = { branch: "child", idempotencyKey: "empty" };
+  const result = await call("create_worktree", params, undefined, false);
+  expect(result.type).toBe("orchestrator-result");
+  if (result.type !== "orchestrator-result") throw new Error("Expected operation");
+  const operation: unknown = JSON.parse(result.payload);
+  expect(operation).toMatchObject({ status: "failed", reason: "error" });
+  expect(operation).not.toHaveProperty("detail");
+  expect(await h.call("operation_status", { idempotencyKey: "empty" })).toMatchObject({
+    reason: "no-commits",
+    detail: failure.message,
+  });
+  expect(await h.mutate("create_worktree", params)).toMatchObject({ reason: "no-commits" });
+  expect(h.host.createWorktree).toHaveBeenCalledTimes(1);
+
+  await expect(h.mutate("launch", { worktreeId: "missing" })).rejects.toMatchObject({
+    code: "not_found",
+    reason: "no-commits",
+  });
+  expect(
+    await call("launch", { worktreeId: "missing", idempotencyKey: "legacy" }, undefined, false),
+  ).toEqual({ type: "orchestrator-error", error: "not_found" });
+  unbornHead.mockRejectedValueOnce(new Error("Git unavailable"));
+  await expect(h.mutate("launch", { worktreeId: "missing" })).rejects.toMatchObject({
+    code: "not_found",
+    reason: undefined,
+  });
+  expect(h.host.launch).not.toHaveBeenCalled();
 });
 
 it.each(Object.keys(launchReasons))(

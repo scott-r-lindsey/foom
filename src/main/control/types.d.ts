@@ -35,6 +35,7 @@ export interface ControlLaunch extends McpAttachment {
     method: string,
     params: unknown,
     signal?: AbortSignal,
+    noCommitsDetails?: boolean,
   ) => Promise<RemoteControlResult>;
   bind: (terminalId: string, mcp?: boolean) => void;
 }
@@ -65,6 +66,7 @@ export type Reason =
   | "revoked"
   | "uncertain"
   | "error"
+  | "no-commits"
   | "dispatcher_capacity"
   | RemovalReason
   | LaunchReason;

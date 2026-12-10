@@ -177,7 +177,7 @@ test("remote launch keeps hub identity and credentials out of process data and b
   expect(vi.mocked(f.observer.signal).mock.calls[0]?.[0].terminalId).not.toBe(request.terminalId);
   expect(vi.mocked(f.observer.signal).mock.calls[0]?.[0].action).toBe("working");
   const cancellation = new AbortController();
-  expect(await binding.call("handoff", { status: "done" }, cancellation.signal)).toEqual({
+  expect(await binding.call("handoff", { status: "done" }, cancellation.signal, true)).toEqual({
     type: "error",
     error: "no_parent",
   });
@@ -185,6 +185,7 @@ test("remote launch keeps hub identity and credentials out of process data and b
     "handoff",
     { status: "done" },
     cancellation.signal,
+    true,
   );
   expect(() => {
     void binding.hook({ ...signal, conversationId: "foreign" });

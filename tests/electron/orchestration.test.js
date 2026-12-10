@@ -26,6 +26,20 @@ test("console pairing requires trusted approval and gives only read-only reposit
   );
 });
 
+test("an unborn repository reports no commits to opted-in control clients and MCP", {
+  timeout: deadline(45_000),
+  skip: process.platform === "win32" && "The fake agent is a POSIX script",
+}, async (context) => {
+  await runOrchestratorScenario(context, false, "no-commits");
+});
+
+test("an unborn repository reports no commits through the bundled CLI", {
+  timeout: deadline(45_000),
+  skip: process.platform === "win32" && "The fake agent is a POSIX script",
+}, async (context) => {
+  await runOrchestratorScenario(context, true, "no-commits");
+});
+
 test("Make orchestrator opens on its board and grants only on acceptance", {
   timeout: deadline(45_000),
   skip: process.platform === "win32" && "The fake agent is a POSIX script",

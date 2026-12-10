@@ -72,7 +72,8 @@ available details on one line or as JSON with `--json`.
 Remote orchestrator replies carry details only when the daemon advertises
 `controlErrorDetails: 1` in its hello. Otherwise the relay sends the legacy
 `{ type: "orchestrator-error", error }` envelope used by older remote CLI and
-MCP helpers.
+MCP helpers. The daemon also advertises `controlNoCommits: 1` to opt into the
+`no-commits` reason in errors and recorded operations.
 
 Missing and unauthorized targets keep their existing responses. Only the live
 owning caller can receive child review or session details. Checkout contention
@@ -85,6 +86,7 @@ Error details never include paths, terminal output, prompts or child-authored te
 
 | Error | Reason | Hint | When it applies |
 | --- | --- | --- | --- |
+| `not_found` | `no-commits` | `make-initial-commit` | The orchestrator’s local repository has an unborn HEAD and the requested launch has no owned worktree. A fixed `message` asks for an initial commit on the default branch. |
 | `conflict` | `review-in-progress` | `wait-for-review-or-stop` | A review round is active. Retry after the round or use `stop` to cancel the loop. `reviewRound`, when present, is an integer from 1 to 5. |
 | `conflict` | `session-running` | `stop-first` | The owned child must exit before it can close. |
 | `conflict` | `session-starting` | `wait-for-start` | The owned child is still starting. |

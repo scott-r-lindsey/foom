@@ -2,7 +2,11 @@ import type { ControlError } from "./control-validation";
 
 export const CONTROL_ERROR_DETAILS_HEADER = "foom-control-error-details";
 
+export const NO_COMMITS_MESSAGE =
+  "This repository has no commits yet. Make an initial commit on the default branch first.";
+
 const reasons = {
+  "no-commits": ["not_found", "make-initial-commit"],
   "state-changed": ["conflict", "refresh-state"],
   "idempotency-key-reused": ["conflict", "use-new-key"],
   "operation-state-changed": ["conflict", "check-operation-status"],
@@ -24,6 +28,7 @@ const reasons = {
 } as const;
 
 const hints = {
+  "make-initial-commit": NO_COMMITS_MESSAGE,
   "refresh-state": "Refresh the current state before trying again.",
   "use-new-key": "Use a new idempotency key for a different request.",
   "check-operation-status": "Check operation-status for the current outcome.",
@@ -39,12 +44,19 @@ export type ControlErrorReason = keyof typeof reasons;
 
 type ControlErrorDetails = {
   reason?: ControlErrorReason;
+  message?: typeof NO_COMMITS_MESSAGE;
   hint?: keyof typeof hints;
   reviewRound?: number;
   retryAfterMs?: number;
 };
 
-export const controlErrorDetailFields = ["reason", "hint", "reviewRound", "retryAfterMs"] as const;
+export const controlErrorDetailFields = [
+  "reason",
+  "hint",
+  "message",
+  "reviewRound",
+  "retryAfterMs",
+] as const;
 
 function errorDetails(code: string, reason: unknown, numericDetail: unknown): ControlErrorDetails {
   const known = Object.keys(reasons).find((key): key is ControlErrorReason => key === reason);
@@ -53,6 +65,7 @@ function errorDetails(code: string, reason: unknown, numericDetail: unknown): Co
   if (expected !== code) return {};
   return {
     reason: known,
+    ...(known === "no-commits" ? { message: NO_COMMITS_MESSAGE } : {}),
     ...(hint ? { hint } : {}),
     ...(known === "review-in-progress" &&
     typeof numericDetail === "number" &&

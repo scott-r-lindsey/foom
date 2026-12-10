@@ -1,3 +1,4 @@
+import { legacyOperationResult } from "./operations";
 import { Pairing } from "./pairing";
 import type { PairingOptions } from "./types";
 import { ControlMcp, McpValidationError } from "./mcp";
@@ -180,7 +181,8 @@ export class ControlHttp {
             )
               request.socket.setTimeout(0);
             const result = await this.service.call(actor, value, disconnected.signal);
-            if (!response.writableEnded) end(200, { result });
+            if (!response.writableEnded)
+              end(200, { result: errorDetails ? result : legacyOperationResult(result) });
           }
         } catch (error) {
           if (response.writableEnded) return;

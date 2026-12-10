@@ -18,7 +18,7 @@ import type { HookSignal } from "../../shared/hooks";
 import type { WorkspaceTerminal } from "../../shared/workspace";
 import { AGENTS } from "../agents/agent-list";
 import { conversationId } from "../agents/conversation";
-import { UncertainEffect } from "./worktree-outcome";
+import { NoCommitsError, UncertainEffect } from "./worktree-outcome";
 import type {
   ExecutionEventsContext,
   OrchestrationCommandsContext,
@@ -293,6 +293,7 @@ export async function createChildWorktree(
         const identity = await this.deps.worktrees.launchIdentity(repository, path);
         return { path, branch, identity };
       } catch (error) {
+        if (error instanceof NoCommitsError) throw error;
         // Git may have added the checkout before a later step failed.
         const trees = await this.deps.worktrees.listWorktrees(repository).catch(() => undefined);
         if (!trees || trees.some((tree) => tree.branch === branch)) throw new UncertainEffect();

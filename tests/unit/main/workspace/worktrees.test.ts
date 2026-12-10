@@ -374,6 +374,40 @@ describe("creation and listing", () => {
     await expect(service.removeWorktree(repo, path, true)).rejects.toThrow("worktree-missing");
     expect(await git("branch", "--list", "feature/one")).toContain("feature/one");
   });
+  it("refuses an unborn repository before creating a child checkout", async () => {
+    const empty = join(temporary, "empty");
+    await mkdir(empty);
+    await execute(["init", "-b", "main"], { cwd: empty });
+    const { path } = await service.addRepository(empty);
+    expect(worktreeOperations.unbornHead(await service.listWorktrees(path), path)).toBe(true);
+    for (const branch of ["main", "child"]) {
+      await expect(service.createWorktree(path, branch, { newBranch: true })).rejects.toThrow(
+        "This repository has no commits yet. Make an initial commit on the default branch first.",
+      );
+    }
+    expect(await service.listWorktrees(path)).toHaveLength(1);
+    expect((await execute(["for-each-ref"], { cwd: empty })).stdout).toBe("");
+    await execute(
+      [
+        "-c",
+        "user.name=Foom",
+        "-c",
+        "user.email=foom@example.com",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Initial commit",
+      ],
+      { cwd: empty },
+    );
+    expect(worktreeOperations.unbornHead(await service.listWorktrees(path), path)).toBe(false);
+    await expect(service.createWorktree(path, "child", { newBranch: true })).resolves.toMatchObject(
+      {
+        outcome: "new",
+      },
+    );
+  });
+
   it("starts new branches from HEAD and reports what it did", async () => {
     await git("branch", "existing", "main");
     const created = await service.createWorktree(repo, "fresh");

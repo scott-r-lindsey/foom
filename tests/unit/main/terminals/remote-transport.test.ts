@@ -990,6 +990,17 @@ test.each([false, true])(
   },
 );
 
+test("opts into no-commits with the separate daemon capability", async () => {
+  const agent = await remoteStarted({
+    build: "b".repeat(64),
+    controlErrorDetails: 1,
+    controlNoCommits: 1,
+  });
+  child.message({ type: "agent-call", id: "one", call: 1, method: "sessions", params: {} });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(agent.call).toHaveBeenCalledWith("sessions", {}, expect.any(AbortSignal), true);
+});
+
 test("remote agent preparation requires fresh main authorization and relays typed calls, hooks, input and activity", async () => {
   const agent = await remoteStarted();
   expect(agent.authorize).toHaveBeenCalledOnce();
@@ -1000,7 +1011,7 @@ test("remote agent preparation requires fresh main authorization and relays type
   expect(JSON.stringify(child.messages)).not.toContain("NEVER SENT");
   child.message({ type: "agent-call", id: "one", call: 1, method: "sessions", params: {} });
   await vi.advanceTimersByTimeAsync(0);
-  expect(agent.call).toHaveBeenCalledWith("sessions", {}, expect.any(AbortSignal));
+  expect(agent.call).toHaveBeenCalledWith("sessions", {}, expect.any(AbortSignal), false);
   expect(child.messages).toContainEqual({
     type: "agent-reply",
     id: "one",
