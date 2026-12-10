@@ -287,9 +287,11 @@ added; unchanged metadata settles, and failed close attempts retain the session
 without automatic retries.
 
 For explicit reviews and implicit reviews that reach a round, automatic close
-retains the final participant to preserve the review record. Accepted reviewers
-remain discoverable until the parent reads their latest handoff. Unread review
-attention also keeps the author open even when its row is quiet. An implicit
+retains the final participant to preserve the review record. An exited reviewer
+with an accepted, unread handoff keeps its author open even if the PR merges or
+closes. Eligible reviewers get automatic Close priority so the author can retain
+the review record. Unread review attention also keeps the author open even when
+its row is quiet. An implicit
 PR review that stops or escalates before round one leaves the author eligible
 for ordinary PR-based auto-close. Main still requires a settled MERGED or CLOSED
 PR and the ordinary ownership, exit and session attention checks.

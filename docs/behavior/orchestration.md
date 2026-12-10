@@ -273,6 +273,9 @@ branch and author's review state remain. Turn the setting off to retain them.
 
 For an explicit review or an implicit review that reaches a round, unread review
 attention keeps the author open and the final participant keeps the review record.
+An accepted reviewer with an unread handoff also keeps the author open if the PR
+merges or closes. Once eligible, the reviewer closes first and leaves the record
+with the author.
 If an implicit review stops or escalates before round one, the author can close
 automatically after its PR merges or closes. PR-based
 closes wait for the existing exit status refresh to finish, so a stale closed-PR

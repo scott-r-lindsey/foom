@@ -423,6 +423,43 @@ describe("close finished agents", () => {
     expect(h.orchestration.reviews.view(author)?.phase).toBe("clean");
   });
 
+  it.each(["MERGED", "CLOSED"] as const)(
+    "keeps the author when the PR becomes %s before the reviewer handoff is read",
+    async (state) => {
+      const h = fixture();
+      const author = await h.loop();
+      const reviewer = "child-2";
+      h.host.close.mockImplementation((id) => {
+        h.rows.delete(id);
+        h.orchestration.removed(id);
+        return Promise.resolve(true);
+      });
+      h.report(reviewer, { verdict: "clean" });
+      h.exit(reviewer);
+      await h.sync();
+      expect(await h.call("read_handoff", { id: author })).toMatchObject({
+        reviewVerdict: { status: "accepted", verdict: "clean" },
+      });
+      h.host.forge.read.mockReturnValue({
+        number: 7,
+        headSha: "head",
+        requiredChecks: "none",
+        state,
+      });
+      await h.sync();
+      expect(h.host.close).not.toHaveBeenCalled();
+      expect(await h.call("sessions")).toMatchObject({ unreadHandoffs: [reviewer] });
+
+      await h.call("read_handoff", { id: reviewer });
+      await h.sync();
+      expect(h.host.close.mock.calls).toEqual([
+        [reviewer, expect.any(Function), expect.any(AbortSignal), expect.any(Function)],
+      ]);
+      expect(h.rows.has(author)).toBe(true);
+      expect(h.orchestration.reviews.view(author)?.phase).toBe("clean");
+    },
+  );
+
   it("protects unread author attention even with another participant, then keeps that last reviewer", async () => {
     const h = fixture();
     const author = await h.loop();
@@ -497,16 +534,17 @@ describe("close finished agents", () => {
     h.orchestration.configureCloseFinished(true);
     await h.sync();
     try {
-      expect(h.host.close).toHaveBeenCalledTimes(1);
+      expect(h.host.close.mock.calls).toEqual([
+        ["child-2", expect.any(Function), expect.any(AbortSignal), expect.any(Function)],
+      ]);
     } finally {
       finish();
       await h.sync();
       h.orchestration.disposeUnreadChildren();
     }
-    expect(h.rows.has(author) || h.rows.has("child-2")).toBe(true);
-    expect(h.orchestration.reviews.view(h.rows.has(author) ? author : "child-2")?.phase).toBe(
-      "clean",
-    );
+    expect(h.rows.has(author)).toBe(true);
+    expect(h.rows.has("child-2")).toBe(false);
+    expect(h.orchestration.reviews.view(author)?.phase).toBe("clean");
   });
 
   it.each(["takeover", "removed", "resumed", "disabled", "revoked"])(

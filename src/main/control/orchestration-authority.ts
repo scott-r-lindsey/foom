@@ -238,6 +238,7 @@ export class OrchestrationAuthority {
       this.reviews,
       (row) => this.reviewMetadata(row),
       (actor, id) =>
+        this.canReadReview(actor, id) &&
         (this.handoffs.latest(id)?.seq ?? 0) > (this.handoffReadCursor(actor.terminalId, id) ?? 0),
     );
     this.automation = new OrchestrationAutomation(

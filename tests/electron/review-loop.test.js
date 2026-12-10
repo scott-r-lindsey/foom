@@ -1214,13 +1214,6 @@ esac
         (child) => child.id !== authorId && child.review?.authorId === authorId,
       );
       assert.ok(reviewer);
-      await call("read_handoff", { id: reviewer.id });
-      await expect
-        .poll(async () =>
-          (await call("sessions")).sessions.some((child) => child.id === reviewer.id),
-        )
-        .toBe(false);
-      await expect(page.locator('.session-robot-mark[data-kind="review"]')).toHaveCount(0);
       // A repeated true setting is a no-op. Disable board observations first so
       // re-enabling after the fake merge requests a read even when the reviewer's
       // exit-triggered read already observed OPEN (settled polling takes 2 min).
@@ -1241,6 +1234,15 @@ esac
         })
         .toBe("MERGED");
       await expect(row).toBeVisible();
+      assert.ok((await call("sessions")).unreadHandoffs.includes(reviewer.id));
+      const reviewerHandoff = await call("read_handoff", { id: reviewer.id });
+      assert.equal(reviewerHandoff.reviewVerdict.status, "accepted");
+      await expect
+        .poll(async () =>
+          (await call("sessions")).sessions.some((child) => child.id === reviewer.id),
+        )
+        .toBe(false);
+      await expect(page.locator('.session-robot-mark[data-kind="review"]')).toHaveCount(0);
       assert.equal((await state()).phase, "clean");
       await call("read_handoff", { id: authorId });
       await expect(row).toBeVisible();
