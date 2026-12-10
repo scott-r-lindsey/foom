@@ -2268,6 +2268,90 @@ test("tile and panel gradients preserve opaque controls and render bevels in lig
   }
 });
 
+test("theme artwork blends a light texture with the board background", async (context) => {
+  const home = await mkdtemp(path.join(tmpdir(), "foom-theme-blend-"));
+  removeAfterApps(context, home);
+  const capture = process.env.FOOM_SCREENSHOTS === "1";
+  const app = await launchApp(context, {
+    fixture: "empty-board",
+    home,
+    ...(capture && { args: ["--force-device-scale-factor=2"] }),
+  });
+  const page = await boardPage(app);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  if (capture) await sizeTileBoard(app, page, 1600, 1000);
+
+  const sharp = require("sharp");
+  const { interfaceThemes } = require("../../build/shared/interface-themes.js");
+  const themes = path.join(home, ".foom/config/themes");
+  const manifest = await themeManifest(themes, "paper");
+  const texture = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144">
+    <rect width="144" height="144" fill="#faf7ef"/>
+    <path d="M0 0L144 144M-48 0L96 144M-96 0L48 144M48 0L192 144M96 0L240 144"
+      fill="none" stroke="#c5b99e" stroke-width="2"/>
+    <path d="M0 24H144M0 72H144M0 120H144" fill="none" stroke="#e0d8c8"/>
+  </svg>`);
+  await sharp(texture)
+    .png()
+    .toFile(path.join(path.dirname(manifest), "paper.png"));
+  const writeTheme = (blend) =>
+    writeFile(
+      manifest,
+      JSON.stringify({
+        ...interfaceThemes["eclipse-light"],
+        version: 2,
+        name: "Paper",
+        areas: { board: { bg: "#dce4ef" } },
+        images: {
+          empty: { file: "paper.png", fit: "tile", anchor: "top-left", opacity: 0.6, blend },
+          sidebar: {
+            blend: "multiply",
+            files: [{ file: "paper.png", blend: "screen" }],
+          },
+        },
+      }),
+    );
+  await writeTheme(undefined);
+  const settings = await openSettingsScreen(page, "appearance");
+  await chooseTheme(settings, "Paper");
+  await closeSettingsScreen(settings);
+  const art = page.locator('.tile-area [data-theme-art="empty"]');
+  await expect(art).toHaveCSS("mix-blend-mode", "normal");
+  await expect(page.locator('[data-theme-art="sidebar"]')).toHaveCSS("mix-blend-mode", "screen");
+  await art.evaluate(async (element) => {
+    const image = new Image();
+    image.src = getComputedStyle(element).backgroundImage.slice(5, -2);
+    await image.decode();
+  });
+
+  const readPaper = async (mode) => {
+    if (capture) {
+      assert.equal(await page.evaluate(() => devicePixelRatio), 2);
+      const shot = await page.screenshot({
+        path: evidencePath(`1471/${mode}.png`),
+        animations: "disabled",
+      });
+      const { width, height } = await sharp(shot).metadata();
+      assert.ok(
+        width >= 3200 && height >= 2000,
+        `Expected a 1600×1000 board at 2×, got ${width}×${height}`,
+      );
+    }
+    return sharp(await art.screenshot({ scale: "css", animations: "disabled" }))
+      .extract({ left: 32, top: 16, width: 1, height: 1 })
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+  };
+  const normal = await readPaper("normal");
+  await writeTheme("multiply");
+  await expect(art).toHaveCSS("mix-blend-mode", "multiply");
+  const multiply = await readPaper("multiply");
+  // At this point the red source channel is 250 over the board's 220 at 60% opacity.
+  assert.ok(Math.abs(normal[0] - 238) <= 2, `Normal red channel: ${normal[0]}`);
+  assert.ok(Math.abs(multiply[0] - 217) <= 2, `Multiply red channel: ${multiply[0]}`);
+});
+
 test("theme artwork paints separate empty regions and tile headers with a narrow CSP", {
   timeout: deadline(45000),
 }, async (context) => {

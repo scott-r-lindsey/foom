@@ -427,6 +427,7 @@ const sha256: Validator<string> = (value): value is string =>
 const bitmapPaint = shape({
   id: sha256,
   opacity: range(0.05, 0.6),
+  blend: literal("normal", "multiply", "screen"),
   fit: literal("cover", "contain", "tile", "none"),
   size: either(absent, range(5, 100)),
   anchor: literal(

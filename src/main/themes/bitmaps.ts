@@ -78,7 +78,7 @@ function contrastPaints(theme: InterfaceTheme, slot: ThemeBitmapSlot) {
   const { colors, areas } = theme;
   if (slot === "sidebar") return undefined;
   if (slot === "tile-header") {
-    const header = { ...colors, ...(areas?.["tile-headers"] ?? areas?.tiles ?? areas?.board) };
+    const header = { ...colors, ...(areas?.["tile-headers"] ?? areas?.tiles) };
     const gradient = areas?.["tile-headers"]?.gradient;
     if (gradient)
       return gradientBackgrounds(header.bg, gradient, 255).flatMap((background) => [
@@ -193,8 +193,7 @@ export class ThemeBitmaps {
         ) {
           warn("image-status-color");
         }
-        if (paints && !readableArtwork(bitmap.sample, { opacity: style.opacity, paints }))
-          warn("image-contrast");
+        if (paints && !readableArtwork(bitmap.sample, { ...style, paints })) warn("image-contrast");
         function warn(reason: "image-status-color" | "image-contrast") {
           const warning = { file, path, reason, severity: "warning" } as const;
           diagnostics.push(warning);

@@ -211,8 +211,8 @@ test("only the active theme supplies artwork to the board", async () => {
       activeBitmaps: {
         theme,
         slots: {
-          empty: [{ id, opacity: 0.2, fit: "tile", anchor: "bottom-right" }],
-          sidebar: [{ id, opacity: 0.4, fit: "cover", anchor: "center" }],
+          empty: [{ id, opacity: 0.2, blend: "normal", fit: "tile", anchor: "bottom-right" }],
+          sidebar: [{ id, opacity: 0.4, blend: "normal", fit: "cover", anchor: "center" }],
         },
       },
     },

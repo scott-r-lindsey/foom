@@ -1,5 +1,6 @@
 import {
   themeBitmapAnchors,
+  themeBitmapBlends,
   themeBitmapFilePattern,
   themeBitmapFits,
   themeBitmapSlots,
@@ -164,6 +165,7 @@ const areaColors = {
 const bitmapFilename = { type: "string", maxLength: 100, pattern: themeBitmapFilePattern };
 const bitmapPlacement = {
   opacity: { type: "number", minimum: 0.05, maximum: 0.6 },
+  blend: { enum: themeBitmapBlends },
   fit: { enum: themeBitmapFits },
   anchor: { enum: themeBitmapAnchors },
   size: { type: "number", minimum: 5, maximum: 100 },
@@ -618,7 +620,9 @@ edit their agent's global configuration. Validate the manifest with
   within every area. Brand deviations apply with warnings, printed by the CLI.
 - Version 2 images use fixed slots empty, sidebar and tile-header. List up to eight
   direct filenames or objects with a file and placement overrides in files, or use
-  file for one image. Slot defaults are opacity 0.25, fit contain and anchor center.
+  file for one image. Slot defaults are opacity 0.25, blend normal, fit contain and
+  anchor center. A slot or entry can use blend multiply to darken the background
+  or screen to lighten it. Opacity ranges from 0.05 to 0.6.
   Fit can also be cover, tile or none. For none, size (5–100) caps the natural-size
   piece as a percent of the region's smaller dimension. Use PNG, JPEG or WebP,
   up to 4 MiB per file. Artwork applies automatically.
@@ -699,6 +703,7 @@ const GUIDE_HISTORY = [
   "a72376c3acd4feb9930e6e65f9130e68ee5f9910059df9987573674c8106b782",
   "792e4aca92a99a79117008434833ac2fef57a3ff64435a5d3fbcf39e120c8472",
   "4705a282f715ed44850021c2918dfdac472a842ffb11f45fe4bd45da0be72efb",
+  "15179a992735b0a9ea89318c58d82d3b2ff5c09676ddfaf0f88476186074d0c8",
 ];
 
 export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
@@ -731,6 +736,7 @@ export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
     "5e6687eb85d9629543b1cd512ef31e928eba2b9b9e2c5c6aa45d7b4ddfd1a562",
     "e6180cdabc7846e5aaecd3d1d25f817a37af9dfaf9a9dd7935a888352cc6ab89",
     "9b91862947ce64648b5f15f5e071e3e8955b75e9f87f2d54c2f9c3056093dff9",
+    "cd4733d1e7892906cdd76706cb09547c544a0d0fcdcb23cf62bf357741a9cc2f",
   ],
   "schemas/terminal-theme.schema.json": [
     "b2c07e88fd4e718edee697836cf3d52503d041d7ea5840bf10a3aac94db95bb8",

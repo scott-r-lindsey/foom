@@ -90,6 +90,20 @@ test("the terminal palette schema accepts an optional opaque selection color and
   expect(refreshable(file, previous)).toBe(true);
 });
 
+test("an unedited theme schema from before artwork blending refreshes on upgrade", () => {
+  const file = "schemas/theme.schema.json";
+  const current = themeRecord(JSON.parse(OWNED_FILES[file] ?? ""), "$");
+  const previous = JSON.stringify(
+    current,
+    (key, value: unknown) => {
+      return key === "blend" ? undefined : value;
+    },
+    2,
+  );
+  expect(refreshable(file, Buffer.from(`${previous}\n`))).toBe(true);
+  expect(refreshable(file, Buffer.from(`${previous}\n\n`))).toBe(false);
+});
+
 test("schema accepts complete v2 manifests with files, MCP, health and setup", () => {
   const validate = new Ajv2020().compile(generated);
   for (const name of ["claude", "codex", "agy"]) {

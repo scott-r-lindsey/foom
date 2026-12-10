@@ -1767,7 +1767,13 @@ test.each(["decoded", "refused", "failed", "removed"] as const)(
 test("bundled artwork starts after the first window and switches with the displayed palette", async () => {
   const parsed = parseThemeFile(illustrated({ empty: { file: "board.png" } }), "theme");
   if (parsed.kind !== "theme") throw new Error("Invalid fixture");
-  const paint = { id: "a".repeat(64), opacity: 0.25, fit: "contain", anchor: "center" } as const;
+  const paint = {
+    id: "a".repeat(64),
+    opacity: 0.25,
+    blend: "normal",
+    fit: "contain",
+    anchor: "center",
+  } as const;
   const png = Uint8Array.of(1);
   const image = {
     slots: { empty: [{ source: "board.png", png, paint }] },

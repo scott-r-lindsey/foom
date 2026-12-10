@@ -85,6 +85,7 @@ export function ThemeArt({
       style={{
         ...style,
         opacity: paint.opacity,
+        mixBlendMode: paint.blend,
         ...(edgeTube && { left: "auto", width: "100%", maxWidth: 220 }),
         ...(paperFeed && { borderImageSource: `url("${url}")` }),
         ...(!intrinsic &&

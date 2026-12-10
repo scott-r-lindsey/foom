@@ -2,8 +2,10 @@ import type { InterfaceThemeId } from "./interface-theme";
 import type { ThemeDiagnostic, UserThemeId } from "./theme-file";
 
 export type ThemeBitmapSlot = "empty" | "sidebar" | "tile-header";
+export type ThemeBitmapBlend = "normal" | "multiply" | "screen";
 export interface ThemeBitmapStyle {
   opacity: number;
+  blend: ThemeBitmapBlend;
   fit: "cover" | "contain" | "tile" | "none";
   size?: number;
   anchor:
@@ -61,5 +63,6 @@ export type ThemeApproval =
 /** Effective opaque paints supplied by the main-owned theme loader. */
 export interface ThemeBitmapContrast {
   opacity: number;
+  blend: ThemeBitmapBlend;
   paints: readonly { background: string; ink: string }[];
 }
