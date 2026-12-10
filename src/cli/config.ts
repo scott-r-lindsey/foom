@@ -23,7 +23,7 @@ import {
   SOUND_FILE_LIMIT,
 } from "../shared/sound-files";
 import type { SoundKind } from "../shared/sound";
-import type { ThemeDiagnostic } from "../shared/theme-file";
+import type { ParsedThemeFile, ThemeDiagnostic, ThemeKind } from "../shared/theme-file";
 import {
   flatThemeMessage,
   ThemeValidationError,
@@ -50,7 +50,7 @@ const CONFIG_TEMPORARY = /^\.foom-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.t
 const fail = (reason: ThemeDiagnostic["reason"]): never => {
   throw new ThemeValidationError("$", reason);
 };
-const soundKind = (kind: FolderKind | "theme-folder"): kind is SoundKind =>
+const soundKind = (kind: FolderKind): kind is SoundKind =>
   SOUND_KINDS.some((value) => value === kind);
 
 async function directoryIdentity(path: string, parent?: ConfigDirectory): Promise<ConfigDirectory> {
@@ -126,11 +126,10 @@ async function validateBitmap(path: string, parent: ConfigDirectory): Promise<vo
 }
 
 async function validateThemeAssets(
-  text: string,
+  parsed: Extract<ParsedThemeFile, { kind: "theme" }>,
   parent: ConfigDirectory,
+  entries: readonly Dirent[],
 ): Promise<ThemeDiagnostic[]> {
-  const parsed = parseThemeFile(text, "theme");
-  if (parsed.kind !== "theme") return [];
   const diagnostics: ThemeDiagnostic[] = [];
   for (const slot of themeBitmapSlots) {
     for (const { file } of parsed.images?.[slot] ?? []) {
@@ -146,12 +145,10 @@ async function validateThemeAssets(
       }
     }
   }
-  let entries: Dirent[] | undefined;
   for (const kind of SOUND_KINDS) {
     const choice = parsed.theme.sounds?.[kind];
     if (choice?.source !== "user") continue;
     try {
-      entries ??= await boundedEntries(parent, themeFileLimit);
       if (!entries.some(({ name }) => name === choice.file)) fail("unreadable");
       await validateSound(join(parent.path, choice.file), parent, kind, true);
     } catch (error) {
@@ -164,6 +161,15 @@ async function validateThemeAssets(
     }
   }
   return diagnostics;
+}
+
+async function readConfigText(path: string, parent: ConfigDirectory, themeManifest = false) {
+  const bytes = await read(path, 65536, parent, themeManifest);
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return fail("malformed-json");
+  }
 }
 
 async function validateSound(
@@ -183,37 +189,19 @@ async function validateSound(
 async function validateFile(
   path: string,
   parent: ConfigDirectory,
-  kind: FolderKind | "theme-folder" | undefined,
+  kind: FolderKind | undefined,
   agents: AgentCapabilityReport[],
 ): Promise<readonly ThemeDiagnostic[]> {
   if (kind && soundKind(kind)) {
     await validateSound(path, parent, kind);
   } else {
-    const themeManifest = kind === "theme" || kind === "terminal-theme" || kind === "theme-folder";
-    const bytes = await read(path, 65536, parent, themeManifest);
-    let text: string;
-    try {
-      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    } catch {
-      return fail("malformed-json");
-    }
+    const text = await readConfigText(path, parent);
     const value = configJson(text);
-    const detected = themeKind(value);
-    if (!kind && detected) throw flatTheme();
-    const expected = kind === "theme-folder" ? detected : kind;
+    if (!kind && themeKind(value)) throw flatTheme();
     const diagnostics = validateConfigJson(
       text,
-      expected === "agent" ||
-        expected === "forge" ||
-        expected === "settings" ||
-        expected === "theme" ||
-        expected === "terminal-theme"
-        ? expected
-        : undefined,
+      kind === "agent" || kind === "forge" || kind === "settings" ? kind : undefined,
     );
-    if (kind === "theme-folder" && !detected) fail("invalid-value");
-    if (expected === "theme" && (Object.hasOwn(value, "images") || Object.hasOwn(value, "sounds")))
-      return [...diagnostics, ...(await validateThemeAssets(text, parent))];
     if (kind === "agent" || kind === "forge" || value["kind"] === "agent") {
       const loaded = parsePluginManifest(text);
       const identifier = loaded.kind === "agent" ? loaded.plugin.model.id : loaded.plugin.id;
@@ -296,20 +284,21 @@ export async function validateConfig(
       reason: error instanceof ThemeValidationError ? error.reason : "unreadable",
     });
   };
+  const appendDiagnostics = (label: string, diagnostics: readonly ThemeDiagnostic[]) => {
+    for (const diagnostic of diagnostics)
+      problems.push({
+        ...diagnostic,
+        file: diagnostic.file ? joinLabel(label, diagnostic.file) : label,
+      });
+  };
   const visitFile = async (
     file: string,
     label: string,
     parent: ConfigDirectory,
-    kind?: FolderKind | "theme-folder",
+    kind?: FolderKind,
   ) => {
     try {
-      const warnings = await validateFile(file, parent, kind, agents);
-      problems.push(
-        ...warnings.map((warning) => ({
-          ...warning,
-          file: warning.file ? joinLabel(label, warning.file) : label,
-        })),
-      );
+      appendDiagnostics(label, await validateFile(file, parent, kind, agents));
     } catch (error) {
       report(label, error);
     }
@@ -317,7 +306,7 @@ export async function validateConfig(
   const themeFolder = async (
     directory: string,
     label: string,
-    kind: "theme" | "terminal-theme" | "theme-folder",
+    kind: ThemeKind | undefined,
     parent?: ConfigDirectory,
   ) => {
     try {
@@ -345,9 +334,34 @@ export async function validateConfig(
       await checkDirectory(identity);
       if (invalid) return;
       const name = `${label}/${THEME_MANIFEST}`;
-      if (hasThemeManifest(entries))
-        await visitFile(join(directory, THEME_MANIFEST), name, identity, kind);
-      else report(name, new ThemeValidationError("$", "missing-key"));
+      try {
+        if (!hasThemeManifest(entries)) fail("missing-key");
+        const text = await readConfigText(join(directory, THEME_MANIFEST), identity, true);
+        const value = configJson(text);
+        const expected = kind ?? themeKind(value);
+        if (!expected) return fail("invalid-value");
+        if (expected === "terminal-theme") {
+          const sounds = entries.filter((entry) => validSoundFile(entry.name));
+          for (const entry of sounds)
+            report(`${label}/${entry.name}`, new ThemeValidationError("$", "unsafe-file"));
+          if (sounds.length) return;
+        }
+        let diagnostics = validateConfigJson(text, expected);
+        if (
+          expected === "theme" &&
+          (Object.hasOwn(value, "images") || Object.hasOwn(value, "sounds"))
+        ) {
+          const parsed = parseThemeFile(text, expected);
+          if (parsed.kind === "theme")
+            diagnostics = [
+              ...diagnostics,
+              ...(await validateThemeAssets(parsed, identity, entries)),
+            ];
+        }
+        appendDiagnostics(name, diagnostics);
+      } catch (error) {
+        report(name, error);
+      }
     } catch (error) {
       report(label, error);
     }
@@ -498,7 +512,7 @@ export async function validateConfig(
           await boundedEntries(await directoryIdentity(absolute), themeDirectoryEntryLimit),
         )
       ) {
-        await themeFolder(absolute, name, "theme-folder");
+        await themeFolder(absolute, name, undefined);
       } else if (kind === "theme" || kind === "terminal-theme") {
         await folder(absolute, name, kind);
       } else await folder(absolute, "", kind);

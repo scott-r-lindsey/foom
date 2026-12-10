@@ -58,8 +58,10 @@ theme folder entry for file links, including unreferenced hard links. It checks
 each declared bitmap for direct placement, file link refusal, a 4 MiB limit, and a
 PNG, JPEG or WebP signature. Foom checks decoding, pixel bounds and dominant
 colors when loading the artwork.
-For folder-local sound suggestions, the validator checks the file signature,
-size and duration using the limits for the suggested sound kind.
+Interface theme folders can contain recordings. For folder-local sound
+suggestions, the validator checks the file signature, size and duration using the
+limits for the suggested sound kind. A terminal theme folder with a recording is
+refused both on its own and inside a catalog.
 
 Diagnostics contain a filename, JSON path and fixed reason from the validation
 vocabulary, with optional warning severity and fixed detail. Text prints one

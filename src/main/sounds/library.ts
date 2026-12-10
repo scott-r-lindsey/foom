@@ -6,9 +6,14 @@ import { lstat, mkdir, open, opendir, realpath, readFile, readdir } from "node:f
 import { dirname, join } from "node:path";
 import type { SoundEntry, SoundKind, SoundRead, SoundRequest } from "../../shared/sound";
 import type { UserThemeId } from "../../shared/theme-file";
-import { hasThemeManifest } from "../../node-common/theme-folder";
-import { readThemeDirectory, readThemeFile, themeDirectoryIdentity } from "../theme-directory";
-import { themeFileLimit } from "../../shared/theme-validation";
+import {
+  inspectThemeFolder,
+  readThemeCatalog,
+  readThemeFile,
+  readThemeManifest,
+  themeDirectoryIdentity,
+} from "../theme-directory";
+import { parseThemeFile } from "../../shared/theme-files";
 import { parseSoundRequest, SOUND_KINDS, soundName, validSoundFile } from "../../shared/sounds";
 
 /** All paths stay in main. Bounded reads use the inspected open descriptor, not a second open. */
@@ -95,14 +100,21 @@ export class SoundLibrary {
     { kind, file }: SoundRequest,
   ): Promise<SoundRead> {
     try {
-      const config = await themeDirectoryIdentity(dirname(this.user));
-      const themes = await themeDirectoryIdentity(join(config.path, "themes"), config);
-      const folder = await themeDirectoryIdentity(join(themes.path, source.slice(5)), themes);
-      const entries = await readThemeDirectory(folder, themeFileLimit);
-      if (
-        !hasThemeManifest(entries) ||
-        !entries.some((entry) => entry.name === file && entry.isFile())
-      )
+      const name = source.slice(5);
+      const catalog = await readThemeCatalog(join(dirname(this.user), "themes"));
+      if (!catalog.entries.some((entry) => entry.name === name && entry.dirent.isDirectory()))
+        return { error: "Theme sound is missing or unreadable" };
+      const folder = await themeDirectoryIdentity(
+        join(catalog.identity.path, name),
+        catalog.identity,
+      );
+      const entries = await inspectThemeFolder(folder);
+      const manifest = await readThemeManifest(folder, entries, 65536, false);
+      parseThemeFile(
+        new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(manifest),
+        "theme",
+      );
+      if (!entries.some((entry) => entry.name === file && entry.isFile()))
         return { error: "Theme sound is missing or unreadable" };
       const bytes = await readThemeFile(folder, file, soundSizeLimit(kind), false);
       if (!matchesSoundHeader(file, bytes.subarray(0, 512)))

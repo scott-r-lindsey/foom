@@ -1,7 +1,13 @@
 import { afterEach, expect, test } from "vitest";
-import { link, mkdtemp, mkdir, rm, writeFile, symlink } from "node:fs/promises";
+import { link, mkdtemp, mkdir, rename, rm, writeFile, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { interfaceThemes } from "../../../../src/shared/interface-themes";
+import {
+  themeCountLimit,
+  themeDirectoryEntryLimit,
+  themeFileLimit,
+} from "../../../../src/shared/theme-validation";
 import {
   SoundLibrary,
   matchesSoundHeader,
@@ -80,16 +86,32 @@ test("lists direct audio files, explains invalid files and re-reads updates", as
   });
 });
 
-test("reads bounded theme recordings by folder identity and rejects unsafe assets", async () => {
+async function themeSoundFixture() {
   const { library, root } = await fixture();
-  const folder = join(root, "themes", "Quiet Room");
+  const catalog = join(root, "themes");
+  const folder = join(catalog, "Quiet Room");
   await mkdir(folder, { recursive: true });
   const request = { kind: "done", source: "user:Quiet Room", file: "bell.wav" };
   const read = (file: string) => library.read({ ...request, file });
   await writeFile(join(folder, request.file), wav);
-  expect(await read("bell.wav")).toHaveProperty("error");
-  await writeFile(join(folder, "theme.json"), "{}");
+  const manifest = join(folder, "theme.json");
+  const text = JSON.stringify({
+    ...interfaceThemes["eclipse-dark"],
+    version: 2,
+    sounds: { done: { source: "user", file: "bell.wav" } },
+  });
+  await writeFile(manifest, text);
+  return { library, root, catalog, folder, request, read, manifest, text };
+}
+
+test("reads bounded theme recordings and rejects invalid manifests and assets", async () => {
+  const { library, root, folder, request, read, manifest, text } = await themeSoundFixture();
   expect(await read("bell.wav")).toEqual({ bytes: new Uint8Array(wav) });
+  await rm(manifest);
+  expect(await read("bell.wav")).toHaveProperty("error");
+  await writeFile(manifest, "{}");
+  expect(await read("bell.wav")).toHaveProperty("error");
+  await writeFile(manifest, text);
   await writeFile(join(folder, "bad.wav"), "bad");
   expect(await read("bad.wav")).toEqual({ error: "Audio header does not match its extension" });
   expect(await read("missing.wav")).toHaveProperty("error");
@@ -97,7 +119,12 @@ test("reads bounded theme recordings by folder identity and rejects unsafe asset
   expect(await read("large.wav")).toHaveProperty("error");
   await writeFile(join(root, "outside.wav"), wav);
   await link(join(root, "outside.wav"), join(folder, "hard.wav"));
-  expect(await read("hard.wav")).toHaveProperty("error");
+  expect(await read("bell.wav")).toHaveProperty("error");
+  await rm(join(folder, "hard.wav"));
+  await mkdir(join(folder, "nested"));
+  expect(await read("bell.wav")).toHaveProperty("error");
+  await rm(join(folder, "nested"), { recursive: true });
+  expect(await read("bell.wav")).toHaveProperty("bytes");
   await expect(library.read({ ...request, source: "user:../Quiet Room" })).rejects.toThrow();
   await expect(library.read({ ...request, source: "user:legacy.json" })).rejects.toThrow();
   await expect(read("../outside.wav")).rejects.toThrow();
@@ -108,6 +135,54 @@ test("reads bounded theme recordings by folder identity and rejects unsafe asset
   );
   expect(await library.read({ ...request, source: "user:linked" })).toHaveProperty("error");
 });
+
+test("theme recordings obey the asset and catalog limits", async () => {
+  const { catalog, folder, read } = await themeSoundFixture();
+  const add = (directory: string, count: number) =>
+    Promise.all(
+      Array.from({ length: count }, (_, index) =>
+        writeFile(join(directory, `entry-${String(index)}`), ""),
+      ),
+    );
+  await add(folder, themeFileLimit - 2);
+  expect(await read("bell.wav")).toHaveProperty("bytes");
+  const overflow = join(folder, "overflow");
+  await writeFile(overflow, "");
+  expect(await read("bell.wav")).toHaveProperty("error");
+  await rm(overflow);
+
+  await Promise.all(
+    Array.from({ length: themeCountLimit - 1 }, (_, index) =>
+      mkdir(join(catalog, `theme-${String(index)}`)),
+    ),
+  );
+  expect(await read("bell.wav")).toHaveProperty("bytes");
+  const extraTheme = join(catalog, "overflow");
+  await mkdir(extraTheme);
+  expect(await read("bell.wav")).toHaveProperty("error");
+  await rm(extraTheme, { recursive: true });
+
+  await add(catalog, themeDirectoryEntryLimit - themeCountLimit);
+  expect(await read("bell.wav")).toHaveProperty("bytes");
+  await writeFile(join(catalog, "overflow"), "");
+  expect(await read("bell.wav")).toHaveProperty("error");
+});
+
+test.skipIf(process.platform === "win32")(
+  "refuses direct theme recording and manifest symlinks",
+  async () => {
+    const { folder, read, manifest } = await themeSoundFixture();
+    const linkPath = join(folder, "linked.wav");
+    await symlink(join(folder, "bell.wav"), linkPath);
+    expect(await read("linked.wav")).toHaveProperty("error");
+    expect(await read("bell.wav")).toHaveProperty("bytes");
+    await rm(linkPath);
+    const target = join(folder, "manifest.json");
+    await rename(manifest, target);
+    await symlink(target, manifest);
+    expect(await read("bell.wav")).toHaveProperty("error");
+  },
+);
 test.skipIf(process.platform === "win32")(
   "confines links to the same folder and rejects dangling and folder links",
   async () => {

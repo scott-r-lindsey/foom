@@ -708,6 +708,32 @@ test.each([
   },
 );
 
+test("offline terminal themes refuse sound siblings both standalone and in the catalog", async () => {
+  const root = await fixture();
+  const theme = JSON.stringify({
+    kind: "terminal-theme",
+    name: "Example",
+    background: "#000000",
+    foreground: "#ffffff",
+    cursor: "#ffffff",
+    ansi: Array.from({ length: 16 }, () => "#808080"),
+  });
+  for (const name of ["export/example", "terminal-themes/example"]) {
+    await put(root, `${name}/theme.json`, theme);
+    const folder = join(root, name);
+    expect(await validateConfig(folder)).toEqual({ problems: [], code: 0 });
+    await put(folder, "bell.wav", wav(0.2));
+    expect(await validateConfig(folder)).toEqual({
+      code: 1,
+      problems: [{ file: "example/bell.wav", path: "$", reason: "unsafe-file" }],
+    });
+  }
+  expect(await validateConfig(join(root, "terminal-themes"))).toEqual({
+    code: 1,
+    problems: [{ file: "terminal-themes/example/bell.wav", path: "$", reason: "unsafe-file" }],
+  });
+});
+
 test.each(["night.json", ".night"])(
   "a standalone theme folder refuses the reserved name %s",
   async (name) => {

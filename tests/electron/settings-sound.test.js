@@ -69,21 +69,21 @@ test("theme sounds apply explicitly and remain editable after switching themes",
   const done = page.getByLabel("Done sound", { exact: true });
   await expect(done).toHaveValue("user:studio:studio-bell.ogg");
   await expect(page.getByText("Sound unavailable. Using the default sound.")).toBeVisible();
-  assert.equal(
-    await page.evaluate(async () => {
+  await selectTheme("Eclipse Dark");
+  await expect(apply).toHaveCount(0);
+  assert.deepEqual((await settings()).sound, applied);
+  const readStudioBell = () =>
+    page.evaluate(async () => {
       const result = await window.desktop.sounds.read({
         kind: "done",
         source: "user:studio",
         file: "studio-bell.ogg",
       });
       return "bytes" in result;
-    }),
-    true,
-  );
-
-  await selectTheme("Eclipse Dark");
-  await expect(apply).toHaveCount(0);
-  assert.deepEqual((await settings()).sound, applied);
+    });
+  assert.equal(await readStudioBell(), true);
+  await mkdir(path.join(folder, "unexpected-subfolder"));
+  assert.equal(await readStudioBell(), false);
   await done.selectOption("builtin:typewriter-bell.ogg");
   await expect
     .poll(async () => (await settings()).sound.choices.done)

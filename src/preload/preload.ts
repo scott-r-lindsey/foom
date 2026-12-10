@@ -323,8 +323,15 @@ const companionPalette = either(
   literal("foom-dark", "foom-light", "solarized-dark", "solarized-light", "dracula"),
   bundledThemeId,
 );
+// Mirrors validSoundFile and the folder check in parseSoundChoice.
 const soundFilename: Validator<string> = (value): value is string =>
-  text(value) && value.length <= 100;
+  text(value) &&
+  value.length <= 100 &&
+  /^(?!(?:[cC][oO][nN]|[pP][rR][nN]|[aA][uU][xX]|[nN][uU][lL]|[cC][oO][mM][0-9]|[lL][pP][tT][0-9])\.)[\p{L}\p{N}_()][\p{L}\p{N} _().-]*\.(?:[oO][gG][gG]|[oO][pP][uU][sS]|[wW][aA][vV]|[fF][lL][aA][cC]|[mM][pP]3)$/u.test(
+    value,
+  );
+const userThemeFolderId: Validator<`user:${string}`> = (value): value is `user:${string}` =>
+  userThemeId(value) && !/\.json$/iu.test(value);
 const validThemeSound = shape({ source: literal("builtin", "user"), file: soundFilename });
 const validInterfaceTheme: Validator<InterfaceTheme> = shape({
   version: literal(1, 2),
@@ -465,7 +472,7 @@ const validBitmapPaint: Validator<ThemeBitmapPaint> = copying(
 const validBitmapSlot = array(validBitmapPaint, 1, 8);
 
 const validThemeCatalog: Validator<ThemeCatalog> = shape({
-  activeInterfaceTheme: either(absent, userThemeId),
+  activeInterfaceTheme: either(absent, userThemeFolderId),
   activeBitmaps: either(
     absent,
     shape({
@@ -479,7 +486,7 @@ const validThemeCatalog: Validator<ThemeCatalog> = shape({
   ),
   interface: array(
     shape({
-      id: userThemeId,
+      id: userThemeFolderId,
       theme: validInterfaceTheme,
       digest: either(absent, text),
       warningCount: either(
@@ -540,7 +547,7 @@ const validTerminalThemeChoice: Validator<TerminalThemeChoice> = either(
 );
 
 const validSoundChoice: Validator<SoundChoice> = shape({
-  source: either(literal("builtin", "user"), userThemeId),
+  source: either(literal("builtin", "user"), userThemeFolderId),
   file: soundFilename,
 } satisfies Contract<SoundChoice>);
 
@@ -1714,7 +1721,7 @@ const validSoundEntry: Validator<SoundEntry> = shape({
   error: either(absent, text),
   kind: validSoundKind,
   source: literal("builtin", "user"),
-  file: text,
+  file: soundFilename,
 } satisfies Contract<SoundEntry>);
 
 const validSoundRead: Validator<SoundRead> = copying(
