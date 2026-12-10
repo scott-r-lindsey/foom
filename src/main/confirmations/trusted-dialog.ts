@@ -635,6 +635,10 @@ export class TrustedDialog {
       });
       this.unsubscribe = feed?.subscribe(() => {
         if (this.pending?.id !== id) return;
+        if (feed.isCurrent?.() === false) {
+          this.finish(false);
+          return;
+        }
         this.pending.request = { ...this.pending.request, cleanup: feed.current() };
         this.refresh();
       });
@@ -862,6 +866,10 @@ export class TrustedDialog {
   private present(allowAppActivation = true): void {
     const window = this.window;
     if (!window || !this.pending || !this.settled || !this.size || this.presenting) return;
+    if (!this.pending.request.presented && this.feed?.isCurrent?.() === false) {
+      this.finish(false);
+      return;
+    }
     if (
       this.approvalFeed &&
       (!this.approvalsOpened || !this.parent.isVisible() || this.parent.isMinimized())
@@ -992,6 +1000,7 @@ export class TrustedDialog {
   ): void {
     const pending = this.pending;
     if (!pending) return;
+    if (outcome === "declined" && pending.request.presented) this.feed?.dismissResults?.();
     // Decide before hide() relinquishes native focus. Availability failures must
     // never activate the board, nor may an abort after the person switches apps.
     const restore =

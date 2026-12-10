@@ -87,9 +87,12 @@ It joins any matching eligibility scan and refreshes an expired cached plan
 through the same inventory path. If a newer scan supersedes the one it joined,
 the review waits for current eligibility. At presentation, a queued review uses
 the reasons and fetch time from the same completed scan. Main skips the review
-if the repository is no longer registered or no completed scan is available. If that scan found
-eligible worktrees, main skips the queued review and the panel shows the updated
-count. If a replacement scan is pending when the review opens, the open feed
+if the repository is no longer registered or no completed scan is available. A
+cold review waits for its first scan before workspace IPC requests a dialog.
+IPC checks the requesting board and the owner's review again after that wait.
+Forgetting a repository invalidates its review and cached eligibility before a
+new registration can reuse the path. If the current scan found eligible
+worktrees, main skips the queued review and the panel shows the updated count. If a replacement scan is pending when the review opens, the open feed
 updates its reasons and fetch time together when that scan or its replacement
 completes. This feed holds no removal capability.
 Fetch operations are queued per repository, including background and explicit scans.
@@ -135,16 +138,26 @@ hashes. Same-project, exact-head, stable-refresh, clean and identity guards rema
 Every removal rechecks this evidence. Automatic removal uses this verified PR path
 alongside its existing ancestry/no-unpushed-commits path, preserving clean status,
 identity, session and authority guards. A failed post-confirmation fetch prevents every removal.
-Main owns one `CleanupRun` per repository. While it is pending, inventory does not
-start background eligibility scans. Reopening a checklist requires the run ID
-from the board's inventory, and main checks that the run is still current when
-the trusted window presents it. Only an explicit start request can create a run.
+Main owns the current `CleanupRun` per repository. While it is pending, inventory
+does not start background eligibility scans. Reopening a checklist requires the
+run ID from the board's inventory. Only an explicit start request can create a run.
+The trusted window checks the feed at admission and before showing it. Approval
+requires the current run and its live repository reservation. Cancellation
+revokes approval before releasing the reservation. A replacement that ends
+before approval restores the previous checklist if it is still undismissed.
+Closing a presented, finished checklist records dismissal against that exact run,
+even if another board has started a replacement. An unavailable or stale queued
+presentation leaves the previous results available.
+
 Before deletion begins, cleanup drains all
 existing scans, including superseded scans whose results will be discarded, so
 Windows directory handles held by their Git processes cannot block removal.
-Four workers run the existing removal path. For an approved group cleanup,
-the first revalidation compares a fresh snapshot with the checklist's approved
-snapshot before refreshing merge proof. If the checkout has sessions, the
+The owner rechecks the run and reservation after draining scans and fetching,
+and while each worker checks membership, identity, merge proof and status. Four
+workers run the existing removal path under the workspace repository and checkout
+reservations. For an approved group cleanup, the first revalidation compares a
+fresh snapshot with the checklist's approved snapshot before refreshing merge
+proof. If the checkout has sessions, the
 comparison repeats before and after stopping them. It always repeats at the
 final service boundary after preview shutdown. Successful
 removals retain their branch launch locks through the ref transaction so Foom

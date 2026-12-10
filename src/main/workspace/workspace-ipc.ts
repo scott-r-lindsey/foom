@@ -303,6 +303,7 @@ export function attachWorkspace(
   );
   const contents = window.webContents;
   const launches = new Map<string, AbortController>();
+  let boardGeneration = 0;
   // Display associations only. Preview opens and worktree actions still validate
   // fresh membership; a failed Git read cannot prove an owned preview was removed.
   const previewRepositories = new Map<string, string>();
@@ -332,6 +333,7 @@ export function attachWorkspace(
     sessionId?: string,
   ): ConfirmWorkspace => {
     const generation = arming.begin();
+    const board = boardGeneration;
     signal?.addEventListener(
       "abort",
       () => {
@@ -339,17 +341,24 @@ export function attachWorkspace(
       },
       { once: true },
     );
-    return (request): Promise<boolean> => {
+    return async (request): Promise<boolean> => {
       if (request.kind === "merged-worktrees") {
-        if (contents.isDestroyed() || contents.mainFrame.url !== APP_URL)
-          return Promise.resolve(false);
+        const { feed } = request;
+        if (feed?.current().reviewOnly) await feed.waitForPresentation?.();
+        if (
+          board !== boardGeneration ||
+          contents.isDestroyed() ||
+          contents.mainFrame.url !== APP_URL ||
+          feed?.isCurrent?.() === false
+        )
+          return false;
         contents.send("confirmation:dialog");
         return requestDialog({
-          title: request.feed?.current().reviewOnly ? "Kept worktrees" : "Delete merged worktrees?",
+          title: feed?.current().reviewOnly ? "Kept worktrees" : "Delete merged worktrees?",
           accept: "Delete",
           ...(request.subject !== undefined ? { subject: request.subject } : {}),
           worktrees: request.worktrees,
-          ...(request.feed ? { feed: request.feed } : {}),
+          ...(feed ? { feed } : {}),
         });
       }
       if (request.kind === "orchestrator") {
@@ -404,6 +413,7 @@ export function attachWorkspace(
     arming.cancel();
   };
   const cancelLaunches = () => {
+    boardGeneration++;
     for (const launch of launches.values()) launch.abort();
     disarm();
   };

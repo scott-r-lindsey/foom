@@ -51,7 +51,11 @@ in-flight removals and starts no more; Hide and Escape close only the window.
 There is one run per repository. **Deleting merged worktrees** reopens the
 active checklist. **Cleanup results** reopens an undismissed finished checklist,
 even at zero eligible. When a fresh cleanup is available, it has its own menu
-entry. Finished runs offer **Done**. The sidebar shows the same count and queued, removing,
+entry. A replacement that is canceled or fails before approval brings back the
+previous results if they are still undismissed. **Done** dismisses the displayed
+checklist across all boards, even while a replacement is checking. If the
+repository is removed from Foom during an eligibility check, its review closes
+or is skipped. The sidebar shows the same count and queued, removing,
 removed, kept or error tags; a completion status reports the result when hidden.
 Removing uses the highlight, errors use failure ink, and reduced motion disables
 sweep and fold animations. Main checkouts, locked,

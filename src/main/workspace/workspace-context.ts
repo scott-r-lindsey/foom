@@ -398,7 +398,8 @@ export class WorkspaceContext {
       withRepository: (repository, work) => this.withRepository(repository, work),
       reserveRepositoryRemoval: (repository, validate) =>
         this.reserveRepositoryRemoval(repository, validate),
-      withWorktreeRemoval: (...args) => this.removeTree(...args),
+      withWorktreeRemoval: (...args) =>
+        this.withRepository(args[0], () => this.removeTree(...args)),
       terminals: () => [...this.launched.values()],
       running: (id) =>
         this.sessions.isRestoring(id) ||

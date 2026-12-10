@@ -113,7 +113,8 @@ export class CleanupOwner {
     }
   >();
   private readonly cleanupRuns = new Map<string, CleanupRun>();
-  private readonly keptWorktreeReviews = new Set<string>();
+  private readonly dismissedCleanupRuns = new WeakSet<CleanupRun>();
+  private readonly keptWorktreeReviews = new Map<string, CleanupRun>();
   private readonly mergeScans = new Map<string, Set<Promise<void>>>();
   private readonly mergeEligibility = new Map<string, MergeEligibility>();
   private mergeGeneration = 0;
@@ -157,7 +158,7 @@ export class CleanupOwner {
       if (this.reviewOffers.has(key)) continue;
       this.reviewOffers.add(key);
       let offered = false;
-      const validate = async () => {
+      const validateOffer = () => {
         this.reviewOfferAbort.signal.throwIfAborted();
         this.requireIdleWorktree(tree.path);
         const current = read(tree.path);
@@ -166,14 +167,15 @@ export class CleanupOwner {
           !current ||
           current.number !== pr.number ||
           current.state === "OPEN" ||
-          this.deps
-            .terminals()
-            .some((entry) => entry.worktree === tree.path && this.deps.running(entry.id)) ||
-          this.deps.worktrees.reviewIdentity(repository, tree.path) !== identity ||
-          (await this.deps.worktrees.launchIdentity(repository, tree.path)) !== identity
+          this.deps.worktrees.reviewIdentity(repository, tree.path) !== identity
         )
           throw new RemovalError("identity_changed");
-        this.requireIdleWorktree(tree.path);
+      };
+      const validate = async () => {
+        validateOffer();
+        if ((await this.deps.worktrees.launchIdentity(repository, tree.path)) !== identity)
+          throw new RemovalError("identity_changed");
+        validateOffer();
       };
       const run = this.deps
         .withWorktreeRemoval(
@@ -231,6 +233,9 @@ export class CleanupOwner {
       checkSessions();
       await this.deps.worktrees.removeRepository(repository);
       this.cleanupRuns.delete(repository);
+      const review = this.keptWorktreeReviews.get(repository);
+      this.keptWorktreeReviews.delete(repository);
+      review?.stop();
       this.clearMergeEligibility(repository);
       this.deps.refresh();
     } finally {
@@ -332,6 +337,7 @@ export class CleanupOwner {
         this.requireIdleWorktree(worktree, closingId);
         if ((await this.deps.worktrees.launchIdentity(repository, worktree)) !== identity)
           throw new RemovalError("identity_changed", "Worktree has changed");
+        this.requireIdleWorktree(worktree, closingId);
         revalidate();
       };
       const removed = await this.deps.withWorktreeRemoval(
@@ -409,6 +415,7 @@ export class CleanupOwner {
       ...[...this.cleanupRuns.values()].map((run) => run.settled()),
     ]);
     this.cleanupRuns.clear();
+    this.keptWorktreeReviews.clear();
     for (const repository of this.mergeEligibility.keys()) this.clearMergeEligibility(repository);
   }
   private requireNoClosingSession(worktree: string, closingId?: string): void {
@@ -632,6 +639,25 @@ export class CleanupOwner {
     return { plan, fetchedAt };
   }
 
+  private registered(repository: string): boolean {
+    if (this.deps.closed()) return false;
+    try {
+      this.deps.known(repository);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private dismissResults(repository: string, run: CleanupRun): void {
+    this.dismissedCleanupRuns.add(run);
+    // A preparation failure still owns this slot until it can restore its predecessor.
+    if (run.approved && this.cleanupRuns.get(repository) === run) {
+      this.cleanupRuns.delete(repository);
+      this.deps.refresh();
+    }
+  }
+
   async deleteMerged(
     repository: string,
     confirm: ConfirmWorkspace,
@@ -639,37 +665,51 @@ export class CleanupOwner {
   ): Promise<void> {
     this.deps.known(repository);
     const existing = this.cleanupRuns.get(repository);
-    if (existing && (startNew ? existing.pending : existing.id === cleanupId)) {
+    if (
+      existing &&
+      (startNew ? existing.pending || !existing.approved : existing.id === cleanupId)
+    ) {
       await confirm({
         kind: "merged-worktrees",
         subject: basename(repository),
         worktrees: [],
         feed: existing,
       });
-      if (!existing.pending && this.cleanupRuns.get(repository) === existing) {
-        this.cleanupRuns.delete(repository);
-        this.deps.refresh();
-      }
       return;
     }
     if (!startNew) return;
     return this.deps.withRepository(repository, async () => {
       const releases = new Set<() => void>();
+      let reserved = true;
+      const current = (): boolean =>
+        this.cleanupRuns.get(repository) === run && this.registered(repository);
+      const requireReservation = () => {
+        if (!reserved || this.cleanupRuns.get(repository) !== run)
+          throw new KeptWorktree("unavailable");
+        this.deps.known(repository);
+      };
       const run = new CleanupRun({
-        preparePresentation: (): boolean => this.cleanupRuns.get(repository) === run,
+        isCurrent: (): boolean => current() && !run.canceled && (reserved || !run.pending),
+        dismissResults: () => {
+          this.dismissResults(repository, run);
+        },
         checkingCount: this.mergeEligibility.get(repository)?.count,
         fetchedAt: () => this.deps.worktrees.mergedFetchTime(repository),
         fetch: async () => {
           // Windows cannot remove a checkout while a background Git process uses it as cwd.
           // Include superseded scans too: their publication is discarded, but they still run.
           await Promise.all([...(this.mergeScans.get(repository) ?? [])]);
-          return this.deps.worktrees.mergedDefault(repository, true);
+          requireReservation();
+          const base = await this.deps.worktrees.mergedDefault(repository, true);
+          requireReservation();
+          return base;
         },
         changed: () => {
           this.deps.refresh();
         },
         branches: async (removed) => {
           try {
+            requireReservation();
             return await this.deps.worktrees.deleteMergedBranches(
               repository,
               removed.flatMap(({ tree }) =>
@@ -682,6 +722,7 @@ export class CleanupOwner {
           }
         },
         remove: async ({ tree, identity, changes = "" }, base) => {
+          requireReservation();
           if (tree.removalFailed) {
             // The prior approved removal grants only the persisted identity-bound exception.
             // Do not route an unregistered folder through Git-based removal authorization.
@@ -693,6 +734,8 @@ export class CleanupOwner {
             try {
               const release = await this.deps.prepareWorktreeRemoval?.(tree.path);
               try {
+                requireReservation();
+                this.requireIdleWorktree(tree.path);
                 await this.deps.worktrees.cleanupBrokenWorktree(repository, tree.path);
                 await this.deps.worktreeRemoved?.(tree.path);
               } finally {
@@ -703,14 +746,18 @@ export class CleanupOwner {
             }
             return;
           }
-          const readSnapshot = () =>
-            tree.branch === null || changes
+          const readSnapshot = async () => {
+            const status = await (tree.branch === null || changes
               ? this.deps.worktrees.cleanupChanges(repository, tree.path, identity, tree.head)
-              : this.deps.worktrees.cleanupStatus(repository, tree.path, identity, tree.head);
+              : this.deps.worktrees.cleanupStatus(repository, tree.path, identity, tree.head));
+            requireReservation();
+            return status;
+          };
           const revalidate = async () => {
             const current = (await this.deps.inventory(repository)).find(
               (item) => item.path === tree.path,
             );
+            requireReservation();
             if (
               !current ||
               current.branch !== tree.branch ||
@@ -718,12 +765,16 @@ export class CleanupOwner {
               (await this.deps.worktrees.removalIdentity(repository, tree.path)) !== identity
             )
               throw new KeptWorktree("worktree changed");
+            requireReservation();
             const reason = this.sessionSkip(tree.path);
             if (reason) throw new KeptWorktree(reason);
             // Re-read forge hints and local evidence; the displayed plan alone
             // never authorizes a later deletion.
             if (!(await this.deps.worktrees.mergedCommit(repository, current, base)))
               throw new KeptWorktree("not merged");
+            requireReservation();
+            const latestReason = this.sessionSkip(tree.path);
+            if (latestReason) throw new KeptWorktree(latestReason);
           };
           await this.deps.withWorktreeRemoval(
             repository,
@@ -747,29 +798,48 @@ export class CleanupOwner {
         cached && !cached.pending && this.deps.now() < cached.expires
           ? cached.completed?.plan
           : undefined;
-      const prepare = plan ?? this.mergedPlan(repository, true).then(({ plan }) => plan);
+      // Open checking right away. Observe both the plan and dialog even if either rejects.
+      const prepare = plan
+        ? Promise.resolve()
+        : this.mergedPlan(repository, true).then(
+            ({ plan }) => {
+              if (run.isCurrent()) run.ready(plan);
+            },
+            () => {
+              if (run.isCurrent()) run.failed();
+            },
+          );
       if (plan) run.ready(plan);
-      // Request presentation before awaiting network or filesystem checks.
-      const answer = confirm({
-        kind: "merged-worktrees",
-        subject: basename(repository),
-        worktrees: [],
-        feed: run,
-      });
       try {
-        run.ready(await prepare);
-      } catch {
-        run.failed();
-      }
-      if (await answer) run.act();
-      const reviewed = run.current().stage === "run" && !run.pending;
-      // Hide resolves presentation, but the repository reservation lasts through the run.
-      await run.settled();
-      const canceled = run.current().stage !== "run";
-      if (reviewed || canceled) {
-        if (canceled && existing) this.cleanupRuns.set(repository, existing);
-        else this.cleanupRuns.delete(repository);
-        this.deps.refresh();
+        const answer = confirm({
+          kind: "merged-worktrees",
+          subject: basename(repository),
+          worktrees: [],
+          feed: run,
+        }).then((accepted) => {
+          if (!accepted) run.cancelBeforeApproval();
+          return accepted;
+        });
+        const [, accepted] = await Promise.all([prepare, answer]);
+        if (accepted) run.act();
+      } finally {
+        // A queued board may still have the feed. Revoke approval before awaiting settlement.
+        run.cancelBeforeApproval();
+        try {
+          try {
+            await prepare;
+          } finally {
+            await run.settled();
+          }
+        } finally {
+          reserved = false;
+          if (this.cleanupRuns.get(repository) === run && !run.approved) {
+            if (existing && !this.dismissedCleanupRuns.has(existing) && this.registered(repository))
+              this.cleanupRuns.set(repository, existing);
+            else this.cleanupRuns.delete(repository);
+            this.deps.refresh();
+          }
+        }
       }
     });
   }
@@ -785,7 +855,8 @@ export class CleanupOwner {
     const cached = this.mergeEligibility.get(repository);
     // Null denotes a review that is still checking. Undefined is a completed empty review.
     let displayed: MergeEligibilitySnapshot | undefined | null = null;
-    let dismissed = false;
+    const current = (): boolean =>
+      this.keptWorktreeReviews.get(repository) === review && this.registered(repository);
     let following = false;
     const show = (snapshot: MergeEligibilitySnapshot | undefined) => {
       displayed = snapshot;
@@ -804,14 +875,14 @@ export class CleanupOwner {
         ) {
           entry = this.startMergeEligibility(repository);
         }
-        while (!dismissed && entry?.pending) {
+        while (current() && entry?.pending) {
           // A replacement wakes readers before the superseded scan finishes.
           await entry.pending.promise;
           entry = this.mergeEligibility.get(repository);
         }
-        if (!dismissed && displayed !== entry?.completed) show(entry?.completed);
+        if (current() && displayed !== entry?.completed) show(entry?.completed);
       } catch {
-        if (!dismissed) review.failed();
+        if (current()) review.failed();
       } finally {
         following = false;
       }
@@ -821,12 +892,13 @@ export class CleanupOwner {
       checkingCount: cached?.count,
       fetchedAt: () => displayed?.fetchedAt,
       changed: () => {},
+      isCurrent: current,
+      waitForPresentation: async () => {
+        // Reuse a completed snapshot while its refresh runs. On a cold request,
+        // wait for that first result before handing off to the trusted window.
+        if (!cached?.completed) await initial;
+      },
       preparePresentation: () => {
-        try {
-          this.deps.known(repository);
-        } catch {
-          return false;
-        }
         const entry = this.mergeEligibility.get(repository);
         const snapshot = entry?.completed;
         if (!snapshot || snapshot.plan?.some((item) => !item.reason)) return false;
@@ -835,19 +907,20 @@ export class CleanupOwner {
         return true;
       },
     });
-    this.keptWorktreeReviews.add(repository);
+    this.keptWorktreeReviews.set(repository, review);
+    let initial: Promise<void>;
     try {
+      initial = followEligibility(true);
       const answer = confirm({
         kind: "merged-worktrees",
         subject: basename(repository),
         worktrees: [],
         feed: review,
       });
-      void followEligibility(true);
       await answer;
     } finally {
-      dismissed = true;
-      this.keptWorktreeReviews.delete(repository);
+      if (this.keptWorktreeReviews.get(repository) === review)
+        this.keptWorktreeReviews.delete(repository);
     }
   }
 
@@ -896,7 +969,8 @@ export class CleanupOwner {
     this.mergeEligibility.set(repository, entry);
     cached?.pending?.wake();
     const isCurrent = () =>
-      !this.deps.closed() && this.mergeEligibility.get(repository)?.generation === entry.generation;
+      this.mergeEligibility.get(repository)?.generation === entry.generation &&
+      this.registered(repository);
     const publish = (result: MergeEligibility["result"]) => {
       entry.result = { ...result, mergedScanGeneration: entry.generation };
       entry.expires = this.deps.now() + 60_000;
