@@ -117,6 +117,8 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || !inputs.check_macos_credentials
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      dev_audit_report: ${{ steps.audit.outputs.dev_audit_report }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -136,7 +138,11 @@ jobs:
       - name: Oxlint (type-aware, warnings denied)
         run: pnpm run lint
       - run: pnpm run typecheck
-      - run: pnpm run audit
+      - name: Audit dependencies
+        id: audit
+        env:
+          FOOM_PUBLISH_NIGHTLY: ${{ inputs.publish_nightly }}
+        run: pnpm run audit
       - run: pnpm run test:ci
       - name: Check committed whitespace
         run: git show --format= --check HEAD
@@ -716,6 +722,39 @@ jobs:
               "$REUSED_RUN_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$REUSED_RUN_ID" |
               tee -a "$GITHUB_STEP_SUMMARY"
           fi
+
+  audit-dev:
+    name: Report nightly development advisories
+    needs: checks
+    if: >-
+      ${{ !cancelled() && needs.checks.outputs.dev_audit_report != '' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish_nightly && !inputs.check_macos_credentials)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: audit-dev-issue
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          FOOM_DEV_AUDIT_REPORT: ${{ needs.checks.outputs.dev_audit_report }}
+        with:
+          script: |
+            const { reportIssue } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/audit-dev-report.mjs`);
+            let report;
+            try {
+              report = JSON.parse(process.env.FOOM_DEV_AUDIT_REPORT);
+            } catch {
+              throw new Error('Invalid development advisory report JSON.');
+            }
+            await reportIssue(github, context, report);
 
   mcp-probe:
     name: Real CLI MCP probe

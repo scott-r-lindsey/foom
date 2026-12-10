@@ -1,6 +1,7 @@
 import { gitSync, gitEnvironment } from "../tests/helpers/git.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { parse } from "yaml";
 import { desktopMatrix, detectDesktop, requiresDesktop, electronSelection } from "./ci-changes.mjs";
 import { shardBudgets } from "./rebalance-electron-shards.mjs";
 import { packagingConfig, retryDownload } from "../.github/scripts/prepare-electron.mjs";
@@ -710,7 +711,8 @@ test("the shared gate rejects any required job that fails, is cancelled or is sk
   const { readFileSync } = await import("node:fs");
   const { spawnSync } = await import("node:child_process");
   const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-  const quality = workflow.split("\n  quality:\n")[1].split("\n  mcp-probe:\n")[0];
+  const { quality } = parse(workflow).jobs;
+  const gate = quality.steps.find((step) => step.name === "Require every check to pass");
   const bindings = {
     CHANGES: "changes",
     CHECKS: "checks",
@@ -723,14 +725,13 @@ test("the shared gate rejects any required job that fails, is cancelled or is sk
     PLATFORM_WINDOWS: "platform-windows",
     PLATFORM_MACOS: "platform-macos",
   };
-  assert.match(quality, /if: always\(\)/);
-  assert.ok(quality.includes(`needs: [${Object.values(bindings).join(", ")}]`));
+  assert.match(quality.if, /^always\(\)/);
+  assert.deepEqual(quality.needs, Object.values(bindings));
   for (const [variable, job] of Object.entries(bindings))
-    assert.ok(quality.includes(`${variable}: \${{ needs.${job}.result }}`));
-  const script = quality.split("        run: |\n")[1].replace(/^ {10}/gm, "");
+    assert.equal(gate.env[variable], `\${{ needs.${job}.result }}`);
   const desktopJobs = Object.keys(bindings).slice(3);
   const run = (required, overrides = {}) =>
-    spawnSync("bash", ["-e", "-c", script], {
+    spawnSync("bash", ["-e", "-c", gate.run], {
       env: {
         ...process.env,
         CHANGES: "success",
@@ -994,8 +995,8 @@ test("a partial draft check can never satisfy Quality gate, even before the read
   const { readFileSync } = await import("node:fs");
   const { runInNewContext } = await import("node:vm");
   const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-  const quality = workflow.split("\n  quality:\n")[1].split("\n  mcp-probe:\n")[0];
-  const expression = quality.match(/name: \$\{\{ (.*) \}\}/)[1];
+  const { quality } = parse(workflow).jobs;
+  const expression = quality.name.match(/^\$\{\{ (.*) \}\}$/)[1];
   const checkName = (event_name, event, inputs = {}) =>
     runInNewContext(expression, { github: { event_name, event }, inputs });
   // Evaluate the actual workflow expression: job-level skips are successful on
@@ -1043,7 +1044,8 @@ test("a partial draft check can never satisfy Quality gate, even before the read
   assert.match(desktop, /FOOM_ELECTRON_SHARD: \$\{\{ matrix.shard \}\}/);
   assert.match(desktop, /run: xvfb-run -a pnpm run test:electron:affected --ci/);
   assert.match(desktop, /run: pnpm run test:electron:affected --ci/);
-  assert.doesNotMatch(quality, /continue-on-error/);
+  assert.equal(quality["continue-on-error"], undefined);
+  assert.ok(quality.steps.every((step) => step["continue-on-error"] === undefined));
 });
 
 test("unverifiable ready transitions retain every shard even for documentation-only changes", () => {

@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { lstatSync, readFileSync } from "node:fs";
+import { appendFileSync, lstatSync, readFileSync } from "node:fs";
 import { findPackageJSON } from "node:module";
 import { pathToFileURL } from "node:url";
 
 import semver from "semver";
 import { parse } from "yaml";
+import { advisoryId, formatReport, packageName, reportRows } from "./audit-dev-report.mjs";
+import { nightlyRequested } from "./nightly.mjs";
 
 const repository = new URL("../", import.meta.url);
 
@@ -38,9 +40,7 @@ function findings(report) {
   for (const entry of entries) {
     if (
       !object(entry) ||
-      !/^GHSA-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}$/.test(
-        entry.github_advisory_id,
-      ) ||
+      !advisoryId(entry.github_advisory_id) ||
       !nonempty(entry.module_name) ||
       !nonempty(entry.vulnerable_versions) ||
       !Array.isArray(entry.findings) ||
@@ -68,8 +68,6 @@ const isoDate = (value) =>
   /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   Number.isFinite(Date.parse(value)) &&
   new Date(value).toISOString().slice(0, 10) === value;
-const packageName = (name) =>
-  typeof name === "string" && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name);
 const range = (value) => nonempty(value) && semver.validRange(value) !== null;
 
 function validateCompatibility(entry, today) {
@@ -209,13 +207,21 @@ function checkResolutionSettings(entry, { configs, direct }) {
   }
 }
 
-function dependencyGraph(lock) {
+function dependencyGraph(lock, includeDev = true) {
   const graph = new Map([[".", { parents: new Set() }]]);
   for (const [key, node] of graph) {
     const root = key === ".";
     const snapshot = root ? lock.importers["."] : lock.snapshots[key];
+    if (
+      !includeDev &&
+      (!object(snapshot) ||
+        ["dependencies", "optionalDependencies"].some(
+          (field) => Object.hasOwn(snapshot, field) && !object(snapshot[field]),
+        ))
+    )
+      fail("Audit failed: incomplete production dependency graph.");
     const dependencies = {
-      ...(root ? snapshot.devDependencies : undefined),
+      ...(root && includeDev ? snapshot.devDependencies : undefined),
       ...snapshot?.dependencies,
       ...snapshot?.optionalDependencies,
     };
@@ -234,12 +240,16 @@ function dependencyGraph(lock) {
           : separator < 0
             ? `${alias}@${resolved}`
             : resolved;
+      const packageEntry = lock.packages[`${name}@${version}`];
+      const childSnapshot = lock.snapshots[child];
+      if (!includeDev && (!object(packageEntry) || !object(childSnapshot)))
+        fail("Audit failed: missing production package or snapshot in pnpm lockfile.");
       const valid =
         packageName(alias) &&
         packageName(name) &&
         semver.valid(version) !== null &&
-        object(lock.packages[`${name}@${version}`]) &&
-        object(lock.snapshots[child]);
+        object(packageEntry) &&
+        object(childSnapshot);
       const optional = Object.hasOwn(snapshot.optionalDependencies ?? {}, alias);
       // Retain incomplete resolutions so reported paths and affected
       // descendants still require complete lockfile evidence.
@@ -381,6 +391,7 @@ export function validateAudit(
   exceptions,
   now = new Date(),
   rootManifest = new URL("package.json", repository),
+  nightly = false,
 ) {
   if (!Array.isArray(exceptions)) fail("Audit failed: malformed exception.");
   const ids = new Set();
@@ -444,8 +455,81 @@ export function validateAudit(
       }
     }
   }
+  if (nightly) return classifyDevelopment(allFindings, prodFindings, lock, graph, rootManifest);
   if ([...allFindings, ...prodFindings].some((finding) => !ids.has(finding.github_advisory_id)))
     fail("Audit failed: unexcepted advisory.");
+}
+
+function checkProductionBundles(lock, edges) {
+  // Bundles can ship transitive dependencies that have no lockfile entry.
+  const metadata = [
+    lock.importers["."],
+    ...edges.flatMap(({ name, version, key }) => [
+      lock.packages[`${name}@${version}`],
+      lock.snapshots[key],
+    ]),
+  ];
+  for (const entry of metadata) {
+    for (const field of ["bundledDependencies", "bundleDependencies"]) {
+      if (!Object.hasOwn(entry, field) || entry[field] === false) continue;
+      const bundled = entry[field];
+      if (!Array.isArray(bundled) || bundled.length !== 0)
+        fail("Audit failed: unverified production dependency bundle");
+    }
+  }
+}
+
+function classifyDevelopment(all, production, lock, graph, rootManifest) {
+  if (production.length > 0) fail("Audit failed: production advisory.");
+  lock ??= readLockfile(rootManifest);
+  const productionEdges = [...dependencyGraph(lock, false).values()].flatMap((node) => node.edges);
+  if (productionEdges.some((edge) => !edge.valid))
+    fail("Audit failed: incomplete production dependency graph.");
+  checkProductionBundles(lock, productionEdges);
+  if (all.length === 0) return [];
+  graph ??= dependencyGraph(lock);
+
+  const rows = reportRows(
+    all.map((entry) => ({
+      ghsa: entry.github_advisory_id,
+      package: entry.module_name,
+      range: entry.vulnerable_versions,
+      paths: [...new Set(entry.findings.flatMap((finding) => finding.paths))].sort(),
+    })),
+  );
+  for (const entry of all) {
+    const name = entry.module_name;
+    const vulnerable = entry.vulnerable_versions;
+    const affected = (version) =>
+      semver.satisfies(version, vulnerable, { includePrerelease: true });
+    if (!range(vulnerable)) fail("Audit failed: invalid advisory range.");
+    if (productionEdges.some((edge) => edge.name === name && affected(edge.version)))
+      fail("Audit failed: production advisory in pnpm lockfile.");
+
+    for (const { version, paths } of entry.findings) {
+      if (!semver.valid(version) || !affected(version))
+        fail("Audit failed: inconsistent advisory version.");
+      for (const path of paths) {
+        let keys = new Set(["."]);
+        const names = path.split(">").slice(1);
+        for (const [index, part] of names.entries()) {
+          const last = index === names.length - 1;
+          keys = new Set(
+            [...keys].flatMap((key) =>
+              graph
+                .get(key)
+                .edges.filter(
+                  (edge) => edge.valid && edge.name === part && (!last || edge.version === version),
+                )
+                .map((edge) => edge.key),
+            ),
+          );
+          if (keys.size === 0) fail("Audit failed: advisory path disagrees with pnpm lockfile.");
+        }
+      }
+    }
+  }
+  return rows;
 }
 
 export function readAudit(args, execute = execFileSync, executable = process.env.npm_execpath) {
@@ -489,14 +573,24 @@ export function runAudit(
   exceptions = JSON.parse(
     readFileSync(new URL("./audit-exceptions.json", import.meta.url), "utf8"),
   ),
+  env = {},
 ) {
-  validateAudit(read([]), read(["--prod"]), exceptions, now);
+  const nightly = nightlyRequested(
+    env.GITHUB_EVENT_NAME,
+    env.GITHUB_REF,
+    env.FOOM_PUBLISH_NIGHTLY === "true",
+  );
+  const rows = validateAudit(read([]), read(["--prod"]), exceptions, now, undefined, nightly);
+  if (nightly) {
+    appendFileSync(env.GITHUB_STEP_SUMMARY, `${formatReport(rows)}\n`);
+    appendFileSync(env.GITHUB_OUTPUT, `dev_audit_report=${JSON.stringify(rows)}\n`);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    runAudit();
-    console.info("Audit passed with validated, expiring development-only exceptions.");
+    runAudit(undefined, undefined, undefined, process.env);
+    console.info("Dependency audit passed.");
   } catch (error) {
     console.error(
       error instanceof Error && error.message.startsWith("Audit failed:")
