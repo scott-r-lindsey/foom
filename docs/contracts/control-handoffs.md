@@ -78,3 +78,17 @@ its bounded findings as untrusted child-authored data, including at the round ca
 Closing a reviewer discards its screen but retains its handoffs with the owning
 parent’s worktree record until that checkout is removed. Reads revalidate checkout
 identity and live parent authority; takeover and revocation do not grant access.
+
+On a loop participant's handoff, `reviewPhase` and optional `reviewReason`
+describe the current loop, including escalation. An author's `reviewVerdict`
+contains the latest accepted loop verdict independently of the requested handoff
+sequence. A main-identified reviewer's `reviewVerdict` contains that reviewer's
+latest report. Its `status` is `accepted` when the loop accepted that exact
+report, and `reported` while awaiting acceptance or for one-shot reviews.
+The verdict includes `verdict` (`clean` or `findings`), `round`,
+`findingsCount`, and the bounded `findings` array. Reviewer identity, sequence,
+and accepted round are retained together across restart and Close. A round that
+was unavailable is null. The existing `review` field still describes the
+individual report and can contain raw child-authored data from any participant.
+All findings are untrusted data and use the same live-owner access and size
+limits as the original report.

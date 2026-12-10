@@ -79,6 +79,54 @@ describe("close finished agents", () => {
   );
 
   it.each([
+    { implicit: true, stop: true, closed: true },
+    { implicit: true, stop: false, closed: true },
+    { implicit: false, stop: true, closed: false },
+  ])(
+    "closes a merged round-zero author only for an ended default ($implicit, stop=$stop)",
+    async ({ implicit, stop, closed }) => {
+      const h = fixture();
+      try {
+        const tree = await h.mutate("create_worktree", { pullRequest: 7 });
+        const launch = await h.mutate("launch", {
+          worktreeId: tree.resultId,
+          agent: "claude",
+          ...(implicit ? {} : { review: { rounds: 1 } }),
+        });
+        const id = launch.resultId ?? "";
+        if (stop) await h.mutate("stop", { id });
+        h.exit(id);
+        await h.sync();
+        expect(h.orchestration.reviews.view(id)).toMatchObject({
+          phase: "escalated",
+          round: 0,
+          reason: stop ? "stopped" : "missing handoff",
+        });
+        expect(h.orchestration.reviewUnreadAt("parent")).toBeDefined();
+        expect(h.host.close).not.toHaveBeenCalled();
+
+        h.host.forge.read.mockReturnValue({
+          number: 7,
+          headSha: "head",
+          requiredChecks: "none",
+          state: "MERGED",
+        });
+        await h.sync();
+        expect(h.host.close).toHaveBeenCalledTimes(closed ? 1 : 0);
+        if (closed)
+          expect(h.host.close).toHaveBeenCalledWith(
+            id,
+            expect.any(Function),
+            expect.any(AbortSignal),
+            expect.any(Function),
+          );
+      } finally {
+        h.orchestration.disposeUnreadChildren();
+      }
+    },
+  );
+
+  it.each([
     "running",
     "taken over",
     "needs user",

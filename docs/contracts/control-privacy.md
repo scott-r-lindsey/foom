@@ -66,7 +66,8 @@ remain in daemon memory and are replayed without local screen persistence.
 
 Retained review verdicts (#972) are bounded child-authored output. Only the live
 owning orchestrator receives `review.lastVerdict` (including findings) through
-`session_state` and owned waits; paginated `sessions` omits contents to retain
+`session_state` and owned waits. `read_handoff` also exposes the bounded verdict
+to that owner under the handoff scope. Paginated `sessions` omits contents to retain
 its response bound; ordinary agents and human CLI metadata do not receive
 it, and takeover ends this access. The human board may display the saved record.
 Closed reviewer reports remain in private owning-worktree metadata until removal;

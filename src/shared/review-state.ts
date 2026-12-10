@@ -19,7 +19,9 @@ export function isReviewState(value: unknown): value is ReviewState {
     Object.keys(data).every((key) =>
       [
         "authorId",
+        "implicit",
         "lastVerdict",
+        "lastVerdictRound",
         "pullRequest",
         "round",
         "phase",
@@ -45,6 +47,7 @@ export function isReviewState(value: unknown): value is ReviewState {
         Number.isSafeInteger(data["pullRequest"]) &&
         data["pullRequest"] > 0)) &&
     conversationId(data["authorId"]) &&
+    (data["implicit"] === undefined || data["implicit"] === true) &&
     validAgentId(data["agent"]) &&
     typeof data["rounds"] === "number" &&
     Number.isInteger(data["rounds"]) &&
@@ -54,6 +57,12 @@ export function isReviewState(value: unknown): value is ReviewState {
     Number.isInteger(data["round"]) &&
     data["round"] >= 0 &&
     data["round"] <= data["rounds"] &&
+    (data["lastVerdictRound"] === undefined ||
+      (data["lastVerdict"] !== undefined &&
+        typeof data["lastVerdictRound"] === "number" &&
+        Number.isInteger(data["lastVerdictRound"]) &&
+        data["lastVerdictRound"] >= 1 &&
+        data["lastVerdictRound"] <= data["round"])) &&
     typeof data["postFindings"] === "boolean" &&
     (data["parentWaitMinutes"] === undefined ||
       (typeof data["parentWaitMinutes"] === "number" &&

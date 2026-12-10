@@ -9,7 +9,13 @@ export interface OwnedWorktree {
   reviewer?: boolean;
   pullRequest?: number;
   review?: ReviewOptions;
-  closedReviews?: readonly { id: string; handoffs: readonly Handoff[] }[];
+  closedReviews?: readonly {
+    id: string;
+    handoffs: readonly Handoff[];
+    reviewer?: true;
+    verdictRound?: number;
+    acceptedReview?: AcceptedReview;
+  }[];
 }
 
 /** Main-owned baseline for a reviewer borrowing an author's checkout. */
@@ -29,7 +35,15 @@ export interface RemoteSavedPlacement {
   identity: string;
   branch: string;
 }
+/** Main-owned proof that the loop accepted this exact reviewer report. */
+export interface AcceptedReview {
+  reviewerId: string;
+  seq: number;
+  round: number;
+}
+
 export interface StoredSession extends WorkspaceTerminal {
+  acceptedReview?: AcceptedReview;
   sharedReview?: SharedReview;
   /** Private main-owned locator; never projected to the board. */
   remoteCheckout?: RemoteSavedPlacement;

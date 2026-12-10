@@ -36,7 +36,7 @@ const commandHelp = [
       "read-handoff ID [--seq N]",
       "create-worktree BRANCH|--pull-request N [--review] [--host HOST] --idempotency-key KEY",
       "review --pull-request N [--author CHILD_ID] [--agent PROVIDER] [--since SHA] [--focus TEXT] [--post-findings true|false] --idempotency-key KEY",
-      "launch WORKTREE_ID [--pull-request N] [--host HOST] [--agent PROVIDER] [--model MODEL] [--effort EFFORT] [--prompt TEXT] [--review-rounds 1-5] [--review-agent PROVIDER] [--review-model MODEL] [--review-effort EFFORT] [--review-post-findings true|false] [--review-parent-wait-minutes 1-1440] --idempotency-key KEY",
+      "launch WORKTREE_ID [--pull-request N] [--host HOST] [--agent PROVIDER] [--model MODEL] [--effort EFFORT] [--prompt TEXT] [--review-rounds 0-5] [--review-agent PROVIDER] [--review-model MODEL] [--review-effort EFFORT] [--review-post-findings true|false] [--review-parent-wait-minutes 1-1440] --idempotency-key KEY",
       "prompt ID --text TEXT [--sensitive] [--automatic] --idempotency-key KEY",
       "send-keys ID --keys y,enter --idempotency-key KEY",
       "stop ID --idempotency-key KEY",
@@ -47,7 +47,7 @@ const commandHelp = [
       "wait-for ID... [--after JSON_ID_TO_REVISION] [--timeout-ms 0-30000] | wait-for [ID...] --until-event [--after JSON_ID_TO_EVENT] [--board-after EVENT] [--timeout SECONDS] | wait-for --attention [--cursor CURSOR] [--board-after EVENT] [--timeout SECONDS]",
     ],
     suffix:
-      "\nOrchestration mutations wait up to 60 seconds. Exit 6 (unknown_outcome) means the action may have succeeded. Check foom operation-status --idempotency-key KEY with the same credentials; never retry with a new key.\nConcurrent children and wait-for IDs follow Settings → General (default 4, range 1-16).\nHuman/script access: add --repository ABSOLUTE_PATH [--profile PROFILE]. Approve pairing in Foom.",
+      "\nOrchestration mutations wait up to 60 seconds. Exit 6 (unknown_outcome) means the action may have succeeded. Check foom operation-status --idempotency-key KEY with the same credentials; never retry with a new key.\nUse --review-rounds 0 to skip review even with --pull-request. Without a PR binding or review options, review is off. A PR binding defaults to one round unless a round limit is supplied or inherited.\nConcurrent children and wait-for IDs follow Settings → General (default 4, range 1-16).\nHuman/script access: add --repository ABSOLUTE_PATH [--profile PROFILE]. Approve pairing in Foom.",
   },
   {
     prefix: "foom ",

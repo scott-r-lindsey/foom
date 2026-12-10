@@ -27,8 +27,8 @@ capabilities that revalidate exact live parent/child identities after durable
 intent and in the host's pre-spawn callback. Authority alone reserves capacity
 and updates child membership/exit state. `finished-child-closer.ts` owns close
 eligibility, settled exit-observation interests and one-shot durable automatic
-closes, using owned-child capabilities and the loop's retention query. It retains
-the last participant and does not retry failed closes. `orchestration-automation.ts`
+closes, using owned-child capabilities and the loop's retention query. Failed
+closes require a new manual action. `orchestration-automation.ts`
 only composes the child-event subscription and disposal for unread events, loops
 and the closer; it holds no authority state. `WorkspaceContext` wires main's
 worktree creation, agent launch,
@@ -140,12 +140,16 @@ stay ended; recovery never restarts automation or replays actions.
 ## Optional child build/review loop (#690)
 
 Only an orchestrator's `launch` accepts `review: {rounds?, agent?, model?, effort?, postFindings?, parentWaitMinutes?}`.
-It is off by default; opting in defaults to three rounds (maximum five)
-and no posting, using the user-chosen default agent when omitted. Both author and reviewer providers must support resume. Review-enabled task prompts
+An unbound launch without supplied or saved review options skips the loop.
+A bound PR with no saved or supplied options defaults to one round and no
+posting. An explicit review object on an unbound launch defaults to three rounds
+(maximum five).
+Set `rounds: 0` to skip review for the launch while keeping any PR binding.
+Both author and reviewer providers must support resume for an enabled loop. Review-enabled task prompts
 reserve the fixed author brief within the combined 16 KiB UTF-8 launch limit;
 oversized requests refuse before creating a launch operation. Main runs
 fixed sequential steps; agents receive no orchestration authority. Review checkouts
-and standalone reviewers reject author loop options. The `pullRequest` launch
+and standalone reviewers only accept loop options with `rounds: 0`. The `pullRequest` launch
 field binds PR identity and does not select the reviewer role. The human
 New-worktree flow has no review option. This is the final scope decision recorded
 on #690; there is no parentless-agent handoff capability.
@@ -260,10 +264,12 @@ timer, Git command or forge request is
 added; unchanged metadata settles, and failed close attempts retain the session
 without automatic retries.
 
-Loop attention is projected onto the parent: an author with unread review attention
-is ineligible even when its own row is quiet. Automatic close always leaves at least
-one loop participant on the board, retaining the review record and its persistence;
-the final participant requires explicit close, including after acknowledgment.
+For explicit reviews and implicit reviews that reach a round, automatic close
+retains the final participant to preserve the review record. Unread review
+attention also keeps the author open even when its row is quiet. An implicit
+PR review that stops or escalates before round one leaves the author eligible
+for ordinary PR-based auto-close. Main still requires a settled MERGED or CLOSED
+PR and the ordinary ownership, exit and session attention checks.
 PR-based closure uses only a successful observation after the exit-triggered
 recheck has settled. A response from an older in-flight read cannot qualify. The
 existing forge completion invalidation wakes closure even for unchanged PR metadata;

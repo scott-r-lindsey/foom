@@ -61,6 +61,12 @@ export class FinishedChildCloser {
   private finishedChild(owned: AuthorizedChild, id: string, allowClosing = false) {
     const row = this.host.terminals().find((entry) => entry.id === id);
     const review = row && this.reviewMetadata(row);
+    // An abandoned default that never reached a review round has no reviewer evidence to retain.
+    const endedBeforeReview =
+      review?.implicit &&
+      review.authorId === id &&
+      review.phase === "escalated" &&
+      review.round === 0;
     const after = this.exitObservations.get(id);
     return this.closeFinished &&
       owned.active() &&
@@ -71,11 +77,11 @@ export class FinishedChildCloser {
       !this.host.starting?.(id) &&
       row.state?.state !== "needs_input" &&
       row.execution?.phase !== "blocked" &&
-      (!review || this.reviews.keepsStateAfterClose(id, this.closing)) &&
+      (!review || endedBeforeReview || this.reviews.keepsStateAfterClose(id, this.closing)) &&
       (review && review.authorId !== id
         ? this.reviews.verdictRecorded(id)
         : (!review || review.phase === "clean" || review.phase === "escalated") &&
-          this.reviews.unread(id) === undefined &&
+          (endedBeforeReview || this.reviews.unread(id) === undefined) &&
           after !== undefined &&
           ["MERGED", "CLOSED"].includes(this.finishedPullRequest(row, after)?.state ?? ""))
       ? row

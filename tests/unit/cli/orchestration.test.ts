@@ -196,7 +196,7 @@ it("maps child and reviewer selections without accepting free-form argv", () => 
     model: "test/model",
     effort: "high",
     idempotencyKey: "retry-1",
-    review: { rounds: 3, postFindings: false, model: "reviewer", effort: "low" },
+    review: { postFindings: false, model: "reviewer", effort: "low" },
   });
   for (const flag of ["--model", "--effort", "--review-model", "--review-effort"])
     expect(() =>

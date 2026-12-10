@@ -132,7 +132,7 @@ describe("review contracts", () => {
 });
 
 describe("review CLI launch flags", () => {
-  it("enables only on explicit review flags and validates booleans and round bounds", async () => {
+  it("passes review flags and validates booleans and round bounds", async () => {
     const { command } = await import("../../../../src/cli/commands");
     const args = ["launch", "tree", "--agent", "claude", "--idempotency-key", "launch-1"];
     expect(command(args).params["review"]).toBeUndefined();
@@ -144,18 +144,23 @@ describe("review CLI launch flags", () => {
       command([...args, "--review-agent", "codex", "--review-post-findings", "true"]).params[
         "review"
       ],
-    ).toEqual({ rounds: 3, agent: "codex", postFindings: true });
+    ).toEqual({ agent: "codex", postFindings: true });
     expect(command([...args, "--review-post-findings", "false"]).params["review"]).toEqual({
-      rounds: 3,
       postFindings: false,
     });
     expect(command([...args, "--review-parent-wait-minutes", "10"]).params["review"]).toMatchObject(
       { parentWaitMinutes: 10 },
     );
+    for (const binding of [[], ["--pull-request", "7"]]) {
+      expect(command([...args, ...binding, "--review-rounds", "0"]).params["review"]).toEqual({
+        rounds: 0,
+        postFindings: false,
+      });
+    }
     for (const flags of [
       ["--review-parent-wait-minutes", "0"],
       ["--review-rounds", "6"],
-      ["--review-rounds", "0"],
+      ["--review-rounds", "-1"],
       ["--review-post-findings", "yes"],
       ["--review-agent", "--evil"],
     ])
