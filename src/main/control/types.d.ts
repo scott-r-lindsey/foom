@@ -36,6 +36,7 @@ export interface ControlLaunch extends McpAttachment {
     params: unknown,
     signal?: AbortSignal,
     launchRefusals?: boolean,
+    launchRefusalReceipts?: boolean,
   ) => Promise<RemoteControlResult>;
   bind: (terminalId: string, mcp?: boolean) => void;
 }
@@ -81,6 +82,8 @@ export interface Operation {
   readonly reason: Reason;
   readonly pressure?: HostPressure;
   readonly placement?: WorkspaceTerminal["placement"];
+  /** Previous public reason for a launch whose underlying refusal is now recorded. */
+  readonly legacyLaunchReason?: LaunchReason;
   readonly detail?: string;
   readonly proposal?: string;
   readonly inputHash?: string;

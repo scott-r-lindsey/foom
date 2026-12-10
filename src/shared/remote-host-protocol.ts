@@ -41,6 +41,7 @@ function hello(value: object): boolean {
     (!("inventoryPermissions" in value) || value.inventoryPermissions === 1) &&
     (!("controlErrorDetails" in value) || value.controlErrorDetails === 1) &&
     (!("controlLaunchRefusals" in value) || value.controlLaunchRefusals === 2) &&
+    (!("controlLaunchRefusalReceipts" in value) || value.controlLaunchRefusalReceipts === 1) &&
     (!("agentWaitCancel" in value) || value.agentWaitCancel === 1) &&
     (!("startupTheme" in value) || value.startupTheme === 1) &&
     (!("terminalCursor" in value) || value.terminalCursor === 1) &&

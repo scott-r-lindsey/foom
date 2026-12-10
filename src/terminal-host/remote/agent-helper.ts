@@ -1,4 +1,4 @@
-import { isLaunchRefusal } from "../../shared/launch-failure";
+import { isDetailedLaunchRefusal, isLaunchRefusal } from "../../shared/launch-failure";
 import { controlErrorBody, formatControlError } from "../../shared/control-errors";
 import { CHILD_GUIDANCE } from "../../shared/control-guidance";
 import type { Readable } from "node:stream";
@@ -359,7 +359,8 @@ export async function remoteMcp(
                 text:
                   result?.type === "orchestrator-error" &&
                   record(publicResult) &&
-                  isLaunchRefusal(publicResult["error"])
+                  isLaunchRefusal(publicResult["error"]) &&
+                  !isDetailedLaunchRefusal(publicResult["error"])
                     ? formatControlError(publicResult)
                     : JSON.stringify(publicResult),
               },

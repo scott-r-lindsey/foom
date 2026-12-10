@@ -71,7 +71,14 @@ test("a local orchestrator launches and resumes a remote child with private hook
   );
   await writeFile(
     path.join(bin, "claude"),
-    FAKE_ORCHESTRATED_CLAUDE +
+    FAKE_ORCHESTRATED_CLAUDE.replace(
+      'process.stdout.write("FOOM_AGENT_READY',
+      `if (args.some((arg) => arg.includes("EXIT_BEFORE_HANDOFF"))) {
+  process.stdout.write("LOCAL_FINAL_SCREEN\\r\\npassword=fixture-secret\\r\\n", () => process.exit(23));
+  return;
+}
+process.stdout.write("FOOM_AGENT_READY`,
+    ) +
       `
 const conversation = "saved-" + path.basename(process.cwd());
 const req = require("node:http").request(process.env.FOOM_HOOK_URL, { method:"POST", headers:{Authorization:process.env.FOOM_TOKEN,"X-Foom-Session":process.env.FOOM_SESSION,"Content-Type":"application/json","X-Foom-Channel":process.env.FOOM_CHANNEL_lifecycle} }, res => res.resume());
@@ -137,6 +144,10 @@ const { writeFileSync, renameSync } = require('node:fs');
 const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('2.1.296 (Claude Code)'); process.exit(0); }
 if (args[0] === '--help') { console.log('--settings --mcp-config'); process.exit(0); }
+if (args.some((arg) => arg.includes('EXIT_BEFORE_HANDOFF'))) {
+  process.stdout.write('REMOTE_FINAL_SCREEN\\r\\npassword=fixture-secret\\r\\n', () => process.exit(24));
+  return;
+}
 (async () => {
 ${colorQueryFixture(colorRecord)}
 const env = process.env;
@@ -259,8 +270,8 @@ else {
     },
   });
   cleanup.apps.push(cleanup.apps.shift());
-  const call = async (method, params = {}) => {
-    const response = await fetch(parent.controlUrl, {
+  const request = (method, params = {}) =>
+    fetch(parent.controlUrl, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${parent.controlToken}`,
@@ -268,6 +279,8 @@ else {
       },
       body: JSON.stringify({ version: 1, instanceId: parent.instanceId, method, params }),
     });
+  const call = async (method, params = {}) => {
+    const response = await request(method, params);
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.ok(body.result, JSON.stringify(body));
@@ -351,6 +364,40 @@ else {
     const { settings } = await window.desktop.setupState();
     await window.desktop.saveSetup({ agents: { ...settings.agents, claude: true } });
   });
+  for (const [kind, worktreeId, exitCode] of [
+    ["LOCAL", localTree.resultId, 23],
+    ["REMOTE", tree.resultId, 24],
+  ]) {
+    const child = await settle("launch", {
+      worktreeId,
+      agent: "claude",
+      prompt: "EXIT_BEFORE_HANDOFF",
+      idempotencyKey: `early-${kind}`,
+    });
+    const id = child.resultId;
+    await expect.poll(async () => (await call("session_state", { id })).exitCode).toBe(exitCode);
+    const state = await call("session_state", { id });
+    assert.equal(state.state, "exited");
+    assert.equal(state.handoff, undefined);
+    const tail = await call("tail", { id });
+    assert.equal(tail.untrusted, true);
+    assert.ok(tail.lines.includes(`${kind}_FINAL_SCREEN`));
+    assert.ok(tail.lines.includes("[REDACTED CREDENTIAL]"));
+    assert.doesNotMatch(tail.lines.join("\n"), /fixture-secret/);
+    if (kind === "REMOTE") {
+      // Force the daemon to release its exited PTY and keep only the exit tombstone.
+      const connected = (await readFile(pids, "utf8")).trim().split("\n");
+      process.kill(Number(connected.at(-1)), "SIGTERM");
+      await expect
+        .poll(async () => (await readFile(pids, "utf8")).trim().split("\n").length)
+        .toBe(connected.length + 1);
+      const retained = await call("tail", { id });
+      assert.deepEqual(retained.lines, tail.lines);
+      assert.equal((await call("session_state", { id })).exitCode, exitCode);
+    }
+    await settle("close", { id, idempotencyKey: `close-early-${kind}` });
+    assert.equal((await request("tail", { id })).status, 404);
+  }
   const localChild = await settle("launch", {
     worktreeId: localTree.resultId,
     agent: "claude",
@@ -445,7 +492,9 @@ else {
   const connectedPids = (await readFile(pids, "utf8")).trim().split("\n");
   const firstSsh = Number(connectedPids.at(-1));
   process.kill(firstSsh, "SIGTERM");
-  await expect.poll(async () => (await readFile(pids, "utf8")).trim().split("\n").length).toBe(2);
+  await expect
+    .poll(async () => (await readFile(pids, "utf8")).trim().split("\n").length)
+    .toBe(connectedPids.length + 1);
   await expect
     .poll(() =>
       page.evaluate(async (id) => {

@@ -451,6 +451,7 @@ export function serveHost(
           inventoryPermissions: 1,
           controlErrorDetails: 1,
           controlLaunchRefusals: 2,
+          controlLaunchRefusalReceipts: 1,
           childPressure: 1,
           hostFacts: 1,
           hostPreflight: 1,

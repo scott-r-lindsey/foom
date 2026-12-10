@@ -355,6 +355,10 @@ test("control error details require the exact daemon capability version", () => 
   expect(remoteResponse(hello)).toBe(true);
   expect(remoteResponse({ ...hello, controlErrorDetails: 1 })).toBe(true);
   expect(remoteResponse({ ...hello, controlLaunchRefusals: 2 })).toBe(true);
+  expect(
+    remoteResponse({ ...hello, controlLaunchRefusals: 2, controlLaunchRefusalReceipts: 1 }),
+  ).toBe(true);
+  expect(remoteResponse({ ...hello, controlLaunchRefusalReceipts: 2 })).toBe(false);
   expect(remoteResponse({ ...hello, controlLaunchRefusals: 1 })).toBe(false);
   expect(remoteResponse({ ...hello, controlLaunchRefusals: "2" })).toBe(false);
   expect(remoteResponse({ ...hello, controlErrorDetails: 2 })).toBe(false);

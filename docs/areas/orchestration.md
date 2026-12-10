@@ -53,6 +53,16 @@ An existing child creation refusal can carry the `no-commits` diagnostic for an
 unborn repository with no commits reachable from refs. An unused branch still
 follows the installed Git's orphan worktree behavior. Clients opt into this
 diagnostic independently of the other launch refusals.
+
+Late refusals settle the original operation even after the requesting client
+disconnects. The existing launch-refusals opt-in enables the fixed reasons
+and [retry guidance](../contracts/control-mutations.md#launch-failure-reasons).
+Policy refusals are terminal. For a child that exits before a handoff, the
+parent can read its observed exit code and a redacted, bounded final tail in main memory under its existing parent-only
+read grant. This covers exits during launch and remote children whose host
+later discards the terminal. Close, takeover and a new invocation end access
+to that snapshot.
+
 The narrow `pullRequest` path (#337) resolves an open PR through the #340 forge
 provider, rejects forks and the default branch, validates its head, fetches from
 main-selected origin and tracks origin's branch for plain push. An orchestrator's

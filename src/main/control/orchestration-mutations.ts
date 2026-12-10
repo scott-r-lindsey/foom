@@ -1,5 +1,5 @@
 import { hostAlias, hostBranch } from "../../shared/registered-hosts";
-import { LaunchFailure } from "../../shared/launch-failure";
+import { isLaunchRefusal, LaunchFailure, LocalLaunchRefusal } from "../../shared/launch-failure";
 import { selectionInput, validateSelection } from "../../node-common/launch-selection";
 import { ApplicationError } from "../../shared/application-errors";
 import { RemovalError } from "../workspace/worktree-outcome";
@@ -19,6 +19,21 @@ import type { Operation, Principal } from "./types";
 
 const PROMPT_BYTES = 16384;
 const REVIEW_PROMPT_BYTES = PROMPT_BYTES - Buffer.byteLength(`${AUTHOR_REVIEW_BRIEF}\n\n`);
+
+function lateLaunchRefusal(error: unknown, remote: boolean) {
+  if (error instanceof ControlError) {
+    if (isLaunchRefusal(error.code)) return error.code;
+    if (remote && error.code === "not_found") return "host_unavailable";
+  }
+  if (
+    (error instanceof LocalLaunchRefusal &&
+      ["agent-bypass-cancelled", "agent-environment-conflict", "agent-permission-changed"].includes(
+        error.reason,
+      )) ||
+    (error instanceof ApplicationError && error.code === "agent-permission-acknowledgement")
+  )
+    return "forbidden";
+}
 
 function text(value: unknown, bytes: number): string {
   if (
@@ -46,6 +61,7 @@ function publicOperation(operation: Operation): Operation {
     detail,
     placement,
     pressure,
+    legacyLaunchReason,
   } = operation;
   return {
     operationId,
@@ -59,6 +75,7 @@ function publicOperation(operation: Operation): Operation {
     ...(detail ? { detail } : {}),
     ...(placement ? { placement } : {}),
     ...(pressure ? { pressure } : {}),
+    ...(legacyLaunchReason ? { legacyLaunchReason } : {}),
   };
 }
 
@@ -559,6 +576,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         takenOver: false,
         tailAt: 0,
       });
+      this.retainEarlyExit(parent, id);
       await this.recordChild(
         id,
         "launch",
@@ -594,18 +612,32 @@ export class OrchestrationMutations extends OrchestrationAuthority {
           launchedId,
         );
       tree.state = priorState;
-      const reason =
+      const fallback =
         error instanceof LaunchFailure
           ? error.reason
           : error instanceof ApplicationError && error.code === "remote-host-unavailable"
             ? "remote_artifact_mismatch"
             : "launch_failed";
-      console.error(`Agent launch failed: ${reason}`);
+      const remote = this.host.worktreeHost?.(tree.path) !== undefined;
       if (error instanceof ControlError) {
         if (operations.lookup(actor, { operationId: operation.operationId }).status === "running")
-          return await this.refuse(actor, parent, operations, operation, label, error);
+          return await this.refuse(
+            actor,
+            parent,
+            operations,
+            operation,
+            label,
+            error,
+            lateLaunchRefusal(error, remote),
+          );
         throw error;
       }
+      const refusal = lateLaunchRefusal(
+        error instanceof LaunchFailure ? error.cause : error,
+        (error instanceof LaunchFailure && error.reason === "remote_host_unreachable") || remote,
+      );
+      const reason = refusal ?? fallback;
+      console.error(`Agent launch failed: ${reason}`);
       const record = await operations.finish(
         actor,
         operation.operationId,
@@ -614,6 +646,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         null,
         undefined,
         error instanceof LaunchFailure ? error.pressure : pressure,
+        refusal === undefined ? undefined : fallback,
       );
       this.note(parent, this.entry(record, label));
       return record;

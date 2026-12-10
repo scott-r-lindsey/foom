@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { terminalThemes } from "../../../../src/shared/terminal-themes";
 import { ApplicationError } from "../../../../src/shared/application-errors";
+import { ControlError } from "../../../../src/shared/control-validation";
 import { LaunchFailure, ReviewChecksPending } from "../../../../src/shared/launch-failure";
 import {
   UnsupportedRemotePlatform,
@@ -980,7 +981,7 @@ test.each([false, true])(
     );
     expect(remoteRequest(reply)).toBe(true);
     expect(legacyOrchestratorErrorReply(reply)).toBe(!capable);
-    expect(agent.call).toHaveBeenCalledWith("prompt", {}, expect.any(AbortSignal), false);
+    expect(agent.call).toHaveBeenCalledWith("prompt", {}, expect.any(AbortSignal), false, false);
     expect(reply).toEqual({
       type: "agent-reply",
       id: "one",
@@ -991,13 +992,18 @@ test.each([false, true])(
   },
 );
 
-test.each([false, true])(
-  "generic error details alone do not enable named refusals (%s)",
-  async (namedRefusals) => {
+test.each([
+  [false, false],
+  [true, false],
+  [true, true],
+])(
+  "remote refusal negotiation keeps no-commits (%s) and extended receipt support (%s)",
+  async (namedRefusals, receipts) => {
     const agent = await remoteStarted({
       build: "b".repeat(64),
       controlErrorDetails: 1,
       ...(namedRefusals ? { controlLaunchRefusals: 2 } : {}),
+      ...(receipts ? { controlLaunchRefusalReceipts: 1 } : {}),
     });
     agent.call.mockImplementation((_method, _params, _signal, optedIn) =>
       Promise.resolve({ type: "orchestrator-error", error: optedIn ? "no_commits" : "not_found" }),
@@ -1010,6 +1016,7 @@ test.each([false, true])(
       params,
       expect.any(AbortSignal),
       namedRefusals,
+      receipts,
     );
     expect(child.messages).toContainEqual({
       type: "agent-reply",
@@ -1030,7 +1037,7 @@ test("remote agent preparation requires fresh main authorization and relays type
   expect(JSON.stringify(child.messages)).not.toContain("NEVER SENT");
   child.message({ type: "agent-call", id: "one", call: 1, method: "sessions", params: {} });
   await vi.advanceTimersByTimeAsync(0);
-  expect(agent.call).toHaveBeenCalledWith("sessions", {}, expect.any(AbortSignal), false);
+  expect(agent.call).toHaveBeenCalledWith("sessions", {}, expect.any(AbortSignal), false, false);
   expect(child.messages).toContainEqual({
     type: "agent-reply",
     id: "one",
@@ -1134,8 +1141,9 @@ test("remote wait cancellation cannot cancel a relayed mutation", async () => {
 
 test("final synchronous authority check can revoke a prepared launch before agent-start", async () => {
   const agent = await remoteAgent();
+  const refusal = new ControlError("forbidden");
   agent.start.mockImplementationOnce(() => {
-    throw new Error("parent replaced");
+    throw refusal;
   });
   child.message({ type: "agent-prepared", id: "one" });
   await vi.advanceTimersByTimeAsync(0);
@@ -1143,7 +1151,10 @@ test("final synchronous authority check can revoke a prepared launch before agen
   expect(agent.start).toHaveBeenCalledOnce();
   expect(child.messages).not.toContainEqual({ type: "agent-start", id: "one" });
   expect(child.kill).toHaveBeenCalled();
-  expect(transport.launchFailure).toMatchObject({ reason: "remote_host_unreachable" });
+  expect(transport.launchFailure).toMatchObject({
+    reason: "remote_host_unreachable",
+    cause: refusal,
+  });
 });
 
 test("a review check refresh after host preparation defers startup and closes the connection", async () => {

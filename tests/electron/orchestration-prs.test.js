@@ -51,7 +51,29 @@ for (const scenario of [
         "  --no-alt-screen  -c, --config <key=value>  resume",
       ),
     );
-    await writeFile(path.join(bin, "gh"), FAKE_GH);
+    const resolveStarted = path.join(root, "resolve-started");
+    const resolveRelease = path.join(root, "resolve-release");
+    await writeFile(
+      path.join(bin, "gh"),
+      FAKE_GH.replace(
+        "const fixture = JSON.parse",
+        `if (args[0] === "pr" && args[1] === "view" && args[2] === "341") {
+  const release = ${JSON.stringify(resolveRelease)};
+  const watcher = fs.watch(${JSON.stringify(root)}, finish);
+  fs.writeFileSync(${JSON.stringify(resolveStarted)}, "");
+  finish();
+  function finish() {
+    if (fs.existsSync(release)) {
+      watcher.close();
+      process.stderr.write("Private fixture forge failure: " + release);
+      process.exitCode = 2;
+    }
+  }
+  return;
+}
+const fixture = JSON.parse`,
+      ),
+    );
     for (const name of ["claude", "codex", "gh"]) await chmod(path.join(bin, name), 0o755);
     await symlink(process.execPath, path.join(bin, "node"));
     const git = (...args) =>
@@ -93,15 +115,19 @@ for (const scenario of [
         },
       },
     });
-    const call = async (method, params = {}) => {
-      const response = await fetch(parent.controlUrl, {
+    const request = (method, params = {}, { headers, signal } = {}) =>
+      fetch(parent.controlUrl, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${parent.controlToken}`,
           "Content-Type": "application/json",
+          ...headers,
         },
+        signal,
         body: JSON.stringify({ version: 1, instanceId: parent.instanceId, method, params }),
       });
+    const call = async (method, params = {}, options) => {
+      const response = await request(method, params, options);
       assert.equal(response.status, 200);
       return (await response.json()).result;
     };
@@ -178,6 +204,43 @@ for (const scenario of [
     );
     const tree = await call("create_worktree", { pullRequest: 340, idempotencyKey: "adopt-tree" });
     assert.equal(tree.status, "succeeded");
+    if (!showNewChildren) {
+      const aborted = new AbortController();
+      const optedIn = { headers: { "Foom-Control-Launch-Refusals": "1" } };
+      const args = {
+        worktreeId: tree.resultId,
+        agent: "claude",
+        pullRequest: 341,
+        idempotencyKey: "lost-launch-reply",
+      };
+      const lookup = { idempotencyKey: args.idempotencyKey };
+      const launch = request("launch", args, { ...optedIn, signal: aborted.signal });
+      const disconnected = assert.rejects(launch, { name: "AbortError" });
+      try {
+        await expect.poll(() => existsSync(resolveStarted)).toBe(true);
+        assert.equal((await call("operation_status", lookup, optedIn)).status, "running");
+        aborted.abort();
+        await disconnected;
+      } finally {
+        aborted.abort();
+        await writeFile(resolveRelease, "");
+      }
+      await expect
+        .poll(async () => (await call("operation_status", lookup, optedIn)).status)
+        .toBe("failed");
+      const modern = await call("operation_status", lookup, optedIn);
+      assert.equal(modern.reason, "pr_binding_unresolved");
+      assert.equal(
+        modern.detail,
+        "Foom could not verify the checkout's binding to the pull request.",
+      );
+      assert.doesNotMatch(JSON.stringify(modern), /Private fixture|resolve-release/);
+      const legacy = await call("operation_status", lookup);
+      assert.equal(legacy.reason, "refused");
+      assert.equal(legacy.detail, undefined);
+      assert.deepEqual(await call("launch", args, optedIn), modern);
+      assert.deepEqual(await call("launch", args), legacy);
+    }
     const child = await tool("launch", {
       worktreeId: tree.resultId,
       agent: "claude",

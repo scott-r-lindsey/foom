@@ -1,4 +1,9 @@
-import { isLaunchRefusal, launchRefusals } from "./launch-failure";
+import {
+  isDetailedLaunchRefusal,
+  isLaunchReason,
+  isLaunchRefusal,
+  launchRefusals,
+} from "./launch-failure";
 import { builtinAgent, validAgentId } from "./providers/catalog";
 import type { ControlError } from "./control-validation";
 
@@ -113,7 +118,7 @@ export function controlErrorBody(error: ControlError) {
 export function formatControlError(value: Record<string, unknown>): string {
   const code = String(value["error"]);
   const { reason, hint, reviewRound, retryAfterMs, agent } = readControlErrorDetails(value);
-  if (isLaunchRefusal(code)) {
+  if (isLaunchRefusal(code) && !isDetailedLaunchRefusal(code)) {
     const message =
       code === "bypass_default" && agent
         ? launchRefusals[code].replace(
@@ -134,19 +139,43 @@ export function formatControlError(value: Record<string, unknown>): string {
   return `${code}: ${reason}${round}.${action}`;
 }
 
-/** Keep the legacy result vocabulary for clients without the empty-repository diagnostic. */
-export function legacyLaunchRefusalResult(result: unknown): unknown {
+/** Project newer operation reasons using the existing independent opt-ins. */
+export function legacyLaunchRefusalResult(
+  result: unknown,
+  noCommits = false,
+  detailedRefusals = false,
+): unknown {
   if (typeof result !== "object" || result === null) return result;
+  const hidden = (reason: unknown) =>
+    (!noCommits && reason === "no-commits") ||
+    (!detailedRefusals && isDetailedLaunchRefusal(reason));
   if (
     "launchReasons" in result &&
     typeof result.launchReasons === "object" &&
     result.launchReasons !== null
   ) {
-    const launchReasons: Record<string, unknown> = { ...result.launchReasons };
-    delete launchReasons["no-commits"];
-    return { ...result, launchReasons };
+    return {
+      ...result,
+      launchReasons: Object.fromEntries(
+        Object.entries(result.launchReasons).filter(([code]) => !hidden(code)),
+      ),
+    };
   }
-  if (!("reason" in result) || result.reason !== "no-commits" || !("action" in result))
+  if ("action" in result && result.action === "launch" && "legacyLaunchReason" in result) {
+    const { legacyLaunchReason, ...receipt } = result;
+    if (!detailedRefusals && isLaunchReason(legacyLaunchReason)) {
+      const legacy: Record<string, unknown> = { ...receipt, reason: legacyLaunchReason };
+      delete legacy["detail"];
+      return legacy;
+    }
+    return receipt;
+  }
+  if (
+    !("reason" in result) ||
+    !("action" in result) ||
+    !hidden(result.reason) ||
+    (result.action !== "launch" && result.reason !== "no-commits")
+  )
     return result;
   const legacy: Record<string, unknown> = { ...result };
   delete legacy["detail"];

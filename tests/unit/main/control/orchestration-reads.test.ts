@@ -57,6 +57,21 @@ describe("stop, tail and wait_for", () => {
     await expect(h.call("tail", { id: "parent" })).rejects.toThrow("not_found");
   });
 
+  it("retains the redacted exit screen when later host reads are unavailable", async () => {
+    const h = harness();
+    const { id } = await h.child("feature");
+    h.host.tail.mockResolvedValueOnce(["Agent failed", "password=fixture-secret"]);
+    h.exit(id);
+    h.host.tail.mockRejectedValue(new Error("gone"));
+    expect(await h.call("tail", { id, lines: 1 })).toMatchObject({
+      lines: ["[REDACTED CREDENTIAL]"],
+      truncated: true,
+    });
+    expect(h.host.tail).toHaveBeenCalledTimes(1);
+    h.orchestration.takeOver(id);
+    await expect(h.call("tail", { id })).rejects.toMatchObject({ code: "not_found" });
+  });
+
   it("refuses a tail when the child is taken over while its screen is read", async () => {
     const h = harness();
     const { id } = await h.child("feature");

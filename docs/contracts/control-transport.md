@@ -88,7 +88,10 @@ header, HTTP returns `forbidden` and `pr_binding_unresolved` at the same HTTP
 status. The bounded `agent` field carries the selected provider ID, at most 40
 lowercase ASCII letters, digits or hyphens, beginning with a letter. MCP and CLI
 text can name the agent. The remote relay carries these codes with generic
-recovery guidance.
+recovery guidance. The same header on HTTP or desktop MCP `tools/call` enables
+the extended [launch operation reasons](control-mutations.md#launch-failure-reasons)
+in lookup, replay and discovery. Existing desktop MCP direct error behavior continues
+without the header. SSH applies the existing daemon and remote helper negotiation below.
 
 The CLI independently sends `Foom-Control-No-Commits: 1` to opt into `no-commits`
 with a fixed `message`. This header also enables the reason and fixed `detail` in
@@ -103,7 +106,10 @@ This capability is independent of `controlErrorDetails: 1`. The relay uses
 `no_commits` in its error-code field and the current helper presents
 `no-commits` with fixed guidance. Remote stdio MCP clients request the same
 detail with `capabilities.experimental["foom.launchRefusals"] = { "version": 2 }`
-during initialization.
+during initialization. For extended operation receipts, the daemon also
+advertises `controlLaunchRefusalReceipts: 1` so its helper can choose the reason
+for each client using that same initialization opt-in. Older daemons receive
+legacy receipt reasons.
 
 | Error | Reason | Hint | When it applies |
 | --- | --- | --- | --- |

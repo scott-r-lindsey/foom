@@ -47,7 +47,7 @@ export class SessionMetadata {
       undefined,
     private readonly review: (row: WorkspaceTerminal) => ReviewState | undefined = (row) =>
       row.review,
-    private readonly reviewContents: (row: WorkspaceTerminal, actor: Principal) => boolean = () =>
+    private readonly childContents: (row: WorkspaceTerminal, actor: Principal) => boolean = () =>
       false,
   ) {}
 
@@ -105,7 +105,9 @@ export class SessionMetadata {
     const handoff = this.handoff(row);
     const savedReview = this.review(row);
     const review = savedReview ? { ...savedReview } : undefined;
-    if (review && (!contents || !this.reviewContents(row, actor))) delete review.lastVerdict;
+    const owned = contents && this.childContents(row, actor);
+    if (review && !owned) delete review.lastVerdict;
+    const exitCode = owned && row.exited ? row.exitCode : undefined;
     const pr = pullRequest(this.forge(row));
     const { execution, current, reported } = sessionExecution(row);
     return {
@@ -122,6 +124,7 @@ export class SessionMetadata {
       worktree: locationId(row.worktree),
       name: metadataName(row.branch ?? basename(row.worktree)),
       state: reported,
+      ...(exitCode === undefined ? {} : { exitCode }),
       ...(row.closeState ? { closeState: row.closeState } : {}),
       reason:
         row.remoteCleanup === "unreachable"
@@ -144,6 +147,7 @@ export class SessionMetadata {
             execution?.revision ?? 0,
             row.state?.timestamp ?? 0,
             reported,
+            exitCode ?? null,
             row.outputRevision ?? 0,
             row.inputRevision ?? 0,
           ]),

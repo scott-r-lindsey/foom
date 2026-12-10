@@ -23,11 +23,38 @@ import { locationId, metadataName, SessionMetadata } from "./metadata";
 import type { Operations } from "./operations";
 import type { Operation, Principal } from "./types";
 import { ControlError } from "../../shared/control-validation";
-import { isLaunchRefusal, LaunchFailure } from "../../shared/launch-failure";
-import type { Child, Parent, ParentIdentity, OrchestrationHost } from "./orchestration.d";
+import { isLaunchRefusal, LaunchFailure, type launchRefusals } from "../../shared/launch-failure";
+import type {
+  Child,
+  ChildTail,
+  Parent,
+  ParentIdentity,
+  OrchestrationHost,
+} from "./orchestration.d";
+import { prepareTail } from "../evaluator/terminal-tail";
 import { WORKTREE_LIMIT } from "./orchestration-limits";
 
 const HISTORY = 20;
+const TAIL_BYTES = 16384;
+
+function bounded(lines: readonly string[]): { lines: string[]; truncated: boolean } {
+  const result = [...lines];
+  let truncated = false;
+  while (result.length > 1 && Buffer.byteLength(result.join("\n")) > TAIL_BYTES) {
+    result.shift();
+    truncated = true;
+  }
+  const only = result[0];
+  if (only !== undefined && Buffer.byteLength(only) > TAIL_BYTES) {
+    // Keep the end of an oversized line, cut on a UTF-8 code point boundary.
+    const bytes = Buffer.from(only);
+    let start = bytes.length - TAIL_BYTES;
+    while (((bytes[start] ?? 0) & 0xc0) === 0x80) start++;
+    result[0] = bytes.subarray(start).toString("utf8");
+    truncated = true;
+  }
+  return { lines: result, truncated };
+}
 
 function restoreWorktreeFailure(error: unknown): "unavailable" | undefined {
   if (error instanceof LaunchFailure)
@@ -724,11 +751,30 @@ export class OrchestrationAuthority {
       void this.recordChild(id, "exit", { status: "exited" });
       this.finishedChildren.observeExit(id);
       child.exited = true;
+      this.retainExitTail(id, child);
       this.changed();
     } else if (this.launching()) {
       this.finishedChildren.observeExit(id);
       this.early.add(id);
     }
+  }
+
+  protected async readChildTail(id: string): Promise<ChildTail | undefined> {
+    try {
+      // Redact before line and byte truncation; oversize input fails closed.
+      return bounded(prepareTail(await this.host.tail(id, 80)).split("\n"));
+    } catch {
+      return undefined;
+    }
+  }
+
+  private retainExitTail(id: string, child: Child): void {
+    if (!child.takenOver && !this.handoffs.latest(id)) child.finalTail ??= this.readChildTail(id);
+  }
+
+  protected retainEarlyExit(parent: Parent, id: string): void {
+    const child = this.own(parent, id);
+    if (child?.exited) this.retainExitTail(id, child);
   }
 
   /** The session left the board. A parent's history goes with its row. */
@@ -807,6 +853,7 @@ export class OrchestrationAuthority {
       )
         throw new ControlError("forbidden");
       child.exited = false;
+      delete child.finalTail;
       this.finishedChildren.resumed(id);
       this.reviews.stop(id);
       this.childEvents.publish();
@@ -826,6 +873,7 @@ export class OrchestrationAuthority {
       if (!child) continue;
       if (child.takenOver) return;
       child.takenOver = true;
+      delete child.finalTail;
       this.note(parent, {
         id: `takeover-${id}`,
         action: "take_over",
@@ -976,6 +1024,7 @@ export class OrchestrationAuthority {
       },
       exited: (exited: boolean) => {
         child.exited = exited;
+        if (!exited) delete child.finalTail;
       },
       attach: (nextId: string, reviewer: boolean) => {
         if (reviewer)
@@ -986,6 +1035,7 @@ export class OrchestrationAuthority {
             tailAt: 0,
           });
         else child.exited ||= this.early.delete(nextId);
+        this.retainEarlyExit(parent, nextId);
       },
     };
   }
@@ -1141,18 +1191,20 @@ export class OrchestrationAuthority {
     operation: Operation,
     label: string,
     failure: ControlError["code"] | ControlError,
+    reasonOverride?: keyof typeof launchRefusals,
   ): Promise<never> {
     const error = typeof failure === "string" ? new ControlError(failure) : failure;
     const code = error.code;
-    if (operation.action === "launch") console.error("Agent launch failed: refused");
     const reason =
-      operation.action === "remove_worktree"
+      reasonOverride ??
+      (operation.action === "remove_worktree"
         ? code === "not_found"
           ? "not_owned"
           : "busy"
         : operation.action === "launch" && isLaunchRefusal(code)
           ? code
-          : "refused";
+          : "refused");
+    if (operation.action === "launch") console.error(`Agent launch failed: ${reason}`);
     const record = await operations.finish(actor, operation.operationId, "failed", reason);
     this.note(parent, this.entry(record, label));
     throw error;

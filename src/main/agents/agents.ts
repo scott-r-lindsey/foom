@@ -443,7 +443,10 @@ export class AgentService {
         throw new ControlError("remote_review_unsupported");
       if (provider.origin !== "bundled") throw new LaunchFailure("remote_agent_unsupported");
       if (hasBypassArgument(request.agent, defaults))
-        throw new Error("Unattended child bypass is unavailable");
+        throw new LocalLaunchRefusal(
+          "agent-bypass-cancelled",
+          "Unattended child bypass is unavailable",
+        );
       if (!request.control || (!remoteParent && !("parentId" in request.control)))
         throw new Error("Remote phase 2 requires a local-orchestrator-owned child");
       if (!request.beforeSpawn) throw new Error("Remote parent authority is unavailable");
@@ -636,7 +639,10 @@ export class AgentService {
           request.reviewer ||
           (request.control && "parentId" in request.control)
         )
-          throw new Error("Unattended child bypass is unavailable");
+          throw new LocalLaunchRefusal(
+            "agent-bypass-cancelled",
+            "Unattended child bypass is unavailable",
+          );
         if (
           (provider.origin !== "bundled" ||
             environmentMatches.length > 0 ||

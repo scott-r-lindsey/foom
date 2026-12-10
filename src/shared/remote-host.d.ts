@@ -148,6 +148,8 @@ export type RemoteResponse =
       /** This daemon accepts optional details in orchestrator-error replies. */
       controlErrorDetails?: 1;
       controlLaunchRefusals?: 2;
+      /** The helper projects receipt reasons for the current remote client. */
+      controlLaunchRefusalReceipts?: 1;
       childPressure?: 1;
       hostFacts?: 1;
       hostPreflight?: 1;

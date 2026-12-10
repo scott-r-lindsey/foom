@@ -189,7 +189,7 @@ export class ControlHttp {
               request.socket.setTimeout(0);
             const result = await this.service.call(actor, value, disconnected.signal);
             if (!response.writableEnded)
-              end(200, { result: noCommits ? result : legacyLaunchRefusalResult(result) });
+              end(200, { result: legacyLaunchRefusalResult(result, noCommits, launchRefusals) });
           }
         } catch (error) {
           if (response.writableEnded) return;
