@@ -52,6 +52,9 @@ async function chooseTheme(page, name, label = "Theme") {
 async function expectThemeRejection(scope, entry) {
   const rejection = scope.locator("details.theme-rejections");
   await expect(rejection.locator("summary")).toHaveText("1 file rejected");
+  // A scan overlapping an artwork removal can temporarily reject the manifest.
+  // Open the disclosure once it contains the expected diagnostic.
+  await expect(rejection.getByRole("listitem", { includeHidden: true })).toHaveText(entry);
   await rejection.locator("summary").press("Enter");
   await expect(rejection.getByRole("listitem")).toHaveText(entry);
 }
