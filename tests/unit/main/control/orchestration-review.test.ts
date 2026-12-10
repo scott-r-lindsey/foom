@@ -981,6 +981,55 @@ it("continues an owned checkout only after all prior rows are closed, retaining 
   h.orchestration.disposeUnreadChildren();
 });
 
+it.each(["unavailable saved reviewer", "oversized prompt"])(
+  "requires an explicit opt-out for a continuation with an %s",
+  async (reason) => {
+    const reviewAvailable = vi.fn((_agent: string) => Promise.resolve(true));
+    const h = fixture(undefined, reviewAvailable);
+    try {
+      const tree = await h.mutate("create_worktree", { branch: "continue" });
+      const review = { agent: "codex", rounds: 2 };
+      const author = await h.mutate("launch", {
+        worktreeId: tree.resultId,
+        agent: "claude",
+        pullRequest: 7,
+        review,
+      });
+      const id = author.resultId ?? "";
+      h.exit(id);
+      h.orchestration.removed(id);
+      h.rows.delete(id);
+      reviewAvailable.mockClear();
+      if (reason === "unavailable saved reviewer")
+        reviewAvailable.mockImplementation((agent) => Promise.resolve(agent === "claude"));
+      const prompt = reason === "oversized prompt" ? "x".repeat(16384) : "Continue the task";
+      const continuation = { worktreeId: tree.resultId, agent: "claude", prompt };
+
+      await expect(h.mutate("launch", continuation)).rejects.toThrow("invalid_request");
+      if (reason === "unavailable saved reviewer") {
+        expect(reviewAvailable).toHaveBeenCalledTimes(1);
+        expect(reviewAvailable).toHaveBeenCalledWith("codex", expect.any(String));
+      } else {
+        expect(reviewAvailable).not.toHaveBeenCalled();
+      }
+      expect(h.host.launch).toHaveBeenCalledTimes(1);
+
+      reviewAvailable.mockClear();
+      const optedOut = await h.mutate("launch", { ...continuation, review: { rounds: 0 } });
+      expect(optedOut.status).toBe("succeeded");
+      expect(reviewAvailable).not.toHaveBeenCalled();
+      expect(h.host.launch.mock.calls.at(-1)?.[5]).toBe(prompt);
+      expect(h.orchestration.reviews.view(optedOut.resultId ?? "")).toBeUndefined();
+      expect(h.orchestration.ownedWorktrees("parent")[0]).toMatchObject({
+        pullRequest: 7,
+        review,
+      });
+    } finally {
+      h.orchestration.disposeUnreadChildren();
+    }
+  },
+);
+
 it("refuses an unresolved explicit binding before spawning and preserves the worktree for retry", async () => {
   const h = fixture();
   const tree = await h.mutate("create_worktree", { branch: "scratch" });

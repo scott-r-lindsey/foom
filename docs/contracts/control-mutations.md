@@ -142,7 +142,8 @@ launch defaults to three rounds. Posting defaults to off. An omitted reviewer
 uses the Settings default agent for explicit options. For an implicit PR review,
 Foom tries the Settings default and then the launch provider. If neither can run
 the loop on the launch host, the author launches without a review. Saved review
-options are used when their reviewer is eligible.
+options follow the same reviewer eligibility, selection and prompt size checks as
+explicit options. Set `rounds: 0` to skip the loop for a continuation.
 The optional `parentWaitMinutes` is an integer from 1–1440 (default 180).
 Unknown fields fail closed. Main requires installed reviewer and resume-capable
 providers. Reviewer launches only accept loop options with `rounds: 0`. Only

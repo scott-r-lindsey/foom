@@ -344,28 +344,24 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const prompt =
       params["prompt"] === undefined ? undefined : text(params["prompt"], PROMPT_BYTES);
     const fitsReview = prompt === undefined || Buffer.byteLength(prompt) <= REVIEW_PROMPT_BYTES;
-    const requested = !options && !reviewer ? inherited?.review : undefined;
+    const configured = options ?? (reviewer ? undefined : inherited?.review);
     let review: ReviewOptions | undefined;
-    if (options && options.rounds !== 0) {
+    if (configured && configured.rounds !== 0) {
       if (reviewer || !fitsReview) throw new ControlError("invalid_request");
-      const reviewerAgent = orchestrationAgent(options.agent, reviewerDefault, true);
+      const reviewerAgent = orchestrationAgent(configured.agent, reviewerDefault, true);
       if (!(await reviewerAvailable(reviewerAgent))) throw new ControlError("invalid_request");
       review = {
-        ...options,
-        rounds: options.rounds ?? (number === undefined ? 3 : 1),
+        ...configured,
+        rounds: configured.rounds ?? (number === undefined ? 3 : 1),
         agent: reviewerAgent,
       };
       validateSelection(agentProvider(review.agent).model, review);
-    } else if (!options && !reviewer && fitsReview) {
-      if (requested) {
-        if (await implicitReviewerAvailable(requested.agent)) review = requested;
-      } else if (number !== undefined) {
-        const preferred = reviewerDefault ?? agent;
-        if (await implicitReviewerAvailable(preferred))
-          review = { rounds: 1, agent: preferred, postFindings: false };
-        else if (preferred !== agent && (await implicitReviewerAvailable(agent)))
-          review = { rounds: 1, agent, postFindings: false };
-      }
+    } else if (!configured && !reviewer && fitsReview && number !== undefined) {
+      const preferred = reviewerDefault ?? agent;
+      if (await implicitReviewerAvailable(preferred))
+        review = { rounds: 1, agent: preferred, postFindings: false };
+      else if (preferred !== agent && (await implicitReviewerAvailable(agent)))
+        review = { rounds: 1, agent, postFindings: false };
     }
     const operation = await operations.begin(
       actor,

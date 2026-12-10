@@ -124,11 +124,12 @@ The orchestrator-only `launch` tool accepts optional
 Use `review: {rounds: 0}` or `--review-rounds 0` to skip the loop for one launch,
 including when binding a PR or continuing a checkout with saved review options.
 
-Omitting `review` uses saved review options on a continued checkout when the
-reviewer is eligible. A PR binding without saved review options defaults to one
-round. The implicit loop tries the Settings default reviewer, then the launch
-provider. The launch proceeds without automatic review if the host or providers
-cannot run it. Unbound work with no supplied or saved review options skips review.
+Omitting `review` on a continued checkout inherits saved options. The same
+provider, selection and prompt size checks apply as when supplying those options
+in the request. A PR binding without saved review options defaults to one round.
+The implicit loop tries the Settings default reviewer, then the launch provider.
+The launch proceeds without automatic review if the host or providers cannot run
+it. Unbound work with no supplied or saved review options skips review.
 For a task expected to open a PR, supply an explicit positive round count.
 
 An explicit review request defaults to one round with a bound PR and three rounds

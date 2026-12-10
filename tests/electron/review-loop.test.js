@@ -770,6 +770,16 @@ esac
         .poll(async () => (await call("session_state", { id: authorId })).state)
         .toBe("exited");
       await call("close", { id: authorId, idempotencyKey: "close-old-author" });
+      await call(
+        "launch",
+        {
+          worktreeId: tree.resultId,
+          agent: "claude",
+          prompt: "x".repeat(16384),
+          idempotencyKey: "continued-author-prompt-too-long",
+        },
+        "invalid_request",
+      );
       const continued = await call("launch", {
         worktreeId: tree.resultId,
         agent: "claude",
