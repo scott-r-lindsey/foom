@@ -23,6 +23,8 @@ export const launchReasons = {
   launch_failed: "The agent launch failed.",
 } as const;
 export const launchRefusals = {
+  "no-commits":
+    "This repository has no commits yet. Make an initial commit on the default branch first.",
   bypass_default:
     "Settings › Agents default arguments contain a permission bypass. Children and reviewers refuse it. Remove it, or use a permission level.",
   pr_head_mismatch:

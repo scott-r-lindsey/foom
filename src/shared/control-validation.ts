@@ -14,6 +14,7 @@ export class ControlError extends Error {
       | "forbidden"
       | "no_parent"
       | "not_found"
+      | "no-commits"
       | "host_unavailable"
       | "conflict"
       | "capacity"

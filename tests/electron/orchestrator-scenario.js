@@ -174,7 +174,7 @@ process.stdout.write("FOOM_AGENT_READY`,
       cwd: repo,
     });
   git("init", "-q", "-b", "main");
-  git("commit", "-q", "--allow-empty", "-m", "init");
+  if (phase !== "no-commits") git("commit", "-q", "--allow-empty", "-m", "init");
   const forgeState = path.join(root, "decision-forge.json");
   const decisionHead = "a".repeat(64);
   const decisionForge = async (headRefOid) => {
@@ -317,10 +317,14 @@ process.stdout.write("FOOM_AGENT_READY`,
   let requestId = 0;
   let parentId;
   let elevated = false;
-  const directCall = async (token, method, params = {}) => {
+  const directCall = async (token, method, params = {}, headers = {}) => {
     const response = await fetch(parent.controlUrl, {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        ...headers,
+      },
       body: JSON.stringify({ version: 1, instanceId: parent.instanceId, method, params }),
     });
     return { status: response.status, body: await response.json() };
@@ -328,6 +332,7 @@ process.stdout.write("FOOM_AGENT_READY`,
   const call = async (token, method, params = {}) => {
     if (cliOnly && elevated && token === parent.controlToken && method !== "whoami") {
       const args = [method.replaceAll("_", "-")];
+      if (phase === "no-commits") args.push("--json");
       if (params.branch) args.push(params.branch);
       if (params.worktreeId) args.push(params.worktreeId);
       if (params.id) args.push(params.id);
@@ -408,7 +413,7 @@ process.stdout.write("FOOM_AGENT_READY`,
   // Cache the MCP list before the human grants the role, as real clients do.
   let handoffSession;
   let handoffRequest = 0;
-  const handoffMcp = async (method, params = {}) => {
+  const handoffMcp = async (method, params = {}, headers = {}) => {
     const response = await fetch(parent.controlUrl.replace("/control/v1", "/mcp"), {
       method: "POST",
       headers: {
@@ -416,6 +421,7 @@ process.stdout.write("FOOM_AGENT_READY`,
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
         ...(handoffSession ? { "Mcp-Session-Id": handoffSession } : {}),
+        ...headers,
       },
       body: JSON.stringify({
         jsonrpc: "2.0",
@@ -590,6 +596,147 @@ process.stdout.write("FOOM_AGENT_READY`,
   const whoami = await call(parent.controlToken, "whoami");
   assert.ok(whoami.body.result.capabilities.includes("launch"));
   assert.equal(whoami.body.result.terminalId, parentId);
+
+  if (phase === "no-commits") {
+    const control = (method, params, headers) =>
+      directCall(parent.controlToken, method, params, headers);
+    const details = { "Foom-Control-Error-Details": "1" };
+    const oldConsole = { ...details, "Foom-Control-Launch-Refusals": "1" };
+    const refusals = { "Foom-Control-No-Commits": "1" };
+    const mcpTool = (name, args = {}, headers) =>
+      handoffMcp("tools/call", { name, arguments: args }, headers);
+    const message =
+      "This repository has no commits yet. Make an initial commit on the default branch first.";
+    if (cliOnly) {
+      const created = await call(parent.controlToken, "create_worktree", {
+        branch: "main",
+        idempotencyKey: "empty-create-cli",
+      });
+      assert.equal(created.body.result.reason, "no-commits");
+      assert.equal(created.body.result.detail, message);
+      const launched = await call(parent.controlToken, "launch", {
+        worktreeId: "missing",
+        agent: "agy",
+        idempotencyKey: "empty-launch-cli",
+      });
+      assert.deepEqual(launched.body, { error: "no-commits", message });
+      assert.equal(git("for-each-ref").toString(), "");
+      return;
+    }
+    await handoffMcp("initialize", {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "fixture", version: "1" },
+    });
+    await handoffMcp("notifications/initialized");
+    assert.equal("no-commits" in whoami.body.result.launchReasons, false);
+    assert.equal(
+      (await control("whoami", {}, refusals)).body.result.launchReasons["no-commits"],
+      message,
+    );
+    assert.equal("no-commits" in (await mcpTool("whoami")).structuredContent.launchReasons, false);
+    assert.equal(
+      (await mcpTool("whoami", {}, refusals)).structuredContent.launchReasons["no-commits"],
+      message,
+    );
+
+    const mcpCreateArgs = { branch: "main", idempotencyKey: "empty-create-mcp" };
+    const mcpLegacy = await mcpTool("create_worktree", mcpCreateArgs);
+    assert.equal(mcpLegacy.structuredContent.status, "indeterminate");
+    assert.equal(mcpLegacy.structuredContent.reason, "uncertain");
+    assert.equal("detail" in mcpLegacy.structuredContent, false);
+    assert.deepEqual(await mcpTool("create_worktree", mcpCreateArgs), mcpLegacy);
+    const mcpModern = await mcpTool("create_worktree", mcpCreateArgs, refusals);
+    assert.equal(mcpModern.structuredContent.reason, "no-commits");
+    assert.equal(mcpModern.structuredContent.detail, message);
+    assert.deepEqual(await mcpTool("create_worktree", mcpCreateArgs, refusals), mcpModern);
+    const mcpLookup = { idempotencyKey: mcpCreateArgs.idempotencyKey };
+    assert.deepEqual(await mcpTool("operation_status", mcpLookup), mcpLegacy);
+    assert.deepEqual(await mcpTool("operation_status", mcpLookup, refusals), mcpModern);
+
+    const create = { branch: "main", idempotencyKey: "empty-create" };
+    const legacy = await control("create_worktree", create);
+    assert.equal(legacy.body.result.status, "indeterminate");
+    assert.equal(legacy.body.result.reason, "uncertain");
+    assert.equal("detail" in legacy.body.result, false);
+    assert.deepEqual(await control("create_worktree", create, details), legacy);
+    assert.deepEqual(await control("create_worktree", create, oldConsole), legacy);
+    const result = await control("create_worktree", create, refusals);
+    assert.equal(result.body.result.reason, "no-commits");
+    assert.equal(result.body.result.detail, message);
+
+    const launch = { worktreeId: "missing", agent: "claude", idempotencyKey: "empty-launch" };
+    const oldLaunch = await control("launch", launch);
+    assert.deepEqual(oldLaunch, { status: 404, body: { error: "not_found" } });
+    assert.deepEqual(
+      await control("launch", { ...launch, idempotencyKey: "empty-launch-details" }, details),
+      oldLaunch,
+    );
+    const modernLaunch = await control(
+      "launch",
+      { ...launch, idempotencyKey: "empty-launch-refusals" },
+      refusals,
+    );
+    assert.deepEqual(modernLaunch, { status: 404, body: { error: "no-commits", message } });
+    const mcpLaunchArgs = { ...launch, idempotencyKey: "empty-launch-mcp" };
+    assert.deepEqual(await mcpTool("launch", mcpLaunchArgs), {
+      isError: true,
+      content: [{ type: "text", text: "not_found" }],
+    });
+    const mcpLaunch = await mcpTool(
+      "launch",
+      { ...mcpLaunchArgs, idempotencyKey: "empty-launch-mcp-opted-in" },
+      refusals,
+    );
+    assert.equal(mcpLaunch.isError, true);
+    assert.deepEqual(mcpLaunch.structuredContent, { error: "no-commits", message });
+    const lookupLaunch = { idempotencyKey: mcpLaunchArgs.idempotencyKey };
+    assert.equal(
+      (await mcpTool("operation_status", lookupLaunch)).structuredContent.reason,
+      "refused",
+    );
+    assert.equal(
+      (await mcpTool("operation_status", lookupLaunch, refusals)).structuredContent.reason,
+      "no-commits",
+    );
+    assert.ok(mcpLaunch.content[0].text.includes(message));
+    const status = await control(
+      "operation_status",
+      { idempotencyKey: launch.idempotencyKey },
+      refusals,
+    );
+    assert.equal(status.body.result.reason, "no-commits");
+    assert.equal(status.body.result.detail, message);
+    const olderStatus = await control(
+      "operation_status",
+      { idempotencyKey: launch.idempotencyKey },
+      details,
+    );
+    assert.equal(olderStatus.body.result.reason, "refused");
+    assert.equal("detail" in olderStatus.body.result, false);
+    assert.equal(git("for-each-ref").toString(), "");
+
+    git("commit", "-q", "--allow-empty", "-m", "Existing history");
+    git("branch", "retained");
+    git("update-ref", "-d", "refs/heads/main");
+    const historyCreate = await control(
+      "create_worktree",
+      { ...create, idempotencyKey: "unborn-with-history-create" },
+      refusals,
+    );
+    assert.equal(historyCreate.body.result.status, "indeterminate");
+    assert.equal(historyCreate.body.result.reason, "uncertain");
+    assert.equal("detail" in historyCreate.body.result, false);
+    assert.deepEqual(
+      await control(
+        "launch",
+        { ...launch, idempotencyKey: "unborn-with-history-launch" },
+        refusals,
+      ),
+      oldLaunch,
+    );
+    return;
+  }
 
   if (phase === "decisions") {
     const control = async (method, params) => {

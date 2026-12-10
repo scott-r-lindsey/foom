@@ -8,7 +8,9 @@ import type { Principal } from "./types";
 import {
   CONTROL_ERROR_DETAILS_HEADER,
   CONTROL_LAUNCH_REFUSALS_HEADER,
+  CONTROL_NO_COMMITS_HEADER,
   controlErrorBody,
+  legacyLaunchRefusalResult,
 } from "../../shared/control-errors";
 import { ControlError } from "../../shared/control-validation";
 
@@ -86,6 +88,7 @@ export class ControlHttp {
       end(404, { error: "not_found" });
       return;
     }
+    const noCommits = request.headers[CONTROL_NO_COMMITS_HEADER] === "1";
     const launchRefusals = mcp || request.headers[CONTROL_LAUNCH_REFUSALS_HEADER] === "1";
     const errorDetails = mcp || request.headers[CONTROL_ERROR_DETAILS_HEADER] === "1";
     let actor: Principal;
@@ -185,11 +188,13 @@ export class ControlHttp {
             )
               request.socket.setTimeout(0);
             const result = await this.service.call(actor, value, disconnected.signal);
-            if (!response.writableEnded) end(200, { result });
+            if (!response.writableEnded)
+              end(200, { result: noCommits ? result : legacyLaunchRefusalResult(result) });
           }
         } catch (error) {
           if (response.writableEnded) return;
           let failure = error instanceof ControlError ? error : new ControlError("invalid_request");
+          if (!noCommits && failure.code === "no-commits") failure = new ControlError("not_found");
           if (!launchRefusals) {
             if (failure.code === "bypass_default") failure = new ControlError("forbidden");
             if (failure.code === "pr_head_mismatch")
@@ -202,11 +207,13 @@ export class ControlHttp {
               ? 401
               : code === "forbidden" || code === "no_parent" || code === "bypass_default"
                 ? 403
-                : code === "not_found"
+                : code === "not_found" || code === "no-commits"
                   ? 404
                   : 400,
             {
-              ...(errorDetails || code === "bypass_default" ? body : { error: code }),
+              ...(errorDetails || code === "bypass_default" || code === "no-commits"
+                ? body
+                : { error: code }),
               ...(mcp && error instanceof McpValidationError ? { field: error.field } : {}),
             },
           );

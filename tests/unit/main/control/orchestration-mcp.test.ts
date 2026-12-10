@@ -716,6 +716,33 @@ it.each([
   },
 );
 
+it("keeps the empty-repository refusal readable by the #1516 console", async () => {
+  const refuse = vi.spyOn(service, "call");
+  const launch = { method: "launch", params: { worktreeId: "missing", idempotencyKey: "empty" } };
+  const token = tokens.orchestrator;
+  refuse.mockRejectedValueOnce(new ControlError("no-commits"));
+  const response = await fetch(http.endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      "Foom-Control-Error-Details": "1",
+      "Foom-Control-Launch-Refusals": "1",
+    },
+    body: JSON.stringify({ version: 1, instanceId: service.instanceId, ...launch }),
+  });
+  expect(response.status).toBe(404);
+  const value = object(await response.json());
+  // #1516 checks this exact allowlist before decoding the error.
+  exact(value, ["result", "error", "reason", "hint", "reviewRound", "retryAfterMs", "agent"]);
+  expect(value).toEqual({ error: "not_found" });
+
+  refuse.mockRejectedValueOnce(new ControlError("no-commits"));
+  await expect(
+    consoleCall({ endpoint: http.endpoint, token, instanceId: service.instanceId }, launch),
+  ).rejects.toMatchObject({ code: "no-commits" });
+});
+
 it.each([
   { details: false, launch: false },
   { details: true, launch: false },

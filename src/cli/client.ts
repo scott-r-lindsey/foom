@@ -5,6 +5,7 @@ import { readDiscovery } from "../node-common/private-files";
 import {
   CONTROL_ERROR_DETAILS_HEADER,
   CONTROL_LAUNCH_REFUSALS_HEADER,
+  CONTROL_NO_COMMITS_HEADER,
   controlErrorDetailFields,
   readControlErrorDetails,
 } from "../shared/control-errors";
@@ -74,6 +75,7 @@ export function exchange(
           "content-type": "application/json",
           [CONTROL_ERROR_DETAILS_HEADER]: "1",
           [CONTROL_LAUNCH_REFUSALS_HEADER]: "1",
+          [CONTROL_NO_COMMITS_HEADER]: "1",
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
       },
@@ -161,6 +163,7 @@ function serverError(value: Record<string, unknown>): ControlError {
     "remote_review_unsupported",
     "bypass_default",
     "pr_head_mismatch",
+    "no-commits",
     "pr_binding_unresolved",
     "review_worktree_changed",
     "pr_not_open",

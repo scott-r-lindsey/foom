@@ -374,6 +374,69 @@ describe("creation and listing", () => {
     await expect(service.removeWorktree(repo, path, true)).rejects.toThrow("worktree-missing");
     expect(await git("branch", "--list", "feature/one")).toContain("feature/one");
   });
+  it("diagnoses a refused checked-out branch and preserves Git's orphan worktree behavior", async () => {
+    const empty = join(temporary, "empty");
+    await mkdir(empty);
+    await execute(["init", "-b", "main"], { cwd: empty });
+    const { path } = await service.addRepository(empty);
+    expect(
+      await worktreeOperations.repositoryHasNoCommits(await service.listWorktrees(path), path),
+    ).toBe(true);
+
+    await expect(service.createWorktree(path, "main", { newBranch: true })).rejects.toThrow(
+      "This repository has no commits yet. Make an initial commit on the default branch first.",
+    );
+    expect(await service.listWorktrees(path)).toHaveLength(1);
+
+    // Match the installed Git's behavior. Older Git refuses this command.
+    const probe = join(temporary, "git-orphan");
+    const supportsOrphan = await execute(["worktree", "add", "-b", "probe", "--", probe], {
+      cwd: empty,
+    }).then(
+      () => true,
+      () => false,
+    );
+    if (supportsOrphan) await execute(["worktree", "remove", "--", probe], { cwd: empty });
+    const child = service.createWorktree(path, "child", { newBranch: true });
+    if (supportsOrphan) {
+      const created = await child;
+      expect(created.outcome).toBe("new");
+      expect(
+        await worktreeOperations.repositoryHasNoCommits(
+          await service.listWorktrees(path),
+          created.path,
+        ),
+      ).toBe(true);
+      await expect(service.launchIdentity(path, created.path)).resolves.toEqual(expect.any(String));
+    } else {
+      await expect(child).rejects.toThrow();
+      expect(await service.listWorktrees(path)).toHaveLength(1);
+    }
+    expect((await execute(["for-each-ref"], { cwd: empty })).stdout).toBe("");
+  });
+
+  it("keeps the ordinary worktree refusals when an unborn checkout has history elsewhere", async () => {
+    await service.addRepository(repo);
+    await git("branch", "retained");
+    await git("tag", "-a", "retained-tag", "-m", "Retain the commit");
+    await git("update-ref", "-d", "refs/heads/main");
+    expect(
+      await worktreeOperations.repositoryHasNoCommits(await service.listWorktrees(repo), repo),
+    ).toBe(false);
+    await expect(service.createWorktree(repo, "main", { newBranch: true })).rejects.toThrow(
+      "Branch already exists",
+    );
+    await expect(service.createWorktree(repo, "child", { newBranch: true })).rejects.toThrow(
+      "invalid reference: HEAD",
+    );
+    expect(await service.listWorktrees(repo)).toHaveLength(1);
+    // History remains reachable after removing the branch and leaving only the tag.
+    await git("update-ref", "-d", "refs/heads/retained");
+    expect(
+      await worktreeOperations.repositoryHasNoCommits(await service.listWorktrees(repo), repo),
+    ).toBe(false);
+  });
+
   it("starts new branches from HEAD and reports what it did", async () => {
     await git("branch", "existing", "main");
     const created = await service.createWorktree(repo, "fresh");

@@ -38,6 +38,16 @@ it.each([
   expect(formatControlError(body)).toMatch(new RegExp(`^${error}: ${reason}\\.`));
 });
 
+it("formats the named empty repository refusal with fixed guidance", () => {
+  const body = controlErrorBody(new ControlError("no-commits"));
+  const message =
+    "This repository has no commits yet. Make an initial commit on the default branch first.";
+  expect(body).toEqual({ error: "no-commits", message });
+  expect(validControlErrorDetails(body)).toBe(true);
+  expect(validControlErrorDetails({ ...body, message: "Git subprocess output" })).toBe(false);
+  expect(formatControlError(body)).toBe(`no-commits: ${message}`);
+});
+
 it("keeps misses private and handles legacy responses", () => {
   for (const code of ["not_found", "forbidden", "unauthorized"] as const)
     expect(controlErrorBody(new ControlError(code, "review-in-progress", 2))).toEqual({

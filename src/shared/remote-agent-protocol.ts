@@ -1,5 +1,7 @@
 import {
+  controlErrorBody,
   controlErrorDetailFields,
+  legacyLaunchRefusalResult,
   readControlErrorDetails,
   validControlErrorDetails,
 } from "./control-errors";
@@ -278,9 +280,16 @@ export function remoteControlResult(value: unknown): value is RemoteControlResul
   }
 }
 /** Result projections are finite and contain no transport/session metadata. */
-export function remotePublicResult(result: RemoteControlResult): unknown {
+export function remotePublicResult(result: RemoteControlResult, launchRefusals = true): unknown {
+  if (result.type === "orchestrator-error" && result.error === "no_commits")
+    return launchRefusals
+      ? controlErrorBody(new ControlError("no-commits"))
+      : { error: "not_found" };
   if (result.type === "manual") return result.value;
-  if (result.type === "orchestrator-result") return JSON.parse(result.payload) as unknown;
+  if (result.type === "orchestrator-result") {
+    const value: unknown = JSON.parse(result.payload);
+    return launchRefusals ? value : legacyLaunchRefusalResult(value);
+  }
   if (result.type === "identity")
     return {
       alias: result.alias,

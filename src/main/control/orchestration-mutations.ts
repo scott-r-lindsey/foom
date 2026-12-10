@@ -13,7 +13,7 @@ import { ControlError, exact, identifier } from "../../shared/control-validation
 import { locationId, metadataName } from "./metadata";
 import { OrchestrationAuthority } from "./orchestration-authority";
 import { WORKTREE_LIMIT } from "./orchestration-limits";
-import { UncertainEffect } from "../workspace/worktree-outcome";
+import { NoCommitsError, UncertainEffect } from "../workspace/worktree-outcome";
 import type { Operations } from "./operations";
 import type { Operation, Principal } from "./types";
 
@@ -147,19 +147,28 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     } catch (error) {
       if (error instanceof ControlError)
         return await this.refuse(actor, parent, operations, operation, label, error);
-      if (error instanceof LaunchFailure) {
+      if (error instanceof LaunchFailure || error instanceof NoCommitsError) {
         const record = await operations.finish(
           actor,
           operation.operationId,
           "failed",
-          error.reason,
+          error instanceof NoCommitsError ? "no-commits" : error.reason,
         );
         this.note(parent, this.entry(record, label));
         return record;
       }
       if (error instanceof UncertainEffect) {
         parent.uncertain++;
-        return await this.finish(actor, parent, operations, operation, label, "indeterminate");
+        if (!error.reason)
+          return await this.finish(actor, parent, operations, operation, label, "indeterminate");
+        const record = await operations.finish(
+          actor,
+          operation.operationId,
+          "indeterminate",
+          error.reason,
+        );
+        this.note(parent, this.entry(record, label));
+        return record;
       }
       return await this.finish(actor, parent, operations, operation, label, "failed");
     } finally {
@@ -361,7 +370,20 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const parent = this.parent(actor);
     const tree = parent.worktrees.get(worktreeId);
     const label = metadataName(tree?.branch ?? worktreeId);
-    if (!tree) return this.refuse(actor, parent, operations, operation, label, "not_found");
+    if (!tree) {
+      const noCommits =
+        host === undefined &&
+        (await this.host.repositoryHasNoCommits?.(parent.repository).catch(() => false));
+      this.parent(actor);
+      return this.refuse(
+        actor,
+        parent,
+        operations,
+        operation,
+        label,
+        noCommits ? "no-commits" : "not_found",
+      );
+    }
     if (host !== undefined && this.host.worktreeHost?.(tree.path) !== host)
       return this.refuse(actor, parent, operations, operation, label, "not_found");
     // Reuse only after every earlier session has left this owned checkout.

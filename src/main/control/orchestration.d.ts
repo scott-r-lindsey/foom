@@ -43,6 +43,7 @@ export interface OrchestrationHost {
     review?: boolean,
     host?: string,
   ): Promise<Omit<ForgeWorktree, "repository">>;
+  repositoryHasNoCommits?(repository: string): Promise<boolean>;
   terminals(): readonly WorkspaceTerminal[];
   /**
    * A new local branch in a new worktree. PR adoption uses the separate narrow path.

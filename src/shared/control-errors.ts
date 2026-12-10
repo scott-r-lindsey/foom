@@ -4,6 +4,7 @@ import type { ControlError } from "./control-validation";
 
 export const CONTROL_ERROR_DETAILS_HEADER = "foom-control-error-details";
 export const CONTROL_LAUNCH_REFUSALS_HEADER = "foom-control-launch-refusals";
+export const CONTROL_NO_COMMITS_HEADER = "foom-control-no-commits";
 
 const reasons = {
   "state-changed": ["conflict", "refresh-state"],
@@ -45,6 +46,7 @@ type ControlErrorDetails = {
   hint?: keyof typeof hints;
   reviewRound?: number;
   agent?: string;
+  message?: (typeof launchRefusals)["no-commits"];
   retryAfterMs?: number;
 };
 
@@ -54,6 +56,7 @@ export const controlErrorDetailFields = [
   "reviewRound",
   "retryAfterMs",
   "agent",
+  "message",
 ] as const;
 
 function errorDetails(code: string, reason: unknown, numericDetail: unknown): ControlErrorDetails {
@@ -79,6 +82,7 @@ function errorDetails(code: string, reason: unknown, numericDetail: unknown): Co
 export function readControlErrorDetails(value: Record<string, unknown>): ControlErrorDetails {
   const code = value["error"];
   if (typeof code !== "string") return {};
+  if (code === "no-commits") return { message: launchRefusals[code] };
   const agent = value["agent"];
   if (code === "bypass_default" && validAgentId(agent)) return { agent };
   const details = errorDetails(code, value["reason"], value["reviewRound"]);
@@ -128,4 +132,24 @@ export function formatControlError(value: Record<string, unknown>): string {
         : ""
       : ` Retry after ${String(retryAfterMs)} ms.`;
   return `${code}: ${reason}${round}.${action}`;
+}
+
+/** Keep the legacy result vocabulary for clients without the empty-repository diagnostic. */
+export function legacyLaunchRefusalResult(result: unknown): unknown {
+  if (typeof result !== "object" || result === null) return result;
+  if (
+    "launchReasons" in result &&
+    typeof result.launchReasons === "object" &&
+    result.launchReasons !== null
+  ) {
+    const launchReasons: Record<string, unknown> = { ...result.launchReasons };
+    delete launchReasons["no-commits"];
+    return { ...result, launchReasons };
+  }
+  if (!("reason" in result) || result.reason !== "no-commits" || !("action" in result))
+    return result;
+  const legacy: Record<string, unknown> = { ...result };
+  delete legacy["detail"];
+  if (result.action === "launch") return { ...legacy, reason: "refused" };
+  return { ...legacy, reason: legacy["status"] === "indeterminate" ? "uncertain" : "error" };
 }

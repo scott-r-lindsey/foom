@@ -83,14 +83,27 @@ validating its repository and again after validation, including when validation
 fails. A demoted target returns the same `not_found` as an unknown target.
 Error details never include paths, terminal output, prompts or child-authored text.
 The bundled CLI also sends `Foom-Control-Launch-Refusals: 1` to opt into
-`bypass_default`, its optional `agent` field, and `pr_head_mismatch`. HTTP requests
-without this opt-in receive `forbidden` and `pr_binding_unresolved`, respectively,
-at the same HTTP status. When a client sends only the launch-refusal header,
-other errors use the exact `{ error }` envelope. The `agent` field carries the
-selected provider ID, at most 40 lowercase ASCII letters, digits or hyphens,
-beginning with a letter. MCP and CLI text can name the agent. The remote relay
-carries the refusal code with generic recovery guidance. `pr_head_mismatch`
-carries only the code and has fixed recovery guidance in MCP and the CLI.
+`bypass_default`, its optional `agent` field, and `pr_head_mismatch`. Without the
+header, HTTP returns `forbidden` and `pr_binding_unresolved` at the same HTTP
+status. The bounded `agent` field carries the selected provider ID, at most 40
+lowercase ASCII letters, digits or hyphens, beginning with a letter. MCP and CLI
+text can name the agent. The remote relay carries these codes with generic
+recovery guidance.
+
+The CLI independently sends `Foom-Control-No-Commits: 1` to opt into `no-commits`
+with a fixed `message`. This header also enables the reason and fixed `detail` in
+operation records, including replay and lookup, and advertises the reason in
+`whoami`. An HTTP request without this header receives the legacy
+`not_found` launch error. Desktop MCP clients use the same header on
+`tools/call`. A tool call without it receives the legacy operation or text-only
+launch error.
+
+For SSH, the daemon must advertise `controlLaunchRefusals: 2` in its hello.
+This capability is independent of `controlErrorDetails: 1`. The relay uses
+`no_commits` in its error-code field and the current helper presents
+`no-commits` with fixed guidance. Remote stdio MCP clients request the same
+detail with `capabilities.experimental["foom.launchRefusals"] = { "version": 2 }`
+during initialization.
 
 | Error | Reason | Hint | When it applies |
 | --- | --- | --- | --- |

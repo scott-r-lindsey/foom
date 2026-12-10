@@ -7,7 +7,12 @@ import type { IncomingHttpHeaders } from "node:http";
 import type { ControlService } from "./service";
 import type { Principal } from "./types";
 import { isLaunchRefusal } from "../../shared/launch-failure";
-import { controlErrorBody, formatControlError } from "../../shared/control-errors";
+import {
+  CONTROL_NO_COMMITS_HEADER,
+  controlErrorBody,
+  legacyLaunchRefusalResult,
+  formatControlError,
+} from "../../shared/control-errors";
 import { ControlError, exact, object } from "../../shared/control-validation";
 import { MCP_ID_LIMIT, mcpToolResponse } from "../../node-common/mcp-response";
 
@@ -162,6 +167,7 @@ export class ControlMcp {
       return result({ tools: available });
     }
     if (request["method"] === "tools/call") {
+      const noCommits = headers[CONTROL_NO_COMMITS_HEADER] === "1";
       requireField(typeof params["name"] === "string", "params.name");
       if (params["arguments"] !== undefined) record(params["arguments"], "params.arguments");
       // Foom does not advertise task-augmented execution. Never silently run a
@@ -185,7 +191,10 @@ export class ControlMcp {
           },
           params["name"] === "wait_for" ? signal : undefined,
         );
-        return { status: 200, body: mcpToolResponse(id, value) };
+        return {
+          status: 200,
+          body: mcpToolResponse(id, noCommits ? value : legacyLaunchRefusalResult(value)),
+        };
       } catch (error) {
         if (!(error instanceof ControlError) || error.code === "unauthorized") throw error;
         const name = params["name"];
@@ -193,7 +202,9 @@ export class ControlMcp {
           error.code === "forbidden" &&
           available.some((tool) => tool.name === name) &&
           !this.service.capabilities(actor).some((granted) => granted === name);
-        const body = controlErrorBody(error);
+        const body = controlErrorBody(
+          !noCommits && error.code === "no-commits" ? new ControlError("not_found") : error,
+        );
         return result({
           ...(body.reason || isLaunchRefusal(body.error) ? { structuredContent: body } : {}),
           content: [

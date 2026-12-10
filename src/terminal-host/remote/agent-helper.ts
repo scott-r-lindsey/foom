@@ -227,6 +227,7 @@ export async function remoteMcp(
   let ready = false;
   let capabilities: readonly string[] = [];
   let orchestrator = false;
+  let launchRefusals = false;
   const dispatch = async (line: string) => {
     let id: unknown;
     try {
@@ -277,6 +278,11 @@ export async function remoteMcp(
         if (identity?.type !== "identity") throw new Error("Remote grant unavailable");
         orchestrator = identity.role === "orchestrator";
         capabilities = identity.capabilities;
+        const experimental = params["capabilities"]["experimental"];
+        const refusalCapability = record(experimental)
+          ? experimental["foom.launchRefusals"]
+          : undefined;
+        launchRefusals = record(refusalCapability) && refusalCapability["version"] === 2;
         initialized = true;
         ready = false;
         return {
@@ -341,7 +347,7 @@ export async function remoteMcp(
           params: params["arguments"] ?? {},
         });
         const publicResult = result
-          ? remotePublicResult(result)
+          ? remotePublicResult(result, launchRefusals)
           : controlErrorBody(new ControlError("unavailable"));
         return {
           jsonrpc: "2.0",
@@ -351,8 +357,10 @@ export async function remoteMcp(
               {
                 type: "text",
                 text:
-                  result?.type === "orchestrator-error" && isLaunchRefusal(result.error)
-                    ? formatControlError(result)
+                  result?.type === "orchestrator-error" &&
+                  record(publicResult) &&
+                  isLaunchRefusal(publicResult["error"])
+                    ? formatControlError(publicResult)
                     : JSON.stringify(publicResult),
               },
             ],
