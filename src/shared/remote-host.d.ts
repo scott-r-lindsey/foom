@@ -1,3 +1,4 @@
+import type { TerminalCursor } from "./setup";
 import type { AgentPermissionLevel } from "./agent-permissions";
 import type { HostPressure } from "./host-pressure.d";
 import type { ImagePut, ImagePutResult } from "./image-paste.d";
@@ -89,6 +90,7 @@ export type RemoteRequest =
       rows: number;
       dark?: boolean;
       theme?: TerminalTheme;
+      cursor?: TerminalCursor;
       reattach: boolean;
       checkout?: { repository: string; path: string; identity: string };
       profile?: string;
@@ -103,6 +105,7 @@ export type RemoteRequest =
       rows: number;
       dark?: boolean;
       theme?: TerminalTheme;
+      cursor?: TerminalCursor;
       spec: RemoteAgentSpec;
       profile?: string;
       context?: RemoteSessionContext;
@@ -156,6 +159,7 @@ export type RemoteResponse =
       machineHome?: string;
       originTrust?: 1;
       startupTheme?: 1;
+      terminalCursor?: 1;
     }
   | HostResponse
   | RemoteFragment

@@ -669,6 +669,55 @@ test("remote shell fixture copies links and confirms external browser navigation
   fixture.phase("link copy and external-open confirmation");
 });
 
+test("a legacy remote daemon keeps saved cursor blink off across attach and reconnect", {
+  skip: process.platform === "win32",
+  timeout: deadline(45000),
+}, async (context) => {
+  const fixture = await remoteFixture(context, { legacyCursor: true });
+  const { page } = await remoteApp(context, fixture);
+  await evaluateSettings(page, () => window.desktop.saveSetup({ terminalCursorBlink: false }));
+  const { id } = await remoteShell(page, fixture.phase);
+  const input = page.locator(".xterm-helper-textarea");
+  const cursor = page.locator(".xterm-focus .xterm-cursor");
+  const expectSteady = async () => {
+    await input.focus();
+    await expect(cursor).toHaveClass(/xterm-cursor-block/);
+    await expect(cursor).not.toHaveClass(/xterm-cursor-blink/);
+  };
+  await expectSteady();
+  const prior = await page.evaluate(() => window.remoteReplayTokens.size);
+  const [sshPid] = await fixture.sshOwners(id);
+  assert.ok(sshPid);
+  process.kill(sshPid, "SIGTERM");
+  await expect.poll(() => fixture.sshOwners(id)).toHaveLength(2);
+  await expect
+    .poll(() => page.evaluate(() => window.remoteReplayTokens.size))
+    .toBeGreaterThan(prior);
+  await page.keyboard.type("printf 'LEGACY_REPLAY_%s\\n' READY");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".xterm-rows")).toContainText("LEGACY_REPLAY_READY");
+  await expectSteady();
+
+  await page.keyboard.type("printf '\\033[5 q'");
+  await page.keyboard.press("Enter");
+  await expect(cursor).toHaveClass(/xterm-cursor-bar/);
+  await expect(cursor).toHaveClass(/xterm-cursor-blink/);
+  const replay = await page.evaluate(() => window.remoteReplayTokens.size);
+  const [old, current] = await fixture.sshOwners(id);
+  assert.equal(old, sshPid);
+  assert.ok(current);
+  process.kill(current, "SIGTERM");
+  await expect.poll(() => fixture.sshOwners(id)).toHaveLength(3);
+  await expect
+    .poll(() => page.evaluate(() => window.remoteReplayTokens.size))
+    .toBeGreaterThan(replay);
+  await page.keyboard.type("printf 'LEGACY_OVERRIDE_%s\\n' READY");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".xterm-rows")).toContainText("LEGACY_OVERRIDE_READY");
+  await expect(cursor).toHaveClass(/xterm-cursor-bar/);
+  await expect(cursor).toHaveClass(/xterm-cursor-blink/);
+});
+
 test("remote shell fixture uploads a pinned headless host and replays the same PTY after SSH loss", {
   skip: process.platform === "win32",
   timeout: deadline(60000),
@@ -1410,7 +1459,7 @@ process.stdin.resume();
   }
 });
 
-async function remoteFixture(context) {
+async function remoteFixture(context, { legacyCursor = false } = {}) {
   let phaseStarted = performance.now();
   const phase = (name) => {
     const now = performance.now();
@@ -1512,8 +1561,12 @@ if (host === 'fixture-old-libc' && args.at(-1).includes('FOOM-LIBC-TOO-OLD')) { 
 if (args.at(-1) === 'uname -s; uname -m') { process.stdout.write(require('node:os').type() + '\\n' + (process.arch === 'x64' ? 'x86_64' : process.platform === 'darwin' ? 'arm64' : 'aarch64') + '\\n'); process.exit(0); }
 appendFileSync(${JSON.stringify(sshLog)}, 'fixture ssh started\\n');
 const child = spawn('/bin/sh', ['-c', 'exec ' + args.slice(split + 2).join(' ')], { env: { HOME: ${JSON.stringify(remoteHome)}, PATH: ${JSON.stringify(bin)}, SHELL: ${JSON.stringify(shell)}, LANG: 'C' }, stdio: ['pipe', 'pipe', 'pipe'] });
-const record = require(${JSON.stringify(path.resolve("tests/electron/remote-wire-fixture.js"))}).observeRemoteSsh(process.stdin, child.stdout, ${JSON.stringify(traceFile)}, ${JSON.stringify(manifest.gzipSize)}, args.at(-1).includes('FOOM-PROBED'));
-process.stdin.pipe(child.stdin); child.stdout.pipe(process.stdout); child.stderr.pipe(process.stderr);
+const { observeRemoteSsh, legacyCursorDaemon } = require(${JSON.stringify(path.resolve("tests/electron/remote-wire-fixture.js"))});
+const record = observeRemoteSsh(process.stdin, child.stdout, ${JSON.stringify(traceFile)}, ${JSON.stringify(manifest.gzipSize)}, args.at(-1).includes('FOOM-PROBED'));
+process.stdin.pipe(child.stdin);
+if (${JSON.stringify(legacyCursor)}) child.stdout.pipe(legacyCursorDaemon()).pipe(process.stdout);
+else child.stdout.pipe(process.stdout);
+child.stderr.pipe(process.stderr);
 child.stdin.on('error', () => {});
 process.on('SIGTERM', () => child.kill('SIGTERM'));
 let diagnosticBytes = 0;

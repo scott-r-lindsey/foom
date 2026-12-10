@@ -344,7 +344,9 @@ The next reviewed migration adds `profile_settings`, `agent_consents` and
 then applies pending scripts and version records atomically. Existing first-group
 databases upgrade in place. All new domain tables are STRICT with change triggers;
 settings keys, boolean preferences, closed choices and consent identities have
-SQL checks as well as the existing runtime validators.
+SQL checks as well as the existing runtime validators. The cursor preference
+migration extends the prepared table to accept `terminalCursorStyle` and
+`terminalCursorBlink`. It preserves rows, STRICT checks and change triggers.
 
 `importProfileSettings` has its own frozen recovery source and completion marker.
 It reads only profile `settings.json`, never the external config folder. Version-2

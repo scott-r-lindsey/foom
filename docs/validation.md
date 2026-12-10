@@ -35,8 +35,28 @@ Each range admits a prerelease only
 when its matching comparator set explicitly names a prerelease on the same
 major, minor and patch tuple. A changed declaration, a different parent, a
 compatible fix or a withdrawn advisory makes the exception stale.
-Unlisted advisories, production findings, expired or malformed records and audit
-failures fail the gate.
+Production findings, invalid audit data and invalid exception records fail the
+gate. Local audits, PRs, pushes to `main` and manual runs outside nightly
+publication also fail on every unexcepted development advisory.
+
+Scheduled runs and manual runs on `main` with `publish_nightly` enabled require a
+clean production audit and valid exception records. Static checks verify the
+reported development paths and check every production path in the lockfile,
+including optional dependencies and paths omitted from the full report. Any
+non-empty production bundle declaration blocks the nightly audit because the
+bundle can contain transitive dependencies absent from the lockfile. A
+production path or an unresolved classification fails the Quality gate and
+blocks signing and publication.
+
+Verified development-only findings appear in the static checks summary with
+GHSA IDs, packages, vulnerable ranges and dependency paths. A separate job
+maintains one `audit-dev` tracking issue with validated GHSA IDs, package names
+and dependency paths. Vulnerable ranges appear only in the static checks summary.
+The reporter comments when the audit returns to a clean state. It alone has
+issues write permission for advisory reporting. Its contents access is read-only, and the
+Quality gate and nightly publication proceed independently of the reporter.
+Production findings and invalid reports cannot trigger a recovery comment.
+Nightly reporting grants no advisory exception.
 
 Forge’s `@electron/rebuild` 4.2.0 declares `node-gyp ^12.2.0`. The scoped
 `@electron/rebuild>node-gyp` override pins 13.2.0 outside that range because
@@ -250,7 +270,7 @@ for the assignment method and measurement history.
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`, plus scheduled and manual runs:
 
-1. Independent Linux jobs for change detection, static checks (format, documentation integrity, lint, typecheck, full dependency audit and CI policy tests), and unit coverage.
+1. Independent Linux jobs for change detection, static checks (format, documentation integrity, lint, typecheck, dependency audit and CI policy tests), and unit coverage.
 2. When desktop validation is required, host builds start after change detection. Each platform companion waits for the complete host catalog and produces one development build for its Electron shards. The same job runs native checks and Forge installer/ZIP packaging and tests the package. Each Electron shard waits for its platform's companion job to succeed. The macOS shards and companion also wait for every Linux Electron shard to succeed.
 3. **Quality gate** requires current change detection, static checks and coverage to succeed. When desktop validation is required, all Electron, host build and packaging jobs must succeed. An allowed documentation-only skip or verified reuse requires all desktop jobs in the current run to be skipped. Failed, cancelled or skipped required jobs fail the gate. Draft PRs report **Draft quality gate** with the same dependency checks.
 

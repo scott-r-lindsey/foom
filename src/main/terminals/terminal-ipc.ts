@@ -35,7 +35,7 @@ type RunningTerminal = { id: string; command: string; cwd: string };
 export interface TerminalControl
   extends Pick<
     TerminalHostClient,
-    "runningCount" | "hasRunningSettingsRecipe" | "shutdown" | "stop" | "setTheme"
+    "runningCount" | "hasRunningSettingsRecipe" | "shutdown" | "stop" | "setTheme" | "setCursor"
   > {
   runningSessions(): readonly RunningTerminal[];
   /** Main-only launch: the window may use the new terminal like one it created. */
@@ -251,9 +251,9 @@ export function attachTerminal(
         leases.set(id, new AbortController());
         attached.set(id, event.sender);
         try {
-          await manager.attach(id, (token, data) => {
+          await manager.attach(id, (token, data, ...options) => {
             if (attached.get(id) === event.sender && windows.has(event.sender))
-              event.sender.send("terminal:data", id, token, data);
+              event.sender.send("terminal:data", id, token, data, ...options);
           });
         } catch (error) {
           // A refresh replaces an existing snapshot, not its capability. Retain
@@ -676,6 +676,9 @@ export function attachTerminal(
       attached.delete(id);
       broadcast("terminal:availability", [id], false);
       recipes.delete(id);
+    },
+    setCursor: (cursor: Parameters<TerminalControl["setCursor"]>[0]) => {
+      manager.setCursor(cursor);
     },
     setTheme: (choice: Parameters<TerminalControl["setTheme"]>[0]) => {
       manager.setTheme(choice);

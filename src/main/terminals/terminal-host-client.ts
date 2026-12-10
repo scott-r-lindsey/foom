@@ -1,3 +1,5 @@
+import type { TerminalCursor } from "../../shared/setup";
+import { DEFAULT_TERMINAL_CURSOR } from "../../shared/terminal-cursor";
 import { WakeGuards } from "./wake-guards";
 import type { WakeInput } from "../../shared/agent-wake";
 import type { HostSnapshot, HostExitDiagnostic } from "./terminal-host-diagnostics";
@@ -60,7 +62,7 @@ type Session = {
   settingsRecipe: boolean;
   removal?: Promise<void>;
   view?: string;
-  send?: (token: string, data: string) => void;
+  send?: (token: string, data: string, cursorBlink?: boolean) => void;
 };
 
 /** Main owns capabilities; the utility process owns PTYs and parses their output. */
@@ -114,6 +116,18 @@ export class TerminalHostClient {
 
   private themeChoice: TerminalThemeChoice = "follow";
   private themeKey = "";
+  private cursor = DEFAULT_TERMINAL_CURSOR;
+
+  setCursor(cursor: TerminalCursor): void {
+    if (
+      cursor.cursorStyle === this.cursor.cursorStyle &&
+      cursor.cursorBlink === this.cursor.cursorBlink
+    )
+      return;
+    this.cursor = cursor;
+    for (const client of this.remotes.values()) client.setCursor(cursor);
+    for (const id of this.sessions.keys()) this.notify({ type: "cursor", id, cursor });
+  }
 
   setTheme(choice: TerminalThemeChoice): void {
     for (const client of this.remotes.values()) client.setTheme(choice);
@@ -274,7 +288,12 @@ export class TerminalHostClient {
     } else if (message.type === "quiet") {
       if (session?.alive) this.events.onQuiet?.(message.id);
     } else if (message.type === "data") {
-      if (session?.view === message.view) session.send?.(message.token, message.data);
+      if (session?.view === message.view)
+        session.send?.(
+          message.token,
+          message.data,
+          ...(message.cursorBlink === undefined ? [] : [message.cursorBlink]),
+        );
     } else if (message.type === "exit") {
       if (!session?.alive) return;
       session.alive = false;
@@ -433,6 +452,7 @@ export class TerminalHostClient {
       if (this.remote) throw new Error("Nested remote target");
       const client = new TerminalHostClient(this.onExit, this.events, spec.remote);
       client.setTheme(this.themeChoice);
+      client.setCursor(this.cursor);
       this.remotes.set(id, client);
       const local = { ...spec };
       delete local.remote;
@@ -462,6 +482,7 @@ export class TerminalHostClient {
         type: "create",
         id,
         spec,
+        cursor: this.cursor,
         dark: nativeTheme.shouldUseDarkColors,
         theme: resolveTerminalTheme(this.themeChoice, nativeTheme.shouldUseDarkColors),
       });
@@ -475,7 +496,7 @@ export class TerminalHostClient {
     return id;
   }
 
-  async attach(id: string, send: (token: string, data: string) => void): Promise<void> {
+  async attach(id: string, send: NonNullable<Session["send"]>): Promise<void> {
     if (this.remotes.has(id)) return this.remotes.get(id)?.attach(id, send);
     const session = this.sessions.get(id);
     if (!session?.available || !this.child) throw new Error("Terminal host unavailable");

@@ -1,3 +1,4 @@
+import type { TerminalCursor } from "./setup";
 import type { WakeInput, WakeToken } from "./agent-wake";
 import type { ChildInput } from "./child-input";
 import type { AgentEvidence } from "./agent-detection";
@@ -7,7 +8,14 @@ import type { TerminalActivity, TerminalSpec, ShellState } from "./desktop";
 type RequestBase = { request: number; id: string };
 export type HostRequest = RequestBase &
   (
-    | { type: "create"; spec: TerminalSpec; dark?: boolean; theme?: TerminalTheme }
+    | {
+        type: "create";
+        spec: TerminalSpec;
+        dark?: boolean;
+        theme?: TerminalTheme;
+        cursor?: TerminalCursor;
+      }
+    | { type: "cursor"; cursor: TerminalCursor }
     | { type: "theme"; dark: boolean; theme?: TerminalTheme }
     | { type: "attach"; view: string }
     | { type: "detach" | "kill" | "stop" | "shutdown" | "screen" | "ping" }
@@ -37,5 +45,5 @@ export type HostResponse =
       rows?: number;
     }
   | { type: "error"; request: number; id: string }
-  | { type: "data"; id: string; view: string; token: string; data: string }
+  | { type: "data"; id: string; view: string; token: string; data: string; cursorBlink?: boolean }
   | { type: "exit"; id: string; code: number };

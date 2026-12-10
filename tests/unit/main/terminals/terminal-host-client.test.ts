@@ -62,12 +62,19 @@ class Child extends EventEmitter {
   kill = vi.fn();
   pid = 123;
   stderr = new EventEmitter();
-  data(id: string, data: string, view?: string) {
+  data(id: string, data: string, view?: string, cursorBlink?: boolean) {
     const attachment = this.postMessage.mock.calls
       .map(([message]) => message)
       .findLast((message) => message !== "shutdown" && message.type === "attach");
     if (!attachment) throw new Error("Missing attachment");
-    this.emit("message", { type: "data", id, token: "view", data, view: view ?? attachment.view });
+    this.emit("message", {
+      type: "data",
+      id,
+      token: "view",
+      data,
+      view: view ?? attachment.view,
+      cursorBlink,
+    });
   }
   reply(index = this.postMessage.mock.calls.length - 1, extra: object = {}) {
     const request = this.postMessage.mock.calls[index]?.[0];
@@ -126,9 +133,14 @@ test("brokers capabilities, snapshots, tails and exits over a validated transpor
   const attaching = client.attach(id, send);
   child.data(id, "snapshot");
   child.data(id, "stale", "previous-attachment");
+  child.data(id, "", undefined, false);
+  child.data(id, "", "previous-attachment", true);
   child.reply();
   await attaching;
-  expect(send).toHaveBeenCalledWith("view", "snapshot");
+  expect(send.mock.calls).toEqual([
+    ["view", "snapshot"],
+    ["view", "", false],
+  ]);
   for (const operation of [
     () => {
       client.write(id, "hello");
@@ -161,7 +173,7 @@ test("brokers capabilities, snapshots, tails and exits over a validated transpor
   client.detach(id);
   child.reply();
   child.data(id, "hidden");
-  expect(send).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledTimes(2);
   child.emit("message", { type: "exit", id, code: 0 });
   child.emit("message", { type: "exit", id, code: 0 });
   child.emit("message", { type: "exit", id: "foreign", code: 2 });
@@ -435,6 +447,23 @@ test("output invalidation is delivered without an attached view and rejects fore
   child.emit("message", { type: "exit", id, code: 0 });
   child.emit("message", { type: "output", id });
   expect(output).toHaveBeenCalledExactlyOnceWith(id);
+});
+
+test("cursor preferences reach existing and new terminals without repeating equivalent updates", async () => {
+  const id = await create();
+  const cursor = { cursorStyle: "bar", cursorBlink: false } as const;
+  client.setCursor(cursor);
+  expect(child.postMessage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "cursor", id, cursor }),
+  );
+  child.reply();
+  const calls = child.postMessage.mock.calls.length;
+  client.setCursor({ ...cursor });
+  expect(child.postMessage.mock.calls).toHaveLength(calls);
+  await create();
+  expect(child.postMessage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "create", cursor }),
+  );
 });
 
 test("fixed themes apply to existing and new terminals and ignore interface changes", async () => {

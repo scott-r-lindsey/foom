@@ -75,6 +75,8 @@ export interface Settings {
   /** Validated family name; bundled default and monospace always remain fallbacks. */
   terminalFont: string;
   terminalTheme: TerminalThemeChoice;
+  terminalCursorStyle: TerminalCursorStyle;
+  terminalCursorBlink: boolean;
   sound: SoundSettings;
   /** Where the user keeps their code; preflight scans it for repositories. */
   codeFolder: string | null;
@@ -123,6 +125,9 @@ export interface RepositoryUpdate {
   repositories: readonly Repository[];
   failures: readonly { path: string; message: string }[];
 }
+
+export type TerminalCursorStyle = "block" | "bar" | "underline";
+export type TerminalCursor = { cursorStyle: TerminalCursorStyle; cursorBlink: boolean };
 
 export type SettingsPatch = Partial<Settings>;
 

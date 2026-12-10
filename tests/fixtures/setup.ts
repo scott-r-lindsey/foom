@@ -41,6 +41,8 @@ export function setupState(
       terminalFontSize: 14,
       terminalFont: "Hack Nerd Font Mono",
       terminalTheme: "follow",
+      terminalCursorStyle: "block",
+      terminalCursorBlink: true,
       sound: DEFAULT_SOUND,
       codeFolder: null,
       ...settings,

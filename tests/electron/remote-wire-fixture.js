@@ -1,4 +1,40 @@
 const { appendFileSync } = require("node:fs");
+const { Transform } = require("node:stream");
+
+// Keep the real daemon's default cursor behavior and negotiate as its older peer.
+function legacyCursorDaemon() {
+  const { RemoteFrames, remoteFrame } = require("../../build/shared/remote-host-protocol.js");
+  const frames = new RemoteFrames();
+  let ready = false;
+  let header = Buffer.alloc(0);
+  return new Transform({
+    transform(bytes, _encoding, done) {
+      try {
+        if (!ready) {
+          header = Buffer.concat([header, bytes]);
+          for (;;) {
+            const end = header.indexOf(10);
+            if (end < 0) return done();
+            const line = header.subarray(0, end + 1);
+            header = header.subarray(end + 1);
+            this.push(line);
+            if (line.toString("ascii") === "FOOM-READY\n") break;
+          }
+          bytes = header;
+          header = Buffer.alloc(0);
+          ready = true;
+        }
+        frames.push(bytes, (message) => {
+          if (message.type === "hello") delete message.terminalCursor;
+          this.push(remoteFrame(message));
+        });
+        done();
+      } catch (error) {
+        done(error);
+      }
+    },
+  });
+}
 
 // Observe the fixture's real bootstrap/protocol without changing its bytes.
 // Never retain terminal text, commands, credentials or whole protocol payloads.
@@ -114,4 +150,4 @@ function observeRemoteSsh(input, output, file, uploadSize, checkPrelude = false)
   return record;
 }
 
-module.exports = { observeRemoteSsh };
+module.exports = { observeRemoteSsh, legacyCursorDaemon };

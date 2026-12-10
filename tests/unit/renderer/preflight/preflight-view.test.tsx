@@ -1381,6 +1381,26 @@ test.each([30, 1])(
   },
 );
 
+test("Terminal saves cursor style and blink independently", async () => {
+  const initial = setupState();
+  const source = fake(initial);
+  render(<Preflight source={source} initial={initial} settingsMode onLaunched={vi.fn()} />);
+  fireEvent.click(button("Terminal"));
+  fireEvent.click(screen.getByRole("button", { name: "Cursor style Block" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Bar" }));
+  await waitFor(() => {
+    expect(source.save).toHaveBeenCalledWith({ terminalCursorStyle: "bar" });
+  });
+  const toggle = screen.getByRole("checkbox", { name: "Blink cursor" });
+  expect(toggle).toHaveProperty("checked", true);
+  fireEvent.click(toggle);
+  await waitFor(() => {
+    expect(source.save).toHaveBeenCalledWith({ terminalCursorBlink: false });
+  });
+  expect(await screen.findByRole("button", { name: "Cursor style Bar" })).toBeTruthy();
+  expect(toggle).toHaveProperty("checked", false);
+});
+
 test("Terminal discloses and saves profile-only OSC 52 consent", async () => {
   const initial = setupState();
   const source = fake(initial);

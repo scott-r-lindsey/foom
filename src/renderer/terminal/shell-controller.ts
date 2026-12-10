@@ -1,3 +1,4 @@
+import { DEFAULT_TERMINAL_CURSOR } from "../../shared/terminal-cursor";
 import { terminalClipboardText } from "../../shared/terminal-clipboard";
 import { terminalLinks } from "./link-interaction";
 import { TerminalInputOrder } from "./input-order";
@@ -54,7 +55,7 @@ export function createShell(
     linkHandler: { activate: () => {} },
     // Live programs own redraw; exited views preserve their retained cursor row.
     reflowCursorLine: false,
-    cursorBlink: true,
+    ...DEFAULT_TERMINAL_CURSOR,
     fontSize: 14,
     fontFamily: TERMINAL_FONT_FALLBACK,
     scrollback: 10000,
@@ -137,6 +138,7 @@ export function createShell(
   let busy = false;
   let fontResizePending = false;
   let exited = false;
+  let cursorBlink = DEFAULT_TERMINAL_CURSOR.cursorBlink;
   let failedExitRefresh: string | undefined;
   let hostFailed = false;
   let terminalStatus = "Starting shell…";
@@ -205,6 +207,7 @@ export function createShell(
   container.addEventListener("paste", clipboardPaste, true);
   let parsedFrame = false;
   let frameGeneration = 0;
+  let attachmentToken: string | undefined;
   const frame = terminal.onRender(() => {
     if (!attached || !parsedFrame || view.firstFrame) return;
     view.firstFrame = true;
@@ -217,6 +220,7 @@ export function createShell(
   const visibility = (visible: boolean) => {
     if (!visible) {
       ++frameGeneration;
+      attachmentToken = undefined;
       parsedFrame = false;
       view.attaching = false;
     }
@@ -283,12 +287,24 @@ export function createShell(
       if (selected) suspended = { id, request };
     }
   });
-  const offData = window.desktop.onData((id, token, data) => {
+  const offData = window.desktop.onData((id, token, data, cursorBlinkUpdate) => {
     if (id !== activeId || !attached) return;
+    if (cursorBlinkUpdate !== undefined) {
+      if (token !== attachmentToken) return;
+      terminal.write("", () => {
+        if (!isDisposed() && token === attachmentToken && !exited)
+          terminal.options.cursorBlink = cursorBlinkUpdate;
+      });
+      return;
+    }
+    attachmentToken = token;
     // A restored snapshot may show the cursor again; keep exited screens read-only.
     const current = frameGeneration;
     terminal.write(exited ? `${data}\x1b[?25l` : data, () => {
-      if (!isDisposed() && attached && current === frameGeneration) parsedFrame = true;
+      if (!isDisposed() && attached && current === frameGeneration) {
+        if (exited) terminal.options.cursorBlink = false;
+        parsedFrame = true;
+      }
       window.desktop.acknowledge(id, token, data.length);
     });
   });
@@ -399,21 +415,30 @@ export function createShell(
       colors.matches,
       state.themes,
     );
-  const offSetup = window.desktop.onSetupChange((state) => {
-    settingsChanged = true;
+  const applySettings = (state: SetupState) => {
+    if (isDisposed()) return;
     selectionCopyEnabled = state.settings.copyOnSelect;
     clipboardWritesEnabled = state.settings.terminalClipboardWrites;
+    terminal.options.cursorStyle = state.settings.terminalCursorStyle;
+    if (cursorBlink !== state.settings.terminalCursorBlink) {
+      cursorBlink = state.settings.terminalCursorBlink;
+      const next = cursorBlink;
+      // Attached views receive the blink change in their ordered output stream.
+      if (attachmentToken === undefined)
+        terminal.write("", () => {
+          if (!isDisposed()) terminal.options.cursorBlink = !exited && next;
+        });
+    }
     applyFont(state.settings.terminalFontSize, state.settings.terminalFont);
     applyTheme(selectedTheme(state));
+  };
+  const offSetup = window.desktop.onSetupChange((state) => {
+    settingsChanged = true;
+    applySettings(state);
   });
   const initialSettings = window.desktop.setupState().then(
     (state) => {
-      if (!settingsChanged) {
-        selectionCopyEnabled = state.settings.copyOnSelect;
-        clipboardWritesEnabled = state.settings.terminalClipboardWrites;
-        applyFont(state.settings.terminalFontSize, state.settings.terminalFont);
-        applyTheme(selectedTheme(state));
-      }
+      if (!settingsChanged) applySettings(state);
     },
     () => undefined,
   );
@@ -449,7 +474,7 @@ export function createShell(
     // refresh can be skipped after revocation, so keep its old cells/colors
     // until that snapshot actually arrives. Normal opens also support old hosts.
     if (!refresh) terminal.reset();
-    terminal.options.cursorBlink = !exited;
+    if (!refresh) terminal.options.cursorBlink = !exited && cursorBlink;
     // xterm reset retains cursor hiding. Preserve it for the same live session
     // on older hosts without DECTCEM; a different session starts visible.
     // Explicit modes in newer snapshots remain authoritative in either case.

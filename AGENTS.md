@@ -69,7 +69,7 @@ selected profile; they do not use the everyday `~/.foom` state.
 
 - Preserve strict compiler flags. Use `unknown` and narrowing at untrusted boundaries; do not add `any`, unchecked assertions, or blanket lint suppressions to bypass checks.
 - Biome owns formatting; Oxlint owns linting, including type-aware TypeScript rules. Run `pnpm run format` and `pnpm run lint:fix` for safe fixes.
-- Run `pnpm run audit` for dependency changes. It includes development tools and is required in the Quality gate. Every advisory exception requires explicit user approval, a clean production audit and a fixed expiry. Record the exact GHSA, CVE, upstream fix PR, package, vulnerable range, expiry, issue and justification in `scripts/audit-exceptions.json`. An exception requires either no patched release or an installed parent whose declared dependency range excludes every patched version. For the latter, also record the reported patched range, blocking parent name, exact version and declared range, an issue or PR in the parent’s repository, and the user approval date. Expiry must be within 14 days of approval. The wrapper must reject other advisories, production exposure, expired, stale or malformed exceptions, and any compatible fix. No other advisory suppression is allowed. Document and validate transitive overrides.
+- Run `pnpm run audit` for dependency changes. It includes development tools and is required in the Quality gate. Scheduled runs and manual `publish_nightly` runs on `main` report verified development-only advisories without blocking publication. Production exposure and uncertain classification fail the gate. All other runs, including local audits, block unexcepted advisories. Every advisory exception requires explicit user approval, a clean production audit and a fixed expiry. Record the exact GHSA, CVE, upstream fix PR, package, vulnerable range, expiry, issue and justification in `scripts/audit-exceptions.json`. An exception requires either no patched release or an installed parent whose declared dependency range excludes every patched version. For the latter, also record the reported patched range, blocking parent name, exact version and declared range, an issue or PR in the parent’s repository, and the user approval date. Expiry must be within 14 days of approval. The wrapper must reject production exposure, expired, stale or malformed exceptions, and any compatible fix. Nightly reporting does not grant an advisory exception. Document and validate transitive overrides.
 - Keep compiler and lint dependencies compatible; update the lockfile when dependencies change. Use Node 24, `corepack enable`, and the `packageManager`-pinned pnpm with `pnpm install --frozen-lockfile` for reproducible installs. Keep the hoisted layout in `.npmrc` for Forge/native compatibility and declare transitive overrides under `pnpm.overrides`.
 - Tests and Vitest configuration are type-checked. Production builds exclude test files and development tooling.
 
@@ -130,6 +130,12 @@ Open a **draft** pull request after the first coherent commit and push at each w
 
 CI repeats these checks and runs Electron and packaging for code, configuration, and unknown-path changes. Pull request events, `main` pushes and manual runs validate Linux, Windows and macOS. Drafts use affected Electron selection and ready PRs require full validation, with [verified reuse on the ready transition](docs/validation.md#ci-and-packages). Nightly runs validate all platforms until the current `main` commit has a completed nightly. Explicitly allowlisted documentation/reference-only changes (including `inspiration/` and `spikes/`) skip desktop jobs outside the ready transition. Development installer/ZIP uploads remain manual opt-in and retained for three days, except main desktop builds retain tested packages for tag publication and macOS CI uploads its tested artifacts to exercise download and ad-hoc signing on every desktop run. Scheduled runs with an unpublished main commit, or manual main runs with publish_nightly, reuse tested ZIPs to update the rolling nightly prerelease only after the Quality gate succeeds. Only the nightly publisher has contents write permission in CI; pull requests and failed Quality gates never publish. Nightly packages carry a CI-only version stamp. macOS PR/dev bundles exercise the release signing script with an ad-hoc identity; published macOS nightlies are Developer ID signed, notarized and stapled after the Quality gate. Only main-only jobs on the `Release` environment hold Apple credentials, with contents read permission; main pushes also prepare signed installers for versioned drafts. Tag-triggered draft publication consumes successful same-commit main artifacts (see docs/validation.md), with contents write confined to its publisher job. The separate publisher has no signing secrets. Report what ran locally versus what passed remotely. Local and manually uploaded development packages remain ad-hoc on macOS and unsigned elsewhere; Windows signing is tracked in #665.
 
+The nightly development audit lists validated GHSA IDs, packages, ranges and
+dependency paths in the static checks summary. Only its separate reporter job
+has issues write permission for advisory reporting, with contents read permission.
+It maintains one `audit-dev` issue and comments on recovery. The reporter runs
+independently of the Quality gate and publication. See [dependency audit](docs/validation.md#dependency-audit).
+
 The macOS packaging job logs up to three GitHub REST requests by upload ID, two
 seconds apart on HTTP 404. It downloads and verifies the artifact against the upload
 digest before extracting it for ad-hoc signing. All other failures stop at once.
@@ -137,9 +143,9 @@ digest before extracting it for ad-hoc signing. All other failures stop at once.
 The independent Real CLI MCP probe job runs on every nightly schedule, including
 unchanged main, and every manual CI dispatch except credential-only checks. It installs latest Claude Code and
 Codex in temporary prefixes, or optional stable `claude_version` / `codex_version`
-pins, and tests isolated per-launch MCP with no provider credentials. Only this
-job has issues write permission; it has no contents write permission. Failures
-fail the job and create/update the single `mcp-probe` issue with validated versions
+pins, and tests isolated per-launch MCP with no provider credentials. This job has
+issues write permission for MCP probe reports and contents read permission.
+Failures fail the job and create or update the single `mcp-probe` issue with validated versions
 and fixed assertion names, never terminal/model content. Recovery comments on the
 same issue. It is excluded from the Quality gate and nightly publishing dependencies.
 

@@ -1,3 +1,5 @@
+import type { TerminalCursor } from "../shared/setup";
+import { DEFAULT_TERMINAL_CURSOR } from "../shared/terminal-cursor";
 import { isWakeInput, readyComposer, type WakeInput } from "../shared/agent-wake";
 import { childInputBytes, type ChildInput } from "../shared/child-input";
 import { TERMINAL_ENVIRONMENT } from "../shared/terminal-environment";
@@ -16,12 +18,16 @@ import { Terminal } from "@xterm/headless";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import type { TerminalTelemetry, TerminalSpec } from "../shared/desktop";
 
-type View = { token: string; send: (token: string, data: string) => void };
+type View = {
+  token: string;
+  send: (token: string, data: string, cursorBlink?: boolean) => void;
+};
 type Session = {
   evidence: AgentEvidence;
   evidenceChanged: boolean;
   pty: IPty;
   screen: Terminal;
+  cursor: Readonly<TerminalCursor>;
   serialize: SerializeAddon;
   colors: TerminalColors;
   subscriptions: IDisposable[];
@@ -56,6 +62,7 @@ export class TerminalManager {
     spec: TerminalSpec,
     id: string = randomUUID(),
     dark: boolean | TerminalTheme = false,
+    cursor = DEFAULT_TERMINAL_CURSOR,
   ): string {
     if (this.shuttingDown) throw new Error("Terminals are shutting down");
     const env: Record<string, string> = {};
@@ -90,7 +97,8 @@ export class TerminalManager {
     const screen = new Terminal({
       // A live program owns prompt redraw and cursor positioning on resize.
       reflowCursorLine: false,
-      cursorBlink: true,
+      cursorStyle: cursor.cursorStyle,
+      cursorBlink: cursor.cursorBlink,
       cols: spec.cols,
       rows: spec.rows,
       scrollback: 10000,
@@ -111,6 +119,7 @@ export class TerminalManager {
       colors,
       pty,
       screen,
+      cursor,
       serialize,
       subscriptions: [],
       pending: 0,
@@ -223,6 +232,7 @@ export class TerminalManager {
       screen.options.reflowCursorLine = true;
       // Preserve the final screen, and report exit after queued output has parsed.
       screen.write("", () => {
+        screen.options.cursorBlink = false;
         if (this.sessions.has(id)) this.onExit(id, exitCode);
         settleExit();
       });
@@ -321,6 +331,20 @@ export class TerminalManager {
   write(id: string, data: string): void {
     const session = this.get(id);
     if (this.nativeAvailable(session)) session.pty.write(data);
+  }
+
+  setCursor(id: string, cursor: TerminalCursor): void {
+    const session = this.get(id);
+    session.screen.write("", () => {
+      if (this.sessions.get(id) !== session) return;
+      session.screen.options.cursorStyle = cursor.cursorStyle;
+      if (!session.exited && cursor.cursorBlink !== session.cursor.cursorBlink) {
+        session.screen.options.cursorBlink = cursor.cursorBlink;
+        // Order the option with output without inserting bytes into a partial escape sequence.
+        session.view?.send(session.view.token, "", cursor.cursorBlink);
+      }
+      session.cursor = cursor;
+    });
   }
 
   setTheme(id: string, dark: boolean | TerminalTheme): void {

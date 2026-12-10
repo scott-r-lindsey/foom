@@ -42,6 +42,7 @@ function hello(value: object): boolean {
     (!("controlErrorDetails" in value) || value.controlErrorDetails === 1) &&
     (!("agentWaitCancel" in value) || value.agentWaitCancel === 1) &&
     (!("startupTheme" in value) || value.startupTheme === 1) &&
+    (!("terminalCursor" in value) || value.terminalCursor === 1) &&
     (!("originTrust" in value) || value.originTrust === 1) &&
     (!("agentSettings" in value) || value.agentSettings === 1) &&
     (!("codexApprovalCheck" in value) || value.codexApprovalCheck === 1) &&
@@ -150,6 +151,7 @@ export function remoteRequest(value: unknown): value is RemoteRequest {
         "context",
         "dark",
         "theme",
+        "cursor",
       ]) &&
       remoteAgentSpec(spec) &&
       remoteRequest({ ...open, type: "open", reattach: false })
@@ -167,6 +169,7 @@ export function remoteRequest(value: unknown): value is RemoteRequest {
         "context",
         "dark",
         "theme",
+        "cursor",
         "reattach",
         "human",
         "machine",
