@@ -115,9 +115,13 @@ Every session already launched with Foom MCP, including ordinary children and
 the orchestrator, can call the read-only `manual` tool. No arguments returns
 section IDs, titles and one-line summaries. `section` selects an exact known ID
 (maximum 200 characters); unknown IDs return a validation error listing valid IDs.
-`page` is a zero-based integer used only with a section; follow `nextPage` until
-it is absent. Each page holds at most 2048 Unicode code points (4096 UTF-16 units),
-and a complete section response remains below 64 KiB even with JSON escaping.
+A short section fits in one reply. Longer sections continue between complete
+paragraphs, headings or list/table entries. Pass the returned `nextPage`
+cursor as `page` with the same section until it is absent. The cursor is a
+zero-based safe integer within that section's page range in the current
+manual. Each page holds at most 4096 UTF-16 code units and the response
+remains below 64 KiB even with JSON escaping. Concatenate the text fields
+in order to recover the entire section.
 The bounded section list is limited to 100 entries, 200-character IDs/titles and
 160-character summaries. Unknown fields and invalid page values fail closed.
 

@@ -24,7 +24,7 @@ beforeEach(async () => {
   mcp = await ManualMcp.listen();
   session = "";
   vi.spyOn(manual, "bundledManual").mockReturnValue(
-    new Manual([{ id: "intro", heading: "Intro", text: "Foom reference." }]),
+    new Manual([{ id: "intro", heading: "Intro", paragraphs: ["Intro", "Foom reference."] }]),
   );
 });
 afterEach(() => {
@@ -82,7 +82,7 @@ it("registers exactly manual and refuses every control tool and arbitrary names 
     result: { isError: false, structuredContent: { sections: [{ id: "intro" }] } },
   });
   expect(await (await call("manual", { section: "intro" })).json()).toMatchObject({
-    result: { structuredContent: { text: "Foom reference." } },
+    result: { structuredContent: { text: "Intro\n\nFoom reference." } },
   });
   expect(await (await call("manual", { section: "../secret" })).json()).toMatchObject({
     result: { isError: true, content: [{ text: "invalid_request: valid section ids: intro" }] },

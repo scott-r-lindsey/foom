@@ -2,9 +2,10 @@ import { controlErrorBody, legacyLaunchRefusalResult } from "../../shared/contro
 import { randomUUID } from "node:crypto";
 import type { Principal } from "./types";
 import type { ControlService } from "./service";
-import { ControlError } from "../../shared/control-validation";
+import { ControlError, exact, object } from "../../shared/control-validation";
 import {
   remoteControlResult,
+  remotePublicResult,
   REMOTE_ORCHESTRATOR_METHODS,
 } from "../../shared/remote-agent-protocol";
 import type { RemoteControlResult } from "../../shared/remote-agent";
@@ -26,8 +27,8 @@ export function remoteChildControl(service: ControlService, actor: () => Princip
       release = service.reserve(principal);
       if (!["whoami", "manual", "handoff", "mcp_connected"].includes(method))
         return { type: "error", error: "phase_2_restricted" };
-      // Identity params still pass the ordinary exact-field validator. Its result
-      // is deliberately discarded rather than copied or edited.
+      if (method === "whoami" || method === "mcp_connected") exact(object(params), []);
+      // The hub identity result is deliberately discarded.
       const value = await service.call(principal, {
         version: 1,
         instanceId: service.instanceId,
@@ -91,6 +92,7 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
         .capabilities(principal)
         .filter((name) => REMOTE_ORCHESTRATOR_METHODS.includes(name));
       const connecting = method === "mcp_connected";
+      if (connecting) exact(object(params), []);
       if (!connecting && !capabilities.includes(method)) throw new ControlError("forbidden");
       if (waitSignal?.aborted) throw new ControlError("unavailable", "request-cancelled");
       release = service.reserve(principal);
@@ -107,8 +109,16 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
       );
       service.assertActive(principal);
       if (connecting) service.mcpConnected(principal);
-      if (connecting || method === "whoami")
-        return { type: "identity", alias, role: "orchestrator", capabilities };
+      if (connecting || method === "whoami") {
+        const identity = { type: "identity", alias, role: "orchestrator", capabilities } as const;
+        const { removalReasons, launchReasons } = object(value);
+        if (removalReasons === undefined) return identity;
+        const sanitized = object(remotePublicResult(identity));
+        return {
+          type: "orchestrator-result",
+          payload: JSON.stringify({ ...sanitized, removalReasons, launchReasons }),
+        };
+      }
       const result = {
         type: "orchestrator-result",
         // The current helper knows the individual client's opt-ins. Keep the

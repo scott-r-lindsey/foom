@@ -298,7 +298,7 @@ it("serves reference manual sections on demand and lists valid IDs in validation
   const { Manual } = await import("../../../../src/main/control/manual");
   const module = await import("../../../../src/main/control/manual");
   const reader = new Manual([
-    { id: "intro", heading: "Introduction", text: "Introduction Foom is offline." },
+    { id: "intro", heading: "Introduction", paragraphs: ["Introduction", "Foom is offline."] },
   ]);
   const load = vi.spyOn(module, "bundledManual").mockReturnValue(reader);
   try {
@@ -314,7 +314,7 @@ it("serves reference manual sections on demand and lists valid IDs in validation
     expect(load).not.toHaveBeenCalled();
     for (const [args, expected] of [
       [{}, { sections: [{ id: "intro", title: "Introduction", summary: "Foom is offline." }] }],
-      [{ section: "intro" }, { id: "intro", text: "Introduction Foom is offline." }],
+      [{ section: "intro" }, { id: "intro", text: "Introduction\n\nFoom is offline." }],
     ]) {
       const response = await send({
         jsonrpc: "2.0",

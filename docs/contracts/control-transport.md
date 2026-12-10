@@ -96,7 +96,7 @@ without the header. SSH applies the existing daemon and remote helper negotiatio
 The CLI independently sends `Foom-Control-No-Commits: 1` to opt into `no-commits`
 with a fixed `message`. This header also enables the reason and fixed `detail` in
 operation records, including replay and lookup, and advertises the reason in
-`whoami`. An HTTP request without this header receives the legacy
+the catalog returned by `whoami({errors: true})`. An HTTP request without this header receives the legacy
 `not_found` launch error. Desktop MCP clients use the same header on
 `tools/call`. A tool call without it receives the legacy operation or text-only
 launch error.

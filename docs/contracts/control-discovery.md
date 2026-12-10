@@ -9,8 +9,8 @@ this is not persisted role history. Paired CLI identities also have a grant time
 
 `capabilities` remains the list of callable method names. `tools` lists the same
 methods as `{ name, cli }` when a CLI fallback exists, for example `{ "name": "read_handoff", "cli": "foom read-handoff" }`.
-The MCP-only `manual` entry is `{ name: "manual" }`, with no invented CLI
-fallback. These are command names; supply the command's required arguments. `list_previews`
+The `manual` entry points to `foom manual` under the same agent grant.
+These are command names. Supply the command's required arguments. `list_previews`
 maps to `foom previews`; other names use hyphens instead of underscores. Only
 currently granted tools appear, including `handoff` for a live owned child.
 After elevation, this includes `read_handoff` even if the client cached its old
@@ -21,6 +21,14 @@ Initialize-time server instructions are selected from the authenticated principa
 ordinary agent, child (a principal with a parent), or orchestrator. Children receive
 the same handoff and CI guidance as the launch prefix, without orchestrator workflow
 or elevation guidance. All roles point to `manual` for Foom details.
+
+Default `whoami` omits the launch and removal error catalogs. Request
+`whoami({errors: true})` over MCP, `params: {"errors": true}` over HTTP, or
+`foom whoami --errors` to retrieve `launchReasons` and `removalReasons`.
+`errors` is an optional boolean. Launch diagnostic negotiation still applies.
+Registered-host orchestrators can use the same opt-in with their sanitized
+identity. Restricted remote children continue to receive their opaque alias,
+role and capability names.
 
 `whoami.guidance` returns short orientation for the current role, including the
 handoff rule for children. Call it after a grant, revoke, resume or context

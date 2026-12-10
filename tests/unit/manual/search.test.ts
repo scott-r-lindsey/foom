@@ -43,11 +43,11 @@ describe("manual section index", () => {
     expect(searchSections(index, "searchable")[0]?.excerpt).toMatch(/^….*searchable.*…$/);
     expect(searchSections(index, "")).toEqual([]);
     expect(searchSections(index, "[.*")).toEqual([]);
-    expect(searchSections([{ id: "heading", heading: "only", text: "" }], "only")[0]?.id).toBe(
-      "heading",
-    );
+    expect(
+      searchSections([{ id: "heading", heading: "only", paragraphs: [] }], "only")[0]?.id,
+    ).toBe("heading");
     document.querySelector("#three")?.replaceChildren();
-    expect(index[2]).toEqual({ id: "three", heading: "", text: "" });
+    expect(index[2]).toEqual({ id: "three", heading: "", paragraphs: [] });
   });
 });
 

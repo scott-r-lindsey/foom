@@ -14,6 +14,7 @@ import {
   object as controlObject,
   exact as controlExact,
 } from "./control-validation";
+import { manualParams, readOption } from "./control-read-options";
 import { MCP_RESPONSE_LIMIT } from "./mcp-protocol";
 import { handoffRequest } from "./handoff-validation";
 import type {
@@ -209,7 +210,7 @@ function manual(value: unknown): boolean {
     (value["nextPage"] === undefined ||
       (typeof value["nextPage"] === "number" &&
         Number.isSafeInteger(value["nextPage"]) &&
-        value["nextPage"] > value["page"]))
+        value["nextPage"] === value["page"] + 1))
   );
 }
 export function remoteControlResult(value: unknown): value is RemoteControlResult {
@@ -325,21 +326,12 @@ export function remoteControlParams(method: string, input: unknown): Record<stri
       return { ...params, timeoutMs };
   }
   if (method === "handoff") return handoffRequest(params);
-  if (method === "whoami" || method === "mcp_connected") controlExact(params, []);
-  if (method === "manual") {
-    controlExact(params, ["section", "page"]);
-    const section = params["section"];
-    const page = params["page"];
-    if (
-      (section !== undefined &&
-        (typeof section !== "string" || section.length < 1 || section.length > 200)) ||
-      (page !== undefined &&
-        (section === undefined ||
-          typeof page !== "number" ||
-          !Number.isSafeInteger(page) ||
-          page < 0))
-    )
-      throw new ControlError("invalid_request");
+  if (method === "manual") return manualParams(params);
+  if (method === "mcp_connected") controlExact(params, []);
+  if (method === "whoami") {
+    controlExact(params, ["errors"]);
+    readOption(params, "errors");
   }
+  if (method === "session_state") readOption(params, "includeHosts");
   return params;
 }

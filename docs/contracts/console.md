@@ -10,9 +10,13 @@ The build bundles only console and shared Node utilities, injects the SEA on the
 build platform, disables runtime argument extension (including `NODE_OPTIONS`),
 and ad-hoc signs the macOS helper. Electron's fuses remain unchanged.
 
-Online commands are `whoami`, `sessions [--limit N] [--cursor ID] [--host HOST]`,
-`session-state ID [--host HOST]`, and `operation-status --operation-id ID` (or
-`--idempotency-key KEY`). Orchestrators also have the commands below; each maps
+Online commands are `whoami [--errors]`, `sessions [--limit N] [--cursor ID] [--host HOST]`,
+`session-state ID [--host HOST] [--include-hosts]`, and `operation-status --operation-id ID` (or
+`--idempotency-key KEY`). Agent launches can also use `manual [--section ID] [--page N]`,
+passing the returned `nextPage` as `--page` with the same section.
+`--errors` requests the error-code catalogs. `--include-hosts` requests cached host
+observations for orchestrators. Registered-host orchestrators have these options
+in their launch helper as well. Orchestrators also have the commands below; each maps
 to the same control API used by MCP. Main's existing API decides authorization; ordinary
 agents and human CLI grants cannot query orchestration operations. Responses use
 stable `{result}` / `{error}` envelopes; `--json` also makes offline output JSON.

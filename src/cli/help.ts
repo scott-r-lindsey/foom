@@ -3,16 +3,21 @@ const commandHelp = [
   {
     prefix: "foom [--json] ",
     commands: [
-      "whoami",
+      "whoami [--errors]",
       "sessions [--limit N] [--cursor ID] [--host HOST]",
-      "session-state ID [--host HOST]",
+      "session-state ID [--host HOST] [--include-hosts]",
       "operation-status --operation-id ID | operation-status --idempotency-key KEY",
     ],
     suffix: "",
   },
   {
     prefix: "Agents: ",
-    commands: ["open-preview PATH", "previews", "close-preview PREVIEW_ID"],
+    commands: [
+      "manual [--section ID] [--page N]",
+      "open-preview PATH",
+      "previews",
+      "close-preview PREVIEW_ID",
+    ],
     suffix: " (also with --json)",
   },
   {

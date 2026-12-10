@@ -214,6 +214,9 @@ process.stdin.on('data', (bytes) => {
       {jsonrpc:'2.0', id:4, method:'tools/call', params:{name:'manual',arguments:{}}},
       {jsonrpc:'2.0', id:5, method:'tools/call', params:{name:'open_preview',arguments:{path:'/remote/file'}}},
       {jsonrpc:'2.0', id:6, method:'tools/call', params:{name:'handoff',arguments:{status:'done',summary:'Remote fixture complete',review:{verdict:'clean'},idempotencyKey:'remote-report'}}},
+      {jsonrpc:'2.0', id:7, method:'tools/call', params:{name:'manual',arguments:{section:'orchestrator-playbook'}}},
+      {jsonrpc:'2.0', id:8, method:'tools/call', params:{name:'manual',arguments:{section:'orchestrator-playbook',page:1}}},
+      {jsonrpc:'2.0', id:9, method:'tools/call', params:{name:'manual',arguments:{section:'orchestrator-playbook',page:999}}},
     ];
     const result = spawnSync(env.FOOM_REMOTE_HELPER, ['--mcp'], { env, input: messages.map(value => JSON.stringify(value)).join('\\n') + '\\n', encoding:'utf8' });
     save(${JSON.stringify(mcpRecord)}, { status:result.status, output:result.stdout });
@@ -594,6 +597,15 @@ else {
   assert.equal(
     results.find((value) => value.id === 5).result.structuredContent.error,
     "phase_2_restricted",
+  );
+  const firstPage = results.find((value) => value.id === 7).result.structuredContent;
+  assert.equal(firstPage.nextPage, 1);
+  assert.match(firstPage.text, /\n\n$/u);
+  const secondPage = results.find((value) => value.id === 8).result.structuredContent;
+  assert.equal(secondPage.page, firstPage.nextPage);
+  assert.equal(
+    results.find((value) => value.id === 9).result.structuredContent.error,
+    "invalid_request",
   );
   assert.equal((await call("read_handoff", { id })).summary, "Remote fixture complete");
   await settle("send_keys", { id, keys: ["3"], idempotencyKey: "remote-working" });

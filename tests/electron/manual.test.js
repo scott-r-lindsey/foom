@@ -299,14 +299,17 @@ test("bundled manual search supports keyboard navigation and section jumps", asy
   const index = JSON.parse(await readFile("build/manual/sections.json", "utf8"));
   assert.equal(index.length, 15);
   assert.match(
-    index.find((section) => section.id === "orchestrator-playbook").text,
+    index.find((section) => section.id === "orchestrator-playbook").paragraphs.join("\n\n"),
     /foreground blocking shell call/,
   );
   assert.deepEqual(
     index.map((section) => section.id),
     await run("Array.from(document.querySelectorAll('main section[id]'), section => section.id)"),
   );
-  assert.match(index.find((section) => section.id === "shortcuts").text, /New Window/);
+  assert.match(
+    index.find((section) => section.id === "shortcuts").paragraphs.join("\n\n"),
+    /New Window/,
+  );
   await key("/");
   await expect.poll(() => run("document.activeElement.id")).toBe("manual-query");
   await type("worktree");

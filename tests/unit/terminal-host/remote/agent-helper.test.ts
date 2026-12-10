@@ -209,6 +209,29 @@ test("CLI handoff reads bounded stdin or regular files and exposes only supporte
     reason: "service-unavailable",
   });
 });
+test("remote orchestrator CLI forwards discovery opt-ins", async () => {
+  const result = { type: "orchestrator-result", payload: '{"hosts":[]}' } as const;
+  vi.mocked(endpointRequest)
+    .mockResolvedValueOnce({ ...identity, role: "orchestrator", capabilities: ["session_state"] })
+    .mockResolvedValueOnce(result);
+  expect(await remoteCli(["session-state", "child", "--include-hosts"])).toEqual({
+    result: { hosts: [] },
+  });
+  expect(endpointRequest).toHaveBeenLastCalledWith("/call", {
+    method: "session_state",
+    params: { id: "child", includeHosts: true },
+  });
+  vi.mocked(endpointRequest).mockResolvedValueOnce({
+    type: "orchestrator-result",
+    payload: '{"removalReasons":{}}',
+  });
+  expect(await remoteCli(["whoami", "--errors"])).toEqual({ removalReasons: {} });
+  expect(endpointRequest).toHaveBeenLastCalledWith("/call", {
+    method: "whoami",
+    params: { errors: true },
+  });
+});
+
 test("CLI attention forwards the bounded wait only for a remote orchestrator", async () => {
   const args = [
     "wait-for",

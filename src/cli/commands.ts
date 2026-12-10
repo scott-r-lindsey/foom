@@ -1,3 +1,4 @@
+import { manualFlags, sessionStateFlags } from "../shared/control-read-flags";
 import { hostAlias } from "../shared/registered-hosts";
 import { dispatcherLaunch, dispatcherRepositoryPath } from "../shared/dispatcher-validation";
 import { selectionInput } from "../node-common/launch-selection";
@@ -51,15 +52,11 @@ export function command(args: readonly string[]): Command {
   }
   if (name === "close-preview" && words.length === 1)
     return { method: "close_preview", params: { previewId: identifier(words[0]) } };
-  if (name === "whoami" && words.length === 0) return { method: "whoami", params: {} };
-  if (name === "session-state") {
-    if (words.length !== 1 && !(words.length === 3 && words[1] === "--host" && hostAlias(words[2])))
-      throw new ControlError("invalid_request");
-    return {
-      method: "session_state",
-      params: { id: identifier(words[0]), ...(words.length === 3 ? { host: words[2] } : {}) },
-    };
-  }
+  if (name === "whoami" && (words.length === 0 || (words.length === 1 && words[0] === "--errors")))
+    return { method: "whoami", params: words.length ? { errors: true } : {} };
+  if (name === "manual") return { method: "manual", params: manualFlags(words) };
+  if (name === "session-state")
+    return { method: "session_state", params: sessionStateFlags(words) };
   if (
     name === "operation-status" &&
     words.length === 2 &&
