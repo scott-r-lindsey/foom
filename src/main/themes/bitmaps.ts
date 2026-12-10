@@ -193,8 +193,7 @@ export class ThemeBitmaps {
         ) {
           warn("image-status-color");
         }
-        if (paints && !readableArtwork(bitmap.sample, { opacity: style.opacity, paints }))
-          warn("image-contrast");
+        if (paints && !readableArtwork(bitmap.sample, { ...style, paints })) warn("image-contrast");
         function warn(reason: "image-status-color" | "image-contrast") {
           const warning = { file, path, reason, severity: "warning" } as const;
           diagnostics.push(warning);

@@ -128,8 +128,9 @@ test.each(["png", "webp"] as const)(
 test("checks the composited contrast of header ink, including image alpha and placement opacity", async () => {
   const contrast = {
     opacity: 0.6,
+    blend: "normal",
     paints: [{ background: "#101010", ink: "#e0e0e0" }],
-  };
+  } as const;
   const png = (background: { r: number; g: number; b: number; alpha: number }) =>
     sharp({ create: { width: 16, height: 8, channels: 4, background } })
       .png()
@@ -141,4 +142,13 @@ test("checks the composited contrast of header ink, including image alpha and pl
   expect(
     readableArtwork((await decodeThemeBitmap(bright)).sample, { ...contrast, opacity: 0.15 }),
   ).toBe(true);
+});
+
+test("screen blends sRGB channels before applying image alpha and placement opacity", () => {
+  const paints = [{ background: "#696969", ink: "#ffffff" }];
+  const opaque = Uint8Array.of(100, 100, 100, 255);
+  const translucent = Uint8Array.of(100, 100, 100, 64);
+  expect(readableArtwork(opaque, { opacity: 0.6, blend: "normal", paints })).toBe(true);
+  expect(readableArtwork(opaque, { opacity: 0.6, blend: "screen", paints })).toBe(false);
+  expect(readableArtwork(translucent, { opacity: 0.6, blend: "screen", paints })).toBe(true);
 });

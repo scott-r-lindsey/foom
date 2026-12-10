@@ -119,7 +119,7 @@ test("bitmap schema agrees with the parser on fixed slots, direct names and pain
   expect(parsed).toMatchObject({
     images: {
       empty: [
-        { file: "Board 1.PNG", opacity: 0.25, fit: "contain", anchor: "center" },
+        { file: "Board 1.PNG", opacity: 0.25, blend: "normal", fit: "contain", anchor: "center" },
         { file: "gutter.webp", opacity: 0.05, fit: "cover", anchor: "top-right" },
       ],
       "tile-header": [{ file: "a.png" }, { file: "b.png" }],
@@ -150,6 +150,8 @@ test("bitmap schema agrees with the parser on fixed slots, direct names and pain
     { images: { board: { file: "board.png", tint: "transparent" } } },
     { images: { board: { file: "board.png", anchor: "15% 20%" } } },
     { images: { board: { file: "board.png", fit: "fill" } } },
+    { images: { board: { file: "board.png", blend: "overlay" } } },
+    { images: { board: { file: "board.png", blend: null } } },
   ]) {
     const invalid = { ...base, ...patch };
     expect(validate(invalid)).toBe(false);
@@ -186,21 +188,45 @@ test("bitmap styles inherit defaults and validate each whole entry", () => {
   const valid = theme({
     fit: "none",
     opacity: 0.4,
+    blend: "multiply",
     anchor: "bottom",
     size: 25,
     files: [
       "accent.png",
-      { file: "accent.png", fit: "cover", anchor: "center", opacity: 0.6 },
+      { file: "accent.png", fit: "cover", anchor: "center", opacity: 0.6, blend: "screen" },
       { file: "large.webp", size: 100 },
+      { file: "accent.png", blend: "normal" },
     ],
   });
   expect(validate(valid), JSON.stringify(validate.errors)).toBe(true);
   expect(parseThemeFile(JSON.stringify(valid), "theme")).toMatchObject({
     images: {
       empty: [
-        { file: "accent.png", fit: "none", opacity: 0.4, anchor: "bottom", size: 25 },
-        { file: "accent.png", fit: "cover", opacity: 0.6, anchor: "center" },
-        { file: "large.webp", fit: "none", opacity: 0.4, anchor: "bottom", size: 100 },
+        {
+          file: "accent.png",
+          fit: "none",
+          opacity: 0.4,
+          blend: "multiply",
+          anchor: "bottom",
+          size: 25,
+        },
+        { file: "accent.png", fit: "cover", opacity: 0.6, blend: "screen", anchor: "center" },
+        {
+          file: "large.webp",
+          fit: "none",
+          opacity: 0.4,
+          blend: "multiply",
+          anchor: "bottom",
+          size: 100,
+        },
+        {
+          file: "accent.png",
+          fit: "none",
+          opacity: 0.4,
+          blend: "normal",
+          anchor: "bottom",
+          size: 25,
+        },
       ],
     },
   });
@@ -225,6 +251,8 @@ test("bitmap styles inherit defaults and validate each whole entry", () => {
     { files: [{ file: "one.png", fit: "none", size: 101 }] },
     { files: [{ file: "one.png", fit: "none", size: null }] },
     { files: [{ file: "one.png", opacity: 0.65 }] },
+    { files: [{ file: "one.png", blend: "Multiply" }] },
+    { files: [{ file: "one.png", blend: 1 }] },
     { files: [{ file: "one.png", fit: "fill" }] },
     { files: [{ fit: "none" }] },
     { files: [{ file: "../one.png" }] },

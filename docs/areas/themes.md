@@ -292,10 +292,11 @@ or an object with `file` and optional placement overrides. The singular
   "images": {
     "empty": {
       "opacity": 0.3,
+      "blend": "multiply",
       "fit": "cover",
       "files": [
         "stars.webp",
-        { "file": "orbit.png", "fit": "none", "anchor": "bottom", "size": 25, "opacity": 0.6 }
+        { "file": "orbit.png", "fit": "none", "anchor": "bottom", "size": 25, "opacity": 0.6, "blend": "normal" }
       ]
     }
   }
@@ -303,7 +304,9 @@ or an object with `file` and optional placement overrides. The singular
 ```
 
 Slot values are defaults for each piece. Opacity is 0.05–0.6 and defaults to
-0.25. Fit defaults to `contain` and also accepts `cover`, `tile`, and `none`.
+0.25. Blend defaults to `normal` and also accepts `multiply` to darken the
+background or `screen` to lighten it. An entry can override its slot’s blend.
+Fit defaults to `contain` and also accepts `cover`, `tile`, and `none`.
 With `none`, the image stays at its natural size until it needs to shrink to
 fit. The optional `size` caps both dimensions to 5–100 percent of the region’s
 smaller dimension and applies only to `none`. Anchor defaults to `center` and
@@ -343,9 +346,10 @@ checks the global, board, tiles and tile-header palettes. Tile-header artwork
 uses the tiles palette when no header palette is defined. An explicit
 decoder refusal is cached for identical bytes. For empty
 art and tile headers, the decoder retains the lightest and darkest value of
-each sRGB channel at each alpha across the source. The bitmap loader composites
-these bounds at the configured opacity over the effective background paints,
-including focused headers and sampled tile-header and board gradient colors.
+each sRGB channel at each alpha across the source. The bitmap loader blends
+these bounds using the selected mode and composites them at the configured opacity.
+It uses the effective background paints, including focused headers and sampled
+tile-header and board gradient colors.
 It checks text contrast against the resulting luminance range so even small regions that a
 crop can magnify contribute to the check. A bound below 4.5:1 produces
 `image-contrast`. A timeout or premature exit can

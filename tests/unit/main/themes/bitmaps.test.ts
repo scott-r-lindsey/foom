@@ -423,7 +423,13 @@ test("custom artwork can warn while a built-in package rejects every bitmap diag
     JSON.stringify({
       ...base,
       version: 2,
-      images: { "tile-header": { file: "private.png", opacity: 0.6 } },
+      images: {
+        "tile-header": {
+          opacity: 0.6,
+          blend: "multiply",
+          files: ["private.png", { file: "private.png", blend: "normal" }],
+        },
+      },
     }),
     "theme",
   );
@@ -445,7 +451,10 @@ test("custom artwork can warn while a built-in package rejects every bitmap diag
       reason: "image-contrast",
     },
   ]);
-  expect(result.slots["tile-header"]).toHaveLength(1);
+  expect(result.slots["tile-header"]?.map(({ paint }) => paint.blend)).toEqual([
+    "multiply",
+    "normal",
+  ]);
   await expect(unreadable.loadBuiltin("sample", header)).rejects.toThrow("image-contrast");
 });
 

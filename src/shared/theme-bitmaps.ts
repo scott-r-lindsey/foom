@@ -6,6 +6,7 @@ export const themeBitmapSlots = ["empty", "sidebar", "tile-header"] as const;
 export const legacyThemeBitmapSlots = ["board", "gutter"] as const;
 export const themeBitmapSlotLimit = 8;
 export const themeBitmapFits = ["cover", "contain", "tile", "none"] as const;
+export const themeBitmapBlends = ["normal", "multiply", "screen"] as const;
 export const themeBitmapAnchors = [
   "center",
   "top",
@@ -30,7 +31,7 @@ function choice<T extends string>(values: readonly T[], value: unknown, path: st
   return match;
 }
 
-const paintKeys = ["opacity", "fit", "anchor", "size"];
+const paintKeys = ["opacity", "blend", "fit", "anchor", "size"];
 
 function optionalSize(value: unknown, path: string): number | undefined {
   if (value === undefined) return undefined;
@@ -44,11 +45,17 @@ function style(
   path: string,
   defaults: ThemeBitmapStyle,
 ): ThemeBitmapStyle {
-  const { opacity = defaults.opacity, fit = defaults.fit, anchor = defaults.anchor } = value;
+  const {
+    opacity = defaults.opacity,
+    blend = defaults.blend,
+    fit = defaults.fit,
+    anchor = defaults.anchor,
+  } = value;
   if (typeof opacity !== "number" || !Number.isFinite(opacity) || opacity < 0.05 || opacity > 0.6)
     throw new ThemeValidationError(`${path}.opacity`, "invalid-value");
   return {
     opacity,
+    blend: choice(themeBitmapBlends, blend, `${path}.blend`),
     fit: choice(themeBitmapFits, fit, `${path}.fit`),
     anchor: choice(themeBitmapAnchors, anchor, `${path}.anchor`),
   };
@@ -66,7 +73,12 @@ function parseSlot(value: unknown, path: string): readonly ThemeBitmapPiece[] {
   if (list.length > themeBitmapSlotLimit)
     throw new ThemeValidationError(`${path}.files`, "too-many-files");
 
-  const defaults = style(image, path, { opacity: 0.25, fit: "contain", anchor: "center" });
+  const defaults = style(image, path, {
+    opacity: 0.25,
+    blend: "normal",
+    fit: "contain",
+    anchor: "center",
+  });
   const defaultSize = optionalSize(image["size"], path);
   const entries: readonly unknown[] = list;
   const pieces = entries.map((entry) => {

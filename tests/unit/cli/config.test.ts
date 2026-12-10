@@ -553,15 +553,15 @@ test("offline bitmap checks report folder-relative files and count artwork in th
   const root = await fixture();
   const themes = join(root, "themes", "gallery");
   await mkdir(themes, { recursive: true });
-  const file = await put(
-    themes,
-    "theme.json",
+  const manifest = (blend: string) =>
     JSON.stringify({
       ...interfaceThemes["eclipse-dark"],
       version: 2,
-      images: { empty: { files: ["private.png", "other.png"] } },
-    }),
-  );
+      images: {
+        empty: { blend: "multiply", files: ["private.png", { file: "other.png", blend }] },
+      },
+    });
+  const file = await put(themes, "theme.json", manifest("screen"));
   await put(themes, "other.png", Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   expect(await validateConfig(file)).toMatchObject({
     code: 1,
@@ -585,6 +585,14 @@ test("offline bitmap checks report folder-relative files and count artwork in th
   });
   await put(themes, "private.png", Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   expect(await validateConfig(themes)).toEqual({ code: 0, problems: [] });
+  await writeFile(file, manifest("overlay"));
+  expect(await validateConfig(themes)).toMatchObject({
+    code: 1,
+    problems: [
+      { file: "gallery/theme.json", path: "$.images.empty.files.blend", reason: "invalid-value" },
+    ],
+  });
+  await writeFile(file, manifest("screen"));
   for (let i = 0; i < 48; i++) await put(themes, `unused-${String(i)}.jpeg`, "");
   expect((await validateConfig(themes)).problems).toContainEqual({
     file: "gallery",

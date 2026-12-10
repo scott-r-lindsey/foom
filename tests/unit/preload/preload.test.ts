@@ -2622,8 +2622,14 @@ test("projects decision facts and accepts only a bounded PNG preview response", 
 
 test("theme bitmap projection copies only fixed paint fields and rejects arbitrary sources", async () => {
   const api = await bridge();
-  const paint = { id: "d".repeat(64), opacity: 0.25, fit: "contain", anchor: "top-left" };
-  const accent = { ...paint, fit: "none", size: 25 };
+  const paint = {
+    id: "d".repeat(64),
+    opacity: 0.25,
+    blend: "normal",
+    fit: "contain",
+    anchor: "top-left",
+  };
+  const accent = { ...paint, fit: "none", size: 25, blend: "screen" };
   const activeBitmaps = {
     theme: "user:gallery",
     slots: {
@@ -2641,6 +2647,8 @@ test("theme bitmap projection copies only fixed paint fields and rejects arbitra
     { id: "https://example.invalid/secret" },
     { id: "0".repeat(63) },
     { opacity: 1 },
+    { blend: "overlay" },
+    { blend: undefined },
     { anchor: "1px 1px" },
     { fit: "scale-down" },
     { size: 25 },

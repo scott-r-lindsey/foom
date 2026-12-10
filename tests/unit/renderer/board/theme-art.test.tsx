@@ -30,6 +30,7 @@ test("two regions choose independently and retain their pieces when resized or u
   expect(elements[0]?.style.backgroundImage).toContain(firstId);
   expect(elements[0]?.style.backgroundPosition).toBe("left top");
   expect(elements[0]?.style.backgroundRepeat).toBe("repeat");
+  expect(elements[0]?.style.mixBlendMode).toBe("multiply");
   expect(elements[1]?.style.backgroundImage).toContain(secondId);
   expect(elements[1]?.style.backgroundSize).toBe("cover");
   expect(elements[1]?.style.backgroundRepeat).toBe("no-repeat");
@@ -53,7 +54,16 @@ test("natural-size pieces use an intrinsic image with a bounded size and their o
       value={{
         ...artFixture,
         slots: {
-          empty: [{ id: "a".repeat(64), opacity: 0.4, fit: "none", anchor: "bottom", size: 25 }],
+          empty: [
+            {
+              id: "a".repeat(64),
+              opacity: 0.4,
+              blend: "screen",
+              fit: "none",
+              anchor: "bottom",
+              size: 25,
+            },
+          ],
         },
       }}
     >
@@ -126,7 +136,9 @@ test("Night Market anchors its tube and fits the full image inside narrow header
       value={{
         theme: "night-market",
         slots: {
-          "tile-header": [{ id: "a".repeat(64), opacity: 0.16, fit: "cover", anchor: "right" }],
+          "tile-header": [
+            { id: "a".repeat(64), opacity: 0.16, blend: "normal", fit: "cover", anchor: "right" },
+          ],
         },
       }}
     >
