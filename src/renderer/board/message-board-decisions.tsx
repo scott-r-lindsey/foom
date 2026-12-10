@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type {
   BoardDecision,
   BoardDecisions,
@@ -80,14 +80,31 @@ function DecisionPreview({
   row,
   preview,
   openPreview,
+  restoreFocus,
 }: {
   row: BoardDecision;
   preview: NonNullable<MessageBoardApi["preview"]>;
   openPreview: MessageBoardApi["openPreview"];
+  restoreFocus: () => void;
 }) {
   const [image, setImage] = useState<string | null>();
   const [openFailed, setOpenFailed] = useState(false);
   const openingRef = useRef(false);
+  const fullPreviewRef = useRef<HTMLDialogElement>(null);
+  const bindFullPreview = useCallback(
+    (dialog: HTMLDialogElement | null) => {
+      fullPreviewRef.current = dialog;
+      if (!dialog) return;
+      return () => {
+        fullPreviewRef.current = null;
+        if (dialog.open) {
+          dialog.close();
+          restoreFocus();
+        }
+      };
+    },
+    [restoreFocus],
+  );
   const { post, index } = row;
   useEffect(() => {
     let active = true;
@@ -104,15 +121,49 @@ function DecisionPreview({
     };
   }, [post, index, preview]);
   const path = row.question.preview?.path ?? "document";
-  const picture = image && <img src={image} alt={`Preview of ${path}`} />;
   return (
     <figure className="decision-preview">
-      {picture ? (
-        openPreview ? (
+      {image ? (
+        <>
           <button
             type="button"
             className="decision-preview-open"
             aria-label={`Open full-size preview of ${path}`}
+            onClick={() => fullPreviewRef.current?.showModal()}
+          >
+            <img src={image} alt={`Preview of ${path}`} />
+          </button>
+          <dialog
+            ref={bindFullPreview}
+            className="decision-preview-full"
+            aria-label={`Full-size preview of ${path}`}
+            onCancel={(event) => {
+              event.stopPropagation();
+            }}
+          >
+            <button
+              type="button"
+              className="decision-preview-close"
+              aria-label="Close full-size preview"
+              onClick={() => fullPreviewRef.current?.close()}
+            >
+              ×
+            </button>
+            <div className="decision-preview-scroll">
+              <img src={image} alt={`Preview of ${path}`} />
+            </div>
+          </dialog>
+        </>
+      ) : (
+        <div role="status">{image === null ? "Preview unavailable" : "Loading preview…"}</div>
+      )}
+      <figcaption>
+        {row.question.preview?.path}
+        {image && openPreview && (
+          <button
+            type="button"
+            className="decision-preview-tile"
+            aria-label={`Open preview tile for ${path}`}
             onClick={() => {
               if (openingRef.current) return;
               openingRef.current = true;
@@ -131,16 +182,10 @@ function DecisionPreview({
                 });
             }}
           >
-            {picture}
             <span aria-hidden="true">⤢</span>
           </button>
-        ) : (
-          picture
-        )
-      ) : (
-        <div role="status">{image === null ? "Preview unavailable" : "Loading preview…"}</div>
-      )}
-      <figcaption>{row.question.preview?.path}</figcaption>
+        )}
+      </figcaption>
       {openFailed && <p role="alert">Unable to open preview.</p>}
     </figure>
   );
@@ -179,12 +224,14 @@ function QuestionPage({
   choose,
   preview,
   openPreview,
+  restoreFocus,
 }: {
   row: BoardDecision;
   choice: DecisionChoice | undefined;
   choose: (choice: DecisionChoice) => void;
   preview: MessageBoardApi["preview"];
   openPreview: MessageBoardApi["openPreview"];
+  restoreFocus: () => void;
 }) {
   const groupId = useId();
   const titleId = useId();
@@ -219,7 +266,12 @@ function QuestionPage({
       {question.detail && <p>{question.detail}</p>}
       {status === "stale" && <p>Waiting for a new question</p>}
       {preview && question.preview && status !== "withdrawn" && (
-        <DecisionPreview row={row} preview={preview} openPreview={openPreview} />
+        <DecisionPreview
+          row={row}
+          preview={preview}
+          openPreview={openPreview}
+          restoreFocus={restoreFocus}
+        />
       )}
       <fieldset
         className="decision-options"
@@ -294,6 +346,8 @@ export function DecisionsDialog({
   close: (draft?: DecisionDraft) => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const hideRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useCallback(() => hideRef.current?.focus(), []);
   const headingId = useId();
   const [rows, setRows] = useState(session.questions);
   const [step, setStep] = useState(() =>
@@ -409,7 +463,7 @@ export function DecisionsDialog({
           <span className="decision-position">
             {row ? `${String(step + 1)} / ${String(rows.length)}` : "Review"}
           </span>
-          <button type="button" disabled={busy} onClick={hide}>
+          <button ref={hideRef} type="button" disabled={busy} onClick={hide}>
             Hide
           </button>
         </header>
@@ -424,6 +478,7 @@ export function DecisionsDialog({
               }}
               preview={api.preview}
               openPreview={openPreview}
+              restoreFocus={restoreFocus}
             />
           ) : (
             <>

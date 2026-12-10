@@ -139,9 +139,9 @@ Questions and answers are shared with the same repositories as their thread.
 The owning orchestrator may read the human's choice or free-text answer and its
 bound PR head. A stale question can include the observed replacement head. Use the Board for decisions that can be shared with those
 repositories and their model providers. Question and answer contents stay out
-of operation logs. Preview paths are untrusted board data. Preview file bytes
-stay in main's isolated preview partition and only a raster capture goes to the
-human board. No preview pixel or file-byte field is sent through agent transport.
+of operation logs. Preview paths are untrusted board data. The human board
+receives a bounded PNG re-encoded by main or captured from an isolated document
+preview. No preview pixel or file-byte field is sent through agent transport.
 
 ### Dispatcher inventory (#1300)
 

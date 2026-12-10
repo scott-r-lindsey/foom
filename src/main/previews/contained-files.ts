@@ -345,7 +345,15 @@ export async function resolveDocument(
   file: string,
   preserveAlias = false,
 ): Promise<
-  { status: 200; root: CanonicalRoot; real: string; relative: string; type: string } | Refusal
+  | {
+      status: 200;
+      root: CanonicalRoot;
+      real: string;
+      relative: string;
+      type: string;
+      image?: Buffer;
+    }
+  | Refusal
 > {
   if (
     !path.isAbsolute(file) ||
@@ -393,7 +401,14 @@ export async function resolveDocument(
   }
   if (/\.(png|jpe?g|webp)$/i.test(file) && !opened.type.startsWith("image/"))
     return { status: 400, reason: "invalid-image" };
-  return { status: 200, root, real, relative, type: opened.type };
+  return {
+    status: 200,
+    root,
+    real,
+    relative,
+    type: opened.type,
+    ...(opened.body && { image: opened.body }),
+  };
 }
 
 function targetRefusal(root: string, real: string): { status: 403; reason: string } | undefined {
@@ -572,7 +587,7 @@ export function openFlags(constants: {
 export async function openDocument(
   root: CanonicalRoot,
   pathname: string,
-): Promise<Omit<OpenedFile, "handle"> | Refusal> {
+): Promise<(Omit<OpenedFile, "handle"> & { body?: Buffer }) | Refusal> {
   const opened = await openInside(root, pathname);
   if (opened.status !== 200) return opened;
   if (/\.(png|jpe?g|webp)$/i.test(pathname) && !/^image\/(png|jpeg|webp)$/.test(opened.type)) {

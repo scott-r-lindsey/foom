@@ -8,6 +8,7 @@ import {
   type CanonicalRoot,
 } from "./contained-files";
 import { createPartition, previewPreferences } from "./partition";
+import { MAX_IMAGE_PIXELS } from "./image";
 import type { PreviewBackend } from "../control/previews";
 import { ControlError } from "../../shared/control-validation";
 import type { PreviewHost } from "./host";
@@ -16,7 +17,33 @@ import type { PreviewPlacement } from "./placement";
 const DECISION_CAPTURE_RETRY_MS = 100;
 const DECISION_PNG_LIMIT = 2 * 1024 * 1024;
 // Leave room for RGBA pixels, PNG overhead and base64 at high image entropy.
-const DECISION_FALLBACK_PIXELS = 300_000;
+const DECISION_RASTER_PIXELS = 300_000;
+
+function decisionRasterSize(width: number, height: number) {
+  const scale = Math.min(
+    1,
+    Math.sqrt(DECISION_RASTER_PIXELS / (width * height)),
+    DECISION_RASTER_PIXELS / Math.max(width, height),
+  );
+  return {
+    width: Math.max(1, Math.floor(width * scale)),
+    height: Math.max(1, Math.floor(height * scale)),
+  };
+}
+
+async function encodeDecisionImage(body: Buffer): Promise<string | null> {
+  // The resolver has already validated the complete, contained source image.
+  const sharp = (await import("sharp")).default;
+  const image = sharp(body, { limitInputPixels: MAX_IMAGE_PIXELS, failOn: "warning" });
+  const { width, height } = (await image.metadata()).autoOrient;
+  const size = decisionRasterSize(width, height);
+  image.autoOrient();
+  if (size.width !== width || size.height !== height)
+    image.resize(size.width, size.height, { fit: "fill" });
+  const png = await image.toColourspace("srgb").png().toBuffer();
+  const raster = `data:image/png;base64,${png.toString("base64")}`;
+  return raster.length <= DECISION_PNG_LIMIT ? raster : null;
+}
 
 /** Main selects the opener's board. Registration stays lazy until its tile reports bounds. */
 export function previewBackend(
@@ -156,7 +183,7 @@ async function captureDecisionFrame(
   }
 }
 
-/** Only this raster leaves the preview partition. The board never embeds active content. */
+/** The board receives a bounded raster for each decision attachment. */
 export function decisionPreview() {
   let pending = 0;
   let queue = Promise.resolve();
@@ -164,15 +191,16 @@ export function decisionPreview() {
     try {
       const document = await resolveDecisionDocument(root, path);
       if (!document) return null;
+      if (document.image) return await encodeDecisionImage(document.image);
       const id = randomBytes(16).toString("hex");
+      const controller = new AbortController();
       const { partition, setDocumentUrl } = createPartition(
         { id, worktree: document.root.path, relativePath: document.relative, network: false },
         document.root,
         undefined,
-        true,
+        controller.signal,
       );
       let window: BrowserWindow | undefined;
-      const controller = new AbortController();
       const deadline = setTimeout(() => {
         controller.abort();
         if (window && !window.isDestroyed()) window.destroy();
@@ -180,8 +208,9 @@ export function decisionPreview() {
       try {
         window = new BrowserWindow({
           show: false,
-          width: 1200,
-          height: 607,
+          // The stepper's 1200px maximum minus the body padding and dialog border.
+          width: 1158,
+          height: 760,
           useContentSize: true,
           webPreferences: {
             ...previewPreferences(partition),
@@ -211,16 +240,11 @@ export function decisionPreview() {
         const png = image.toDataURL();
         if (png.length <= DECISION_PNG_LIMIT) return png;
         const { width, height } = image.getSize();
-        const scale = Math.min(1, Math.sqrt(DECISION_FALLBACK_PIXELS / (width * height)));
-        const fallback = image
-          .resize({
-            width: Math.max(1, Math.floor(width * scale)),
-            height: Math.max(1, Math.floor(height * scale)),
-          })
-          .toDataURL();
+        const fallback = image.resize(decisionRasterSize(width, height)).toDataURL();
         return fallback.length <= DECISION_PNG_LIMIT ? fallback : null;
       } finally {
         clearTimeout(deadline);
+        controller.abort();
         if (window && !window.isDestroyed()) window.destroy();
         partition.protocol.unhandle("foom-preview");
       }

@@ -3,7 +3,7 @@ import { app, session, WebContentsView, type WebPreferences } from "electron";
 import type { PreviewRecord } from "../../shared/previews";
 import { readPreview, type CanonicalRoot } from "./contained-files";
 import { pathnameFor, previewCsp, responseHeaders } from "./policy";
-import { markdownAsset, markdownPage } from "./markdown";
+import { decisionMarkdownPage, markdownAsset, markdownPage } from "./markdown";
 import type { PreviewWatcher } from "./watcher";
 
 export function requestAllowed(url: string, origin: string, network = false): boolean {
@@ -47,11 +47,12 @@ export function createPartition(
   record: PreviewRecord,
   root: CanonicalRoot,
   watcher?: PreviewWatcher,
-  captureImage = false,
+  captureSignal?: AbortSignal,
 ) {
   const origin = `foom-preview://${record.id}`;
   const partition = session.fromPartition(`preview-${record.id}`, { cache: false });
   let documentPath: string | undefined;
+  let markdownCapture: Promise<string | null> | undefined;
   const setDocumentUrl = (url: string) => {
     const parsed = pathnameFor(url, origin);
     documentPath = "pathname" in parsed ? parsed.pathname : undefined;
@@ -71,8 +72,8 @@ export function createPartition(
     const asset = markdownAsset(request.url, origin);
     if (asset)
       return new Response(new Uint8Array(asset.body), { headers: responseHeaders(asset.type) });
-    // Main selects the document for each native generation. Its raster response
-    // is a page, while images embedded in other documents remain ordinary assets.
+    // Native tiles wrap raster entries in a viewer. Decision captures accept
+    // documents here and get raster entries directly from the resolver.
     const parsed = pathnameFor(request.url, origin);
     const isDocument = "pathname" in parsed && parsed.pathname === documentPath;
     const result = await readPreview(
@@ -87,10 +88,13 @@ export function createPartition(
       isDocument &&
       (IMAGE_ENTRY.test(parsed.pathname) || RASTER_TYPE.test(result.type))
     ) {
-      const valid = RASTER_TYPE.test(result.type) && (await validImage(result.body, result.type));
+      const valid =
+        !captureSignal &&
+        RASTER_TYPE.test(result.type) &&
+        (await validImage(result.body, result.type));
       return new Response(
         valid
-          ? imagePage(result.body, result.type, captureImage)
+          ? imagePage(result.body, result.type)
           : "Invalid or oversized image. PNG, JPEG and WebP only (16 MiB, 16 million pixels).",
         {
           status: valid ? 200 : 400,
@@ -103,7 +107,16 @@ export function createPartition(
       );
     }
     if (result.status === 200 && result.type.startsWith("text/markdown")) {
-      return new Response(markdownPage(result.body.toString("utf8")), {
+      const html = captureSignal
+        ? isDocument
+          ? await (markdownCapture ??= decisionMarkdownPage(
+              result.body.toString("utf8"),
+              captureSignal,
+            ))
+          : null
+        : markdownPage(result.body.toString("utf8"));
+      return new Response(html, {
+        status: html === null ? 422 : 200,
         headers: {
           ...result.headers,
           "content-type": "text/html; charset=utf-8",

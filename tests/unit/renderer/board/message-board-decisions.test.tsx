@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   DecisionPill,
@@ -162,6 +170,35 @@ it("the decisions stepper has no artwork when board artwork is active", async ()
   expect(dialog.outerHTML).not.toContain("foom-theme:");
 });
 
+it("opens and closes the full-size raster without hiding the decision", async () => {
+  const renderPreview = "data:image/png;base64,AA==";
+  const h = setup(() => Promise.resolve(renderPreview));
+  const open = await h.findByRole("button", { name: "Open full-size preview of file.html" });
+  fireEvent.click(open);
+  const full = h.getByRole("dialog", { name: "Full-size preview of file.html" });
+  expect(within(full).getByRole("img")).toHaveProperty("src", renderPreview);
+  const cancel = new Event("cancel", { bubbles: true, cancelable: true });
+  expect(fireEvent(full, cancel)).toBe(true);
+  fireEvent.click(h.getByRole("button", { name: "Close full-size preview" }));
+  expect(h.queryByRole("dialog", { name: "Full-size preview of file.html" })).toBeNull();
+  expect(h.getByRole("button", { name: "Open full-size preview of file.html" })).toBe(open);
+  expect(h.close).not.toHaveBeenCalled();
+});
+
+it("closes the enlarged preview and focuses Hide when its question is withdrawn", async () => {
+  const h = setup(() => Promise.resolve("data:image/png;base64,AA=="));
+  const open = await h.findByRole("button", { name: "Open full-size preview of file.html" });
+  fireEvent.click(open);
+  const full = h.getByRole("dialog", { name: "Full-size preview of file.html" });
+  within(full).getByRole("button", { name: "Close full-size preview" }).focus();
+  h.setRows([{ ...first, status: "withdrawn" }, second]);
+  await h.findByText("Withdrawn");
+  expect(full.hasAttribute("open")).toBe(false);
+  expect(open.isConnected).toBe(false);
+  expect(document.activeElement).toBe(h.getByRole("button", { name: "Hide" }));
+  expect(h.close).not.toHaveBeenCalled();
+});
+
 it("keeps the current draft and lets the user retry a failed preview open", async () => {
   const pending = Promise.withResolvers<boolean>();
   const open = vi
@@ -170,7 +207,7 @@ it("keeps the current draft and lets the user retry a failed preview open", asyn
     .mockRejectedValueOnce(new Error("file moved"))
     .mockResolvedValueOnce(true);
   const h = setup(() => Promise.resolve("data:image/png;base64,AA=="), open);
-  const button = await h.findByRole("button", { name: "Open full-size preview of file.html" });
+  const button = await h.findByRole("button", { name: "Open preview tile for file.html" });
   const other = h.getByLabelText("Other answer");
   fireEvent.change(other, { target: { value: "Keep the draft" } });
   button.focus();

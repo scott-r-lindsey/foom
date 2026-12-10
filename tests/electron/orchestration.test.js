@@ -128,16 +128,33 @@ test("a stalled native decision capture releases the next preview and cleans up 
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "foom-decision-capture-")));
   removeAfterApps(context, root);
   await writeFile(path.join(root, "first.html"), "<p>First document</p>");
-  await writeFile(path.join(root, "second.html"), "<p>Second document</p>");
+  await writeFile(path.join(root, "second.md"), "# Second document\n\nReadable Markdown.");
+  await writeFile(path.join(root, "oversized.md"), "~~~\n" + "&".repeat(900_000) + "\n~~~");
   const app = await launchApp(context, { fixture: "empty-board" });
   await boardPage(app);
+  const modulePath = path.resolve(__dirname, "../../build/main/previews/control-backend.js");
+  const afterRefusal = await app.evaluate(
+    async (_electron, { root, modulePath }) => {
+      const { decisionPreview } = process.getBuiltinModule("module").createRequire(modulePath)(
+        modulePath,
+      );
+      const render = decisionPreview();
+      const [refused, accepted] = await Promise.all([
+        render(root, "oversized.md"),
+        render(root, "second.md"),
+      ]);
+      return [refused, accepted?.startsWith("data:image/png;base64,")];
+    },
+    { root, modulePath },
+  );
+  assert.deepEqual(afterRefusal, [null, true]);
   const gpu = await app.evaluate(
     ({ app }) => app.getAppMetrics().find(({ type }) => type === "GPU")?.pid,
   );
   assert.ok(gpu, "The fixture has its own GPU subprocess");
   try {
     await app.evaluate(
-      ({ app }, { root, gpu, modulePath }) => {
+      ({ app, nativeImage }, { root, gpu, modulePath }) => {
         const { decisionPreview } = process.getBuiltinModule("module").createRequire(modulePath)(
           modulePath,
         );
@@ -160,8 +177,18 @@ test("a stalled native decision capture releases the next preview and cleans up 
               throw new Error("Current display surface not available for capture");
             process.kill(gpu, "SIGSTOP");
             const copying = capturePage();
-            void render(root, "second.html").then((image) => {
-              state.second = image?.startsWith("data:image/png;base64,") ?? false;
+            void render(root, "second.md").then((image) => {
+              if (!image) {
+                state.second = false;
+                return;
+              }
+              const heading = nativeImage
+                .createFromDataURL(image)
+                .crop({ x: 120, y: 24, width: 320, height: 90 })
+                .toBitmap();
+              state.second = heading.some(
+                (channel, index) => index % 4 !== 3 && Math.abs(channel - heading[index % 4]) > 100,
+              );
             });
             try {
               return await copying;
@@ -177,7 +204,7 @@ test("a stalled native decision capture releases the next preview and cleans up 
       {
         root,
         gpu,
-        modulePath: path.resolve(__dirname, "../../build/main/previews/control-backend.js"),
+        modulePath,
       },
     );
     await expect

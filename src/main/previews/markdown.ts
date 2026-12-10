@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { pathnameFor } from "./policy";
+import { Worker } from "node:worker_threads";
+import { MAX_DECISION_MARKDOWN_HTML_BYTES, pathnameFor } from "./policy";
+
+const DECISION_MARKDOWN_DEADLINE_MS = 2000;
 
 const assets = new Map([
   ["/__foom__/markdown.js", "text/javascript; charset=utf-8"],
@@ -24,7 +27,45 @@ export function markdownAsset(
   };
 }
 
+const pageStart =
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Markdown preview</title><link rel="stylesheet" href="/__foom__/markdown.css"></head><body>';
+
 export function markdownPage(source: string): string {
   const json = JSON.stringify(source).replace(/</g, "\\u003c");
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Markdown preview</title><link rel="stylesheet" href="/__foom__/markdown.css"></head><body><main id="content"></main><script id="source" type="application/json">${json}</script><script src="/__foom__/markdown.js"></script></body></html>`;
+  return `${pageStart}<main id="content"></main><script id="source" type="application/json">${json}</script><script src="/__foom__/markdown.js"></script></body></html>`;
+}
+
+export function decisionMarkdownPage(source: string, signal: AbortSignal): Promise<string | null> {
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise<string | null>((resolve) => {
+    const worker = new Worker(path.join(__dirname, "markdown-worker.js"), {
+      workerData: source,
+      env: {},
+      execArgv: [],
+      resourceLimits: { maxOldGenerationSizeMb: 96, maxYoungGenerationSizeMb: 16 },
+    });
+    let settled = false;
+    const cancel = () => {
+      finish(null);
+    };
+    const timer = setTimeout(cancel, DECISION_MARKDOWN_DEADLINE_MS);
+    function finish(body: unknown) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+      void worker.terminate().catch(() => {});
+      const html =
+        typeof body === "string"
+          ? `${pageStart}<main id="content">${body}</main></body></html>`
+          : null;
+      resolve(
+        html !== null && Buffer.byteLength(html) <= MAX_DECISION_MARKDOWN_HTML_BYTES ? html : null,
+      );
+    }
+    signal.addEventListener("abort", cancel, { once: true });
+    worker.once("error", cancel);
+    worker.once("exit", cancel);
+    worker.once("message", finish);
+  }).catch(() => null);
 }

@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import sharp from "sharp";
 import { expect, it, vi } from "vitest";
 import type { PreviewHost } from "../../../../src/main/previews/host";
 import type { PreviewPlacement } from "../../../../src/main/previews/placement";
@@ -154,6 +155,52 @@ it("releases a refused decision opening so a later request can retry", async () 
   expect(host.open).toHaveBeenCalledTimes(3);
 });
 
+it("normalizes validated PNG, JPEG and WebP at their natural size without opening a window", async () => {
+  const root = await mkdtemp(join(tmpdir(), "foom-decision-raster-"));
+  try {
+    const render = decisionPreview();
+    const width = 580;
+    const height = 380;
+    const source = sharp({ create: { width, height, channels: 4, background: "#412680cd" } });
+    for (const format of ["png", "jpeg", "webp"] as const) {
+      const file = `panel.${format}`;
+      const original = await source.clone().toFormat(format).toBuffer();
+      await writeFile(join(root, file), original);
+      const raster = await render(root, file);
+      expect(raster).toMatch(/^data:image\/png;base64,/);
+      const output = sharp(Buffer.from(raster?.split(",")[1] ?? "", "base64"));
+      expect(await output.metadata()).toMatchObject({ width, height, format: "png" });
+      const pixels = await output.ensureAlpha().raw().toBuffer();
+      const expected = await sharp(original).ensureAlpha().raw().toBuffer();
+      expect(pixels.equals(expected), `${format} pixel data`).toBe(true);
+    }
+    await writeFile(join(root, "invalid.png"), "<html>wrong type</html>");
+    expect(await render(root, "invalid.png")).toBeNull();
+    expect(capture.options).not.toHaveBeenCalled();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  { width: 1200, height: 600, resized: { width: 774, height: 387 } },
+  { width: 1, height: 360_000, resized: { width: 1, height: 300_000 } },
+])("reduces a $width × $height raster past the pixel cap", async ({ width, height, resized }) => {
+  const root = await mkdtemp(join(tmpdir(), "foom-decision-raster-size-"));
+  try {
+    await sharp({ create: { width, height, channels: 4, background: "#412680cd" } })
+      .png()
+      .toFile(join(root, "large.png"));
+    const raster = await decisionPreview()(root, "large.png");
+    expect(raster).toMatch(/^data:image\/png;base64,/);
+    expect(raster?.length).toBeLessThanOrEqual(2 * 1024 * 1024);
+    const output = sharp(Buffer.from(raster?.split(",")[1] ?? "", "base64"));
+    expect(await output.metadata()).toMatchObject(resized);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it("captures a contained read-only preview and releases the native window and protocol", async () => {
   const root = await mkdtemp(join(tmpdir(), "foom-decision-preview-"));
   try {
@@ -169,8 +216,8 @@ it("captures a contained read-only preview and releases the native window and pr
     expect(await rendering).toBe("data:image/png;base64,AA==");
     expect(capture.options.mock.lastCall?.[0]).toMatchObject({
       show: false,
-      width: 1200,
-      height: 607,
+      width: 1158,
+      height: 760,
       webPreferences: { sandbox: true, contextIsolation: true, javascript: false, offscreen: true },
     });
     expect(capture.open.mock.lastCall?.[0]()).toEqual({ action: "deny" });
@@ -201,12 +248,12 @@ it("captures a contained read-only preview and releases the native window and pr
     const largeImage = {
       isEmpty: () => false,
       toDataURL: () => oversized,
-      getSize: () => ({ width: 1200, height: 607 }),
+      getSize: () => ({ width: 1158, height: 760 }),
       resize,
     };
     capture.page.mockResolvedValueOnce(largeImage);
     expect(await render(root, "preview.html")).toBe("data:image/png;base64,AA==");
-    expect(resize).toHaveBeenCalledExactlyOnceWith({ width: 770, height: 389 });
+    expect(resize).toHaveBeenCalledExactlyOnceWith({ width: 676, height: 443 });
     resize.mockReturnValueOnce({ toDataURL: () => oversized });
     capture.page.mockResolvedValueOnce(largeImage);
     expect(await render(root, "preview.html")).toBeNull();

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { expect, test, vi } from "vitest";
-import { renderDocument, renderMarkdown } from "../../../../src/renderer/preview/markdown";
+import { renderDocument } from "../../../../src/renderer/preview/markdown";
+import { renderMarkdown } from "../../../../src/shared/preview-markdown";
 
 test("hostile Markdown has no executable elements, handlers, or unsafe links", () => {
   const source = readFileSync("tests/fixtures/previews/hostile.md", "utf8");

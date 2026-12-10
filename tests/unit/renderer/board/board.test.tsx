@@ -746,7 +746,7 @@ test("reveals a placed decision preview by restoring the maximized board", async
     fireEvent.click(view.getByRole("button", { name: "1 decision needed from you" }));
     await Promise.resolve();
   });
-  const open = view.getByRole("button", { name: "Open full-size preview of review.png" });
+  const open = view.getByRole("button", { name: "Open preview tile for review.png" });
   open.focus();
   await act(async () => {
     fireEvent.click(open);
