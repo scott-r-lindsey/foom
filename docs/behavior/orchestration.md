@@ -211,7 +211,10 @@ the action log and supports the same operations and idempotency as other mutatio
 ## Optional build/review loop (#690)
 
 An orchestrator can opt a child into a Foom-run review loop when launching it.
-The default is off. Opting in uses three review rounds (at most five); the reviewer uses the selected provider or
+An unbound task without review options skips the loop. A PR binding defaults
+to one round. With an unbound task, explicit review options default to three
+rounds. The maximum is five.
+Use `--review-rounds 0` to skip review even with a bound PR. The reviewer uses the selected provider or
 the user-chosen default agent. Review loops require resume support.
 The human New-worktree flow has no review option. Ask the orchestrator to launch
 a child when a loop is wanted.
@@ -266,10 +269,12 @@ Children without a PR stay open unless they are accepted reviewers. Closing
 removes the tile and sidebar row and discards the final screen; the worktree,
 branch and author's review state remain. Turn the setting off to retain them.
 
-A loop author also stays open while its review attention is unread on the parent.
-The final loop participant stays open to keep the review record; close it explicitly
-when you no longer need it. Other PR-based closes wait for the existing exit status
-refresh to finish, so a stale closed-PR observation cannot close a reopened PR.
+For an explicit review or an implicit review that reaches a round, unread review
+attention keeps the author open and the final participant keeps the review record.
+If an implicit review stops or escalates before round one, the author can close
+automatically after its PR merges or closes. PR-based
+closes wait for the existing exit status refresh to finish, so a stale closed-PR
+observation cannot close a reopened PR.
 
 ### Separate PR review checkout (#843)
 

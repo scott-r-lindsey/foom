@@ -13,7 +13,7 @@ import { UnreadChildEvents } from "./unread-child-events";
 import { AttentionEvents } from "./attention-events";
 import { ChildEvents } from "./child-events";
 import { Handoffs } from "./handoffs";
-import type { OwnedWorktree } from "../workspace/session-restore.d";
+import type { OwnedWorktree, StoredSession } from "../workspace/session-restore.d";
 import type {
   OrchestrationEntry,
   OrchestrationView,
@@ -438,6 +438,10 @@ export class OrchestrationAuthority {
     return this.reviews.view(row.id) ?? row.review;
   }
 
+  acceptedReview(id: string) {
+    return this.reviews.acceptedReview(id);
+  }
+
   handoffMetadata(row: WorkspaceTerminal) {
     const latest = this.handoffs.latest(row.id);
     return latest ? { seq: latest.seq, status: latest.status } : undefined;
@@ -516,6 +520,7 @@ export class OrchestrationAuthority {
           for (const [id, child] of previous.children)
             parent.children.set(id, {
               worktreeId: child.worktreeId,
+              ...(child.reviewer ? { reviewer: true } : {}),
               exited: child.exited,
               takenOver: child.takenOver,
               tailAt: 0,
@@ -639,7 +644,7 @@ export class OrchestrationAuthority {
   /** An unavailable proof returns a grant check for persistence only. */
   async restoreChild(
     parentId: string,
-    entry: WorkspaceTerminal,
+    entry: StoredSession,
     eligible: () => boolean = () => true,
   ): Promise<boolean | { parentStillActive: () => boolean }> {
     const parent = this.parents.get(parentId);
@@ -680,12 +685,15 @@ export class OrchestrationAuthority {
     this.host.forge?.track({ repository: parent.repository, path: entry.worktree, ...tree });
     parent.children.set(entry.id, {
       worktreeId,
+      ...(entry.reviewer || (entry.review && entry.review.authorId !== entry.id)
+        ? { reviewer: true }
+        : {}),
       exited: entry.exited === true,
       takenOver: false,
       tailAt: 0,
     });
     if (entry.exited) this.finishedChildren.observeExit(entry.id);
-    if (entry.review) this.reviews.restore(entry.id, entry.review);
+    if (entry.review) this.reviews.restore(entry.id, entry.review, entry.acceptedReview);
     this.changed();
     return true;
   }
@@ -784,7 +792,6 @@ export class OrchestrationAuthority {
     this.resumable.delete(id);
     void this.recordChild(id, "close", { status: "closed" });
     this.childEvents.publish();
-    const reviewer = this.reviews.isReviewer(id);
     const review = this.reviews.view(id);
     for (const entry of this.parents.values()) {
       const child = this.own(entry, id);
@@ -792,18 +799,24 @@ export class OrchestrationAuthority {
       if (tree && review?.authorId === id && review.pullRequest !== undefined)
         tree.pullRequest = review.pullRequest;
     }
-    if (!this.reviews.verdictRecorded(id)) this.reviews.stop(id);
+    const acceptedReview = this.reviews.acceptedReview(id);
+    if (!acceptedReview) this.reviews.stop(id);
     this.reviews.forget(id);
     this.finishedChildren.removed(id);
     for (const entry of this.parents.values()) {
       const child = this.own(entry, id);
       const tree = child && entry.worktrees.get(child.worktreeId);
       const reports = this.handoffs.entries(id);
-      if (
-        tree &&
-        (reviewer || tree.reviewer || reports.some((report) => report.review !== undefined))
-      ) {
-        tree.closedReviews = [...(tree.closedReviews ?? []), { id, handoffs: reports }];
+      if (tree && (child.reviewer || reports.some((report) => report.review !== undefined))) {
+        tree.closedReviews = [
+          ...(tree.closedReviews ?? []),
+          {
+            id,
+            handoffs: reports,
+            ...(child.reviewer ? { reviewer: true } : {}),
+            ...(acceptedReview ? { acceptedReview } : {}),
+          },
+        ];
       }
     }
     this.handoffs.remove(id);
@@ -922,6 +935,7 @@ export class OrchestrationAuthority {
     options: ReviewOptions,
     actor: Principal,
     operations: Operations,
+    implicit: boolean,
   ): void {
     this.reviewEffects.bind(id, actor, operations);
     const parent = this.parent(actor);
@@ -930,6 +944,7 @@ export class OrchestrationAuthority {
       id,
       options,
       child ? parent.worktrees.get(child.worktreeId)?.pullRequest : undefined,
+      implicit,
     );
   }
 
@@ -1031,6 +1046,7 @@ export class OrchestrationAuthority {
         if (reviewer)
           parent.children.set(nextId, {
             worktreeId: child.worktreeId,
+            reviewer: true,
             exited: this.early.delete(nextId),
             takenOver: false,
             tailAt: 0,

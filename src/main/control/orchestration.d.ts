@@ -127,6 +127,7 @@ export interface ChildTail {
 
 export interface Child {
   readonly worktreeId: string;
+  readonly reviewer?: true;
   exited: boolean;
   takenOver: boolean;
   tailAt: number;

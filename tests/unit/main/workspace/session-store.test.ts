@@ -390,6 +390,33 @@ test("persists closed reviewer handoffs and continuation settings with owned che
     links: [],
     review: { verdict: "clean" },
   };
+  const acceptedReview = { reviewerId: record.id, seq: 1, round: 1 };
+  const liveReviewer = {
+    ...record,
+    reviewer: true,
+    handoffs: [report],
+    review: {
+      authorId: "author",
+      agent: "claude",
+      round: 2,
+      rounds: 3,
+      postFindings: false,
+      phase: "reviewing",
+    },
+    acceptedReview,
+  };
+  const reviewerRows = readSessions([liveReviewer]);
+  await store.save(reviewerRows);
+  expect((await store.load())[0]?.acceptedReview).toEqual(acceptedReview);
+  for (const review of [
+    undefined,
+    { ...liveReviewer.review, authorId: record.id },
+    { ...liveReviewer.review, round: 0 },
+  ])
+    expect(() => readSessions([{ ...liveReviewer, review }])).toThrow(
+      "Invalid accepted review participant",
+    );
+
   const tree = {
     path: join(root, "owned"),
     identity: "checkout",
@@ -397,7 +424,16 @@ test("persists closed reviewer handoffs and continuation settings with owned che
     pullRequest: 972,
     reviewer: true,
     review: { rounds: 2, agent: "claude", postFindings: false },
-    closedReviews: [{ id: "reviewer", handoffs: [report] }],
+    closedReviews: [
+      { id: "reviewer", handoffs: [report], verdictRound: 1 },
+      { id: "older-reviewer", handoffs: [report] },
+      {
+        id: "accepted-reviewer",
+        handoffs: [report],
+        reviewer: true,
+        acceptedReview: { reviewerId: "accepted-reviewer", seq: 1, round: 2 },
+      },
+    ],
   };
   const role = { identity: "repo", history: [], worktrees: [tree] };
   const saved = readSessions([{ ...record, orchestrator: role }]);
@@ -413,7 +449,19 @@ test("persists closed reviewer handoffs and continuation settings with owned che
     { closedReviews: [null] },
     { closedReviews: [{ id: "../bad", handoffs: [] }] },
     { closedReviews: [{ id: "reviewer", handoffs: [], extra: true }] },
+    ...[0, 6, "1", 1.5].map((verdictRound) => ({
+      closedReviews: [{ id: "reviewer", handoffs: [report], verdictRound }],
+    })),
     { closedReviews: [{ id: "reviewer", handoffs: [{}] }] },
+    ...[
+      { reviewerId: "other", seq: 1, round: 2 },
+      { reviewerId: "reviewer", seq: "1", round: 2 },
+      { reviewerId: "reviewer", seq: 2, round: 2 },
+      { reviewerId: "reviewer", seq: 1, round: "2" },
+      { reviewerId: "reviewer", seq: 1, round: 6 },
+    ].map((acceptedReview) => ({
+      closedReviews: [{ id: "reviewer", handoffs: [report], acceptedReview }],
+    })),
   ])
     expect(() =>
       readSessions([{ ...record, orchestrator: { ...role, worktrees: [{ ...tree, ...extra }] } }]),

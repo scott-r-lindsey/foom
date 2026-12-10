@@ -15,8 +15,36 @@ import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { conversationId } from "../agents/conversation";
 import { WORKTREE_LIMIT } from "../control/orchestration-limits";
-import type { OwnedWorktree, StoredSession, RemoteSavedPlacement } from "./session-restore.d";
+import type {
+  OwnedWorktree,
+  StoredSession,
+  RemoteSavedPlacement,
+  AcceptedReview,
+} from "./session-restore.d";
+import type { Handoff } from "../../shared/handoff";
 import type { OrchestrationEntry } from "../../shared/workspace";
+
+function readAcceptedReview(
+  value: unknown,
+  id: string,
+  handoffs: readonly Handoff[] | undefined,
+): AcceptedReview | undefined {
+  if (value === undefined) return undefined;
+  const data = object(value);
+  exact(data, ["reviewerId", "seq", "round"]);
+  const { reviewerId, seq, round } = data;
+  if (
+    reviewerId !== id ||
+    typeof seq !== "number" ||
+    !handoffs?.some((item) => item.seq === seq && item.review) ||
+    typeof round !== "number" ||
+    !Number.isInteger(round) ||
+    round < 1 ||
+    round > 5
+  )
+    throw new Error("Invalid accepted review");
+  return { reviewerId, seq, round };
+}
 
 function savedRemote(value: unknown): value is RemoteSavedPlacement {
   return (
@@ -92,6 +120,7 @@ function parseSessions(value: unknown, recoverWorktreeClaims = false): StoredSes
       remoteCheckout,
       closeState,
       handoffs,
+      acceptedReview,
       review,
       sharedReview,
     } = data;
@@ -193,6 +222,13 @@ function parseSessions(value: unknown, recoverWorktreeClaims = false): StoredSes
       if (!recoverWorktreeClaims || !(error instanceof InvalidWorktreeClaims)) throw error;
       refusedParents.add(id);
     }
+    const reports = handoffs === undefined ? undefined : storedHandoffs(handoffs);
+    const accepted = readAcceptedReview(acceptedReview, id, reports);
+    if (
+      accepted &&
+      (!isReviewState(review) || review.authorId === id || accepted.round > review.round)
+    )
+      throw new Error("Invalid accepted review participant");
     ids.add(id);
     return {
       id,
@@ -209,7 +245,8 @@ function parseSessions(value: unknown, recoverWorktreeClaims = false): StoredSes
             },
           }
         : {}),
-      ...(handoffs === undefined ? {} : { handoffs: storedHandoffs(handoffs) }),
+      ...(reports === undefined ? {} : { handoffs: reports }),
+      ...(accepted ? { acceptedReview: accepted } : {}),
       ...(providerOrigin === "config" || providerOrigin === "bundled" ? { providerOrigin } : {}),
       ...(permissionLevel ? { permissionLevel, bypass: permissionLevel === "full" } : {}),
       ...(reviewer === true ? { reviewer: true as const } : {}),
@@ -277,6 +314,7 @@ export class SessionStore {
           sourceSession,
           config,
           handoffs,
+          acceptedReview,
           selection,
           review,
           sharedReview,
@@ -285,6 +323,7 @@ export class SessionStore {
           parentId,
         }) => ({
           handoffs,
+          acceptedReview,
           selection,
           review,
           sharedReview,
@@ -441,12 +480,30 @@ function readOrchestrator(value: unknown): StoredSession["orchestrator"] {
               if (typeof item !== "object" || item === null)
                 throw new Error("Invalid closed review");
               const record: Record<string, unknown> = { ...item };
+              const verdictRound = record["verdictRound"];
               if (
-                Object.keys(record).some((key) => !["id", "handoffs"].includes(key)) ||
-                !conversationId(record["id"])
+                Object.keys(record).some(
+                  (key) =>
+                    !["id", "handoffs", "verdictRound", "reviewer", "acceptedReview"].includes(key),
+                ) ||
+                !conversationId(record["id"]) ||
+                (record["reviewer"] !== undefined && record["reviewer"] !== true) ||
+                (verdictRound !== undefined &&
+                  (typeof verdictRound !== "number" ||
+                    !Number.isInteger(verdictRound) ||
+                    verdictRound < 1 ||
+                    verdictRound > 5))
               )
                 throw new Error("Invalid closed review");
-              return { id: record["id"], handoffs: storedHandoffs(record["handoffs"]) };
+              const handoffs = storedHandoffs(record["handoffs"]);
+              const accepted = readAcceptedReview(record["acceptedReview"], record["id"], handoffs);
+              return {
+                id: record["id"],
+                handoffs,
+                ...(record["reviewer"] === true ? { reviewer: true as const } : {}),
+                ...(verdictRound === undefined ? {} : { verdictRound }),
+                ...(accepted ? { acceptedReview: accepted } : {}),
+              };
             });
       return {
         path: checkout,

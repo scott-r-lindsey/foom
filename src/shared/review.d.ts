@@ -39,8 +39,12 @@ export type ReviewReason =
   | "restored";
 
 export interface ReviewState extends ReviewOptions {
+  /** The PR-bound default supplied by main when no review options were configured. */
+  implicit?: true;
   /** Latest accepted child-authored verdict; untrusted data. */
   lastVerdict?: ReviewVerdict;
+  /** Round of the accepted verdict, which can precede the current round. */
+  lastVerdictRound?: number;
   pullRequest?: number;
   authorId: string;
   round: number;

@@ -2,17 +2,17 @@ import type { ReviewOptions, ReviewVerdict } from "./review";
 import { validAgentId } from "./providers/catalog";
 import { ControlError, exact, object, selectionInput } from "./control-validation";
 
-export function reviewInput(value: unknown): Omit<ReviewOptions, "agent"> & { agent?: string } {
+export function reviewInput(
+  value: unknown,
+): Omit<ReviewOptions, "agent" | "rounds"> & { agent?: string; rounds?: number } {
   const data = object(value);
   exact(data, ["rounds", "agent", "postFindings", "parentWaitMinutes", "model", "effort"]);
-  const rounds = data["rounds"] === undefined ? 3 : data["rounds"];
+  const rounds = data["rounds"];
   const agent = data["agent"];
   const postFindings = data["postFindings"] === undefined ? false : data["postFindings"];
   if (
-    typeof rounds !== "number" ||
-    !Number.isInteger(rounds) ||
-    rounds < 1 ||
-    rounds > 5 ||
+    (rounds !== undefined &&
+      (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 0 || rounds > 5)) ||
     (agent !== undefined && !validAgentId(agent)) ||
     typeof postFindings !== "boolean" ||
     (data["parentWaitMinutes"] !== undefined &&
@@ -24,7 +24,7 @@ export function reviewInput(value: unknown): Omit<ReviewOptions, "agent"> & { ag
     throw new ControlError("invalid_request");
   return {
     ...selectionInput(data),
-    rounds,
+    ...(rounds === undefined ? {} : { rounds }),
     ...(agent === undefined ? {} : { agent }),
     postFindings,
     ...(data["parentWaitMinutes"] === undefined
@@ -48,7 +48,12 @@ export function orchestrationAgent(
 
 export function reviewOptions(value: unknown, fallback?: string | null): ReviewOptions {
   const input = reviewInput(value);
-  return { ...input, agent: orchestrationAgent(input.agent, fallback, true) };
+  if (input.rounds === 0) throw new ControlError("invalid_request");
+  return {
+    ...input,
+    rounds: input.rounds ?? 3,
+    agent: orchestrationAgent(input.agent, fallback, true),
+  };
 }
 
 function note(value: unknown, bytes: number): string {

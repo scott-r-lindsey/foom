@@ -1,6 +1,7 @@
 import { ControlError } from "../../shared/control-validation";
 import { LaunchFailure } from "../../shared/launch-failure";
 import type { ReviewOptions, ReviewReason, ReviewState, ReviewVerdict } from "../../shared/review";
+import type { AcceptedReview } from "../workspace/session-restore.d";
 import type { ReviewLoop, ReviewLoopHost, ReviewSnapshot } from "./review-loops.d";
 import type { PullRequest } from "./forge.d";
 import { ATTENTION_STALL_MS } from "./attention-events";
@@ -38,43 +39,46 @@ export function findingsBrief(number: number, verdict: ReviewVerdict): string {
 export class ReviewLoops {
   private readonly loops = new Map<string, ReviewLoop>();
   private readonly participants = new Map<string, string>();
-  private readonly recordedReviewers = new Set<string>();
+  private readonly recordedReviewers = new Map<string, AcceptedReview>();
   constructor(
     private readonly host: ReviewLoopHost,
     private readonly now = Date.now,
   ) {}
 
-  start(authorId: string, options: ReviewOptions, number?: number): void {
+  start(authorId: string, options: ReviewOptions, number?: number, implicit = false): void {
     const previous = this.loops.get(authorId);
     if (previous) {
       clearTimeout(previous.parentTimer);
       clearTimeout(previous.pressureTimer);
       this.clearDeadline(previous);
     }
+    const state: ReviewState = {
+      ...options,
+      authorId,
+      round: 0,
+      phase: "building",
+      ...(implicit ? { implicit: true } : {}),
+      ...(number === undefined ? {} : { pullRequest: number }),
+    };
     this.loops.set(authorId, {
-      state: {
-        ...options,
-        authorId,
-        round: 0,
-        phase: "building",
-        ...(number === undefined ? {} : { pullRequest: number }),
-      },
+      state,
       ...(number === undefined ? {} : { number }),
       currentId: authorId,
       afterSeq: 0,
       busy: false,
     });
     this.participants.set(authorId, authorId);
-    this.host.event?.(
-      this.loops.get(authorId)?.state ?? { ...options, authorId, round: 0, phase: "building" },
-      "review loop start",
-    );
+    this.host.event?.(state, "review loop start");
     this.host.changed();
   }
 
   isReviewer(id: string): boolean {
     const author = this.participants.get(id);
     return author !== undefined && author !== id;
+  }
+
+  acceptedReview(id: string): AcceptedReview | undefined {
+    return this.recordedReviewers.get(id);
   }
 
   verdictRecorded(id: string): boolean {
@@ -121,7 +125,9 @@ export class ReviewLoops {
     return this.finished(loop) ? false : undefined;
   }
 
-  restore(id: string, saved: ReviewState): void {
+  restore(id: string, saved: ReviewState, acceptedReview?: AcceptedReview): void {
+    if (acceptedReview?.reviewerId === id && saved.authorId !== id)
+      this.recordedReviewers.set(id, acceptedReview);
     const state: ReviewState = { ...saved, phase: "escalated", reason: "restored", waiting: false };
     this.participants.set(id, state.authorId);
     if (!this.loops.has(state.authorId)) {
@@ -547,8 +553,12 @@ export class ReviewLoops {
         await this.endParticipant(loop, fresh.seq, snapshot, checks);
         return;
       }
-      loop.state = { ...loop.state, lastVerdict: verdict };
-      this.recordedReviewers.add(loop.currentId);
+      loop.state = { ...loop.state, lastVerdict: verdict, lastVerdictRound: loop.state.round };
+      this.recordedReviewers.set(loop.currentId, {
+        reviewerId: loop.currentId,
+        seq: fresh.seq,
+        round: loop.state.round,
+      });
       if (verdict.verdict === "clean") {
         this.finish(loop);
         return;

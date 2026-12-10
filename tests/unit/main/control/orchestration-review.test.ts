@@ -13,9 +13,10 @@ import { join } from "node:path";
 import { ForgeTracking } from "../../../../src/main/control/forge-tracking";
 import type { ForgeWorktree } from "../../../../src/main/control/forge.d";
 
-it.each([false, true])(
-  "refuses a PR binding at a different commit before spawning (inherited=%s)",
-  async (inherited) => {
+it.each(["explicit", "inherited configured", "inherited implicit"])(
+  "refuses a PR binding at a different commit before spawning (%s)",
+  async (mode) => {
+    const inherited = mode !== "explicit";
     const directory = await mkdtemp(join(tmpdir(), "review-binding-"));
     const h = harness();
     let head = "a".repeat(40);
@@ -45,7 +46,10 @@ it.each([false, true])(
       const tree = await h.mutate("create_worktree", { branch: "unrelated-scratch-branch" });
       const binding = { pullRequest: 7, review: {} };
       if (inherited) {
-        const first = await h.mutate("launch", { worktreeId: tree.resultId, ...binding });
+        const first = await h.mutate("launch", {
+          worktreeId: tree.resultId,
+          ...(mode === "inherited implicit" ? { pullRequest: 7 } : binding),
+        });
         const id = first.resultId ?? "";
         h.exit(id);
         h.orchestration.removed(id);
@@ -123,11 +127,18 @@ it.each([
   }
 });
 
-function fixture(bypassDefaults = () => false) {
+function fixture(
+  bypassDefaults = () => false,
+  reviewAvailable?: (agent: string, path?: string) => Promise<boolean>,
+) {
   const snapshot = vi.fn<() => Promise<ReviewSnapshot>>(() =>
     Promise.resolve({ head: "head", digest: "initial" }),
   );
-  const h = harness({ reviewSnapshot: snapshot, bypassDefaults });
+  const h = harness({
+    reviewSnapshot: snapshot,
+    bypassDefaults,
+    ...(reviewAvailable ? { reviewAvailable } : {}),
+  });
   h.host.forge.read.mockReturnValue({
     number: 7,
     headSha: "head",
@@ -347,6 +358,10 @@ describe("orchestration review authority and reservations", () => {
     h.exit("child-2");
     await h.sync();
     expect(h.orchestration.reviews.view(id)).toMatchObject({ phase: "fixing" });
+    expect(await h.call("read_handoff", { id })).toMatchObject({
+      reviewPhase: "fixing",
+      reviewVerdict: { verdict: "findings", round: 1, findingsCount: 1 },
+    });
     expect(h.host.launch).toHaveBeenLastCalledWith(
       "parent",
       repo,
@@ -384,6 +399,42 @@ describe("orchestration review authority and reservations", () => {
       review: { verdict: "findings" },
       untrusted: true,
     });
+    const restored = fixture();
+    try {
+      await restored.orchestration.restoreWorktrees(
+        "parent",
+        h.orchestration.ownedWorktrees("parent"),
+      );
+      for (const [reviewerId, verdict, round] of [
+        ["child-2", "findings", 1],
+        ["child-3", "clean", 2],
+      ] as const) {
+        const participant = h.rows.get(reviewerId);
+        if (!participant) throw new Error("missing reviewer");
+        restored.rows.set(reviewerId, participant);
+        restored.orchestration.handoffs.restore(
+          reviewerId,
+          h.orchestration.handoffs.entries(reviewerId),
+        );
+        const review = h.orchestration.reviews.view(reviewerId);
+        const acceptedReview = h.orchestration.acceptedReview(reviewerId);
+        if (!review || !acceptedReview) throw new Error("missing accepted review");
+        expect(
+          await restored.orchestration.restoreChild("parent", {
+            ...participant,
+            review,
+            acceptedReview,
+          }),
+        ).toBe(true);
+        restored.orchestration.removed(reviewerId);
+        restored.rows.delete(reviewerId);
+        expect(await restored.call("read_handoff", { id: reviewerId })).toMatchObject({
+          reviewVerdict: { verdict, status: "accepted", round },
+        });
+      }
+    } finally {
+      restored.orchestration.disposeUnreadChildren();
+    }
     h.orchestration.disposeUnreadChildren();
   });
   it("waits when the configured limit is lowered, counts the reviewer and wakes when capacity is freed", async () => {
@@ -473,6 +524,9 @@ it("escalates a review loop when the reviewer has bypass defaults", async () => 
       phase: "escalated",
       reason: "bypass_default",
     });
+    const handoff = await h.call("read_handoff", { id: author });
+    expect(handoff).toMatchObject({ reviewPhase: "escalated", reviewReason: "bypass_default" });
+    expect(handoff).not.toHaveProperty("reviewVerdict");
   } finally {
     h.orchestration.disposeUnreadChildren();
   }
@@ -824,6 +878,77 @@ it.each(["author", "reviewer"])(
   },
 );
 
+it.each([
+  { binding: undefined, options: undefined, rounds: undefined },
+  { binding: undefined, options: { rounds: 0 }, rounds: undefined },
+  { binding: 7, options: { rounds: 0 }, rounds: undefined },
+  { binding: 7, options: undefined, rounds: 1 },
+  { binding: 7, options: { agent: "claude" }, rounds: 1 },
+  { binding: 7, options: { rounds: 4 }, rounds: 4 },
+])(
+  "applies launch review options for $binding and $options",
+  async ({ binding, options, rounds }) => {
+    const h = fixture();
+    try {
+      const tree = await h.mutate("create_worktree", { branch: "feature" });
+      const launch = await h.mutate("launch", {
+        worktreeId: tree.resultId,
+        agent: "claude",
+        prompt: "Fixture task",
+        ...(binding ? { pullRequest: binding } : {}),
+        ...(options ? { review: options } : {}),
+      });
+      const session = await h.call("session_state", { id: launch.resultId });
+      if (rounds === undefined) {
+        expect(session).not.toHaveProperty("review");
+        expect(h.host.launch.mock.calls.at(-1)?.[5]).toBe("Fixture task");
+      } else {
+        expect(session).toMatchObject({
+          review: { rounds, running: true, roundsRemaining: rounds },
+        });
+      }
+      expect(h.host.forge.bindPullRequest).toHaveBeenCalledTimes(binding ? 1 : 0);
+    } finally {
+      h.orchestration.disposeUnreadChildren();
+    }
+  },
+);
+
+it.each([
+  ["default missing", "claude"],
+  ["review unavailable", undefined],
+  ["SSH spike", undefined],
+  ["no room for the review brief", undefined],
+])("preserves v1 PR launch admission when %s", async (mode, reviewer) => {
+  const h = fixture(undefined, (agent) => {
+    if (mode === "SSH spike") return Promise.reject(new ControlError("remote_review_unsupported"));
+    return Promise.resolve(
+      mode === "no room for the review brief" || (mode === "default missing" && agent === "claude"),
+    );
+  });
+  h.host.defaultAgent.mockReturnValue("codex");
+  try {
+    const tree = await h.mutate("create_worktree", { branch: "feature" });
+    const prompt = mode === "no room for the review brief" ? "x".repeat(16384) : "Fixture task";
+    const request = { worktreeId: tree.resultId, agent: "claude", pullRequest: 7, prompt };
+    const launched = await h.mutate("launch", request);
+    expect(launched.status).toBe("succeeded");
+    const loop = h.orchestration.reviews.view(launched.resultId ?? "");
+    if (reviewer) expect(loop).toMatchObject({ agent: reviewer, rounds: 1 });
+    else {
+      expect(loop).toBeUndefined();
+      expect(h.host.launch.mock.calls.at(-1)?.[5]).toBe(prompt);
+    }
+    const explicitError = mode === "SSH spike" ? "remote_review_unsupported" : "invalid_request";
+    await expect(h.mutate("launch", { ...request, review: { rounds: 1 } })).rejects.toThrow(
+      explicitError,
+    );
+    expect(h.host.launch).toHaveBeenCalledTimes(1);
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
+});
+
 it("continues an owned checkout only after all prior rows are closed, retaining PR and review settings", async () => {
   const h = fixture();
   const tree = await h.mutate("create_worktree", { branch: "continue" });
@@ -857,6 +982,55 @@ it("continues an owned checkout only after all prior rows are closed, retaining 
   expect(saved).toMatchObject({ pullRequest: 7, review: { rounds: 2 } });
   h.orchestration.disposeUnreadChildren();
 });
+
+it.each(["unavailable saved reviewer", "oversized prompt"])(
+  "requires an explicit opt-out for a continuation with an %s",
+  async (reason) => {
+    const reviewAvailable = vi.fn((_agent: string) => Promise.resolve(true));
+    const h = fixture(undefined, reviewAvailable);
+    try {
+      const tree = await h.mutate("create_worktree", { branch: "continue" });
+      const review = { agent: "codex", rounds: 2 };
+      const author = await h.mutate("launch", {
+        worktreeId: tree.resultId,
+        agent: "claude",
+        pullRequest: 7,
+        review,
+      });
+      const id = author.resultId ?? "";
+      h.exit(id);
+      h.orchestration.removed(id);
+      h.rows.delete(id);
+      reviewAvailable.mockClear();
+      if (reason === "unavailable saved reviewer")
+        reviewAvailable.mockImplementation((agent) => Promise.resolve(agent === "claude"));
+      const prompt = reason === "oversized prompt" ? "x".repeat(16384) : "Continue the task";
+      const continuation = { worktreeId: tree.resultId, agent: "claude", prompt };
+
+      await expect(h.mutate("launch", continuation)).rejects.toThrow("invalid_request");
+      if (reason === "unavailable saved reviewer") {
+        expect(reviewAvailable).toHaveBeenCalledTimes(1);
+        expect(reviewAvailable).toHaveBeenCalledWith("codex", expect.any(String));
+      } else {
+        expect(reviewAvailable).not.toHaveBeenCalled();
+      }
+      expect(h.host.launch).toHaveBeenCalledTimes(1);
+
+      reviewAvailable.mockClear();
+      const optedOut = await h.mutate("launch", { ...continuation, review: { rounds: 0 } });
+      expect(optedOut.status).toBe("succeeded");
+      expect(reviewAvailable).not.toHaveBeenCalled();
+      expect(h.host.launch.mock.calls.at(-1)?.[5]).toBe(prompt);
+      expect(h.orchestration.reviews.view(optedOut.resultId ?? "")).toBeUndefined();
+      expect(h.orchestration.ownedWorktrees("parent")[0]).toMatchObject({
+        pullRequest: 7,
+        review,
+      });
+    } finally {
+      h.orchestration.disposeUnreadChildren();
+    }
+  },
+);
 
 it("refuses an unresolved explicit binding before spawning and preserves the worktree for retry", async () => {
   const h = fixture();
@@ -917,16 +1091,36 @@ it("runs one detached scoped review without changing the author's loop and dedup
 
 it("keeps retained verdict contents within the live owning parent's output authority", async () => {
   const h = fixture();
-  const id = await h.launch();
-  h.report(id);
+  const tree = await h.mutate("create_worktree", { branch: "feature" });
+  const launch = await h.mutate("launch", { worktreeId: tree.resultId, pullRequest: 7 });
+  const id = launch.resultId ?? "";
+  h.report(id, { verdict: "clean" });
+  const authorReport = await h.call("read_handoff", { id });
+  expect(authorReport).toMatchObject({ review: { verdict: "clean" } });
+  expect(authorReport).not.toHaveProperty("reviewVerdict");
   h.exit(id);
   await h.sync();
   const reviewerId = [...h.rows.keys()].find((child) => child !== id && child !== "parent") ?? "";
   h.report(reviewerId, { verdict: "clean" });
+  expect(await h.call("read_handoff", { id: reviewerId })).toMatchObject({
+    reviewVerdict: { verdict: "clean", status: "reported", round: 1, findingsCount: 0 },
+  });
+  expect(await h.call("read_handoff", { id })).not.toHaveProperty("reviewVerdict");
   h.exit(reviewerId);
   await h.sync();
   expect(await h.call("session_state", { id })).toHaveProperty("review.lastVerdict", {
     verdict: "clean",
+  });
+  expect(await h.call("read_handoff", { id })).toMatchObject({
+    reviewPhase: "clean",
+    reviewVerdict: {
+      verdict: "clean",
+      status: "accepted",
+      round: 1,
+      findingsCount: 0,
+      findings: [],
+    },
+    untrusted: true,
   });
   const listed = await h.call("sessions");
   expect(JSON.stringify(listed)).not.toContain("lastVerdict");
@@ -942,6 +1136,7 @@ it("keeps retained verdict contents within the live owning parent's output autho
   expect(await h.service.call(actor, request)).not.toHaveProperty("review.lastVerdict");
   h.orchestration.takeOver(id);
   expect(await h.call("session_state", { id })).not.toHaveProperty("review.lastVerdict");
+  await expect(h.call("read_handoff", { id })).rejects.toThrow("not_found");
   h.orchestration.disposeUnreadChildren();
 });
 
@@ -1315,7 +1510,7 @@ it("launches an explicitly detached reviewer without inheriting or accepting an 
       prompt: "Read-only review",
     };
     await expect(h.mutate("launch", { ...request, review: {} })).rejects.toThrow("invalid_request");
-    const launched = await h.mutate("launch", request);
+    const launched = await h.mutate("launch", { ...request, review: { rounds: 0 } });
     expect(h.host.launch.mock.calls.at(-1)?.[5]).toBe(request.prompt);
     expect(h.host.launch.mock.calls.at(-1)?.[6]).toMatchObject({ reviewer: true });
     expect(h.host.launch.mock.calls.at(-1)?.[6]?.loop).toBeUndefined();

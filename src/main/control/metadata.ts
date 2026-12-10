@@ -104,10 +104,22 @@ export class SessionMetadata {
   private row(row: WorkspaceTerminal, actor: Principal, contents = true) {
     const handoff = this.handoff(row);
     const savedReview = this.review(row);
-    const review = savedReview ? { ...savedReview } : undefined;
     const owned = contents && this.childContents(row, actor);
-    if (review && !owned) delete review.lastVerdict;
     const exitCode = owned && row.exited ? row.exitCode : undefined;
+    const review = savedReview
+      ? {
+          ...savedReview,
+          running: savedReview.phase !== "clean" && savedReview.phase !== "escalated",
+          roundsRemaining: 0,
+        }
+      : undefined;
+    if (review) {
+      if (review.running) review.roundsRemaining = review.rounds - review.round;
+      if (!owned) {
+        delete review.lastVerdict;
+        delete review.lastVerdictRound;
+      }
+    }
     const pr = pullRequest(this.forge(row));
     const { execution, current, reported } = sessionExecution(row);
     return {
