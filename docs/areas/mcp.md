@@ -116,7 +116,11 @@ the orchestrator, can call the read-only `manual` tool. No arguments returns
 section IDs, titles and one-line summaries. `section` selects an exact known ID
 (maximum 200 characters); unknown IDs return a validation error listing valid IDs.
 A short section fits in one reply. Longer sections continue between complete
-paragraphs, headings or list/table entries. Pass the returned `nextPage`
+paragraphs, headings or list/table entries. Oversized blocks continue at a line
+break or whitespace between words. Preformatted blocks retain their original
+newlines and indentation. The build rejects a single token longer than one
+page so every bundled section can be served without splitting a word.
+Pass the returned `nextPage`
 cursor as `page` with the same section until it is absent. The cursor is a
 zero-based safe integer within that section's page range in the current
 manual. Each page holds at most 4096 UTF-16 code units and the response

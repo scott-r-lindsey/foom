@@ -1,12 +1,8 @@
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  bundledManual,
-  Manual,
-  MANUAL_PAGE_SIZE,
-  ManualSectionError,
-} from "../../../../src/main/control/manual";
+import { bundledManual, Manual, ManualSectionError } from "../../../../src/main/control/manual";
+import { MANUAL_PAGE_SIZE, manualPages } from "../../../../src/shared/manual-pages";
 import { sectionIndex } from "../../../../src/manual/section-index";
 
 vi.mock("node:fs", async (original) => ({ ...(await original<object>()), readFileSync: vi.fn() }));
@@ -81,6 +77,65 @@ it("returns a whole section when it fits and otherwise continues between paragra
   ).toMatchObject({ text: "", page: 0 });
 });
 
+function readPages(manual: Manual, section: string): string[] {
+  const pages: string[] = [];
+  let page: number | undefined = 0;
+  do {
+    const result = manual.read({ section, page });
+    if (!("text" in result)) throw new Error("Expected a manual page");
+    expect(result.page).toBe(page);
+    expect(result.text.length).toBeGreaterThan(0);
+    expect(result.text.length).toBeLessThanOrEqual(MANUAL_PAGE_SIZE);
+    pages.push(result.text);
+    page = result.nextPage;
+  } while (page !== undefined);
+  return pages;
+}
+
+it("paginates a 5000-unit block and keeps short bundled sections available", () => {
+  const block = "word ".repeat(999) + "token";
+  const long = { id: "long", heading: "Long", paragraphs: [block] };
+  vi.mocked(readFileSync).mockReturnValue(JSON.stringify([long, ...index]));
+  const bundled = bundledManual();
+  expect(bundled.read({}).sections?.map(({ id }) => id)).toEqual(["long", "start"]);
+  expect(bundled.read({ section: "start" })).toMatchObject({
+    text: "Start\n\nFoom works offline.",
+  });
+  for (const manual of [bundled, new Manual([long])]) {
+    const pages = readPages(manual, "long");
+    expect(pages).toEqual(["word ".repeat(819), "word ".repeat(180) + "token"]);
+    expect(pages.join("")).toBe(block);
+  }
+});
+
+it("keeps the original line breaks and indentation through preformatted page splits", () => {
+  const lines = "  foom whoami --json\n    foom manual\n".repeat(160);
+  const block = `${lines}    foom <manual>\n  `;
+  const dom = new JSDOM(
+    `<main><section id="pre"><h2>Commands</h2><pre><code>${lines}<em>    foom &lt;manual&gt;</em>\n  </code></pre><p>End.</p></section></main>`,
+  );
+  const sections = sectionIndex(dom.window.document);
+  expect(sections[0]?.paragraphs).toEqual(["Commands", block, "End."]);
+  const pages = readPages(new Manual(sections), "pre");
+  expect(pages.length).toBeGreaterThan(2);
+  expect(pages[1]?.startsWith("  foom")).toBe(true);
+  expect(pages[1]).toMatch(/\n$/u);
+  expect(pages.join("")).toBe(`Commands\n\n${block}\n\nEnd.`);
+  dom.window.close();
+});
+
+it("rejects a token that cannot fit and preserves the longest valid token", () => {
+  const token = "🚀".repeat(MANUAL_PAGE_SIZE / 2);
+  expect(manualPages([token, "end"])).toEqual([token, "\n\nend"]);
+  expect(manualPages([`prefix\n${token}x end`])).toBeUndefined();
+  const manual = new Manual([
+    { id: "invalid", heading: "Invalid", paragraphs: [token + "x"] },
+    ...index,
+  ]);
+  expect(() => manual.read({ section: "invalid" })).toThrow("unavailable");
+  expect(manual.read({ section: "start" })).toMatchObject({ text: "Start\n\nFoom works offline." });
+});
+
 it("uses exactly the search extractor's index and the fixed native bundle path", () => {
   const document = new JSDOM(
     '<main><section id="one"><h2>One</h2><p>First section.</p></section><section id="two"><h2>Two</h2><p>Second section.</p></section></main>',
@@ -111,11 +166,8 @@ it.each([
   [{ id: "x", heading: 3, paragraphs: ["T"] }],
   [{ id: "x", heading: "H".repeat(201), paragraphs: ["T"] }],
   [{ id: "x", heading: "H", paragraphs: 3 }],
-  [
-    { id: "x", heading: "H", paragraphs: ["T".repeat(MANUAL_PAGE_SIZE)] },
-    { id: "x", heading: "H", paragraphs: [8] },
-    { id: "x", heading: "H", paragraphs: Array(257).fill("T".repeat(MANUAL_PAGE_SIZE - 2)) },
-  ],
+  [{ id: "x", heading: "H", paragraphs: [8] }],
+  [{ id: "x", heading: "H", paragraphs: Array(257).fill("T".repeat(MANUAL_PAGE_SIZE - 2)) }],
 ])("refuses an invalid bundled index", (index) => {
   vi.mocked(readFileSync).mockReturnValue(JSON.stringify(index));
   expect(bundledManual).toThrow("unavailable");
@@ -124,7 +176,7 @@ it.each([
 it("publishes the complete bundled orchestrator playbook through paginated manual reads", async () => {
   const fs = await vi.importActual<{ readFileSync: typeof readFileSync }>("node:fs");
   const dom = new JSDOM(fs.readFileSync("src/manual/manual.html", "utf8"));
-  expect(dom.window.document.querySelectorAll("main > section")).toHaveLength(15);
+  expect(dom.window.document.querySelectorAll("main > section")).toHaveLength(16);
   expect(dom.window.document.querySelectorAll("section section")).toHaveLength(0);
   const sections = sectionIndex(dom.window.document);
   vi.mocked(readFileSync).mockReturnValue(JSON.stringify(sections));

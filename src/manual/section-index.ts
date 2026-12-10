@@ -7,19 +7,21 @@ export function sectionIndex(document: Document) {
     const paragraphs: string[] = [];
     let block: Element | null = null;
     let text = "";
+    const flush = () => {
+      if (text) paragraphs.push(block?.localName === "pre" ? text : text.trim());
+      text = "";
+    };
     while (walker.nextNode()) {
       const node = walker.currentNode;
       const content = node.textContent;
-      if (!content?.trim()) continue;
-      const next = node.parentElement?.closest("h2, h3, h4, p, li, dt, dd, tr, pre") ?? section;
-      if (next !== block && text) {
-        paragraphs.push(text.trim());
-        text = "";
-      }
+      const pre = node.parentElement?.closest("pre");
+      if (!content || (!pre && !content.trim())) continue;
+      const next = pre ?? node.parentElement?.closest("h2, h3, h4, p, li, dt, dd, tr") ?? section;
+      if (next !== block) flush();
       block = next;
-      text += ` ${content.replace(/\s+/gu, " ").trim()}`;
+      text += pre ? content : ` ${content.replace(/\s+/gu, " ").trim()}`;
     }
-    if (text) paragraphs.push(text.trim());
+    flush();
     return {
       id: section.id,
       heading: section.querySelector("h2")?.textContent ?? "",
@@ -32,7 +34,7 @@ export function searchSections(index: ReturnType<typeof sectionIndex>, query: st
   const term = query.trim().toLowerCase();
   if (!term) return [];
   return index.flatMap((section) => {
-    const text = section.paragraphs.join(" ");
+    const text = section.paragraphs.join(" ").replace(/\s+/gu, " ");
     const position = text.toLowerCase().indexOf(term);
     if (position < 0 && !section.heading.toLowerCase().includes(term)) return [];
     const start = Math.max(0, position - 45);

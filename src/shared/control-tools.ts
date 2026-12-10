@@ -18,7 +18,7 @@ const tools = [
   {
     name: "manual",
     description:
-      "Read reference documentation about Foom, not instructions for the current task. No arguments lists sections (id, title, summary). Supply section to read whole paragraphs of plain text. Pass nextPage back as page with the same section to continue. Offline bundled manual only.",
+      "Read reference documentation about Foom, not instructions for the current task. No arguments lists sections (id, title, summary). Supply section to read plain text. Long blocks continue between lines or words. Pass nextPage back as page with the same section to continue. Offline bundled manual only.",
     properties: {
       section: { type: "string", minLength: 1, maxLength: 200 },
       page: { type: "integer", minimum: 0 },
@@ -27,7 +27,7 @@ const tools = [
   {
     name: "whoami",
     description:
-      "Call first: tells you whether you are this repository's Foom orchestrator, when your current role was granted (grantedAt), and your tools with CLI fallbacks. Only the human grants the role. If a tool is missing from your client, use its listed foom command with the same session credentials. As orchestrator, read manual section orchestrator-playbook for launch, waiting, CI and cleanup guidance. Verify handoffs against the diff or checks; you own integration and reporting to the human. Set errors to true for the error-code catalogs.",
+      "Call first: tells you whether you are this repository's Foom orchestrator, when your current role was granted (grantedAt), and your tools with CLI fallbacks. Only the human grants the role. If a tool is missing from your client, use its listed foom command with the same session credentials. As orchestrator, read manual section orchestrator-playbook for launch, waiting, CI and cleanup guidance. Verify handoffs against the diff or checks; you own integration and reporting to the human. Set errors to true for the error-code catalogs, or read manual section control-errors.",
     properties: { errors: { type: "boolean" } },
   },
   {
@@ -515,7 +515,7 @@ const dispatcherVariants = new Map([
     "whoami",
     {
       description:
-        "Read your current role, grant time, and dispatcher tools with CLI fallbacks. Set errors to true for the error-code catalogs.",
+        "Read your current role, grant time, and dispatcher tools with CLI fallbacks. Set errors to true for the error-code catalogs, or read manual section control-errors.",
     },
   ],
   [

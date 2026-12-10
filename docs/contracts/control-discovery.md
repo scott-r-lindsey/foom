@@ -27,8 +27,12 @@ Default `whoami` omits the launch and removal error catalogs. Request
 `foom whoami --errors` to retrieve `launchReasons` and `removalReasons`.
 `errors` is an optional boolean. Launch diagnostic negotiation still applies.
 Registered-host orchestrators can use the same opt-in with their sanitized
-identity. Restricted remote children continue to receive their opaque alias,
-role and capability names.
+identity on current helpers. Compatible older daemons can stay active while busy
+and accept an empty `whoami` argument object. For the catalogs, use
+`manual({section: "control-errors"})` or `foom manual --section control-errors`
+and pass back any continuation. The section uses the hub's fixed launch and
+removal catalogs. Restricted remote children receive an opaque alias, role and
+capability names.
 
 `whoami.guidance` returns short orientation for the current role, including the
 handoff rule for children. Call it after a grant, revoke, resume or context

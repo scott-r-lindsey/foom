@@ -1,4 +1,8 @@
-import { object } from "../../../../src/shared/control-validation";
+import { ControlService } from "../../../../src/main/control/service";
+import * as manual from "../../../../src/main/control/manual";
+import { Operations } from "../../../../src/main/control/operations";
+import { remoteOrchestratorControl } from "../../../../src/main/control/remote-control";
+import { exact, object } from "../../../../src/shared/control-validation";
 import { CHILD_GUIDANCE } from "../../../../src/shared/control-guidance";
 import { Readable, PassThrough, Writable } from "node:stream";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -230,6 +234,81 @@ test("remote orchestrator CLI forwards discovery opt-ins", async () => {
     method: "whoami",
     params: { errors: true },
   });
+});
+
+test("a legacy endpoint can read the hub catalog and request host observations with generic call", async () => {
+  vi.spyOn(manual, "bundledManual").mockReturnValue(
+    new manual.Manual([
+      {
+        id: "control-errors",
+        heading: "Control error codes",
+        paragraphs: [
+          "Control error codes",
+          "host_busy",
+          "The host is busy.",
+          "git_failed",
+          "Git could not complete worktree removal.",
+        ],
+      },
+    ]),
+  );
+  const service = new ControlService(
+    new Operations(
+      () => Promise.resolve(),
+      () => {},
+    ),
+    () => [
+      {
+        id: "child",
+        repository: root,
+        worktree: root,
+        branch: "main",
+        agent: "claude",
+        kind: "agent",
+        attention: "evaluator",
+        state: null,
+      },
+    ],
+    { call: vi.fn(), hosts: () => Promise.resolve([{ host: "worker" }]) },
+  );
+  const grant = service.prepare(root, root, "orchestrator");
+  grant.bind("parent");
+  const actor = service.authenticate(grant.env["FOOM_CONTROL_TOKEN"] ?? "");
+  const relay = vi.fn(remoteOrchestratorControl(service, () => actor));
+  vi.mocked(endpointRequest).mockImplementation(async (_path, request) => {
+    const args = object(request);
+    const method = String(args["method"]);
+    const params = object(args["params"]);
+    // Older daemons validate whoami as an empty object before forwarding it.
+    if (method === "whoami") exact(params, []);
+    if (method === "manual") exact(params, ["section", "page"]);
+    return relay(method, params);
+  });
+
+  try {
+    await expect(remoteCli(["call", "whoami", "--params", '{"errors":true}'])).rejects.toThrow(
+      "invalid_request",
+    );
+    expect(relay).not.toHaveBeenCalledWith("whoami", { errors: true });
+    expect(await remoteCli(["manual", "--section", "control-errors", "--json"])).toMatchObject({
+      id: "control-errors",
+      text: "Control error codes\n\nhost_busy\n\nThe host is busy.\n\ngit_failed\n\nGit could not complete worktree removal.",
+    });
+    expect(
+      await remoteCli([
+        "call",
+        "session_state",
+        "--params",
+        '{"id":"child","includeHosts":true}',
+        "--json",
+      ]),
+    ).toMatchObject({
+      id: "child",
+      hosts: [{ host: "worker" }],
+    });
+  } finally {
+    service.close();
+  }
 });
 
 test("CLI attention forwards the bounded wait only for a remote orchestrator", async () => {

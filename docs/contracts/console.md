@@ -16,7 +16,11 @@ Online commands are `whoami [--errors]`, `sessions [--limit N] [--cursor ID] [--
 passing the returned `nextPage` as `--page` with the same section.
 `--errors` requests the error-code catalogs. `--include-hosts` requests cached host
 observations for orchestrators. Registered-host orchestrators have these options
-in their launch helper as well. Orchestrators also have the commands below; each maps
+in current launch helpers. With an older compatible registered-host helper,
+use `foom manual --section control-errors` for the catalogs and
+`foom call session_state --params '{"id":"ID","includeHosts":true}' --json`
+for session state with host observations. Fleet inventory is also available via
+`foom call sessions --params '{}' --json`. Orchestrators also have the commands below. Each maps
 to the same control API used by MCP. Main's existing API decides authorization; ordinary
 agents and human CLI grants cannot query orchestration operations. Responses use
 stable `{result}` / `{error}` envelopes; `--json` also makes offline output JSON.
