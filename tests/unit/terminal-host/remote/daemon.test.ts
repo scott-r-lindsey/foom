@@ -798,17 +798,17 @@ test.skipIf(process.platform === "win32")(
 test.skipIf(process.platform === "win32").each([
   {
     lines: ["last screen", "password=fixture-secret"],
-    expected: "last screen\n[REDACTED CREDENTIAL]",
+    retained: true,
   },
-  { lines: ["x".repeat(131_073)], expected: undefined },
+  { lines: ["x".repeat(131_073)], retained: false },
 ])(
   "recovers a disconnected child's bounded, profile-scoped exit tail",
-  async ({ lines, expected }) => {
+  async ({ lines, retained }) => {
     await start();
     const c = await client();
     const id = "disconnected-child";
     const profile = "f".repeat(32);
-    c.send({ type: "hello", build });
+    c.send({ type: "hello", build, rawExitTail: 1 });
     await c.wait(1);
     c.send({
       type: "agent-open",
@@ -834,7 +834,7 @@ test.skipIf(process.platform === "win32").each([
     const base = { type: "open-result", id, request: 1, state: "exited", code: 24 };
     const reuse = async (owner: string, optIn: boolean) => {
       const retry = await client();
-      retry.send({ type: "hello", build, ...(optIn ? { exitTail: 1 } : {}) });
+      retry.send({ type: "hello", build, ...(optIn ? { rawExitTail: 1 } : { exitTail: 1 }) });
       await retry.wait(1);
       retry.send({
         type: "open",
@@ -849,9 +849,7 @@ test.skipIf(process.platform === "win32").each([
     };
     const matching = await reuse(profile, true);
     await matching.wait(2);
-    expect(matching.messages[1]).toEqual(
-      expected === undefined ? base : { ...base, exitTail: expected },
-    );
+    expect(matching.messages[1]).toEqual(retained ? { ...base, rawExitTail: lines } : base);
     expect(mock.tail).toHaveBeenCalledExactlyOnceWith(id, 80);
     expect(mock.tail.mock.invocationCallOrder[0]).toBeLessThan(
       mock.kill.mock.invocationCallOrder[0] ?? 0,

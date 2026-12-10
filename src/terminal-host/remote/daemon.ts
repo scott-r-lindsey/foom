@@ -1,4 +1,4 @@
-import { MAX_TERMINAL_TAIL_LENGTH, redactTail } from "../../shared/terminal-tail";
+import { isBoundedRawTail, RECOVERED_TAIL_LINES } from "../../shared/terminal-tail";
 import { matchesArguments } from "../../shared/agent-argument-matchers";
 import {
   applyPermissionArguments,
@@ -84,7 +84,7 @@ export function remoteShell(shell = process.env["SHELL"], accountShell = () => u
 }
 
 type Expiry = { timer?: ReturnType<typeof setTimeout>; expired?: boolean };
-type Tombstone = { code: number; expiry: Expiry; profile?: string; exitTail?: string };
+type Tombstone = { code: number; expiry: Expiry; profile?: string; rawExitTail?: string[] };
 type Session = {
   admission?: { pressure: HostPressure; release(): void };
   generation: string;
@@ -271,9 +271,9 @@ export function serveHost(
       } finally {
         try {
           const code = session.exited;
-          // The stop acknowledgement follows final parser output. Redact before
-          // discarding the PTY, so an outage cannot erase an owned child's screen.
-          let exitTail: string | undefined;
+          // Capture the original lines after the parser drains. Only main has
+          // the literal secrets needed to redact in the same order as a live tail.
+          let rawExitTail: string[] | undefined;
           if (
             rememberExit &&
             !shuttingDown &&
@@ -282,8 +282,8 @@ export function serveHost(
             !session.human
           ) {
             try {
-              const tail = redactTail(await manager.tail(id, 80));
-              if (tail.length <= MAX_TERMINAL_TAIL_LENGTH) exitTail = tail;
+              const tail = await manager.tail(id, RECOVERED_TAIL_LINES);
+              if (isBoundedRawTail(tail)) rawExitTail = tail;
             } catch {
               // A missing or oversized screen still leaves a definitive exit code.
             }
@@ -302,7 +302,7 @@ export function serveHost(
                 code,
                 expiry,
                 ...(session.profile ? { profile: session.profile } : {}),
-                ...(exitTail === undefined ? {} : { exitTail }),
+                ...(rawExitTail === undefined ? {} : { rawExitTail }),
               });
             // Map insertion order is exit/disposal order; reads never renew it.
             for (const [oldId, old] of tombstones) {
@@ -386,7 +386,7 @@ export function serveHost(
     const frames = new RemoteFrames();
     let negotiated = false;
     let permissionMetadata = false;
-    let exitTails = false;
+    let rawExitTails = false;
     let id: string | undefined;
     let prepared:
       | {
@@ -462,7 +462,7 @@ export function serveHost(
         }
         negotiated = true;
         permissionMetadata = message.inventoryPermissions === 1;
-        exitTails = message.exitTail === 1;
+        rawExitTails = message.rawExitTail === 1;
         if (message.agentWaitCancel === 1) waitCancellationSockets.add(socket);
         await send(socket, {
           type: "hello",
@@ -750,7 +750,7 @@ export function serveHost(
         let session = sessions.get(id);
         if (session && session.profile !== message.profile) throw new Error("Profile mismatch");
         const recoverExitTail =
-          exitTails && message.type === "open" && message.reattach && !message.human;
+          rawExitTails && message.type === "open" && message.reattach && !message.human;
         if (
           recoverExitTail &&
           session?.ownedChild &&
@@ -778,8 +778,8 @@ export function serveHost(
             request: message.request,
             state: "exited",
             code: tombstone.code,
-            ...(recoverExitTail && tombstone.exitTail !== undefined
-              ? { exitTail: tombstone.exitTail }
+            ...(recoverExitTail && tombstone.rawExitTail !== undefined
+              ? { rawExitTail: tombstone.rawExitTail }
               : {}),
           });
           return;
@@ -795,7 +795,8 @@ export function serveHost(
           };
           const owned = session;
           if (message.type === "agent-open") {
-            if (message.spec.orchestratorOrigin === undefined) owned.ownedChild = true;
+            if (rawExitTails && message.spec.orchestratorOrigin === undefined)
+              owned.ownedChild = true;
             if (removingWorktrees.has(message.spec.worktree))
               throw new Error("Worktree is being removed");
             if (operations.size >= MAX_PENDING_CONNECTIONS) throw new Error("Preparation limit");

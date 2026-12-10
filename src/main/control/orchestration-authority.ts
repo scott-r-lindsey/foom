@@ -31,6 +31,7 @@ import type {
   ParentIdentity,
   OrchestrationHost,
 } from "./orchestration.d";
+import { RECOVERED_TAIL_LINES } from "../../shared/terminal-tail";
 import { prepareTail } from "../evaluator/terminal-tail";
 import { WORKTREE_LIMIT } from "./orchestration-limits";
 
@@ -762,7 +763,7 @@ export class OrchestrationAuthority {
   protected async readChildTail(id: string): Promise<ChildTail | undefined> {
     try {
       // Redact before line and byte truncation; oversize input fails closed.
-      return bounded(prepareTail(await this.host.tail(id, 80)).split("\n"));
+      return bounded(prepareTail(await this.host.tail(id, RECOVERED_TAIL_LINES)).split("\n"));
     } catch {
       return undefined;
     }

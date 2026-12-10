@@ -1,4 +1,4 @@
-import { MAX_TERMINAL_TAIL_LENGTH } from "./terminal-tail";
+import { isBoundedRawTail } from "./terminal-tail";
 import { agentPermissionLevel } from "./agent-permission-arguments";
 import { hostPressure } from "./host-pressure";
 import { recipeLaunch } from "./registered-host-recipes";
@@ -44,7 +44,7 @@ function hello(value: object): boolean {
     (!("controlLaunchRefusals" in value) || value.controlLaunchRefusals === 2) &&
     (!("controlLaunchRefusalReceipts" in value) || value.controlLaunchRefusalReceipts === 1) &&
     (!("agentWaitCancel" in value) || value.agentWaitCancel === 1) &&
-    (!("exitTail" in value) || value.exitTail === 1) &&
+    (!("rawExitTail" in value) || value.rawExitTail === 1) &&
     (!("startupTheme" in value) || value.startupTheme === 1) &&
     (!("terminalCursor" in value) || value.terminalCursor === 1) &&
     (!("originTrust" in value) || value.originTrust === 1) &&
@@ -351,11 +351,8 @@ export function remoteResponse(value: unknown): value is RemoteResponse {
       hostResponse({ type: "error", id: value.id, request: value.request }) &&
       "state" in value &&
       (!("imageOwner" in value) || (value.state === "live" && imageNonce(value.imageOwner))) &&
-      (!("exitTail" in value) ||
-        (value.state === "exited" &&
-          typeof value.exitTail === "string" &&
-          value.exitTail.length <= MAX_TERMINAL_TAIL_LENGTH &&
-          value.exitTail.split("\n").length <= 40)) &&
+      (!("rawExitTail" in value) ||
+        (value.state === "exited" && isBoundedRawTail(value.rawExitTail))) &&
       (((value.state === "live" || value.state === "gone") && !("code" in value)) ||
         (value.state === "exited" &&
           "code" in value &&

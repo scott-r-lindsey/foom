@@ -59,7 +59,7 @@ type HostDiagnostics = Partial<Pick<HostExitDiagnostic, "cause" | "snapshot">> &
 type Session = {
   alive: boolean;
   available: boolean;
-  exitTail?: string;
+  rawExitTail?: string[];
   settingsRecipe: boolean;
   removal?: Promise<void>;
   view?: string;
@@ -296,8 +296,8 @@ export class TerminalHostClient {
           ...(message.cursorBlink === undefined ? [] : [message.cursorBlink]),
         );
     } else if (message.type === "exit") {
-      if (session && child instanceof RemoteTransport && child.exitTail !== undefined)
-        session.exitTail = child.exitTail;
+      if (session && child instanceof RemoteTransport && child.rawExitTail !== undefined)
+        session.rawExitTail = child.rawExitTail;
       if (!session?.alive) return;
       session.alive = false;
       this.onExit(message.id, message.code);
@@ -626,14 +626,14 @@ export class TerminalHostClient {
       throw new Error("Missing terminal title");
     return { lines: result.lines, title: result.title, cols: result.cols, rows: result.rows };
   }
-  async tail(id: string, lines: number): Promise<string[]> {
+  async tail(id: string, lines: number, { recover = false } = {}): Promise<string[]> {
     const remote = this.remotes.get(id);
-    if (remote) return remote.tail(id, lines);
+    if (remote) return remote.tail(id, lines, { recover });
     const session = this.sessions.get(id);
-    if (session?.exitTail !== undefined) {
+    if (recover && session?.rawExitTail !== undefined) {
       if (!Number.isSafeInteger(lines) || lines < 1 || lines > 10000)
         throw new Error("Invalid tail length");
-      return session.exitTail.split("\n").slice(-lines);
+      return session.rawExitTail.slice(-lines);
     }
     if (!session?.available || !this.child) throw new Error("Terminal host unavailable");
     return (await this.request({ type: "tail", id, lines })).lines;

@@ -258,16 +258,31 @@ test("agent failures are a fixed enum and cleanup requests cannot carry commands
     expect(remoteResponse(value)).toBe(false);
 });
 
-test("negotiates a bounded exit tail on an exited open reply only", () => {
+test("negotiates bounded original screen lines on an exited open reply only", () => {
   const reply = { type: "open-result", id: "one", request: 1, state: "exited", code: 7 };
-  expect(remoteRequest({ type: "hello", build: "a".repeat(64), exitTail: 1 })).toBe(true);
-  expect(remoteRequest({ type: "hello", build: "a".repeat(64), exitTail: true })).toBe(false);
-  expect(remoteResponse({ ...reply, exitTail: "last screen" })).toBe(true);
-  expect(remoteResponse({ ...reply, exitTail: [] })).toBe(false);
-  expect(remoteResponse({ ...reply, exitTail: "x".repeat(131_073) })).toBe(false);
-  expect(remoteResponse({ ...reply, exitTail: "x\n".repeat(40) })).toBe(false);
+  expect(remoteRequest({ type: "hello", build: "a".repeat(64), rawExitTail: 1 })).toBe(true);
+  expect(remoteRequest({ type: "hello", build: "a".repeat(64), rawExitTail: true })).toBe(false);
+  expect(remoteResponse({ ...reply, rawExitTail: ["line with embedded\ncontent", "last"] })).toBe(
+    true,
+  );
+  expect(remoteResponse({ ...reply, rawExitTail: [] })).toBe(true);
+  expect(remoteResponse({ ...reply, rawExitTail: "last screen" })).toBe(false);
+  expect(remoteResponse({ ...reply, rawExitTail: [1] })).toBe(false);
+  expect(remoteResponse({ ...reply, rawExitTail: ["x".repeat(131_072), ""] })).toBe(false);
+  expect(remoteResponse({ ...reply, rawExitTail: Array.from({ length: 80 }, () => "") })).toBe(
+    true,
+  );
+  expect(remoteResponse({ ...reply, rawExitTail: Array.from({ length: 81 }, () => "") })).toBe(
+    false,
+  );
   expect(
-    remoteResponse({ type: "open-result", id: "one", request: 1, state: "live", exitTail: "x" }),
+    remoteResponse({
+      type: "open-result",
+      id: "one",
+      request: 1,
+      state: "live",
+      rawExitTail: ["x"],
+    }),
   ).toBe(false);
 });
 

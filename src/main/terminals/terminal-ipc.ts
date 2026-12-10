@@ -684,7 +684,7 @@ export function attachTerminal(
       manager.setTheme(choice);
     },
     stop: (id: string) => manager.stop(id),
-    tail: (id: string, lines: number) => manager.tail(id, lines),
+    tail: (id: string, lines: number) => manager.tail(id, lines, { recover: true }),
     screen: async (id: string) => {
       if (!owned.has(id)) throw new Error("Unknown terminal");
       return manager.screen(id);

@@ -943,7 +943,7 @@ async function remoteStarted(hello?: Parameters<typeof remoteAgent>[5]) {
 
 test("a disconnected child delivers its final tail before the exit notification", async () => {
   await remoteStarted();
-  expect(child.messages).toContainEqual(expect.objectContaining({ type: "hello", exitTail: 1 }));
+  expect(child.messages).toContainEqual(expect.objectContaining({ type: "hello", rawExitTail: 1 }));
   child.emit("close");
   child = new Child();
   mock.spawn.mockReturnValue(child);
@@ -951,7 +951,7 @@ test("a disconnected child delivers its final tail before the exit notification"
   child.greet();
   const observed = vi.fn();
   transport.on("message", (message: unknown) => {
-    observed(message, transport.exitTail);
+    observed(message, transport.rawExitTail);
   });
   child.message({
     type: "open-result",
@@ -959,13 +959,32 @@ test("a disconnected child delivers its final tail before the exit notification"
     request: requestOf(child, "open"),
     state: "exited",
     code: 24,
-    exitTail: "final screen",
+    rawExitTail: ["final screen"],
   });
-  expect(observed).toHaveBeenCalledExactlyOnceWith(
-    { type: "exit", id: "one", code: 24 },
+  expect(observed).toHaveBeenCalledExactlyOnceWith({ type: "exit", id: "one", code: 24 }, [
     "final screen",
-  );
+  ]);
   expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+});
+
+test("ignores a previously redacted exit reply from an older daemon", async () => {
+  await remoteStarted();
+  child.emit("close");
+  child = new Child();
+  mock.spawn.mockReturnValue(child);
+  await vi.advanceTimersByTimeAsync(1000);
+  child.greet();
+  const legacyReply = {
+    type: "open-result",
+    id: "one",
+    request: requestOf(child, "open"),
+    state: "exited",
+    code: 24,
+    exitTail: "partially redacted text",
+  } as const;
+  child.message(legacyReply);
+  expect(events.at(-1)).toEqual({ type: "exit", id: "one", code: 24 });
+  expect(transport.rawExitTail).toBeUndefined();
 });
 
 // The agent-reply/orchestrator-error decoder branches from origin/main (2b280628).

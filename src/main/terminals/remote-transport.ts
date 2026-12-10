@@ -119,7 +119,7 @@ export class RemoteTransport extends EventEmitter {
   managementFailure: HostFailure = "unreachable";
   private artifactUnavailable = false;
   launchFailure: LaunchFailure | ReviewChecksPending | undefined;
-  exitTail: string | undefined;
+  rawExitTail: string[] | undefined;
 
   /** Only local metadata or artifact validation may select this trusted reason. */
   get failureReason(): "remote-host-unavailable" | undefined {
@@ -529,7 +529,7 @@ export class RemoteTransport extends EventEmitter {
               inventoryPermissions: 1,
               agentWaitCancel: 1,
               ...(this.target.agent && !this.target.agent.spec.orchestratorOrigin
-                ? { exitTail: 1 }
+                ? { rawExitTail: 1 }
                 : {}),
             });
             bytes = header;
@@ -880,7 +880,7 @@ export class RemoteTransport extends EventEmitter {
                   this.target.agent &&
                   !this.target.agent.spec.orchestratorOrigin
                 )
-                  this.exitTail = value.exitTail;
+                  this.rawExitTail = value.rawExitTail;
                 this.kill();
                 this.emit("message", {
                   type: "exit",

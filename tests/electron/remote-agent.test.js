@@ -47,6 +47,17 @@ test("a local orchestrator launches and resumes a remote child with private hook
   const repo = path.join(root, "app");
   const home = path.join(root, "home");
   const remoteRepo = path.join(root, "remote-repo");
+  const literalSecrets = [
+    "literal-prefix Bearer fixture-credential",
+    "other-prefix password=fixture-other",
+  ];
+  const parityScreen =
+    [
+      "PARITY_FINAL_SCREEN",
+      ...literalSecrets,
+      "Bearer fixture-unconfigured",
+      "password=fixture-secret",
+    ].join("\r\n") + "\r\n";
   const remoteTree = path.join(root, "remote-tree");
   for (const dir of [bin, remoteBin, repo, home, remoteRepo, remoteTree])
     await mkdir(dir, { mode: 0o700 });
@@ -74,7 +85,10 @@ test("a local orchestrator launches and resumes a remote child with private hook
     FAKE_ORCHESTRATED_CLAUDE.replace(
       'process.stdout.write("FOOM_AGENT_READY',
       `if (args.some((arg) => arg.includes("EXIT_BEFORE_HANDOFF"))) {
-  process.stdout.write("LOCAL_FINAL_SCREEN\\r\\npassword=fixture-secret\\r\\n", () => process.exit(23));
+  process.stdin.setRawMode(true);
+  process.stdin.on("data", (bytes) => { if (bytes.toString() === "y") process.exit(23); });
+  process.stdin.resume();
+  process.stdout.write(${JSON.stringify(parityScreen)});
   return;
 }
 process.stdout.write("FOOM_AGENT_READY`,
@@ -156,7 +170,7 @@ if (args.some((arg) => arg.includes('EXIT_BEFORE_HANDOFF'))) {
   function finish() {
     if (!fs.existsSync(release)) return;
     watcher.close();
-    process.stdout.write('REMOTE_FINAL_SCREEN\\r\\npassword=fixture-secret\\r\\n', () => process.exit(24));
+    process.stdout.write(${JSON.stringify(parityScreen)}, () => process.exit(24));
   }
   return;
 }
@@ -431,6 +445,15 @@ else {
     const { settings } = await window.desktop.setupState();
     await window.desktop.saveSetup({ agents: { ...settings.agents, claude: true } });
   });
+  // Register fixture literals in the hub's production redaction registry.
+  await app.evaluate(
+    (_electron, { modulePath, secrets }) => {
+      const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+      load(modulePath).addTailSecrets(secrets);
+    },
+    { modulePath: path.resolve("build/main/evaluator/terminal-tail.js"), secrets: literalSecrets },
+  );
+  let liveTail;
   for (const [kind, worktreeId, exitCode] of [
     ["LOCAL", localTree.resultId, 23],
     ["REMOTE", tree.resultId, 24],
@@ -460,15 +483,32 @@ else {
         await rm(slowCloseReached, { force: true });
       }
     }
+    if (kind === "LOCAL") {
+      await expect
+        .poll(() => page.evaluate(async (id) => (await window.desktop.tail(id, 80)).join("\n"), id))
+        .toContain("PARITY_FINAL_SCREEN");
+      assert.notEqual((await call("session_state", { id })).state, "exited");
+      liveTail = await call("tail", { id });
+      assert.deepEqual(liveTail.lines, [
+        "PARITY_FINAL_SCREEN",
+        "[REDACTED SECRET]",
+        "[REDACTED SECRET]",
+        "Bearer [REDACTED]",
+        "[REDACTED CREDENTIAL]",
+      ]);
+      await settle("send_keys", { id, keys: ["y"], idempotencyKey: "finish-live-parity" });
+    }
     await expect.poll(async () => (await call("session_state", { id })).exitCode).toBe(exitCode);
     const state = await call("session_state", { id });
     assert.equal(state.state, "exited");
     assert.equal(state.handoff, undefined);
-    const tail = await call("tail", { id });
-    assert.equal(tail.untrusted, true);
-    assert.ok(tail.lines.includes(`${kind}_FINAL_SCREEN`));
-    assert.ok(tail.lines.includes("[REDACTED CREDENTIAL]"));
-    assert.doesNotMatch(tail.lines.join("\n"), /fixture-secret/);
+    if (kind === "REMOTE") {
+      const tail = await call("tail", { id });
+      assert.equal(tail.untrusted, true);
+      assert.deepEqual(tail.lines, liveTail.lines);
+      assert.equal(tail.truncated, liveTail.truncated);
+      await assert.rejects(page.evaluate((id) => window.desktop.tail(id, 80), id));
+    }
     await settle("close", { id, idempotencyKey: `close-early-${kind}` });
     assert.equal((await request("tail", { id })).status, 404);
   }

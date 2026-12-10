@@ -62,7 +62,7 @@ class Child extends EventEmitter {
   postMessage = vi.fn<(message: HostRequest | "shutdown") => void>();
   kill = vi.fn();
   pid = 123;
-  exitTail?: string;
+  rawExitTail?: string[];
   stderr = new EventEmitter();
   data(id: string, data: string, view?: string, cursorBlink?: boolean) {
     const attachment = this.postMessage.mock.calls
@@ -860,14 +860,17 @@ test("a recovered tail stays readable after remote transport cleanup, without an
     remote: { host: "fixture", artifact: "/fixture/foom-host" },
   });
   remote.emit("message", { type: "exit", id, code: 24 });
-  remote.exitTail = "earlier line\nfinal screen";
+  remote.rawExitTail = ["earlier line", "final screen\noriginal physical line"];
   remote.emit("message", { type: "exit", id, code: 24 });
   remote.emit("exit", 0);
   expect(exited).toHaveBeenCalledExactlyOnceWith(id, 24);
-  await expect(client.tail(id, 1)).resolves.toEqual(["final screen"]);
-  await expect(client.tail(id, 0)).rejects.toThrow("Invalid tail length");
-  await client.kill(id);
+  await expect(client.tail(id, 1, { recover: true })).resolves.toEqual([
+    "final screen\noriginal physical line",
+  ]);
   await expect(client.tail(id, 1)).rejects.toThrow("Terminal host unavailable");
+  await expect(client.tail(id, 0, { recover: true })).rejects.toThrow("Invalid tail length");
+  await client.kill(id);
+  await expect(client.tail(id, 1, { recover: true })).rejects.toThrow("Terminal host unavailable");
 });
 
 test("remote recipe removal settles the exit listener if the host only acknowledges removal", async () => {

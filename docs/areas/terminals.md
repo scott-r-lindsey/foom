@@ -513,15 +513,16 @@ Live sessions never end automatically and have no detach expiry timer (#757).
 Profile-scoped reconciliation and confirmed cleanup of foreign/untagged sessions
 follow [Hosts](hosts.md#persistent-remote-sessions-757-pr-2). Disconnected exited
 sessions dispose their PTY and headless screen and retain an exit code, profile
-tag and bounded expiry timer. Before reaping a remote child, the daemon also
-redacts up to 80 headless lines and retains at most 40 lines within the fixed
-tail length limit. A hub that requests `exitTail: 1` in its hello can recover
-that screen in the exited open reply for the same profile and terminal ID. At most 64 tombstones survive, oldest first,
-independently of the 32 live-session slots. They expire 24 hours after exit/disposal
-starts; querying does not renew expiry. Missing/dropped IDs report `gone`.
-The hub applies its normal tail redaction and ownership checks to the recovered
-screen. Shells and human-owned sessions retain code-only exit records.
-Shutdown cancels tombstone timers.
+tag and bounded expiry timer. For a remote child launched by a hub that requests
+`rawExitTail: 1` in its hello, the daemon retains up to 80 original headless lines
+in memory before reaping, within the fixed input length limit. The corresponding
+exited open reply can deliver those lines to an opted-in hub with the same profile
+and terminal ID. Older peers receive the exit code alone. At most 64 tombstones
+survive, oldest first, independently of the 32 live-session slots. They expire 24
+hours after exit/disposal starts. Queries do not renew expiry. Missing/dropped IDs
+report `gone`. The hub applies the same ordered redaction and ownership checks
+as for a live tail. Configured hub secrets stay in main. Shells and human-owned
+sessions retain code-only exit records. Shutdown cancels tombstone timers.
 See [measurements and fixture verification](../../spikes/remote-host/phase-1.md)
 and the [repeated-bootstrap fixture profile](../../spikes/remote-launch-costs/README.md).
 
