@@ -7,6 +7,73 @@ import type { WorkspaceTerminal } from "../../../../src/shared/workspace";
 
 import { harness, other, repo } from "./orchestration-helpers";
 
+it("reads a restored reviewer's verdict immediately after close during sibling restore", async () => {
+  const h = harness();
+  const path = join(repo, "trees", "review");
+  const proof = { branch: "review", identity: "id-review" };
+  const parent = h.rows.get("parent");
+  if (!parent) throw new Error("missing parent");
+  const reviewer = { ...parent, id: "reviewer", worktree: path, branch: "review", exited: true };
+  const verdict = { verdict: "clean" } as const;
+  try {
+    await h.orchestration.restoreWorktrees("parent", [
+      { path, identity: proof.identity, state: "used" },
+    ]);
+    h.rows.set(reviewer.id, reviewer);
+    h.orchestration.handoffs.restore(reviewer.id, [
+      {
+        seq: 1,
+        status: "done",
+        summary: "Review complete",
+        links: [],
+        timestamp: new Date(0).toISOString(),
+        review: verdict,
+      },
+    ]);
+    expect(
+      await h.orchestration.restoreChild("parent", {
+        ...reviewer,
+        review: {
+          authorId: "author",
+          agent: "claude",
+          round: 1,
+          rounds: 1,
+          phase: "clean",
+          postFindings: false,
+        },
+        acceptedReview: { reviewerId: reviewer.id, seq: 1, round: 1 },
+      }),
+    ).toBe(true);
+    h.host.close.mockImplementationOnce((id) => {
+      h.orchestration.removed(id);
+      return Promise.resolve(h.rows.delete(id));
+    });
+
+    const siblingProof = Promise.withResolvers<typeof proof>();
+    h.host.restoreWorktree.mockReturnValueOnce(siblingProof.promise);
+    const sibling = h.orchestration.restoreChild("parent", { ...reviewer, id: "sibling" });
+    const readStarted = Promise.withResolvers<undefined>();
+    const readProof = Promise.withResolvers<typeof proof>();
+    h.host.restoreWorktree.mockImplementationOnce(() => {
+      readStarted.resolve(undefined);
+      return readProof.promise;
+    });
+    expect(await h.mutate("close", { id: reviewer.id })).toMatchObject({ status: "succeeded" });
+    const read = h.call("read_handoff", { id: reviewer.id });
+    await Promise.race([readStarted.promise, read]);
+    expect(h.orchestration.ownedWorktrees("parent")[0]?.closedReviews?.[0]?.id).toBe(reviewer.id);
+    siblingProof.resolve(proof);
+    expect(await sibling).toBe(true);
+    readProof.resolve(proof);
+    await expect(read).resolves.toMatchObject({
+      reviewVerdict: { ...verdict, status: "accepted", round: 1 },
+      untrusted: true,
+    });
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
+});
+
 it("keeps archived reviewer handoffs and continuation settings when restoring an author row in the same worktree", async () => {
   const h = harness();
   const path = join(repo, "trees", "continue");

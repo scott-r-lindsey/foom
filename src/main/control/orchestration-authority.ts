@@ -708,7 +708,13 @@ export class OrchestrationAuthority {
     if (!tree) return false;
     const owned = parent.worktrees.get(worktreeId);
     if (owned && owned.identity !== tree.identity) return false;
-    parent.worktrees.set(worktreeId, { ...owned, ...tree, path: entry.worktree, state: "used" });
+    if (owned?.state === "used") {
+      // Restoring another child does not replace the checkout ownership that
+      // an in-flight archived handoff read is verifying.
+      owned.branch = tree.branch;
+    } else {
+      parent.worktrees.set(worktreeId, { ...owned, ...tree, path: entry.worktree, state: "used" });
+    }
     this.host.forge?.track({ repository: parent.repository, path: entry.worktree, ...tree });
     parent.children.set(entry.id, {
       worktreeId,
