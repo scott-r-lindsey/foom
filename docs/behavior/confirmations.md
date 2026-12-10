@@ -73,10 +73,11 @@ collapsed. User-action dialogs focus Cancel; queue rows never move focus on arri
 
 Merged-worktree cleanup offers **Close when completed** to the left of its footer
 buttons before deletion and while running. It starts checked on every opening and
-is not saved. A checked run closes after every selected worktree is removed;
-failed or refused removals stay visible for **Done**. Unchecking keeps the finished
-state open. **Hide** and Escape still hide a running cleanup without stopping it,
-and hidden completion follows the existing cleanup reporting behavior.
+is not saved. A checked dialog closes after every selected worktree is removed if it had
+already shown the running checklist. Failed or refused removals stay visible
+for **Done**. Unchecking keeps the finished state open. **Hide** and Escape
+retain the results, including when cleanup finishes during dismissal. Reopening
+finished results shows the checklist until you choose **Done**.
 
 Agent and background requests share one approval window across all boards (#1105).
 Every row names its source (agent and tile/session identity when present, or

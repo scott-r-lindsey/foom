@@ -763,10 +763,12 @@ test("cleanup closes only complete successful runs and resets its choice on ever
     state: "removed" | "error" | "kept" = "removed",
     stopped = false,
     phase: "remove" | "finished" = "finished",
+    presentation: Partial<Pick<DialogRequest, "id" | "presented">> = {},
   ) => {
     if (!base.cleanup) throw new Error("Missing cleanup");
     open({
       ...base,
+      ...presentation,
       cleanup: {
         stage: "run",
         progress: {
@@ -807,11 +809,16 @@ test("cleanup closes only complete successful runs and resets its choice on ever
   finish("kept", true);
   expect(answer).not.toHaveBeenCalled();
   finish();
-  expect(answer).toHaveBeenCalledExactlyOnceWith("first", false);
+  expect(answer).toHaveBeenCalledExactlyOnceWith("first", "auto-close");
   finish();
   expect(answer).toHaveBeenCalledTimes(1);
   open({ ...base, id: "second" });
   expect(view.getByRole("checkbox")).toHaveProperty("checked", true);
+  finish("removed", false, "remove", { id: "second", presented: false });
+  finish("removed", false, "finished", { id: "second", presented: false });
+  finish("removed", false, "finished", { id: "second" });
+  expect(view.getByRole("button", { name: "Done" })).toHaveProperty("disabled", false);
+  expect(answer).toHaveBeenCalledTimes(1);
 });
 
 test("waits for fonts before measuring and ignores font completion for a dismissed request", async () => {

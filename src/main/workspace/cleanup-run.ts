@@ -8,6 +8,7 @@ import type {
   CleanupProgress,
   CleanupReason,
 } from "../../shared/cleanup";
+import type { PendingRemoval } from "./worktree-state.d";
 import type { Worktree } from "../../shared/worktrees";
 
 export interface CleanupCandidate {
@@ -15,6 +16,7 @@ export interface CleanupCandidate {
   reason: CleanupReason | undefined;
   identity?: string;
   changes?: string;
+  retryIdentity?: Readonly<PendingRemoval>;
 }
 
 interface CleanupActions {
@@ -35,19 +37,41 @@ export class CleanupRun implements CleanupFeed {
   private total = 0;
   private done = 0;
   private error: "fetch failed" | undefined;
+  private deletionApproved = false;
   private operation: Promise<void> | undefined;
   constructor(
     private readonly deps: {
       checkingCount?: number | undefined;
       fetchedAt?(): number | undefined;
       changed(): void;
+      isCurrent?(): boolean;
+      dismissResults?(): void;
+      waitForPresentation?(): Promise<void>;
     } & (
       | (CleanupActions & { preparePresentation?(): boolean })
       | { reviewOnly: true; preparePresentation(): boolean }
     ),
   ) {}
+  isCurrent(): boolean {
+    return this.deps.isCurrent?.() ?? true;
+  }
+  async waitForPresentation(): Promise<void> {
+    await this.deps.waitForPresentation?.();
+  }
+  dismissResults(): void {
+    if (this.stage === "run" && !this.pending) this.deps.dismissResults?.();
+  }
   preparePresentation(): boolean {
-    return this.deps.preparePresentation?.() ?? true;
+    return this.isCurrent() && (this.deps.preparePresentation?.() ?? true);
+  }
+  get approved(): boolean {
+    return this.deletionApproved;
+  }
+  get canceled(): boolean {
+    return this.stopped && !this.approved;
+  }
+  cancelBeforeApproval(): void {
+    if (this.pending && !this.approved && !this.stopped) this.stop();
   }
   get pending(): boolean {
     return this.phase !== "finished";
@@ -148,11 +172,14 @@ export class CleanupRun implements CleanupFeed {
     this.publish();
   }
   act(): void {
-    if ("reviewOnly" in this.deps) return;
+    if ("reviewOnly" in this.deps || !this.isCurrent()) return;
     if (this.stage === "ready" && this.total > 0 && !this.stopped) {
+      this.deletionApproved = true;
       this.stage = "run";
+      // Register settlement before publishing to any other presentation.
+      const actions = this.deps;
+      this.operation = Promise.resolve().then(() => this.run(actions));
       this.publish();
-      this.operation = this.run(this.deps);
     } else if (this.active) {
       this.stopped = true;
       this.publish();

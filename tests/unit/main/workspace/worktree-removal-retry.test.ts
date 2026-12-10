@@ -189,6 +189,33 @@ test(
 );
 
 test(
+  "a planned retry cannot prune a reused checkout after an explicit cleanup clears its record",
+  fixture.usingFixture(async () => {
+    const { service, repo, path } = await pendingFixture();
+    const planned = service.pendingRemovalIdentity(repo, path);
+    if (!planned) throw new Error("Missing persisted retry identity");
+    await expect(service.retryPlannedRemoval({ ...planned })).rejects.toThrow(
+      "worktree-removal-incomplete",
+    );
+    expect(await readFile(join(path, "retained"), "utf8")).toBe("retained data");
+    await service.cleanupBrokenWorktree(repo, path);
+
+    await git(["worktree", "add", "-b", "replacement", path], { cwd: repo });
+    await rm(path, { recursive: true });
+    expect(await service.listWorktrees(repo)).toContainEqual(
+      expect.objectContaining({ path, branch: "replacement", prunable: true }),
+    );
+
+    await expect(service.retryPlannedRemoval(planned)).rejects.toThrow(
+      "worktree-removal-incomplete",
+    );
+    expect(await service.listWorktrees(repo)).toContainEqual(
+      expect.objectContaining({ path, branch: "replacement", prunable: true }),
+    );
+  }),
+);
+
+test(
   "records pending removal before Git can invalidate the creation marker",
   fixture.usingFixture(async () => {
     const { temporary, repo, root } = await fixture.create();

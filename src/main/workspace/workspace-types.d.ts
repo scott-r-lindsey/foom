@@ -282,6 +282,8 @@ export interface WorkspaceDependencies {
     | "cleanupChanges"
     | "cleanupStatus"
     | "cleanupBrokenWorktree"
+    | "pendingRemovalIdentity"
+    | "retryPlannedRemoval"
     | "removalIdentity"
     | "launchIdentity"
     | "pruneWorktree"

@@ -21,9 +21,23 @@ const {
   removeAfterApps,
 } = require("./harness.js");
 
-test("merged cleanup deletes external worktrees and branches while preserving a skipped checkout", {
-  timeout: deadline(60000),
-}, async (context) => {
+test(
+  "merged cleanup deletes external worktrees and branches while preserving a skipped checkout",
+  {
+    timeout: deadline(60000),
+  },
+  (context) => mergedCleanup(context, false),
+);
+
+test(
+  "merged cleanup reopens successful hidden results and dismisses them with Done",
+  {
+    timeout: deadline(60000),
+  },
+  (context) => mergedCleanup(context, true),
+);
+
+async function mergedCleanup(context, hideWhileRunning) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "foom-merged-")));
   removeAfterApps(context, root);
   const repo = path.join(root, "repo");
@@ -111,13 +125,15 @@ test("merged cleanup deletes external worktrees and branches while preserving a 
     "dirtyuncommitted changes",
   );
   await expect(confirmation.getByRole("button", { name: "Cancel" })).toBeFocused();
-  await confirmation.screenshot({ path: evidencePath("foom-122-confirmation.png") });
-  const { AxeBuilder } = require("@axe-core/playwright");
-  const results = await new AxeBuilder({ page: confirmation }).setLegacyMode().analyze();
-  assert.deepEqual(
-    results.violations.filter((v) => ["serious", "critical"].includes(v.impact)),
-    [],
-  );
+  if (!hideWhileRunning) {
+    await confirmation.screenshot({ path: evidencePath("foom-122-confirmation.png") });
+    const { AxeBuilder } = require("@axe-core/playwright");
+    const results = await new AxeBuilder({ page: confirmation }).setLegacyMode().analyze();
+    assert.deepEqual(
+      results.violations.filter((v) => ["serious", "critical"].includes(v.impact)),
+      [],
+    );
+  }
   await confirmation.getByRole("button", { name: "Cancel" }).click();
   assert.ok((git("branch", "--list", "merged-one") || "").includes("merged-one"));
   await page.getByRole("button", { name: "Actions for repo", exact: true }).click();
@@ -143,7 +159,22 @@ test("merged cleanup deletes external worktrees and branches while preserving a 
       ),
       true,
     );
+    if (hideWhileRunning) {
+      await confirmation.getByRole("button", { name: "Hide", exact: true }).click();
+      await expect(confirmation.getByRole("alertdialog")).toHaveCount(0);
+    }
     await app.evaluate(() => globalThis.mergedCleanupRelease());
+    if (hideWhileRunning) {
+      const cleanup = async () =>
+        (await page.evaluate(() => window.desktop.sidebarInventory())).repositories[0]?.cleanup;
+      await expect.poll(async () => (await cleanup())?.phase).toBe("finished");
+      await page.getByRole("button", { name: "Actions for repo", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Cleanup results", exact: true }).click();
+      const done = confirmation.getByRole("button", { name: "Done", exact: true });
+      await expect(done).toBeEnabled();
+      await done.click();
+      await expect.poll(cleanup).toBeUndefined();
+    }
     await expect
       .poll(() =>
         app.evaluate(({ BrowserWindow }) =>
@@ -182,7 +213,7 @@ test("merged cleanup deletes external worktrees and branches while preserving a 
   await expect(page.getByRole("button", { name: "Main checkout", exact: true })).toBeVisible();
   assert.equal(await readFile(path.join(paths.dirty, "keep.txt"), "utf8"), "must survive");
   assert.ok(git("branch", "--list", "dirty").includes("dirty"));
-});
+}
 
 test("merged cleanup opens checking, continues hidden, reopens progress and stops unstarted worktrees", {
   timeout: deadline(60000),

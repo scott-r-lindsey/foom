@@ -318,6 +318,40 @@ test("rebuilds size and selection payloads and drops malformed confirmation answ
   expect(mock.send).not.toHaveBeenCalled();
 });
 
+test("cleanup intents are scoped to the presented cleanup request and phase", async () => {
+  await import("../../../src/preload/confirmation");
+  const api = mock.exposeInMainWorld.mock.calls[0]?.[1];
+  const receive = mock.on.mock.calls.find(([channel]) => channel === "confirmation:render")?.[1];
+  if (!api || !receive) throw new Error("Missing confirmation bridge");
+  const request = { id: "cleanup", theme, title: "Cleanup", accept: "Delete", presented: true };
+  const progress = { phase: "remove", total: 1, done: 0, stopped: false, items: [] };
+  const cleanup = { stage: "run", progress };
+  receive({}, request);
+  api.answer("cleanup", "hide");
+  receive({}, { ...request, presented: false, cleanup });
+  api.answer("cleanup", "hide");
+  receive({}, { ...request, cleanup });
+  api.answer("stale", "hide");
+  api.answer("cleanup", "done");
+  api.answer("cleanup", "auto-close");
+  expect(mock.send).not.toHaveBeenCalled();
+  api.answer("cleanup", "hide");
+  receive(
+    {},
+    { ...request, cleanup: { ...cleanup, progress: { ...progress, phase: "finished" } } },
+  );
+  api.answer("cleanup", "hide");
+  api.answer("cleanup", "done");
+  api.answer("cleanup", "auto-close");
+  expect(mock.send.mock.calls).toEqual(
+    ["hide", "hide", "done", "auto-close"].map((intent) => [
+      "confirmation:answer",
+      "cleanup",
+      intent,
+    ]),
+  );
+});
+
 test("path copies send only pending request/path IDs and validate fixed acknowledgements", async () => {
   await import("../../../src/preload/confirmation");
   const api = mock.exposeInMainWorld.mock.calls[0]?.[1];

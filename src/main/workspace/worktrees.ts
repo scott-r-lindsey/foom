@@ -1286,13 +1286,25 @@ export class WorktreeService {
     }
     throw new IncompleteRemovalError(resolved);
   }
+  /** Bind group approval to this exact persisted record for the lifetime of its plan. */
+  pendingRemovalIdentity(repository: string, path: string): Readonly<PendingRemoval> | undefined {
+    const entry = this.pendingRemovals.get(path);
+    return entry?.repository === repository ? entry : undefined;
+  }
+
+  async retryPlannedRemoval(entry: Readonly<PendingRemoval>): Promise<void> {
+    await withGitMutation(() => this.retryRemoval(entry.repository, entry.path, undefined, entry));
+  }
+
   /** One attempt per explicit row action or startup reconcile; never a timer loop. */
   async retryRemoval(
     repository: string,
     path: string,
     remaining: () => number = () => 30_000,
+    expected?: Readonly<PendingRemoval>,
   ): Promise<void> {
     const entry = this.pendingRemovals.get(path);
+    if (expected && entry !== expected) throw new IncompleteRemovalError(path);
     if (!entry || entry.repository !== repository) {
       console.error("Worktree removal retry refused: not-created-by-foom", path);
       throw new IncompleteRemovalError(path);
@@ -1324,6 +1336,7 @@ export class WorktreeService {
         return paths;
       });
       if (remaining() <= 0) throw new RetryRefusal("startup-interrupted");
+      if (this.pendingRemovals.get(path) !== entry) throw new RetryRefusal("record-changed");
       if (state === "present") await rm(path, { recursive: true });
       this.pendingRemovals.delete(path);
       this.managed.delete(path);
@@ -1333,7 +1346,7 @@ export class WorktreeService {
     } catch (error) {
       const reason = error instanceof RetryRefusal ? error.reason : "inspection-or-delete-failed";
       console.error(`Worktree removal retry refused: ${reason}`, path);
-      if (reason === "re-registered") {
+      if (reason === "re-registered" && this.pendingRemovals.get(path) === entry) {
         this.pendingRemovals.delete(path);
         await this.save();
       }

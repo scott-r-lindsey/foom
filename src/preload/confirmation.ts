@@ -514,6 +514,15 @@ const api: ConfirmationWindowApi = {
     if (!nonempty(id)) return;
     if (boolean(accepted)) ipcRenderer.send("confirmation:answer", id, accepted);
     else if (
+      (accepted === "hide" || accepted === "done" || accepted === "auto-close") &&
+      id === current?.id &&
+      current.presented &&
+      current.cleanup?.stage === "run" &&
+      !current.cleanup.reviewOnly &&
+      (accepted === "hide" || current.cleanup.progress.phase === "finished")
+    )
+      ipcRenderer.send("confirmation:answer", id, accepted);
+    else if (
       array(nonempty)(accepted) &&
       (accepted.length > 0 ||
         (id === current?.id && current.dispatcherRepositories !== undefined)) &&

@@ -1,7 +1,8 @@
 import type { ConfirmWorkspace, DialogContent } from "../../../../src/shared/confirmation";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
-import type { Workspace } from "../../../../src/main/workspace/workspace";
+import { Workspace } from "../../../../src/main/workspace/workspace";
+import { deps, repo } from "./workspace-fixture";
 import type { WorkspaceTerminal } from "../../../../src/shared/workspace";
 
 const mock = vi.hoisted(() => ({
@@ -364,6 +365,40 @@ test("sidebar commands copy known fields, validate IDs and paths, and keep confi
     { kind: "review", repository: "/repo", worktree: "/tree", run: "shell" },
   ])
     expect(() => invoke("workspace:sidebar-command", [value])).toThrow();
+});
+
+test("a pending eligibility status read cannot open a dialog after Remove from Foom", async () => {
+  const live = new Workspace(deps);
+  const statusStarted = Promise.withResolvers<undefined>();
+  const status = Promise.withResolvers<string>();
+  vi.mocked(deps.worktrees.cleanupStatus).mockImplementationOnce(() => {
+    statusStarted.resolve(undefined);
+    return status.promise;
+  });
+  vi.mocked(deps.worktrees.removeRepository).mockImplementationOnce(() => {
+    vi.mocked(deps.worktrees.listRepositories).mockReturnValue([]);
+    return Promise.resolve();
+  });
+  attached.dispose();
+  mock.handle.mockClear();
+  attached = attachWorkspace(window, live, owns, requestDialog);
+  requestDialog.mockResolvedValue(false);
+
+  try {
+    const reviewing = invoke("workspace:sidebar-command", [
+      { kind: "review-kept-worktrees", repository: repo.path },
+    ]);
+    await statusStarted.promise;
+    await live.removeRepository(repo.path);
+    status.resolve(" M tracked.txt\0");
+    await reviewing;
+    expect(requestDialog).not.toHaveBeenCalled();
+    expect(contents.send).not.toHaveBeenCalledWith("confirmation:dialog");
+  } finally {
+    status.resolve("");
+    attached.dispose();
+    await live.dispose();
+  }
 });
 
 test("dirty review counts a rename as one change while preserving both exact pathnames", async () => {

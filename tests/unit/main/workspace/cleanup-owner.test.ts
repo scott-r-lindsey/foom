@@ -1,3 +1,4 @@
+import { cleanupReady } from "../../../helpers/cleanup-feed";
 import { CheckoutHolds } from "../../../../src/main/workspace/worktree-reservations";
 import { expect, it, vi } from "vitest";
 import { CleanupOwner } from "../../../../src/main/workspace/cleanup-owner";
@@ -65,7 +66,8 @@ function fixture() {
       events.push("remove");
       return Promise.resolve();
     }),
-    cleanupBrokenWorktree: vi.fn(async () => {}),
+    pendingRemovalIdentity: vi.fn(),
+    retryPlannedRemoval: vi.fn(async () => {}),
     removeRepository: vi.fn(async () => {}),
     mergedDefault: vi.fn(() => Promise.resolve("base")),
     mergedFetchTime: vi.fn(() => 500),
@@ -886,6 +888,7 @@ it("reuses a fresh plan, fetches on approval, retains locks through branch delet
     (request) => {
       if (request.kind !== "merged-worktrees" || !request.feed) throw new Error("Missing feed");
       expect(request.feed.current().progress.phase).toBe("finished");
+      request.feed.dismissResults?.();
       return Promise.resolve(true);
     },
     { cleanupId },
@@ -906,6 +909,7 @@ it("ignores a board's stale cleanup results after another board dismisses the ru
     expect(request.feed.current().progress.phase).toBe("finished");
     feed = request.feed;
     expect(feed.preparePresentation?.()).toBe(true);
+    feed.dismissResults?.();
     return Promise.resolve(true);
   });
   await f.owner.deleteMerged(repository, boardA, { cleanupId });
@@ -924,6 +928,88 @@ it("ignores a board's stale cleanup results after another board dismisses the ru
   await f.owner.deleteMerged(repository, stale, boardB);
   expect(stale).not.toHaveBeenCalled();
   expect(f.inventory().cleanup?.id).toBe(replacement);
+});
+
+function cleanupPresentation() {
+  const opened = Promise.withResolvers<CleanupFeed>();
+  const answer = Promise.withResolvers<boolean>();
+  const confirm: ConfirmWorkspace = (request) => {
+    if (request.kind !== "merged-worktrees" || !request.feed) throw new Error("Missing feed");
+    opened.resolve(request.feed);
+    return answer.promise;
+  };
+  return { opened: opened.promise, answer, confirm };
+}
+
+it("revokes a queued replacement approval before releasing the repository", async () => {
+  const f = fixture();
+  await f.startCleanup(() => Promise.resolve(true));
+  const previous = f.inventory().cleanup?.id;
+  const replacement = cleanupPresentation();
+  const preparing = f.startCleanup(replacement.confirm);
+  await cleanupReady(await replacement.opened);
+
+  const queued = cleanupPresentation();
+  const reopening = f.startCleanup(queued.confirm);
+  const stale = await queued.opened;
+  replacement.answer.resolve(false);
+  await preparing;
+
+  const fetches = f.worktrees.mergedDefault.mock.calls.length;
+  stale.act();
+  queued.answer.resolve(true);
+  await reopening;
+  expect(stale.preparePresentation?.()).toBe(false);
+  expect(f.worktrees.mergedDefault).toHaveBeenCalledTimes(fetches);
+  expect(f.worktrees.removeWorktree).toHaveBeenCalledOnce();
+  expect(stale.current().progress.stopped).toBe(true);
+  expect(f.inventory().cleanup?.id).toBe(previous);
+});
+
+it("restores the previous checklist after a replacement fetch fails before approval", async () => {
+  const f = fixture();
+  await f.startCleanup(() => Promise.resolve(true));
+  const previous = f.inventory().cleanup;
+  const fetch = Promise.withResolvers<string>();
+  f.worktrees.mergedDefault.mockReturnValueOnce(fetch.promise);
+  const dialog = cleanupPresentation();
+  const replacing = f.startCleanup(dialog.confirm);
+  const feed = await dialog.opened;
+  const failed = Promise.withResolvers<undefined>();
+  const unsubscribe = feed.subscribe(() => {
+    if (feed.current().error) failed.resolve(undefined);
+  });
+  fetch.reject(new Error("offline"));
+  await failed.promise;
+  unsubscribe();
+  feed.dismissResults?.();
+  dialog.answer.resolve(false);
+  await replacing;
+
+  expect(previous?.phase).toBe("finished");
+  expect(f.inventory().cleanup).toEqual(previous);
+  expect(f.worktrees.removeWorktree).toHaveBeenCalledOnce();
+});
+
+it("records Done for the exact checklist while a replacement owns the repository", async () => {
+  const f = fixture();
+  await f.startCleanup(() => Promise.resolve(true));
+  const cleanupId = f.inventory().cleanup?.id;
+  if (!cleanupId) throw new Error("Missing results");
+  const results = cleanupPresentation();
+  const reviewing = f.owner.deleteMerged(repository, results.confirm, { cleanupId });
+  const previous = await results.opened;
+  expect(previous.preparePresentation?.()).toBe(true);
+  const replacement = cleanupPresentation();
+  const preparing = f.startCleanup(replacement.confirm);
+  await cleanupReady(await replacement.opened);
+
+  previous.dismissResults?.();
+  results.answer.resolve(false);
+  await reviewing;
+  replacement.answer.resolve(false);
+  await preparing;
+  expect(f.inventory().cleanup).toBeUndefined();
 });
 
 it.each([

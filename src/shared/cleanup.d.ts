@@ -38,6 +38,10 @@ export interface CleanupDialog {
 }
 /** Main-only capability, never sent over IPC. */
 export interface CleanupFeed {
+  /** A cold eligibility review waits for its first scan before IPC opens a dialog. */
+  waitForPresentation?(): Promise<void>;
+  isCurrent?(): boolean;
+  dismissResults?(): void;
   /** Recheck a queued review before its first render. False skips the dialog. */
   preparePresentation?(): boolean;
   current(): CleanupDialog;
