@@ -3,7 +3,7 @@ const { gitSync } = require("../helpers/git.js");
 const { assertBundledTerminalFonts } = require("./font-checks.js");
 const { installManualAgent, assertManualAgent } = require("./manual-agent.js");
 const { buildArchiveEntry } = require("./packaged-paths.js");
-const { extractFile, statFile } = require("@electron/asar");
+const { extractFile, listPackage, statFile } = require("@electron/asar");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -72,6 +72,11 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
       ? path.join(root, "Foom.app", "Contents", "Resources")
       : path.join(root, "resources");
   const archive = path.join(resources, "app.asar");
+  assert.equal(
+    listPackage(archive).some((file) => path.basename(file) === "main-timer-fixture.js"),
+    false,
+    "The unread reminder clock fixture is excluded from the packaged app",
+  );
   for (const file of [
     "machinist/empty.png",
     "machinist/sidebar.png",

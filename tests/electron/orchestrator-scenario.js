@@ -212,6 +212,7 @@ process.stdout.write("FOOM_AGENT_READY`,
   const credentials = path.join(root, "credentials.json");
   const app = await launchApp(context, {
     fixture: "agent",
+    unreadReminderClock: phase === "unread",
     ...(phase === "pressure"
       ? {
           hostResources: {
@@ -2289,41 +2290,7 @@ process.stdout.write("FOOM_AGENT_READY`,
           async () => (await page.evaluate(() => window.desktop.windows.audio.state())).focusedId,
         )
         .toBe(childId);
-      await app.evaluate((_electron, fixture) => {
-        const load = process.getBuiltinModule("module").createRequire(fixture);
-        const { captureTimers } = load(fixture);
-        const { UnreadChildEvents } = load("../../build/main/control/unread-child-events.js");
-        const sync = UnreadChildEvents.prototype.sync;
-        const schedule = UnreadChildEvents.prototype.schedule;
-        const timers = new WeakMap();
-        const clock = { now: Date.now() };
-        let originalNow;
-        UnreadChildEvents.prototype.sync = function (observations) {
-          // Sync timestamps new unread events before calling schedule.
-          if (!clock.owner) {
-            clock.owner = this;
-            originalNow = this.now;
-            this.now = () => clock.now;
-          }
-          return sync.call(this, observations);
-        };
-        UnreadChildEvents.prototype.schedule = function () {
-          return captureTimers(() => schedule.call(this), timers);
-        };
-        clock.delay = () => timers.get(clock.owner?.timer)?.delay;
-        clock.advance = (elapsed) => {
-          const timer = timers.get(clock.owner.timer);
-          clock.now += elapsed;
-          timer.fire();
-        };
-        clock.restore = () => {
-          UnreadChildEvents.prototype.sync = sync;
-          UnreadChildEvents.prototype.schedule = schedule;
-          if (clock.owner) clock.owner.now = originalNow;
-          delete globalThis.unreadReminderClock;
-        };
-        globalThis.unreadReminderClock = clock;
-      }, require.resolve("./main-timer-fixture.js"));
+      assert.equal(await app.evaluate(() => globalThis.unreadReminderClock.delay()), null);
       const stopped = await call(parent.controlToken, "stop", {
         id: childId,
         idempotencyKey: "unread-stop",
@@ -2339,11 +2306,12 @@ process.stdout.write("FOOM_AGENT_READY`,
         .poll(() => app.evaluate(() => globalThis.unreadReminderClock.delay()))
         .toBe(60_000);
       await expect(parentBoard).toHaveAttribute("data-state", "working");
-      await app.evaluate(() => globalThis.unreadReminderClock.advance(60_000));
+      assert.equal(await app.evaluate(() => globalThis.unreadReminderClock.advance(59_999)), 0);
+      assert.equal(await app.evaluate(() => globalThis.unreadReminderClock.delay()), 1);
+      assert.equal(await parentBoard.getAttribute("data-state"), "working");
+      assert.equal(await app.evaluate(() => globalThis.unreadReminderClock.advance(1)), 1);
       try {
-        await expect
-          .poll(() => parentBoard.getAttribute("data-state"), { timeout: deadline(75000) })
-          .toBe("needs_input");
+        await expect(parentBoard).toHaveAttribute("data-state", "needs_input");
       } catch (error) {
         context.diagnostic(
           JSON.stringify(
@@ -2381,7 +2349,6 @@ process.stdout.write("FOOM_AGENT_READY`,
       await expect(parentBoard).toHaveAttribute("data-state", "working");
       await expect(parentTile).toHaveCount(0);
       await expect(page.getByText("Unable to record feedback. Try again.")).toHaveCount(0);
-      await app.evaluate(() => globalThis.unreadReminderClock.restore());
       return;
     }
     if (phase === "waiting") {
