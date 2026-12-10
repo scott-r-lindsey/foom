@@ -76,7 +76,20 @@ it.each([false, true])(
   },
 );
 
-it("refuses a one-shot reviewer when HEAD changes after snapshot but before the spawn callback", async () => {
+it.each([
+  ["PR head stays", { number: 7, headSha: "a".repeat(40), state: "OPEN" }, "pr_head_mismatch"],
+  [
+    "PR head advances with checkout",
+    { number: 7, headSha: "b".repeat(40), state: "OPEN" },
+    "pr_binding_unresolved",
+  ],
+  ["PR closes", { number: 7, headSha: "a".repeat(40), state: "CLOSED" }, "pr_binding_unresolved"],
+  [
+    "PR binding changes",
+    { number: 8, headSha: "a".repeat(40), state: "OPEN" },
+    "pr_binding_unresolved",
+  ],
+] as const)("refuses one-shot snapshot drift when %s", async (_label, observed, reason) => {
   const original = { head: "a".repeat(40), digest: "original" };
   let checkout = original;
   const snapshot = vi.fn(() => Promise.resolve({ ...checkout }));
@@ -91,6 +104,7 @@ it("refuses a one-shot reviewer when HEAD changes after snapshot but before the 
   h.host.launch.mockImplementationOnce(
     async (_parent, _repo, _tree, _identity, _agent, _prompt, step) => {
       checkout = { head: "b".repeat(40), digest: "changed" };
+      h.host.forge.read.mockReturnValue({ ...observed, requiredChecks: "success" });
       await step?.validateSnapshot?.();
       step?.validate();
       spawnedAt = checkout.head;
@@ -98,7 +112,7 @@ it("refuses a one-shot reviewer when HEAD changes after snapshot but before the 
     },
   );
   try {
-    await expect(h.mutate("review", { pullRequest: 7 })).rejects.toThrow("pr_head_mismatch");
+    await expect(h.mutate("review", { pullRequest: 7 })).rejects.toThrow(reason);
     expect(spawnedAt).toBeUndefined();
     expect(snapshot).toHaveBeenCalledTimes(2);
     expect(h.host.launch.mock.calls[0]?.[6]?.snapshot).toEqual(original);

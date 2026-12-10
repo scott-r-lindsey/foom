@@ -495,8 +495,12 @@ export class OrchestrationMutations extends OrchestrationAuthority {
                     tree.path,
                     tree.identity,
                   );
-                  if (current && current.head !== snapshot.head)
-                    throw new ControlError("pr_head_mismatch");
+                  if (current && current.head !== snapshot.head) {
+                    const pr = this.host.forge?.read(parent.repository, tree.path);
+                    if (pr?.state === "OPEN" && pr.number === number && pr.headSha !== current.head)
+                      throw new ControlError("pr_head_mismatch");
+                    throw new ControlError("pr_binding_unresolved");
+                  }
                   if (
                     !current ||
                     current.digest !== snapshot.digest ||

@@ -87,7 +87,7 @@ export class ControlHttp {
       return;
     }
     const launchRefusals = mcp || request.headers[CONTROL_LAUNCH_REFUSALS_HEADER] === "1";
-    const errorDetails = launchRefusals || request.headers[CONTROL_ERROR_DETAILS_HEADER] === "1";
+    const errorDetails = mcp || request.headers[CONTROL_ERROR_DETAILS_HEADER] === "1";
     let actor: Principal;
     let release: () => void;
     try {
@@ -206,7 +206,7 @@ export class ControlHttp {
                   ? 404
                   : 400,
             {
-              ...(errorDetails ? body : { error: code }),
+              ...(errorDetails || code === "bypass_default" ? body : { error: code }),
               ...(mcp && error instanceof McpValidationError ? { field: error.field } : {}),
             },
           );

@@ -64,9 +64,9 @@ rejects stale metadata. Credentials are never stored in this file.
 
 Version 1 HTTP errors use the exact `{ error }` envelope by default. The
 bundled CLI sends `Foom-Control-Error-Details: 1` on control and pairing requests
-to opt into the fixed `reason` and, where applicable, `hint` below. Saturated HTTP
-requests send `Retry-After` with or without the header. HTTP status and CLI exit
-codes stay the same. MCP tool errors include available details in
+to opt into the fixed `reason`, `hint`, `reviewRound`, and `retryAfterMs` fields
+where applicable. Saturated HTTP requests send `Retry-After` with or without the
+header. HTTP status and CLI exit codes stay the same. MCP tool errors include available details in
 `structuredContent` and a one-line explanation in `content`. The CLI prints
 available details on one line or as JSON with `--json`.
 Remote orchestrator replies carry details only when the daemon advertises
@@ -83,13 +83,14 @@ validating its repository and again after validation, including when validation
 fails. A demoted target returns the same `not_found` as an unknown target.
 Error details never include paths, terminal output, prompts or child-authored text.
 The bundled CLI also sends `Foom-Control-Launch-Refusals: 1` to opt into
-`bypass_default` and `pr_head_mismatch`. HTTP requests without this opt-in
-receive `forbidden` and `pr_binding_unresolved`, respectively, at the same HTTP
-status. For an opted-in `bypass_default` response, the desktop API can include
-the selected provider ID as `agent` (at most 40 lowercase ASCII letters, digits
-or hyphens, beginning with a letter). MCP and CLI text can name the agent. The remote relay carries the
-refusal code with generic recovery guidance. `pr_head_mismatch` carries only the
-code and has fixed recovery guidance in MCP and the CLI.
+`bypass_default`, its optional `agent` field, and `pr_head_mismatch`. HTTP requests
+without this opt-in receive `forbidden` and `pr_binding_unresolved`, respectively,
+at the same HTTP status. When a client sends only the launch-refusal header,
+other errors use the exact `{ error }` envelope. The `agent` field carries the
+selected provider ID, at most 40 lowercase ASCII letters, digits or hyphens,
+beginning with a letter. MCP and CLI text can name the agent. The remote relay
+carries the refusal code with generic recovery guidance. `pr_head_mismatch`
+carries only the code and has fixed recovery guidance in MCP and the CLI.
 
 | Error | Reason | Hint | When it applies |
 | --- | --- | --- | --- |
