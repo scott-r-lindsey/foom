@@ -3,6 +3,7 @@ export type Refusal = { status: 400 | 403 | 404 | 413; reason: string };
 
 export const MAX_FILE_BYTES = 16 * 1024 * 1024;
 export const MAX_MARKDOWN_BYTES = 2 * 1024 * 1024;
+export const MAX_DECISION_MARKDOWN_HTML_BYTES = 4 * 1024 * 1024;
 export const MAX_SEGMENTS = 64;
 const WINDOWS_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
 

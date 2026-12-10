@@ -185,6 +185,20 @@ it("opens and closes the full-size raster without hiding the decision", async ()
   expect(h.close).not.toHaveBeenCalled();
 });
 
+it("closes the enlarged preview and focuses Hide when its question is withdrawn", async () => {
+  const h = setup(() => Promise.resolve("data:image/png;base64,AA=="));
+  const open = await h.findByRole("button", { name: "Open full-size preview of file.html" });
+  fireEvent.click(open);
+  const full = h.getByRole("dialog", { name: "Full-size preview of file.html" });
+  within(full).getByRole("button", { name: "Close full-size preview" }).focus();
+  h.setRows([{ ...first, status: "withdrawn" }, second]);
+  await h.findByText("Withdrawn");
+  expect(full.hasAttribute("open")).toBe(false);
+  expect(open.isConnected).toBe(false);
+  expect(document.activeElement).toBe(h.getByRole("button", { name: "Hide" }));
+  expect(h.close).not.toHaveBeenCalled();
+});
+
 it("keeps the current draft and lets the user retry a failed preview open", async () => {
   const pending = Promise.withResolvers<boolean>();
   const open = vi

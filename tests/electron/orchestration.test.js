@@ -129,8 +129,25 @@ test("a stalled native decision capture releases the next preview and cleans up 
   removeAfterApps(context, root);
   await writeFile(path.join(root, "first.html"), "<p>First document</p>");
   await writeFile(path.join(root, "second.md"), "# Second document\n\nReadable Markdown.");
+  await writeFile(path.join(root, "oversized.md"), "~~~\n" + "&".repeat(900_000) + "\n~~~");
   const app = await launchApp(context, { fixture: "empty-board" });
   await boardPage(app);
+  const modulePath = path.resolve(__dirname, "../../build/main/previews/control-backend.js");
+  const afterRefusal = await app.evaluate(
+    async (_electron, { root, modulePath }) => {
+      const { decisionPreview } = process.getBuiltinModule("module").createRequire(modulePath)(
+        modulePath,
+      );
+      const render = decisionPreview();
+      const [refused, accepted] = await Promise.all([
+        render(root, "oversized.md"),
+        render(root, "second.md"),
+      ]);
+      return [refused, accepted?.startsWith("data:image/png;base64,")];
+    },
+    { root, modulePath },
+  );
+  assert.deepEqual(afterRefusal, [null, true]);
   const gpu = await app.evaluate(
     ({ app }) => app.getAppMetrics().find(({ type }) => type === "GPU")?.pid,
   );
@@ -187,7 +204,7 @@ test("a stalled native decision capture releases the next preview and cleans up 
       {
         root,
         gpu,
-        modulePath: path.resolve(__dirname, "../../build/main/previews/control-backend.js"),
+        modulePath,
       },
     );
     await expect

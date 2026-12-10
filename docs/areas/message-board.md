@@ -170,10 +170,12 @@ current local checkout, runs the shared preview resolver and restricts the
 canonical preview root to that checkout. Main re-encodes validated PNG, JPEG and
 WebP attachments directly as static PNG, preserving their natural dimensions
 up to 300,000 pixels. Main captures Markdown and HTML in a 1158 × 760 sandboxed
-window with network, JavaScript, navigation and popups disabled. Main queues
-overlapping requests within a fixed bound. If the document finishes loading
-before Electron can copy its display surface, main
-requests an offscreen paint. After each failed or empty copy it tries again on
+window with network, JavaScript, navigation and popups disabled. Decision
+Markdown keeps the 2 MiB input limit and renders in a disposable worker with
+a two-second deadline, a bounded JavaScript heap and a 4 MiB HTML limit.
+Main queues overlapping requests within a fixed bound. If the document
+finishes loading before Electron can copy its display surface, main requests
+an offscreen paint. After each failed or empty copy it tries again on
 paint or after 100 ms, whichever comes first, within the same capture deadline.
 At the five-second deadline, main tears down the thumbnail window and removes
 its protocol handler so the next queued capture can run even if the native copy
@@ -185,9 +187,11 @@ cannot receive document input or use Board IPC.
 
 The image displays at its natural size up to the dialog width. Activating it by
 click or keyboard opens a read-only full-size view. The full-size image can scroll
-when it exceeds the viewport. Escape closes the view and returns focus to the
-image button on the same question. The action beside the file name opens a
-sandboxed preview tile in the requesting board. Main accepts only the
+when it exceeds the viewport, with Close outside the scrolling image. Escape
+closes the view and returns focus to the image button on the same question.
+If the preview disappears while enlarged, the view closes and focus moves to
+Hide. The action beside the file name opens a sandboxed preview tile in the
+requesting board. Main accepts only the
 decision's post and question index from the registered board frame and runs the
 same checkout and document validation used for the capture. The preview opens
 with network access off.

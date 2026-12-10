@@ -193,14 +193,14 @@ export function decisionPreview() {
       if (!document) return null;
       if (document.image) return await encodeDecisionImage(document.image);
       const id = randomBytes(16).toString("hex");
+      const controller = new AbortController();
       const { partition, setDocumentUrl } = createPartition(
         { id, worktree: document.root.path, relativePath: document.relative, network: false },
         document.root,
         undefined,
-        true,
+        controller.signal,
       );
       let window: BrowserWindow | undefined;
-      const controller = new AbortController();
       const deadline = setTimeout(() => {
         controller.abort();
         if (window && !window.isDestroyed()) window.destroy();
@@ -244,6 +244,7 @@ export function decisionPreview() {
         return fallback.length <= DECISION_PNG_LIMIT ? fallback : null;
       } finally {
         clearTimeout(deadline);
+        controller.abort();
         if (window && !window.isDestroyed()) window.destroy();
         partition.protocol.unhandle("foom-preview");
       }

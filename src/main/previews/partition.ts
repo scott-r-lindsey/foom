@@ -3,7 +3,7 @@ import { app, session, WebContentsView, type WebPreferences } from "electron";
 import type { PreviewRecord } from "../../shared/previews";
 import { readPreview, type CanonicalRoot } from "./contained-files";
 import { pathnameFor, previewCsp, responseHeaders } from "./policy";
-import { markdownAsset, markdownPage } from "./markdown";
+import { decisionMarkdownPage, markdownAsset, markdownPage } from "./markdown";
 import type { PreviewWatcher } from "./watcher";
 
 export function requestAllowed(url: string, origin: string, network = false): boolean {
@@ -47,11 +47,12 @@ export function createPartition(
   record: PreviewRecord,
   root: CanonicalRoot,
   watcher?: PreviewWatcher,
-  captureDocument = false,
+  captureSignal?: AbortSignal,
 ) {
   const origin = `foom-preview://${record.id}`;
   const partition = session.fromPartition(`preview-${record.id}`, { cache: false });
   let documentPath: string | undefined;
+  let markdownCapture: Promise<string | null> | undefined;
   const setDocumentUrl = (url: string) => {
     const parsed = pathnameFor(url, origin);
     documentPath = "pathname" in parsed ? parsed.pathname : undefined;
@@ -88,7 +89,7 @@ export function createPartition(
       (IMAGE_ENTRY.test(parsed.pathname) || RASTER_TYPE.test(result.type))
     ) {
       const valid =
-        !captureDocument &&
+        !captureSignal &&
         RASTER_TYPE.test(result.type) &&
         (await validImage(result.body, result.type));
       return new Response(
@@ -106,7 +107,16 @@ export function createPartition(
       );
     }
     if (result.status === 200 && result.type.startsWith("text/markdown")) {
-      return new Response(markdownPage(result.body.toString("utf8"), captureDocument), {
+      const html = captureSignal
+        ? isDocument
+          ? await (markdownCapture ??= decisionMarkdownPage(
+              result.body.toString("utf8"),
+              captureSignal,
+            ))
+          : null
+        : markdownPage(result.body.toString("utf8"));
+      return new Response(html, {
+        status: html === null ? 422 : 200,
         headers: {
           ...result.headers,
           "content-type": "text/html; charset=utf-8",

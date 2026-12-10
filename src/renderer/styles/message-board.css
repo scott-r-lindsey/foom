@@ -426,9 +426,18 @@
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 8px;
-  overflow: auto;
+  overflow: hidden;
   background: var(--bg);
   color: var(--ink);
+}
+
+.decision-preview-full[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.decision-preview-scroll {
+  overflow: auto;
 }
 
 .decision-preview-full::backdrop {
@@ -440,11 +449,8 @@
 }
 
 .decisions-content .decision-preview-close {
-  position: sticky;
-  top: 0;
-  right: 4px;
-  display: block;
-  margin: 4px 4px 4px auto;
+  justify-self: end;
+  margin: 4px;
   width: 32px;
   padding: 0;
   background: var(--surface);

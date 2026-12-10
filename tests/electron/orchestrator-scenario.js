@@ -1266,6 +1266,67 @@ process.stdout.write("FOOM_AGENT_READY`,
     });
     await expect(pill(2)).toHaveCount(0);
 
+    await sharp({ create: { width: 2000, height: 140, channels: 3, background: "#362357" } })
+      .png()
+      .toFile(path.join(repo, "wide-panel.png"));
+    const wide = await control("board_post", {
+      to: [repositoryId],
+      title: "Wide panel review",
+      kind: "question",
+      text: "Review the wide panel",
+      idempotencyKey: "wide-panel-review",
+      questions: [
+        { title: "Review the wide panel?", options, preview: { path: "wide-panel.png" } },
+      ],
+    });
+    assert.equal(wide.status, "succeeded");
+    const widePost = (await control("board_read", { thread: wide.resultId })).posts[0].id;
+    await pill(1).click();
+    const wideOpen = dialog.getByRole("button", {
+      name: "Open full-size preview of wide-panel.png",
+    });
+    await wideOpen.click();
+    const widePreview = page.getByRole("dialog", { name: "Full-size preview of wide-panel.png" });
+    const wideImage = widePreview.getByRole("img");
+    await expect(wideImage).toHaveCSS("width", "2000px");
+    const pan = await wideImage.evaluate((image) => {
+      const viewport = image.parentElement;
+      const max = viewport.scrollWidth - viewport.clientWidth;
+      viewport.scrollLeft = max;
+      return { left: viewport.scrollLeft, max };
+    });
+    assert.ok(pan.max > 0);
+    assert.equal(pan.left, pan.max);
+    const closeWide = widePreview.getByRole("button", { name: "Close full-size preview" });
+    await expect(closeWide).toBeInViewport({ ratio: 1 });
+    assert.equal(
+      await closeWide.evaluate((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return document.elementFromPoint(x + width / 2, y + height / 2) === button;
+      }),
+      true,
+    );
+    await closeWide.click();
+    await expect(wideOpen).toBeFocused();
+    await wideOpen.click();
+    await expect(closeWide).toBeFocused();
+    assert.equal(
+      (
+        await control("board_resolve", {
+          thread: wide.resultId,
+          post: widePost,
+          idempotencyKey: "wide-panel-withdraw",
+        })
+      ).status,
+      "succeeded",
+    );
+    await expect(widePreview).toHaveCount(0);
+    await expect(wideOpen).toHaveCount(0);
+    await expect(dialog.getByText("Withdrawn", { exact: true })).toBeVisible();
+    await expect(hide).toBeFocused();
+    await hide.click();
+    await expect(pill(1)).toHaveCount(0);
+
     const posted = await control("board_post", {
       to: [repositoryId],
       title: "Approvals review",
