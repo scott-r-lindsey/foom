@@ -521,10 +521,16 @@ export class ReviewLoops {
       this.finish(loop, "missing handoff");
       return;
     }
+    if (!reviewing && loop.checkedAuthorSeq !== fresh.seq) {
+      // Start the forge read while Git captures the worktree so a refresh
+      // that settles during the snapshot can be validated in this pass.
+      loop.checkedAuthorSeq = fresh.seq;
+      this.host.refreshChecks?.(loop.state.authorId);
+    }
+    const snapshot = await this.host.snapshot(loop.state.authorId);
+    if (this.finished(loop) || !this.observed(loop, fresh.seq, row)) return;
     if (reviewing && fresh.review) {
       const verdict = fresh.review;
-      const snapshot = await this.host.snapshot(loop.state.authorId);
-      if (this.finished(loop) || !this.observed(loop, fresh.seq, row)) return;
       if (snapshot.digest !== loop.snapshot?.digest) {
         this.finish(loop, "worktree changed");
         return;
@@ -555,12 +561,6 @@ export class ReviewLoops {
       loop.prompt = findingsBrief(loop.number ?? 0, verdict);
       this.host.event?.(loop.state, "findings forwarded", verdict);
     } else {
-      const snapshot = await this.host.snapshot(loop.state.authorId);
-      if (this.finished(loop) || !this.observed(loop, fresh.seq, row)) return;
-      if (loop.checkedAuthorSeq !== fresh.seq) {
-        loop.checkedAuthorSeq = fresh.seq;
-        this.host.refreshChecks?.(loop.state.authorId);
-      }
       const checks = this.checksForHandoff(loop, snapshot.head, fresh.seq);
       if (!checks) return;
       if (!row.exited) {
