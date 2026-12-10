@@ -308,11 +308,14 @@ The same publisher provides stable manual download URLs (#951) under
 - `Foom-nightly-darwin-arm64.dmg` and `Foom-nightly-darwin-arm64.zip`
 - `Foom-nightly-linux-x64.deb`, `Foom-nightly-linux-x64.rpm` and `Foom-nightly-linux-x64.zip`
 - `Foom-nightly-win32-x64-setup.exe` and `Foom-nightly-win32-x64.zip`
-- `SHA256SUMS` and `latest.json`
+- `SHA256SUMS.txt` and `latest.json`
 
 These mutable downloads copy the tested packages byte-for-byte, including the
 notarized, stapled macOS artifacts. Their Content-Disposition filenames retain
-the versioned artifact names. `SHA256SUMS` hashes the seven fixed filenames;
+the versioned artifact names. `SHA256SUMS.txt` hashes the seven fixed filenames.
+The publisher also writes a byte-identical `SHA256SUMS` object for compatibility.
+Public access to the extensionless path depends on site routing.
+
 `latest.json` carries `version`, `commit`, `commitDate` and a `files` array of
 `name` (fixed filename), `sha256` and `url` (immutable artifact URL). It is a
 manual-download manifest, separate from the existing app update feeds, whose
@@ -322,8 +325,9 @@ revalidation. Each mutable object's S3 metadata records its owning `commit` and
 and every JSON pointer's commit date before writing anything, then uploads
 immutable artifacts, then downloads and checksums, then the download manifest,
 then update feeds, followed by one invalidation of the exact mutable paths.
-A partial failure can leave fixed downloads from different nights; metadata
-always references complete immutable artifacts, and a retry repairs the set.
+A partial failure can leave fixed downloads or the two checksum copies from
+different nights. Metadata always references complete immutable artifacts, and a
+retry repairs the set.
 A newer interrupted publication therefore blocks queued older commits even when
 all JSON pointers still describe the previous night. Same-commit retries can
 repair a partial set; missing or invalid fixed-object identities fail closed.
