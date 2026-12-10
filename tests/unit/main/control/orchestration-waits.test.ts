@@ -225,6 +225,94 @@ it("filters ordinary state changes and wakes only for matching attention", async
     await expect(h.call("wait_for", { until })).rejects.toThrow("invalid_request");
 });
 
+it.each([{}, { until: "handoff", timeoutMs: 0 }])(
+  "rebuilds the implicit wait after takeover during its success audit (%j)",
+  async (params) => {
+    const h = harness();
+    const { id } = await h.child("audited");
+    const row = h.rows.get(id);
+    if (!row) throw new Error("missing child");
+    row.review = {
+      authorId: id,
+      agent: "claude",
+      phase: "clean",
+      round: 1,
+      rounds: 1,
+      postFindings: false,
+      lastVerdict: {
+        verdict: "findings",
+        findings: [
+          {
+            file: "private.ts",
+            line: 1,
+            summary: "Private finding",
+            scenario: "Private",
+          },
+        ],
+      },
+    };
+    h.orchestration.handoffs.restore(id, [
+      {
+        seq: 1,
+        status: "done",
+        summary: "private",
+        links: [],
+        timestamp: new Date(0).toISOString(),
+      },
+    ]);
+    const entered = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    h.audit.mockImplementationOnce(async () => {
+      entered.resolve(undefined);
+      await release.promise;
+    });
+    const waiting = h.call("wait_for", params);
+    await entered.promise;
+    h.orchestration.takeOver(id);
+    release.resolve(undefined);
+    expect(await waiting).toMatchObject({ sessions: [], changed: [], timedOut: true });
+  },
+);
+
+it("re-arms a filtered wait after its audited result becomes ineligible", async () => {
+  const h = harness();
+  const old = await h.child("old-report");
+  const next = await h.child("next-report");
+  const report = (id: string) => {
+    h.orchestration.handoffs.restore(id, [
+      {
+        seq: 1,
+        status: "done",
+        summary: "Report",
+        links: [],
+        timestamp: new Date(0).toISOString(),
+      },
+    ]);
+    h.orchestration.childEvents.publish();
+  };
+  report(old.id);
+  const entered = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<undefined>();
+  h.audit.mockImplementationOnce(async () => {
+    entered.resolve(undefined);
+    await release.promise;
+  });
+  const subscribe = vi.spyOn(h.orchestration.childEvents, "subscribe");
+  const waiting = h.call("wait_for", { until: "handoff", timeoutMs: 1000 });
+  await entered.promise;
+  h.orchestration.takeOver(old.id);
+  release.resolve(undefined);
+  await new Promise((resolve) => setImmediate(resolve));
+  const deadlines = subscribe.mock.calls.map(([, deadline]) => deadline);
+  expect(deadlines).toEqual([deadlines[0], deadlines[0]]);
+  report(next.id);
+  expect(await waiting).toMatchObject({
+    sessions: [{ id: next.id }],
+    changed: [next.id],
+    timedOut: false,
+  });
+});
+
 it.each([false, true])(
   "batches metadata for multi-child waits (untilEvent: %s)",
   async (untilEvent) => {

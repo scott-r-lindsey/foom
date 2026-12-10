@@ -237,6 +237,8 @@ export class OrchestrationAuthority {
       host,
       this.reviews,
       (row) => this.reviewMetadata(row),
+      (actor, id) =>
+        (this.handoffs.latest(id)?.seq ?? 0) > (this.handoffReadCursor(actor.terminalId, id) ?? 0),
     );
     this.automation = new OrchestrationAutomation(
       this.childEvents,
@@ -388,6 +390,19 @@ export class OrchestrationAuthority {
     this.reviews.read(id);
     this.syncUnreadChildEvents();
     if (this.unreadChildren.read(actor.terminalId, id)) this.changed();
+  }
+
+  protected filteredChildRead(
+    actor: Principal,
+    id: string,
+    handoff: boolean,
+    review: boolean,
+  ): void {
+    if (review) this.reviews.read(id);
+    if (handoff) {
+      this.syncUnreadChildEvents();
+      if (this.unreadChildren.read(actor.terminalId, id, "handoff")) this.changed();
+    }
   }
 
   private syncBoardPrs(): void {

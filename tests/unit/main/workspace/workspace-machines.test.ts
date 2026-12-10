@@ -270,9 +270,11 @@ test("resuming a local machine agent preserves its conversation without another 
       conversationId: "saved-conversation",
       exited: false,
     });
-    expect(save).toHaveBeenLastCalledWith([
-      expect.objectContaining({ id: "t1", conversationId: "saved-conversation", running: true }),
-    ]);
+    expect(save).toHaveBeenLastCalledWith(
+      [expect.objectContaining({ id: "t1", conversationId: "saved-conversation", running: true })],
+      undefined,
+      expect.any(Function),
+    );
     await workspace.exited("t1", 0);
   }
   await workspace.dispose();
@@ -598,9 +600,11 @@ test.each(["claude", "codex"] as const)(
       conversationId: "saved-conversation",
       exited: false,
     });
-    expect(save).toHaveBeenLastCalledWith([
-      expect.objectContaining({ conversationId: "saved-conversation", running: true }),
-    ]);
+    expect(save).toHaveBeenLastCalledWith(
+      [expect.objectContaining({ conversationId: "saved-conversation", running: true })],
+      undefined,
+      expect.any(Function),
+    );
     await workspace.exited("t1", 0);
     await workspace.sidebarCommand({ kind: "new-conversation", id: "t1" }, () =>
       Promise.resolve(true),

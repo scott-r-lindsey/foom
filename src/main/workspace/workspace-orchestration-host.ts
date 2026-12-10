@@ -201,6 +201,7 @@ export function workspaceOrchestrationHost(caps: OrchestrationHostContext): Orch
     saveHandoffs: async () => {
       await caps.sessions.save();
     },
+    saveHandoffRead: (read) => caps.sessions.saveHandoffRead(read),
     repositoryHasNoCommits: async (repository) =>
       repositoryHasNoCommits(await caps.deps.worktrees.listWorktrees(repository), repository),
     createWorktree: (repository, branch, host) =>

@@ -6,7 +6,7 @@ import { negotiateMcpVersion } from "../../shared/mcp-protocol";
 import {
   attentionWaitFlags,
   ControlError,
-  isAttentionWaitCommand,
+  isRemoteWaitCommand,
 } from "../../shared/control-validation";
 import { mcpTools } from "../../shared/control-tools";
 import { bundledAgentData } from "../../shared/bundled-agent-data";
@@ -126,6 +126,7 @@ export async function remoteCli(
         "foom manual [--section ID] [--page N] --json",
         "foom handoff --status done|blocked|failed --summary-file FILE|- [--link HTTPS_URL] --idempotency-key KEY [--review JSON] --json",
         "foom wait-for --attention [--cursor CURSOR] [--board-after EVENT] [--timeout SECONDS] --json (remote orchestrators)",
+        "foom wait-for --until handoff|attention [--timeout SECONDS] --json (remote orchestrators)",
       ],
       restriction: REMOTE_PHASE_2_REASON,
     };
@@ -134,11 +135,11 @@ export async function remoteCli(
     const result = await endpointRequest("/call", { method, params: {} });
     return result ? remotePublicResult(result) : controlErrorBody(new ControlError("unavailable"));
   }
-  if (isAttentionWaitCommand(args)) {
+  if (isRemoteWaitCommand(args)) {
     const words = args.slice(1).filter((arg) => arg !== "--json");
     if (args.length > 32 || args.length - words.length > 2)
       throw new ControlError("invalid_request");
-    const params = attentionWaitFlags(words);
+    const params = attentionWaitFlags(words, true);
     const reply = await orchestratorCall("wait_for", () => params);
     return record(reply) && "error" in reply ? reply : { result: reply };
   }

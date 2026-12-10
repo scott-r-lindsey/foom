@@ -26,6 +26,7 @@ export class FinishedChildCloser {
       "keepsStateAfterClose" | "verdictRecorded" | "unread"
     >,
     private readonly reviewMetadata: (row: WorkspaceTerminal) => ReviewState | undefined,
+    private readonly unreadHandoff: (actor: Principal, id: string) => boolean = () => false,
   ) {}
 
   observeExit(id: string): void {
@@ -58,7 +59,12 @@ export class FinishedChildCloser {
     if (actor.role === "orchestrator") this.automation.set(actor.terminalId, { actor, operations });
   }
 
-  private finishedChild(owned: AuthorizedChild, id: string, allowClosing = false) {
+  private finishedChild(
+    actor: Principal,
+    owned: AuthorizedChild,
+    id: string,
+    allowClosing = false,
+  ) {
     const row = this.host.terminals().find((entry) => entry.id === id);
     const review = row && this.reviewMetadata(row);
     // An abandoned default that never reached a review round has no reviewer evidence to retain.
@@ -78,6 +84,7 @@ export class FinishedChildCloser {
       row.state?.state !== "needs_input" &&
       row.execution?.phase !== "blocked" &&
       (!review || endedBeforeReview || this.reviews.keepsStateAfterClose(id, this.closing)) &&
+      (!(row.reviewer || (review && review.authorId !== id)) || !this.unreadHandoff(actor, id)) &&
       (review && review.authorId !== id
         ? this.reviews.verdictRecorded(id)
         : (!review || review.phase === "clean" || review.phase === "escalated") &&
@@ -115,7 +122,7 @@ export class FinishedChildCloser {
       } catch {
         continue;
       }
-      const row = this.finishedChild(owned, id);
+      const row = this.finishedChild(run.actor, owned, id);
       if (!row) continue;
       const { worktree } = row;
       this.closing.add(id);
@@ -144,7 +151,7 @@ export class FinishedChildCloser {
         id,
       );
       operations.lookup(actor, { operationId: operation.operationId });
-      if (!owned.valid() || this.finishedChild(owned, id)?.worktree !== worktree) {
+      if (!owned.valid() || this.finishedChild(actor, owned, id)?.worktree !== worktree) {
         const record = await operations.finish(
           actor,
           operation.operationId,
@@ -160,7 +167,7 @@ export class FinishedChildCloser {
       const closed = await this.host.close(
         id,
         () => {
-          if (!owned.valid() || this.finishedChild(owned, id, true)?.worktree !== worktree)
+          if (!owned.valid() || this.finishedChild(actor, owned, id, true)?.worktree !== worktree)
             throw new Error("Child close eligibility changed");
         },
         scope.signal,

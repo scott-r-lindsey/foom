@@ -34,8 +34,12 @@ instructions. The latest report appears in session metadata as `handoff: { seq, 
 For the live owning orchestrator, `unread` is true while the latest sequence
 exceeds that child's read cursor. Other repository readers receive `unread: false`.
 The `sessions.unreadHandoffs` list covers the entire matching inventory across
-pages, including owned reviewer sessions. Only a successful report lookup through
-`read_handoff` advances the cursor, monotonically through the requested sequence.
+pages, including owned reviewer sessions. Automatic reviewer Close waits for
+the parent to read the latest report. A successful `read_handoff` advances the
+cursor monotonically through the requested sequence. Main stages the updated
+cursor and revalidates the live relationship at the atomic session-record
+replacement. A failed write or lost ownership before replacement leaves the
+cursor unread.
 Metadata reads and opening the human panel leave the cursor unchanged.
 
 Revision waits and `foom wait-for --until-event` immediately include every
@@ -44,7 +48,10 @@ an empty array to follow all currently owned children and reviewers, including
 new launches. The `until: "handoff"` filter wakes for unread reports.
 `until: "attention"` also wakes for input, permission or provider blockers,
 review escalations, and authors waiting for the parent. The CLI accepts the same
-filters as `--until handoff` and `--until attention`. Use
+filters as `--until handoff` and `--until attention` on desktop and registered
+hosts. Filtered waits acknowledge only returned events of the matching kind.
+The wait rechecks ownership after the success audit and retains its original
+deadline. Use
 [attention journal mode](control-mutations.md#attention-waits-1396) for events
 with board notifications and suppression of routine review rounds.
 

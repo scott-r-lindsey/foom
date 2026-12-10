@@ -83,13 +83,21 @@ test("restores metadata without PTYs, allows Resume and Close, and drains persis
       reviewer: true,
     }),
   );
-  expect(save).toHaveBeenLastCalledWith([
-    expect.objectContaining({ id: "t1", conversationId: "saved-123" }),
-    expect.objectContaining({ id: "foreign", exited: true }),
-  ]);
+  expect(save).toHaveBeenLastCalledWith(
+    [
+      expect.objectContaining({ id: "t1", conversationId: "saved-123" }),
+      expect.objectContaining({ id: "foreign", exited: true }),
+    ],
+    undefined,
+    expect.any(Function),
+  );
   await workspace.exited("t1", 0);
   await workspace.sidebarCommand({ kind: "close", id: "t1" }, () => Promise.resolve(true));
-  expect(save).toHaveBeenLastCalledWith([expect.objectContaining({ id: "foreign", exited: true })]);
+  expect(save).toHaveBeenLastCalledWith(
+    [expect.objectContaining({ id: "foreign", exited: true })],
+    undefined,
+    expect.any(Function),
+  );
   await workspace.dispose();
   expect(flush).toHaveBeenCalledOnce();
   const restored = new Workspace(deps);
@@ -140,7 +148,7 @@ test("Close forgets a dormant restored session from an unregistered repository w
     );
     expect(workspace.ownsSession("missing-repo")).toBe(false);
     expect(workspace.snapshot().terminals).toEqual([]);
-    expect(save).toHaveBeenLastCalledWith([]);
+    expect(save).toHaveBeenLastCalledWith([], undefined, expect.any(Function));
     expect(identity).not.toHaveBeenCalled();
     expect(removal).not.toHaveBeenCalled();
     expect(vi.mocked(deps.terminals, true).kill.mock.calls).toHaveLength(0);
@@ -348,7 +356,7 @@ test("Forget removes only unavailable dormant remote metadata without terminal o
   changed.mockClear();
   await workspace.sidebarCommand({ kind: "forget", id: saved.id }, () => Promise.resolve(true));
   expect(workspace.snapshot().terminals).toEqual([]);
-  expect(save).toHaveBeenLastCalledWith([]);
+  expect(save).toHaveBeenLastCalledWith([], undefined, expect.any(Function));
   expect(fleet.mock.calls).toEqual([[false], [false], [false]]);
   expect(vi.mocked(deps.terminals, true).kill.mock.calls).toHaveLength(0);
   expect(vi.mocked(deps.terminals, true).stop.mock.calls).toHaveLength(0);
@@ -472,7 +480,11 @@ test("Forget rechecks host availability after consent and refuses busy or quitti
   write.resolve(undefined);
   await expect(forgetting).rejects.toThrow("session-busy");
   expect(workspace.ownsSession(saved.id)).toBe(true);
-  expect(deps.sessions.save).toHaveBeenLastCalledWith([expect.objectContaining({ id: saved.id })]);
+  expect(deps.sessions.save).toHaveBeenLastCalledWith(
+    [expect.objectContaining({ id: saved.id })],
+    undefined,
+    expect.any(Function),
+  );
   expect(fleet.mock.calls.every(([refresh]) => refresh === false)).toBe(true);
   fleet.mockResolvedValue([offline]);
   vi.mocked(deps.dialog).mockImplementationOnce(async () => {

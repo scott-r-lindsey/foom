@@ -303,32 +303,35 @@ test("unsafe sockets and failed detached starts fail closed", async () => {
   expect(process.exitCode).toBe(1);
 });
 
-test("remote attention keeps the desktop console result envelope and wait exit codes", async () => {
-  const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-  const errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-  const args = ["host", "entry", "--cli", "wait-for", "--attention", "--json"];
-  for (const timedOut of [true, false]) {
-    const value = { result: { cursor: "cursor", timedOut } };
-    mock.cli.mockResolvedValueOnce(value);
+test.each([{ flags: ["--attention"] }, { flags: ["--until", "handoff"] }])(
+  "remote waits keep the console result envelope and exit codes (%j)",
+  async ({ flags }) => {
+    const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const args = ["host", "entry", "--cli", "wait-for", ...flags, "--json"];
+    for (const timedOut of [true, false]) {
+      const value = { result: { cursor: "cursor", timedOut } };
+      mock.cli.mockResolvedValueOnce(value);
+      await runHost(args);
+      expect(output).toHaveBeenLastCalledWith(`${JSON.stringify(value)}\n`);
+      expect(process.exitCode).toBe(timedOut ? 5 : 0);
+    }
+    mock.cli.mockRejectedValueOnce(new ControlError("invalid_request"));
     await runHost(args);
-    expect(output).toHaveBeenLastCalledWith(`${JSON.stringify(value)}\n`);
-    expect(process.exitCode).toBe(timedOut ? 5 : 0);
-  }
-  mock.cli.mockRejectedValueOnce(new ControlError("invalid_request"));
-  await runHost(args);
-  expect(errors).toHaveBeenLastCalledWith('{"error":"invalid_request"}\n');
-  expect(process.exitCode).toBe(2);
-  mock.cli.mockResolvedValueOnce({ error: "forbidden" });
-  await runHost(args);
-  expect(errors).toHaveBeenLastCalledWith('{"error":"forbidden"}\n');
-  expect(process.exitCode).toBe(3);
-  mock.cli.mockRejectedValueOnce(new Error("private failure"));
-  await runHost(args);
-  expect(errors).toHaveBeenLastCalledWith(
-    '{"error":"unavailable","reason":"service-unavailable"}\n',
-  );
-  expect(process.exitCode).toBe(4);
-});
+    expect(errors).toHaveBeenLastCalledWith('{"error":"invalid_request"}\n');
+    expect(process.exitCode).toBe(2);
+    mock.cli.mockResolvedValueOnce({ error: "forbidden" });
+    await runHost(args);
+    expect(errors).toHaveBeenLastCalledWith('{"error":"forbidden"}\n');
+    expect(process.exitCode).toBe(3);
+    mock.cli.mockRejectedValueOnce(new Error("private failure"));
+    await runHost(args);
+    expect(errors).toHaveBeenLastCalledWith(
+      '{"error":"unavailable","reason":"service-unavailable"}\n',
+    );
+    expect(process.exitCode).toBe(4);
+  },
+);
 
 test("remote CLI transport failures emit fixed reason fields without exception text", async () => {
   const errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);

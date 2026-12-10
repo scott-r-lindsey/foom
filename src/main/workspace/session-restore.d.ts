@@ -42,6 +42,15 @@ export interface AcceptedReview {
   round: number;
 }
 
+/** Main-owned, staged cursor for an exact live child relationship. */
+export interface HandoffReadCommit {
+  id: string;
+  parentId: string;
+  seq: number;
+  validate(): void;
+  commit(): void;
+}
+
 export interface StoredSession extends WorkspaceTerminal {
   acceptedReview?: AcceptedReview;
   sharedReview?: SharedReview;

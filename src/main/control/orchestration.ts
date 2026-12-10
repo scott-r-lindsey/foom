@@ -4,13 +4,15 @@ import { createHash } from "node:crypto";
 import { readHandoffRequest } from "../../shared/handoff-validation";
 import { isChildInput } from "../../shared/child-input";
 import {
-  ATTENTION_WAIT_DEFAULT_MS,
+  boundedWaitTimeout,
   ControlError,
   exact,
   identifier,
+  isWaitFilter,
 } from "../../shared/control-validation";
 import type { Operations } from "./operations";
 import type { Principal } from "./types";
+import type { Child } from "./orchestration.d";
 import { OrchestrationMutations } from "./orchestration-mutations";
 import type { SessionMetadata } from "./metadata";
 
@@ -34,12 +36,12 @@ const NOTICE =
 type WaitSession = ReturnType<SessionMetadata["states"]>[number];
 type WaitFilter = "handoff" | "attention";
 
+function needsReviewAttention(row: WaitSession): boolean {
+  return row.review?.phase === "escalated" || row.review?.phase === "waiting-on-parent";
+}
+
 function needsAttention(row: WaitSession): boolean {
-  return (
-    row.state === "needs_input" ||
-    row.review?.phase === "escalated" ||
-    row.review?.phase === "waiting-on-parent"
-  );
+  return row.state === "needs_input" || needsReviewAttention(row);
 }
 
 /** Long-wait cursor: lifecycle, handoff and PR facts, never output or input counters. */
@@ -68,6 +70,8 @@ function eventCursor(row: WaitSession, until: WaitFilter | undefined): string {
 
 /** Dispatch, owned child input, handoff reads, terminal tails and event waits. */
 export class Orchestration extends OrchestrationMutations {
+  private readonly handoffReads = new WeakMap<Child, Promise<void>>();
+
   dispatcherHandoff(actor: Principal, params: unknown, authorize: () => void): Promise<unknown> {
     return this.handoffs.record(
       actor,
@@ -79,10 +83,7 @@ export class Orchestration extends OrchestrationMutations {
       async (report) => {
         await this.host.auditHandoff?.(actor, report);
       },
-      async () => {
-        await this.host.saveHandoffs?.();
-        this.changed();
-      },
+      () => this.persistHandoffs(),
       this.now,
     );
   }
@@ -105,7 +106,7 @@ export class Orchestration extends OrchestrationMutations {
     operations: Operations,
     active: () => void = () => {},
     signal?: AbortSignal,
-    auditAttention?: () => Promise<void>,
+    auditWait?: () => Promise<void>,
   ): Promise<unknown> {
     if (method === "handoff") {
       return this.handoffs.record(
@@ -134,10 +135,7 @@ export class Orchestration extends OrchestrationMutations {
               `verdict-${actor.generation}-${String(report.seq)}`,
             );
         },
-        async () => {
-          await this.host.saveHandoffs?.();
-          this.changed();
-        },
+        () => this.persistHandoffs(),
         this.now,
       );
     }
@@ -178,14 +176,11 @@ export class Orchestration extends OrchestrationMutations {
           !reviewer || (accepted !== undefined && accepted.seq === reported?.seq);
         const findings = verdict?.verdict === "findings" ? verdict.findings : [];
         if (child) {
-          child.readHandoff = Math.max(child.readHandoff ?? 0, report.seq);
-          try {
-            await this.host.saveHandoffs?.();
-          } finally {
-            this.changed();
-          }
-          active();
-          if (this.own(this.parent(actor), id) !== child) throw new ControlError("not_found");
+          await this.commitHandoffRead(actor, id, child, report.seq, () => {
+            active();
+            if (this.parent(actor) !== parent || this.own(parent, id) !== child)
+              throw new ControlError("not_found");
+          });
         }
         this.childRead(actor, id);
         return {
@@ -355,10 +350,49 @@ export class Orchestration extends OrchestrationMutations {
         return this.tail(actor, params);
       case "wait_for":
         return params["mode"] === "attention"
-          ? this.waitForAttention(actor, params, active, signal, auditAttention)
-          : this.waitFor(actor, params, active, signal);
+          ? this.waitForAttention(actor, params, active, signal, auditWait)
+          : this.waitFor(actor, params, active, signal, auditWait);
       default:
         throw new ControlError("forbidden");
+    }
+  }
+
+  private commitHandoffRead(
+    actor: Principal,
+    id: string,
+    child: Child,
+    seq: number,
+    validate: () => void,
+  ): Promise<void> {
+    const previous = this.handoffReads.get(child) ?? Promise.resolve();
+    const pending = previous
+      .catch(() => {})
+      .then(async () => {
+        validate();
+        if (seq <= (child.readHandoff ?? 0)) return;
+        const commit = () => {
+          child.readHandoff = seq;
+        };
+        if (this.host.saveHandoffRead) {
+          await this.host.saveHandoffRead({
+            id,
+            parentId: actor.terminalId,
+            seq,
+            validate,
+            commit,
+          });
+        } else commit();
+        this.changed();
+      });
+    this.handoffReads.set(child, pending);
+    return pending;
+  }
+
+  private async persistHandoffs(): Promise<void> {
+    try {
+      await this.host.saveHandoffs?.();
+    } finally {
+      this.changed();
     }
   }
 
@@ -397,6 +431,7 @@ export class Orchestration extends OrchestrationMutations {
     params: Record<string, unknown>,
     active: () => void,
     signal?: AbortSignal,
+    audit?: () => Promise<void>,
   ): Promise<unknown> {
     exact(params, ["ids", "after", "timeoutMs", "untilEvent", "boardAfter", "until"]);
     const boardAfter =
@@ -405,8 +440,7 @@ export class Orchestration extends OrchestrationMutations {
     if (params["untilEvent"] !== undefined && !untilEvent)
       throw new ControlError("invalid_request");
     const until = params["until"];
-    if (until !== undefined && until !== "attention" && until !== "handoff")
-      throw new ControlError("invalid_request");
+    if (until !== undefined && !isWaitFilter(until)) throw new ControlError("invalid_request");
     const ids = params["ids"] === undefined ? [] : params["ids"];
     if (!Array.isArray(ids) || ids.length > this.childLimit())
       throw new ControlError("invalid_request");
@@ -431,7 +465,7 @@ export class Orchestration extends OrchestrationMutations {
         after.set(identifier(id), identifier(revision));
       }
     }
-    const timeout = params["timeoutMs"];
+    const timeout = boundedWaitTimeout(params);
     const limit = untilEvent ? 2147483647 : 30000;
     if (
       timeout !== undefined &&
@@ -442,9 +476,10 @@ export class Orchestration extends OrchestrationMutations {
       return this.waitUntilEvent(actor, read, after, {
         captureBaseline: params["after"] === undefined,
         boardAfter,
-        timeout: timeout ?? (untilEvent ? undefined : ATTENTION_WAIT_DEFAULT_MS),
+        timeout,
         until,
         signal,
+        audit,
       });
     // Calling a validated child-specific wait acknowledges what is already pending,
     // even when its cursor asks us to keep waiting for the next event.
@@ -452,6 +487,7 @@ export class Orchestration extends OrchestrationMutations {
     const boardEvent = () => this.board?.event(locationId(actor.repository));
     const initialBoard = boardAfter ?? boardEvent();
     const deadline = this.now() + (timeout ?? 0);
+    let audited = false;
     for (;;) {
       if (signal?.aborted) throw new ControlError("unavailable", "request-cancelled");
       const sessions = read();
@@ -462,6 +498,11 @@ export class Orchestration extends OrchestrationMutations {
       const board = boardEvent();
       const boardChanged = board !== initialBoard;
       if (changed.length > 0 || boardChanged || remaining <= 0) {
+        if (audit && !audited) {
+          await audit();
+          audited = true;
+          continue;
+        }
         for (const row of sessions) this.childRead(actor, row.id);
         return {
           sessions,
@@ -482,8 +523,7 @@ export class Orchestration extends OrchestrationMutations {
     audit?: () => Promise<void>,
   ): Promise<unknown> {
     exact(params, ["mode", "cursor", "timeoutMs", "boardAfter"]);
-    const timeout =
-      params["timeoutMs"] === undefined ? ATTENTION_WAIT_DEFAULT_MS : params["timeoutMs"];
+    const timeout = boundedWaitTimeout(params);
     if (typeof timeout !== "number" || !Number.isInteger(timeout) || timeout < 0 || timeout > 30000)
       throw new ControlError("invalid_request");
     const parent = this.parent(actor);
@@ -525,7 +565,7 @@ export class Orchestration extends OrchestrationMutations {
     }
   }
 
-  private waitUntilEvent(
+  private async waitUntilEvent(
     actor: Principal,
     read: () => WaitSession[],
     after: Map<string, string>,
@@ -535,12 +575,14 @@ export class Orchestration extends OrchestrationMutations {
       timeout,
       until,
       signal,
+      audit,
     }: {
       captureBaseline: boolean;
       boardAfter: string | undefined;
       timeout: number | undefined;
       until: WaitFilter | undefined;
       signal: AbortSignal | undefined;
+      audit: (() => Promise<void>) | undefined;
     },
   ): Promise<unknown> {
     const deadline = timeout === undefined ? undefined : Date.now() + timeout;
@@ -555,14 +597,15 @@ export class Orchestration extends OrchestrationMutations {
     const initialBoard = boardAfter ?? boardEvent();
     // A still-current session revision means nothing changed yet; adopt its cursor.
     for (const row of sessionsWithEvents()) {
-      this.childRead(actor, row.id);
+      if (until === undefined) this.childRead(actor, row.id);
       if (
         after.get(row.id) === row.revision ||
         (captureBaseline && !(until === "attention" && needsAttention(row)))
       )
         after.set(row.id, row.event);
     }
-    return this.awaitChildEvent(deadline, signal, () => {
+    const candidate = () => {
+      if (signal?.aborted) throw new ControlError("unavailable", "request-cancelled");
       const sessions = sessionsWithEvents();
       if (until === "attention")
         for (const row of sessions) if (!needsAttention(row)) after.set(row.id, row.event);
@@ -578,7 +621,6 @@ export class Orchestration extends OrchestrationMutations {
       const boardChanged = board !== initialBoard;
       const woke = changed.length > 0 || (until === undefined && boardChanged);
       if (woke || (deadline !== undefined && Date.now() >= deadline)) {
-        for (const row of sessions) this.childRead(actor, row.id);
         return {
           sessions,
           changed,
@@ -587,7 +629,27 @@ export class Orchestration extends OrchestrationMutations {
         };
       }
       return undefined;
-    });
+    };
+    await this.awaitChildEvent(deadline, signal, candidate);
+    await audit?.();
+    for (;;) {
+      const result = candidate();
+      if (result) {
+        for (const row of result.sessions) {
+          if (until === undefined) this.childRead(actor, row.id);
+          else if (result.changed.includes(row.id)) {
+            this.filteredChildRead(
+              actor,
+              row.id,
+              row.handoff?.unread === true,
+              until === "attention" && needsReviewAttention(row) && after.get(row.id) !== row.event,
+            );
+          }
+        }
+        return result;
+      }
+      await this.awaitChildEvent(deadline, signal, candidate);
+    }
   }
 
   private awaitChildEvent<T extends object>(

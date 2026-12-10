@@ -37,6 +37,21 @@ function output() {
   return { pipe, text: () => chunks.join("") };
 }
 const input = (text: string) => Readable.from([text]);
+test.each(["handoff", "attention"])(
+  "registered-host console accepts the %s filter",
+  async (until) => {
+    vi.mocked(endpointRequest)
+      .mockResolvedValueOnce({ ...identity, role: "orchestrator", capabilities: ["wait_for"] })
+      .mockResolvedValueOnce({ type: "orchestrator-result", payload: '{"timedOut":true}' });
+    await expect(
+      remoteCli(["wait-for", "--until", until, "--timeout", "2", "--json"]),
+    ).resolves.toEqual({ result: { timedOut: true } });
+    expect(endpointRequest).toHaveBeenLastCalledWith("/call", {
+      method: "wait_for",
+      params: { until, timeoutMs: 2000 },
+    });
+  },
+);
 test("bounds UTF-8 input before parsing or forwarding", async () => {
   expect(await boundedInput(Readable.from(["hello", Buffer.from(" 🌙")]))).toBe("hello 🌙");
   await expect(boundedInput(input("large"), 2)).rejects.toThrow("too large");

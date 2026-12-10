@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import type { HandoffReadCommit } from "../../../../src/main/workspace/session-restore.d";
 
 import { harness, repo } from "./orchestration-helpers";
 
@@ -193,6 +194,110 @@ describe("child handoff ownership and waits", () => {
     expect(await resumed.call("session_state", { id })).toMatchObject({
       handoff: { seq: 1, unread: false },
     });
+  });
+
+  it("keeps a rejected cursor save unread and serializes a concurrent successful read", async () => {
+    const {
+      h,
+      child: { id },
+      report,
+    } = await setup();
+    await report();
+    h.advance(10000);
+    await report({ idempotencyKey: "second" });
+    const firstStarted = Promise.withResolvers<undefined>();
+    const firstSave = Promise.withResolvers<undefined>();
+    const save = vi
+      .fn((read: HandoffReadCommit) => {
+        read.validate();
+        read.commit();
+        return Promise.resolve();
+      })
+      .mockImplementationOnce(async () => {
+        firstStarted.resolve(undefined);
+        await firstSave.promise;
+      });
+    Object.assign(h.host, { saveHandoffRead: save });
+    const first = expect(h.call("read_handoff", { id, seq: 2 })).rejects.toThrow("disk full");
+    await firstStarted.promise;
+    expect(await h.call("sessions")).toMatchObject({ unreadHandoffs: [id] });
+    const next = h.call("read_handoff", { id, seq: 2 });
+    expect(save).toHaveBeenCalledTimes(1);
+    firstSave.reject(new Error("disk full"));
+    await first;
+    expect(await next).toMatchObject({ seq: 2 });
+    expect(await h.call("sessions")).toMatchObject({ unreadHandoffs: [] });
+  });
+
+  it("leaves the cursor unread when its exact parent authority ends during a save", async () => {
+    const {
+      h,
+      child: { id },
+      report,
+    } = await setup();
+    await report();
+    const entered = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    Object.assign(h.host, {
+      saveHandoffRead: async (read: HandoffReadCommit) => {
+        entered.resolve(undefined);
+        await resume.promise;
+        read.validate();
+        read.commit();
+      },
+    });
+    const reading = h.call("read_handoff", { id });
+    const rejected = expect(reading).rejects.toThrow();
+    await entered.promise;
+    h.exit("parent");
+    h.grant.dispose();
+    const resumed = h.launchParent("parent");
+    resume.resolve(undefined);
+    await rejected;
+    expect(await resumed.call("sessions")).toMatchObject({ unreadHandoffs: [id] });
+  });
+
+  it("wakes a pending filtered wait when the accepted report's save rejects", async () => {
+    const {
+      h,
+      child: { id },
+      report,
+    } = await setup();
+    Object.assign(h.host, { saveHandoffs: () => Promise.reject(new Error("disk full")) });
+    const waiting = h.call("wait_for", { until: "handoff" });
+    await expect(report()).rejects.toThrow("disk full");
+    const result = await Promise.race([waiting, new Promise((resolve) => setImmediate(resolve))]);
+    expect(result).toMatchObject({ changed: [id], timedOut: false });
+    expect(await h.call("sessions")).toMatchObject({ unreadHandoffs: [id] });
+  });
+
+  it("acknowledges only returned handoffs and keeps the settled check reminder for the same child", async () => {
+    const {
+      h,
+      child: { id },
+      report,
+    } = await setup();
+    h.host.forge.read.mockReturnValue({
+      number: 7,
+      headSha: "head",
+      state: "OPEN",
+      requiredChecks: "failure",
+    });
+    h.orchestration.syncUnreadChildEvents();
+    h.advance(300000);
+    expect(await h.call("wait_for", { until: "handoff", timeoutMs: 0 })).toMatchObject({
+      changed: [],
+      timedOut: true,
+    });
+    expect(h.orchestration.unreadChildren.overdue("parent")).toBeDefined();
+    await report();
+    expect(await h.call("wait_for", { until: "handoff", timeoutMs: 0 })).toMatchObject({
+      changed: [id],
+      timedOut: false,
+    });
+    expect(h.orchestration.unreadChildren.overdue("parent")).toBeDefined();
+    await h.call("wait_for", { ids: [id] });
+    expect(h.orchestration.unreadChildren.overdue("parent")).toBeUndefined();
   });
   it.each(["exit", "takeover", "revoke", "parent-exit", "close"])(
     "clears waiting on the last child's %s",

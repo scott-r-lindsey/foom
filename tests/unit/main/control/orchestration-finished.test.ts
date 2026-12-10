@@ -266,6 +266,15 @@ describe("close finished agents", () => {
       });
       h.exit("child-2");
       await h.sync();
+      expect(h.host.close).not.toHaveBeenCalled();
+      expect(await h.call("sessions")).toMatchObject({
+        unreadHandoffs: ["child-1", "child-2"],
+      });
+      expect(
+        await h.call("wait_for", { ids: ["child-2"], until: "handoff", timeoutMs: 0 }),
+      ).toMatchObject({ changed: ["child-2"], timedOut: false });
+      await h.call("read_handoff", { id: "child-2" });
+      await h.sync();
       expect(h.host.close).toHaveBeenCalledExactlyOnceWith(
         "child-2",
         expect.any(Function),
@@ -318,6 +327,7 @@ describe("close finished agents", () => {
         verdict: "findings",
         findings: [{ file: "a.ts", line: 1, summary: "Bug", scenario: "Zero" }],
       });
+      await h.call("read_handoff", { id: "child-2" });
       h.exit("child-2");
       await h.sync();
       expect(checkoutHeld).toBe(true);
@@ -381,6 +391,7 @@ describe("close finished agents", () => {
       return Promise.resolve(true);
     });
     h.report("child-2", { verdict: "clean" });
+    await h.call("read_handoff", { id: "child-2" });
     h.exit("child-2");
     await h.sync();
     expect(h.host.close).toHaveBeenCalledExactlyOnceWith(
@@ -432,6 +443,7 @@ describe("close finished agents", () => {
       return Promise.resolve(true);
     });
     h.report(reviewer.id, { verdict: "clean" });
+    await h.call("read_handoff", { id: reviewer.id });
     h.exit(reviewer.id);
     await h.sync();
     h.host.forge.read.mockReturnValue({
@@ -462,6 +474,7 @@ describe("close finished agents", () => {
     h.orchestration.configureCloseFinished(false);
     const author = await h.loop();
     h.report("child-2", { verdict: "clean" });
+    await h.call("read_handoff", { id: "child-2" });
     h.exit("child-2");
     await h.sync();
     h.orchestration.readReviews("parent");
@@ -691,6 +704,7 @@ describe("close finished agents", () => {
       return Promise.resolve(true);
     });
     h.report("child-2", { verdict: "clean" });
+    await h.call("read_handoff", { id: "child-2" });
     h.exit("child-2");
     await h.sync();
     h.orchestration.readReviews("parent");

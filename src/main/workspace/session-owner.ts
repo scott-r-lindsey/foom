@@ -4,7 +4,7 @@ import type { WorkspaceTerminal } from "../../shared/workspace";
 import type { Orchestration } from "../control/orchestration";
 import { homeDirectory } from "./home-shell";
 import { restoreAuthority, restorePlan, runRestore } from "./session-restore";
-import type { StoredSession, RemoteSavedPlacement } from "./session-restore.d";
+import type { HandoffReadCommit, StoredSession, RemoteSavedPlacement } from "./session-restore.d";
 import type { SessionStore } from "./session-store";
 import { ApplicationError } from "../../shared/application-errors";
 
@@ -144,7 +144,25 @@ export class SessionOwner {
 
   /** Explicit handoff writes propagate failures even during the quit freeze. */
   async save(): Promise<void> {
-    await this.deps.store?.save(this.records());
+    await this.saveRecords();
+  }
+
+  async saveHandoffRead(read: HandoffReadCommit): Promise<void> {
+    if (this.deps.store) await this.saveRecords(read);
+    else {
+      read.validate();
+      read.commit();
+    }
+  }
+
+  private saveRecords(read?: HandoffReadCommit): Promise<void> {
+    return (
+      this.deps.store?.save(this.records(), read, (entry) =>
+        entry.parentId
+          ? this.deps.orchestration.handoffReadCursor(entry.parentId, entry.id)
+          : undefined,
+      ) ?? Promise.resolve()
+    );
   }
   async flush(): Promise<void> {
     await this.deps.store?.flush();
@@ -406,7 +424,7 @@ export class SessionOwner {
   persist(): void {
     if (this.isQuitting) return;
     this.pruneRows();
-    void this.deps.store?.save(this.records()).catch((error: unknown) => {
+    void this.saveRecords().catch((error: unknown) => {
       console.error("Unable to save sessions:", error);
     });
   }
@@ -432,7 +450,7 @@ export class SessionOwner {
       // Discovery has no PTY to settle. Only launches already dispatched get a grace period.
       await Promise.race([Promise.all(this.launches.values()), deadline]);
       this.quitting = true;
-      await this.deps.store?.save(this.records());
+      await this.saveRecords();
       await this.deps.store?.flush();
     } catch (error) {
       this.resumeRestore();

@@ -114,7 +114,10 @@ the versioned HTTP endpoint. MCP continues to reject `untilEvent`.
 responds to child blockers, review escalations and authors waiting for the
 orchestrator. Each flag implies `--until-event` and can also be combined with it.
 Pass `until: "handoff"` or `until: "attention"` through MCP for the same
-filter with a bounded wait, defaulting to 25 seconds.
+filter with a bounded wait, defaulting to 25 seconds. On registered hosts, the
+same `foom wait-for --until handoff|attention --timeout SECONDS --json`
+fallback follows all owned children. The timeout is bounded to 30 seconds and
+defaults to 25 seconds. Set explicit IDs or per-child cursors through MCP.
 A disconnected console releases its subscription. Main shares metadata change
 notifications and one optional deadline scheduler across subscribers; a waiter
 owns no polling loop, terminal attachment or per-wait timer. The MCP `wait_for`

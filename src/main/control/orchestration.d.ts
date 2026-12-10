@@ -1,4 +1,4 @@
-import type { OwnedWorktree } from "../workspace/session-restore.d";
+import type { HandoffReadCommit, OwnedWorktree } from "../workspace/session-restore.d";
 import type { ForgeWorktree } from "./forge.d";
 import type { ReviewSnapshot } from "./review-loops.d";
 import type { ForgeTracking } from "./forge-tracking";
@@ -117,6 +117,7 @@ export interface OrchestrationHost {
   reveal?(id: string): void;
   changed(): void;
   saveHandoffs?(): Promise<void>;
+  saveHandoffRead?(read: HandoffReadCommit): Promise<void>;
   auditHandoff?(actor: Principal, report: Handoff): Promise<void>;
 }
 

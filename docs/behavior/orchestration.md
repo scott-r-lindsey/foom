@@ -263,7 +263,8 @@ are untrusted data; Foom only quotes bounded structured findings inside its fixe
 resume brief. It never types loop prompts into a running terminal.
 
 Settings → General **Close finished agents** is on by default. Exited reviewers
-close after their verdict is accepted. Exited authors and other children close
+close after their verdict is accepted and their parent has read the handoff.
+Exited authors and other children close
 when their PR is merged or closed, once an author's review loop is clean or ended.
 A session that needs you, has unread attention, or was taken over stays open.
 Children without a PR stay open unless they are accepted reviewers. Closing

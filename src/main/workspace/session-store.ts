@@ -12,6 +12,7 @@ import { storedHandoffs } from "../../shared/handoff-validation";
 import { builtinAgent, validAgentId } from "../../shared/providers/catalog";
 import { knownAgentId as isAgentId } from "../agents/providers/registry";
 import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
+import { renameSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { conversationId } from "../agents/conversation";
 import { WORKTREE_LIMIT } from "../control/orchestration-limits";
@@ -20,6 +21,7 @@ import type {
   StoredSession,
   RemoteSavedPlacement,
   AcceptedReview,
+  HandoffReadCommit,
 } from "./session-restore.d";
 import type { Handoff } from "../../shared/handoff";
 import type { OrchestrationEntry } from "../../shared/workspace";
@@ -306,9 +308,56 @@ export class SessionStore {
       return [];
     }
   }
-  save(entries: readonly StoredSession[]): Promise<void> {
-    const data = JSON.stringify(
-      entries.map(
+  save(
+    entries: readonly StoredSession[],
+    read?: HandoffReadCommit,
+    currentCursor?: (entry: StoredSession) => number | undefined,
+  ): Promise<void> {
+    const next = this.pending
+      .catch(() => {})
+      .then(async () => {
+        const data = this.serialize(entries, read, currentCursor);
+        if (Buffer.byteLength(data) > 32 * 1024 * 1024)
+          throw new Error("Session storage capacity reached");
+        await mkdir(this.directory, { recursive: true });
+        const temporary = join(this.directory, "sessions.json.tmp");
+        const destination = join(this.directory, "sessions.json");
+        await writeFile(temporary, data, { mode: 0o600 });
+        if (read) {
+          // The data write is asynchronous. Recheck ownership at the atomic replacement
+          // and commit the live cursor in the same main-process turn.
+          read.validate();
+          renameSync(temporary, destination);
+          read.commit();
+        } else {
+          await rename(temporary, destination);
+        }
+        viewChanges.publish("sessions");
+      });
+    this.pending = next;
+    return next;
+  }
+
+  private serialize(
+    entries: readonly StoredSession[],
+    read?: HandoffReadCommit,
+    currentCursor?: (entry: StoredSession) => number | undefined,
+  ): string {
+    if (read && !entries.some((entry) => entry.id === read.id && entry.parentId === read.parentId))
+      throw new Error("Missing saved handoff ownership");
+    // Ordinary snapshots may have queued behind a cursor commit. Keep their original
+    // session facts and carry that confirmed cursor through the reports they contain.
+    const snapshots = entries.map((entry) => {
+      const seq =
+        read && entry.id === read.id && entry.parentId === read.parentId
+          ? read.seq
+          : currentCursor?.(entry);
+      if (seq === undefined) return entry;
+      const readHandoff = Math.min(seq, entry.handoffs?.at(-1)?.seq ?? 0);
+      return readHandoff > (entry.readHandoff ?? 0) ? { ...entry, readHandoff } : entry;
+    });
+    return JSON.stringify(
+      snapshots.map(
         ({
           id,
           agent,
@@ -368,19 +417,6 @@ export class SessionStore {
         }),
       ),
     );
-    if (Buffer.byteLength(data) > 32 * 1024 * 1024)
-      return Promise.reject(new Error("Session storage capacity reached"));
-    const next = this.pending
-      .catch(() => {})
-      .then(async () => {
-        await mkdir(this.directory, { recursive: true });
-        const temporary = join(this.directory, "sessions.json.tmp");
-        await writeFile(temporary, data, { mode: 0o600 });
-        await rename(temporary, join(this.directory, "sessions.json"));
-        viewChanges.publish("sessions");
-      });
-    this.pending = next;
-    return next;
   }
   flush(): Promise<void> {
     return this.pending;

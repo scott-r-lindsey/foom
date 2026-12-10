@@ -100,6 +100,18 @@ test.skipIf(process.platform === "win32")(
     ).resolves.toEqual(result);
   },
 );
+test.skipIf(process.platform === "win32").each(["handoff", "attention"])(
+  "forwards an explicit bounded timeout for a remote %s filter",
+  async (until) => {
+    const result = { type: "orchestrator-result" as const, payload: '{"timedOut":true}' };
+    const call = vi.fn(() => Promise.resolve(result));
+    const { env } = await fixture(call);
+    await expect(
+      endpointRequest("/call", { method: "wait_for", params: { until } }, env),
+    ).resolves.toEqual(result);
+    expect(call.mock.calls[0]?.slice(0, 2)).toEqual(["wait_for", { until, timeoutMs: 25000 }]);
+  },
+);
 test.skipIf(process.platform === "win32")(
   "authenticates independent launch credentials on a private Unix socket, reduces hooks locally and revokes on dispose",
   async () => {

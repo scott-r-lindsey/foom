@@ -3,7 +3,7 @@ import {
   formatControlError,
   readControlErrorDetails,
 } from "../../shared/control-errors";
-import { ControlError, isAttentionWaitCommand } from "../../shared/control-validation";
+import { ControlError, isRemoteWaitCommand } from "../../shared/control-validation";
 import { guardStandardOutput } from "../../shared/stdio-errors";
 import { record } from "../../shared/remote-agent-protocol";
 import { isSea } from "node:sea";
@@ -57,7 +57,7 @@ export async function runHost(argv: readonly string[] = process.argv): Promise<v
     const { observeRemote, remoteCli, remoteMcp } = await import("./agent-helper.js");
     const mode = argv[2];
     const args = argv.slice(3);
-    if (mode === "--cli" && isAttentionWaitCommand(args)) {
+    if (mode === "--cli" && isRemoteWaitCommand(args)) {
       const value = await remoteCli(args).catch((failure: unknown) =>
         controlErrorBody(
           failure instanceof ControlError ? failure : new ControlError("unavailable"),

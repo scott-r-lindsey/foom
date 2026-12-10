@@ -325,7 +325,7 @@ export interface OrchestrationHostContext {
   readonly persist: () => void;
   readonly refresh: () => void;
   readonly scanAgents: WorkspaceMethods["scanAgents"];
-  readonly sessions: Pick<SessionOwner, "isRestoring" | "save">;
+  readonly sessions: Pick<SessionOwner, "isRestoring" | "save" | "saveHandoffRead">;
   readonly showNewChildren: boolean;
   readonly sidebarCommand: WorkspaceMethods["sidebarCommand"];
   readonly snapshot: () => WorkspaceSnapshot;

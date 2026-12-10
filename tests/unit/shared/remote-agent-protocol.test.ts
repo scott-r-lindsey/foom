@@ -347,6 +347,12 @@ test("tool params are validated on the host with the same handoff/review contrac
     page: 0,
   });
   expect(remoteControlParams("sessions", { id: "opaque" })).toEqual({ id: "opaque" });
+  for (const until of ["handoff", "attention"]) {
+    const params = remoteControlParams("wait_for", { until });
+    expect(params).toEqual({ until, timeoutMs: 25000 });
+    expect(remoteControlDeadline("wait_for", { until })).toBe(30000);
+    expect(remoteControlDeadline("wait_for", params)).toBe(30000);
+  }
   for (const [method, params] of [
     ["whoami", { role: "orchestrator" }],
     ["manual", { section: "" }],
