@@ -8,7 +8,7 @@ import type { Principal } from "./types";
 import {
   CONTROL_ERROR_DETAILS_HEADER,
   CONTROL_LAUNCH_REFUSALS_HEADER,
-  CONTROL_LAUNCH_REFUSALS_VERSION,
+  CONTROL_NO_COMMITS_HEADER,
   controlErrorBody,
   legacyLaunchRefusalResult,
 } from "../../shared/control-errors";
@@ -88,9 +88,8 @@ export class ControlHttp {
       end(404, { error: "not_found" });
       return;
     }
-    const refusalVersion = request.headers[CONTROL_LAUNCH_REFUSALS_HEADER];
-    const currentRefusals = refusalVersion === CONTROL_LAUNCH_REFUSALS_VERSION;
-    const launchRefusals = mcp || refusalVersion === "1" || currentRefusals;
+    const noCommits = request.headers[CONTROL_NO_COMMITS_HEADER] === "1";
+    const launchRefusals = mcp || request.headers[CONTROL_LAUNCH_REFUSALS_HEADER] === "1";
     const errorDetails = mcp || request.headers[CONTROL_ERROR_DETAILS_HEADER] === "1";
     let actor: Principal;
     let release: () => void;
@@ -190,13 +189,12 @@ export class ControlHttp {
               request.socket.setTimeout(0);
             const result = await this.service.call(actor, value, disconnected.signal);
             if (!response.writableEnded)
-              end(200, { result: currentRefusals ? result : legacyLaunchRefusalResult(result) });
+              end(200, { result: noCommits ? result : legacyLaunchRefusalResult(result) });
           }
         } catch (error) {
           if (response.writableEnded) return;
           let failure = error instanceof ControlError ? error : new ControlError("invalid_request");
-          if (!currentRefusals && failure.code === "no-commits")
-            failure = new ControlError("not_found");
+          if (!noCommits && failure.code === "no-commits") failure = new ControlError("not_found");
           if (!launchRefusals) {
             if (failure.code === "bypass_default") failure = new ControlError("forbidden");
             if (failure.code === "pr_head_mismatch")

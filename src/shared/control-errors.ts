@@ -4,7 +4,7 @@ import type { ControlError } from "./control-validation";
 
 export const CONTROL_ERROR_DETAILS_HEADER = "foom-control-error-details";
 export const CONTROL_LAUNCH_REFUSALS_HEADER = "foom-control-launch-refusals";
-export const CONTROL_LAUNCH_REFUSALS_VERSION = "2";
+export const CONTROL_NO_COMMITS_HEADER = "foom-control-no-commits";
 
 const reasons = {
   "state-changed": ["conflict", "refresh-state"],
@@ -134,7 +134,7 @@ export function formatControlError(value: Record<string, unknown>): string {
   return `${code}: ${reason}${round}.${action}`;
 }
 
-/** Project the result vocabulary for clients without the current launch-refusal opt-in. */
+/** Keep the legacy result vocabulary for clients without the empty-repository diagnostic. */
 export function legacyLaunchRefusalResult(result: unknown): unknown {
   if (typeof result !== "object" || result === null) return result;
   if (

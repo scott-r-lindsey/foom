@@ -29,15 +29,15 @@ for actionable refusals and retry guidance.
 | `wait_for` | `ids` (0–configured child limit with the board), optional `after` map of ID → revision, `boardAfter`, `timeoutMs` 0–30000 | `{ sessions, changed, timedOut, board }`; see the [board cursor](#local-message-board-973) |
 | `wait_for` (attention mode) | `mode: "attention"`, optional `cursor`, `boardAfter`, `timeoutMs` 0–30000 | `{ events, cursor, overflow, timedOut, board? }`; see [attention waits](#attention-waits-1396) |
 
-An existing refusal to create a local child worktree at an unborn HEAD can
-carry the named `no-commits` diagnostic. For example, requesting the checked-out
+An existing refusal to create a local child worktree can carry the named
+`no-commits` diagnostic when HEAD is unborn and no Git ref leads to a commit. For example, requesting the checked-out
 branch keeps its `indeterminate` operation status. An unused branch can still
 be created as a linked orphan if the installed Git supports it. When `launch`
-has no owned worktree for the supplied ID and the local repository has an unborn
-HEAD, it can return the same diagnostic. The message asks the user to make an
+has no owned worktree for the supplied ID in the same kind of empty repository,
+it can return the same diagnostic. The message asks the user to make an
 initial commit on the default branch first.
 
-Clients that [opt in to version 2 launch refusals](control-transport.md#control-error-details)
+Clients that [opt in to the empty-repository diagnostic](control-transport.md#control-error-details)
 receive the reason and guidance, including on recorded operations and same-key
 retries. Other clients receive the legacy launch `not_found` and operation
 reasons `uncertain` or `error` for creation and `refused` for launch.

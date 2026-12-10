@@ -379,7 +379,9 @@ describe("creation and listing", () => {
     await mkdir(empty);
     await execute(["init", "-b", "main"], { cwd: empty });
     const { path } = await service.addRepository(empty);
-    expect(worktreeOperations.unbornHead(await service.listWorktrees(path), path)).toBe(true);
+    expect(
+      await worktreeOperations.repositoryHasNoCommits(await service.listWorktrees(path), path),
+    ).toBe(true);
 
     await expect(service.createWorktree(path, "main", { newBranch: true })).rejects.toThrow(
       "This repository has no commits yet. Make an initial commit on the default branch first.",
@@ -399,9 +401,12 @@ describe("creation and listing", () => {
     if (supportsOrphan) {
       const created = await child;
       expect(created.outcome).toBe("new");
-      expect(worktreeOperations.unbornHead(await service.listWorktrees(path), created.path)).toBe(
-        true,
-      );
+      expect(
+        await worktreeOperations.repositoryHasNoCommits(
+          await service.listWorktrees(path),
+          created.path,
+        ),
+      ).toBe(true);
       await expect(service.launchIdentity(path, created.path)).resolves.toEqual(expect.any(String));
     } else {
       await expect(child).rejects.toThrow();
@@ -410,14 +415,26 @@ describe("creation and listing", () => {
     expect((await execute(["for-each-ref"], { cwd: empty })).stdout).toBe("");
   });
 
-  it("diagnoses a real Git refusal when an unborn HEAD cannot supply the new branch", async () => {
+  it("keeps the ordinary worktree refusals when an unborn checkout has history elsewhere", async () => {
     await service.addRepository(repo);
     await git("branch", "retained");
+    await git("tag", "-a", "retained-tag", "-m", "Retain the commit");
     await git("update-ref", "-d", "refs/heads/main");
+    expect(
+      await worktreeOperations.repositoryHasNoCommits(await service.listWorktrees(repo), repo),
+    ).toBe(false);
+    await expect(service.createWorktree(repo, "main", { newBranch: true })).rejects.toThrow(
+      "Branch already exists",
+    );
     await expect(service.createWorktree(repo, "child", { newBranch: true })).rejects.toThrow(
-      "This repository has no commits yet. Make an initial commit on the default branch first.",
+      "invalid reference: HEAD",
     );
     expect(await service.listWorktrees(repo)).toHaveLength(1);
+    // History remains reachable after removing the branch and leaving only the tag.
+    await git("update-ref", "-d", "refs/heads/retained");
+    expect(
+      await worktreeOperations.repositoryHasNoCommits(await service.listWorktrees(repo), repo),
+    ).toBe(false);
   });
 
   it("starts new branches from HEAD and reports what it did", async () => {

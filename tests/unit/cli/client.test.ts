@@ -133,6 +133,52 @@ it("refuses insecure and redirected discovery and invalid pairing paths", async 
   }
   await expect(exchange("http://127.0.0.1:1/control/v1", {})).rejects.toThrow("unavailable");
 });
+it("negotiates the original named launch refusals with a #1516 desktop", async () => {
+  const requests: (string | string[] | undefined)[] = [];
+  const server = createServer((req, res) => {
+    // #1516 ignores unknown headers and checks this flag for an exact match.
+    const optIn = req.headers["foom-control-launch-refusals"];
+    requests.push(req.headers["foom-control-no-commits"]);
+    req.resume();
+    if (requests.length === 1) {
+      res.writeHead(403);
+      res.end(
+        JSON.stringify(
+          optIn === "1" ? { error: "bypass_default", agent: "codex" } : { error: "forbidden" },
+        ),
+      );
+    } else {
+      res.writeHead(400);
+      res.end(
+        JSON.stringify({ error: optIn === "1" ? "pr_head_mismatch" : "pr_binding_unresolved" }),
+      );
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("address");
+  const connection = {
+    endpoint: `http://127.0.0.1:${String(address.port)}/control/v1`,
+    token: "a".repeat(64),
+    instanceId: "instance",
+  };
+  try {
+    await expect(
+      call(connection, command(["launch", "child", "--idempotency-key", "bypass"])),
+    ).rejects.toMatchObject({ code: "bypass_default", agent: "codex" });
+    await expect(
+      call(connection, command(["launch", "child", "--idempotency-key", "mismatch"])),
+    ).rejects.toMatchObject({ code: "pr_head_mismatch" });
+    expect(requests).toEqual(["1", "1"]);
+  } finally {
+    await new Promise<void>((resolve) =>
+      server.close(() => {
+        resolve();
+      }),
+    );
+  }
+});
+
 it("bounds replies, refuses redirects and malformed JSON, and does not print server error text", async () => {
   let status = 200;
   let data = '{"result":{}}';

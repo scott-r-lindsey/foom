@@ -13,7 +13,7 @@ import { hasBypassArgument } from "../agents/default-arguments";
 import type { OrchestrationHost } from "../control/orchestration.d";
 import type { OrchestrationHostContext } from "./workspace-capabilities";
 import { reviewSnapshot } from "./review-snapshot";
-import { remoteRemovalStatus, unbornHead } from "./worktree-operations";
+import { remoteRemovalStatus, repositoryHasNoCommits } from "./worktree-operations";
 
 /** Host adapters share the coordinator's reservations; no lock state lives here. */
 export function workspaceOrchestrationHost(caps: OrchestrationHostContext): OrchestrationHost {
@@ -201,8 +201,8 @@ export function workspaceOrchestrationHost(caps: OrchestrationHostContext): Orch
     saveHandoffs: async () => {
       await caps.sessions.save();
     },
-    unbornHead: async (repository) =>
-      unbornHead(await caps.deps.worktrees.listWorktrees(repository), repository),
+    repositoryHasNoCommits: async (repository) =>
+      repositoryHasNoCommits(await caps.deps.worktrees.listWorktrees(repository), repository),
     createWorktree: (repository, branch, host) =>
       caps.withRepository(repository, async () => {
         if (host === undefined) return caps.createChildWorktree(repository, branch);

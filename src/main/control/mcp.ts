@@ -8,8 +8,7 @@ import type { ControlService } from "./service";
 import type { Principal } from "./types";
 import { isLaunchRefusal } from "../../shared/launch-failure";
 import {
-  CONTROL_LAUNCH_REFUSALS_HEADER,
-  CONTROL_LAUNCH_REFUSALS_VERSION,
+  CONTROL_NO_COMMITS_HEADER,
   controlErrorBody,
   legacyLaunchRefusalResult,
   formatControlError,
@@ -168,8 +167,7 @@ export class ControlMcp {
       return result({ tools: available });
     }
     if (request["method"] === "tools/call") {
-      const currentRefusals =
-        headers[CONTROL_LAUNCH_REFUSALS_HEADER] === CONTROL_LAUNCH_REFUSALS_VERSION;
+      const noCommits = headers[CONTROL_NO_COMMITS_HEADER] === "1";
       requireField(typeof params["name"] === "string", "params.name");
       if (params["arguments"] !== undefined) record(params["arguments"], "params.arguments");
       // Foom does not advertise task-augmented execution. Never silently run a
@@ -195,7 +193,7 @@ export class ControlMcp {
         );
         return {
           status: 200,
-          body: mcpToolResponse(id, currentRefusals ? value : legacyLaunchRefusalResult(value)),
+          body: mcpToolResponse(id, noCommits ? value : legacyLaunchRefusalResult(value)),
         };
       } catch (error) {
         if (!(error instanceof ControlError) || error.code === "unauthorized") throw error;
@@ -205,7 +203,7 @@ export class ControlMcp {
           available.some((tool) => tool.name === name) &&
           !this.service.capabilities(actor).some((granted) => granted === name);
         const body = controlErrorBody(
-          !currentRefusals && error.code === "no-commits" ? new ControlError("not_found") : error,
+          !noCommits && error.code === "no-commits" ? new ControlError("not_found") : error,
         );
         return result({
           ...(body.reason || isLaunchRefusal(body.error) ? { structuredContent: body } : {}),

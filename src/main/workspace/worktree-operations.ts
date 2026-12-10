@@ -448,10 +448,16 @@ export async function forgeProviderFor(
   });
 }
 
-/** Git reports an all-zero HEAD for an unborn branch in worktree porcelain. */
-export function unbornHead(trees: readonly Worktree[], path: string): boolean {
-  const tree = trees.find((tree) => tree.path === path);
-  return tree?.branch != null && /^0{40}(?:0{24})?$/u.test(tree.head ?? "");
+/** Git reports an all-zero HEAD for an unborn branch, even when other refs exist. */
+export async function repositoryHasNoCommits(
+  trees: readonly Worktree[],
+  repository: string,
+): Promise<boolean> {
+  const tree = trees.find((tree) => tree.path === repository);
+  if (tree?.branch == null || !/^0{40}(?:0{24})?$/u.test(tree.head ?? "")) return false;
+  return (
+    (await git(repository, ["rev-list", "--all", "--max-count=1"]).catch(() => undefined)) === ""
+  );
 }
 
 /**
@@ -472,7 +478,7 @@ export async function createWorktree(
   if (checkedOut && options.detachedHead === undefined) {
     if (options.trackOrigin) throw new ControlError("branch_in_use");
     if (options.newBranch) {
-      if (unbornHead(trees, repository.path)) throw new NoCommitsError();
+      if (await repositoryHasNoCommits(trees, repository.path)) throw new NoCommitsError();
       throw new Error("Branch already exists");
     }
     return { path: checkedOut.path, outcome: "open" };
@@ -554,11 +560,11 @@ export async function createWorktree(
     // versions can create an orphan. Diagnose only the specific Git refusal.
     if (
       options.newBranch &&
-      unbornHead(trees, repository.path) &&
       error instanceof Error &&
       "stderr" in error &&
       typeof error.stderr === "string" &&
-      /^fatal: invalid reference: HEAD\r?$/mu.test(error.stderr)
+      /^fatal: invalid reference: HEAD\r?$/mu.test(error.stderr) &&
+      (await repositoryHasNoCommits(trees, repository.path))
     )
       throw new NoCommitsError();
     throw error;

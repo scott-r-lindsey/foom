@@ -5,7 +5,7 @@ import { readDiscovery } from "../node-common/private-files";
 import {
   CONTROL_ERROR_DETAILS_HEADER,
   CONTROL_LAUNCH_REFUSALS_HEADER,
-  CONTROL_LAUNCH_REFUSALS_VERSION,
+  CONTROL_NO_COMMITS_HEADER,
   controlErrorDetailFields,
   readControlErrorDetails,
 } from "../shared/control-errors";
@@ -74,7 +74,8 @@ export function exchange(
         headers: {
           "content-type": "application/json",
           [CONTROL_ERROR_DETAILS_HEADER]: "1",
-          [CONTROL_LAUNCH_REFUSALS_HEADER]: CONTROL_LAUNCH_REFUSALS_VERSION,
+          [CONTROL_LAUNCH_REFUSALS_HEADER]: "1",
+          [CONTROL_NO_COMMITS_HEADER]: "1",
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
       },

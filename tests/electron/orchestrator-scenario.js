@@ -602,7 +602,7 @@ process.stdout.write("FOOM_AGENT_READY`,
       directCall(parent.controlToken, method, params, headers);
     const details = { "Foom-Control-Error-Details": "1" };
     const oldConsole = { ...details, "Foom-Control-Launch-Refusals": "1" };
-    const refusals = { "Foom-Control-Launch-Refusals": "2" };
+    const refusals = { "Foom-Control-No-Commits": "1" };
     const mcpTool = (name, args = {}, headers) =>
       handoffMcp("tools/call", { name, arguments: args }, headers);
     const message =
@@ -715,6 +715,26 @@ process.stdout.write("FOOM_AGENT_READY`,
     assert.equal(olderStatus.body.result.reason, "refused");
     assert.equal("detail" in olderStatus.body.result, false);
     assert.equal(git("for-each-ref").toString(), "");
+
+    git("commit", "-q", "--allow-empty", "-m", "Existing history");
+    git("branch", "retained");
+    git("update-ref", "-d", "refs/heads/main");
+    const historyCreate = await control(
+      "create_worktree",
+      { ...create, idempotencyKey: "unborn-with-history-create" },
+      refusals,
+    );
+    assert.equal(historyCreate.body.result.status, "indeterminate");
+    assert.equal(historyCreate.body.result.reason, "uncertain");
+    assert.equal("detail" in historyCreate.body.result, false);
+    assert.deepEqual(
+      await control(
+        "launch",
+        { ...launch, idempotencyKey: "unborn-with-history-launch" },
+        refusals,
+      ),
+      oldLaunch,
+    );
     return;
   }
 

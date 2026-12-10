@@ -143,8 +143,8 @@ describe("orchestrator slots and authority", () => {
 });
 
 it("projects the unborn checkout refusal for remote clients and preserves lookup", async () => {
-  const unbornHead = vi.fn(() => Promise.resolve(true));
-  const h = harness({ unbornHead });
+  const repositoryHasNoCommits = vi.fn(() => Promise.resolve(true));
+  const h = harness({ repositoryHasNoCommits });
   const failure = new NoCommitsError();
   h.host.createWorktree.mockRejectedValueOnce(failure);
   const call = remoteOrchestratorControl(h.service, () => h.actor);
@@ -171,7 +171,7 @@ it("projects the unborn checkout refusal for remote clients and preserves lookup
   expect(
     await call("launch", { worktreeId: "missing", idempotencyKey: "opt-in" }, undefined, true),
   ).toEqual({ type: "orchestrator-error", error: "no_commits" });
-  unbornHead.mockRejectedValueOnce(new Error("Git unavailable"));
+  repositoryHasNoCommits.mockRejectedValueOnce(new Error("Git unavailable"));
   await expect(h.mutate("launch", { worktreeId: "missing" })).rejects.toMatchObject({
     code: "not_found",
     reason: undefined,

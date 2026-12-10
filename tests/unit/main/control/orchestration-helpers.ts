@@ -20,7 +20,7 @@ export const other = join(tmpdir(), "elsewhere");
 export function harness(
   overrides: Pick<
     OrchestrationHost,
-    "reviewSnapshot" | "unavailable" | "bypassDefaults" | "unbornHead"
+    "reviewSnapshot" | "unavailable" | "bypassDefaults" | "repositoryHasNoCommits"
   > = {},
   board?: MessageBoard,
 ) {

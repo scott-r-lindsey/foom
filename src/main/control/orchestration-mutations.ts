@@ -371,8 +371,9 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const tree = parent.worktrees.get(worktreeId);
     const label = metadataName(tree?.branch ?? worktreeId);
     if (!tree) {
-      const unborn =
-        host === undefined && (await this.host.unbornHead?.(parent.repository).catch(() => false));
+      const noCommits =
+        host === undefined &&
+        (await this.host.repositoryHasNoCommits?.(parent.repository).catch(() => false));
       this.parent(actor);
       return this.refuse(
         actor,
@@ -380,7 +381,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         operations,
         operation,
         label,
-        unborn ? "no-commits" : "not_found",
+        noCommits ? "no-commits" : "not_found",
       );
     }
     if (host !== undefined && this.host.worktreeHost?.(tree.path) !== host)
