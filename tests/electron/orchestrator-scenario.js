@@ -2309,6 +2309,12 @@ process.stdout.write("FOOM_AGENT_READY`,
       assert.equal(await app.evaluate(() => globalThis.unreadReminderClock.advance(59_999)), 0);
       assert.equal(await app.evaluate(() => globalThis.unreadReminderClock.delay()), 1);
       assert.equal(await parentBoard.getAttribute("data-state"), "working");
+      const snapshot = await page.evaluate(() => window.desktop.workspace());
+      assert.equal(
+        snapshot.terminals.find((row) => row.id === parentId)?.state?.state,
+        "working",
+        "A fresh workspace snapshot still shows the parent working at 59,999 ms",
+      );
       assert.equal(await app.evaluate(() => globalThis.unreadReminderClock.advance(1)), 1);
       try {
         await expect(parentBoard).toHaveAttribute("data-state", "needs_input");
