@@ -20,6 +20,6 @@ export function settingsChanged(before: Settings, after: Settings): void {
     ])
   )
     views.push("agents");
-  if (changed(["forges", "forgeHosts"])) views.push("readiness");
+  if (changed(["forges", "forgeHosts", "gitlabTransports"])) views.push("readiness");
   viewChanges.publish(...views);
 }

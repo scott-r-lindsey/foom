@@ -201,6 +201,11 @@ export function createSetupSource(
     ...(role === "settings"
       ? {
           editRepositories: (paths, registered) => desktop.editRepositories(paths, registered),
+          gitLabTokens: {
+            gitLabTokenState: (host) => desktop.gitLabTokenState(host),
+            saveGitLabToken: (host, token) => desktop.saveGitLabToken(host, token),
+            removeGitLabToken: (host) => desktop.removeGitLabToken(host),
+          },
           environment: {
             views,
             environmentState: () => desktop.environmentState(),

@@ -28,4 +28,6 @@ export interface ForgeSelection {
   context: ForgeSampleContext;
   defaultBranch?: string;
   signal?: AbortSignal;
+  /** Validate CLI output against credentials held in main for this selection. */
+  checkReflection?(read: () => unknown): void;
 }

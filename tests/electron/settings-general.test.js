@@ -128,6 +128,10 @@ test("Settings forge cards persist user host assignments without activating prov
   await expect(transport).toHaveValue("auto");
   await transport.selectOption("native");
   await expect(transport).toHaveValue("native");
+  const gitlabTransport = page.getByRole("combobox", { name: "GitLab transport for gitlab.com" });
+  await expect(gitlabTransport).toHaveValue("auto");
+  await gitlabTransport.selectOption("cli");
+  await expect(gitlabTransport).toHaveValue("cli");
   const invalidTransport = await page.evaluate(() =>
     window.desktop.saveSetup({ githubTransports: { "github.com": "arbitrary" } }).then(
       () => "saved",
@@ -170,6 +174,7 @@ test("Settings forge cards persist user host assignments without activating prov
   await quitAndWait(app, () => app.evaluate(({ app }) => app.quit()));
   const saved = JSON.parse(await readFile(path.join(userData, "settings.json"), "utf8"));
   assert.deepEqual(saved.settings.githubTransports, { "github.com": "native" });
+  assert.deepEqual(saved.settings.gitlabTransports, { "gitlab.com": "cli" });
   assert.deepEqual(saved.settings.forges, { github: true, gitlab: true, custom: false });
   assert.deepEqual(saved.settings.forgeHosts, {
     "github.com": "github",
@@ -187,6 +192,9 @@ test("Settings forge cards persist user host assignments without activating prov
   await expect(
     restored.getByRole("combobox", { name: "GitHub transport for github.com" }),
   ).toHaveValue("native");
+  await expect(
+    restored.getByRole("combobox", { name: "GitLab transport for gitlab.com" }),
+  ).toHaveValue("cli");
   const restoredCustom = restored.getByRole("region", { name: "Custom forge", exact: true });
   await expect(restoredCustom.getByRole("switch")).not.toBeChecked();
   await expect(restoredCustom).toContainText("git.example.org");

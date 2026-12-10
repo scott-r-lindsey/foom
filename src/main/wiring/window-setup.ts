@@ -18,7 +18,7 @@ import { builtinAgent } from "../../shared/providers/catalog";
 import { addTailSecrets } from "../evaluator/terminal-tail";
 import { attachEnvironment } from "../setup/environment-ipc";
 import { Setup, repositoryRequirementsForProfile } from "../setup/setup";
-import { attachSetup } from "../setup/setup-ipc";
+import { attachGitLabTokens, attachSetup } from "../setup/setup-ipc";
 import type { SoundLibrary } from "../sounds/library";
 import type { ApplicationWiring } from "./application-wiring";
 
@@ -81,6 +81,7 @@ export function attachWindowSetup(
                 "forges",
                 "forgeHosts",
                 "githubTransports",
+                "gitlabTransports",
               ]
             : ["interfaceScale"]
           ).includes(key),
@@ -306,8 +307,7 @@ export function attachWindowSetup(
         wiring.worktrees.listRepositories().map((repo) => repo.path),
         (host) => wiring.forgeRuntime.hostStatus(host),
       ),
-    gitReadiness: () =>
-      checkReadiness([], wiring.forgeRuntime.hostStatus.bind(wiring.forgeRuntime)),
+    gitReadiness: () => checkReadiness([], (host) => wiring.forgeRuntime.hostStatus(host)),
     themes: () => wiring.themes.snapshot(),
     forgeIds: () =>
       (wiring.config.status().forgePlugins ?? [])
@@ -448,6 +448,18 @@ export function attachWindowSetup(
           acceptsActions,
         )
       : undefined;
+  const disposeGitLabTokens =
+    role === "settings"
+      ? attachGitLabTokens(
+          ipc,
+          wiring.forgeRuntime,
+          (channel) =>
+            !window.isDestroyed() &&
+            window.webContents.mainFrame.url === url &&
+            acceptsActions(channel),
+          wiring.trackSettingsWrite,
+        )
+      : undefined;
   const runningRecipes = () =>
     settingsLaunches.size > 0 ||
     wiring.workspace
@@ -505,6 +517,7 @@ export function attachWindowSetup(
     disposeDataViews();
     setupIpc.dispose();
     environmentIpc?.dispose();
+    disposeGitLabTokens?.();
   });
   return {
     setup,

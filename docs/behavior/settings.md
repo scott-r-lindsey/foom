@@ -35,7 +35,7 @@ and its terminal tiles stay usable. Esc or the native close control closes
 Settings and restores focus to the board that opened it. Running installs use
 the Stop / Keep open decision below.
 
-General offers **Show pull requests and checks**, defaulting to on when an enabled forge for a selected repository is ready during first run. The [shared forge disclosure](orchestration.md#orchestration-and-privacy) explains native GitHub and CLI reads using the existing login. Turning it off stops non-orchestrator polling. Foom stores no tokens and makes no forge writes.
+General offers **Show pull requests and checks**, defaulting to on when an enabled forge for a selected repository is ready during first run. The [shared forge disclosure](orchestration.md#orchestration-and-privacy) explains native GitHub, native GitLab and CLI credentials. Turning it off stops non-orchestrator polling. Foom makes no forge writes.
 
 General offers **Restore sessions on launch**, on by default. Turning it on through agent-edited config requires Allow because it also permits restoring orchestrator control. General also offers **Auto-remove merged worktrees**, off by default and applying to all repositories.
 
@@ -53,14 +53,14 @@ switch, badge and host assignments. Valid config manifests load without
 approval; there is no Duplicate action. Copies start off with no hosts. Settings
 saves exact lowercase DNS hostnames against an enabled forge; manifests cannot
 assign hosts. GitHub defaults to `github.com`. Disabling preserves assignments.
-Each bundled GitHub host offers Auto, Native HTTPS or GitHub CLI for local
-tracking. Auto tries HTTPS first and can fall back to the CLI. These preferences
-control production routing and polling. Disabling a forge stops
-its probes/polls and retires observations; declarations cannot claim hosts. Cards show declared executables. A shared host list shows Ready, Not installed,
-Not signed in, Unable to check or PR status unavailable, using only hosts from
-registered repositories. Recheck uses the same auth-status checks as first-run
-T-0 and discloses possible CLI network access. Sign-in commands are displayed,
-never run. Requests resolve native executables through the main-owned lifecycle.
+Each bundled GitHub or GitLab host offers Auto, Native HTTPS or the provider's
+CLI for tracking. GitHub Auto can fall back to the CLI. GitLab Auto selects native
+HTTPS when a token is stored and glab otherwise. Use **Add token**, **Replace
+token** or **Remove token** on the assigned GitLab host. Foom validates a
+personal access token with only `read_api` and requires secure storage. A rejected
+token must be replaced before native polling resumes. The shared readiness list
+checks registered repository hosts. Recheck uses the same check as first-run T-0
+and discloses possible CLI network access.
 
 General offers Foom’s folder or a location next to each repository for new worktrees, with an example
 destination. Changes apply to future creation; existing worktrees stay where they are.

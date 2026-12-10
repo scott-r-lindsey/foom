@@ -98,7 +98,12 @@ function PreflightContents({
   const readiness = useReadiness(
     source,
     step === 3 || step === 12,
-    JSON.stringify([state.settings.forges, state.settings.forgeHosts, repositories]),
+    JSON.stringify([
+      state.settings.forges,
+      state.settings.forgeHosts,
+      state.settings.gitlabTransports,
+      repositories,
+    ]),
   );
 
   const headingRef = useRef<HTMLHeadingElement>(null);

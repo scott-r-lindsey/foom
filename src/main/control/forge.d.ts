@@ -35,6 +35,8 @@ export interface ForgeProvider {
   routedHost?: string;
   /** Stable manifest/remote provenance for durable numeric bindings. */
   binding?: string;
+  /** Explicitly compatible bundled provenance for the same assigned host and project. */
+  compatibleBinding?: string;
   acceptLegacyBinding?: boolean;
   available?(): Promise<boolean>;
   /** Regular polling floor; discovery binding follow-ups keep their one-second cadence. */

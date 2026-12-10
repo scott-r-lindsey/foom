@@ -1,3 +1,4 @@
+import type { GitLabTokenApi } from "../../shared/forge-gitlab";
 import type { SoundEdit } from "../../shared/sound-edit";
 import type { RepositoryRequirementsApi } from "../../shared/repository-requirements";
 import type { DataViewApi } from "../../shared/data-views";
@@ -76,6 +77,7 @@ export interface SetupSource {
   editRepositories?(paths: readonly string[], registered: boolean): Promise<RepositoryUpdate>;
   /** Settings → Environment; absent where main offers none, such as sample boards. */
   environment?: EnvironmentApi;
+  gitLabTokens?: GitLabTokenApi;
   config?: {
     views?: DataViewApi;
     status(): Promise<ConfigStatus>;

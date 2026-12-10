@@ -144,6 +144,11 @@ test("Settings dependencies target host/agent/readiness views and ignore unrelat
   );
   settingsChanged(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, forges: { github: false } });
   expect(changed).toHaveBeenLastCalledWith(new Set(["settings", "readiness"]), expect.any(Number));
+  settingsChanged(DEFAULT_SETTINGS, {
+    ...DEFAULT_SETTINGS,
+    gitlabTransports: { "gitlab.com": "native" },
+  });
+  expect(changed).toHaveBeenLastCalledWith(new Set(["settings", "readiness"]), expect.any(Number));
 });
 
 test("worktree metadata commits retain the repository revision, including after reopening the store", async () => {

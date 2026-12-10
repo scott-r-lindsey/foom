@@ -2,9 +2,13 @@ import { renderWithErrors as render } from "../../../fixtures/render-with-errors
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ForgeReadinessRows } from "../../../../src/renderer/preflight/forge-readiness";
+import { GitLabToken } from "../../../../src/renderer/preflight/gitlab-token";
+import type { GitLabTokenApi } from "../../../../src/shared/forge-gitlab";
 import { ForgesSettings } from "../../../../src/renderer/preflight/forges-settings";
 import { Preflight } from "../../../../src/renderer/preflight/preflight-view";
 import type { SettingsPatch } from "../../../../src/shared/setup";
+import type { ReadinessReport } from "../../../../src/shared/readiness";
 import type { ConfigStatus } from "../../../../src/shared/foom-config";
 import type { SetupSource } from "../../../../src/renderer/preflight/setup-source.d";
 import { setupState, report } from "../../../fixtures/setup";
@@ -299,3 +303,96 @@ test.each([true, false])(
     });
   },
 );
+
+test.each([
+  ["token-required", "Add a GitLab token"],
+  ["token-rejected", "Token rejected"],
+  ["storage-unavailable", "Secure token storage unavailable"],
+] as const)("displays the native GitLab status %s", (status, label) => {
+  const report: ReadinessReport = {
+    git: "ready",
+    platform: "linux",
+    forges: [{ host: "gitlab.example", status }],
+  };
+  render(<ForgeReadinessRows report={report} />);
+  expect(screen.getByText(label).getAttribute("data-attention")).toBe("true");
+});
+
+test("GitLab token control clears pasted input and shows only fixed outcomes", async () => {
+  const host = "gitlab.example";
+  const token = "fixture_" + "x".repeat(30);
+  const api = {
+    gitLabTokenState: vi.fn(() => Promise.resolve({ present: false, rejected: false })),
+    saveGitLabToken: vi
+      .fn<GitLabTokenApi["saveGitLabToken"]>()
+      .mockResolvedValueOnce("storage-unavailable")
+      .mockResolvedValueOnce("invalid")
+      .mockResolvedValueOnce("host-validation-failed")
+      .mockResolvedValueOnce("token-rejected")
+      .mockResolvedValueOnce("access-denied")
+      .mockResolvedValueOnce("unreachable")
+      .mockResolvedValueOnce("server-error")
+      .mockResolvedValueOnce("insufficient-scope")
+      .mockResolvedValue("success"),
+    removeGitLabToken: vi.fn(() => Promise.resolve()),
+  };
+  const { rerender } = render(<GitLabToken host={host} api={api} disabled={false} refresh={0} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add token" }));
+  const field = () => screen.getByLabelText(`GitLab read_api token for ${host}`);
+  for (const status of [
+    "Secure token storage unavailable",
+    "Invalid token",
+    "Couldn't validate token on this host",
+    "Token rejected",
+    "Access denied by server",
+    "Couldn’t reach host",
+    "Server error, try again",
+    "Use a token with only the read_api scope",
+  ]) {
+    fireEvent.change(field(), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Save token" }));
+    expect(field()).toHaveProperty("value", "");
+    await screen.findByText(status);
+  }
+  fireEvent.change(field(), { target: { value: token } });
+  fireEvent.click(screen.getByRole("button", { name: "Save token" }));
+  await screen.findByRole("button", { name: "Replace token" });
+  expect(document.body.textContent).not.toContain(token);
+  expect(api.saveGitLabToken).toHaveBeenCalledWith(host, token);
+  api.gitLabTokenState.mockResolvedValueOnce({ present: true, rejected: true });
+  rerender(<GitLabToken host={host} api={api} disabled={false} refresh={1} />);
+  fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove token" }));
+  await screen.findByRole("button", { name: "Add token" });
+  expect(api.removeGitLabToken).toHaveBeenCalledWith(host);
+});
+
+test("GitLab token controls show fixed errors when a Settings action fails", async () => {
+  const host = "gitlab.example";
+  const api = {
+    gitLabTokenState: vi
+      .fn<GitLabTokenApi["gitLabTokenState"]>()
+      .mockRejectedValueOnce(new Error("private detail"))
+      .mockResolvedValue({ present: true, rejected: true }),
+    saveGitLabToken: vi
+      .fn<GitLabTokenApi["saveGitLabToken"]>()
+      .mockRejectedValue(new Error("private detail")),
+    removeGitLabToken: vi
+      .fn<GitLabTokenApi["removeGitLabToken"]>()
+      .mockRejectedValue(new Error("private detail")),
+  };
+  const { rerender } = render(<GitLabToken host={host} api={api} disabled={false} refresh={0} />);
+  await screen.findByText("Unable to read token status");
+  rerender(<GitLabToken host={host} api={api} disabled={false} refresh={1} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Replace token" }));
+  fireEvent.change(screen.getByLabelText(`GitLab read_api token for ${host}`), {
+    target: { value: "fixture_" + "x".repeat(30) },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save token" }));
+  await screen.findByText("Unable to save token");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove token" }));
+  await screen.findByText("Unable to remove token");
+  expect(document.body.textContent).not.toContain("private detail");
+});

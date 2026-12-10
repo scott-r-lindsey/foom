@@ -167,26 +167,26 @@ export async function initializeWorkspace(
         return repository && wiring.worktrees.forgeRemote(repository.path);
       },
     ).catch(() => undefined);
+    powerMonitor.on("suspend", () => {
+      wiring.forgeRuntime.pause("sleep", true);
+      forge?.pause("sleep", true);
+    });
+    powerMonitor.on("resume", () => {
+      wiring.forgeRuntime.pause("sleep", false);
+      forge?.pause("sleep", false);
+    });
+    powerMonitor.on("lock-screen", () => {
+      wiring.forgeRuntime.pause("lock", true);
+      forge?.pause("lock", true);
+    });
+    powerMonitor.on("unlock-screen", () => {
+      wiring.forgeRuntime.pause("lock", false);
+      forge?.pause("lock", false);
+    });
     if (forge) {
       wiring.forgeRuntime.onInvalidate = () => {
         forge.invalidate();
       };
-      powerMonitor.on("suspend", () => {
-        wiring.forgeRuntime.pause("sleep", true);
-        forge.pause("sleep", true);
-      });
-      powerMonitor.on("resume", () => {
-        wiring.forgeRuntime.pause("sleep", false);
-        forge.pause("sleep", false);
-      });
-      powerMonitor.on("lock-screen", () => {
-        wiring.forgeRuntime.pause("lock", true);
-        forge.pause("lock", true);
-      });
-      powerMonitor.on("unlock-screen", () => {
-        wiring.forgeRuntime.pause("lock", false);
-        forge.pause("lock", false);
-      });
       forge.onCompleted = (tree, pr) => {
         const preferences = wiring.settings.get();
         if (
