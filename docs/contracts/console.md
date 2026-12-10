@@ -157,7 +157,10 @@ Missing URL/session/token makes it immediately inert with exit 0 and no output,
 stdin read or network call. All outcomes are silent. See [protocol 1](../agent-plugins.md#user-authored-extensions-public-hook-protocol-1-635)
 for channel selection, exit codes and extension ownership.
 
-`foom launch` also accepts the existing `--review-rounds`, `--review-agent`,
+`foom launch --review-rounds 0` skips review for that launch, including with
+`--pull-request N`. A PR binding alone defaults to one round. Unbound launches
+without supplied or saved review options skip review.
+The console also accepts `--review-agent`,
 `--review-post-findings` and `--review-parent-wait-minutes` flags. Either
 `--review-model` or `--review-effort` opts into review with the usual defaults.
 Model/effort fields use the same bounded tokens, manifest support and enum checks

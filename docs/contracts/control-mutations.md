@@ -134,13 +134,23 @@ As of #217, Foom never emits `checking` in control API or MCP session states. An
 ### Opt-in child review loop (#690)
 
 `launch` additionally accepts optional `review: {rounds?, agent?, postFindings?, parentWaitMinutes?}`.
-Defaults on opt-in are 3 rounds and no posting, using the user-chosen default agent when omitted; rounds must be 1–5.
+Rounds must be 0–5. Zero skips the loop for this launch, including on a bound PR
+or continued checkout with saved review options. It does not need a reviewer.
+An unbound launch with no supplied or saved review options skips review.
+A PR binding defaults to one round. An explicit review object on an unbound
+launch defaults to three rounds. Posting defaults to off. An omitted reviewer
+uses the Settings default agent. For an implicit PR review, the launch provider
+is used if no Settings default is configured.
 The optional `parentWaitMinutes` is an integer from 1–1440 (default 180).
 Unknown fields fail closed. Main requires installed reviewer and resume-capable
-providers. Reviewer launches reject author loop options. Only orchestrator-created worktrees with no remaining earlier sessions are
+providers. Reviewer launches only accept loop options with `rounds: 0`. Only
+orchestrator-created worktrees with no remaining earlier sessions are
 eligible for a new author launch. The loop's internal review/resume steps reuse that checkout with
 ordinary owned-child grants and the existing per-parent capacity reservations.
 No child receives launch/prompt authority and parentless agents cannot opt in.
+When a loop exists, `session_state.review.running` is true until it finishes
+clean or escalates. `roundsRemaining` counts additional rounds beyond the current
+round and is zero once the loop ends.
 See [the loop rules](../areas/orchestration.md#optional-child-buildreview-loop-690).
 
 ### Detached PR review worktrees (#843)

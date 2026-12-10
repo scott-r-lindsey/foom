@@ -1180,6 +1180,7 @@ const validSelectionToken: Validator<string> = (value): value is string =>
 
 const validReviewState: Validator<ReviewState> = shape({
   lastVerdict: either(absent, validReviewVerdict),
+  lastVerdictRound: either(absent, positiveCount),
   pullRequest: either(absent, positiveCount),
   model: either(absent, validSelectionToken),
   effort: either(absent, validSelectionToken),

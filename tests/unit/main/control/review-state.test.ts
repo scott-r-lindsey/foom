@@ -41,6 +41,10 @@ describe("review presentation and safe restore", () => {
   it("validates bounded saved metadata and never automatically restarts a loop participant", () => {
     expect(isReviewState(state)).toBe(true);
     expect(isReviewState({ ...state, lastVerdict: { verdict: "clean" } })).toBe(true);
+    const settled = { ...state, round: 2, phase: "clean", lastVerdict: { verdict: "clean" } };
+    expect(isReviewState({ ...settled, lastVerdictRound: 2 })).toBe(true);
+    expect(isReviewState({ ...settled, lastVerdictRound: 3 })).toBe(false);
+    expect(isReviewState({ ...state, lastVerdictRound: 1 })).toBe(false);
     expect(isReviewState({ ...state, lastVerdict: { verdict: "findings", findings: [] } })).toBe(
       false,
     );

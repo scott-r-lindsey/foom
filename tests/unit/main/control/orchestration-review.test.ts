@@ -345,6 +345,10 @@ describe("orchestration review authority and reservations", () => {
     h.exit("child-2");
     await h.sync();
     expect(h.orchestration.reviews.view(id)).toMatchObject({ phase: "fixing" });
+    expect(await h.call("read_handoff", { id })).toMatchObject({
+      reviewPhase: "fixing",
+      reviewVerdict: { verdict: "findings", round: 1, findingsCount: 1 },
+    });
     expect(h.host.launch).toHaveBeenLastCalledWith(
       "parent",
       repo,
@@ -471,6 +475,9 @@ it("escalates a review loop when the reviewer has bypass defaults", async () => 
       phase: "escalated",
       reason: "bypass_default",
     });
+    const handoff = await h.call("read_handoff", { id: author });
+    expect(handoff).toMatchObject({ reviewPhase: "escalated", reviewReason: "bypass_default" });
+    expect(handoff).not.toHaveProperty("reviewVerdict");
   } finally {
     h.orchestration.disposeUnreadChildren();
   }
@@ -822,6 +829,42 @@ it.each(["author", "reviewer"])(
   },
 );
 
+it.each([
+  { binding: undefined, options: undefined, rounds: undefined },
+  { binding: undefined, options: { rounds: 0 }, rounds: undefined },
+  { binding: 7, options: { rounds: 0 }, rounds: undefined },
+  { binding: 7, options: undefined, rounds: 1 },
+  { binding: 7, options: { agent: "claude" }, rounds: 1 },
+  { binding: 7, options: { rounds: 4 }, rounds: 4 },
+])(
+  "applies launch review options for $binding and $options",
+  async ({ binding, options, rounds }) => {
+    const h = fixture();
+    try {
+      const tree = await h.mutate("create_worktree", { branch: "feature" });
+      const launch = await h.mutate("launch", {
+        worktreeId: tree.resultId,
+        agent: "claude",
+        prompt: "Fixture task",
+        ...(binding ? { pullRequest: binding } : {}),
+        ...(options ? { review: options } : {}),
+      });
+      const session = await h.call("session_state", { id: launch.resultId });
+      if (rounds === undefined) {
+        expect(session).not.toHaveProperty("review");
+        expect(h.host.launch.mock.calls.at(-1)?.[5]).toBe("Fixture task");
+      } else {
+        expect(session).toMatchObject({
+          review: { rounds, running: true, roundsRemaining: rounds },
+        });
+      }
+      expect(h.host.forge.bindPullRequest).toHaveBeenCalledTimes(binding ? 1 : 0);
+    } finally {
+      h.orchestration.disposeUnreadChildren();
+    }
+  },
+);
+
 it("continues an owned checkout only after all prior rows are closed, retaining PR and review settings", async () => {
   const h = fixture();
   const tree = await h.mutate("create_worktree", { branch: "continue" });
@@ -926,6 +969,11 @@ it("keeps retained verdict contents within the live owning parent's output autho
   expect(await h.call("session_state", { id })).toHaveProperty("review.lastVerdict", {
     verdict: "clean",
   });
+  expect(await h.call("read_handoff", { id })).toMatchObject({
+    reviewPhase: "clean",
+    reviewVerdict: { verdict: "clean", round: 1, findingsCount: 0, findings: [] },
+    untrusted: true,
+  });
   const listed = await h.call("sessions");
   expect(JSON.stringify(listed)).not.toContain("lastVerdict");
   const grant = h.service.prepare(repo, repo, "agent");
@@ -940,6 +988,7 @@ it("keeps retained verdict contents within the live owning parent's output autho
   expect(await h.service.call(actor, request)).not.toHaveProperty("review.lastVerdict");
   h.orchestration.takeOver(id);
   expect(await h.call("session_state", { id })).not.toHaveProperty("review.lastVerdict");
+  await expect(h.call("read_handoff", { id })).rejects.toThrow("not_found");
   h.orchestration.disposeUnreadChildren();
 });
 
@@ -1287,7 +1336,7 @@ it("launches an explicitly detached reviewer without inheriting or accepting an 
       prompt: "Read-only review",
     };
     await expect(h.mutate("launch", { ...request, review: {} })).rejects.toThrow("invalid_request");
-    const launched = await h.mutate("launch", request);
+    const launched = await h.mutate("launch", { ...request, review: { rounds: 0 } });
     expect(h.host.launch.mock.calls.at(-1)?.[5]).toBe(request.prompt);
     expect(h.host.launch.mock.calls.at(-1)?.[6]).toMatchObject({ reviewer: true });
     expect(h.host.launch.mock.calls.at(-1)?.[6]?.loop).toBeUndefined();

@@ -341,8 +341,10 @@ it("lists handoff only for owned children and refuses hidden direct calls", asyn
   await parent.tool("launch", {
     worktreeId: tree.structuredContent?.["resultId"],
     agent: "claude",
+    review: { rounds: 0 },
     idempotencyKey: "child",
   });
+  expect(await parent.tool("session_state", { id: "child" })).toMatchObject({ isError: false });
   const grant = service.prepare(repo, join(repo, "report"), "agent", "parent");
   grant.bind("child");
   const child = client(grant.env["FOOM_CONTROL_TOKEN"] ?? "");
@@ -371,12 +373,29 @@ it("lists handoff only for owned children and refuses hidden direct calls", asyn
   });
   expect(JSON.stringify(await child.send("tools/list"))).toContain('"name":"read_handoff"');
   expect(
-    await child.tool("handoff", { status: "done", summary: "Completed", idempotencyKey: "report" }),
+    await child.tool("handoff", {
+      status: "done",
+      summary: "Completed",
+      review: { verdict: "clean" },
+      idempotencyKey: "report",
+    }),
   ).toMatchObject({ isError: false, structuredContent: { seq: 1 } });
+  const expected = {
+    summary: "Completed",
+    review: { verdict: "clean" },
+    reviewVerdict: { verdict: "clean", round: null, findingsCount: 0, findings: [] },
+    untrusted: true,
+  };
   expect(await parent.tool("read_handoff", { id: "child" })).toMatchObject({
     isError: false,
-    structuredContent: { summary: "Completed", untrusted: true },
+    structuredContent: expected,
   });
+  await expect(
+    consoleCall(
+      { endpoint: http.endpoint, token: tokens.orchestrator, instanceId: service.instanceId },
+      command(["read-handoff", "child"]),
+    ),
+  ).resolves.toMatchObject(expected);
   expect(await parent.tool("handoff", {})).toMatchObject({
     isError: true,
     content: [{ text: "no_parent" }],

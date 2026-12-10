@@ -20,6 +20,7 @@ export function isReviewState(value: unknown): value is ReviewState {
       [
         "authorId",
         "lastVerdict",
+        "lastVerdictRound",
         "pullRequest",
         "round",
         "phase",
@@ -54,6 +55,12 @@ export function isReviewState(value: unknown): value is ReviewState {
     Number.isInteger(data["round"]) &&
     data["round"] >= 0 &&
     data["round"] <= data["rounds"] &&
+    (data["lastVerdictRound"] === undefined ||
+      (data["lastVerdict"] !== undefined &&
+        typeof data["lastVerdictRound"] === "number" &&
+        Number.isInteger(data["lastVerdictRound"]) &&
+        data["lastVerdictRound"] >= 1 &&
+        data["lastVerdictRound"] <= data["round"])) &&
     typeof data["postFindings"] === "boolean" &&
     (data["parentWaitMinutes"] === undefined ||
       (typeof data["parentWaitMinutes"] === "number" &&

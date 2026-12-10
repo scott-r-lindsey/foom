@@ -159,6 +159,9 @@ for (const scenario of [
   "clean",
   "fix",
   "cap",
+  "skip-bound",
+  "skip-unbound",
+  "unbound-default",
   "edit",
   "no-verdict",
   "blocked",
@@ -371,11 +374,16 @@ esac
           ...(oneShot || handoffDriven || binding ? { showPullRequests: false } : {}),
           ...(handoffDriven || binding ? { githubTransports: { "github.com": "cli" } } : {}),
         }),
-      { oneShot: scenario === "one-shot", handoffDriven, binding: scenario === "binding" },
+      {
+        oneShot: scenario === "one-shot",
+        handoffDriven,
+        binding: ["binding", "skip-bound"].includes(scenario),
+      },
     );
 
+    const skipsReview = ["skip-bound", "skip-unbound", "unbound-default"].includes(scenario);
     const tree = await call("create_worktree", {
-      ...(["binding", "unresolved"].includes(scenario)
+      ...(skipsReview || ["binding", "unresolved"].includes(scenario)
         ? { branch: "child-scratch" }
         : { pullRequest: 340 }),
       idempotencyKey: "tree",
@@ -411,14 +419,28 @@ esac
       worktreeId: tree.resultId,
       agent: "claude",
       prompt: "Fixture task",
-      ...(scenario === "binding" ? { pullRequest: 340 } : {}),
-      review: {
-        rounds: scenario === "cap" ? 1 : 3,
-        ...(scenario === "codex-bypass" && { agent: "codex" }),
-      },
+      ...(["binding", "skip-bound"].includes(scenario) ? { pullRequest: 340 } : {}),
+      ...(scenario === "cap" || scenario === "unbound-default"
+        ? {}
+        : {
+            review: {
+              rounds: skipsReview ? 0 : 3,
+              ...(scenario === "codex-bypass" && { agent: "codex" }),
+            },
+          }),
       idempotencyKey: "author",
     });
     assert.equal(result.status, "succeeded");
+
+    if (skipsReview) {
+      const child = await call("session_state", { id: result.resultId });
+      assert.equal(child.review, undefined);
+      if (scenario === "skip-bound") assert.equal(child.pullRequest?.number, 340);
+      await expect.poll(() => existsSync(`${credentials}.build`)).toBe(true);
+      const launch = JSON.parse(await readFile(`${credentials}.build`, "utf8"));
+      assert.ok(!launch.args.at(-1).includes("Foom will run a sequential review"));
+      return;
+    }
 
     if (["concurrent", "restored-unread"].includes(scenario)) {
       const concurrent = scenario === "concurrent";
@@ -1007,6 +1029,10 @@ esac
               event.reason === "missing verdict",
           ),
         );
+        const handoff = await call("read_handoff", { id: authorId });
+        assert.equal(handoff.reviewPhase, "escalated");
+        assert.equal(handoff.reviewReason, "missing verdict");
+        assert.equal(handoff.reviewVerdict, undefined);
         const stopped = await call("session_state", { id: firstReviewer.id });
         assert.equal(stopped.state, "exited");
         assert.equal(stopped.handoff, undefined);
@@ -1024,6 +1050,10 @@ esac
         phase("wait for fixing phase");
         await expect(row.locator('[data-review-phase="fixing"]')).toHaveText("Fixing 1/3");
         await shot("fixing");
+        const handoff = await call("read_handoff", { id: authorId, seq: 1 });
+        assert.equal(handoff.untrusted, true);
+        assert.deepEqual(handoff.reviewVerdict, { ...findings, round: 1, findingsCount: 1 });
+        assert.equal((await state()).roundsRemaining, 2);
         const resumed = JSON.parse(await readFile(`${credentials}.fix`, "utf8"));
         assert.equal(resumed.args[resumed.args.indexOf("--resume") + 1], "author-conversation");
         assert.ok(resumed.args.at(-1).includes("Quoted review notes (JSON)"));
@@ -1032,6 +1062,9 @@ esac
         await waitStep("review-2");
         await expect(row.locator('[data-review-phase="reviewing"]')).toHaveText("Reviewing 2/3");
         await shot("reviewing-2");
+        assert.equal((await state()).running, true);
+        assert.equal((await state()).roundsRemaining, 1);
+        assert.equal((await call("read_handoff", { id: authorId })).reviewVerdict?.round, 1);
         assert.equal((await call("session_state", { id: authorId })).state, "exited");
         await go("review-2", { review: { verdict: "clean" } });
       }
@@ -1056,16 +1089,32 @@ esac
       if (scenario === "cap") {
         assert.equal((await state()).reason, "round cap");
         assert.deepEqual((await state()).lastVerdict, findings);
+        const handoff = await call("read_handoff", { id: authorId });
+        assert.equal(handoff.reviewReason, "round cap");
+        assert.deepEqual(handoff.reviewVerdict, { ...findings, round: 1, findingsCount: 1 });
         await expect
           .poll(async () =>
             (await call("sessions")).sessions.some((child) => child.id === firstReviewer.id),
           )
           .toBe(false);
-        assert.deepEqual((await call("read_handoff", { id: firstReviewer.id })).review, findings);
+        const archived = await call("read_handoff", { id: firstReviewer.id });
+        assert.deepEqual(archived.review, findings);
+        assert.deepEqual(archived.reviewVerdict, { ...findings, round: 1, findingsCount: 1 });
         assert.deepEqual((await state()).lastVerdict, findings);
       }
     }
     if (scenario === "clean") {
+      const handoff = await call("read_handoff", { id: authorId });
+      assert.equal(handoff.untrusted, true);
+      assert.deepEqual(handoff.reviewVerdict, {
+        verdict: "clean",
+        round: 1,
+        findingsCount: 0,
+        findings: [],
+      });
+      const review = await state();
+      assert.equal(review.running, false);
+      assert.equal(review.roundsRemaining, 0);
       await expect(page.locator('.session-robot-mark[data-kind="review"]')).toHaveCount(0);
       // A repeated true setting is a no-op. Disable board observations first so
       // re-enabling after the fake merge requests a read even when the reviewer's

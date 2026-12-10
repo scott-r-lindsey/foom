@@ -9,7 +9,7 @@ export interface OwnedWorktree {
   reviewer?: boolean;
   pullRequest?: number;
   review?: ReviewOptions;
-  closedReviews?: readonly { id: string; handoffs: readonly Handoff[] }[];
+  closedReviews?: readonly { id: string; handoffs: readonly Handoff[]; verdictRound?: number }[];
 }
 
 /** Main-owned baseline for a reviewer borrowing an author's checkout. */

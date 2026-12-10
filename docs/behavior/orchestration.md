@@ -206,7 +206,10 @@ the action log and supports the same operations and idempotency as other mutatio
 ## Optional build/review loop (#690)
 
 An orchestrator can opt a child into a Foom-run review loop when launching it.
-The default is off. Opting in uses three review rounds (at most five); the reviewer uses the selected provider or
+An unbound task without review options skips the loop. A PR binding defaults
+to one round. With an unbound task, explicit review options default to three
+rounds. The maximum is five.
+Use `--review-rounds 0` to skip review even with a bound PR. The reviewer uses the selected provider or
 the user-chosen default agent. Review loops require resume support.
 The human New-worktree flow has no review option. Ask the orchestrator to launch
 a child when a loop is wanted.

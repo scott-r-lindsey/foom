@@ -41,6 +41,8 @@ export type ReviewReason =
 export interface ReviewState extends ReviewOptions {
   /** Latest accepted child-authored verdict; untrusted data. */
   lastVerdict?: ReviewVerdict;
+  /** Round of the accepted verdict, which can precede the current round. */
+  lastVerdictRound?: number;
   pullRequest?: number;
   authorId: string;
   round: number;

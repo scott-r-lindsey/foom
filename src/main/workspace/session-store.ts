@@ -441,12 +441,24 @@ function readOrchestrator(value: unknown): StoredSession["orchestrator"] {
               if (typeof item !== "object" || item === null)
                 throw new Error("Invalid closed review");
               const record: Record<string, unknown> = { ...item };
+              const verdictRound = record["verdictRound"];
               if (
-                Object.keys(record).some((key) => !["id", "handoffs"].includes(key)) ||
-                !conversationId(record["id"])
+                Object.keys(record).some(
+                  (key) => !["id", "handoffs", "verdictRound"].includes(key),
+                ) ||
+                !conversationId(record["id"]) ||
+                (verdictRound !== undefined &&
+                  (typeof verdictRound !== "number" ||
+                    !Number.isInteger(verdictRound) ||
+                    verdictRound < 1 ||
+                    verdictRound > 5))
               )
                 throw new Error("Invalid closed review");
-              return { id: record["id"], handoffs: storedHandoffs(record["handoffs"]) };
+              return {
+                id: record["id"],
+                handoffs: storedHandoffs(record["handoffs"]),
+                ...(verdictRound === undefined ? {} : { verdictRound }),
+              };
             });
       return {
         path: checkout,

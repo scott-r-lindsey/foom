@@ -266,7 +266,7 @@ function orchestration(name: string | undefined, words: string[]): Command {
         params["review"] = reviewInput({
           ...(reviewModel === undefined ? {} : { model: reviewModel }),
           ...(reviewEffort === undefined ? {} : { effort: reviewEffort }),
-          ...(rounds === undefined ? {} : { rounds: integer(rounds, 5, 1) }),
+          ...(rounds === undefined ? {} : { rounds: integer(rounds, 5) }),
           ...(reviewer === undefined ? {} : { agent: reviewer }),
           ...(post === undefined ? {} : { postFindings: post === "true" }),
           ...(parentWait === undefined ? {} : { parentWaitMinutes: integer(parentWait, 1440, 1) }),

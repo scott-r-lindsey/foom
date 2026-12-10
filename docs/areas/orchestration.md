@@ -140,12 +140,16 @@ stay ended; recovery never restarts automation or replays actions.
 ## Optional child build/review loop (#690)
 
 Only an orchestrator's `launch` accepts `review: {rounds?, agent?, model?, effort?, postFindings?, parentWaitMinutes?}`.
-It is off by default; opting in defaults to three rounds (maximum five)
-and no posting, using the user-chosen default agent when omitted. Both author and reviewer providers must support resume. Review-enabled task prompts
+An unbound launch without supplied or saved review options skips the loop.
+A bound PR with no saved or supplied options defaults to one round and no
+posting. An explicit review object on an unbound launch defaults to three rounds
+(maximum five).
+Set `rounds: 0` to skip review for the launch while keeping any PR binding.
+Both author and reviewer providers must support resume for an enabled loop. Review-enabled task prompts
 reserve the fixed author brief within the combined 16 KiB UTF-8 launch limit;
 oversized requests refuse before creating a launch operation. Main runs
 fixed sequential steps; agents receive no orchestration authority. Review checkouts
-and standalone reviewers reject author loop options. The `pullRequest` launch
+and standalone reviewers only accept loop options with `rounds: 0`. The `pullRequest` launch
 field binds PR identity and does not select the reviewer role. The human
 New-worktree flow has no review option. This is the final scope decision recorded
 on #690; there is no parentless-agent handoff capability.

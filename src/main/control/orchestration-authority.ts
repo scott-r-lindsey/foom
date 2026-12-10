@@ -745,7 +745,8 @@ export class OrchestrationAuthority {
       if (tree && review?.authorId === id && review.pullRequest !== undefined)
         tree.pullRequest = review.pullRequest;
     }
-    if (!this.reviews.verdictRecorded(id)) this.reviews.stop(id);
+    const verdictRound = this.reviews.verdictRound(id);
+    if (verdictRound === undefined) this.reviews.stop(id);
     this.reviews.forget(id);
     this.finishedChildren.removed(id);
     for (const entry of this.parents.values()) {
@@ -756,7 +757,10 @@ export class OrchestrationAuthority {
         tree &&
         (reviewer || tree.reviewer || reports.some((report) => report.review !== undefined))
       ) {
-        tree.closedReviews = [...(tree.closedReviews ?? []), { id, handoffs: reports }];
+        tree.closedReviews = [
+          ...(tree.closedReviews ?? []),
+          { id, handoffs: reports, ...(verdictRound === undefined ? {} : { verdictRound }) },
+        ];
       }
     }
     this.handoffs.remove(id);

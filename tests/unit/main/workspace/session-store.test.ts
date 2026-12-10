@@ -397,7 +397,10 @@ test("persists closed reviewer handoffs and continuation settings with owned che
     pullRequest: 972,
     reviewer: true,
     review: { rounds: 2, agent: "claude", postFindings: false },
-    closedReviews: [{ id: "reviewer", handoffs: [report] }],
+    closedReviews: [
+      { id: "reviewer", handoffs: [report], verdictRound: 1 },
+      { id: "older-reviewer", handoffs: [report] },
+    ],
   };
   const role = { identity: "repo", history: [], worktrees: [tree] };
   const saved = readSessions([{ ...record, orchestrator: role }]);
@@ -413,6 +416,9 @@ test("persists closed reviewer handoffs and continuation settings with owned che
     { closedReviews: [null] },
     { closedReviews: [{ id: "../bad", handoffs: [] }] },
     { closedReviews: [{ id: "reviewer", handoffs: [], extra: true }] },
+    ...[0, 6, "1", 1.5].map((verdictRound) => ({
+      closedReviews: [{ id: "reviewer", handoffs: [report], verdictRound }],
+    })),
     { closedReviews: [{ id: "reviewer", handoffs: [{}] }] },
   ])
     expect(() =>

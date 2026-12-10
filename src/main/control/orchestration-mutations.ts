@@ -4,7 +4,7 @@ import { selectionInput, validateSelection } from "../../node-common/launch-sele
 import { ApplicationError } from "../../shared/application-errors";
 import { RemovalError } from "../workspace/worktree-outcome";
 import type { RemovalReason } from "../workspace/worktree-outcome";
-import { reviewOptions, orchestrationAgent } from "../../shared/review-validation";
+import { reviewInput, orchestrationAgent } from "../../shared/review-validation";
 import { AUTHOR_REVIEW_BRIEF, reviewerBrief } from "./review-loops";
 import { agentProvider } from "../agents/providers/registry";
 import { createHash } from "node:crypto";
@@ -316,12 +316,6 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     validateSelection(agentProvider(agent).model, selection);
     const inherited = this.parent(actor).worktrees.get(worktreeId);
     const reviewer = standalone || inherited?.reviewer === true;
-    if (reviewer && params["review"] !== undefined) throw new ControlError("invalid_request");
-    const review = reviewer
-      ? undefined
-      : params["review"] === undefined
-        ? inherited?.review
-        : reviewOptions(params["review"], this.host.defaultAgent?.());
     const number =
       params["pullRequest"] === undefined ? inherited?.pullRequest : params["pullRequest"];
     if (
@@ -329,6 +323,22 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       (typeof number !== "number" || !Number.isSafeInteger(number) || number <= 0)
     )
       throw new ControlError("invalid_request");
+    const reviewRequest = params["review"];
+    const options = reviewRequest === undefined ? undefined : reviewInput(reviewRequest);
+    let review = reviewer ? undefined : inherited?.review;
+    if (options) {
+      if (reviewer && options.rounds !== 0) throw new ControlError("invalid_request");
+      review =
+        options.rounds === 0
+          ? undefined
+          : {
+              ...options,
+              rounds: options.rounds ?? (number === undefined ? 3 : 1),
+              agent: orchestrationAgent(options.agent, this.host.defaultAgent?.(), true),
+            };
+    } else if (!reviewer && !review && number !== undefined) {
+      review = { rounds: 1, agent: this.host.defaultAgent?.() ?? agent, postFindings: false };
+    }
     if (
       review &&
       (!knownAgentId(review.agent) ||
@@ -473,7 +483,10 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       const parentCurrent = this.remoteParentGuard(actor.terminalId);
       if (authorId !== undefined && tree.pullRequest !== undefined && tree.pullRequest !== number)
         throw new ControlError("pr_binding_unresolved");
-      if (number !== undefined && (params["pullRequest"] !== undefined || review)) {
+      if (
+        number !== undefined &&
+        (params["pullRequest"] !== undefined || (review && (options || tree.review)))
+      ) {
         if (!this.host.forge?.bindPullRequest) throw new ControlError("pr_binding_unresolved");
         await this.host.forge.bindPullRequest(parent.repository, tree.path, number);
         parentCurrent();
@@ -492,7 +505,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       if (standalone) validatePrHead();
       if (authorId !== undefined && snapshot?.clean !== true)
         throw new ControlError("review_worktree_changed");
-      if (review) tree.review = review;
+      if (review && options) tree.review = review;
       const id = await this.host.launch(
         actor.terminalId,
         parent.repository,

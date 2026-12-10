@@ -38,7 +38,7 @@ export function findingsBrief(number: number, verdict: ReviewVerdict): string {
 export class ReviewLoops {
   private readonly loops = new Map<string, ReviewLoop>();
   private readonly participants = new Map<string, string>();
-  private readonly recordedReviewers = new Set<string>();
+  private readonly recordedReviewers = new Map<string, number>();
   constructor(
     private readonly host: ReviewLoopHost,
     private readonly now = Date.now,
@@ -75,6 +75,10 @@ export class ReviewLoops {
   isReviewer(id: string): boolean {
     const author = this.participants.get(id);
     return author !== undefined && author !== id;
+  }
+
+  verdictRound(id: string): number | undefined {
+    return this.recordedReviewers.get(id);
   }
 
   verdictRecorded(id: string): boolean {
@@ -547,8 +551,8 @@ export class ReviewLoops {
         await this.endParticipant(loop, fresh.seq, snapshot, checks);
         return;
       }
-      loop.state = { ...loop.state, lastVerdict: verdict };
-      this.recordedReviewers.add(loop.currentId);
+      loop.state = { ...loop.state, lastVerdict: verdict, lastVerdictRound: loop.state.round };
+      this.recordedReviewers.set(loop.currentId, loop.state.round);
       if (verdict.verdict === "clean") {
         this.finish(loop);
         return;
