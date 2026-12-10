@@ -941,6 +941,33 @@ async function remoteStarted(hello?: Parameters<typeof remoteAgent>[5]) {
   return agent;
 }
 
+test("a disconnected child delivers its final tail before the exit notification", async () => {
+  await remoteStarted();
+  expect(child.messages).toContainEqual(expect.objectContaining({ type: "hello", exitTail: 1 }));
+  child.emit("close");
+  child = new Child();
+  mock.spawn.mockReturnValue(child);
+  await vi.advanceTimersByTimeAsync(1000);
+  child.greet();
+  const observed = vi.fn();
+  transport.on("message", (message: unknown) => {
+    observed(message, transport.exitTail);
+  });
+  child.message({
+    type: "open-result",
+    id: "one",
+    request: requestOf(child, "open"),
+    state: "exited",
+    code: 24,
+    exitTail: "final screen",
+  });
+  expect(observed).toHaveBeenCalledExactlyOnceWith(
+    { type: "exit", id: "one", code: 24 },
+    "final screen",
+  );
+  expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+});
+
 // The agent-reply/orchestrator-error decoder branches from origin/main (2b280628).
 // Keep the legacy error key allowlist even when the current decoder gains fields.
 function legacyOrchestratorErrorReply(value: unknown): boolean {

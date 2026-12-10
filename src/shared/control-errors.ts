@@ -163,7 +163,10 @@ export function legacyLaunchRefusalResult(
   }
   if ("action" in result && result.action === "launch" && "legacyLaunchReason" in result) {
     const { legacyLaunchReason, ...receipt } = result;
-    if (!detailedRefusals && isLaunchReason(legacyLaunchReason)) {
+    if (
+      !detailedRefusals &&
+      (legacyLaunchReason === "refused" || isLaunchReason(legacyLaunchReason))
+    ) {
       const legacy: Record<string, unknown> = { ...receipt, reason: legacyLaunchReason };
       delete legacy["detail"];
       return legacy;

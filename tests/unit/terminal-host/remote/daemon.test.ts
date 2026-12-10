@@ -795,6 +795,76 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
+test.skipIf(process.platform === "win32").each([
+  {
+    lines: ["last screen", "password=fixture-secret"],
+    expected: "last screen\n[REDACTED CREDENTIAL]",
+  },
+  { lines: ["x".repeat(131_073)], expected: undefined },
+])(
+  "recovers a disconnected child's bounded, profile-scoped exit tail",
+  async ({ lines, expected }) => {
+    await start();
+    const c = await client();
+    const id = "disconnected-child";
+    const profile = "f".repeat(32);
+    c.send({ type: "hello", build });
+    await c.wait(1);
+    c.send({
+      type: "agent-open",
+      profile,
+      id,
+      request: 1,
+      cols: 80,
+      rows: 24,
+      spec: {
+        agent: "claude",
+        repository: "/remote/repo",
+        worktree: "/remote/tree",
+        defaults: [],
+        hooks: false,
+      },
+    });
+    await c.wait(2);
+    c.send({ type: "agent-start", id });
+    await c.wait(4);
+    await disconnect(c);
+    mock.tail.mockResolvedValueOnce(lines);
+    mock.exited(id, 24);
+    const base = { type: "open-result", id, request: 1, state: "exited", code: 24 };
+    const reuse = async (owner: string, optIn: boolean) => {
+      const retry = await client();
+      retry.send({ type: "hello", build, ...(optIn ? { exitTail: 1 } : {}) });
+      await retry.wait(1);
+      retry.send({
+        type: "open",
+        profile: owner,
+        reattach: true,
+        id,
+        request: 1,
+        cols: 80,
+        rows: 24,
+      });
+      return retry;
+    };
+    const matching = await reuse(profile, true);
+    await matching.wait(2);
+    expect(matching.messages[1]).toEqual(
+      expected === undefined ? base : { ...base, exitTail: expected },
+    );
+    expect(mock.tail).toHaveBeenCalledExactlyOnceWith(id, 80);
+    expect(mock.tail.mock.invocationCallOrder[0]).toBeLessThan(
+      mock.kill.mock.invocationCallOrder[0] ?? 0,
+    );
+    const legacy = await reuse(profile, false);
+    await legacy.wait(2);
+    expect(legacy.messages[1]).toEqual(base);
+    const foreign = await reuse("a".repeat(32), true);
+    await once(foreign.socket, "close");
+    expect(foreign.messages).toHaveLength(1);
+  },
+);
+
 test.skipIf(process.platform === "win32")(
   "tombstones retain real exit codes for a bounded interval after exit without renewal",
   async () => {

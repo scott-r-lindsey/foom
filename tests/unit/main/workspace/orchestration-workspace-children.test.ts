@@ -313,7 +313,12 @@ it("binds child worktrees to the identity captured at creation", async () => {
       { idempotencyKey: "b", worktreeId: tree.resultId, agent: "claude" },
       operations,
     ),
-  ).toMatchObject({ status: "failed" });
+  ).toMatchObject({ status: "failed", reason: "conflict", legacyLaunchReason: "launch_failed" });
+  expect(operations.lookup(actor, { idempotencyKey: "b" })).toMatchObject({
+    status: "failed",
+    reason: "conflict",
+  });
+  expect(launch).toHaveBeenCalledTimes(1);
   await workspace.orchestration.call(
     actor,
     "remove_worktree",

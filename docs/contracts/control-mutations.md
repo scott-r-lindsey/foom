@@ -200,7 +200,10 @@ fixed reasons and fixed recovery guidance in `detail` when defined. A direct
 `forbidden` through `remote_review_unsupported` below, including lookup,
 same-key replay and the `whoami` catalog. Without the opt-in, those receipts
 retain `refused` or the previous generic launch failure when a transport or
-provider wrapped a local refusal. The earlier named reasons and the separate `no-commits` opt-in
+provider wrapped a local refusal. A one-shot review records a nested launch
+failure on the caller's original key, including policy refusals. The direct
+response for a failed nested receipt remains `unavailable`, and the legacy
+lookup retains `refused`. The earlier named reasons and the separate `no-commits` opt-in
 preserve their existing behavior. See [transport negotiation](control-transport.md#control-error-details).
 
 | Code | Meaning |

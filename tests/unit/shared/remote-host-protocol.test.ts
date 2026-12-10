@@ -258,6 +258,19 @@ test("agent failures are a fixed enum and cleanup requests cannot carry commands
     expect(remoteResponse(value)).toBe(false);
 });
 
+test("negotiates a bounded exit tail on an exited open reply only", () => {
+  const reply = { type: "open-result", id: "one", request: 1, state: "exited", code: 7 };
+  expect(remoteRequest({ type: "hello", build: "a".repeat(64), exitTail: 1 })).toBe(true);
+  expect(remoteRequest({ type: "hello", build: "a".repeat(64), exitTail: true })).toBe(false);
+  expect(remoteResponse({ ...reply, exitTail: "last screen" })).toBe(true);
+  expect(remoteResponse({ ...reply, exitTail: [] })).toBe(false);
+  expect(remoteResponse({ ...reply, exitTail: "x".repeat(131_073) })).toBe(false);
+  expect(remoteResponse({ ...reply, exitTail: "x\n".repeat(40) })).toBe(false);
+  expect(
+    remoteResponse({ type: "open-result", id: "one", request: 1, state: "live", exitTail: "x" }),
+  ).toBe(false);
+});
+
 test("profile inventory and confirmed cleanup are closed, bounded and incarnation-scoped", () => {
   const profile = "a".repeat(32);
   const foreign = { id: "other", generation: "b".repeat(32) };

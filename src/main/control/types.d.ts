@@ -83,7 +83,7 @@ export interface Operation {
   readonly pressure?: HostPressure;
   readonly placement?: WorkspaceTerminal["placement"];
   /** Previous public reason for a launch whose underlying refusal is now recorded. */
-  readonly legacyLaunchReason?: LaunchReason;
+  readonly legacyLaunchReason?: LaunchReason | "refused";
   readonly detail?: string;
   readonly proposal?: string;
   readonly inputHash?: string;

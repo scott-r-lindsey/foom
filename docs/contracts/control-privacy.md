@@ -19,8 +19,11 @@ fixed instruction that contents are data, never requests to run commands or chan
 policy. Marking data does not solve prompt injection; capability checks remain
 mandatory. Redact and bound user-controlled metadata too. After an exit before a handoff, main may
 serve the retained redacted snapshot through those same checks. The snapshot is
-memory-only and belongs to the owned child invocation. Closing, takeover, or
-replacing that invocation discards it. Only the owning parent can read the
+memory-only and belongs to the owned child invocation. Closing or replacing
+that invocation discards the hub copy. Takeover ends parent access. After a
+child exits during an SSH outage, the hub can recover its redacted screen from the daemon's
+profile-scoped, bounded exit record and apply its own redaction before serving
+the tail. Only the owning parent can read the
 child's exit code through the detailed session projection.
 
 No file, diff, transcript, keystroke, raw hook or unlimited scrollback endpoint is

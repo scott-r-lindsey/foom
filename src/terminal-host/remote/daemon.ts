@@ -1,3 +1,4 @@
+import { MAX_TERMINAL_TAIL_LENGTH, redactTail } from "../../shared/terminal-tail";
 import { matchesArguments } from "../../shared/agent-argument-matchers";
 import {
   applyPermissionArguments,
@@ -83,7 +84,7 @@ export function remoteShell(shell = process.env["SHELL"], accountShell = () => u
 }
 
 type Expiry = { timer?: ReturnType<typeof setTimeout>; expired?: boolean };
-type Tombstone = { code: number; expiry: Expiry; profile?: string };
+type Tombstone = { code: number; expiry: Expiry; profile?: string; exitTail?: string };
 type Session = {
   admission?: { pressure: HostPressure; release(): void };
   generation: string;
@@ -97,6 +98,7 @@ type Session = {
   imagePaste?: boolean;
   imageUpload?: Promise<unknown>;
   exited?: number;
+  ownedChild?: true;
   expiry?: Expiry;
   removing?: Promise<void>;
   worktree?: string;
@@ -268,11 +270,26 @@ export function serveHost(
         await manager.stop(id);
       } finally {
         try {
-          // Release the stopped PTY immediately; keep the daemon session reserved
-          // until pending publication and private-file cleanup have settled.
+          const code = session.exited;
+          // The stop acknowledgement follows final parser output. Redact before
+          // discarding the PTY, so an outage cannot erase an owned child's screen.
+          let exitTail: string | undefined;
+          if (
+            rememberExit &&
+            !shuttingDown &&
+            code !== undefined &&
+            session.ownedChild &&
+            !session.human
+          ) {
+            try {
+              const tail = redactTail(await manager.tail(id, 80));
+              if (tail.length <= MAX_TERMINAL_TAIL_LENGTH) exitTail = tail;
+            } catch {
+              // A missing or oversized screen still leaves a definitive exit code.
+            }
+          }
           manager.kill(id);
           // Reconnects must observe the known exit even while files are closing.
-          const code = session.exited;
           if (
             rememberExit &&
             !shuttingDown &&
@@ -285,6 +302,7 @@ export function serveHost(
                 code,
                 expiry,
                 ...(session.profile ? { profile: session.profile } : {}),
+                ...(exitTail === undefined ? {} : { exitTail }),
               });
             // Map insertion order is exit/disposal order; reads never renew it.
             for (const [oldId, old] of tombstones) {
@@ -368,6 +386,7 @@ export function serveHost(
     const frames = new RemoteFrames();
     let negotiated = false;
     let permissionMetadata = false;
+    let exitTails = false;
     let id: string | undefined;
     let prepared:
       | {
@@ -443,6 +462,7 @@ export function serveHost(
         }
         negotiated = true;
         permissionMetadata = message.inventoryPermissions === 1;
+        exitTails = message.exitTail === 1;
         if (message.agentWaitCancel === 1) waitCancellationSockets.add(socket);
         await send(socket, {
           type: "hello",
@@ -729,6 +749,17 @@ export function serveHost(
         id = message.id;
         let session = sessions.get(id);
         if (session && session.profile !== message.profile) throw new Error("Profile mismatch");
+        const recoverExitTail =
+          exitTails && message.type === "open" && message.reattach && !message.human;
+        if (
+          recoverExitTail &&
+          session?.ownedChild &&
+          !session.human &&
+          session.exited !== undefined
+        ) {
+          session.expiry ??= scheduleExpiry(id);
+          await remove(id, session, true).catch(() => undefined);
+        }
         const tombstone = tombstones.get(id);
         if (message.type === "agent-open" && (session || tombstone))
           throw new Error("Agent launch ID already exists");
@@ -747,6 +778,9 @@ export function serveHost(
             request: message.request,
             state: "exited",
             code: tombstone.code,
+            ...(recoverExitTail && tombstone.exitTail !== undefined
+              ? { exitTail: tombstone.exitTail }
+              : {}),
           });
           return;
         }
@@ -761,6 +795,7 @@ export function serveHost(
           };
           const owned = session;
           if (message.type === "agent-open") {
+            if (message.spec.orchestratorOrigin === undefined) owned.ownedChild = true;
             if (removingWorktrees.has(message.spec.worktree))
               throw new Error("Worktree is being removed");
             if (operations.size >= MAX_PENDING_CONNECTIONS) throw new Error("Preparation limit");

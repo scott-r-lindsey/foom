@@ -1,3 +1,5 @@
+import { ApplicationError } from "../../../../src/shared/application-errors";
+import { legacyLaunchRefusalResult } from "../../../../src/shared/control-errors";
 import type { ReviewSnapshot } from "../../../../src/main/control/review-loops.d";
 import { launchRefusals } from "../../../../src/shared/launch-failure";
 import { ControlError } from "../../../../src/shared/control-validation";
@@ -1049,6 +1051,32 @@ it("standalone review preserves host_busy facts on its outer launch operation", 
       reason: "host_busy",
       pressure: { measured: false },
     });
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
+});
+
+it("keeps a nested policy refusal on the caller's review key", async () => {
+  const h = fixture();
+  const args = { pullRequest: 7, idempotencyKey: "review-policy" };
+  h.host.launch.mockRejectedValueOnce(new ApplicationError("agent-permission-conflict"));
+  try {
+    await expect(h.mutate("review", args)).rejects.toMatchObject({ code: "unavailable" });
+    const lookup = await h.call("operation_status", { idempotencyKey: args.idempotencyKey });
+    expect(legacyLaunchRefusalResult(lookup, false, true)).toMatchObject({
+      status: "failed",
+      reason: "forbidden",
+      detail: launchRefusals.forbidden,
+    });
+    expect(legacyLaunchRefusalResult(lookup)).toMatchObject({
+      status: "failed",
+      reason: "refused",
+    });
+    const replay = await h.mutate("review", args);
+    expect(legacyLaunchRefusalResult(replay, false, true)).toEqual(
+      legacyLaunchRefusalResult(lookup, false, true),
+    );
+    expect(h.host.launch).toHaveBeenCalledOnce();
   } finally {
     h.orchestration.disposeUnreadChildren();
   }

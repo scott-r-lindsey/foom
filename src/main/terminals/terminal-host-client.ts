@@ -59,6 +59,7 @@ type HostDiagnostics = Partial<Pick<HostExitDiagnostic, "cause" | "snapshot">> &
 type Session = {
   alive: boolean;
   available: boolean;
+  exitTail?: string;
   settingsRecipe: boolean;
   removal?: Promise<void>;
   view?: string;
@@ -295,6 +296,8 @@ export class TerminalHostClient {
           ...(message.cursorBlink === undefined ? [] : [message.cursorBlink]),
         );
     } else if (message.type === "exit") {
+      if (session && child instanceof RemoteTransport && child.exitTail !== undefined)
+        session.exitTail = child.exitTail;
       if (!session?.alive) return;
       session.alive = false;
       this.onExit(message.id, message.code);
@@ -626,8 +629,13 @@ export class TerminalHostClient {
   async tail(id: string, lines: number): Promise<string[]> {
     const remote = this.remotes.get(id);
     if (remote) return remote.tail(id, lines);
-    if (!this.sessions.get(id)?.available || !this.child)
-      throw new Error("Terminal host unavailable");
+    const session = this.sessions.get(id);
+    if (session?.exitTail !== undefined) {
+      if (!Number.isSafeInteger(lines) || lines < 1 || lines > 10000)
+        throw new Error("Invalid tail length");
+      return session.exitTail.split("\n").slice(-lines);
+    }
+    if (!session?.available || !this.child) throw new Error("Terminal host unavailable");
     return (await this.request({ type: "tail", id, lines })).lines;
   }
   async stop(id: string): Promise<boolean> {

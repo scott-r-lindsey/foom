@@ -136,6 +136,8 @@ else process.exit(2);
   const colorRecord = path.join(root, "agent-colors.json");
   const mcpRecord = path.join(root, "remote-mcp.json");
   const imageRecord = path.join(root, "remote-image.json");
+  const exitEndpoint = path.join(root, "exit-endpoint");
+  const exitRelease = path.join(root, "exit-release");
   await writeFile(
     path.join(remoteBin, "claude"),
     `#!${process.execPath}
@@ -145,7 +147,17 @@ const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('2.1.296 (Claude Code)'); process.exit(0); }
 if (args[0] === '--help') { console.log('--settings --mcp-config'); process.exit(0); }
 if (args.some((arg) => arg.includes('EXIT_BEFORE_HANDOFF'))) {
-  process.stdout.write('REMOTE_FINAL_SCREEN\\r\\npassword=fixture-secret\\r\\n', () => process.exit(24));
+  const fs = require('node:fs');
+  const release = ${JSON.stringify(exitRelease)};
+  const watcher = fs.watch(${JSON.stringify(root)}, finish);
+  fs.writeFileSync(${JSON.stringify(exitEndpoint + ".tmp")}, process.env.FOOM_REMOTE_SOCKET);
+  fs.renameSync(${JSON.stringify(exitEndpoint + ".tmp")}, ${JSON.stringify(exitEndpoint)});
+  finish();
+  function finish() {
+    if (!fs.existsSync(release)) return;
+    watcher.close();
+    process.stdout.write('REMOTE_FINAL_SCREEN\\r\\npassword=fixture-secret\\r\\n', () => process.exit(24));
+  }
   return;
 }
 (async () => {
@@ -270,17 +282,18 @@ else {
     },
   });
   cleanup.apps.push(cleanup.apps.shift());
-  const request = (method, params = {}) =>
+  const request = (method, params = {}, headers = {}) =>
     fetch(parent.controlUrl, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${parent.controlToken}`,
         "Content-Type": "application/json",
+        ...headers,
       },
       body: JSON.stringify({ version: 1, instanceId: parent.instanceId, method, params }),
     });
-  const call = async (method, params = {}) => {
-    const response = await request(method, params);
+  const call = async (method, params = {}, headers) => {
+    const response = await request(method, params, headers);
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.ok(body.result, JSON.stringify(body));
@@ -349,6 +362,60 @@ else {
   });
   assert.equal(unavailable.status, "failed");
   assert.equal(unavailable.reason, "agent_unavailable");
+  const detailed = { "Foom-Control-Launch-Refusals": "1" };
+  const localPath = await page.evaluate(
+    async (repository) =>
+      (await window.desktop.worktrees(repository)).find((entry) => entry.branch === "child-local")
+        .path,
+    repo,
+  );
+  const marker = path.join(localPath, ".git");
+  const backup = path.join(root, "original-worktree-marker");
+  await rename(marker, backup);
+  try {
+    // Git sees an identical checkout mapping, but the bound filesystem entry changed.
+    await writeFile(marker, await readFile(backup));
+    const args = {
+      worktreeId: localTree.resultId,
+      idempotencyKey: "replaced-checkout",
+      agent: "claude",
+    };
+    const conflict = await call("launch", args, detailed);
+    assert.equal(conflict.status, "failed");
+    assert.equal(conflict.reason, "conflict");
+    assert.equal((await call("launch", args)).reason, "launch_failed");
+    assert.deepEqual(
+      await call("operation_status", { idempotencyKey: args.idempotencyKey }, detailed),
+      conflict,
+    );
+  } finally {
+    await rename(backup, marker);
+  }
+  // Save the managed permission first. The later defaults edit permits this
+  // non-bypass flag, so the ordinary child admission check sees the conflict.
+  await evaluateSettings(page, () =>
+    window.desktop.saveSetup({ agentPermissions: { global: { codex: { level: "ask" } } } }),
+  );
+  await evaluateSettings(page, () =>
+    window.desktop.saveSetup({ agentArguments: { codex: ["--sandbox", "workspace-write"] } }),
+  );
+  const permission = {
+    worktreeId: localTree.resultId,
+    idempotencyKey: "conflicting-permission",
+    agent: "codex",
+  };
+  const forbidden = await call("launch", permission, detailed);
+  assert.equal(forbidden.status, "failed");
+  assert.equal(forbidden.reason, "forbidden");
+  assert.equal((await call("launch", permission)).reason, "launch_failed");
+  assert.deepEqual(
+    await call("operation_status", { idempotencyKey: permission.idempotencyKey }, detailed),
+    forbidden,
+  );
+  await evaluateSettings(page, () => window.desktop.saveSetup({ agentArguments: { codex: [] } }));
+  await evaluateSettings(page, () =>
+    window.desktop.saveSetup({ agentPermissions: { global: { codex: null } } }),
+  );
   await evaluateSettings(page, async () => {
     const { settings } = await window.desktop.setupState();
     await window.desktop.saveSetup({ agents: { ...settings.agents, claude: false } });
@@ -375,6 +442,24 @@ else {
       idempotencyKey: `early-${kind}`,
     });
     const id = child.resultId;
+    if (kind === "REMOTE") {
+      await expect.poll(() => existsSync(exitEndpoint)).toBe(true);
+      const agentSocket = await readFile(exitEndpoint, "utf8");
+      assert.ok(existsSync(agentSocket));
+      const connected = (await readFile(pids, "utf8")).trim().split("\n");
+      await writeFile(slowClose, "");
+      try {
+        process.kill(Number(connected.at(-1)), "SIGTERM");
+        await expect.poll(() => existsSync(slowCloseReached)).toBe(true);
+        await writeFile(exitRelease, "");
+        // The daemon revokes the fixture endpoint on exit. Keep SSH disconnected
+        // until that happens, before requesting any control tail.
+        await expect.poll(() => existsSync(agentSocket)).toBe(false);
+      } finally {
+        await rm(slowClose);
+        await rm(slowCloseReached, { force: true });
+      }
+    }
     await expect.poll(async () => (await call("session_state", { id })).exitCode).toBe(exitCode);
     const state = await call("session_state", { id });
     assert.equal(state.state, "exited");
@@ -384,17 +469,6 @@ else {
     assert.ok(tail.lines.includes(`${kind}_FINAL_SCREEN`));
     assert.ok(tail.lines.includes("[REDACTED CREDENTIAL]"));
     assert.doesNotMatch(tail.lines.join("\n"), /fixture-secret/);
-    if (kind === "REMOTE") {
-      // Force the daemon to release its exited PTY and keep only the exit tombstone.
-      const connected = (await readFile(pids, "utf8")).trim().split("\n");
-      process.kill(Number(connected.at(-1)), "SIGTERM");
-      await expect
-        .poll(async () => (await readFile(pids, "utf8")).trim().split("\n").length)
-        .toBe(connected.length + 1);
-      const retained = await call("tail", { id });
-      assert.deepEqual(retained.lines, tail.lines);
-      assert.equal((await call("session_state", { id })).exitCode, exitCode);
-    }
     await settle("close", { id, idempotencyKey: `close-early-${kind}` });
     assert.equal((await request("tail", { id })).status, 404);
   }

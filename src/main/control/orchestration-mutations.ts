@@ -30,7 +30,9 @@ function lateLaunchRefusal(error: unknown, remote: boolean) {
       ["agent-bypass-cancelled", "agent-environment-conflict", "agent-permission-changed"].includes(
         error.reason,
       )) ||
-    (error instanceof ApplicationError && error.code === "agent-permission-acknowledgement")
+    (error instanceof ApplicationError &&
+      (error.code === "agent-permission-acknowledgement" ||
+        error.code === "agent-permission-conflict"))
   )
     return "forbidden";
 }
@@ -287,22 +289,33 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         this.note(parent, this.entry(record, label));
         return record;
       }
-      if (launched.status !== "succeeded" && launched.status !== "indeterminate")
-        throw new ControlError("unavailable");
-      return await this.finish(
+      if (launched.status === "succeeded" || launched.status === "indeterminate")
+        return await this.finish(
+          actor,
+          parent,
+          operations,
+          operation,
+          label,
+          launched.status,
+          launched.resultId,
+        );
+      const record = await operations.finish(
         actor,
-        parent,
-        operations,
-        operation,
-        label,
-        launched.status,
-        launched.resultId,
+        operation.operationId,
+        "failed",
+        launched.reason,
+        null,
+        undefined,
+        launched.pressure,
+        "refused",
       );
+      this.note(parent, this.entry(record, label));
     } catch (error) {
       if (error instanceof ControlError)
         return this.refuse(actor, parent, operations, operation, label, error);
       return this.finish(actor, parent, operations, operation, label, "indeterminate");
     }
+    throw new ControlError("unavailable");
   }
 
   protected async launch(

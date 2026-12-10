@@ -78,7 +78,7 @@ export type RemoteRequest =
   | RemoteInventory
   | ImagePut
   | HostManagement
-  | { type: "hello"; build: string; inventoryPermissions?: 1; agentWaitCancel?: 1 }
+  | { type: "hello"; build: string; inventoryPermissions?: 1; agentWaitCancel?: 1; exitTail?: 1 }
   | {
       type: "open";
       machine?: MachineLaunch;
@@ -126,7 +126,7 @@ export type RemoteFragment = {
 export type RemoteOpenResult = { type: "open-result"; request: number; id: string } & (
   | { state: "live"; imageOwner?: string }
   | { state: "gone" }
-  | { state: "exited"; code: number }
+  | { state: "exited"; code: number; exitTail?: string }
 );
 export type RemoteResponse =
   | RemoteInventoryResult

@@ -512,12 +512,16 @@ restart a restored remote tile reopens its live daemon session with screen repla
 Live sessions never end automatically and have no detach expiry timer (#757).
 Profile-scoped reconciliation and confirmed cleanup of foreign/untagged sessions
 follow [Hosts](hosts.md#persistent-remote-sessions-757-pr-2). Disconnected exited
-sessions dispose their PTY/headless screen and retain only an exit code, profile
-tag and bounded expiry timer. At most 64 tombstones survive, oldest first,
+sessions dispose their PTY and headless screen and retain an exit code, profile
+tag and bounded expiry timer. Before reaping a remote child, the daemon also
+redacts up to 80 headless lines and retains at most 40 lines within the fixed
+tail length limit. A hub that requests `exitTail: 1` in its hello can recover
+that screen in the exited open reply for the same profile and terminal ID. At most 64 tombstones survive, oldest first,
 independently of the 32 live-session slots. They expire 24 hours after exit/disposal
 starts; querying does not renew expiry. Missing/dropped IDs report `gone`.
-Output never delivered before a disconnected exit is not recoverable from a
-code-only tombstone. Shutdown cancels tombstone timers.
+The hub applies its normal tail redaction and ownership checks to the recovered
+screen. Shells and human-owned sessions retain code-only exit records.
+Shutdown cancels tombstone timers.
 See [measurements and fixture verification](../../spikes/remote-host/phase-1.md)
 and the [repeated-bootstrap fixture profile](../../spikes/remote-launch-costs/README.md).
 

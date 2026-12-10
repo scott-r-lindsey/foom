@@ -119,6 +119,7 @@ export class RemoteTransport extends EventEmitter {
   managementFailure: HostFailure = "unreachable";
   private artifactUnavailable = false;
   launchFailure: LaunchFailure | ReviewChecksPending | undefined;
+  exitTail: string | undefined;
 
   /** Only local metadata or artifact validation may select this trusted reason. */
   get failureReason(): "remote-host-unavailable" | undefined {
@@ -527,6 +528,9 @@ export class RemoteTransport extends EventEmitter {
               build: artifact.sha256,
               inventoryPermissions: 1,
               agentWaitCancel: 1,
+              ...(this.target.agent && !this.target.agent.spec.orchestratorOrigin
+                ? { exitTail: 1 }
+                : {}),
             });
             bytes = header;
             header = Buffer.alloc(0);
@@ -871,6 +875,12 @@ export class RemoteTransport extends EventEmitter {
               if (value.state !== "live") {
                 // A definitive terminal outcome preserves the last displayed
                 // screen and cannot consume/restart a transport retry allowance.
+                if (
+                  value.state === "exited" &&
+                  this.target.agent &&
+                  !this.target.agent.spec.orchestratorOrigin
+                )
+                  this.exitTail = value.exitTail;
                 this.kill();
                 this.emit("message", {
                   type: "exit",

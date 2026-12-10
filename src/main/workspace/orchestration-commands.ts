@@ -10,6 +10,7 @@ import { basename } from "node:path";
 import type { AgentEvidence } from "../../shared/agent-detection";
 import type { AgentId, AgentLaunch } from "../../shared/agents";
 import type { DispatcherLaunch, DispatcherLaunchLifecycle } from "../../shared/dispatcher";
+import { LaunchFailure } from "../../shared/launch-failure";
 import { ControlError } from "../../shared/control-validation";
 import type { ConfirmWorkspace } from "../../shared/confirmation";
 import type { ShellState } from "../../shared/desktop";
@@ -307,6 +308,10 @@ export async function createChildWorktree(
   });
 }
 
+function checkoutLaunchConflict(): LaunchFailure {
+  return new LaunchFailure("launch_failed", undefined, { cause: new ControlError("conflict") });
+}
+
 export async function launchChild(
   this: OrchestrationCommandsContext,
   parentId: string,
@@ -331,7 +336,7 @@ export async function launchChild(
 ): Promise<string> {
   return this.withRepository(repository, async () => {
     const hold = this.checkoutHolds.acquire(worktree, parentHold);
-    if (!hold) throw new Error("This worktree is busy");
+    if (!hold) throw checkoutLaunchConflict();
     try {
       const tree = remote
         ? { path: worktree, branch: remote.branch, bare: false, locked: false, prunable: false }
@@ -345,13 +350,13 @@ export async function launchChild(
         this.busyWorktrees.has(key) ||
         checkoutBusy(this.checkoutHolds, this.launched.values(), key, worktree, hold)
       )
-        throw new Error("This worktree is busy");
+        throw checkoutLaunchConflict();
       this.busyWorktrees.add(key);
       try {
         // Only the checkout the orchestrator created, never a replacement at the same path.
         const identity =
           remote?.identity ?? (await this.deps.worktrees.launchIdentity(repository, worktree));
-        if (identity !== created) throw new Error("Worktree has changed");
+        if (identity !== created) throw checkoutLaunchConflict();
         step?.validate();
         const replacement = step?.resume;
         const isRemote = remote || remoteAgentTarget(process.argv, worktree);
