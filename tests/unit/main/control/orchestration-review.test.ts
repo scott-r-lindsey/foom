@@ -11,9 +11,10 @@ import { join } from "node:path";
 import { ForgeTracking } from "../../../../src/main/control/forge-tracking";
 import type { ForgeWorktree } from "../../../../src/main/control/forge.d";
 
-it.each([false, true])(
-  "refuses a PR binding at a different commit before spawning (inherited=%s)",
-  async (inherited) => {
+it.each(["explicit", "inherited configured", "inherited implicit"])(
+  "refuses a PR binding at a different commit before spawning (%s)",
+  async (mode) => {
+    const inherited = mode !== "explicit";
     const directory = await mkdtemp(join(tmpdir(), "review-binding-"));
     const h = harness();
     let head = "a".repeat(40);
@@ -43,7 +44,10 @@ it.each([false, true])(
       const tree = await h.mutate("create_worktree", { branch: "unrelated-scratch-branch" });
       const binding = { pullRequest: 7, review: {} };
       if (inherited) {
-        const first = await h.mutate("launch", { worktreeId: tree.resultId, ...binding });
+        const first = await h.mutate("launch", {
+          worktreeId: tree.resultId,
+          ...(mode === "inherited implicit" ? { pullRequest: 7 } : binding),
+        });
         const id = first.resultId ?? "";
         h.exit(id);
         h.orchestration.removed(id);
@@ -121,11 +125,18 @@ it.each([
   }
 });
 
-function fixture(bypassDefaults = () => false) {
+function fixture(
+  bypassDefaults = () => false,
+  reviewAvailable?: (agent: string, path?: string) => Promise<boolean>,
+) {
   const snapshot = vi.fn<() => Promise<ReviewSnapshot>>(() =>
     Promise.resolve({ head: "head", digest: "initial" }),
   );
-  const h = harness({ reviewSnapshot: snapshot, bypassDefaults });
+  const h = harness({
+    reviewSnapshot: snapshot,
+    bypassDefaults,
+    ...(reviewAvailable ? { reviewAvailable } : {}),
+  });
   h.host.forge.read.mockReturnValue({
     number: 7,
     headSha: "head",
@@ -386,6 +397,42 @@ describe("orchestration review authority and reservations", () => {
       review: { verdict: "findings" },
       untrusted: true,
     });
+    const restored = fixture();
+    try {
+      await restored.orchestration.restoreWorktrees(
+        "parent",
+        h.orchestration.ownedWorktrees("parent"),
+      );
+      for (const [reviewerId, verdict, round] of [
+        ["child-2", "findings", 1],
+        ["child-3", "clean", 2],
+      ] as const) {
+        const participant = h.rows.get(reviewerId);
+        if (!participant) throw new Error("missing reviewer");
+        restored.rows.set(reviewerId, participant);
+        restored.orchestration.handoffs.restore(
+          reviewerId,
+          h.orchestration.handoffs.entries(reviewerId),
+        );
+        const review = h.orchestration.reviews.view(reviewerId);
+        const acceptedReview = h.orchestration.acceptedReview(reviewerId);
+        if (!review || !acceptedReview) throw new Error("missing accepted review");
+        expect(
+          await restored.orchestration.restoreChild("parent", {
+            ...participant,
+            review,
+            acceptedReview,
+          }),
+        ).toBe(true);
+        restored.orchestration.removed(reviewerId);
+        restored.rows.delete(reviewerId);
+        expect(await restored.call("read_handoff", { id: reviewerId })).toMatchObject({
+          reviewVerdict: { verdict, status: "accepted", round },
+        });
+      }
+    } finally {
+      restored.orchestration.disposeUnreadChildren();
+    }
     h.orchestration.disposeUnreadChildren();
   });
   it("waits when the configured limit is lowered, counts the reviewer and wakes when capacity is freed", async () => {
@@ -865,6 +912,41 @@ it.each([
   },
 );
 
+it.each([
+  ["default missing", "claude"],
+  ["review unavailable", undefined],
+  ["SSH spike", undefined],
+  ["no room for the review brief", undefined],
+])("preserves v1 PR launch admission when %s", async (mode, reviewer) => {
+  const h = fixture(undefined, (agent) => {
+    if (mode === "SSH spike") return Promise.reject(new ControlError("remote_review_unsupported"));
+    return Promise.resolve(
+      mode === "no room for the review brief" || (mode === "default missing" && agent === "claude"),
+    );
+  });
+  h.host.defaultAgent.mockReturnValue("codex");
+  try {
+    const tree = await h.mutate("create_worktree", { branch: "feature" });
+    const prompt = mode === "no room for the review brief" ? "x".repeat(16384) : "Fixture task";
+    const request = { worktreeId: tree.resultId, agent: "claude", pullRequest: 7, prompt };
+    const launched = await h.mutate("launch", request);
+    expect(launched.status).toBe("succeeded");
+    const loop = h.orchestration.reviews.view(launched.resultId ?? "");
+    if (reviewer) expect(loop).toMatchObject({ agent: reviewer, rounds: 1 });
+    else {
+      expect(loop).toBeUndefined();
+      expect(h.host.launch.mock.calls.at(-1)?.[5]).toBe(prompt);
+    }
+    const explicitError = mode === "SSH spike" ? "remote_review_unsupported" : "invalid_request";
+    await expect(h.mutate("launch", { ...request, review: { rounds: 1 } })).rejects.toThrow(
+      explicitError,
+    );
+    expect(h.host.launch).toHaveBeenCalledTimes(1);
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
+});
+
 it("continues an owned checkout only after all prior rows are closed, retaining PR and review settings", async () => {
   const h = fixture();
   const tree = await h.mutate("create_worktree", { branch: "continue" });
@@ -958,12 +1040,21 @@ it("runs one detached scoped review without changing the author's loop and dedup
 
 it("keeps retained verdict contents within the live owning parent's output authority", async () => {
   const h = fixture();
-  const id = await h.launch();
-  h.report(id);
+  const tree = await h.mutate("create_worktree", { branch: "feature" });
+  const launch = await h.mutate("launch", { worktreeId: tree.resultId, pullRequest: 7 });
+  const id = launch.resultId ?? "";
+  h.report(id, { verdict: "clean" });
+  const authorReport = await h.call("read_handoff", { id });
+  expect(authorReport).toMatchObject({ review: { verdict: "clean" } });
+  expect(authorReport).not.toHaveProperty("reviewVerdict");
   h.exit(id);
   await h.sync();
   const reviewerId = [...h.rows.keys()].find((child) => child !== id && child !== "parent") ?? "";
   h.report(reviewerId, { verdict: "clean" });
+  expect(await h.call("read_handoff", { id: reviewerId })).toMatchObject({
+    reviewVerdict: { verdict: "clean", status: "reported", round: 1, findingsCount: 0 },
+  });
+  expect(await h.call("read_handoff", { id })).not.toHaveProperty("reviewVerdict");
   h.exit(reviewerId);
   await h.sync();
   expect(await h.call("session_state", { id })).toHaveProperty("review.lastVerdict", {
@@ -971,7 +1062,13 @@ it("keeps retained verdict contents within the live owning parent's output autho
   });
   expect(await h.call("read_handoff", { id })).toMatchObject({
     reviewPhase: "clean",
-    reviewVerdict: { verdict: "clean", round: 1, findingsCount: 0, findings: [] },
+    reviewVerdict: {
+      verdict: "clean",
+      status: "accepted",
+      round: 1,
+      findingsCount: 0,
+      findings: [],
+    },
     untrusted: true,
   });
   const listed = await h.call("sessions");

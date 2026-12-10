@@ -4,6 +4,7 @@ import { selectionInput, validateSelection } from "../../node-common/launch-sele
 import { ApplicationError } from "../../shared/application-errors";
 import { RemovalError } from "../workspace/worktree-outcome";
 import type { RemovalReason } from "../workspace/worktree-outcome";
+import type { ReviewOptions } from "../../shared/review";
 import { reviewInput, orchestrationAgent } from "../../shared/review-validation";
 import { AUTHOR_REVIEW_BRIEF, reviewerBrief } from "./review-loops";
 import { agentProvider } from "../agents/providers/registry";
@@ -325,41 +326,47 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       throw new ControlError("invalid_request");
     const reviewRequest = params["review"];
     const options = reviewRequest === undefined ? undefined : reviewInput(reviewRequest);
-    let review = reviewer ? undefined : inherited?.review;
-    if (options) {
-      if (reviewer && options.rounds !== 0) throw new ControlError("invalid_request");
-      review =
-        options.rounds === 0
-          ? undefined
-          : {
-              ...options,
-              rounds: options.rounds ?? (number === undefined ? 3 : 1),
-              agent: orchestrationAgent(options.agent, this.host.defaultAgent?.(), true),
-            };
-    } else if (!reviewer && !review && number !== undefined) {
-      review = { rounds: 1, agent: this.host.defaultAgent?.() ?? agent, postFindings: false };
-    }
-    if (
-      review &&
-      (!knownAgentId(review.agent) ||
-        !agentProvider(review.agent).model.launch.resume ||
-        !agentProvider(agent).model.launch.resume)
-    )
-      throw new ControlError("invalid_request");
-    if (review) validateSelection(agentProvider(review.agent).model, review);
-    if (
-      review &&
-      this.host.reviewAvailable &&
-      !(await this.host.reviewAvailable(
-        review.agent,
-        this.parent(actor).worktrees.get(worktreeId)?.path,
-      ))
-    )
-      throw new ControlError("invalid_request");
+    const reviewerDefault = this.host.defaultAgent?.();
+    const reviewerAvailable = (candidate: string) =>
+      knownAgentId(candidate) &&
+      agentProvider(candidate).model.launch.resume &&
+      agentProvider(agent).model.launch.resume
+        ? (this.host.reviewAvailable?.(candidate, inherited?.path) ?? Promise.resolve(true))
+        : Promise.resolve(false);
+    const implicitReviewerAvailable = async (candidate: string) => {
+      try {
+        return !this.host.bypassDefaults?.(candidate) && (await reviewerAvailable(candidate));
+      } catch {
+        // Review discovery is optional for legacy launches.
+        return false;
+      }
+    };
     const prompt =
-      params["prompt"] === undefined
-        ? undefined
-        : text(params["prompt"], review ? REVIEW_PROMPT_BYTES : PROMPT_BYTES);
+      params["prompt"] === undefined ? undefined : text(params["prompt"], PROMPT_BYTES);
+    const fitsReview = prompt === undefined || Buffer.byteLength(prompt) <= REVIEW_PROMPT_BYTES;
+    const requested = !options && !reviewer ? inherited?.review : undefined;
+    let review: ReviewOptions | undefined;
+    if (options && options.rounds !== 0) {
+      if (reviewer || !fitsReview) throw new ControlError("invalid_request");
+      const reviewerAgent = orchestrationAgent(options.agent, reviewerDefault, true);
+      if (!(await reviewerAvailable(reviewerAgent))) throw new ControlError("invalid_request");
+      review = {
+        ...options,
+        rounds: options.rounds ?? (number === undefined ? 3 : 1),
+        agent: reviewerAgent,
+      };
+      validateSelection(agentProvider(review.agent).model, review);
+    } else if (!options && !reviewer && fitsReview) {
+      if (requested) {
+        if (await implicitReviewerAvailable(requested.agent)) review = requested;
+      } else if (number !== undefined) {
+        const preferred = reviewerDefault ?? agent;
+        if (await implicitReviewerAvailable(preferred))
+          review = { rounds: 1, agent: preferred, postFindings: false };
+        else if (preferred !== agent && (await implicitReviewerAvailable(agent)))
+          review = { rounds: 1, agent, postFindings: false };
+      }
+    }
     const operation = await operations.begin(
       actor,
       "launch",
@@ -483,14 +490,25 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       const parentCurrent = this.remoteParentGuard(actor.terminalId);
       if (authorId !== undefined && tree.pullRequest !== undefined && tree.pullRequest !== number)
         throw new ControlError("pr_binding_unresolved");
-      if (
-        number !== undefined &&
-        (params["pullRequest"] !== undefined || (review && (options || tree.review)))
-      ) {
-        if (!this.host.forge?.bindPullRequest) throw new ControlError("pr_binding_unresolved");
-        await this.host.forge.bindPullRequest(parent.repository, tree.path, number);
-        parentCurrent();
-        tree.pullRequest = number;
+      if (number !== undefined && (params["pullRequest"] !== undefined || review)) {
+        try {
+          if (!this.host.forge?.bindPullRequest) throw new ControlError("pr_binding_unresolved");
+          await this.host.forge.bindPullRequest(parent.repository, tree.path, number);
+          parentCurrent();
+          tree.pullRequest = number;
+        } catch (error) {
+          parentCurrent();
+          if (
+            params["pullRequest"] !== undefined ||
+            options ||
+            tree.review ||
+            !(error instanceof ControlError) ||
+            (error.code === "pr_head_mismatch" && priorState === "used")
+          )
+            throw error;
+          // An older forge can track an adopted PR without resolving its numeric binding.
+          review = undefined;
+        }
       }
       const snapshot =
         standalone && this.host.reviewSnapshot
@@ -568,6 +586,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       tree.state = "used";
       parent.children.set(id, {
         worktreeId,
+        ...(reviewer ? { reviewer: true } : {}),
         exited: this.early.delete(id),
         takenOver: false,
         tailAt: 0,

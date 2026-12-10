@@ -383,13 +383,11 @@ it("lists handoff only for owned children and refuses hidden direct calls", asyn
   const expected = {
     summary: "Completed",
     review: { verdict: "clean" },
-    reviewVerdict: { verdict: "clean", round: null, findingsCount: 0, findings: [] },
     untrusted: true,
   };
-  expect(await parent.tool("read_handoff", { id: "child" })).toMatchObject({
-    isError: false,
-    structuredContent: expected,
-  });
+  const report = await parent.tool("read_handoff", { id: "child" });
+  expect(report).toMatchObject({ isError: false, structuredContent: expected });
+  expect(report.structuredContent).not.toHaveProperty("reviewVerdict");
   await expect(
     consoleCall(
       { endpoint: http.endpoint, token: tokens.orchestrator, instanceId: service.instanceId },

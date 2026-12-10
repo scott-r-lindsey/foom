@@ -139,8 +139,10 @@ or continued checkout with saved review options. It does not need a reviewer.
 An unbound launch with no supplied or saved review options skips review.
 A PR binding defaults to one round. An explicit review object on an unbound
 launch defaults to three rounds. Posting defaults to off. An omitted reviewer
-uses the Settings default agent. For an implicit PR review, the launch provider
-is used if no Settings default is configured.
+uses the Settings default agent for explicit options. For an implicit PR review,
+Foom tries the Settings default and then the launch provider. If neither can run
+the loop on the launch host, the author launches without a review. Saved review
+options are used when their reviewer is eligible.
 The optional `parentWaitMinutes` is an integer from 1–1440 (default 180).
 Unknown fields fail closed. Main requires installed reviewer and resume-capable
 providers. Reviewer launches only accept loop options with `rounds: 0`. Only
@@ -296,7 +298,10 @@ The same owning parent may launch a new author in its existing checkout once
 every earlier session there has exited and closed. This includes human and
 taken-over rows. The branch, PR number and review options remain attached to the
 owned worktree; omission inherits them. Main rechecks identity, membership,
-capacity, live authority and absence of prior rows before spawning. Starting
+capacity, live authority and absence of prior rows before spawning. An inherited
+PR is revalidated before starting an implicit loop. A verified HEAD mismatch
+refuses continuation of a used checkout. If the forge cannot resolve an inherited PR for a new implicit
+loop, the author launches without that loop. Starting
 launches still reserve the checkout. Failed continuation preserves used state.
 Restored metadata grants no authority and never starts automation.
 

@@ -1,6 +1,7 @@
 import { ControlError } from "../../shared/control-validation";
 import { LaunchFailure } from "../../shared/launch-failure";
 import type { ReviewOptions, ReviewReason, ReviewState, ReviewVerdict } from "../../shared/review";
+import type { AcceptedReview } from "../workspace/session-restore.d";
 import type { ReviewLoop, ReviewLoopHost, ReviewSnapshot } from "./review-loops.d";
 import type { PullRequest } from "./forge.d";
 import { ATTENTION_STALL_MS } from "./attention-events";
@@ -38,7 +39,7 @@ export function findingsBrief(number: number, verdict: ReviewVerdict): string {
 export class ReviewLoops {
   private readonly loops = new Map<string, ReviewLoop>();
   private readonly participants = new Map<string, string>();
-  private readonly recordedReviewers = new Map<string, number>();
+  private readonly recordedReviewers = new Map<string, AcceptedReview>();
   constructor(
     private readonly host: ReviewLoopHost,
     private readonly now = Date.now,
@@ -77,7 +78,7 @@ export class ReviewLoops {
     return author !== undefined && author !== id;
   }
 
-  verdictRound(id: string): number | undefined {
+  acceptedReview(id: string): AcceptedReview | undefined {
     return this.recordedReviewers.get(id);
   }
 
@@ -125,7 +126,9 @@ export class ReviewLoops {
     return this.finished(loop) ? false : undefined;
   }
 
-  restore(id: string, saved: ReviewState): void {
+  restore(id: string, saved: ReviewState, acceptedReview?: AcceptedReview): void {
+    if (acceptedReview?.reviewerId === id && saved.authorId !== id)
+      this.recordedReviewers.set(id, acceptedReview);
     const state: ReviewState = { ...saved, phase: "escalated", reason: "restored", waiting: false };
     this.participants.set(id, state.authorId);
     if (!this.loops.has(state.authorId)) {
@@ -552,7 +555,11 @@ export class ReviewLoops {
         return;
       }
       loop.state = { ...loop.state, lastVerdict: verdict, lastVerdictRound: loop.state.round };
-      this.recordedReviewers.set(loop.currentId, loop.state.round);
+      this.recordedReviewers.set(loop.currentId, {
+        reviewerId: loop.currentId,
+        seq: fresh.seq,
+        round: loop.state.round,
+      });
       if (verdict.verdict === "clean") {
         this.finish(loop);
         return;

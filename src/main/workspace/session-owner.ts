@@ -19,6 +19,7 @@ export interface SessionOwnerDependencies {
     Orchestration,
     | "identity"
     | "handoffs"
+    | "acceptedReview"
     | "view"
     | "savedWorktrees"
     | "uncertainWorktrees"
@@ -302,6 +303,7 @@ export class SessionOwner {
       const row = { ...entry };
       if (row.closeState) row.closeState = "failed";
       delete row.sharedReview;
+      delete row.acceptedReview;
       delete row.running;
       delete row.recovered;
       delete row.remoteCheckout;
@@ -331,6 +333,8 @@ export class SessionOwner {
           const restoring = this.isRestoring(entry.id);
           const replaced = this.manualLaunchReplaced(entry.id);
           const saved = replaced ? undefined : this.saved.get(entry.id);
+          const acceptedReview =
+            this.deps.orchestration.acceptedReview(entry.id) ?? saved?.acceptedReview;
           const deferred = this.deferredLinks.get(entry.id);
           const pendingParent = deferred?.parentId ?? saved?.parentId;
           const unverified = replaced ? undefined : this.unverifiedParents.get(entry.id);
@@ -352,6 +356,7 @@ export class SessionOwner {
             ...(sharedReview ? { sharedReview } : {}),
             ...(remoteCheckout ? { remoteCheckout } : {}),
             handoffs: this.deps.orchestration.handoffs.entries(entry.id),
+            ...(acceptedReview ? { acceptedReview } : {}),
             ...(restoring && saved?.orchestrator ? { orchestrator: saved.orchestrator } : {}),
             ...(parentId ? { parentId } : {}),
             running: restoring || !entry.exited,

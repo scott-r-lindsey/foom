@@ -39,6 +39,7 @@ function fixture(entries: StoredSession[] = []) {
     identity: vi.fn<SessionOwnerDependencies["orchestration"]["identity"]>(),
     handoffs: new Handoffs(),
     view: vi.fn<SessionOwnerDependencies["orchestration"]["view"]>(),
+    acceptedReview: vi.fn(() => undefined),
     savedWorktrees: vi.fn<SessionOwnerDependencies["orchestration"]["savedWorktrees"]>(() => []),
     uncertainWorktrees: vi.fn(() => 0),
     exited: vi.fn(),

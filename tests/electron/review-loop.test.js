@@ -168,6 +168,7 @@ for (const scenario of [
   "red",
   "concurrent",
   "restored-unread",
+  "restart-verdicts",
   "binding",
   "unresolved",
   "continue",
@@ -272,9 +273,9 @@ esac
       }),
     );
     const credentials = path.join(root, "credentials.json");
-    const findingsRound = ["binding", "fix"].includes(scenario);
+    const findingsRound = ["binding", "fix", "restart-verdicts"].includes(scenario);
     const readiness = findingsRound ? await reviewReadiness(context) : undefined;
-    const handoffDriven = ["fix", "codex-bypass", "red"].includes(scenario);
+    const handoffDriven = ["fix", "restart-verdicts", "codex-bypass", "red"].includes(scenario);
     const options = {
       fixture: "agent",
       args: [`--user-data-dir=${profile}`],
@@ -290,7 +291,11 @@ esac
         TEST_REVIEW_ALLOW_INPUT: scenario === "fix" ? "1" : "0",
         TEST_REVIEW_BLOCK: scenario === "blocked" ? "1" : "0",
         TEST_REVIEW_OUTPUT: scenario === "concurrent" ? "1" : "0",
-        TEST_REVIEW_RESTORE: ["concurrent", "restored-unread"].includes(scenario) ? "1" : "0",
+        TEST_REVIEW_RESTORE: ["concurrent", "restored-unread", "restart-verdicts"].includes(
+          scenario,
+        )
+          ? "1"
+          : "0",
       },
     };
     phase("launch trusted parent");
@@ -346,6 +351,38 @@ esac
       assert.equal(response.status, 200, `Control request ${method}: ${JSON.stringify(body)}`);
       return body.result;
     };
+    const restoreParentGrant = async () => {
+      const previousToken = parent.controlToken;
+      phase("wait for restored parent credentials and role");
+      // The fixture records credentials before terminal creation finishes and
+      // control.bind authenticates the grant. Readiness needs both a fresh
+      // record and a successful request, before measuring responsiveness.
+      await expect
+        .poll(async () => {
+          const candidate = JSON.parse(await readFile(`${credentials}.app`, "utf8"));
+          if (candidate.controlToken === previousToken) return false;
+          const response = await fetch(candidate.controlUrl, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${candidate.controlToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              version: 1,
+              instanceId: candidate.instanceId,
+              method: "whoami",
+              params: {},
+            }),
+            signal: context.signal,
+          });
+          const body = await response.json();
+          if (response.status !== 200) return false;
+          assert.equal(body.result.role, "orchestrator");
+          parent = candidate;
+          return true;
+        })
+        .toBe(true);
+    };
     const parentId = (await call("whoami")).terminalId;
     const parentRow = page
       .locator(".session-entry")
@@ -365,9 +402,10 @@ esac
     // This fixture explicitly chooses its reviewer; production starts with no provider default.
     await evaluateSettings(
       page,
-      ({ oneShot, handoffDriven, binding }) =>
+      ({ oneShot, handoffDriven, binding, retainReviewers }) =>
         window.desktop.saveSetup({
           defaultAgent: "claude",
+          ...(retainReviewers ? { closeFinishedAgents: false } : {}),
           // Control still observes the owned author. Keep board scans of
           // unrelated checkouts out of its serial forge reads.
           // The detached review resolves its own PR before board scans start.
@@ -378,6 +416,7 @@ esac
         oneShot: scenario === "one-shot",
         handoffDriven,
         binding: ["binding", "skip-bound"].includes(scenario),
+        retainReviewers: scenario === "restart-verdicts",
       },
     );
 
@@ -553,36 +592,7 @@ esac
             ).length,
         )
         .toBe(count);
-      const previousToken = parent.controlToken;
-      phase("wait for restored parent credentials and role");
-      // The fixture records credentials before terminal creation finishes and
-      // control.bind authenticates the grant. Readiness needs both a fresh
-      // record and a successful request, before measuring responsiveness.
-      await expect
-        .poll(async () => {
-          const candidate = JSON.parse(await readFile(`${credentials}.app`, "utf8"));
-          if (candidate.controlToken === previousToken) return false;
-          const response = await fetch(candidate.controlUrl, {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${candidate.controlToken}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              version: 1,
-              instanceId: candidate.instanceId,
-              method: "whoami",
-              params: {},
-            }),
-            signal: context.signal,
-          });
-          const body = await response.json();
-          if (response.status !== 200) return false;
-          assert.equal(body.result.role, "orchestrator");
-          parent = candidate;
-          return true;
-        })
-        .toBe(true);
+      await restoreParentGrant();
       await roundTrips();
       if (!concurrent) {
         const reminderTile = restoredPage.locator(".terminal-tile").filter({
@@ -1052,7 +1062,12 @@ esac
         await shot("fixing");
         const handoff = await call("read_handoff", { id: authorId, seq: 1 });
         assert.equal(handoff.untrusted, true);
-        assert.deepEqual(handoff.reviewVerdict, { ...findings, round: 1, findingsCount: 1 });
+        assert.deepEqual(handoff.reviewVerdict, {
+          ...findings,
+          status: "accepted",
+          round: 1,
+          findingsCount: 1,
+        });
         assert.equal((await state()).roundsRemaining, 2);
         const resumed = JSON.parse(await readFile(`${credentials}.fix`, "utf8"));
         assert.equal(resumed.args[resumed.args.indexOf("--resume") + 1], "author-conversation");
@@ -1085,13 +1100,76 @@ esac
         await diagnoseParticipants(reviewerId);
         throw error;
       }
+      if (scenario === "restart-verdicts") {
+        const reviewers = (await call("sessions")).sessions.filter(
+          (child) => child.id !== authorId && child.review?.authorId === authorId,
+        );
+        assert.equal(reviewers.length, 2);
+        const expected = [
+          { ...findings, status: "accepted", round: 1, findingsCount: 1 },
+          { verdict: "clean", status: "accepted", round: 2, findingsCount: 0, findings: [] },
+        ];
+        for (const reviewer of reviewers) {
+          assert.equal(reviewer.state, "exited");
+          const verdict = (await call("read_handoff", { id: reviewer.id })).reviewVerdict;
+          assert.deepEqual(verdict, expected[reviewer.id === firstReviewer.id ? 0 : 1]);
+        }
+        await expect
+          .poll(async () =>
+            page.evaluate(
+              async (id) =>
+                (await window.desktop.workspace()).terminals.find((entry) => entry.id === id)
+                  ?.conversationId,
+              parentId,
+            ),
+          )
+          .toBe("parent-conversation");
+        await quitAndWait(
+          app,
+          async () => {
+            await app.evaluate(({ app }) => app.quit());
+            await (await confirmationPage(app))
+              .getByRole("button", { name: "Stop all and quit" })
+              .click();
+          },
+          phase,
+        );
+        const restored = await launchApp(context, { ...options, fixture: "restored" });
+        await boardPage(restored);
+        await restoreParentGrant();
+        for (const reviewer of reviewers) {
+          const index = reviewer.id === firstReviewer.id ? 0 : 1;
+          await expect
+            .poll(
+              async () =>
+                (await call("read_handoff", { id: reviewer.id }).catch(() => null))?.reviewVerdict,
+            )
+            .toEqual(expected[index]);
+          const closed = await call("close", {
+            id: reviewer.id,
+            idempotencyKey: "close-restored-" + index,
+          });
+          assert.equal(closed.status, "succeeded", JSON.stringify(closed));
+          assert.deepEqual(
+            (await call("read_handoff", { id: reviewer.id })).reviewVerdict,
+            expected[index],
+          );
+        }
+        assert.deepEqual(await fixtureErrors(), []);
+        return;
+      }
       if (scenario === "edit") assert.equal((await state()).reason, "worktree changed");
       if (scenario === "cap") {
         assert.equal((await state()).reason, "round cap");
         assert.deepEqual((await state()).lastVerdict, findings);
         const handoff = await call("read_handoff", { id: authorId });
         assert.equal(handoff.reviewReason, "round cap");
-        assert.deepEqual(handoff.reviewVerdict, { ...findings, round: 1, findingsCount: 1 });
+        assert.deepEqual(handoff.reviewVerdict, {
+          ...findings,
+          status: "accepted",
+          round: 1,
+          findingsCount: 1,
+        });
         await expect
           .poll(async () =>
             (await call("sessions")).sessions.some((child) => child.id === firstReviewer.id),
@@ -1099,7 +1177,12 @@ esac
           .toBe(false);
         const archived = await call("read_handoff", { id: firstReviewer.id });
         assert.deepEqual(archived.review, findings);
-        assert.deepEqual(archived.reviewVerdict, { ...findings, round: 1, findingsCount: 1 });
+        assert.deepEqual(archived.reviewVerdict, {
+          ...findings,
+          status: "accepted",
+          round: 1,
+          findingsCount: 1,
+        });
         assert.deepEqual((await state()).lastVerdict, findings);
       }
     }
@@ -1108,6 +1191,7 @@ esac
       assert.equal(handoff.untrusted, true);
       assert.deepEqual(handoff.reviewVerdict, {
         verdict: "clean",
+        status: "accepted",
         round: 1,
         findingsCount: 0,
         findings: [],

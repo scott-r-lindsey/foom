@@ -189,7 +189,13 @@ export class Orchestration extends OrchestrationMutations {
           seq === undefined ? entries?.at(-1) : entries?.find((entry) => entry.seq === seq);
         if (!report) throw new ControlError("not_found");
         const loop = child ? this.reviews.view(id) : undefined;
-        const verdict = loop?.lastVerdict ?? entries?.findLast((entry) => entry.review)?.review;
+        const reviewer =
+          child?.reviewer || archived?.reviewer || archived?.verdictRound !== undefined;
+        const reported = reviewer ? entries?.findLast((entry) => entry.review) : undefined;
+        const accepted = child ? this.reviews.acceptedReview(id) : archived?.acceptedReview;
+        const verdict = reviewer ? reported?.review : loop?.lastVerdict;
+        const acceptedVerdict =
+          !reviewer || (accepted !== undefined && accepted.seq === reported?.seq);
         const findings = verdict?.verdict === "findings" ? verdict.findings : [];
         if (child) child.readHandoff = Math.max(child.readHandoff ?? 0, report.seq);
         this.childRead(actor, id);
@@ -204,7 +210,12 @@ export class Orchestration extends OrchestrationMutations {
             ? {
                 reviewVerdict: {
                   verdict: verdict.verdict,
-                  round: loop?.lastVerdictRound ?? archived?.verdictRound ?? null,
+                  status: acceptedVerdict ? "accepted" : "reported",
+                  round: reviewer
+                    ? ((acceptedVerdict
+                        ? accepted?.round
+                        : (loop?.round ?? archived?.verdictRound)) ?? null)
+                    : (loop?.lastVerdictRound ?? null),
                   findingsCount: findings.length,
                   findings,
                 },
