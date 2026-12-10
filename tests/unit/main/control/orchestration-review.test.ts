@@ -462,6 +462,46 @@ it("escalates a review loop when the reviewer has bypass defaults", async () => 
   }
 });
 
+it("records a failed review launch when defaults change during provider preparation", async () => {
+  let bypass = false;
+  const h = fixture(() => bypass);
+  try {
+    const author = await h.launch();
+    let spawned = false;
+    h.host.launch.mockImplementationOnce((...args) => {
+      bypass = true;
+      args[6]?.validate();
+      spawned = true;
+      return Promise.resolve("unexpected-reviewer");
+    });
+    h.report(author);
+    h.exit(author);
+    await h.sync();
+    expect(h.host.launch).toHaveBeenCalledTimes(2);
+    expect(spawned).toBe(false);
+    const intent = h.persist.mock.calls.find(
+      ([{ operation }]) =>
+        operation.action === "launch" &&
+        operation.targetId === author &&
+        operation.status === "running",
+    )?.[0].operation;
+    expect(intent).toBeDefined();
+    await expect(
+      h.call("operation_status", { operationId: intent?.operationId }),
+    ).resolves.toMatchObject({
+      status: "failed",
+      reason: "bypass_default",
+      resultId: null,
+    });
+    expect(h.orchestration.reviews.view(author)).toMatchObject({
+      phase: "escalated",
+      reason: "bypass_default",
+    });
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
+});
+
 it("rechecks the live grant at the final spawn boundary even if ownership metadata remains", async () => {
   const h = fixture();
   const id = await h.launch();

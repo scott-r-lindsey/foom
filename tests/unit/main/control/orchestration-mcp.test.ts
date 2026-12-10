@@ -3,7 +3,7 @@ import { CHILD_PROMPT } from "../../../../src/main/agents/providers/cli-launch";
 import { readFileSync } from "node:fs";
 import { call as consoleCall } from "../../../../src/cli/client";
 import { command } from "../../../../src/cli/commands";
-import { exact, object } from "../../../../src/shared/control-validation";
+import { ControlError, exact, object } from "../../../../src/shared/control-validation";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -672,6 +672,44 @@ it("keeps the exact version 1 error envelope readable by an older console", asyn
     ),
   ).rejects.toMatchObject({ code: "conflict", reason: "idempotency-key-reused" });
 });
+
+it.each([
+  ["bypass_default", "forbidden", 403, "claude"],
+  ["pr_head_mismatch", "pr_binding_unresolved", 400, undefined],
+] as const)(
+  "negotiates %s without breaking older launch clients",
+  async (code, legacy, status, agent) => {
+    const token = tokens.orchestrator;
+    const refuse = vi.spyOn(service, "call");
+    const failure = new ControlError(code, undefined, undefined, agent);
+    const launch = { method: "launch", params: { worktreeId: "tree", idempotencyKey: "key" } };
+    for (const details of [undefined, "1"]) {
+      refuse.mockRejectedValueOnce(failure);
+      const response = await fetch(http.endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          ...(details ? { "Foom-Control-Error-Details": details } : {}),
+        },
+        body: JSON.stringify({ version: 1, instanceId: service.instanceId, ...launch }),
+      });
+      expect(response.status).toBe(status);
+      const value = object(await response.json());
+      // The prior console checks these exact fields before recognizing refusal codes.
+      exact(value, [
+        "result",
+        "error",
+        ...(details ? ["reason", "hint", "reviewRound", "retryAfterMs"] : []),
+      ]);
+      expect(value).toEqual({ error: legacy });
+    }
+    refuse.mockRejectedValueOnce(failure);
+    await expect(
+      consoleCall({ endpoint: http.endpoint, token, instanceId: service.instanceId }, launch),
+    ).rejects.toMatchObject({ code, agent });
+  },
+);
 
 it.each([false, true])(
   "preserves the saturated read response with error details opt-in %s",

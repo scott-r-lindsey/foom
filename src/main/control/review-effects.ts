@@ -208,6 +208,11 @@ export class ReviewEffects {
         owned.note(record);
         return undefined;
       }
+      if (operation && error instanceof ControlError && error.code === "bypass_default") {
+        const record = await operations.finish(actor, operation.operationId, "failed", error.code);
+        owned.note(record);
+        throw error;
+      }
       if (operation && error instanceof LaunchFailure && error.reason === "host_busy") {
         const record = await operations.finish(
           actor,

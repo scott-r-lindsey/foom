@@ -82,9 +82,12 @@ Dispatcher operations check live target eligibility before
 validating its repository and again after validation, including when validation
 fails. A demoted target returns the same `not_found` as an unknown target.
 Error details never include paths, terminal output, prompts or child-authored text.
-For `bypass_default`, the desktop API can include the selected provider ID as
-`agent` (at most 40 lowercase ASCII letters, digits or hyphens, beginning with a
-letter). MCP and CLI text can name the agent. The remote relay carries the
+The bundled CLI also sends `Foom-Control-Launch-Refusals: 1` to opt into
+`bypass_default` and `pr_head_mismatch`. HTTP requests without this opt-in
+receive `forbidden` and `pr_binding_unresolved`, respectively, at the same HTTP
+status. For an opted-in `bypass_default` response, the desktop API can include
+the selected provider ID as `agent` (at most 40 lowercase ASCII letters, digits
+or hyphens, beginning with a letter). MCP and CLI text can name the agent. The remote relay carries the
 refusal code with generic recovery guidance. `pr_head_mismatch` carries only the
 code and has fixed recovery guidance in MCP and the CLI.
 

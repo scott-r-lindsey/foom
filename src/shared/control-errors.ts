@@ -3,6 +3,7 @@ import { builtinAgent, validAgentId } from "./providers/catalog";
 import type { ControlError } from "./control-validation";
 
 export const CONTROL_ERROR_DETAILS_HEADER = "foom-control-error-details";
+export const CONTROL_LAUNCH_REFUSALS_HEADER = "foom-control-launch-refusals";
 
 const reasons = {
   "state-changed": ["conflict", "refresh-state"],

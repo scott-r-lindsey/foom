@@ -5,7 +5,11 @@ import { boundedHttpServer } from "./http-limits";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ControlService } from "./service";
 import type { Principal } from "./types";
-import { CONTROL_ERROR_DETAILS_HEADER, controlErrorBody } from "../../shared/control-errors";
+import {
+  CONTROL_ERROR_DETAILS_HEADER,
+  CONTROL_LAUNCH_REFUSALS_HEADER,
+  controlErrorBody,
+} from "../../shared/control-errors";
 import { ControlError } from "../../shared/control-validation";
 
 /** Transport limits only; roles, methods and target policy live in ControlService. */
@@ -82,7 +86,8 @@ export class ControlHttp {
       end(404, { error: "not_found" });
       return;
     }
-    const errorDetails = mcp || request.headers[CONTROL_ERROR_DETAILS_HEADER] === "1";
+    const launchRefusals = mcp || request.headers[CONTROL_LAUNCH_REFUSALS_HEADER] === "1";
+    const errorDetails = launchRefusals || request.headers[CONTROL_ERROR_DETAILS_HEADER] === "1";
     let actor: Principal;
     let release: () => void;
     try {
@@ -184,9 +189,13 @@ export class ControlHttp {
           }
         } catch (error) {
           if (response.writableEnded) return;
-          const body = controlErrorBody(
-            error instanceof ControlError ? error : new ControlError("invalid_request"),
-          );
+          let failure = error instanceof ControlError ? error : new ControlError("invalid_request");
+          if (!launchRefusals) {
+            if (failure.code === "bypass_default") failure = new ControlError("forbidden");
+            if (failure.code === "pr_head_mismatch")
+              failure = new ControlError("pr_binding_unresolved");
+          }
+          const body = controlErrorBody(failure);
           const code = body.error;
           end(
             code === "unauthorized"

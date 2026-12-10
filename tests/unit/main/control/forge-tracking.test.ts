@@ -2208,7 +2208,37 @@ it.each(["missing-head", "different-head", "moving-head"])(
     tracker.track(tree);
     await expect(
       tracker.bindPullRequest(tree.repository, tree.path, pending.number),
-    ).rejects.toThrow(mode === "missing-head" ? "pr_binding_unresolved" : "pr_head_mismatch");
+    ).rejects.toThrow(mode === "different-head" ? "pr_head_mismatch" : "pr_binding_unresolved");
+    expect(tracker.read(tree.repository, tree.path)).toBeUndefined();
+  },
+);
+
+it.each(["head converges", "tracker invalidates"])(
+  "refuses stale initial mismatch evidence when %s during lookup",
+  async (change) => {
+    let head = "b".repeat(40);
+    const started = Promise.withResolvers<undefined>();
+    const lookup = Promise.withResolvers<typeof pending>();
+    const tracker = new ForgeTracking(
+      directory,
+      () => Promise.resolve({ remote: "https://github.com/o/r", head }),
+      vi.fn(),
+      () => ({
+        resolve: () => Promise.resolve({ branch: "pr-head", state: "OPEN", sameRepository: true }),
+        lookup: () => {
+          started.resolve(undefined);
+          return lookup.promise;
+        },
+      }),
+    );
+    trackers.push(tracker);
+    tracker.track(tree);
+    const binding = tracker.bindPullRequest(tree.repository, tree.path, pending.number);
+    await started.promise;
+    if (change === "head converges") head = pending.headSha;
+    else tracker.invalidate();
+    lookup.resolve(pending);
+    await expect(binding).rejects.toThrow("pr_binding_unresolved");
     expect(tracker.read(tree.repository, tree.path)).toBeUndefined();
   },
 );
@@ -2430,7 +2460,7 @@ it.each([false, true])(
     tracker.track(remoteTree);
     if (changed)
       await expect(tracker.bindPullRequest(tree.repository, remoteTree.path, 340)).rejects.toThrow(
-        "pr_head_mismatch",
+        "pr_binding_unresolved",
       );
     else {
       await tracker.bindPullRequest(tree.repository, remoteTree.path, 340);

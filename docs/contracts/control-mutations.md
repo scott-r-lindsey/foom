@@ -258,8 +258,11 @@ SSH inventory; `sessions` retains on-demand inventory refresh (#1025).
 `launch` accepts optional `pullRequest: N` (console `--pull-request N`). Main
 resolves an open same-repository PR before spawning, independently of the actual
 checkout branch, and requires the checkout commit to match the PR head both
-before and after resolution. A known mismatch returns `pr_head_mismatch`.
-Unresolvable bindings return `pr_binding_unresolved`. Closed PRs
+before and after resolution. A mismatch confirmed by the same checkout HEAD
+in both inspections returns `pr_head_mismatch`. Changed or unavailable
+checkout evidence returns `pr_binding_unresolved`. See the
+[HTTP opt-in](control-transport.md#control-error-details) for named refusals.
+Closed PRs
 and forks return `pr_not_open` and `pr_from_fork`. Identity inspection still uses
 the actual checkout branch. Review steps follow the bound number and require its
 current head to match the checkout HEAD and green required checks at every existing gate.
