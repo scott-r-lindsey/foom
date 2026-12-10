@@ -323,9 +323,21 @@ const companionPalette = either(
   literal("foom-dark", "foom-light", "solarized-dark", "solarized-light", "dracula"),
   bundledThemeId,
 );
+const soundFilename: Validator<string> = (value): value is string =>
+  text(value) && value.length <= 100;
+const validThemeSound = shape({ source: literal("builtin", "user"), file: soundFilename });
 const validInterfaceTheme: Validator<InterfaceTheme> = shape({
   version: literal(1, 2),
   terminalPalette: either(absent, companionPalette),
+  sounds: either(
+    absent,
+    partial({
+      working: validThemeSound,
+      done: validThemeSound,
+      "needs-you": validThemeSound,
+      refusal: validThemeSound,
+    }),
+  ),
   name: text,
   base: literal("light", "dark"),
   colors: shape(interfaceColorFields),
@@ -528,8 +540,8 @@ const validTerminalThemeChoice: Validator<TerminalThemeChoice> = either(
 );
 
 const validSoundChoice: Validator<SoundChoice> = shape({
-  source: literal("builtin", "user"),
-  file: text,
+  source: either(literal("builtin", "user"), userThemeId),
+  file: soundFilename,
 } satisfies Contract<SoundChoice>);
 
 const validSoundChoices: Validator<SoundChoices> = shape({

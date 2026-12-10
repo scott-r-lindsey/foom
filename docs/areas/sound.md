@@ -5,6 +5,8 @@ Decided implementation and security rules for this area. Read the [file map](../
 ## Recorded sounds
 
 `shared/sound.d.ts` defines four kinds and path-free `{source, file}` choices.
+The source is `builtin`, `user`, or `user:<theme-folder>` for a saved
+[theme suggestion](themes.md#suggested-sounds-1467).
 `shared/sounds.ts` validates exact keys, filename syntax, switches, finite volume
 bounds and distinct Needs you choices. Only settings loaded from disk can migrate
 the former `soundscape` property; IPC accepts the new format. Migration preserves
@@ -26,6 +28,11 @@ are capped at 8 MB; others at 2 MB. User reads use an inspected descriptor, boun
 allocation and directory/name rechecks. `sound:open-folder` calls `shell.openPath`
 only on the fixed main-owned folder; `sound:notices` reads a fixed bundled file.
 No arbitrary filesystem capability, URLs, Node APIs or CSP exceptions reach the renderer.
+Theme sound reads use the existing `sound:read` channel and the theme folder’s
+bounded descriptor and directory identity checks. The manifest and recording
+must be directly in that folder, and the recording cannot be a symlink or hard
+link. The renderer uses the same decoder, fallback and normalization for all
+sources.
 
 Opening Sound lists folders again and emits `sound:changed`, refreshing cached choices
 so restored files take effect without a restart. The renderer decodes IPC bytes with

@@ -90,18 +90,18 @@ test("the terminal palette schema accepts an optional opaque selection color and
   expect(refreshable(file, previous)).toBe(true);
 });
 
-test("an unedited theme schema from before artwork blending refreshes on upgrade", () => {
+test("unedited theme schemas from before sound suggestions and artwork blending refresh", () => {
   const file = "schemas/theme.schema.json";
   const current = themeRecord(JSON.parse(OWNED_FILES[file] ?? ""), "$");
-  const previous = JSON.stringify(
-    current,
-    (key, value: unknown) => {
-      return key === "blend" ? undefined : value;
-    },
-    2,
-  );
-  expect(refreshable(file, Buffer.from(`${previous}\n`))).toBe(true);
-  expect(refreshable(file, Buffer.from(`${previous}\n\n`))).toBe(false);
+  for (const removed of [["sounds"], ["sounds", "blend"]]) {
+    const previous = JSON.stringify(
+      current,
+      (key, value: unknown) => (removed.includes(key) ? undefined : value),
+      2,
+    );
+    expect(refreshable(file, Buffer.from(`${previous}\n`))).toBe(true);
+    expect(refreshable(file, Buffer.from(`${previous}\n\n`))).toBe(false);
+  }
 });
 
 test("schema accepts complete v2 manifests with files, MCP, health and setup", () => {
@@ -185,6 +185,14 @@ test("the settings schema and runtime parser agree on user theme IDs", () => {
     }
   }
   const encode = () => Buffer.from(`${JSON.stringify(schema, null, 2)}\n`);
+  const sound = themeRecord(themeRecord(properties["sound"], "$")["properties"], "$");
+  const kinds = themeRecord(themeRecord(sound["choices"], "$")["properties"], "$");
+  for (const kind of Object.values(kinds))
+    themeRecord(kind, "$")["properties"] = {
+      source: { enum: ["builtin", "user"] },
+      file: { type: "string", maxLength: 100 },
+    };
+  expect(refreshable(file, encode())).toBe(true);
   for (const batch of [
     ["vectorscope", "bathysphere", "night-market"],
     ["sumi", "greenbar", "contour"],

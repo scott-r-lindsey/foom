@@ -1,12 +1,24 @@
-import type { SoundSettings } from "./sound";
-import { parseSoundSettings } from "./sounds";
+import type { SoundChoices, SoundSettings } from "./sound";
+import { parseSoundSettings, sameSound, SOUND_KINDS } from "./sounds";
 
 export type SoundEdit = Partial<Omit<SoundSettings, "choices">> & {
   choices?: Partial<SoundSettings["choices"]>;
 };
 
 const controls = ["volume", "muted", "working", "workingVolume", "alerts", "alertVolume"] as const;
-const recordings = ["working", "done", "needs-you", "refusal"] as const;
+export function applySoundSuggestions(
+  current: SoundChoices,
+  suggestions: Partial<SoundChoices>,
+): SoundChoices {
+  const choices = { ...current, ...suggestions };
+  // Keep the current Needs you choice if the suggested one would duplicate another alert.
+  const attention = choices["needs-you"];
+  if (sameSound(attention, choices.done) || sameSound(attention, choices.refusal))
+    choices["needs-you"] = current["needs-you"];
+  for (const kind of ["done", "refusal"] as const)
+    if (sameSound(choices["needs-you"], choices[kind])) choices[kind] = current[kind];
+  return choices;
+}
 
 export function changedSound(before: SoundSettings, after: SoundSettings): SoundEdit {
   const edit: SoundEdit = {};
@@ -17,7 +29,7 @@ export function changedSound(before: SoundSettings, after: SoundSettings): Sound
   if (workingVolume !== before.workingVolume) edit.workingVolume = workingVolume;
   if (alerts !== before.alerts) edit.alerts = alerts;
   if (alertVolume !== before.alertVolume) edit.alertVolume = alertVolume;
-  for (const kind of recordings) {
+  for (const kind of SOUND_KINDS) {
     const choice = after.choices[kind];
     if (
       choice.source !== before.choices[kind].source ||
@@ -51,7 +63,7 @@ export function applySoundEdit(
     typeof choices !== "object" ||
     choices === null ||
     Array.isArray(choices) ||
-    !Object.keys(choices).every((key) => recordings.some((kind) => kind === key))
+    !Object.keys(choices).every((key) => SOUND_KINDS.some((kind) => kind === key))
   )
     throw new Error("Invalid recording edit");
   return parseSoundSettings({ ...before, ...edit, choices: { ...before.choices, ...choices } });

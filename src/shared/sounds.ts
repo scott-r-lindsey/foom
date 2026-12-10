@@ -1,4 +1,5 @@
 import type { SoundChoice, SoundKind, SoundRequest, SoundSettings } from "./sound";
+import { isUserThemeId, validThemeFolder } from "./theme-validation";
 export const SOUND_KINDS: readonly SoundKind[] = ["working", "done", "needs-you", "refusal"];
 export const DEFAULT_SOUND: SoundSettings = {
   choices: {
@@ -26,19 +27,22 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
     throw new Error("Invalid sound configuration");
   return value;
 }
+export const soundFilePattern =
+  /^(?!(?:[cC][oO][nN]|[pP][rR][nN]|[aA][uU][xX]|[nN][uU][lL]|[cC][oO][mM][0-9]|[lL][pP][tT][0-9])\.)[\p{L}\p{N}_()][\p{L}\p{N} _().-]*\.(?:[oO][gG][gG]|[oO][pP][uU][sS]|[wW][aA][vV]|[fF][lL][aA][cC]|[mM][pP]3)$/u;
 export function validSoundFile(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length <= 100 &&
-    /^[\p{L}\p{N}_()][\p{L}\p{N} _().-]*\.(ogg|opus|wav|flac|mp3)$/iu.test(value) &&
-    !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])\./i.test(value)
-  );
+  return typeof value === "string" && value.length <= 100 && soundFilePattern.test(value);
 }
 export function parseSoundChoice(value: unknown): SoundChoice {
   const data = record(value, ["source", "file"]);
-  if ((data["source"] !== "builtin" && data["source"] !== "user") || !validSoundFile(data["file"]))
+  const source = data["source"];
+  if (
+    (source !== "builtin" &&
+      source !== "user" &&
+      !(isUserThemeId(source) && validThemeFolder(source.slice(5)))) ||
+    !validSoundFile(data["file"])
+  )
     throw new Error("Invalid sound file choice");
-  return { source: data["source"], file: data["file"] };
+  return { source, file: data["file"] };
 }
 export function parseSoundRequest(value: unknown): SoundRequest {
   const data = record(value, ["kind", "source", "file"]);
@@ -47,7 +51,10 @@ export function parseSoundRequest(value: unknown): SoundRequest {
   return { kind, ...parseSoundChoice({ source: data["source"], file: data["file"] }) };
 }
 export function sameSound(a: SoundChoice, b: SoundChoice): boolean {
-  return a.source === b.source && a.file.toLowerCase() === b.file.toLowerCase();
+  return (
+    a.source.toLowerCase() === b.source.toLowerCase() &&
+    a.file.toLowerCase() === b.file.toLowerCase()
+  );
 }
 export function parseSoundSettings(value: unknown): SoundSettings {
   const data = record(value, [

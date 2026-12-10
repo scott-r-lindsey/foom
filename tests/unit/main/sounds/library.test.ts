@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile, symlink } from "node:fs/promises";
+import { link, mkdtemp, mkdir, rm, writeFile, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -78,6 +78,35 @@ test("lists direct audio files, explains invalid files and re-reads updates", as
   expect(await f.library.read({ kind: "working", source: "user", file: "oversize.wav" })).toEqual({
     error: "Sound exceeds the 8 MB limit",
   });
+});
+
+test("reads bounded theme recordings by folder identity and rejects unsafe assets", async () => {
+  const { library, root } = await fixture();
+  const folder = join(root, "themes", "Quiet Room");
+  await mkdir(folder, { recursive: true });
+  const request = { kind: "done", source: "user:Quiet Room", file: "bell.wav" };
+  const read = (file: string) => library.read({ ...request, file });
+  await writeFile(join(folder, request.file), wav);
+  expect(await read("bell.wav")).toHaveProperty("error");
+  await writeFile(join(folder, "theme.json"), "{}");
+  expect(await read("bell.wav")).toEqual({ bytes: new Uint8Array(wav) });
+  await writeFile(join(folder, "bad.wav"), "bad");
+  expect(await read("bad.wav")).toEqual({ error: "Audio header does not match its extension" });
+  expect(await read("missing.wav")).toHaveProperty("error");
+  await writeFile(join(folder, "large.wav"), Buffer.alloc(soundSizeLimit("done") + 1));
+  expect(await read("large.wav")).toHaveProperty("error");
+  await writeFile(join(root, "outside.wav"), wav);
+  await link(join(root, "outside.wav"), join(folder, "hard.wav"));
+  expect(await read("hard.wav")).toHaveProperty("error");
+  await expect(library.read({ ...request, source: "user:../Quiet Room" })).rejects.toThrow();
+  await expect(library.read({ ...request, source: "user:legacy.json" })).rejects.toThrow();
+  await expect(read("../outside.wav")).rejects.toThrow();
+  await symlink(
+    folder,
+    join(root, "themes", "linked"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  expect(await library.read({ ...request, source: "user:linked" })).toHaveProperty("error");
 });
 test.skipIf(process.platform === "win32")(
   "confines links to the same folder and rejects dangling and folder links",

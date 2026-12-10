@@ -5,6 +5,10 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, opendir, realpath, readFile, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { SoundEntry, SoundKind, SoundRead, SoundRequest } from "../../shared/sound";
+import type { UserThemeId } from "../../shared/theme-file";
+import { hasThemeManifest } from "../../node-common/theme-folder";
+import { readThemeDirectory, readThemeFile, themeDirectoryIdentity } from "../theme-directory";
+import { themeFileLimit } from "../../shared/theme-validation";
 import { parseSoundRequest, SOUND_KINDS, soundName, validSoundFile } from "../../shared/sounds";
 
 /** All paths stay in main. Bounded reads use the inspected open descriptor, not a second open. */
@@ -78,11 +82,35 @@ export class SoundLibrary {
   }
   async read(value: unknown): Promise<SoundRead> {
     const request = parseSoundRequest(value);
+    if (request.source !== "builtin" && request.source !== "user")
+      return this.readThemeSound(request.source, request);
     // The same 100-file catalog bounds both listing and direct reads.
     const names = await this.names(request.source, request.kind);
     if (!names.includes(request.file))
       return { error: "Sound is missing or outside the 100-file limit" };
     return this.inspect(request, true);
+  }
+  private async readThemeSound(
+    source: UserThemeId,
+    { kind, file }: SoundRequest,
+  ): Promise<SoundRead> {
+    try {
+      const config = await themeDirectoryIdentity(dirname(this.user));
+      const themes = await themeDirectoryIdentity(join(config.path, "themes"), config);
+      const folder = await themeDirectoryIdentity(join(themes.path, source.slice(5)), themes);
+      const entries = await readThemeDirectory(folder, themeFileLimit);
+      if (
+        !hasThemeManifest(entries) ||
+        !entries.some((entry) => entry.name === file && entry.isFile())
+      )
+        return { error: "Theme sound is missing or unreadable" };
+      const bytes = await readThemeFile(folder, file, soundSizeLimit(kind), false);
+      if (!matchesSoundHeader(file, bytes.subarray(0, 512)))
+        return { error: "Audio header does not match its extension" };
+      return { bytes: new Uint8Array(bytes) };
+    } catch {
+      return { error: "Theme sound is missing or unreadable" };
+    }
   }
   private async names(source: "builtin" | "user", kind: SoundKind): Promise<string[]> {
     const result: string[] = [];

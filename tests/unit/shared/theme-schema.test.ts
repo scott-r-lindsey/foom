@@ -18,6 +18,10 @@ test("generated theme schema and parser agree on versioned structural examples",
     {
       ...base,
       version: 2,
+      sounds: {
+        working: { source: "user", file: "Drive Loops.WAV" },
+        done: { source: "builtin", file: "typewriter-bell.ogg" },
+      },
       type: { family: "system", scale: 1.25, weight: 600, "strong-weight": 800 },
       areas: {
         sidebar: {
@@ -52,6 +56,11 @@ test("generated theme schema and parser agree on versioned structural examples",
   }
   for (const patch of [
     { version: 3 },
+    { sounds: { done: { source: "user", file: "CON.wav" } } },
+    { sounds: { done: { source: "user", file: "../tap.wav" } } },
+    { sounds: { done: { source: "builtin", file: "lip-pop.ogg" } } },
+    { sounds: { done: { source: "user:other", file: "tap.wav" } } },
+    { sounds: { failure: { source: "user", file: "tap.wav" } } },
     { type: { family: "url(x)" } },
     { type: { scale: 2 } },
     { type: { weight: 100 } },

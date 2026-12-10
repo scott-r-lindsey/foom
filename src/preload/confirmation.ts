@@ -245,7 +245,7 @@ const validInterfaceTheme: Validator<InterfaceTheme> = shape({
       bevel: range(0, 2, true),
     }),
   ),
-} satisfies Contract<InterfaceTheme>);
+} satisfies Contract<Omit<InterfaceTheme, "sounds">>);
 
 const validRemovalItem: Validator<RemovalItem> = shape({
   id: nonempty,

@@ -125,7 +125,10 @@ async function validateBitmap(path: string, parent: ConfigDirectory): Promise<vo
   if (!format || format === "gif") fail("image-format");
 }
 
-async function validateBitmaps(text: string, parent: ConfigDirectory): Promise<ThemeDiagnostic[]> {
+async function validateThemeAssets(
+  text: string,
+  parent: ConfigDirectory,
+): Promise<ThemeDiagnostic[]> {
   const parsed = parseThemeFile(text, "theme");
   if (parsed.kind !== "theme") return [];
   const diagnostics: ThemeDiagnostic[] = [];
@@ -143,7 +146,38 @@ async function validateBitmaps(text: string, parent: ConfigDirectory): Promise<T
       }
     }
   }
+  let entries: Dirent[] | undefined;
+  for (const kind of SOUND_KINDS) {
+    const choice = parsed.theme.sounds?.[kind];
+    if (choice?.source !== "user") continue;
+    try {
+      entries ??= await boundedEntries(parent, themeFileLimit);
+      if (!entries.some(({ name }) => name === choice.file)) fail("unreadable");
+      await validateSound(join(parent.path, choice.file), parent, kind, true);
+    } catch (error) {
+      diagnostics.push({
+        file: choice.file,
+        path: `$.sounds.${kind}`,
+        reason: error instanceof ThemeValidationError ? error.reason : "unreadable",
+        severity: "error",
+      });
+    }
+  }
   return diagnostics;
+}
+
+async function validateSound(
+  path: string,
+  parent: ConfigDirectory,
+  kind: SoundKind,
+  refuseHardLinks = false,
+): Promise<void> {
+  const file = basename(path);
+  if (!validSoundFile(file)) fail("unsafe-file");
+  const bytes = await read(path, soundSizeLimit(kind), parent, refuseHardLinks);
+  if (!matchesSoundHeader(file, bytes.subarray(0, 512))) fail("invalid-value");
+  const duration = await soundDuration(bytes, file).catch(() => Number.NaN);
+  if (!validSoundDuration(kind, duration)) fail("invalid-value");
 }
 
 async function validateFile(
@@ -153,15 +187,7 @@ async function validateFile(
   agents: AgentCapabilityReport[],
 ): Promise<readonly ThemeDiagnostic[]> {
   if (kind && soundKind(kind)) {
-    if (!validSoundFile(basename(path))) fail("unsafe-file");
-    const bytes = await read(path, soundSizeLimit(kind), parent);
-    if (!matchesSoundHeader(path, bytes.subarray(0, 512))) fail("invalid-value");
-    try {
-      if (!validSoundDuration(kind, await soundDuration(bytes, basename(path))))
-        fail("invalid-value");
-    } catch {
-      fail("invalid-value");
-    }
+    await validateSound(path, parent, kind);
   } else {
     const themeManifest = kind === "theme" || kind === "terminal-theme" || kind === "theme-folder";
     const bytes = await read(path, 65536, parent, themeManifest);
@@ -186,8 +212,8 @@ async function validateFile(
         : undefined,
     );
     if (kind === "theme-folder" && !detected) fail("invalid-value");
-    if (expected === "theme" && Object.hasOwn(value, "images"))
-      return [...diagnostics, ...(await validateBitmaps(text, parent))];
+    if (expected === "theme" && (Object.hasOwn(value, "images") || Object.hasOwn(value, "sounds")))
+      return [...diagnostics, ...(await validateThemeAssets(text, parent))];
     if (kind === "agent" || kind === "forge" || value["kind"] === "agent") {
       const loaded = parsePluginManifest(text);
       const identifier = loaded.kind === "agent" ? loaded.plugin.model.id : loaded.plugin.id;
@@ -305,7 +331,10 @@ export async function validateConfig(
           const info = await lstat(join(directory, name));
           if (
             !isSingleLinkFile(info) ||
-            (name !== THEME_MANIFEST && !validThemeBitmapFile(name) && !CONFIG_TEMPORARY.test(name))
+            (name !== THEME_MANIFEST &&
+              !validThemeBitmapFile(name) &&
+              !(kind !== "terminal-theme" && validSoundFile(name)) &&
+              !CONFIG_TEMPORARY.test(name))
           )
             fail("unsafe-file");
         } catch (error) {

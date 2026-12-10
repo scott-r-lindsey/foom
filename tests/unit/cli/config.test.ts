@@ -217,6 +217,37 @@ test("validates sound filenames, headers, size and shared duration boundaries of
   await copyFile("src/sounds/done/typewriter-bell.ogg", join(directory, "real.ogg"));
   expect(await validateConfig(join(directory, "real.ogg"))).toEqual({ problems: [], code: 0 });
 });
+test("validates theme sound references in the manifest's own folder", async () => {
+  const root = await fixture();
+  const folder = join(root, "themes", "quiet");
+  await put(
+    folder,
+    "theme.json",
+    JSON.stringify({
+      ...interfaceThemes["eclipse-dark"],
+      version: 2,
+      sounds: {
+        working: { source: "builtin", file: "seagate-read-write.ogg" },
+        done: { source: "user", file: "bell.wav" },
+        refusal: { source: "user", file: "tap.wav" },
+      },
+    }),
+  );
+  await put(root, "bell.wav", wav(0.2));
+  const otherCase = await put(folder, "Bell.wav", wav(0.2));
+  const tap = await put(folder, "tap.wav", wav(0.5));
+  expect(await validateConfig(folder)).toMatchObject({
+    code: 1,
+    problems: [
+      { path: "$.sounds.done", reason: "unreadable" },
+      { path: "$.sounds.refusal", reason: "invalid-value" },
+    ],
+  });
+  await rm(otherCase);
+  await put(folder, "bell.wav", wav(0.4));
+  await writeFile(tap, wav(0.1));
+  expect(await validateConfig(folder)).toEqual({ code: 0, problems: [] });
+});
 test("execute bypasses inherited credentials, pairing and profile discovery and preserves JSON/text parity", async () => {
   const root = await fixture();
   const file = await put(root, "input.json", '{"kind":"settings","agentBypassAcknowledged":{}}');

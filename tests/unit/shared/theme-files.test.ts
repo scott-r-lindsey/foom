@@ -1,13 +1,43 @@
 import { expect, test } from "vitest";
 import { interfaceThemes } from "../../../src/shared/interface-themes";
 import { ansiNames, terminalThemes } from "../../../src/shared/terminal-themes";
-import { parseThemeFile } from "../../../src/shared/theme-files";
+import { parseBuiltinThemePackage, parseThemeFile } from "../../../src/shared/theme-files";
 import { isUserThemeId, ThemeValidationError } from "../../../src/shared/theme-validation";
 const valid = () => ({
   kind: "theme",
   name: "Custom",
   base: "dark",
   colors: { ...interfaceThemes["eclipse-dark"].colors },
+});
+
+test("version 2 themes can suggest existing bundled and folder-local recordings", () => {
+  const builtin = { done: { source: "builtin", file: "typewriter-bell.ogg" } };
+  const local = {
+    ...builtin,
+    working: { source: "user", file: "Loop.opus" },
+    "needs-you": { source: "user", file: "Attention.wav" },
+    refusal: { source: "user", file: "Tap.mp3" },
+  };
+  const theme = { ...valid(), version: 2 };
+  expect(parseThemeFile(JSON.stringify({ ...theme, sounds: local }), "theme")).toMatchObject({
+    theme: { sounds: local },
+  });
+  expect(parseBuiltinThemePackage({ ...theme, sounds: builtin }).theme.sounds).toEqual(builtin);
+  expect(() => parseBuiltinThemePackage({ ...theme, sounds: local })).toThrow(
+    "$.sounds.working.source",
+  );
+});
+
+test.each([
+  [null, "$.sounds"],
+  [{ failed: { source: "user", file: "tap.wav" } }, "$.sounds"],
+  [{ done: { source: "user" } }, "$.sounds.done.file"],
+  [{ done: { source: "user:other", file: "tap.wav" } }, "$.sounds.done.source"],
+  [{ done: { source: "user", file: "../tap.wav" } }, "$.sounds.done.file"],
+  [{ working: { source: "builtin", file: "typewriter-bell.ogg" } }, "$.sounds.working.file"],
+])("refuses invalid theme sound suggestions (%j)", (sounds, path) => {
+  const json = JSON.stringify({ ...valid(), version: 2, sounds });
+  expect(() => parseThemeFile(json, "theme")).toThrow(path);
 });
 test("built-in interface palettes pass the file gate", () => {
   for (const theme of Object.values(interfaceThemes))
