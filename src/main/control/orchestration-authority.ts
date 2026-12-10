@@ -886,6 +886,7 @@ export class OrchestrationAuthority {
     options: ReviewOptions,
     actor: Principal,
     operations: Operations,
+    implicit: boolean,
   ): void {
     this.reviewEffects.bind(id, actor, operations);
     const parent = this.parent(actor);
@@ -894,6 +895,7 @@ export class OrchestrationAuthority {
       id,
       options,
       child ? parent.worktrees.get(child.worktreeId)?.pullRequest : undefined,
+      implicit,
     );
   }
 

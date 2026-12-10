@@ -593,7 +593,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         { prompt: prompt ?? "", automatic: standalone },
         `launch-${operation.operationId}`,
       );
-      if (review) this.startReview(id, review, actor, operations);
+      if (review) this.startReview(id, review, actor, operations, configured === undefined);
       this.changed();
       this.host.place?.(id, actor.terminalId);
       const placement = this.host.terminals().find((row) => row.id === id)?.placement ?? {

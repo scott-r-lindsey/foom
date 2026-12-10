@@ -19,6 +19,7 @@ export function isReviewState(value: unknown): value is ReviewState {
     Object.keys(data).every((key) =>
       [
         "authorId",
+        "implicit",
         "lastVerdict",
         "lastVerdictRound",
         "pullRequest",
@@ -46,6 +47,7 @@ export function isReviewState(value: unknown): value is ReviewState {
         Number.isSafeInteger(data["pullRequest"]) &&
         data["pullRequest"] > 0)) &&
     conversationId(data["authorId"]) &&
+    (data["implicit"] === undefined || data["implicit"] === true) &&
     validAgentId(data["agent"]) &&
     typeof data["rounds"] === "number" &&
     Number.isInteger(data["rounds"]) &&

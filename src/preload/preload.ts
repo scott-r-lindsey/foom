@@ -1179,6 +1179,7 @@ const validSelectionToken: Validator<string> = (value): value is string =>
   /^[A-Za-z0-9._:/][A-Za-z0-9._:/-]{0,63}$/u.test(value);
 
 const validReviewState: Validator<ReviewState> = shape({
+  implicit: either(absent, literal(true)),
   lastVerdict: either(absent, validReviewVerdict),
   lastVerdictRound: either(absent, positiveCount),
   pullRequest: either(absent, positiveCount),

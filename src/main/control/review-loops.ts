@@ -45,31 +45,30 @@ export class ReviewLoops {
     private readonly now = Date.now,
   ) {}
 
-  start(authorId: string, options: ReviewOptions, number?: number): void {
+  start(authorId: string, options: ReviewOptions, number?: number, implicit = false): void {
     const previous = this.loops.get(authorId);
     if (previous) {
       clearTimeout(previous.parentTimer);
       clearTimeout(previous.pressureTimer);
       this.clearDeadline(previous);
     }
+    const state: ReviewState = {
+      ...options,
+      authorId,
+      round: 0,
+      phase: "building",
+      ...(implicit ? { implicit: true } : {}),
+      ...(number === undefined ? {} : { pullRequest: number }),
+    };
     this.loops.set(authorId, {
-      state: {
-        ...options,
-        authorId,
-        round: 0,
-        phase: "building",
-        ...(number === undefined ? {} : { pullRequest: number }),
-      },
+      state,
       ...(number === undefined ? {} : { number }),
       currentId: authorId,
       afterSeq: 0,
       busy: false,
     });
     this.participants.set(authorId, authorId);
-    this.host.event?.(
-      this.loops.get(authorId)?.state ?? { ...options, authorId, round: 0, phase: "building" },
-      "review loop start",
-    );
+    this.host.event?.(state, "review loop start");
     this.host.changed();
   }
 

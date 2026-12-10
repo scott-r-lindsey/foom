@@ -264,10 +264,12 @@ Children without a PR stay open unless they are accepted reviewers. Closing
 removes the tile and sidebar row and discards the final screen; the worktree,
 branch and author's review state remain. Turn the setting off to retain them.
 
-A loop author also stays open while its review attention is unread on the parent.
-The final loop participant stays open to keep the review record; close it explicitly
-when you no longer need it. Other PR-based closes wait for the existing exit status
-refresh to finish, so a stale closed-PR observation cannot close a reopened PR.
+For an explicit review or an implicit review that reaches a round, unread review
+attention keeps the author open and the final participant keeps the review record.
+If an implicit review stops or escalates before round one, the author can close
+automatically after its PR merges or closes. PR-based
+closes wait for the existing exit status refresh to finish, so a stale closed-PR
+observation cannot close a reopened PR.
 
 ### Separate PR review checkout (#843)
 

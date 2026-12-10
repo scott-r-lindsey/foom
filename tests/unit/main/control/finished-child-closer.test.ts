@@ -120,6 +120,20 @@ describe("isolated finished-child closer", () => {
     expect(h.host.forge.readSettled).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { phase: "building", round: 0 },
+    { phase: "escalated", reason: "round cap", round: 1 },
+  ] as const)(
+    "retains the last participant of an implicit review in $phase at round $round",
+    async (state) => {
+      const h = fixture();
+      h.row.review = { ...h.state, ...state, implicit: true };
+      h.reviews.keepsStateAfterClose.mockReturnValue(false);
+      await h.sync();
+      expect(h.host.close).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["resume", "remove", "retire", "disable", "dispose"])(
     "retires observation interests on %s",
     async (event) => {
