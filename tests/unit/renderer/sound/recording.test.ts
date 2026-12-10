@@ -30,30 +30,39 @@ test("duration caps and bounded gain reject unsafe decoded audio", () => {
     0.5,
   );
 });
-test("falls back without changing the choice and explains decode, read and duration failures", async () => {
-  const chosen = { source: "user", file: "mine.wav" } as const;
-  const decode = vi.fn(() => Promise.resolve(buffer()));
-  const read = vi
-    .fn<() => Promise<SoundRead>>()
-    .mockResolvedValueOnce({ error: "Missing" })
-    .mockResolvedValue({ bytes: new Uint8Array([1]) });
-  expect(await loadRecording("done", chosen, read, decode)).toMatchObject({
-    reason: "Sound unavailable. Using the default sound.",
-  });
-  expect(read).toHaveBeenLastCalledWith({ kind: "done", ...DEFAULT_SOUND.choices.done });
-  expect(chosen.file).toBe("mine.wav");
-  decode.mockRejectedValueOnce(new Error("codec"));
-  expect((await loadRecording("done", chosen, read, decode)).reason).toContain("Sound unavailable");
-  decode.mockResolvedValueOnce(buffer(2));
-  expect((await loadRecording("done", chosen, read, decode)).reason).toContain("Sound unavailable");
-  read.mockRejectedValueOnce("unavailable");
-  expect((await loadRecording("done", chosen, read, decode)).reason).toContain("Sound unavailable");
-  read.mockResolvedValue({ error: "Missing default" });
-  await expect(loadRecording("done", DEFAULT_SOUND.choices.done, read, decode)).rejects.toThrow(
-    "Missing default",
-  );
-  await expect(loadRecording("done", chosen, read, decode)).rejects.toThrow("Missing default");
-});
+test.each(["user", "user:Quiet Room"] as const)(
+  "falls back without changing a %s choice on decode, read and duration failures",
+  async (source) => {
+    const chosen = { source, file: "mine.wav" } as const;
+    const decode = vi.fn(() => Promise.resolve(buffer()));
+    const read = vi
+      .fn<() => Promise<SoundRead>>()
+      .mockResolvedValueOnce({ error: "Missing" })
+      .mockResolvedValue({ bytes: new Uint8Array([1]) });
+    expect(await loadRecording("done", chosen, read, decode)).toMatchObject({
+      reason: "Sound unavailable. Using the default sound.",
+    });
+    expect(read).toHaveBeenLastCalledWith({ kind: "done", ...DEFAULT_SOUND.choices.done });
+    expect(chosen.file).toBe("mine.wav");
+    decode.mockRejectedValueOnce(new Error("codec"));
+    expect((await loadRecording("done", chosen, read, decode)).reason).toContain(
+      "Sound unavailable",
+    );
+    decode.mockResolvedValueOnce(buffer(2));
+    expect((await loadRecording("done", chosen, read, decode)).reason).toContain(
+      "Sound unavailable",
+    );
+    read.mockRejectedValueOnce("unavailable");
+    expect((await loadRecording("done", chosen, read, decode)).reason).toContain(
+      "Sound unavailable",
+    );
+    read.mockResolvedValue({ error: "Missing default" });
+    await expect(loadRecording("done", DEFAULT_SOUND.choices.done, read, decode)).rejects.toThrow(
+      "Missing default",
+    );
+    await expect(loadRecording("done", chosen, read, decode)).rejects.toThrow("Missing default");
+  },
+);
 
 test("a case-mismatched default filename still falls back on a case-sensitive filesystem", async () => {
   const read = vi

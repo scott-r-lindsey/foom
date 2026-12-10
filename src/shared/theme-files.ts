@@ -1,4 +1,7 @@
 import { validateInterfaceColors } from "./interface-themes";
+import recordings from "../sounds/manifest.json";
+import type { SoundKind, ThemeSoundSuggestions } from "./sound";
+import { SOUND_KINDS, validSoundFile } from "./sounds";
 import { hueSaturation } from "./theme-colors";
 import { parseThemeBitmaps } from "./theme-bitmaps";
 import type { ParsedThemeFile, ThemeKind } from "./theme-file";
@@ -11,8 +14,36 @@ import {
   themeKeys,
   themeRecord,
 } from "./theme-validation";
+
+export function bundledSoundFiles(kind: SoundKind): string[] {
+  const prefix = `${kind}/`;
+  return recordings.flatMap(({ file }) =>
+    file.startsWith(prefix) ? [file.slice(prefix.length)] : [],
+  );
+}
+
+function parseThemeSounds(value: unknown, builtin: boolean): ThemeSoundSuggestions {
+  const path = "$.sounds";
+  const data = themeRecord(value, path);
+  themeKeys(data, [], path, SOUND_KINDS);
+  const sounds: ThemeSoundSuggestions = {};
+  for (const kind of SOUND_KINDS) {
+    if (!Object.hasOwn(data, kind)) continue;
+    const field = `${path}.${kind}`;
+    const choice = themeRecord(data[kind], field);
+    themeKeys(choice, ["source", "file"], field);
+    const { source, file } = choice;
+    if (source !== "builtin" && (source !== "user" || builtin))
+      throw new ThemeValidationError(`${field}.source`, "invalid-value");
+    if (!validSoundFile(file) || (source === "builtin" && !bundledSoundFiles(kind).includes(file)))
+      throw new ThemeValidationError(`${field}.file`, "invalid-value");
+    sounds[kind] = { source, file };
+  }
+  return sounds;
+}
+
 /** Browser-safe parser shared by the app and the offline CLI. */
-export function parseThemeFile(text: string, kind: ThemeKind): ParsedThemeFile {
+export function parseThemeFile(text: string, kind: ThemeKind, builtin = false): ParsedThemeFile {
   if (new TextEncoder().encode(text).length > 65536)
     throw new ThemeValidationError("$", "too-large");
   let parsed: unknown;
@@ -32,7 +63,7 @@ export function parseThemeFile(text: string, kind: ThemeKind): ParsedThemeFile {
       ? [
           "version",
           ...(value["version"] === 2
-            ? ["areas", "states", "shape", "type", "images", "terminalPalette"]
+            ? ["areas", "states", "shape", "type", "images", "terminalPalette", "sounds"]
             : []),
         ]
       : ["selection"],
@@ -44,6 +75,7 @@ export function parseThemeFile(text: string, kind: ThemeKind): ParsedThemeFile {
     throw new ThemeValidationError("$.name", "invalid-value");
   if (kind === "theme") {
     const theme = parseUserInterfaceTheme(value);
+    if (Object.hasOwn(value, "sounds")) theme.sounds = parseThemeSounds(value["sounds"], builtin);
     if (Object.hasOwn(value, "terminalPalette")) {
       const reference = value["terminalPalette"];
       if (isUserThemeId(reference)) theme.terminalPalette = reference;
@@ -86,7 +118,7 @@ export function parseThemeFile(text: string, kind: ThemeKind): ParsedThemeFile {
 
 /** The same schema and warnings as custom files, with no advisory exceptions. */
 export function parseBuiltinThemePackage(manifest: unknown) {
-  const parsed = parseThemeFile(JSON.stringify(manifest), "theme");
+  const parsed = parseThemeFile(JSON.stringify(manifest), "theme", true);
   if (parsed.kind !== "theme") throw new Error("Expected interface theme package");
   const warning = parsed.warnings?.[0];
   if (warning) throw new ThemeValidationError(warning.path, warning.reason);

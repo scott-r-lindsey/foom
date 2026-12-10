@@ -1,4 +1,5 @@
 import { isTerminalCursorStyle } from "../../shared/terminal-cursor";
+import { resolveInterfaceTheme } from "../../shared/interface-themes";
 import { useState } from "react";
 import { AgentsScopes } from "./agents-scopes";
 import { HostsSettings } from "./hosts-settings";
@@ -7,6 +8,7 @@ import { ForgesSettings } from "./forges-settings";
 import { TerminalFontPicker } from "./terminal-font-picker";
 import { EnvironmentSettings } from "./environment-settings";
 import { SoundControls } from "../sound/sound-controls";
+import { useDarkAppearance } from "./use-dark-appearance";
 import { ConfigControls } from "./config-controls";
 import { TerminalThemePicker } from "./terminal-theme-picker";
 import { AppearanceControls } from "./appearance-controls";
@@ -41,6 +43,24 @@ type SectionProps = Pick<
     readiness: ReturnType<typeof useReadiness>;
     setError: (error: string) => void;
   };
+
+function SoundSection({
+  state,
+  views,
+  save,
+}: Pick<SectionProps, "state" | "save"> & Pick<ComponentProps<typeof SoundControls>, "views">) {
+  const { interfaceTheme, sound } = state.settings;
+  const theme = resolveInterfaceTheme(interfaceTheme, useDarkAppearance(), state.themes);
+  return (
+    <SoundControls
+      views={views}
+      settings={sound}
+      interfaceTheme={interfaceTheme}
+      themeSounds={theme.sounds}
+      onChange={save}
+    />
+  );
+}
 
 export function PreflightSections({
   source,
@@ -460,7 +480,7 @@ export function PreflightSections({
         <h2 ref={headingRef} tabIndex={-1}>
           Sound
         </h2>
-        <SoundControls views={source.views} settings={state.settings.sound} onChange={save} />
+        <SoundSection views={source.views} state={state} save={save} />
       </>
     );
   } else {

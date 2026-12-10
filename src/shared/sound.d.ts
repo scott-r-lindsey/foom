@@ -1,8 +1,13 @@
+import type { UserThemeId } from "./theme-file";
+
 export type SoundKind = "working" | "done" | "needs-you" | "refusal";
 export interface SoundChoice {
-  source: "builtin" | "user";
+  source: "builtin" | "user" | UserThemeId;
   file: string;
 }
+export type ThemeSoundSuggestions = Partial<
+  Record<SoundKind, { source: "builtin" | "user"; file: string }>
+>;
 export type SoundChoices = Record<SoundKind, SoundChoice>;
 export type SoundUpdate = (current: SoundSettings) => SoundSettings;
 

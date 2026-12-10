@@ -2686,12 +2686,67 @@ test("theme catalog accepts only a validated user theme ID for the active interf
     "user:",
     "user:folder/other",
     "user:folder.",
+    "user:flat.json",
     1,
     `user:${"a".repeat(101)}`,
     `user:${"a".repeat(100)}𐐀`,
   ]) {
     mock.invoke.mockResolvedValueOnce({ ...themes, activeInterfaceTheme });
     await expect(api.listThemes()).rejects.toThrow();
+  }
+});
+
+test("theme sound replies accept direct audio names and folder sources only", async () => {
+  const api = await settingsBridge();
+  const file = "Café bell.WAV";
+  const source = "user:Quiet Room";
+  const catalog = (file: string, id = source, choiceSource = "user") => ({
+    interface: [
+      {
+        id,
+        theme: { ...theme, version: 2, sounds: { done: { source: choiceSource, file } } },
+      },
+    ],
+    terminal: [],
+    errors: [],
+  });
+  const settings = (file: string, source: string) => ({
+    ...setup.settings,
+    sound: {
+      ...setup.settings.sound,
+      choices: { ...setup.settings.sound.choices, done: { source, file } },
+    },
+  });
+  const nested = catalog(file);
+  mock.invoke
+    .mockResolvedValueOnce(nested)
+    .mockResolvedValueOnce({ ...setup, settings: settings(file, source) });
+  await expect(api.listThemes()).resolves.toEqual(nested);
+  expect((await api.setupState()).settings.sound.choices.done).toEqual({ source, file });
+
+  for (const invalidFile of [
+    "/tmp/bell.wav",
+    "../bell.wav",
+    "dir\\bell.wav",
+    "CON.wav",
+    "bell.exe",
+    "",
+    `${"a".repeat(97)}.wav`,
+  ]) {
+    mock.invoke.mockResolvedValueOnce(catalog(invalidFile));
+    await expect(api.listThemes()).rejects.toThrow();
+    mock.invoke.mockResolvedValueOnce({ ...setup, themes: catalog(invalidFile) });
+    await expect(api.setupState()).rejects.toThrow("Invalid setup response");
+    mock.invoke.mockResolvedValueOnce({ ...setup, settings: settings(invalidFile, source) });
+    await expect(api.setupState()).rejects.toThrow("Invalid setup response");
+  }
+  for (const invalidSource of ["user:flat.json", "user:flat.JSoN", "user:other/folder"]) {
+    mock.invoke.mockResolvedValueOnce(catalog(file, invalidSource));
+    await expect(api.listThemes()).rejects.toThrow();
+    mock.invoke.mockResolvedValueOnce(catalog(file, source, invalidSource));
+    await expect(api.listThemes()).rejects.toThrow();
+    mock.invoke.mockResolvedValueOnce({ ...setup, settings: settings(file, invalidSource) });
+    await expect(api.setupState()).rejects.toThrow("Invalid setup response");
   }
 });
 

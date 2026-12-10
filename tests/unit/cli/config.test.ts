@@ -217,6 +217,37 @@ test("validates sound filenames, headers, size and shared duration boundaries of
   await copyFile("src/sounds/done/typewriter-bell.ogg", join(directory, "real.ogg"));
   expect(await validateConfig(join(directory, "real.ogg"))).toEqual({ problems: [], code: 0 });
 });
+test("validates theme sound references in the manifest's own folder", async () => {
+  const root = await fixture();
+  const folder = join(root, "themes", "quiet");
+  await put(
+    folder,
+    "theme.json",
+    JSON.stringify({
+      ...interfaceThemes["eclipse-dark"],
+      version: 2,
+      sounds: {
+        working: { source: "builtin", file: "seagate-read-write.ogg" },
+        done: { source: "user", file: "bell.wav" },
+        refusal: { source: "user", file: "tap.wav" },
+      },
+    }),
+  );
+  await put(root, "bell.wav", wav(0.2));
+  const otherCase = await put(folder, "Bell.wav", wav(0.2));
+  const tap = await put(folder, "tap.wav", wav(0.5));
+  expect(await validateConfig(folder)).toMatchObject({
+    code: 1,
+    problems: [
+      { path: "$.sounds.done", reason: "unreadable" },
+      { path: "$.sounds.refusal", reason: "invalid-value" },
+    ],
+  });
+  await rm(otherCase);
+  await put(folder, "bell.wav", wav(0.4));
+  await writeFile(tap, wav(0.1));
+  expect(await validateConfig(folder)).toEqual({ code: 0, problems: [] });
+});
 test("execute bypasses inherited credentials, pairing and profile discovery and preserves JSON/text parity", async () => {
   const root = await fixture();
   const file = await put(root, "input.json", '{"kind":"settings","agentBypassAcknowledged":{}}');
@@ -676,6 +707,32 @@ test.each([
     expect(await validateConfig(join(root, "export", name))).toEqual({ problems: [], code: 0 });
   },
 );
+
+test("offline terminal themes refuse sound siblings both standalone and in the catalog", async () => {
+  const root = await fixture();
+  const theme = JSON.stringify({
+    kind: "terminal-theme",
+    name: "Example",
+    background: "#000000",
+    foreground: "#ffffff",
+    cursor: "#ffffff",
+    ansi: Array.from({ length: 16 }, () => "#808080"),
+  });
+  for (const name of ["export/example", "terminal-themes/example"]) {
+    await put(root, `${name}/theme.json`, theme);
+    const folder = join(root, name);
+    expect(await validateConfig(folder)).toEqual({ problems: [], code: 0 });
+    await put(folder, "bell.wav", wav(0.2));
+    expect(await validateConfig(folder)).toEqual({
+      code: 1,
+      problems: [{ file: "example/bell.wav", path: "$", reason: "unsafe-file" }],
+    });
+  }
+  expect(await validateConfig(join(root, "terminal-themes"))).toEqual({
+    code: 1,
+    problems: [{ file: "terminal-themes/example/bell.wav", path: "$", reason: "unsafe-file" }],
+  });
+});
 
 test.each(["night.json", ".night"])(
   "a standalone theme folder refuses the reserved name %s",

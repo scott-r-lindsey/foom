@@ -26,7 +26,7 @@ or hyphens, with at least one nonspace character. Unknown keys, including `id`,
 reject the whole file; files cannot choose or replace a built-in ID.
 
 Each theme lives in one direct subfolder of its catalog, with a required
-`theme.json` and any artwork alongside it. The manifest name must match exactly,
+`theme.json` and any artwork or suggested recordings alongside it. The manifest name must match exactly,
 including on case-insensitive filesystems. For example, use
 `themes/night-sky/theme.json` or `terminal-themes/night-shell/theme.json`.
 Copy the whole folder to share it. Image names can repeat across different folders.
@@ -88,7 +88,7 @@ sandboxed preload adds no runtime imports. The board CSP permits the narrow
 
 ## User interface themes version 2 (#246)
 
-User theme files accept `{ version: 2, name, base, colors, areas?, states?, shape?, type?, images?, terminalPalette? }`
+User theme files accept `{ version: 2, name, base, colors, areas?, states?, shape?, type?, images?, terminalPalette?, sounds? }`
 with optional `kind: "theme"`. Legacy kind-based files and version 1 remain valid;
 built-ins may use either version. Terminal theme files use their own format above.
 The global colors and optional paired highlight colors remain required as before.
@@ -272,6 +272,38 @@ numeric sizes. Repeated letters cycle matches; a 700 ms pause or reopening the m
 starts a new prefix. Typing moves focus; Enter commits the choice.
 The custom-theme hint sits directly beneath its picker, before folder status.
 Terminal has no text-size helper line.
+
+## Suggested sounds (#1467)
+
+Version 2 interface themes may include `sounds`, an object keyed by any of
+`working`, `done`, `needs-you` and `refusal`.
+
+```json
+{
+  "sounds": {
+    "done": { "source": "builtin", "file": "typewriter-bell.ogg" },
+    "refusal": { "source": "user", "file": "soft-tap.wav" }
+  }
+}
+```
+
+A `builtin` choice must name a recording listed for that kind in Foom’s bundled
+sound manifest. Built-in themes accept only that source. In a user theme,
+`user` names a direct regular file beside `theme.json`, with no file links. It
+shares the theme’s 50-entry budget and follows the existing [sound rules](sound.md)
+for filename, format, size, duration, and playback loudness. Offline validation
+checks the referenced local file, header and duration. Missing files and files
+that fail audio validation use the usual playback fallback. Theme folder safety
+checks still apply.
+
+Settings → Sound offers **Use theme sounds** when the active interface theme
+has suggestions. The action saves ordinary choices for the suggested kinds. A
+folder-local choice is stored with the source `user:<folder>` and its filename,
+so it continues to refer to that file across theme switches and restarts.
+Omitted kinds retain their settings. If a suggested Needs you recording
+duplicates the resulting Done or Refusal choice, the current Needs you choice
+is kept. Done and Refusal suggestions that duplicate that retained choice are
+skipped.
 
 ## Decorative bitmaps (#1189)
 

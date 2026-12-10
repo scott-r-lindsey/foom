@@ -2,7 +2,7 @@ const { evidencePath } = require("../helpers/evidence.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { mkdir, mkdtemp, realpath, writeFile } = require("node:fs/promises");
+const { copyFile, mkdir, mkdtemp, realpath, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
@@ -18,6 +18,77 @@ const {
   evaluateSettings,
   removeAfterApps,
 } = require("./harness.js");
+
+test("theme sounds apply explicitly and remain editable after switching themes", async (context) => {
+  const home = await mkdtemp(path.join(tmpdir(), "foom-theme-sound-"));
+  removeAfterApps(context, home);
+  const app = await launchApp(context, { fixture: "empty-board", home });
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board, "sound");
+  const apply = page.getByRole("button", { name: "Use theme sounds", exact: true });
+  const section = (name) => page.getByRole("button", { name, exact: true }).click();
+  const selectTheme = async (name) => {
+    await section("Appearance");
+    await page.getByRole("button", { name: /^Theme / }).click();
+    await page.getByRole("menuitemradio", { name, exact: true }).click();
+    await section("Sound");
+  };
+  const settings = () => page.evaluate(async () => (await window.desktop.setupState()).settings);
+  const original = (await settings()).sound;
+  await expect(apply).toHaveCount(0);
+
+  const folder = path.join(home, ".foom/config/themes/studio");
+  const { interfaceThemes } = require("../../build/shared/interface-themes.js");
+  await mkdir(folder, { recursive: true });
+  await copyFile("src/sounds/done/typewriter-bell.ogg", path.join(folder, "studio-bell.ogg"));
+  await writeFile(
+    path.join(folder, "theme.json"),
+    JSON.stringify({
+      ...interfaceThemes["eclipse-dark"],
+      version: 2,
+      name: "Studio",
+      sounds: {
+        done: { source: "user", file: "studio-bell.ogg" },
+        refusal: { source: "user", file: "missing.wav" },
+      },
+    }),
+  );
+  await selectTheme("Studio");
+  await expect(apply).toBeVisible();
+  assert.deepEqual((await settings()).sound, original);
+  await apply.click();
+  const applied = {
+    ...original,
+    choices: {
+      ...original.choices,
+      done: { source: "user:studio", file: "studio-bell.ogg" },
+      refusal: { source: "user:studio", file: "missing.wav" },
+    },
+  };
+  await expect.poll(async () => (await settings()).sound).toEqual(applied);
+  const done = page.getByLabel("Done sound", { exact: true });
+  await expect(done).toHaveValue("user:studio:studio-bell.ogg");
+  await expect(page.getByText("Sound unavailable. Using the default sound.")).toBeVisible();
+  await selectTheme("Eclipse Dark");
+  await expect(apply).toHaveCount(0);
+  assert.deepEqual((await settings()).sound, applied);
+  const readStudioBell = () =>
+    page.evaluate(async () => {
+      const result = await window.desktop.sounds.read({
+        kind: "done",
+        source: "user:studio",
+        file: "studio-bell.ogg",
+      });
+      return "bytes" in result;
+    });
+  assert.equal(await readStudioBell(), true);
+  await mkdir(path.join(folder, "unexpected-subfolder"));
+  assert.equal(await readStudioBell(), false);
+  await done.selectOption("builtin:typewriter-bell.ogg");
+  await expect
+    .poll(async () => (await settings()).sound.choices.done)
+    .toEqual(original.choices.done);
+});
 
 test("volume sliders keep the dragged value while sound saves settle", async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });

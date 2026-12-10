@@ -271,7 +271,11 @@ and alert levels. Mute silences both without changing either level.
 
 Settings → Sound offers a separate recording picker and preview for Working, Done,
 Needs you and Refusal. Built-in and user files appear together, named from their
-filenames. Working is off at 15% by default. One steady loop plays at the selected
+filenames. When the active interface theme suggests recordings, **Use theme
+sounds** applies those choices. Selecting a theme leaves the saved sound
+choices in place. Change any applied choice with its recording picker.
+
+Working is off at 15% by default. One steady loop plays at the selected
 volume while at least one agent is executing, including silent thinking and tool use.
 More agents do not increase its volume. Completion of one agent leaves the loop
 running for others. Plain shells produce no automatic sounds, including command completion and attention alerts.

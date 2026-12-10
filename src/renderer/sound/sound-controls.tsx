@@ -3,8 +3,18 @@ import { useSoundsView } from "../data/view-hooks";
 import { ActionError, useBackgroundErrors } from "../board/error-presentation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SettingsPatch } from "../../shared/setup";
-import type { AudioSink, SoundChoice, SoundKind, SoundSettings } from "../../shared/sound";
-import { parseSoundSettings, soundName, soundVolume } from "../../shared/sounds";
+import type {
+  AudioSink,
+  SoundChoice,
+  SoundChoices,
+  SoundKind,
+  SoundSettings,
+  ThemeSoundSuggestions,
+} from "../../shared/sound";
+import type { InterfaceThemeChoice } from "../../shared/interface-theme";
+import { isUserThemeId } from "../../shared/theme-validation";
+import { applySoundSuggestions } from "../../shared/sound-edit";
+import { parseSoundSettings, SOUND_KINDS, soundName, soundVolume } from "../../shared/sounds";
 import { createAudioSink } from "./web-audio";
 import { VolumeControl } from "./volume-control";
 const LABELS: Record<SoundKind, string> = {
@@ -16,16 +26,27 @@ const LABELS: Record<SoundKind, string> = {
 const choiceKey = (choice: SoundChoice) => `${choice.source}:${choice.file}`;
 export function SoundControls({
   settings,
+  interfaceTheme,
+  themeSounds,
   onChange,
   views,
 }: {
   views?: DataViewApi | undefined;
   settings: SoundSettings;
+  interfaceTheme?: InterfaceThemeChoice;
+  themeSounds?: ThemeSoundSuggestions | undefined;
   onChange: (patch: SettingsPatch) => void;
 }) {
   const source = useMemo(() => (views ? { views } : {}), [views]);
   const query = useSoundsView(source, () => window.desktop.sounds.list());
   const entries = query.data ?? [];
+  const suggestions: Partial<SoundChoices> = {};
+  for (const kind of SOUND_KINDS) {
+    const choice = themeSounds?.[kind];
+    if (choice?.source === "builtin") suggestions[kind] = choice;
+    else if (choice && isUserThemeId(interfaceTheme))
+      suggestions[kind] = { source: interfaceTheme, file: choice.file };
+  }
   const [reasons, setReasons] = useState<Partial<Record<SoundKind, string | undefined>>>({});
   const [error, setError] = useState("");
   const [credits, setCredits] = useState("");
@@ -145,6 +166,18 @@ export function SoundControls({
           }}
         />
       </label>
+      {Object.keys(suggestions).length > 0 && (
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              change({ choices: applySoundSuggestions(settings.choices, suggestions) });
+            }}
+          >
+            Use theme sounds
+          </button>
+        </div>
+      )}
       <div className="sound-panels">
         <section className="sound-panel" aria-label="Working sound">
           <h3>Working</h3>

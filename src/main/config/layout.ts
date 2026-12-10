@@ -18,7 +18,8 @@ import {
 import { createHash } from "node:crypto";
 import { interfaceColorNames, interfaceThemes } from "../../shared/interface-themes";
 import { SCALES } from "../../shared/config-settings";
-import { SOUND_KINDS } from "../../shared/sounds";
+import { bundledSoundFiles } from "../../shared/theme-files";
+import { SOUND_KINDS, soundFilePattern } from "../../shared/sounds";
 import { userThemeIdPattern } from "../../shared/theme-validation";
 import { terminalThemeOptions } from "../../shared/terminal-themes";
 
@@ -36,7 +37,19 @@ const choice = {
   type: "object",
   additionalProperties: false,
   required: ["source", "file"],
-  properties: { source: { enum: ["builtin", "user"] }, file: { type: "string", maxLength: 100 } },
+  properties: {
+    source: {
+      anyOf: [
+        { enum: ["builtin", "user"] },
+        {
+          type: "string",
+          pattern: userThemeIdPattern.source,
+          not: { pattern: "\\.[jJ][sSſ][oO][nN]$" },
+        },
+      ],
+    },
+    file: { type: "string", maxLength: 100, pattern: soundFilePattern.source },
+  },
 };
 
 function schema(id: string, body: Record<string, unknown>): string {
@@ -248,6 +261,21 @@ const themeSchema = schema("foom:theme", {
             { type: "string", pattern: userThemeIdPattern.source },
           ],
         },
+        sounds: {
+          type: "object",
+          additionalProperties: false,
+          properties: Object.fromEntries(
+            SOUND_KINDS.map((kind) => [
+              kind,
+              {
+                ...choice,
+                properties: { ...choice.properties, source: { enum: ["builtin", "user"] } },
+                if: { properties: { source: { const: "builtin" } } },
+                then: { properties: { file: { enum: bundledSoundFiles(kind) } } },
+              },
+            ]),
+          ),
+        },
         base: { enum: ["light", "dark"] },
         colors: {
           ...areaColors,
@@ -415,6 +443,10 @@ cloning, remote agents, session recovery and troubleshooting.
   Default launch arguments affect new, resumed and restored sessions; running sessions keep theirs.
 - \`themes/<folder>/theme.json\`: interface themes, \`{ "kind": "theme", "name", "base", "colors" }\`.
   Select one with \`"interfaceTheme": "user:<folder>"\`.
+  Version 2 can suggest recordings in \`sounds\`, keyed by \`working\`, \`done\`, \`needs-you\` or \`refusal\`.
+  Use \`{ "source": "user", "file": "bell.wav" }\` for a recording beside the manifest, or
+  \`{ "source": "builtin", "file": "typewriter-bell.ogg" }\` for an existing bundled recording of the corresponding kind.
+  The user applies suggestions with **Use theme sounds** in Settings → Sound.
 - \`terminal-themes/<folder>/theme.json\`: terminal colors,
   \`{ "kind": "terminal-theme", "name", "background", "foreground", "cursor", "ansi" }\`.
   Add an optional \`"selection": "#rrggbb"\` to set the selection background.
@@ -704,6 +736,7 @@ const GUIDE_HISTORY = [
   "792e4aca92a99a79117008434833ac2fef57a3ff64435a5d3fbcf39e120c8472",
   "4705a282f715ed44850021c2918dfdac472a842ffb11f45fe4bd45da0be72efb",
   "15179a992735b0a9ea89318c58d82d3b2ff5c09676ddfaf0f88476186074d0c8",
+  "c9615d406c8f0f37eea27e400edd1d2e8ea4f561397313731c4caa4c348ac5d6",
 ];
 
 export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
@@ -727,6 +760,7 @@ export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
     "14e66c2888f1a9e3fe5897f64c3973466be2b22b42643d7675a926ca800160d7",
   ],
   "schemas/theme.schema.json": [
+    "e1fbc1a0862da9e9ca271bb3323d97902c7fadb6404d34615d16c5a0a9e6ea0a",
     "66a4830775ba2587e0caf3d1fee55e5acd934714e862c2fde7808106d7aff5c6",
     "add57d054e68d788be3f6e64351b0785954fe4a9014cf1b73050fa2c10180beb",
     "831094a9c9c8c13c87ab7ff227b70803dcd3a9f9f59b6f1cc352f67b43a8e1cc",
@@ -742,6 +776,7 @@ export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
     "b2c07e88fd4e718edee697836cf3d52503d041d7ea5840bf10a3aac94db95bb8",
   ],
   "schemas/settings.schema.json": [
+    "cc602bf4e47210c031604fac152a5b2f5c7c1b40e09702cf430c9118c926db62",
     "6d297d1c5b1140b6edae8a6e9b3c7e55521070443da8c15f139f01092d0efe9f",
     "80dacff8d64637871b09f10a62f006169931cfd20b587b2d35bbdc9dea604ab8",
     "076102079ca4e438f554e48813a8521f0f1a85b724ffbad31b6d20319d523e3a",

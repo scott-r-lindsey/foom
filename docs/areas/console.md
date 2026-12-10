@@ -50,7 +50,7 @@ symlinks (including in-folder links), nonregular files and redirected directorie
 are rejected. Reads use capped open descriptors and recheck the validated
 directory identities before and after reading. JSON is limited to 64 KiB.
 Each theme catalog admits up to 50 theme folders and inspects up to 512 entries.
-Each theme folder admits up to 50 entries, including the manifest and bitmaps.
+Each theme folder admits up to 50 entries, including the manifest, bitmaps and sound files.
 Exceeding a theme limit refuses the whole theme folder or catalog. Sound-kind
 folders allow 100 entries, with 8 MiB Working files and 2 MiB other files.
 Invalid entries still count toward these limits. Theme validation checks each
@@ -58,6 +58,10 @@ theme folder entry for file links, including unreferenced hard links. It checks
 each declared bitmap for direct placement, file link refusal, a 4 MiB limit, and a
 PNG, JPEG or WebP signature. Foom checks decoding, pixel bounds and dominant
 colors when loading the artwork.
+Interface theme folders can contain recordings. For folder-local sound
+suggestions, the validator checks the file signature, size and duration using the
+limits for the suggested sound kind. A terminal theme folder with a recording is
+refused both on its own and inside a catalog.
 
 Diagnostics contain a filename, JSON path and fixed reason from the validation
 vocabulary, with optional warning severity and fixed detail. Text prints one

@@ -1,4 +1,5 @@
 import type { TerminalThemeId } from "./terminal-theme";
+import type { ThemeSoundSuggestions } from "./sound";
 import type { UserThemeId } from "./theme-file";
 /** Every color token. User typography can select only bundled or system stacks. */
 export type InterfaceColor =
@@ -24,6 +25,7 @@ export type InterfaceColor =
 export interface InterfaceTheme {
   version: 1 | 2;
   terminalPalette?: Exclude<TerminalThemeId, "follow"> | UserThemeId;
+  sounds?: ThemeSoundSuggestions;
   areas?: Partial<Record<InterfaceArea, InterfaceAreaTheme>>;
   states?: Partial<Record<InterfaceState, string>>;
   type?: InterfaceTypography;

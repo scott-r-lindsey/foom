@@ -51,6 +51,34 @@ async function fixture() {
   });
   return { api, change, view: () => view };
 }
+test("a theme suggests sounds only until the explicit action saves ordinary choices", async () => {
+  const f = await fixture();
+  const button = () => screen.queryByRole("button", { name: "Use theme sounds" });
+  expect(button()).toBeNull();
+  await settle(() => {
+    f.view().rerender(
+      <SoundControls
+        settings={DEFAULT_SOUND}
+        onChange={f.change}
+        interfaceTheme="user:Studio"
+        themeSounds={{
+          done: { source: "user", file: "missing.wav" },
+          refusal: { source: "builtin", file: "lip-pop.ogg" },
+        }}
+      />,
+    );
+  });
+  expect(f.change).not.toHaveBeenCalled();
+  const apply = button();
+  if (!apply) throw Error("Missing theme sounds action");
+  fireEvent.click(apply);
+  expect(f.change).toHaveBeenCalledWith({
+    sound: {
+      ...DEFAULT_SOUND,
+      choices: { ...DEFAULT_SOUND.choices, done: { source: "user:Studio", file: "missing.wav" } },
+    },
+  });
+});
 test("saves choices, switches and volumes, previews all kinds and disposes timers", async () => {
   vi.useFakeTimers();
   const f = await fixture();
