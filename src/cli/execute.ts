@@ -245,12 +245,16 @@ export async function execute(
       error instanceof ControlError ? error : new ControlError("unavailable"),
     );
     const code = body.error;
-    output(body.reason && !json && args[0] !== "pair" ? formatControlError(body) : body, true);
+    const message = formatControlError(body);
+    output(message !== code && !json && args[0] !== "pair" ? message : body, true);
     return code === "invalid_request" ||
       code === "agent_required" ||
       code === "review_agent_required"
       ? 2
-      : code === "unauthorized" || code === "forbidden" || code === "no_parent"
+      : code === "unauthorized" ||
+          code === "forbidden" ||
+          code === "no_parent" ||
+          code === "bypass_default"
         ? 3
         : 4;
   }

@@ -50,7 +50,7 @@ orchestrator has the CLI fallback; Antigravity can be elevated without interacti
 prompt support. Child worktree creation with `branch` requires a new local branch, refuses
 checked-out branches, and starts from HEAD even when a same-named remote ref exists.
 An unborn HEAD refuses local child branch creation before Git can create a
-checkout. Clients that opt into details receive the `no-commits` reason.
+checkout. Clients that opt into named launch refusals receive the `no-commits` reason.
 The narrow `pullRequest` path (#337) resolves an open PR through the #340 forge
 provider, rejects forks and the default branch, validates its head, fetches from
 main-selected origin and tracks origin's branch for plain push. An orchestrator's
@@ -327,8 +327,9 @@ The owning parent's `launch` may reuse its worktree after every prior session
 there exited and closed, rechecking the empty checkout at the spawn boundary.
 PR numbers and review options persist with owned-worktree metadata and are
 inherited on continuation. Failed launches preserve the previous budget state.
-Explicit `launch.pullRequest` resolves before spawn; `pr_binding_unresolved`
-is a specific refusal, never a delayed “checks not green” escalation. Forge
+Explicit `launch.pullRequest` resolves before spawn. Failed resolution returns
+`pr_binding_unresolved` and a known checkout HEAD mismatch returns
+`pr_head_mismatch`. Forge
 tracking retains actual checkout identity/branch separately from the validated
 PR head branch. Existing head, check, capacity and cancellation gates remain.
 New tasks may launch before creating their first PR and bind on first completion.

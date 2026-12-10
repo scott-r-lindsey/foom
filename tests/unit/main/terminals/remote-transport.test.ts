@@ -980,6 +980,7 @@ test.each([false, true])(
     );
     expect(remoteRequest(reply)).toBe(true);
     expect(legacyOrchestratorErrorReply(reply)).toBe(!capable);
+    expect(agent.call).toHaveBeenCalledWith("prompt", {}, expect.any(AbortSignal), capable);
     expect(reply).toEqual({
       type: "agent-reply",
       id: "one",
@@ -989,17 +990,6 @@ test.each([false, true])(
     expect(child.kill).not.toHaveBeenCalled();
   },
 );
-
-test("opts into no-commits with the separate daemon capability", async () => {
-  const agent = await remoteStarted({
-    build: "b".repeat(64),
-    controlErrorDetails: 1,
-    controlNoCommits: 1,
-  });
-  child.message({ type: "agent-call", id: "one", call: 1, method: "sessions", params: {} });
-  await vi.advanceTimersByTimeAsync(0);
-  expect(agent.call).toHaveBeenCalledWith("sessions", {}, expect.any(AbortSignal), true);
-});
 
 test("remote agent preparation requires fresh main authorization and relays typed calls, hooks, input and activity", async () => {
   const agent = await remoteStarted();

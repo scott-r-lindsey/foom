@@ -1,5 +1,5 @@
 import type { HostPressure } from "../../shared/host-pressure.d";
-import type { LaunchReason } from "../../shared/launch-failure";
+import type { LaunchReason, launchRefusals } from "../../shared/launch-failure";
 import type { WorkspaceTerminal } from "../../shared/workspace";
 import type { RemoteControlResult } from "../../shared/remote-agent";
 import type { RemovalReason } from "../workspace/worktree-outcome";
@@ -35,7 +35,7 @@ export interface ControlLaunch extends McpAttachment {
     method: string,
     params: unknown,
     signal?: AbortSignal,
-    noCommitsDetails?: boolean,
+    errorDetails?: boolean,
   ) => Promise<RemoteControlResult>;
   bind: (terminalId: string, mcp?: boolean) => void;
 }
@@ -66,10 +66,10 @@ export type Reason =
   | "revoked"
   | "uncertain"
   | "error"
-  | "no-commits"
   | "dispatcher_capacity"
   | RemovalReason
-  | LaunchReason;
+  | LaunchReason
+  | keyof typeof launchRefusals;
 export interface Operation {
   readonly operationId: string;
   readonly action: Action;

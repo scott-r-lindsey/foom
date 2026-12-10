@@ -1,3 +1,4 @@
+import { launchRefusals } from "./launch-failure";
 import { reviewVerdict } from "./review-validation";
 import { conversationId } from "./conversation";
 import { validAgentId } from "./providers/catalog";
@@ -78,6 +79,7 @@ export function isReviewState(value: unknown): value is ReviewState {
           "checks not green",
           "worktree changed",
           "launch failed",
+          "bypass_default",
           "resume unavailable",
           "stopped",
           "restored",
@@ -99,6 +101,7 @@ export function reviewLabel(state: ReviewState): string {
     case "clean":
       return "Review clean";
     case "escalated":
+      if (state.reason === "bypass_default") return launchRefusals.bypass_default;
       return `Escalated: ${state.reason ?? "stopped"}`;
   }
 }

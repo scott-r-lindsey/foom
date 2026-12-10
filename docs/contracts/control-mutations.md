@@ -32,12 +32,12 @@ for actionable refusals and retry guidance.
 Creating a local child branch from an unborn HEAD returns a failed
 `create_worktree` operation with reason `no-commits`. When `launch` has no
 owned worktree for the supplied ID and the local repository has an unborn HEAD,
-it returns `not_found` with the same reason. The message asks the user to make
-an initial commit on the default branch first. The same reason and message are
-available on the recorded operation and same-key retries. Clients without
-[error-details support](control-transport.md#control-error-details) receive
-the legacy operation reasons `error` for creation and `refused` for launch,
-and the initial launch error is the legacy `{ error: "not_found" }` envelope.
+it returns the named `no-commits` refusal. The message asks the user to make
+an initial commit on the default branch first. The reason and guidance are
+also available in recorded operations and on same-key retries. HTTP clients
+can opt in with [the launch-refusal header](control-transport.md#control-error-details).
+Without it, the first launch returns `{ error: "not_found" }`, and operation
+records use `error` for creation and `refused` for launch.
 
 Initial launch prompts and branch names reject control characters other than newline and tab,
 Unicode format characters, and a leading `-`, so they cannot become options.
@@ -181,8 +181,15 @@ and [CLI flags](console.md).
 one bounded code-only line. No remote text, host output or stderr is returned or
 logged. Ownership/grant refusals retain their existing control error semantics.
 
+Launch admission can also return the two control errors below. The failed
+operation records the same reason with fixed recovery guidance in `detail`.
+For a bypass refusal, the control error details can carry the selected provider
+ID. The HEAD mismatch error carries only the code.
+
 | Code | Meaning |
 | --- | --- |
+| `bypass_default` | Settings › Agents default arguments contain a permission bypass. Children and reviewers refuse it. Remove it, or use a permission level. |
+| `pr_head_mismatch` | The checkout HEAD differs from the PR head. Push the intended commits to the PR branch or reset the checkout to the PR head. |
 | `host_busy` | Retryable host pressure refusal; wait and retry with a new key or choose another host |
 | `agent_disabled` | Local agent disabled in Settings |
 | `agent_unavailable` | Local agent not installed or discoverable |
@@ -260,7 +267,12 @@ SSH inventory; `sessions` retains on-demand inventory refresh (#1025).
 
 `launch` accepts optional `pullRequest: N` (console `--pull-request N`). Main
 resolves an open same-repository PR before spawning, independently of the actual
-checkout branch, and requires the checkout commit to match the PR head both before and after resolution. Unresolvable bindings return `pr_binding_unresolved`; closed PRs
+checkout branch, and requires the checkout commit to match the PR head both
+before and after resolution. A mismatch confirmed by the same checkout HEAD
+in both inspections returns `pr_head_mismatch`. Changed or unavailable
+checkout evidence returns `pr_binding_unresolved`. See the
+[HTTP opt-in](control-transport.md#control-error-details) for named refusals.
+Closed PRs
 and forks return `pr_not_open` and `pr_from_fork`. Identity inspection still uses
 the actual checkout branch. Review steps follow the bound number and require its
 current head to match the checkout HEAD and green required checks at every existing gate.

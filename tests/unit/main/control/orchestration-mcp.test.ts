@@ -3,7 +3,7 @@ import { CHILD_PROMPT } from "../../../../src/main/agents/providers/cli-launch";
 import { readFileSync } from "node:fs";
 import { call as consoleCall } from "../../../../src/cli/client";
 import { command } from "../../../../src/cli/commands";
-import { exact, object } from "../../../../src/shared/control-validation";
+import { ControlError, exact, object } from "../../../../src/shared/control-validation";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -673,9 +673,57 @@ it("keeps the exact version 1 error envelope readable by an older console", asyn
   ).rejects.toMatchObject({ code: "conflict", reason: "idempotency-key-reused" });
 });
 
-it.each([false, true])(
-  "preserves the saturated read response with error details opt-in %s",
-  async (enriched) => {
+it.each([
+  ["bypass_default", "forbidden", 403, "claude"],
+  ["pr_head_mismatch", "pr_binding_unresolved", 400, undefined],
+] as const)(
+  "negotiates %s without breaking older launch clients",
+  async (code, legacy, status, agent) => {
+    const token = tokens.orchestrator;
+    const refuse = vi.spyOn(service, "call");
+    const failure = new ControlError(code, undefined, undefined, agent);
+    const launch = { method: "launch", params: { worktreeId: "tree", idempotencyKey: "key" } };
+    for (const optIn of ["none", "details", "launch"]) {
+      refuse.mockRejectedValueOnce(failure);
+      const response = await fetch(http.endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          ...(optIn === "details" ? { "Foom-Control-Error-Details": "1" } : {}),
+          ...(optIn === "launch" ? { "Foom-Control-Launch-Refusals": "1" } : {}),
+        },
+        body: JSON.stringify({ version: 1, instanceId: service.instanceId, ...launch }),
+      });
+      expect(response.status).toBe(status);
+      const value = object(await response.json());
+      if (optIn === "launch") {
+        expect(value).toEqual({ error: code, ...(agent ? { agent } : {}) });
+      } else {
+        // The prior console checks these exact fields before recognizing refusal codes.
+        exact(value, [
+          "result",
+          "error",
+          ...(optIn === "details" ? ["reason", "hint", "reviewRound", "retryAfterMs"] : []),
+        ]);
+        expect(value).toEqual({ error: legacy });
+      }
+    }
+    refuse.mockRejectedValueOnce(failure);
+    await expect(
+      consoleCall({ endpoint: http.endpoint, token, instanceId: service.instanceId }, launch),
+    ).rejects.toMatchObject({ code, agent });
+  },
+);
+
+it.each([
+  { details: false, launch: false },
+  { details: true, launch: false },
+  { details: false, launch: true },
+  { details: true, launch: true },
+])(
+  "preserves the saturated read response (details=$details, launch=$launch)",
+  async ({ details, launch }) => {
     const token = tokens.orchestrator;
     const actor = service.authenticate(token);
     const releases = Array.from({ length: 4 }, () => service.reserve(actor));
@@ -685,7 +733,8 @@ it.each([false, true])(
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
-          ...(enriched ? { "Foom-Control-Error-Details": "1" } : {}),
+          ...(details ? { "Foom-Control-Error-Details": "1" } : {}),
+          ...(launch ? { "Foom-Control-Launch-Refusals": "1" } : {}),
         },
         body: JSON.stringify({
           version: 1,
@@ -697,10 +746,10 @@ it.each([false, true])(
       expect(response.status).toBe(429);
       expect(response.headers.get("retry-after")).toBe("1");
       const value = object(await response.json());
-      if (!enriched) exact(value, ["result", "error"]);
+      if (!details) exact(value, ["result", "error"]);
       expect(value).toEqual({
         error: "capacity",
-        ...(enriched ? { reason: "busy", hint: "retry-after", retryAfterMs: 1000 } : {}),
+        ...(details ? { reason: "busy", hint: "retry-after", retryAfterMs: 1000 } : {}),
       });
     } finally {
       for (const release of releases) release();

@@ -78,7 +78,7 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
     method: string,
     params: unknown,
     signal?: AbortSignal,
-    noCommitsDetails = false,
+    errorDetails = false,
   ): Promise<RemoteControlResult> => {
     const waitSignal = method === "wait_for" ? signal : undefined;
     let release: (() => void) | undefined;
@@ -111,21 +111,20 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
         return { type: "identity", alias, role: "orchestrator", capabilities };
       const result = {
         type: "orchestrator-result",
-        payload: JSON.stringify(noCommitsDetails ? value : legacyOperationResult(value)),
+        payload: JSON.stringify(errorDetails ? value : legacyOperationResult(value)),
       };
       if (!remoteControlResult(result)) throw new ControlError("capacity");
       return result;
     } catch (error) {
-      return {
-        type: "orchestrator-error",
-        ...controlErrorBody(
-          error instanceof ControlError
-            ? !noCommitsDetails && error.reason === "no-commits"
-              ? new ControlError(error.code)
-              : error
-            : new ControlError("unavailable"),
-        ),
-      };
+      // The relay's existing error-code grammar uses underscores.
+      if (error instanceof ControlError && error.code === "no-commits")
+        return { type: "orchestrator-error", error: errorDetails ? "no_commits" : "not_found" };
+      // Existing remote daemons accept the code but validate a fixed set of detail fields.
+      const body = controlErrorBody(
+        error instanceof ControlError ? error : new ControlError("unavailable"),
+      );
+      delete body.agent;
+      return { type: "orchestrator-error", ...body };
     } finally {
       if (release) {
         waitSignal?.removeEventListener("abort", release);

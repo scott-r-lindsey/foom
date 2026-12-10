@@ -1,12 +1,11 @@
-import { NO_COMMITS_MESSAGE } from "../../shared/control-errors";
-import { launchReasons } from "../../shared/launch-failure";
+import { isLaunchRefusal, launchReasons, launchRefusals } from "../../shared/launch-failure";
 import { removalReasons } from "../workspace/worktree-outcome";
 import { createHash, randomUUID } from "node:crypto";
 import { ControlError, exact, identifier } from "../../shared/control-validation";
 import type { Action, Operation, Principal, Reason, Status, StoredOperation } from "./types";
 
 function failureDetail(reason: Reason): { detail?: string } {
-  if (reason === "no-commits") return { detail: NO_COMMITS_MESSAGE };
+  if (isLaunchRefusal(reason)) return { detail: launchRefusals[reason] };
   if (reason === "origin-auth") return { detail: launchReasons[reason] };
   if (reason === "dispatcher_capacity")
     return { detail: "The dispatcher has reached its limit of 128 retained orchestrators." };
@@ -14,7 +13,7 @@ function failureDetail(reason: Reason): { detail?: string } {
   return entry ? { detail: entry[1] } : {};
 }
 
-/** Details added after the v1 operation format are gated by the transport opt-in. */
+/** Keep the existing operation vocabulary for callers without the refusal opt-in. */
 export function legacyOperationResult(result: unknown): unknown {
   if (
     typeof result !== "object" ||
@@ -194,9 +193,9 @@ export class Operations {
         "uncertain",
         "error",
         "dispatcher_capacity",
-        "no-commits",
         ...Object.keys(removalReasons),
         ...Object.keys(launchReasons),
+        ...Object.keys(launchRefusals),
       ].includes(reason)
     )
       throw new ControlError("conflict", "operation-state-changed");

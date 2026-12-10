@@ -31,7 +31,8 @@ with a new key; even `not_found` does not establish that nothing happened. An
 unresolved or indeterminate outcome requires human reconciliation. A received
 server error keeps its existing error code and exit status. See
 [control error details](control-transport.md#control-error-details) for the
-additional JSON fields and the one-line CLI diagnostics.
+additional JSON fields and the one-line CLI diagnostics. A launch refused
+with `bypass_default` exits 3 and a `pr_head_mismatch` refusal exits 4.
 The local [board commands](control-mutations.md#local-message-board-973) also use the 60-second mutation deadline and operation lookup.
 No exception text or credentials are printed. Responses are bounded to 256 KiB,
 including full 100-session pages with Unicode names; pairing responses are limited
@@ -57,7 +58,9 @@ foom wait-for --attention [--cursor CURSOR] [--board-after EVENT] [--timeout SEC
 When a local child branch cannot start because the repository has no commits,
 `create-worktree` reports `no-commits` and asks for an initial commit on the
 default branch. `launch` gives the same guidance when there is no owned checkout
-for the supplied ID and the repository has an unborn HEAD.
+for the supplied ID and the repository has an unborn HEAD. That launch refusal
+exits 4. The bundled CLI requests named launch refusals independently of
+general error details.
 
 Every mutation requires an idempotency key. After losing a response, query
 `operation-status --idempotency-key KEY`; reusing a key with different input is

@@ -313,6 +313,7 @@ esac
             Authorization: `Bearer ${parent.controlToken}`,
             "Content-Type": "application/json",
             "Foom-Control-Error-Details": "1",
+            "Foom-Control-Launch-Refusals": "1",
           },
           body: JSON.stringify({ version: 1, instanceId: parent.instanceId, method, params }),
           // Worktree mutations include Git, durable writes, startup or removal.
@@ -380,14 +381,23 @@ esac
       idempotencyKey: "tree",
     });
     if (scenario === "unresolved") {
+      const launch = { worktreeId: tree.resultId, agent: "claude", pullRequest: 340, review: {} };
+      await writeFile(
+        forgeState,
+        JSON.stringify({
+          pr: { headRepositoryOwner: { login: "fixture" }, headRefOid: "a".repeat(40) },
+          checks: [{ bucket: "pass" }],
+        }),
+      );
+      await call("launch", { ...launch, idempotencyKey: "mismatched-head" }, "pr_head_mismatch");
+      const mismatch = await call("operation_status", { idempotencyKey: "mismatched-head" });
+      assert.equal(mismatch.status, "failed");
+      assert.equal(mismatch.reason, "pr_head_mismatch");
       await writeFile(forgeState, JSON.stringify({ error: true }));
       await call(
         "launch",
         {
-          worktreeId: tree.resultId,
-          agent: "claude",
-          pullRequest: 340,
-          review: {},
+          ...launch,
           idempotencyKey: "refused-author",
         },
         "pr_binding_unresolved",
@@ -692,11 +702,12 @@ esac
         branch: "child-bypass",
         idempotencyKey: "bypass-tree",
       });
-      await call(
+      const refusal = await call(
         "launch",
         { worktreeId: childTree.resultId, agent: "codex", idempotencyKey: "bypass-child" },
-        "forbidden",
+        "bypass_default",
       );
+      assert.deepEqual(refusal, { error: "bypass_default", agent: "codex" });
       // Let the review reach the reviewer launch guard with a bound green PR.
       await expect
         .poll(async () => (await call("session_state", { id: authorId })).pullRequest, {
@@ -706,7 +717,7 @@ esac
       await go("build");
       phase("wait for bypass escalation after author handoff");
       try {
-        await expect.poll(state).toMatchObject({ phase: "escalated", reason: "launch failed" });
+        await expect.poll(state).toMatchObject({ phase: "escalated", reason: "bypass_default" });
       } catch (error) {
         await diagnoseParticipants();
         throw error;

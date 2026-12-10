@@ -22,6 +22,19 @@ export const launchReasons = {
   "checkout-invalid": "Checkout validation failed on the host.",
   launch_failed: "The agent launch failed.",
 } as const;
+export const launchRefusals = {
+  "no-commits":
+    "This repository has no commits yet. Make an initial commit on the default branch first.",
+  bypass_default:
+    "Settings › Agents default arguments contain a permission bypass. Children and reviewers refuse it. Remove it, or use a permission level.",
+  pr_head_mismatch:
+    "The checkout HEAD differs from the pull request head. Push the intended commits to the PR branch or reset the checkout to the PR head.",
+} as const;
+
+export function isLaunchRefusal(code: unknown): code is keyof typeof launchRefusals {
+  return typeof code === "string" && Object.hasOwn(launchRefusals, code);
+}
+
 export type LaunchReason = keyof typeof launchReasons;
 export function isLaunchReason(value: unknown): value is LaunchReason {
   return typeof value === "string" && Object.hasOwn(launchReasons, value);

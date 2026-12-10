@@ -478,7 +478,6 @@ export class RemoteTransport extends EventEmitter {
     let agentReady = false;
     let agentPrepared = false;
     let controlErrorDetails = false;
-    let controlNoCommits = false;
     let deadline = setTimeout(() => {
       this.retireConnection(connection, "failure");
     }, 120000);
@@ -558,7 +557,6 @@ export class RemoteTransport extends EventEmitter {
             this.permissionMetadata = value.inventoryPermissions === 1;
             this.cursorSupported = value.terminalCursor === 1;
             controlErrorDetails = value.controlErrorDetails === 1;
-            controlNoCommits = controlErrorDetails && value.controlNoCommits === 1;
             // This recipe stages assets from the daemon's own executable. Protocol
             // compatibility alone cannot bind those bytes to the desktop's approval.
             if (
@@ -826,7 +824,7 @@ export class RemoteTransport extends EventEmitter {
               const abort = new AbortController();
               agentCalls.set(value.call, { method: value.method, abort });
               void agent
-                .call(value.method, value.params, abort.signal, controlNoCommits)
+                .call(value.method, value.params, abort.signal, controlErrorDetails)
                 .then((result) => {
                   if (abort.signal.aborted || this.closed || this.connection !== connection) return;
                   if (!remoteControlResult(result)) throw new Error("Invalid relay result");

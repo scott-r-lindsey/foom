@@ -1,8 +1,8 @@
-import { NO_COMMITS_MESSAGE } from "../../shared/control-errors";
+import { launchRefusals } from "../../shared/launch-failure";
 
 export class NoCommitsError extends Error {
   constructor() {
-    super(NO_COMMITS_MESSAGE);
+    super(launchRefusals["no-commits"]);
   }
 }
 

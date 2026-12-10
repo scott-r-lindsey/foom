@@ -18,7 +18,10 @@ export const history = (view: OrchestrationView | undefined) =>
 export const other = join(tmpdir(), "elsewhere");
 
 export function harness(
-  overrides: Pick<OrchestrationHost, "reviewSnapshot" | "unavailable" | "unbornHead"> = {},
+  overrides: Pick<
+    OrchestrationHost,
+    "reviewSnapshot" | "unavailable" | "bypassDefaults" | "unbornHead"
+  > = {},
   board?: MessageBoard,
 ) {
   let limit = 4;

@@ -11,6 +11,24 @@ import { ControlService } from "../../../../src/main/control/service";
 
 import { harness, history, other, repo } from "./orchestration-helpers";
 
+it("reports the selected provider when child launch refuses bypass defaults", async () => {
+  const h = harness({ bypassDefaults: (agent) => agent === "codex" });
+  try {
+    const tree = await h.mutate("create_worktree", { branch: "feature" });
+    const idempotencyKey = "bypass-default";
+    await expect(
+      h.mutate("launch", { worktreeId: tree.resultId, agent: "codex", idempotencyKey }),
+    ).rejects.toMatchObject({ code: "bypass_default", agent: "codex" });
+    await expect(h.call("operation_status", { idempotencyKey })).resolves.toMatchObject({
+      status: "failed",
+      reason: "bypass_default",
+    });
+    expect(h.host.launch).not.toHaveBeenCalled();
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
+});
+
 describe("orchestrator slots and authority", () => {
   it("reserves one parent per repository, offers the existing one and frees the slot on exit", () => {
     const { orchestration, exit } = harness();
@@ -145,12 +163,14 @@ it("projects the unborn checkout refusal for remote clients and preserves lookup
   expect(h.host.createWorktree).toHaveBeenCalledTimes(1);
 
   await expect(h.mutate("launch", { worktreeId: "missing" })).rejects.toMatchObject({
-    code: "not_found",
-    reason: "no-commits",
+    code: "no-commits",
   });
   expect(
     await call("launch", { worktreeId: "missing", idempotencyKey: "legacy" }, undefined, false),
   ).toEqual({ type: "orchestrator-error", error: "not_found" });
+  expect(
+    await call("launch", { worktreeId: "missing", idempotencyKey: "opt-in" }, undefined, true),
+  ).toEqual({ type: "orchestrator-error", error: "no_commits" });
   unbornHead.mockRejectedValueOnce(new Error("Git unavailable"));
   await expect(h.mutate("launch", { worktreeId: "missing" })).rejects.toMatchObject({
     code: "not_found",

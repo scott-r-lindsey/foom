@@ -371,7 +371,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         operations,
         operation,
         label,
-        new ControlError("not_found", unborn ? "no-commits" : undefined),
+        unborn ? "no-commits" : "not_found",
       );
     }
     if (host !== undefined && this.host.worktreeHost?.(tree.path) !== host)
@@ -442,7 +442,14 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       return this.refuse(actor, parent, operations, operation, label, "capacity");
     // Children run with the user's defaults, so bypass defaults refuse before spawning.
     if (this.host.bypassDefaults?.(agent))
-      return this.refuse(actor, parent, operations, operation, label, "forbidden");
+      return this.refuse(
+        actor,
+        parent,
+        operations,
+        operation,
+        label,
+        new ControlError("bypass_default", undefined, undefined, agent),
+      );
     // Both paths reserve the checkout; only fresh ones remain in the unused budget.
     const priorState = tree.state;
     const startingState = priorState === "used" ? "continuing" : "starting";
@@ -466,12 +473,13 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         standalone && this.host.reviewSnapshot
           ? await this.host.reviewSnapshot(parent.repository, tree.path, tree.identity)
           : undefined;
-      if (
-        standalone &&
-        (!snapshot ||
-          this.host.forge?.read(parent.repository, tree.path)?.headSha !== snapshot.head)
-      )
-        throw new ControlError("pr_binding_unresolved");
+      const validatePrHead = () => {
+        if (!snapshot) throw new ControlError("pr_binding_unresolved");
+        const pr = this.host.forge?.read(parent.repository, tree.path);
+        if (!pr) throw new ControlError("pr_binding_unresolved");
+        if (pr.headSha !== snapshot.head) throw new ControlError("pr_head_mismatch");
+      };
+      if (standalone) validatePrHead();
       if (authorId !== undefined && snapshot?.clean !== true)
         throw new ControlError("review_worktree_changed");
       if (review) tree.review = review;
@@ -499,9 +507,14 @@ export class OrchestrationMutations extends OrchestrationAuthority {
                     tree.path,
                     tree.identity,
                   );
+                  if (current && current.head !== snapshot.head) {
+                    const pr = this.host.forge?.read(parent.repository, tree.path);
+                    if (pr?.state === "OPEN" && pr.number === number && pr.headSha !== current.head)
+                      throw new ControlError("pr_head_mismatch");
+                    throw new ControlError("pr_binding_unresolved");
+                  }
                   if (
                     !current ||
-                    current.head !== snapshot.head ||
                     current.digest !== snapshot.digest ||
                     (authorId !== undefined && current.clean !== true)
                   )
@@ -515,11 +528,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
             if (current.status !== "running") throw new ControlError("forbidden");
             this.parent(actor);
             validateAuthor();
-            if (
-              snapshot &&
-              this.host.forge?.read(parent.repository, tree.path)?.headSha !== snapshot.head
-            )
-              throw new ControlError("pr_binding_unresolved");
+            if (snapshot) validatePrHead();
             if (
               parent.worktrees.get(worktreeId) !== tree ||
               tree.state !== startingState ||
@@ -901,6 +910,8 @@ export class OrchestrationMutations extends OrchestrationAuthority {
                       "prune-unsafe": "git_failed",
                       "session-has-children": "git_failed",
                       "theme-selection-changed": "git_failed",
+                      "bypass-default": "git_failed",
+                      "pr-head-mismatch": "git_failed",
                       "agent-permission-conflict": "git_failed",
                       "agent-permission-acknowledgement": "git_failed",
                       "agent-permission-unavailable": "git_failed",

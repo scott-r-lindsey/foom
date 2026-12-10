@@ -13,6 +13,8 @@ export type ApplicationErrorCode =
   | "settings-edit-conflict"
   | "operation-failed"
   | "session-has-children"
+  | "bypass-default"
+  | "pr-head-mismatch"
   | "agent-permission-conflict"
   | "agent-permission-acknowledgement"
   | "agent-permission-unavailable"

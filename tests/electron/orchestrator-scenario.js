@@ -317,13 +317,13 @@ process.stdout.write("FOOM_AGENT_READY`,
   let requestId = 0;
   let parentId;
   let elevated = false;
-  const directCall = async (token, method, params = {}, details = false) => {
+  const directCall = async (token, method, params = {}, headers = {}) => {
     const response = await fetch(parent.controlUrl, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
-        ...(details ? { "Foom-Control-Error-Details": "1" } : {}),
+        ...headers,
       },
       body: JSON.stringify({ version: 1, instanceId: parent.instanceId, method, params }),
     });
@@ -597,8 +597,10 @@ process.stdout.write("FOOM_AGENT_READY`,
   assert.equal(whoami.body.result.terminalId, parentId);
 
   if (phase === "no-commits") {
-    const control = (method, params, details) =>
-      directCall(parent.controlToken, method, params, details);
+    const control = (method, params, headers) =>
+      directCall(parent.controlToken, method, params, headers);
+    const details = { "Foom-Control-Error-Details": "1" };
+    const refusals = { "Foom-Control-Launch-Refusals": "1" };
     const message =
       "This repository has no commits yet. Make an initial commit on the default branch first.";
     if (cliOnly) {
@@ -613,10 +615,7 @@ process.stdout.write("FOOM_AGENT_READY`,
         agent: "agy",
         idempotencyKey: "empty-launch-cli",
       });
-      assert.equal(launched.body.error, "not_found");
-      assert.equal(launched.body.reason, "no-commits");
-      assert.equal(launched.body.hint, "make-initial-commit");
-      assert.equal(launched.body.message, message);
+      assert.deepEqual(launched.body, { error: "no-commits", message });
       assert.equal(git("for-each-ref").toString(), "");
       return;
     }
@@ -631,7 +630,8 @@ process.stdout.write("FOOM_AGENT_READY`,
     assert.equal(legacy.body.result.status, "failed");
     assert.equal(legacy.body.result.reason, "error");
     assert.equal("detail" in legacy.body.result, false);
-    const result = await control("create_worktree", create, true);
+    assert.deepEqual(await control("create_worktree", create, details), legacy);
+    const result = await control("create_worktree", create, refusals);
     assert.equal(result.body.result.reason, "no-commits");
     assert.equal(result.body.result.detail, message);
     const mcpCreate = await handoffMcp("tools/call", {
@@ -643,32 +643,35 @@ process.stdout.write("FOOM_AGENT_READY`,
     const launch = { worktreeId: "missing", agent: "claude", idempotencyKey: "empty-launch" };
     const oldLaunch = await control("launch", launch);
     assert.deepEqual(oldLaunch, { status: 404, body: { error: "not_found" } });
+    assert.deepEqual(
+      await control("launch", { ...launch, idempotencyKey: "empty-launch-details" }, details),
+      oldLaunch,
+    );
     const modernLaunch = await control(
       "launch",
-      { ...launch, idempotencyKey: "empty-launch-http-details" },
-      true,
+      { ...launch, idempotencyKey: "empty-launch-refusals" },
+      refusals,
     );
-    assert.deepEqual(modernLaunch, {
-      status: 404,
-      body: { error: "not_found", reason: "no-commits", hint: "make-initial-commit", message },
-    });
+    assert.deepEqual(modernLaunch, { status: 404, body: { error: "no-commits", message } });
     const mcpLaunch = await handoffMcp("tools/call", {
       name: "launch",
       arguments: { ...launch, idempotencyKey: "empty-launch-mcp" },
     });
     assert.equal(mcpLaunch.isError, true);
-    assert.equal(mcpLaunch.structuredContent.reason, "no-commits");
+    assert.deepEqual(mcpLaunch.structuredContent, { error: "no-commits", message });
     assert.ok(mcpLaunch.content[0].text.includes(message));
     const status = await control(
       "operation_status",
       { idempotencyKey: launch.idempotencyKey },
-      true,
+      refusals,
     );
     assert.equal(status.body.result.reason, "no-commits");
     assert.equal(status.body.result.detail, message);
-    const olderStatus = await control("operation_status", {
-      idempotencyKey: launch.idempotencyKey,
-    });
+    const olderStatus = await control(
+      "operation_status",
+      { idempotencyKey: launch.idempotencyKey },
+      details,
+    );
     assert.equal(olderStatus.body.result.reason, "refused");
     assert.equal("detail" in olderStatus.body.result, false);
     assert.equal(git("for-each-ref").toString(), "");

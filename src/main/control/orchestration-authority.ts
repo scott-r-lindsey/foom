@@ -23,7 +23,7 @@ import { locationId, metadataName, SessionMetadata } from "./metadata";
 import type { Operations } from "./operations";
 import type { Operation, Principal } from "./types";
 import { ControlError } from "../../shared/control-validation";
-import { LaunchFailure } from "../../shared/launch-failure";
+import { isLaunchRefusal, LaunchFailure } from "../../shared/launch-failure";
 import type { Child, Parent, ParentIdentity, OrchestrationHost } from "./orchestration.d";
 import { WORKTREE_LIMIT } from "./orchestration-limits";
 
@@ -1146,12 +1146,12 @@ export class OrchestrationAuthority {
     const code = error.code;
     if (operation.action === "launch") console.error("Agent launch failed: refused");
     const reason =
-      error.reason === "no-commits"
-        ? "no-commits"
-        : operation.action === "remove_worktree"
-          ? code === "not_found"
-            ? "not_owned"
-            : "busy"
+      operation.action === "remove_worktree"
+        ? code === "not_found"
+          ? "not_owned"
+          : "busy"
+        : operation.action === "launch" && isLaunchRefusal(code)
+          ? code
           : "refused";
     const record = await operations.finish(actor, operation.operationId, "failed", reason);
     this.note(parent, this.entry(record, label));

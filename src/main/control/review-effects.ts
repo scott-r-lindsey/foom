@@ -121,10 +121,11 @@ export class ReviewEffects {
       const ready = this.reviews().reviewReady(authorId);
       if (ready === false) throw new ControlError("conflict");
       const current = this.reviews().view(authorId);
+      if (current?.phase !== state.phase || current.round !== state.round)
+        throw new ControlError("conflict");
+      if (this.host.bypassDefaults?.(agent))
+        throw new ControlError("bypass_default", undefined, undefined, agent);
       if (
-        current?.phase !== state.phase ||
-        current.round !== state.round ||
-        this.host.bypassDefaults?.(agent) ||
         this.host
           .terminals()
           .some(
@@ -206,6 +207,11 @@ export class ReviewEffects {
         );
         owned.note(record);
         return undefined;
+      }
+      if (operation && error instanceof ControlError && error.code === "bypass_default") {
+        const record = await operations.finish(actor, operation.operationId, "failed", error.code);
+        owned.note(record);
+        throw error;
       }
       if (operation && error instanceof LaunchFailure && error.reason === "host_busy") {
         const record = await operations.finish(

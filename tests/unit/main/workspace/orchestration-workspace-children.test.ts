@@ -75,7 +75,7 @@ it.each([
         { idempotencyKey: "b", worktreeId: tree.resultId, agent, prompt: "Write tests" },
         operations,
       ),
-    ).rejects.toMatchObject({ code: "forbidden" });
+    ).rejects.toMatchObject({ code: "bypass_default", agent });
     expect(launch).not.toHaveBeenCalled();
     // The refused worktree stays unused, so it launches once the defaults are fixed.
     workspace.configure({

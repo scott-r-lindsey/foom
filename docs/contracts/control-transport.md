@@ -64,16 +64,15 @@ rejects stale metadata. Credentials are never stored in this file.
 
 Version 1 HTTP errors use the exact `{ error }` envelope by default. The
 bundled CLI sends `Foom-Control-Error-Details: 1` on control and pairing requests
-to opt into the fixed `reason` and, where applicable, `hint` below. Saturated HTTP
-requests send `Retry-After` with or without the header. HTTP status and CLI exit
-codes stay the same. MCP tool errors include available details in
+to opt into the fixed `reason`, `hint`, `reviewRound`, and `retryAfterMs` fields
+where applicable. Saturated HTTP requests send `Retry-After` with or without the
+header. HTTP status and CLI exit codes stay the same. MCP tool errors include available details in
 `structuredContent` and a one-line explanation in `content`. The CLI prints
 available details on one line or as JSON with `--json`.
 Remote orchestrator replies carry details only when the daemon advertises
 `controlErrorDetails: 1` in its hello. Otherwise the relay sends the legacy
 `{ type: "orchestrator-error", error }` envelope used by older remote CLI and
-MCP helpers. The daemon also advertises `controlNoCommits: 1` to opt into the
-`no-commits` reason in errors and recorded operations.
+MCP helpers.
 
 Missing and unauthorized targets keep their existing responses. Only the live
 owning caller can receive child review or session details. Checkout contention
@@ -83,10 +82,23 @@ Dispatcher operations check live target eligibility before
 validating its repository and again after validation, including when validation
 fails. A demoted target returns the same `not_found` as an unknown target.
 Error details never include paths, terminal output, prompts or child-authored text.
+The bundled CLI also sends `Foom-Control-Launch-Refusals: 1` to opt into
+`bypass_default`, its optional `agent` field, `pr_head_mismatch`, and `no-commits`
+with its fixed `message`. HTTP requests without this opt-in receive `forbidden`,
+`pr_binding_unresolved`, and `not_found`, respectively, at the same HTTP status.
+The launch-refusal header also enables `no-commits` and its fixed `detail` in
+operation records. When a client sends only the launch-refusal header,
+other errors use the exact `{ error }` envelope. The `agent` field carries the
+selected provider ID, at most 40 lowercase ASCII letters, digits or hyphens,
+beginning with a letter. MCP and CLI text can name the agent. The remote relay
+carries the refusal code with generic recovery guidance. `pr_head_mismatch`
+carries only the code and has fixed recovery guidance in MCP and the CLI.
+The remote relay uses the existing `controlErrorDetails: 1` capability for
+`no-commits`. The relay carries `no_commits` in its error-code field, and the
+host helper presents `no-commits` with the fixed guidance.
 
 | Error | Reason | Hint | When it applies |
 | --- | --- | --- | --- |
-| `not_found` | `no-commits` | `make-initial-commit` | The orchestrator’s local repository has an unborn HEAD and the requested launch has no owned worktree. A fixed `message` asks for an initial commit on the default branch. |
 | `conflict` | `review-in-progress` | `wait-for-review-or-stop` | A review round is active. Retry after the round or use `stop` to cancel the loop. `reviewRound`, when present, is an integer from 1 to 5. |
 | `conflict` | `session-running` | `stop-first` | The owned child must exit before it can close. |
 | `conflict` | `session-starting` | `wait-for-start` | The owned child is still starting. |

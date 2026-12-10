@@ -229,9 +229,13 @@ export class ForgeTracking {
       if (!entry || entry.repository !== repository || !Number.isSafeInteger(number) || number <= 0)
         throw new ControlError("pr_binding_unresolved");
       const generation = this.generation;
-      const remote = await this.inspect(entry, true).catch(() => undefined);
-      if (!remote) throw new ControlError("pr_binding_unresolved");
-      const head = entry.inspectedHead;
+      const stillCurrent = () =>
+        !this.stopped() && this.generation === generation && this.entries.get(path) === entry;
+      const initial = await this.inspectCheckout(entry, true).catch(() => undefined);
+      const remote = typeof initial === "string" ? initial : initial?.remote;
+      if (!remote || (entry.remoteCheckout && typeof initial === "string"))
+        throw new ControlError("pr_binding_unresolved");
+      const head = typeof initial === "object" ? initial.head : undefined;
       const provider = await this.provider(remote, () => this.context([entry], remote, new Set()));
       if (!provider?.resolve) throw new ControlError("pr_binding_unresolved");
       const resolved = await provider.resolve(number);
@@ -240,24 +244,24 @@ export class ForgeTracking {
       if (!resolved.sameRepository) throw new ControlError("pr_from_fork");
       if (!forgeBranch(resolved.branch)) throw new ControlError("invalid_branch");
       const pr = pullRequest(await provider.lookup(resolved.branch, number));
-      if (!pr || pr.number !== number || pr.state !== "OPEN" || head !== pr.headSha)
+      if (!pr || pr.number !== number || pr.state !== "OPEN" || !head)
         throw new ControlError("pr_binding_unresolved");
+      if (!stillCurrent()) throw new ControlError("pr_binding_unresolved");
+      const current = await this.inspectCheckout(entry, true).catch(() => undefined);
+      // Keep both observations local, since polling can update the tracker concurrently.
       if (
-        this.closed ||
-        this.generation !== generation ||
-        this.entries.get(path) !== entry ||
-        (await this.inspect(entry, true).catch(() => undefined)) !== remote ||
-        entry.inspectedHead !== head
+        !stillCurrent() ||
+        typeof current !== "object" ||
+        current.remote !== remote ||
+        current.head !== head
       )
         throw new ControlError("pr_binding_unresolved");
-      // The inspection may yield to Settings invalidation or checkout replacement.
-      // Recheck the captured tracker state before publishing any binding.
-      if (this.stopped() || this.generation !== generation || this.entries.get(path) !== entry)
-        throw new ControlError("pr_binding_unresolved");
+      if (head !== pr.headSha) throw new ControlError("pr_head_mismatch");
       this.bind(entry, provider);
       // Retire in-flight samples captured before this explicit binding.
       const bound: Entry = {
         ...entry,
+        inspectedHead: head,
         prBranch: resolved.branch,
         number,
         pr: provider.readsRequiredCheckPolicy ? { ...pr, requiredChecks: "unknown" } : pr,

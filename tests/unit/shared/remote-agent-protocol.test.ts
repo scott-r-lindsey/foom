@@ -104,6 +104,13 @@ test("remote orchestrator wire fields are bounded and use their own result shape
   if (remoteControlResult(result)) expect(remotePublicResult(result)).toEqual({ sessions: [] });
   for (const payload of ["[1]", "invalid", null])
     expect(remoteControlResult({ ...result, payload })).toBe(false);
+  const noCommits = { type: "orchestrator-error", error: "no_commits" } as const;
+  expect(remoteControlResult(noCommits)).toBe(true);
+  expect(remotePublicResult(noCommits)).toMatchObject({
+    error: "no-commits",
+    message:
+      "This repository has no commits yet. Make an initial commit on the default branch first.",
+  });
   const error = { type: "orchestrator-error", error: "not_found" };
   if (remoteControlResult(error)) expect(remotePublicResult(error)).toEqual({ error: "not_found" });
   expect(remoteControlResult({ ...error, error: "private exception text" })).toBe(false);
