@@ -128,7 +128,7 @@ test("a stalled native decision capture releases the next preview and cleans up 
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "foom-decision-capture-")));
   removeAfterApps(context, root);
   await writeFile(path.join(root, "first.html"), "<p>First document</p>");
-  await writeFile(path.join(root, "second.html"), "<p>Second document</p>");
+  await writeFile(path.join(root, "second.md"), "# Second document\n\nReadable Markdown.");
   const app = await launchApp(context, { fixture: "empty-board" });
   await boardPage(app);
   const gpu = await app.evaluate(
@@ -137,7 +137,7 @@ test("a stalled native decision capture releases the next preview and cleans up 
   assert.ok(gpu, "The fixture has its own GPU subprocess");
   try {
     await app.evaluate(
-      ({ app }, { root, gpu, modulePath }) => {
+      ({ app, nativeImage }, { root, gpu, modulePath }) => {
         const { decisionPreview } = process.getBuiltinModule("module").createRequire(modulePath)(
           modulePath,
         );
@@ -160,8 +160,18 @@ test("a stalled native decision capture releases the next preview and cleans up 
               throw new Error("Current display surface not available for capture");
             process.kill(gpu, "SIGSTOP");
             const copying = capturePage();
-            void render(root, "second.html").then((image) => {
-              state.second = image?.startsWith("data:image/png;base64,") ?? false;
+            void render(root, "second.md").then((image) => {
+              if (!image) {
+                state.second = false;
+                return;
+              }
+              const heading = nativeImage
+                .createFromDataURL(image)
+                .crop({ x: 120, y: 24, width: 320, height: 90 })
+                .toBitmap();
+              state.second = heading.some(
+                (channel, index) => index % 4 !== 3 && Math.abs(channel - heading[index % 4]) > 100,
+              );
             });
             try {
               return await copying;

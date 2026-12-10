@@ -167,25 +167,30 @@ options and answers as plain text.
 
 Previews bind to the posting checkout or repository. Main revalidates the
 current local checkout, runs the shared preview resolver and restricts the
-canonical preview root to that checkout. It loads the document in a sandboxed
-preview partition with network and JavaScript disabled and blocks navigation
-and popups. Main queues overlapping captures within a fixed bound. If the
-document finishes loading before Electron can copy its display surface, main
+canonical preview root to that checkout. Main re-encodes validated PNG, JPEG and
+WebP attachments directly as static PNG, preserving their natural dimensions
+up to 300,000 pixels. Main captures Markdown and HTML in a 1158 × 760 sandboxed
+window with network, JavaScript, navigation and popups disabled. Main queues
+overlapping requests within a fixed bound. If the document finishes loading
+before Electron can copy its display surface, main
 requests an offscreen paint. After each failed or empty copy it tries again on
 paint or after 100 ms, whichever comes first, within the same capture deadline.
 At the five-second deadline, main tears down the thumbnail window and removes
 its protocol handler so the next queued capture can run even if the native copy
 is still pending.
-The board receives a bounded PNG capture. If the full-resolution capture exceeds
-the byte limit, main tries a smaller PNG. Missing, unsupported or refused
-documents show Preview unavailable. The inline image cannot receive document input or use
-Board IPC.
+The board receives a PNG data URL bounded to 2 MiB. If a full-resolution
+document capture exceeds the byte limit, main tries a smaller PNG. Missing,
+unsupported or refused documents show Preview unavailable. The inline image
+cannot receive document input or use Board IPC.
 
-The image uses the available dialog width, with a height cap relative to the
-window. Activating it by click or keyboard opens a sandboxed preview tile in
-the requesting board. Main accepts only the decision's post and question index
-from the registered board frame and runs the same checkout and document
-validation used for the capture. The preview opens with network access off.
+The image displays at its natural size up to the dialog width. Activating it by
+click or keyboard opens a read-only full-size view. The full-size image can scroll
+when it exceeds the viewport. Escape closes the view and returns focus to the
+image button on the same question. The action beside the file name opens a
+sandboxed preview tile in the requesting board. Main accepts only the
+decision's post and question index from the registered board frame and runs the
+same checkout and document validation used for the capture. The preview opens
+with network access off.
 An existing tile can be reused when its native view opened the requested document,
 still shows that address and is bound to the same checkout directory. Reloads of
 that document keep the same tile through scroll capture and view replacement.

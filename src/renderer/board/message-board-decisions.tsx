@@ -88,6 +88,7 @@ function DecisionPreview({
   const [image, setImage] = useState<string | null>();
   const [openFailed, setOpenFailed] = useState(false);
   const openingRef = useRef(false);
+  const fullPreviewRef = useRef<HTMLDialogElement>(null);
   const { post, index } = row;
   useEffect(() => {
     let active = true;
@@ -104,15 +105,47 @@ function DecisionPreview({
     };
   }, [post, index, preview]);
   const path = row.question.preview?.path ?? "document";
-  const picture = image && <img src={image} alt={`Preview of ${path}`} />;
   return (
     <figure className="decision-preview">
-      {picture ? (
-        openPreview ? (
+      {image ? (
+        <>
           <button
             type="button"
             className="decision-preview-open"
             aria-label={`Open full-size preview of ${path}`}
+            onClick={() => fullPreviewRef.current?.showModal()}
+          >
+            <img src={image} alt={`Preview of ${path}`} />
+          </button>
+          <dialog
+            ref={fullPreviewRef}
+            className="decision-preview-full"
+            aria-label={`Full-size preview of ${path}`}
+            onCancel={(event) => {
+              event.stopPropagation();
+            }}
+          >
+            <button
+              type="button"
+              className="decision-preview-close"
+              aria-label="Close full-size preview"
+              onClick={() => fullPreviewRef.current?.close()}
+            >
+              ×
+            </button>
+            <img src={image} alt={`Preview of ${path}`} />
+          </dialog>
+        </>
+      ) : (
+        <div role="status">{image === null ? "Preview unavailable" : "Loading preview…"}</div>
+      )}
+      <figcaption>
+        {row.question.preview?.path}
+        {image && openPreview && (
+          <button
+            type="button"
+            className="decision-preview-tile"
+            aria-label={`Open preview tile for ${path}`}
             onClick={() => {
               if (openingRef.current) return;
               openingRef.current = true;
@@ -131,16 +164,10 @@ function DecisionPreview({
                 });
             }}
           >
-            {picture}
             <span aria-hidden="true">⤢</span>
           </button>
-        ) : (
-          picture
-        )
-      ) : (
-        <div role="status">{image === null ? "Preview unavailable" : "Loading preview…"}</div>
-      )}
-      <figcaption>{row.question.preview?.path}</figcaption>
+        )}
+      </figcaption>
       {openFailed && <p role="alert">Unable to open preview.</p>}
     </figure>
   );

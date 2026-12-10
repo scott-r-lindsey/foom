@@ -80,7 +80,9 @@ guard drops overlapping requests; close aborts pending review and revokes any la
 allows same-origin Markdown and HTML, plus supported raster images in the main frame.
 
 Markdown responses embed the source as inert JSON with every `<` escaped, then run
-one synchronous browser bundle inside the preview origin. markdown-it 15 disables
+one synchronous browser bundle inside the preview origin. Decision captures
+render the same Markdown to static HTML in main so the capture runs with
+JavaScript disabled. markdown-it 15 disables
 raw HTML and accepts only relative, HTTP(S) and mailto links; highlight.js 11 uses
 its common subset. A small core rule generates disabled task checkboxes. Mermaid
 remains escaped code. Relative document and raster image links navigate within the same tile;

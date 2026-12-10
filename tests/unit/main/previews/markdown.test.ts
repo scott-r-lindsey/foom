@@ -15,6 +15,14 @@ test("embeds arbitrary source as inert JSON without closing the script", () => {
   expect(document.querySelector("script[src]")?.getAttribute("src")).toBe("/__foom__/markdown.js");
 });
 
+test("renders a static decision document while keeping raw HTML inert", () => {
+  const source = "# Review this draft\n\n<script>window.__pwned = true</script>";
+  const document = new JSDOM(markdownPage(source, true)).window.document;
+  expect(document.querySelector("#content h1")?.textContent).toBe("Review this draft");
+  expect(document.querySelector("#content")?.textContent).toContain("<script>");
+  expect(document.scripts).toHaveLength(0);
+});
+
 test("serves only exact bundled preview assets and reserves their namespace", () => {
   const read = vi.spyOn(fs, "readFileSync").mockReturnValue(Buffer.from("bundle"));
   for (const name of ["markdown.js", "markdown.css", "geist.ttf", "geist-mono.ttf"]) {

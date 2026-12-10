@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { renderMarkdown } from "../../shared/preview-markdown";
 import { pathnameFor } from "./policy";
 
 const assets = new Map([
@@ -24,7 +25,12 @@ export function markdownAsset(
   };
 }
 
-export function markdownPage(source: string): string {
+const pageStart =
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Markdown preview</title><link rel="stylesheet" href="/__foom__/markdown.css"></head><body>';
+
+export function markdownPage(source: string, staticCapture = false): string {
+  if (staticCapture)
+    return `${pageStart}<main id="content">${renderMarkdown(source)}</main></body></html>`;
   const json = JSON.stringify(source).replace(/</g, "\\u003c");
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Markdown preview</title><link rel="stylesheet" href="/__foom__/markdown.css"></head><body><main id="content"></main><script id="source" type="application/json">${json}</script><script src="/__foom__/markdown.js"></script></body></html>`;
+  return `${pageStart}<main id="content"></main><script id="source" type="application/json">${json}</script><script src="/__foom__/markdown.js"></script></body></html>`;
 }

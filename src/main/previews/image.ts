@@ -48,12 +48,8 @@ export async function validImage(body: Buffer, type: string): Promise<boolean> {
 }
 
 /** All file bytes stay in a base64 image URL; none become HTML, CSS or selectors. */
-export function imagePage(body: Buffer, type: string, capture = false): string {
+export function imagePage(body: Buffer, type: string): string {
   const source = `data:${type};base64,${body.toString("base64")}`;
-  if (capture)
-    return `<!doctype html><html lang="en"><meta charset="utf-8"><title>Image preview</title><style>
-html,body{width:100%;height:100%;margin:0}img{display:block;width:100%;height:100%;object-fit:contain}
-</style><img alt="Preview image" decoding="sync" src="${source}"></html>`;
   // The fragment records the size mode in document history. Actual size pans
   // the document so the preview lifecycle can restore its usual scroll offsets.
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Image preview</title><style>

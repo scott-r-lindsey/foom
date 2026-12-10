@@ -47,7 +47,7 @@ export function createPartition(
   record: PreviewRecord,
   root: CanonicalRoot,
   watcher?: PreviewWatcher,
-  captureImage = false,
+  captureDocument = false,
 ) {
   const origin = `foom-preview://${record.id}`;
   const partition = session.fromPartition(`preview-${record.id}`, { cache: false });
@@ -71,8 +71,8 @@ export function createPartition(
     const asset = markdownAsset(request.url, origin);
     if (asset)
       return new Response(new Uint8Array(asset.body), { headers: responseHeaders(asset.type) });
-    // Main selects the document for each native generation. Its raster response
-    // is a page, while images embedded in other documents remain ordinary assets.
+    // Native tiles wrap raster entries in a viewer. Decision captures accept
+    // documents here and get raster entries directly from the resolver.
     const parsed = pathnameFor(request.url, origin);
     const isDocument = "pathname" in parsed && parsed.pathname === documentPath;
     const result = await readPreview(
@@ -87,10 +87,13 @@ export function createPartition(
       isDocument &&
       (IMAGE_ENTRY.test(parsed.pathname) || RASTER_TYPE.test(result.type))
     ) {
-      const valid = RASTER_TYPE.test(result.type) && (await validImage(result.body, result.type));
+      const valid =
+        !captureDocument &&
+        RASTER_TYPE.test(result.type) &&
+        (await validImage(result.body, result.type));
       return new Response(
         valid
-          ? imagePage(result.body, result.type, captureImage)
+          ? imagePage(result.body, result.type)
           : "Invalid or oversized image. PNG, JPEG and WebP only (16 MiB, 16 million pixels).",
         {
           status: valid ? 200 : 400,
@@ -103,7 +106,7 @@ export function createPartition(
       );
     }
     if (result.status === 200 && result.type.startsWith("text/markdown")) {
-      return new Response(markdownPage(result.body.toString("utf8")), {
+      return new Response(markdownPage(result.body.toString("utf8"), captureDocument), {
         headers: {
           ...result.headers,
           "content-type": "text/html; charset=utf-8",
