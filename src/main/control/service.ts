@@ -1,7 +1,7 @@
 import { roleGuidance } from "../../shared/control-guidance";
 import { boardPost, boardResolve } from "../../shared/message-board-validation";
 import type { BoardAnswerNotice, MessageBoard } from "./message-board";
-import { launchReasons } from "../../shared/launch-failure";
+import { launchReasons, launchRefusals } from "../../shared/launch-failure";
 import { remoteChildControl, remoteOrchestratorControl } from "./remote-control";
 import { removalReasons } from "../workspace/worktree-outcome";
 import { reserveRequest } from "./http-limits";
@@ -283,7 +283,7 @@ export class ControlService {
           worktree: locationId(actor.worktree),
           name: metadataName(basename(actor.worktree)),
           removalReasons,
-          launchReasons,
+          launchReasons: { ...launchReasons, ...launchRefusals },
           capabilities: this.capabilities(actor),
           tools: this.capabilities(actor).map((name) => ({
             name,

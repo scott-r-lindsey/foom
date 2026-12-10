@@ -160,7 +160,7 @@ export async function launchAgent(
                 (reviewerSession(row) || this.checkoutHolds.review(row.id)),
             ));
       if ((child || reviewer) && hasBypassArgument(request.agent, defaultArguments))
-        throw new ControlError("forbidden");
+        throw new ControlError("bypass_default", undefined, undefined, request.agent);
       const result = await this.agents.launch({
         ...request,
         ...extra,

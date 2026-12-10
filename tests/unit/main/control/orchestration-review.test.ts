@@ -1,4 +1,5 @@
 import type { ReviewSnapshot } from "../../../../src/main/control/review-loops.d";
+import { launchRefusals } from "../../../../src/shared/launch-failure";
 import { ControlError } from "../../../../src/shared/control-validation";
 import { describe, expect, it, vi } from "vitest";
 import { AUTHOR_REVIEW_BRIEF } from "../../../../src/main/control/review-loops";
@@ -10,51 +11,85 @@ import { join } from "node:path";
 import { ForgeTracking } from "../../../../src/main/control/forge-tracking";
 import type { ForgeWorktree } from "../../../../src/main/control/forge.d";
 
-it("refuses an explicit PR binding when the owned checkout is at a different commit, before spawning", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "review-binding-"));
-  const h = harness();
-  const tracker = new ForgeTracking(
-    directory,
-    () => Promise.resolve({ remote: "https://github.com/o/r", head: "b".repeat(40) }),
-    () => {},
-    () => ({
-      resolve: () =>
-        Promise.resolve({ branch: "actual-pr-branch", state: "OPEN", sameRepository: true }),
-      lookup: () =>
-        Promise.resolve({
-          number: 7,
-          headSha: "a".repeat(40),
-          state: "OPEN",
-          requiredChecks: "success",
-        }),
-    }),
-  );
-  h.host.forge.track.mockImplementation((tree: ForgeWorktree) => {
-    tracker.track(tree);
-  });
-  h.host.forge.bindPullRequest.mockImplementation((repository, path, number) =>
-    tracker.bindPullRequest(repository, path, number),
-  );
-  try {
-    const tree = await h.mutate("create_worktree", { branch: "unrelated-scratch-branch" });
-    await expect(
-      h.mutate("launch", {
-        worktreeId: tree.resultId,
-        agent: "claude",
-        pullRequest: 7,
-        review: {},
+it.each([false, true])(
+  "refuses a PR binding at a different commit before spawning (inherited=%s)",
+  async (inherited) => {
+    const directory = await mkdtemp(join(tmpdir(), "review-binding-"));
+    const h = harness();
+    let head = "a".repeat(40);
+    const tracker = new ForgeTracking(
+      directory,
+      () => Promise.resolve({ remote: "https://github.com/o/r", head }),
+      () => {},
+      () => ({
+        resolve: () =>
+          Promise.resolve({ branch: "actual-pr-branch", state: "OPEN", sameRepository: true }),
+        lookup: () =>
+          Promise.resolve({
+            number: 7,
+            headSha: "a".repeat(40),
+            state: "OPEN",
+            requiredChecks: "success",
+          }),
       }),
-    ).rejects.toThrow("pr_binding_unresolved");
-    expect(h.host.launch).not.toHaveBeenCalled();
-    expect(h.orchestration.ownedWorktrees("parent")[0]?.state).toBe("unused");
-  } finally {
-    h.orchestration.disposeUnreadChildren();
-    await tracker.close();
-    await rm(directory, { recursive: true, force: true });
-  }
-});
+    );
+    h.host.forge.track.mockImplementation((tree: ForgeWorktree) => {
+      tracker.track(tree);
+    });
+    h.host.forge.bindPullRequest.mockImplementation((repository, path, number) =>
+      tracker.bindPullRequest(repository, path, number),
+    );
+    try {
+      const tree = await h.mutate("create_worktree", { branch: "unrelated-scratch-branch" });
+      const binding = { pullRequest: 7, review: {} };
+      if (inherited) {
+        const first = await h.mutate("launch", { worktreeId: tree.resultId, ...binding });
+        const id = first.resultId ?? "";
+        h.exit(id);
+        h.orchestration.removed(id);
+        h.rows.delete(id);
+        h.host.launch.mockClear();
+      }
+      head = "b".repeat(40);
+      const idempotencyKey = "mismatched-head";
+      await expect(
+        h.mutate("launch", {
+          worktreeId: tree.resultId,
+          idempotencyKey,
+          ...(!inherited ? binding : {}),
+        }),
+      ).rejects.toMatchObject({ code: "pr_head_mismatch" });
+      expect(h.host.launch).not.toHaveBeenCalled();
+      expect(h.orchestration.ownedWorktrees("parent")[0]?.state).toBe(
+        inherited ? "used" : "unused",
+      );
+      await expect(h.call("operation_status", { idempotencyKey })).resolves.toMatchObject({
+        status: "failed",
+        reason: "pr_head_mismatch",
+        detail: launchRefusals.pr_head_mismatch,
+      });
+    } finally {
+      h.orchestration.disposeUnreadChildren();
+      await tracker.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
-it("refuses a one-shot reviewer when HEAD changes after snapshot but before the spawn callback", async () => {
+it.each([
+  ["PR head stays", { number: 7, headSha: "a".repeat(40), state: "OPEN" }, "pr_head_mismatch"],
+  [
+    "PR head advances with checkout",
+    { number: 7, headSha: "b".repeat(40), state: "OPEN" },
+    "pr_binding_unresolved",
+  ],
+  ["PR closes", { number: 7, headSha: "a".repeat(40), state: "CLOSED" }, "pr_binding_unresolved"],
+  [
+    "PR binding changes",
+    { number: 8, headSha: "a".repeat(40), state: "OPEN" },
+    "pr_binding_unresolved",
+  ],
+] as const)("refuses one-shot snapshot drift when %s", async (_label, observed, reason) => {
   const original = { head: "a".repeat(40), digest: "original" };
   let checkout = original;
   const snapshot = vi.fn(() => Promise.resolve({ ...checkout }));
@@ -69,6 +104,7 @@ it("refuses a one-shot reviewer when HEAD changes after snapshot but before the 
   h.host.launch.mockImplementationOnce(
     async (_parent, _repo, _tree, _identity, _agent, _prompt, step) => {
       checkout = { head: "b".repeat(40), digest: "changed" };
+      h.host.forge.read.mockReturnValue({ ...observed, requiredChecks: "success" });
       await step?.validateSnapshot?.();
       step?.validate();
       spawnedAt = checkout.head;
@@ -76,7 +112,7 @@ it("refuses a one-shot reviewer when HEAD changes after snapshot but before the 
     },
   );
   try {
-    await expect(h.mutate("review", { pullRequest: 7 })).rejects.toThrow("pr_binding_unresolved");
+    await expect(h.mutate("review", { pullRequest: 7 })).rejects.toThrow(reason);
     expect(spawnedAt).toBeUndefined();
     expect(snapshot).toHaveBeenCalledTimes(2);
     expect(h.host.launch.mock.calls[0]?.[6]?.snapshot).toEqual(original);
@@ -85,11 +121,11 @@ it("refuses a one-shot reviewer when HEAD changes after snapshot but before the 
   }
 });
 
-function fixture() {
+function fixture(bypassDefaults = () => false) {
   const snapshot = vi.fn<() => Promise<ReviewSnapshot>>(() =>
     Promise.resolve({ head: "head", digest: "initial" }),
   );
-  const h = harness({ reviewSnapshot: snapshot });
+  const h = harness({ reviewSnapshot: snapshot, bypassDefaults });
   h.host.forge.read.mockReturnValue({
     number: 7,
     headSha: "head",
@@ -419,6 +455,65 @@ describe("orchestration review authority and reservations", () => {
     h.orchestration.stopReviews("unknown");
     h.orchestration.disposeUnreadChildren();
   });
+});
+
+it("escalates a review loop when the reviewer has bypass defaults", async () => {
+  let bypass = false;
+  const h = fixture(() => bypass);
+  try {
+    const author = await h.launch();
+    bypass = true;
+    h.report(author);
+    h.exit(author);
+    await h.sync();
+    expect(h.host.launch).toHaveBeenCalledTimes(1);
+    expect(h.orchestration.reviews.view(author)).toMatchObject({
+      phase: "escalated",
+      reason: "bypass_default",
+    });
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
+});
+
+it("records a failed review launch when defaults change during provider preparation", async () => {
+  let bypass = false;
+  const h = fixture(() => bypass);
+  try {
+    const author = await h.launch();
+    let spawned = false;
+    h.host.launch.mockImplementationOnce((...args) => {
+      bypass = true;
+      args[6]?.validate();
+      spawned = true;
+      return Promise.resolve("unexpected-reviewer");
+    });
+    h.report(author);
+    h.exit(author);
+    await h.sync();
+    expect(h.host.launch).toHaveBeenCalledTimes(2);
+    expect(spawned).toBe(false);
+    const intent = h.persist.mock.calls.find(
+      ([{ operation }]) =>
+        operation.action === "launch" &&
+        operation.targetId === author &&
+        operation.status === "running",
+    )?.[0].operation;
+    expect(intent).toBeDefined();
+    await expect(
+      h.call("operation_status", { operationId: intent?.operationId }),
+    ).resolves.toMatchObject({
+      status: "failed",
+      reason: "bypass_default",
+      resultId: null,
+    });
+    expect(h.orchestration.reviews.view(author)).toMatchObject({
+      phase: "escalated",
+      reason: "bypass_default",
+    });
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
 });
 
 it("rechecks the live grant at the final spawn boundary even if ownership metadata remains", async () => {
@@ -918,9 +1013,13 @@ it.each(["moved-head", "snapshot-unavailable", "late-head", "failed-spawn"])(
         },
       );
     if (mode === "failed-spawn") h.host.launch.mockRejectedValueOnce(new Error("failed spawn"));
-    if (mode === "moved-head" || mode === "late-head")
-      await expect(h.mutate("review", { pullRequest: 7 })).rejects.toThrow("pr_binding_unresolved");
-    else await expect(h.mutate("review", { pullRequest: 7 })).rejects.toThrow("unavailable");
+    await expect(h.mutate("review", { pullRequest: 7 })).rejects.toThrow(
+      mode === "moved-head"
+        ? "pr_head_mismatch"
+        : mode === "late-head"
+          ? "pr_binding_unresolved"
+          : "unavailable",
+    );
     if (mode === "moved-head" || mode === "snapshot-unavailable")
       expect(h.host.launch).not.toHaveBeenCalled();
     h.orchestration.disposeUnreadChildren();

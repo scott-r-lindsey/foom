@@ -33,6 +33,11 @@ describe("review presentation and safe restore", () => {
     );
     expect(reviewLabel({ ...state, phase: "escalated" })).toBe("Escalated: stopped");
   });
+  it("shows recovery guidance for a review launch refused by bypass defaults", () => {
+    const escalated = { ...state, phase: "escalated", reason: "bypass_default" } as const;
+    expect(isReviewState(escalated)).toBe(true);
+    expect(reviewLabel(escalated)).toContain("Remove it, or use a permission level.");
+  });
   it("validates bounded saved metadata and never automatically restarts a loop participant", () => {
     expect(isReviewState(state)).toBe(true);
     expect(isReviewState({ ...state, lastVerdict: { verdict: "clean" } })).toBe(true);

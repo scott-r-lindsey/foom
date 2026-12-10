@@ -325,8 +325,9 @@ The owning parent's `launch` may reuse its worktree after every prior session
 there exited and closed, rechecking the empty checkout at the spawn boundary.
 PR numbers and review options persist with owned-worktree metadata and are
 inherited on continuation. Failed launches preserve the previous budget state.
-Explicit `launch.pullRequest` resolves before spawn; `pr_binding_unresolved`
-is a specific refusal, never a delayed “checks not green” escalation. Forge
+Explicit `launch.pullRequest` resolves before spawn. Failed resolution returns
+`pr_binding_unresolved` and a known checkout HEAD mismatch returns
+`pr_head_mismatch`. Forge
 tracking retains actual checkout identity/branch separately from the validated
 PR head branch. Existing head, check, capacity and cancellation gates remain.
 New tasks may launch before creating their first PR and bind on first completion.

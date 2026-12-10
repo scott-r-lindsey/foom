@@ -111,12 +111,12 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
       if (!remoteControlResult(result)) throw new ControlError("capacity");
       return result;
     } catch (error) {
-      return {
-        type: "orchestrator-error",
-        ...controlErrorBody(
-          error instanceof ControlError ? error : new ControlError("unavailable"),
-        ),
-      };
+      // Existing remote daemons accept the code but validate a fixed set of detail fields.
+      const body = controlErrorBody(
+        error instanceof ControlError ? error : new ControlError("unavailable"),
+      );
+      delete body.agent;
+      return { type: "orchestrator-error", ...body };
     } finally {
       if (release) {
         waitSignal?.removeEventListener("abort", release);

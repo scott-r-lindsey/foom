@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { readDiscovery } from "../node-common/private-files";
 import {
   CONTROL_ERROR_DETAILS_HEADER,
+  CONTROL_LAUNCH_REFUSALS_HEADER,
   controlErrorDetailFields,
   readControlErrorDetails,
 } from "../shared/control-errors";
@@ -72,6 +73,7 @@ export function exchange(
         headers: {
           "content-type": "application/json",
           [CONTROL_ERROR_DETAILS_HEADER]: "1",
+          [CONTROL_LAUNCH_REFUSALS_HEADER]: "1",
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
       },
@@ -157,6 +159,8 @@ function serverError(value: Record<string, unknown>): ControlError {
     "forbidden",
     "no_parent",
     "remote_review_unsupported",
+    "bypass_default",
+    "pr_head_mismatch",
     "pr_binding_unresolved",
     "review_worktree_changed",
     "pr_not_open",
@@ -169,7 +173,7 @@ function serverError(value: Record<string, unknown>): ControlError {
   ] as const;
   const code = codes.find((known) => known === value["error"]) ?? "unavailable";
   const details = readControlErrorDetails({ ...value, error: code });
-  return new ControlError(code, details.reason, details.reviewRound);
+  return new ControlError(code, details.reason, details.reviewRound, details.agent);
 }
 
 /** A mutation may have reached main; never present a transport failure as a refusal. */

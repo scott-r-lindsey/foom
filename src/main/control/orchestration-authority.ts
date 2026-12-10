@@ -23,7 +23,7 @@ import { locationId, metadataName, SessionMetadata } from "./metadata";
 import type { Operations } from "./operations";
 import type { Operation, Principal } from "./types";
 import { ControlError } from "../../shared/control-validation";
-import { LaunchFailure } from "../../shared/launch-failure";
+import { isLaunchRefusal, LaunchFailure } from "../../shared/launch-failure";
 import type { Child, Parent, ParentIdentity, OrchestrationHost } from "./orchestration.d";
 import { WORKTREE_LIMIT } from "./orchestration-limits";
 
@@ -1150,7 +1150,9 @@ export class OrchestrationAuthority {
         ? code === "not_found"
           ? "not_owned"
           : "busy"
-        : "refused";
+        : operation.action === "launch" && isLaunchRefusal(code)
+          ? code
+          : "refused";
     const record = await operations.finish(actor, operation.operationId, "failed", reason);
     this.note(parent, this.entry(record, label));
     throw error;
