@@ -95,8 +95,9 @@ Reminders are transient and restart with new observations after an app restart.
 
 The parent pulls a report with `read_handoff` or `foom read-handoff ID [--seq N]`.
 That MCP tool is listed only to orchestrators; the CLI remains available after
-elevation when a client has cached its original tool list. `wait_for` wakes on a
-new report and returns only its sequence and status. Foom never types reports
+elevation when a client has cached its original tool list. Revision waits return
+while a covered report is unread. Session metadata includes its sequence, status
+and unread flag, and `sessions` lists the IDs with unread reports for the owner. Foom never types reports
 into a terminal, changes the child's light based on a report, or treats reports as
 instructions. Take over, revoke/transfer and parent exit end access. Reports
 persist with the child until its row closes; restored ownership restores access.
@@ -262,7 +263,8 @@ are untrusted data; Foom only quotes bounded structured findings inside its fixe
 resume brief. It never types loop prompts into a running terminal.
 
 Settings → General **Close finished agents** is on by default. Exited reviewers
-close after their verdict is accepted. Exited authors and other children close
+close after their verdict is accepted and their parent has read the handoff.
+Exited authors and other children close
 when their PR is merged or closed, once an author's review loop is clean or ended.
 A session that needs you, has unread attention, or was taken over stays open.
 Children without a PR stay open unless they are accepted reviewers. Closing
@@ -271,6 +273,9 @@ branch and author's review state remain. Turn the setting off to retain them.
 
 For an explicit review or an implicit review that reaches a round, unread review
 attention keeps the author open and the final participant keeps the review record.
+An accepted reviewer with an unread handoff also keeps the author open if the PR
+merges or closes. Once eligible, the reviewer closes first and leaves the record
+with the author.
 If an implicit review stops or escalates before round one, the author can close
 automatically after its PR merges or closes. PR-based
 closes wait for the existing exit status refresh to finish, so a stale closed-PR

@@ -96,7 +96,7 @@ export class ControlService {
     this.metadata = new SessionMetadata(
       source,
       (row) => this.orchestration?.pullRequest?.(row),
-      (row) => this.orchestration?.handoffMetadata?.(row),
+      (row, actor) => this.orchestration?.handoffMetadata?.(row, actor),
       (row) => this.orchestration?.reviewMetadata?.(row) ?? row.review,
       (row, actor) => this.orchestration?.canReadReview?.(actor, row.id) ?? false,
     );
@@ -299,7 +299,7 @@ export class ControlService {
                   attentionWait:
                     "foom wait-for --attention [--cursor CURSOR] [--board-after EVENT] [--timeout SECONDS]",
                   longWait:
-                    "foom wait-for [ID...] --until-event [--after JSON_ID_TO_EVENT] [--timeout SECONDS]",
+                    "foom wait-for [ID...] --until-event [--until handoff|attention] [--after JSON_ID_TO_EVENT] [--timeout SECONDS]",
                 }
               : {}),
           })),
@@ -551,7 +551,6 @@ export class ControlService {
           if (!this.dispatcher?.canReport(actor)) throw new ControlError("no_parent");
         });
       }
-      const attention = method === "wait_for" && params["mode"] === "attention";
       const result = await this.orchestration.call(
         actor,
         method,
@@ -561,10 +560,10 @@ export class ControlService {
           this.assertActive(actor);
         },
         signal,
-        attention ? () => this.refused(actor, method, "succeeded", null) : undefined,
+        method === "wait_for" ? () => this.refused(actor, method, "succeeded", null) : undefined,
       );
       this.assertActive(actor);
-      if (method === "tail" || (method === "wait_for" && !attention))
+      if (method === "tail")
         await this.refused(
           actor,
           method,

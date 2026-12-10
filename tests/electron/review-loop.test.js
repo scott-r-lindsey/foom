@@ -1180,6 +1180,7 @@ esac
           round: 1,
           findingsCount: 1,
         });
+        await call("read_handoff", { id: firstReviewer.id });
         await expect
           .poll(async () =>
             (await call("sessions")).sessions.some((child) => child.id === firstReviewer.id),
@@ -1209,7 +1210,10 @@ esac
       const review = await state();
       assert.equal(review.running, false);
       assert.equal(review.roundsRemaining, 0);
-      await expect(page.locator('.session-robot-mark[data-kind="review"]')).toHaveCount(0);
+      const reviewer = (await call("sessions")).sessions.find(
+        (child) => child.id !== authorId && child.review?.authorId === authorId,
+      );
+      assert.ok(reviewer);
       // A repeated true setting is a no-op. Disable board observations first so
       // re-enabling after the fake merge requests a read even when the reviewer's
       // exit-triggered read already observed OPEN (settled polling takes 2 min).
@@ -1230,6 +1234,15 @@ esac
         })
         .toBe("MERGED");
       await expect(row).toBeVisible();
+      assert.ok((await call("sessions")).unreadHandoffs.includes(reviewer.id));
+      const reviewerHandoff = await call("read_handoff", { id: reviewer.id });
+      assert.equal(reviewerHandoff.reviewVerdict.status, "accepted");
+      await expect
+        .poll(async () =>
+          (await call("sessions")).sessions.some((child) => child.id === reviewer.id),
+        )
+        .toBe(false);
+      await expect(page.locator('.session-robot-mark[data-kind="review"]')).toHaveCount(0);
       assert.equal((await state()).phase, "clean");
       await call("read_handoff", { id: authorId });
       await expect(row).toBeVisible();
@@ -1274,6 +1287,25 @@ esac
       // Sidebar rows hide at Close start. Use control state to observe both
       // reviewer removals before the explicit author Close takes the lease.
       phase("wait for automatic reviewer closure");
+      const beforeClose = await call("sessions");
+      const reviewers = beforeClose.sessions.filter(
+        (child) => child.id !== authorId && child.review?.authorId === authorId,
+      );
+      assert.equal(reviewers.length, 2);
+      for (const reviewer of reviewers) {
+        assert.equal(reviewer.state, "exited");
+        assert.ok(beforeClose.unreadHandoffs.includes(reviewer.id));
+        const pending = await call("wait_for", {
+          ids: [reviewer.id],
+          until: "handoff",
+          timeoutMs: 0,
+        });
+        assert.deepEqual(pending.changed, [reviewer.id]);
+        assert.equal(
+          (await call("read_handoff", { id: reviewer.id })).reviewVerdict.status,
+          "accepted",
+        );
+      }
       await expect
         .poll(async () =>
           (await call("sessions")).sessions.some(
@@ -1281,6 +1313,11 @@ esac
           ),
         )
         .toBe(false);
+      for (const reviewer of reviewers)
+        assert.equal(
+          (await call("read_handoff", { id: reviewer.id })).reviewVerdict.status,
+          "accepted",
+        );
       const closed = await call("close", { id: authorId, idempotencyKey: "close-author" });
       assert.equal(closed.status, "succeeded", JSON.stringify(closed));
       await expect.poll(story).toContain("close");

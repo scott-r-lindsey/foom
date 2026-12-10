@@ -42,6 +42,16 @@ it("restores running parents and owned children with new launches and retains hi
       conversationId: "child-conversation",
       running: true,
       parentId: "parent",
+      handoffs: [
+        {
+          seq: 1,
+          status: "done",
+          summary: "Already read",
+          links: [],
+          timestamp: "2026-10-15T00:00:00.000Z",
+        },
+      ],
+      readHandoff: 1,
     },
     {
       id: "taken",
@@ -109,6 +119,22 @@ it("restores running parents and owned children with new launches and retains hi
     () => 1000,
   );
   const actor = { ...principal(), generation: "fresh-generation" };
+  expect(workspace.orchestration.handoffReadCursor("parent", "child")).toBe(1);
+  const restored = await workspace.orchestration.call(
+    actor,
+    "wait_for",
+    { until: "handoff", timeoutMs: 0 },
+    operations,
+  );
+  expect(restored).toMatchObject({
+    sessions: [{ handoff: { seq: 1, status: "done", unread: false } }],
+    timedOut: true,
+  });
+  await workspace.orchestration.call(actor, "read_handoff", { id: "child" }, operations);
+  expect(save.mock.calls.at(-1)?.[0].find((entry) => entry.id === "child")).toMatchObject({
+    parentId: "parent",
+    readHandoff: 1,
+  });
   await workspace.orchestration.call(
     actor,
     "stop",
@@ -123,6 +149,9 @@ it("restores running parents and owned children with new launches and retains hi
   await workspace.prepareQuit();
   expect(save.mock.calls.at(-1)?.[0].find((entry) => entry.id === "child")).not.toHaveProperty(
     "parentId",
+  );
+  expect(save.mock.calls.at(-1)?.[0].find((entry) => entry.id === "child")).not.toHaveProperty(
+    "readHandoff",
   );
   const before = save.mock.calls.length;
   await workspace.exited("parent", 0);

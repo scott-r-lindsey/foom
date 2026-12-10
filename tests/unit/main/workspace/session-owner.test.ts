@@ -52,6 +52,7 @@ function fixture(entries: StoredSession[] = []) {
       Promise.resolve(true),
     ),
     restoreHistory: vi.fn(),
+    handoffReadCursor: vi.fn(() => undefined),
     restoreWorktrees: vi.fn(async () => {}),
   };
   const deps: SessionOwnerDependencies = {
@@ -729,7 +730,7 @@ it("forgets locally after a durable write, rejects late discovery and permits hu
   await f.owner.restartSaved();
   expect(f.rows.size).toBe(0);
   expect(f.deps.launch).not.toHaveBeenCalled();
-  expect(f.store.save).toHaveBeenLastCalledWith([]);
+  expect(f.store.save.mock.lastCall?.[0]).toEqual([]);
   const recovered = fixture();
   recovered.deps.discover = () => Promise.resolve([{ ...remote, recovered: true }]);
   await recovered.owner.restore();
@@ -807,7 +808,7 @@ it.each(["during-save", "after-save"])(
       await forgetting;
     }
     expect(f.rows.has(remote.id)).toBe(false);
-    expect(f.store.save).toHaveBeenLastCalledWith([]);
+    expect(f.store.save.mock.lastCall?.[0]).toEqual([]);
   },
 );
 
@@ -836,7 +837,7 @@ it("refuses Forget while an earlier reattach is pending and keeps its eventual l
     await restoring;
   }
   expect(f.rows.get(remote.id)).toMatchObject({ dormant: false, exited: false });
-  expect(f.store.save).toHaveBeenLastCalledWith([
+  expect(f.store.save.mock.lastCall?.[0]).toEqual([
     expect.objectContaining({ id: remote.id, running: true }),
   ]);
 });
@@ -862,7 +863,7 @@ it("aborts Forget and repairs its saved record when the dormant row becomes live
   write.resolve(undefined);
   await expect(forgetting).rejects.toThrow("session-busy");
   expect(f.rows.get(remote.id)).toBe(current);
-  expect(f.store.save).toHaveBeenLastCalledWith([
+  expect(f.store.save.mock.lastCall?.[0]).toEqual([
     expect.objectContaining({ id: remote.id, running: true }),
   ]);
 });
@@ -882,7 +883,7 @@ it("restores private review leases before rows and persists them without exposin
   expect(restore).toHaveBeenCalledWith(expect.objectContaining({ sharedReview: baseline }));
   expect(h.rows.get("reviewer")).not.toHaveProperty("sharedReview");
   await h.owner.save();
-  expect(h.store.save).toHaveBeenLastCalledWith([
+  expect(h.store.save.mock.lastCall?.[0]).toEqual([
     expect.objectContaining({ sharedReview: baseline }),
   ]);
   await h.owner.restartSaved();

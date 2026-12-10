@@ -50,8 +50,9 @@ foom close ID --idempotency-key KEY
 foom remove-worktree WORKTREE_ID --idempotency-key KEY
 foom read-handoff ID [--seq N]
 foom tail ID [--lines 1-40]
-foom wait-for ID... [--after '{"ID":"REVISION"}'] [--timeout-ms 0-30000]
+foom wait-for [ID...] [--after '{"ID":"REVISION"}'] [--timeout-ms 0-30000]
 foom wait-for [ID...] --until-event [--after '{"ID":"EVENT"}'] [--timeout SECONDS]
+foom wait-for [ID...] --until handoff|attention [--after '{"ID":"EVENT"}'] [--timeout SECONDS]
 foom wait-for --attention [--cursor CURSOR] [--board-after EVENT] [--timeout SECONDS]
 ```
 
@@ -75,8 +76,9 @@ The optional `--review` flag is valid only with `--pull-request`; it creates a
 detached review checkout without a branch, including while the author branch is
 in use. `tail` retains secret
 redaction, the 40-line/16 KiB cap and one request per child per second; `wait-for`
-accepts one to the configured child limit of distinct IDs and waits at most 30 seconds. The console gives
-that wait a 35-second transport deadline.
+accepts up to the configured child limit of distinct explicit IDs. Omit them to
+follow all owned children and reviewers as they launch and close. The short wait
+is bounded to 30 seconds, with a 35-second transport deadline.
 
 Local and registered-host orchestrators can use `foom wait-for --attention --json`. It calls
 `wait_for` with `mode: "attention"` and dynamically follows all owned children
@@ -93,8 +95,10 @@ as `attentionWait`. See [the event contract](control-mutations.md#attention-wait
 lifecycle state, handoff, PR state or required-check conclusion to change. Terminal
 output and input alone never end it; a session `revision` also moves with output,
 so long waits compare a separate `event` cursor that each returned session carries.
-Without IDs it snapshots the caller's currently owned children; the local board is watched even with no children, and children launched later are not added to that wait.
-Without `--after`, it captures current cursors and waits for the next change;
+Without IDs it follows all owned children and reviewers, including new launches,
+and watches the local board even with no children. A covered unread handoff
+returns immediately. Without `--after`, it captures current cursors before
+waiting for the next change;
 `--after` takes the `event` values from a previous long-wait result, or session
 `revision` values. A revision that is still current adopts the current cursor; any
 other value has already changed and returns immediately. The same owned-child
@@ -105,7 +109,15 @@ integer deadline (0–2147483 seconds); `--timeout-ms` is also accepted with thi
 envelope. Success exits 0; timeout exits 5. Role revocation returns an error.
 The `whoami` tool entry advertises this form as `longWait`. The CLI sends
 `wait_for` with `untilEvent: true` and optional `ids`, `after` and `timeoutMs` over
-the versioned HTTP endpoint; MCP continues to reject that extra parameter.
+the versioned HTTP endpoint. MCP continues to reject `untilEvent`.
+`--until handoff` waits only for unread handoffs. `--until attention` also
+responds to child blockers, review escalations and authors waiting for the
+orchestrator. Each flag implies `--until-event` and can also be combined with it.
+Pass `until: "handoff"` or `until: "attention"` through MCP for the same
+filter with a bounded wait, defaulting to 25 seconds. On registered hosts, the
+same `foom wait-for --until handoff|attention --timeout SECONDS --json`
+fallback follows all owned children. The timeout is bounded to 30 seconds and
+defaults to 25 seconds. Set explicit IDs or per-child cursors through MCP.
 A disconnected console releases its subscription. Main shares metadata change
 notifications and one optional deadline scheduler across subscribers; a waiter
 owns no polling loop, terminal attachment or per-wait timer. The MCP `wait_for`

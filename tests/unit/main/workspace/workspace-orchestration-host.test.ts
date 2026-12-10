@@ -36,7 +36,7 @@ function hostFixture() {
     persist: vi.fn(),
     refresh: vi.fn(),
     scanAgents: vi.fn(),
-    sessions: { isRestoring: vi.fn(), save: vi.fn() },
+    sessions: { isRestoring: vi.fn(), save: vi.fn(), saveHandoffRead: vi.fn() },
     showNewChildren: true,
     sidebarCommand: vi.fn(),
     snapshot: () => ({ repositories: [], terminals: [] }),

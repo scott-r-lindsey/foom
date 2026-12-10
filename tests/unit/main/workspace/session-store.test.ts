@@ -286,8 +286,14 @@ test("retains bounded child handoffs across restart and deletes them with the ro
       timestamp: "2026-10-15T00:00:00.000Z",
     },
   ];
-  await store.save(readSessions([{ ...record, parentId: "parent", handoffs }]));
-  expect((await store.load())[0]?.handoffs).toEqual(handoffs);
+  const entry = { ...record, parentId: "parent", handoffs };
+  await store.save(readSessions([{ ...entry, readHandoff: 6 }]));
+  expect((await store.load())[0]).toMatchObject({ handoffs, readHandoff: 6 });
+  for (const readHandoff of [null, "6", -1, 0, 6.5, 8])
+    expect(() => readSessions([{ ...entry, readHandoff }])).toThrow("Invalid handoff read cursor");
+  expect(() => readSessions([{ ...entry, parentId: undefined, readHandoff: 7 }])).toThrow(
+    "Invalid handoff read cursor",
+  );
   await store.save([]);
   expect(await store.load()).toEqual([]);
   expect(() =>
@@ -304,6 +310,49 @@ test("persists requested selections as validated metadata", async () => {
     "invalid_request",
   );
   expect(() => readSessions([{ ...record, selection: { args: [] } }])).toThrow("invalid_request");
+});
+
+test("publishes cursor and disk data together after validation, including queued snapshots", async () => {
+  const { store } = await setup();
+  const entries = readSessions([
+    {
+      ...record,
+      parentId: "parent",
+      handoffs: [
+        {
+          seq: 1,
+          status: "done",
+          summary: "Finished",
+          links: [],
+          timestamp: new Date(0).toISOString(),
+        },
+      ],
+    },
+  ]);
+  const id = entries[0]?.id ?? "";
+  await store.save(entries);
+  let cursor: number | undefined;
+  let valid = true;
+  const read = {
+    id,
+    parentId: "parent",
+    seq: 1,
+    validate() {
+      if (!valid) throw new Error("Ownership ended");
+    },
+    commit() {
+      cursor = 1;
+    },
+  };
+  const refused = store.save(entries, read);
+  valid = false;
+  await expect(refused).rejects.toThrow("Ownership ended");
+  expect(cursor).toBeUndefined();
+  expect((await store.load())[0]?.readHandoff).toBeUndefined();
+  valid = true;
+  await Promise.all([store.save(entries, read), store.save(entries, undefined, () => cursor)]);
+  expect(cursor).toBe(1);
+  expect((await store.load())[0]?.readHandoff).toBe(1);
 });
 
 test("persists actual placement independently of startup mappings and rejects malformed aliases", async () => {

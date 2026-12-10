@@ -26,6 +26,7 @@ export class FinishedChildCloser {
       "keepsStateAfterClose" | "verdictRecorded" | "unread"
     >,
     private readonly reviewMetadata: (row: WorkspaceTerminal) => ReviewState | undefined,
+    private readonly unreadHandoff: (actor: Principal, id: string) => boolean = () => false,
   ) {}
 
   observeExit(id: string): void {
@@ -58,8 +59,14 @@ export class FinishedChildCloser {
     if (actor.role === "orchestrator") this.automation.set(actor.terminalId, { actor, operations });
   }
 
-  private finishedChild(owned: AuthorizedChild, id: string, allowClosing = false) {
-    const row = this.host.terminals().find((entry) => entry.id === id);
+  private finishedChild(
+    actor: Principal,
+    owned: AuthorizedChild,
+    id: string,
+    allowClosing = false,
+  ) {
+    const rows = this.host.terminals();
+    const row = rows.find((entry) => entry.id === id);
     const review = row && this.reviewMetadata(row);
     // An abandoned default that never reached a review round has no reviewer evidence to retain.
     const endedBeforeReview =
@@ -78,11 +85,21 @@ export class FinishedChildCloser {
       row.state?.state !== "needs_input" &&
       row.execution?.phase !== "blocked" &&
       (!review || endedBeforeReview || this.reviews.keepsStateAfterClose(id, this.closing)) &&
+      (!(row.reviewer || (review && review.authorId !== id)) || !this.unreadHandoff(actor, id)) &&
       (review && review.authorId !== id
         ? this.reviews.verdictRecorded(id)
         : (!review || review.phase === "clean" || review.phase === "escalated") &&
           (endedBeforeReview || this.reviews.unread(id) === undefined) &&
           after !== undefined &&
+          (!review ||
+            !rows.some(
+              (other) =>
+                other.id !== id &&
+                other.exited &&
+                this.reviews.verdictRecorded(other.id) &&
+                this.reviewMetadata(other)?.authorId === id &&
+                this.unreadHandoff(actor, other.id),
+            )) &&
           ["MERGED", "CLOSED"].includes(this.finishedPullRequest(row, after)?.state ?? ""))
       ? row
       : undefined;
@@ -106,7 +123,14 @@ export class FinishedChildCloser {
   sync(): void {
     // Rebuild interest from live eligibility, retiring revoked/resumed/removed sessions.
     this.clearObservationWaits();
-    for (const { parentId, id } of this.authority.children()) {
+    // Reserve eligible reviewers first so the author can carry the remaining review record.
+    const children = this.authority
+      .children()
+      .sort(
+        (a, b) =>
+          Number(this.reviews.verdictRecorded(b.id)) - Number(this.reviews.verdictRecorded(a.id)),
+      );
+    for (const { parentId, id } of children) {
       const run = parentId === null ? undefined : this.automation.get(parentId);
       if (!run || this.closing.has(id)) continue;
       let owned: AuthorizedChild;
@@ -115,7 +139,7 @@ export class FinishedChildCloser {
       } catch {
         continue;
       }
-      const row = this.finishedChild(owned, id);
+      const row = this.finishedChild(run.actor, owned, id);
       if (!row) continue;
       const { worktree } = row;
       this.closing.add(id);
@@ -144,7 +168,7 @@ export class FinishedChildCloser {
         id,
       );
       operations.lookup(actor, { operationId: operation.operationId });
-      if (!owned.valid() || this.finishedChild(owned, id)?.worktree !== worktree) {
+      if (!owned.valid() || this.finishedChild(actor, owned, id)?.worktree !== worktree) {
         const record = await operations.finish(
           actor,
           operation.operationId,
@@ -160,7 +184,7 @@ export class FinishedChildCloser {
       const closed = await this.host.close(
         id,
         () => {
-          if (!owned.valid() || this.finishedChild(owned, id, true)?.worktree !== worktree)
+          if (!owned.valid() || this.finishedChild(actor, owned, id, true)?.worktree !== worktree)
             throw new Error("Child close eligibility changed");
         },
         scope.signal,

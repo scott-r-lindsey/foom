@@ -13,7 +13,8 @@ export interface ChildObservation {
 interface Entry {
   observation: ChildObservation;
   reportTurn: number | undefined;
-  unreadAt: number | undefined;
+  handoffAt: number | undefined;
+  otherAt: number | undefined;
 }
 
 function scheduleTimeout(callback: () => void, delay: number): () => void {
@@ -58,7 +59,8 @@ export class UnreadChildEvents {
             execution: undefined,
           },
           reportTurn: undefined,
-          unreadAt: undefined,
+          handoffAt: undefined,
+          otherAt: undefined,
         };
         this.entries.set(row.id, entry);
       }
@@ -77,25 +79,24 @@ export class UnreadChildEvents {
         pr !== undefined &&
         (pr.requiredChecks !== previous?.requiredChecks ||
           (pr.state !== "OPEN" && pr.state !== previous.state));
-      if (
-        report ||
-        forge ||
-        ((idle || exited) && (!row.handoff || entry.reportTurn !== row.execution?.turn))
-      ) {
-        entry.unreadAt ??= this.now();
-        this.event(row);
-      }
+      const other =
+        forge || ((idle || exited) && (!row.handoff || entry.reportTurn !== row.execution?.turn));
+      if (report) entry.handoffAt ??= this.now();
+      if (other) entry.otherAt ??= this.now();
+      if (report || other) this.event(row);
       entry.observation = { ...row, pullRequest: pr ?? previous };
     }
     this.schedule();
   }
 
-  read(parentId: string, childId?: string): boolean {
+  read(parentId: string, childId?: string, kind?: "handoff"): boolean {
     let changed = false;
     for (const [id, entry] of this.entries) {
       if (entry.observation.parentId === parentId && (childId === undefined || childId === id)) {
-        changed ||= entry.unreadAt !== undefined;
-        entry.unreadAt = undefined;
+        changed ||=
+          entry.handoffAt !== undefined || (kind === undefined && entry.otherAt !== undefined);
+        entry.handoffAt = undefined;
+        if (kind === undefined) entry.otherAt = undefined;
       }
     }
     this.schedule();
@@ -106,7 +107,7 @@ export class UnreadChildEvents {
     if (this.minutes === 0) return undefined;
     const times = [...this.entries.values()]
       .filter((entry) => entry.observation.parentId === parentId)
-      .flatMap((entry) => (entry.unreadAt === undefined ? [] : [entry.unreadAt]));
+      .map((entry) => this.firstUnread(entry));
     const first = Math.min(...times);
     return first + this.minutes * 60000 <= this.now() ? first : undefined;
   }
@@ -117,6 +118,10 @@ export class UnreadChildEvents {
     this.entries.clear();
   }
 
+  private firstUnread(entry: Entry): number {
+    return Math.min(entry.handoffAt ?? Infinity, entry.otherAt ?? Infinity);
+  }
+
   private schedule(): void {
     this.cancelTimer?.();
     this.cancelTimer = undefined;
@@ -124,7 +129,7 @@ export class UnreadChildEvents {
     const now = this.now();
     const due = Math.min(
       ...[...this.entries.values()].flatMap((entry) => {
-        const deadline = entry.unreadAt === undefined ? 0 : entry.unreadAt + this.minutes * 60000;
+        const deadline = this.firstUnread(entry) + this.minutes * 60000;
         return deadline > now ? [deadline] : [];
       }),
     );

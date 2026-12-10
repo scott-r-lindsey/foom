@@ -201,7 +201,11 @@ test("cleanup failures restore and persist the row for retry", async () => {
   vi.spyOn(deps.terminals, "kill").mockRejectedValueOnce(new Error("cleanup failed"));
   await expect(workspace.sidebarCommand(close, confirm)).rejects.toThrow("cleanup failed");
   expect(workspace.snapshot().terminals[0]?.closeState).toBe("failed");
-  expect(save).toHaveBeenLastCalledWith([expect.objectContaining({ closeState: "failed" })]);
+  expect(save).toHaveBeenLastCalledWith(
+    [expect.objectContaining({ closeState: "failed" })],
+    undefined,
+    expect.any(Function),
+  );
   await workspace.sidebarCommand(close, confirm);
   expect(workspace.snapshot().terminals).toEqual([]);
   await workspace.dispose();

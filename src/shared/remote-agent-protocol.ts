@@ -8,7 +8,12 @@ import {
 import { agentPermissionLevel } from "./agent-permission-arguments";
 import { CHILD_GUIDANCE } from "./control-guidance";
 import { isChildInput } from "./child-input";
-import { ControlError, object as controlObject, exact as controlExact } from "./control-validation";
+import {
+  boundedWaitTimeout,
+  ControlError,
+  object as controlObject,
+  exact as controlExact,
+} from "./control-validation";
 import { MCP_RESPONSE_LIMIT } from "./mcp-protocol";
 import { handoffRequest } from "./handoff-validation";
 import type {
@@ -314,6 +319,11 @@ export function remotePublicResult(result: RemoteControlResult, launchRefusals =
 /** Validate and normalize allowed tool payloads on the host before SSH relay. */
 export function remoteControlParams(method: string, input: unknown): Record<string, unknown> {
   const params = controlObject(input);
+  if (method === "wait_for") {
+    const timeoutMs = boundedWaitTimeout(params);
+    if (timeoutMs !== undefined && params["timeoutMs"] === undefined)
+      return { ...params, timeoutMs };
+  }
   if (method === "handoff") return handoffRequest(params);
   if (method === "whoami" || method === "mcp_connected") controlExact(params, []);
   if (method === "manual") {

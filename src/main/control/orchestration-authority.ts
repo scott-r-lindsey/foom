@@ -237,6 +237,9 @@ export class OrchestrationAuthority {
       host,
       this.reviews,
       (row) => this.reviewMetadata(row),
+      (actor, id) =>
+        this.canReadReview(actor, id) &&
+        (this.handoffs.latest(id)?.seq ?? 0) > (this.handoffReadCursor(actor.terminalId, id) ?? 0),
     );
     this.automation = new OrchestrationAutomation(
       this.childEvents,
@@ -259,7 +262,7 @@ export class OrchestrationAuthority {
     this.metadata = new SessionMetadata(
       () => host.terminals(),
       (row) => this.pullRequest(row),
-      (row) => this.handoffMetadata(row),
+      (row, actor) => this.handoffMetadata(row, actor),
       (row) => this.reviewMetadata(row),
       (row, actor) => this.canReadReview(actor, row.id),
     );
@@ -390,6 +393,19 @@ export class OrchestrationAuthority {
     if (this.unreadChildren.read(actor.terminalId, id)) this.changed();
   }
 
+  protected filteredChildRead(
+    actor: Principal,
+    id: string,
+    handoff: boolean,
+    review: boolean,
+  ): void {
+    if (review) this.reviews.read(id);
+    if (handoff) {
+      this.syncUnreadChildEvents();
+      if (this.unreadChildren.read(actor.terminalId, id, "handoff")) this.changed();
+    }
+  }
+
   private syncBoardPrs(): void {
     if (this.board)
       for (const parent of this.parents.values())
@@ -442,9 +458,19 @@ export class OrchestrationAuthority {
     return this.reviews.acceptedReview(id);
   }
 
-  handoffMetadata(row: WorkspaceTerminal) {
+  handoffMetadata(row: WorkspaceTerminal, actor?: Principal) {
     const latest = this.handoffs.latest(row.id);
-    return latest ? { seq: latest.seq, status: latest.status } : undefined;
+    if (!latest) return undefined;
+    const unread =
+      actor !== undefined &&
+      this.canReadReview(actor, row.id) &&
+      latest.seq > (this.handoffReadCursor(actor.terminalId, row.id) ?? 0);
+    return { seq: latest.seq, status: latest.status, unread };
+  }
+
+  handoffReadCursor(parentId: string, childId: string): number | undefined {
+    const parent = this.parents.get(parentId);
+    return parent && this.own(parent, childId)?.readHandoff;
   }
 
   canHandoff(actor: Principal): boolean {
@@ -524,6 +550,7 @@ export class OrchestrationAuthority {
               exited: child.exited,
               takenOver: child.takenOver,
               tailAt: 0,
+              ...(child.readHandoff === undefined ? {} : { readHandoff: child.readHandoff }),
             });
           for (const [id, tree] of previous.worktrees) parent.worktrees.set(id, { ...tree });
           parent.uncertain = previous.uncertain;
@@ -691,6 +718,7 @@ export class OrchestrationAuthority {
       exited: entry.exited === true,
       takenOver: false,
       tailAt: 0,
+      ...(entry.readHandoff === undefined ? {} : { readHandoff: entry.readHandoff }),
     });
     if (entry.exited) this.finishedChildren.observeExit(entry.id);
     if (entry.review) this.reviews.restore(entry.id, entry.review, entry.acceptedReview);

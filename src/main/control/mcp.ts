@@ -180,7 +180,7 @@ export class ControlMcp {
           throw new ControlError("forbidden");
         if (params["name"] === "wait_for") {
           const fields = ["ids", "after", "timeoutMs"];
-          if (actor.role !== "dispatcher") fields.push("boardAfter", "mode", "cursor");
+          if (actor.role !== "dispatcher") fields.push("boardAfter", "mode", "cursor", "until");
           exact(object(params["arguments"] ?? {}), fields);
         }
         const value = await this.service.call(

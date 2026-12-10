@@ -43,8 +43,10 @@ export class SessionMetadata {
   constructor(
     private readonly source: () => readonly WorkspaceTerminal[],
     private readonly forge: (row: WorkspaceTerminal) => unknown = () => undefined,
-    private readonly handoff: (row: WorkspaceTerminal) => HandoffMetadata | undefined = () =>
-      undefined,
+    private readonly handoff: (
+      row: WorkspaceTerminal,
+      actor: Principal,
+    ) => (HandoffMetadata & { unread: boolean }) | undefined = () => undefined,
     private readonly review: (row: WorkspaceTerminal) => ReviewState | undefined = (row) =>
       row.review,
     private readonly childContents: (row: WorkspaceTerminal, actor: Principal) => boolean = () =>
@@ -83,6 +85,7 @@ export class SessionMetadata {
     const page = rows.slice(start, start + limit);
     return {
       sessions: page.map((row) => this.row(row, actor, false)),
+      unreadHandoffs: rows.filter((row) => this.handoff(row, actor)?.unread).map((row) => row.id),
       nextCursor: start + limit < rows.length ? (page.at(-1)?.id ?? null) : null,
     };
   }
@@ -102,7 +105,7 @@ export class SessionMetadata {
   }
 
   private row(row: WorkspaceTerminal, actor: Principal, contents = true) {
-    const handoff = this.handoff(row);
+    const handoff = this.handoff(row, actor);
     const savedReview = this.review(row);
     const owned = contents && this.childContents(row, actor);
     const exitCode = owned && row.exited ? row.exitCode : undefined;

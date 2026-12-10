@@ -2427,6 +2427,22 @@ process.stdout.write("FOOM_AGENT_READY`,
       assert.ok(initial.structuredContent.events.every((event) => event.kind !== "handoff"));
       const waitFrom = (cursor) =>
         cli(parent, ["wait-for", "--attention", "--cursor", cursor, "--timeout", "8"]);
+      const otherTree = await call(parent.controlToken, "create_worktree", {
+        idempotencyKey: "other-handoff-tree",
+        branch: "child-other",
+      });
+      const otherChild = await call(parent.controlToken, "launch", {
+        idempotencyKey: "other-handoff-launch",
+        worktreeId: otherTree.body.result.resultId,
+        agent: "claude",
+      });
+      assert.equal(otherChild.body.result.status, "succeeded");
+      const otherId = otherChild.body.result.resultId;
+      const scoped = call(parent.controlToken, "wait_for", {
+        ids: [otherId],
+        until: "handoff",
+        timeoutMs: 1000,
+      });
       const waiting = waitFrom(initial.structuredContent.cursor);
       const waitDeadline = Date.now() + deadline(30000);
       const report = await cli(child, [
@@ -2441,10 +2457,26 @@ process.stdout.write("FOOM_AGENT_READY`,
         "report",
       ]);
       assert.equal(report.seq, 1);
+      const missed = (await scoped).body.result;
+      assert.equal(missed.timedOut, true);
+      assert.deepEqual(
+        missed.sessions.map(({ id }) => id),
+        [otherId],
+      );
+      const rediscovered = await cli(parent, ["wait-for", "--until-event", "--timeout", "8"]);
+      assert.deepEqual(rediscovered.changed, [childId]);
+      assert.equal(rediscovered.timedOut, false);
+      assert.deepEqual((await cli(parent, ["sessions"])).unreadHandoffs, [childId]);
+      const filtered = await handoffMcp("tools/call", {
+        name: "wait_for",
+        arguments: { until: "handoff", timeoutMs: 0 },
+      });
+      assert.equal(filtered.isError, false);
+      assert.deepEqual(filtered.structuredContent.changed, [childId]);
       // A fresh snapshot after acknowledgement must already contain the report.
       assert.deepEqual(
         (await call(parent.controlToken, "session_state", { id: childId })).body.result.handoff,
-        { seq: 1, status: "failed" },
+        { seq: 1, status: "failed", unread: true },
       );
       let woke = await waiting;
       while (woke.events.every((event) => event.kind !== "handoff")) {
