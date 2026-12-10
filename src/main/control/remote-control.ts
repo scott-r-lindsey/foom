@@ -1,5 +1,4 @@
-import { legacyOperationResult } from "./operations";
-import { controlErrorBody } from "../../shared/control-errors";
+import { controlErrorBody, legacyLaunchRefusalResult } from "../../shared/control-errors";
 import { randomUUID } from "node:crypto";
 import type { Principal } from "./types";
 import type { ControlService } from "./service";
@@ -78,7 +77,7 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
     method: string,
     params: unknown,
     signal?: AbortSignal,
-    errorDetails = false,
+    launchRefusals = false,
   ): Promise<RemoteControlResult> => {
     const waitSignal = method === "wait_for" ? signal : undefined;
     let release: (() => void) | undefined;
@@ -111,14 +110,14 @@ export function remoteOrchestratorControl(service: ControlService, actor: () => 
         return { type: "identity", alias, role: "orchestrator", capabilities };
       const result = {
         type: "orchestrator-result",
-        payload: JSON.stringify(errorDetails ? value : legacyOperationResult(value)),
+        payload: JSON.stringify(launchRefusals ? value : legacyLaunchRefusalResult(value)),
       };
       if (!remoteControlResult(result)) throw new ControlError("capacity");
       return result;
     } catch (error) {
       // The relay's existing error-code grammar uses underscores.
       if (error instanceof ControlError && error.code === "no-commits")
-        return { type: "orchestrator-error", error: errorDetails ? "no_commits" : "not_found" };
+        return { type: "orchestrator-error", error: launchRefusals ? "no_commits" : "not_found" };
       // Existing remote daemons accept the code but validate a fixed set of detail fields.
       const body = controlErrorBody(
         error instanceof ControlError ? error : new ControlError("unavailable"),

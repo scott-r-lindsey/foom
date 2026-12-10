@@ -4,6 +4,7 @@ import type { ControlError } from "./control-validation";
 
 export const CONTROL_ERROR_DETAILS_HEADER = "foom-control-error-details";
 export const CONTROL_LAUNCH_REFUSALS_HEADER = "foom-control-launch-refusals";
+export const CONTROL_LAUNCH_REFUSALS_VERSION = "2";
 
 const reasons = {
   "state-changed": ["conflict", "refresh-state"],
@@ -131,4 +132,24 @@ export function formatControlError(value: Record<string, unknown>): string {
         : ""
       : ` Retry after ${String(retryAfterMs)} ms.`;
   return `${code}: ${reason}${round}.${action}`;
+}
+
+/** Project the result vocabulary for clients without the current launch-refusal opt-in. */
+export function legacyLaunchRefusalResult(result: unknown): unknown {
+  if (typeof result !== "object" || result === null) return result;
+  if (
+    "launchReasons" in result &&
+    typeof result.launchReasons === "object" &&
+    result.launchReasons !== null
+  ) {
+    const launchReasons: Record<string, unknown> = { ...result.launchReasons };
+    delete launchReasons["no-commits"];
+    return { ...result, launchReasons };
+  }
+  if (!("reason" in result) || result.reason !== "no-commits" || !("action" in result))
+    return result;
+  const legacy: Record<string, unknown> = { ...result };
+  delete legacy["detail"];
+  if (result.action === "launch") return { ...legacy, reason: "refused" };
+  return { ...legacy, reason: legacy["status"] === "indeterminate" ? "uncertain" : "error" };
 }

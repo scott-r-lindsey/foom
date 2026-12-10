@@ -638,3 +638,73 @@ test("remote orchestrator CLI and MCP expose only the capabilities returned by t
   });
   expect(JSON.stringify(messages[3])).toContain("Push the intended commits");
 });
+
+test.each([false, true])("negotiates no-commits for remote MCP clients (%s)", async (optedIn) => {
+  const orchestrator = {
+    ...identity,
+    role: "orchestrator" as const,
+    capabilities: ["launch", "operation_status"],
+  };
+  const detail =
+    "This repository has no commits yet. Make an initial commit on the default branch first.";
+  vi.mocked(endpointRequest)
+    .mockResolvedValueOnce(orchestrator)
+    .mockResolvedValueOnce(orchestrator)
+    .mockResolvedValueOnce({ type: "orchestrator-error", error: "no_commits" })
+    .mockResolvedValueOnce({
+      type: "orchestrator-result",
+      payload: JSON.stringify({
+        action: "create_worktree",
+        status: "indeterminate",
+        reason: "no-commits",
+        detail,
+      }),
+    });
+  const out = output();
+  await remoteMcp(
+    input(
+      [
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-11-25",
+            capabilities: optedIn
+              ? { experimental: { "foom.launchRefusals": { version: 2 } } }
+              : {},
+            clientInfo: { name: "fixture", version: "1" },
+          },
+        },
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "launch" } },
+        { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "operation_status" } },
+      ]
+        .map((value) => JSON.stringify(value))
+        .join("\n") + "\n",
+    ),
+    out.pipe,
+  );
+  const messages = out
+    .text()
+    .trim()
+    .split("\n")
+    .map((line): unknown => JSON.parse(line));
+  expect(messages[1]).toMatchObject({
+    result: {
+      isError: true,
+      structuredContent: optedIn
+        ? { error: "no-commits", message: detail }
+        : { error: "not_found" },
+    },
+  });
+  expect(messages[2]).toMatchObject({
+    result: {
+      isError: false,
+      structuredContent: optedIn
+        ? { status: "indeterminate", reason: "no-commits", detail }
+        : { status: "indeterminate", reason: "uncertain" },
+    },
+  });
+  expect(JSON.stringify(messages[2]).includes(detail)).toBe(optedIn);
+});

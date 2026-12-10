@@ -49,8 +49,9 @@ the grant's principal (`ControlService.setRole`) and binds the slot. Every
 orchestrator has the CLI fallback; Antigravity can be elevated without interactive
 prompt support. Child worktree creation with `branch` requires a new local branch, refuses
 checked-out branches, and starts from HEAD even when a same-named remote ref exists.
-An unborn HEAD refuses local child branch creation before Git can create a
-checkout. Clients that opt into named launch refusals receive the `no-commits` reason.
+An unborn HEAD adds a diagnostic to an existing child creation refusal. An unused
+branch still follows the installed Git's orphan worktree behavior. Clients that opt
+into version 2 named launch refusals receive the `no-commits` reason.
 The narrow `pullRequest` path (#337) resolves an open PR through the #340 forge
 provider, rejects forks and the default branch, validates its head, fetches from
 main-selected origin and tracks origin's branch for plain push. An orchestrator's

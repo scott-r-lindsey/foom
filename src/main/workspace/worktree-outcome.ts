@@ -7,7 +7,11 @@ export class NoCommitsError extends Error {
 }
 
 /** The checkout may exist although creation reported an error. */
-export class UncertainEffect extends Error {}
+export class UncertainEffect extends Error {
+  constructor(readonly reason?: "no-commits") {
+    super();
+  }
+}
 
 /** Public removal diagnostics are fixed product text, never subprocess output. */
 export const removalReasons = {

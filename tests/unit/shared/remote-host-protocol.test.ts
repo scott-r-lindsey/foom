@@ -354,6 +354,9 @@ test("control error details require the exact daemon capability version", () => 
   const hello = { type: "hello", build: "a".repeat(64), compatible: 2 };
   expect(remoteResponse(hello)).toBe(true);
   expect(remoteResponse({ ...hello, controlErrorDetails: 1 })).toBe(true);
+  expect(remoteResponse({ ...hello, controlLaunchRefusals: 2 })).toBe(true);
+  expect(remoteResponse({ ...hello, controlLaunchRefusals: 1 })).toBe(false);
+  expect(remoteResponse({ ...hello, controlLaunchRefusals: "2" })).toBe(false);
   expect(remoteResponse({ ...hello, controlErrorDetails: 2 })).toBe(false);
   expect(remoteResponse({ ...hello, controlErrorDetails: "1" })).toBe(false);
 });

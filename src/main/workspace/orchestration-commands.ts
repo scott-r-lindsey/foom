@@ -293,10 +293,10 @@ export async function createChildWorktree(
         const identity = await this.deps.worktrees.launchIdentity(repository, path);
         return { path, branch, identity };
       } catch (error) {
-        if (error instanceof NoCommitsError) throw error;
         // Git may have added the checkout before a later step failed.
         const trees = await this.deps.worktrees.listWorktrees(repository).catch(() => undefined);
-        if (!trees || trees.some((tree) => tree.branch === branch)) throw new UncertainEffect();
+        if (!trees || trees.some((tree) => tree.branch === branch))
+          throw new UncertainEffect(error instanceof NoCommitsError ? "no-commits" : undefined);
         throw error;
       } finally {
         this.refresh();

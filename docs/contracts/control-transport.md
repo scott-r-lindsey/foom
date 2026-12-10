@@ -82,20 +82,28 @@ Dispatcher operations check live target eligibility before
 validating its repository and again after validation, including when validation
 fails. A demoted target returns the same `not_found` as an unknown target.
 Error details never include paths, terminal output, prompts or child-authored text.
-The bundled CLI also sends `Foom-Control-Launch-Refusals: 1` to opt into
-`bypass_default`, its optional `agent` field, `pr_head_mismatch`, and `no-commits`
-with its fixed `message`. HTTP requests without this opt-in receive `forbidden`,
-`pr_binding_unresolved`, and `not_found`, respectively, at the same HTTP status.
-The launch-refusal header also enables `no-commits` and its fixed `detail` in
-operation records. When a client sends only the launch-refusal header,
-other errors use the exact `{ error }` envelope. The `agent` field carries the
-selected provider ID, at most 40 lowercase ASCII letters, digits or hyphens,
-beginning with a letter. MCP and CLI text can name the agent. The remote relay
-carries the refusal code with generic recovery guidance. `pr_head_mismatch`
-carries only the code and has fixed recovery guidance in MCP and the CLI.
-The remote relay uses the existing `controlErrorDetails: 1` capability for
-`no-commits`. The relay carries `no_commits` in its error-code field, and the
-host helper presents `no-commits` with the fixed guidance.
+The bundled CLI also sends `Foom-Control-Launch-Refusals: 2`. Version 1 of
+that header opts into `bypass_default`, its optional `agent` field, and
+`pr_head_mismatch`. Without either version, HTTP returns `forbidden` and
+`pr_binding_unresolved` at the same HTTP status. The bounded `agent` field
+carries the selected provider ID, at most 40 lowercase ASCII letters, digits
+or hyphens, beginning with a letter. MCP and CLI text can name the agent.
+The remote relay carries these codes with generic recovery guidance.
+
+Version 2 adds `no-commits` with a fixed `message`. It also enables the reason and
+fixed `detail` in operation records, including replay and lookup, and advertises
+the reason in `whoami`. An HTTP request without version 2 receives the legacy
+`not_found` launch error. General error details and named launch refusals are
+independent. Desktop MCP clients opt in to `no-commits` with the same version 2
+header on `tools/call`. A tool call without it receives the legacy operation or
+text-only launch error.
+
+For SSH, the daemon must advertise `controlLaunchRefusals: 2` in its hello.
+This capability is independent of `controlErrorDetails: 1`. The relay uses
+`no_commits` in its error-code field and the current helper presents
+`no-commits` with fixed guidance. Remote stdio MCP clients request the same
+detail with `capabilities.experimental["foom.launchRefusals"] = { "version": 2 }`
+during initialization.
 
 | Error | Reason | Hint | When it applies |
 | --- | --- | --- | --- |

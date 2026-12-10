@@ -857,7 +857,7 @@ async function remoteAgent(
     start: vi.fn(),
     ready: vi.fn(),
     hook: vi.fn(() => Promise.resolve()),
-    call: vi.fn((_method: string, _params: unknown, _signal?: AbortSignal) =>
+    call: vi.fn<NonNullable<RemoteTarget["agent"]>["call"]>(() =>
       Promise.resolve<RemoteControlResult>({ type: "error", error: "phase_2_restricted" }),
     ),
   };
@@ -980,7 +980,7 @@ test.each([false, true])(
     );
     expect(remoteRequest(reply)).toBe(true);
     expect(legacyOrchestratorErrorReply(reply)).toBe(!capable);
-    expect(agent.call).toHaveBeenCalledWith("prompt", {}, expect.any(AbortSignal), capable);
+    expect(agent.call).toHaveBeenCalledWith("prompt", {}, expect.any(AbortSignal), false);
     expect(reply).toEqual({
       type: "agent-reply",
       id: "one",
@@ -988,6 +988,35 @@ test.each([false, true])(
       result: capable ? detail : { type: "orchestrator-error", error: "conflict" },
     });
     expect(child.kill).not.toHaveBeenCalled();
+  },
+);
+
+test.each([false, true])(
+  "generic error details alone do not enable named refusals (%s)",
+  async (namedRefusals) => {
+    const agent = await remoteStarted({
+      build: "b".repeat(64),
+      controlErrorDetails: 1,
+      ...(namedRefusals ? { controlLaunchRefusals: 2 } : {}),
+    });
+    agent.call.mockImplementation((_method, _params, _signal, optedIn) =>
+      Promise.resolve({ type: "orchestrator-error", error: optedIn ? "no_commits" : "not_found" }),
+    );
+    const params = { worktreeId: "missing", idempotencyKey: "empty" };
+    child.message({ type: "agent-call", id: "one", call: 1, method: "launch", params });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(agent.call).toHaveBeenCalledWith(
+      "launch",
+      params,
+      expect.any(AbortSignal),
+      namedRefusals,
+    );
+    expect(child.messages).toContainEqual({
+      type: "agent-reply",
+      id: "one",
+      call: 1,
+      result: { type: "orchestrator-error", error: namedRefusals ? "no_commits" : "not_found" },
+    });
   },
 );
 

@@ -59,8 +59,9 @@ When a local child branch cannot start because the repository has no commits,
 `create-worktree` reports `no-commits` and asks for an initial commit on the
 default branch. `launch` gives the same guidance when there is no owned checkout
 for the supplied ID and the repository has an unborn HEAD. That launch refusal
-exits 4. The bundled CLI requests named launch refusals independently of
-general error details.
+exits 4. The bundled CLI requests version 2 launch refusals independently of
+general error details. The previous console still receives the legacy
+`not_found` error and exits 4.
 
 Every mutation requires an idempotency key. After losing a response, query
 `operation-status --idempotency-key KEY`; reusing a key with different input is

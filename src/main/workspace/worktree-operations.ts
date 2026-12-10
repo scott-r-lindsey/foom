@@ -39,6 +39,8 @@ export async function git(
       cwd,
       env: {
         ...env,
+        // Keep the implicit-HEAD worktree diagnostic stable for classification.
+        ...(args[0] === "worktree" && args[1] === "add" && args[2] === "-b" ? { LC_ALL: "C" } : {}),
         GIT_TERMINAL_PROMPT: "0",
         // Workspace decisions must use stored history, never local history overlays.
         GIT_NO_REPLACE_OBJECTS: "1",
@@ -467,10 +469,12 @@ export async function createWorktree(
   await context.validateBranch(repositoryPath, branch);
   const trees = await context.listWorktrees(repository.path);
   const checkedOut = trees.find((tree) => tree.branch === branch);
-  if (options.newBranch && unbornHead(trees, repository.path)) throw new NoCommitsError();
   if (checkedOut && options.detachedHead === undefined) {
     if (options.trackOrigin) throw new ControlError("branch_in_use");
-    if (options.newBranch) throw new Error("Branch already exists");
+    if (options.newBranch) {
+      if (unbornHead(trees, repository.path)) throw new NoCommitsError();
+      throw new Error("Branch already exists");
+    }
     return { path: checkedOut.path, outcome: "open" };
   }
   if (
@@ -546,6 +550,17 @@ export async function createWorktree(
   } catch (error) {
     // Only remove the empty directory we reserved; never recursively delete on failure.
     await rmdir(path).catch(() => undefined);
+    // Older Git versions can refuse an implicit HEAD even when newer Git
+    // versions can create an orphan. Diagnose only the specific Git refusal.
+    if (
+      options.newBranch &&
+      unbornHead(trees, repository.path) &&
+      error instanceof Error &&
+      "stderr" in error &&
+      typeof error.stderr === "string" &&
+      /^fatal: invalid reference: HEAD\r?$/mu.test(error.stderr)
+    )
+      throw new NoCommitsError();
     throw error;
   }
   context.managed.set(path, {

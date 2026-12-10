@@ -35,7 +35,7 @@ export interface ControlLaunch extends McpAttachment {
     method: string,
     params: unknown,
     signal?: AbortSignal,
-    errorDetails?: boolean,
+    launchRefusals?: boolean,
   ) => Promise<RemoteControlResult>;
   bind: (terminalId: string, mcp?: boolean) => void;
 }

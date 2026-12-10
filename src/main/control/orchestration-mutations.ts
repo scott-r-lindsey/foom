@@ -159,7 +159,16 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       }
       if (error instanceof UncertainEffect) {
         parent.uncertain++;
-        return await this.finish(actor, parent, operations, operation, label, "indeterminate");
+        if (!error.reason)
+          return await this.finish(actor, parent, operations, operation, label, "indeterminate");
+        const record = await operations.finish(
+          actor,
+          operation.operationId,
+          "indeterminate",
+          error.reason,
+        );
+        this.note(parent, this.entry(record, label));
+        return record;
       }
       return await this.finish(actor, parent, operations, operation, label, "failed");
     } finally {

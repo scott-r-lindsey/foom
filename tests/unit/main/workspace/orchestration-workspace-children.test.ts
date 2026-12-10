@@ -17,7 +17,7 @@ import {
   createWorkspace,
 } from "./orchestration-workspace-fixture";
 
-it("records an empty repository refusal before attempting to identify a new worktree", async () => {
+it("keeps the checked-out branch refusal indeterminate with its empty-repository diagnostic", async () => {
   const workspace = createWorkspace(deps);
   await orchestrate(workspace);
   vi.mocked(deps.worktrees.createWorktree).mockRejectedValueOnce(new NoCommitsError());
@@ -32,7 +32,7 @@ it("records an empty repository refusal before attempting to identify a new work
       { idempotencyKey: "empty", branch: child.branch },
       operations,
     ),
-  ).resolves.toMatchObject({ status: "failed", reason: "no-commits" });
+  ).resolves.toMatchObject({ status: "indeterminate", reason: "no-commits" });
   await expect(
     workspace.orchestration.call(
       principal(),

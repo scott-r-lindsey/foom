@@ -13,21 +13,6 @@ function failureDetail(reason: Reason): { detail?: string } {
   return entry ? { detail: entry[1] } : {};
 }
 
-/** Keep the existing operation vocabulary for callers without the refusal opt-in. */
-export function legacyOperationResult(result: unknown): unknown {
-  if (
-    typeof result !== "object" ||
-    result === null ||
-    !("reason" in result) ||
-    result.reason !== "no-commits" ||
-    !("action" in result)
-  )
-    return result;
-  const legacy: Record<string, unknown> = { ...result };
-  delete legacy["detail"];
-  return { ...legacy, reason: result.action === "launch" ? "refused" : "error" };
-}
-
 const actions: readonly string[] = [
   "wake",
   "create_worktree",
