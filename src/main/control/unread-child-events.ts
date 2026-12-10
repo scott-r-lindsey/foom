@@ -17,15 +17,24 @@ interface Entry {
   otherAt: number | undefined;
 }
 
+function scheduleTimeout(callback: () => void, delay: number): () => void {
+  const timer = setTimeout(callback, delay);
+  timer.unref();
+  return () => {
+    clearTimeout(timer);
+  };
+}
+
 /** Shared child-event cursor. Output and evaluator revisions are deliberately absent. */
 export class UnreadChildEvents {
   private readonly entries = new Map<string, Entry>();
   private minutes = 5;
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private cancelTimer: (() => void) | undefined;
   constructor(
     private readonly changed: () => void,
     private readonly now: () => number = Date.now,
     private readonly event: (row: ChildObservation) => void = () => {},
+    private readonly scheduleTimer = scheduleTimeout,
   ) {}
 
   configure(minutes: number): boolean {
@@ -104,7 +113,8 @@ export class UnreadChildEvents {
   }
 
   dispose(): void {
-    clearTimeout(this.timer);
+    this.cancelTimer?.();
+    this.cancelTimer = undefined;
     this.entries.clear();
   }
 
@@ -113,7 +123,8 @@ export class UnreadChildEvents {
   }
 
   private schedule(): void {
-    clearTimeout(this.timer);
+    this.cancelTimer?.();
+    this.cancelTimer = undefined;
     if (this.minutes === 0) return;
     const now = this.now();
     const due = Math.min(
@@ -123,11 +134,11 @@ export class UnreadChildEvents {
       }),
     );
     if (Number.isFinite(due)) {
-      this.timer = setTimeout(() => {
+      this.cancelTimer = this.scheduleTimer(() => {
+        this.cancelTimer = undefined;
         this.changed();
         this.schedule();
       }, due - now);
-      this.timer.unref();
     }
   }
 }

@@ -42,6 +42,12 @@ test("confirmation lookup keeps polling past closed and closing pages", async ()
   assert.equal(await confirmationPage(app, "Quit with 1 terminal running?"), live);
 });
 
+test("the unread reminder clock is absent without fixture opt-in", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  await boardPage(app);
+  assert.equal(await app.evaluate(() => Object.hasOwn(globalThis, "unreadReminderClock")), false);
+});
+
 test("Electron fixture shells refuse unisolated interactive PTYs", () => {
   const shell = "/fixture/bash";
   const integrated = { command: shell, args: ["-l"], shellIntegration: true };
