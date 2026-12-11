@@ -172,7 +172,6 @@ export function TileArea({
   restoreFocusRequest?: TerminalFocusRestoration | undefined;
   action: (tile: string, action: TileAction) => void;
 }) {
-  const [accessBar, setAccessBar] = useState<HTMLDivElement | null>(null);
   const [lastPreview, setLastPreview] = useState<{
     tile: string;
     zone: DropZone;
@@ -225,7 +224,7 @@ export function TileArea({
             ),
     };
   };
-  const area = (
+  return (
     <div
       className="tile-area"
       role="group"
@@ -322,7 +321,6 @@ export function TileArea({
         <Tile
           key={tile.id}
           tile={tile}
-          accessBar={accessBar}
           emptyArtworkId={assignedArt.get(tile.id)}
           rect={rect}
           number={terminals(layout.tree).findIndex((item) => item.id === tile.id) + 1}
@@ -387,17 +385,5 @@ export function TileArea({
           />
         ))}
     </div>
-  );
-  return (
-    <>
-      <div
-        ref={setAccessBar}
-        className="tile-access"
-        role="group"
-        aria-label="Tile controls"
-        hidden={inactive}
-      />
-      {area}
-    </>
   );
 }

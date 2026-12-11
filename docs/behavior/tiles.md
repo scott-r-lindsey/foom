@@ -51,10 +51,9 @@ Maximize/Restore, Hide and Close. Unavailable
 actions are dimmed and disabled, with a tooltip that explains why.
 As the tile narrows, the session identity truncates and the Maximize/Restore
 and Hide slots shrink. The tile menu and Close each keep a 20px hit target
-while the header has room. Compact headers place the three fixed slots on a
-second row. If a tile becomes too small for its header controls, the board
-shows its numbered menu button above the tiles, or a numbered Cancel button
-while it is starting. The tile menu lists the available actions.
+down to 52 CSS pixels. Compact headers place the three fixed slots on a
+second row. Tile title-bar buttons are hidden below 52 CSS pixels. The tile
+menu lists the available actions.
 Child terminals also show the sidebar’s robot mark, named Worker, including after takeover.
 Review-loop reviewers use the lens variant named Reviewer; authors and other children keep Worker.
 Double-clicking the title bar toggles maximize. Right-click opens the same tile
@@ -268,11 +267,14 @@ keeps the label and a static ring; covered and hidden tiles do not animate.
 
 The same tile keeps its position until the first terminal attachment frame is
 ready, then reveals that frame. Startup failures replace the label in that tile.
-Close cancels the pending launch, checks cancellation before spawning and closes
-any terminal that finishes creation after cancellation. If that cleanup fails, the
-normal action error dialog says **Terminal may still be running.** A refused launch creates
-no terminal. These temporary presentations grant no terminal capability and are
-never session records.
+Close or the **Close tile** shortcut cancels the pending launch. Foom checks
+for cancellation before spawning and closes any terminal that finishes
+creation after cancellation. If that cleanup fails, the normal action error
+dialog says **Terminal may still be running.** A refused launch creates no
+terminal. These temporary presentations grant no terminal capability and
+are never session records. The sidebar shows the session after publication.
+Once the row appears, its Stop action can end the terminal while the tile
+is still starting, and Close removes the exited session.
 
 Pending and failed launch presentations are not saved as terminal assignments or
 untouched automatic geometry. Layout edits save immediately, including during a

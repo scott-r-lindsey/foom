@@ -1,26 +1,6 @@
 .board-terminal {
   position: relative;
 }
-.tile-access {
-  display: flex;
-  flex-wrap: wrap;
-  align-content: start;
-  flex: 0 0 auto;
-  gap: 4px;
-  min-height: 32px;
-  max-height: min(96px, 30%);
-  overflow: auto;
-  padding: 4px;
-  background: var(--surface);
-}
-.tile-access:empty,
-.tile-access[hidden] {
-  display: none;
-}
-.tile-access button {
-  min-width: 20px;
-  min-height: 24px;
-}
 .tile-area {
   --tile-padding: 3px;
   --tile-bounds-transition: left 220ms ease, top 220ms ease, width 220ms ease, height 220ms ease;
@@ -115,8 +95,8 @@
 .tile-title button:focus-visible {
   outline-offset: calc(-1 * var(--shape-bevel, 0px));
 }
-/* The board fallback takes over the action. Keep the header slot in place. */
-.tile-title button[inert] {
+/* Keep the slots without painting hit targets too narrow to use. */
+.tile-title[data-controls-hidden] button {
   visibility: hidden;
 }
 .tile-heading-content,
