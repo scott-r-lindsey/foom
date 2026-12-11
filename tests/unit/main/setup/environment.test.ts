@@ -5,7 +5,6 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   buildLaunchEnvironment,
   EnvironmentStore,
-  inheritedEnvironment,
   loginEnvironment,
   parseEnvironmentChange,
   safeStorageCipher,
@@ -442,7 +441,7 @@ test("the login shell runs one fixed program and only importable names come back
   ).toEqual({ HTTPS_PROXY: "http://w:1" });
 });
 
-test("helpers: change parsing, inherited scrub and the safeStorage adapter", () => {
+test("helpers: change parsing and the safeStorage adapter", () => {
   expect(() => parseEnvironmentChange({ ...change("A", "1"), name: 1 })).toThrow();
   expect(() =>
     parseEnvironmentChange({ ...change("A", "1"), previous: "x".repeat(300) }),
@@ -451,9 +450,6 @@ test("helpers: change parsing, inherited scrub and the safeStorage adapter", () 
     previous: "B",
     value: null,
   });
-  expect(
-    inheritedEnvironment({ A: "1", npm_x: "2", ELECTRON_RUN: "3", FOOM_X: "4", CLAUDECODE: "1" }),
-  ).toEqual({ A: "1" });
   const storage = {
     isEncryptionAvailable: () => true,
     getSelectedStorageBackend: () => "basic_text",

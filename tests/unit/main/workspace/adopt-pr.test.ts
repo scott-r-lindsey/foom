@@ -9,7 +9,7 @@ import { git, gitSync } from "../../../helpers/git.js";
 import { FAKE_GH } from "../../../helpers/forge-cli.js";
 import { forgeProvider } from "../../../helpers/legacy-forge";
 import { WorktreeService } from "../../../../src/main/workspace/worktrees";
-import { UncertainEffect } from "../../../../src/main/workspace/worktree-outcome";
+import { UncertainEffect } from "../../../../src/main/worktree-creation-error";
 let root: string;
 let repo: string;
 let remote: string;

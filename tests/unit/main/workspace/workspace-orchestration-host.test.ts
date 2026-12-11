@@ -7,7 +7,7 @@ import type { Principal } from "../../../../src/main/control/types";
 import type { Handoff } from "../../../../src/shared/handoff";
 import type { OrchestrationHostContext } from "../../../../src/main/workspace/workspace-capabilities";
 import { workspaceOrchestrationHost } from "../../../../src/main/workspace/workspace-orchestration-host";
-import { UncertainEffect } from "../../../../src/main/workspace/worktree-outcome";
+import { UncertainEffect } from "../../../../src/main/worktree-creation-error";
 import { ControlError } from "../../../../src/shared/control-validation";
 import { harness } from "../control/orchestration-helpers";
 

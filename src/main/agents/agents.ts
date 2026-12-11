@@ -31,7 +31,8 @@ import {
 } from "../../shared/agent-permission-arguments";
 import type { AgentPermissionSettings } from "../../shared/agent-permissions";
 import { bypassConsentIdentity } from "./default-arguments";
-import { buildLaunchEnvironment, inheritedEnvironment } from "../setup/environment";
+import { buildLaunchEnvironment } from "../setup/environment";
+import { inheritedEnvironment } from "../inherited-environment";
 import { randomUUID } from "node:crypto";
 import { readLoginShell } from "../login-shell";
 import { constants } from "node:fs";

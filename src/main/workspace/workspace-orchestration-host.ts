@@ -6,7 +6,7 @@ import { localResources } from "../setup/local-host";
 import { prepareTail } from "../evaluator/terminal-tail";
 import { locationId } from "../control/metadata";
 import { LaunchFailure } from "../../shared/launch-failure";
-import { UncertainEffect } from "./worktree-outcome";
+import { UncertainEffect } from "../worktree-creation-error";
 import { remoteAgentTarget, remoteSpikeTarget } from "../terminals/remote-bootstrap";
 import { ControlError } from "../../shared/control-validation";
 import { hasBypassArgument } from "../agents/default-arguments";

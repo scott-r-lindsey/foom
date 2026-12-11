@@ -37,7 +37,7 @@
       }
     },
     "config": {
-      "publicModules": ["approval.ts", "ipc.ts", "plugins.d.ts", "service.ts"],
+      "publicModules": ["approval.ts", "ipc.ts", "service.ts"],
       "imports": {
         "agents": "value",
         "control": "value",
@@ -72,10 +72,8 @@
       ],
       "imports": {
         "agents": "value",
-        "config": "type",
         "evaluator": "value",
         "previews": "value",
-        "setup": "value",
         "workspace": "value"
       }
     },
@@ -129,7 +127,6 @@
         "registry.ts"
       ],
       "imports": {
-        "control": "type",
         "window": "type"
       }
     },
@@ -151,8 +148,7 @@
         "data": "value",
         "fonts": "value",
         "terminals": "value",
-        "window": "value",
-        "workspace": "value"
+        "window": "value"
       }
     },
     "sounds": {

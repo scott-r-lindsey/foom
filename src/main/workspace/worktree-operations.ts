@@ -8,7 +8,8 @@ import { ControlError } from "../../shared/control-validation";
 import type { CreatedWorktree, CreateWorktreeOptions, Worktree } from "../../shared/worktrees";
 import { forgeBranch } from "../control/forge";
 import type { ForgeProviderFactory } from "../control/forge.d";
-import { NoCommitsError, UncertainEffect } from "./worktree-outcome";
+import { NoCommitsError } from "./worktree-outcome";
+import { UncertainEffect } from "../worktree-creation-error";
 import type {
   AdoptionService,
   CreationContext,
@@ -208,15 +209,6 @@ export function refNames(output: string, prefix: string): string[] {
 
 export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function absolutePath(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    !value.includes("\0") &&
-    isAbsolute(value) &&
-    resolve(value) === value
-  );
 }
 
 /** Only main-owned unused checkouts can be reused; no caller supplies a remote or path. */

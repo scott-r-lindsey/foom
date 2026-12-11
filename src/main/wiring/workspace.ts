@@ -16,7 +16,8 @@ import {
   previewBackend,
   resolveDecisionDocument,
 } from "../previews/control-backend";
-import { buildLaunchEnvironment, inheritedEnvironment } from "../setup/environment";
+import { buildLaunchEnvironment } from "../setup/environment";
+import { inheritedEnvironment } from "../inherited-environment";
 import { attachTerminal } from "../terminals/terminal-ipc";
 import { InventoryWatch } from "../workspace/inventory-watch";
 import { SessionStore } from "../workspace/session-store";

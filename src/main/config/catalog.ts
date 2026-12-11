@@ -5,7 +5,7 @@ import { parsePluginManifest } from "../../shared/plugin-parser";
 import { AgentManifestError } from "../../shared/agent-manifest";
 import { v2Provider } from "../agents/providers/v2";
 import type { AgentProvider } from "../agents/providers/registry";
-import type { LoadedForgeManifest } from "./plugins";
+import type { LoadedForgeManifest } from "../loaded-forge-manifest";
 import type { ConfigServiceDependencies } from "./service";
 import { decode } from "./files";
 import type { ConfigFiles } from "./files";

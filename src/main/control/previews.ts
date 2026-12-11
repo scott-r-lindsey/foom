@@ -1,4 +1,4 @@
-import type { PreviewOpenAction } from "../../shared/previews";
+import type { PreviewOpenAction, PreviewPlacement } from "../../shared/previews";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { resolveDocument } from "../previews/contained-files";
@@ -7,7 +7,6 @@ import { ControlError, exact, object } from "../../shared/control-validation";
 
 export const PREVIEW_METHODS = ["open_preview", "list_previews", "close_preview"];
 export const PREVIEW_LIMITS = { perAgent: 4, total: 12, burst: 6, refillMs: 10000 };
-export type Placement = "landing" | "empty" | "column" | "replace" | "existing" | "sidebar";
 export interface AgentPreview {
   previewId: string;
   owner: string | null;
@@ -25,7 +24,7 @@ export interface PreviewAudit {
   outcome: string;
 }
 export interface PreviewBackend {
-  open(actor: Principal, preview: AgentPreview, sidebar: boolean): Promise<Placement>;
+  open(actor: Principal, preview: AgentPreview, sidebar: boolean): Promise<PreviewPlacement>;
   close(id: string): Promise<void>;
   visible(id: string): boolean;
   has(id: string): boolean;
@@ -171,7 +170,7 @@ export class PreviewBroker {
     if (existing) {
       await this.record(actor, method, existing, "existing");
       this.assertOwned(actor, existing);
-      let placement: Placement;
+      let placement: PreviewPlacement;
       try {
         placement = await this.backend.open(actor, existing, false);
       } catch (error) {
@@ -226,7 +225,7 @@ export class PreviewBroker {
     )
       throw new ControlError("not_found");
   }
-  private view(preview: AgentPreview, placement: Placement | "existing", reused: boolean) {
+  private view(preview: AgentPreview, placement: PreviewPlacement, reused: boolean) {
     return {
       previewId: preview.previewId,
       path: preview.path,

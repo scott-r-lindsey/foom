@@ -3,7 +3,8 @@ import { forgeBranch } from "../control/forge";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { absolutePath, record } from "./worktree-operations";
+import { record } from "./worktree-operations";
+import { registeredRepositoryPath } from "../repository-path";
 import type { WorktreeStoredState } from "./worktree-state.d";
 
 /** Persisted records are claims only; the service validates them against live Git. */
@@ -29,12 +30,12 @@ export class WorktreeStore {
 
     const restored: WorktreeStoredState = {
       version: 1,
-      repositories: state["repositories"].filter(absolutePath),
+      repositories: state["repositories"].filter(registeredRepositoryPath),
       registrations: Array.isArray(state["registrations"])
         ? state["registrations"].filter(
             (entry): entry is { path: string; id: string } =>
               record(entry) &&
-              absolutePath(entry["path"]) &&
+              registeredRepositoryPath(entry["path"]) &&
               typeof entry["id"] === "string" &&
               /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u.test(entry["id"]),
           )
@@ -43,25 +44,27 @@ export class WorktreeStore {
         ? state["pendingRemovals"].filter(
             (entry): entry is NonNullable<WorktreeStoredState["pendingRemovals"]>[number] =>
               record(entry) &&
-              absolutePath(entry["path"]) &&
-              absolutePath(entry["repository"]) &&
-              absolutePath(entry["root"]) &&
+              registeredRepositoryPath(entry["path"]) &&
+              registeredRepositoryPath(entry["repository"]) &&
+              registeredRepositoryPath(entry["root"]) &&
               typeof entry["directoryIdentity"] === "string",
           )
         : [],
       parents: Array.isArray(state["parents"])
         ? state["parents"].filter(
             (entry): entry is { path: string; identity: string } =>
-              record(entry) && absolutePath(entry["path"]) && typeof entry["identity"] === "string",
+              record(entry) &&
+              registeredRepositoryPath(entry["path"]) &&
+              typeof entry["identity"] === "string",
           )
         : [],
       managed: state["managed"]
         .filter(
           (entry): entry is WorktreeStoredState["managed"][number] =>
             record(entry) &&
-            absolutePath(entry["path"]) &&
-            absolutePath(entry["repository"]) &&
-            absolutePath(entry["root"]) &&
+            registeredRepositoryPath(entry["path"]) &&
+            registeredRepositoryPath(entry["repository"]) &&
+            registeredRepositoryPath(entry["root"]) &&
             typeof entry["identity"] === "string",
         )
         .map((entry) => {

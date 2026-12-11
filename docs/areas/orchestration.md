@@ -16,7 +16,7 @@ creation/removal and child launch/stop/close; `orchestration.ts` dispatches call
 and implements child input, handoff reads, tails and waits. The classes share
 the authority module through inheritance, keeping all parent/generation and child
 ownership checks in one place. `orchestration.d.ts` holds their host and state
-contracts. The main-only leaf modules `workspace/worktree-outcome.ts` and
+contracts. The main-only leaf modules `worktree-creation-error.ts` and
 `control/orchestration-limits.ts` own the shared uncertain-creation error and unused
 worktree bound, so Git helpers and session persistence do not load orchestration
 implementations for these primitives.

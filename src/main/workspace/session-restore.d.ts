@@ -1,3 +1,4 @@
+import type { RemoteSavedPlacement } from "../setup/hosts";
 import type { ReviewOptions } from "../../shared/review";
 import type { Handoff } from "../../shared/handoff";
 import type { OrchestrationEntry, WorkspaceTerminal } from "../../shared/workspace";
@@ -28,13 +29,6 @@ export interface SharedReview {
   digest: string;
 }
 
-/** Main-owned launch provenance. Never supplied by hooks, IPC, or conversation metadata. */
-export interface RemoteSavedPlacement {
-  repository: string;
-  path: string;
-  identity: string;
-  branch: string;
-}
 /** Main-owned proof that the loop accepted this exact reviewer report. */
 export interface AcceptedReview {
   reviewerId: string;

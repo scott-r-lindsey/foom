@@ -47,8 +47,6 @@ import { WorktreePanelFacts } from "./worktree-panel-facts";
 import { WorktreeMergePolicy } from "./worktree-merge-policy";
 import { WorktreeBranchCleanup } from "./worktree-branch-cleanup";
 
-export { absolutePath as registeredRepositoryPath } from "./worktree-operations";
-
 const unwatchedDisplayIntervalMs = 1000;
 
 /** Main-process service. Git membership authorizes management; managed records creation history. */

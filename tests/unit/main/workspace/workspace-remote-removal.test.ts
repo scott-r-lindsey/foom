@@ -2,7 +2,7 @@ import type { RemoteTarget } from "../../../../src/shared/remote-host";
 import { MessageBoard } from "../../../../src/main/control/message-board";
 import { locationId } from "../../../../src/main/control/metadata";
 import { expect, test, vi } from "vitest";
-import { UncertainEffect } from "../../../../src/main/workspace/worktree-outcome";
+import { UncertainEffect } from "../../../../src/main/worktree-creation-error";
 import {
   createWorkspace,
   deps,
