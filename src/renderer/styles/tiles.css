@@ -242,9 +242,13 @@
   border: 0;
   background: transparent;
 }
-/* Keep all three window controls on one row with room for the light and menu. */
+/* Keep the three slots on one row. At crowded widths, leave room for Close
+   to cancel a launch even when the heading cannot claim its usual budget. */
 .terminal-tile:not([data-kind="preview"]) .tile-controls {
-  width: min(60px, max(0px, calc(100% - 44px)));
+  width: clamp(32px, calc(100% - 44px), 60px);
+}
+.terminal-tile:not([data-kind="preview"]) .tile-controls button:last-child {
+  flex-shrink: 0;
 }
 /* Reserve the same window slots when preview navigation history appears. */
 .terminal-tile[data-kind="preview"] .tile-controls button {

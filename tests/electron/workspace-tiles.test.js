@@ -596,10 +596,42 @@ test("tile drag drops replace, split every edge, swap and move without reattachm
   await page.screenshot({ path: evidencePath("foom-133-tiles.png") });
 });
 
+test("right-clicking the disabled Close slot leaves the other shell focused", async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const page = await boardPage(app);
+  await sizeTileBoard(app, page);
+  const firstMenu = page.getByRole("button", { name: "Tile 1 menu", exact: true });
+  const firstTile = page.locator(".terminal-tile").filter({ has: firstMenu });
+  await firstMenu.press("Enter");
+  await page.getByRole("menuitem", { name: "Split terminal right", exact: true }).press("Enter");
+  const space = page.locator('.terminal-tile[data-empty="true"]');
+  await space.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "New shell here", exact: true }).click();
+
+  const secondMenu = page.getByRole("button", { name: "Tile 2 menu", exact: true });
+  const secondTile = page.locator(".terminal-tile").filter({ has: secondMenu });
+  await expect(secondMenu).toBeEnabled();
+  await firstTile.locator(".xterm-helper-textarea").focus();
+  await expect(firstTile).toHaveAttribute("data-focused", "true");
+  const close = secondTile.getByRole("button", { name: "Close", exact: true });
+  await expect(close).toBeDisabled();
+  // Playwright's normal click waits for an enabled button. Use the pointer
+  // directly so Chromium delivers the actual contextmenu event on the slot.
+  const bounds = await close.boundingBox();
+  assert.ok(bounds);
+  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, {
+    button: "right",
+  });
+  await expect(firstTile).toHaveAttribute("data-focused", "true");
+  await expect(firstTile.locator(".xterm-helper-textarea")).toBeFocused();
+  await expect(page.getByRole("dialog", { name: "Tile 2 menu", exact: true })).toHaveCount(0);
+});
+
 test("local terminal startup overlay is accessible in light and dark", async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
   const page = await boardPage(app);
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await sizeTileBoard(app, page);
   const launch = async () => {
     const actions = page.getByRole("button", { name: "Actions for Home shell", exact: true });
     await actions.press("Enter");
@@ -615,11 +647,13 @@ test("local terminal startup overlay is accessible in light and dark", async (co
   await expect(page.locator('.terminal-tile[data-empty="true"]')).toHaveCount(1);
   const firstSession = await page.locator(".board-row").getAttribute("data-drag-session");
 
-  // Hold the next local shell's first frame so the overlay survives both scans.
+  // Hold the attachment reply so the overlay survives both scans and Close
+  // cancels an attached shell without replaying an attach after revocation.
   await app.evaluate(({ ipcMain }) => {
     const channel = "terminal:attach";
     const attach = ipcMain._invokeHandlers.get(channel);
     const { promise, resolve } = Promise.withResolvers();
+    globalThis.startupAttachHeld = false;
     globalThis.releaseStartupAttach = () => {
       ipcMain.removeHandler(channel);
       ipcMain.handle(channel, attach);
@@ -627,8 +661,10 @@ test("local terminal startup overlay is accessible in light and dark", async (co
     };
     ipcMain.removeHandler(channel);
     ipcMain.handle(channel, async (...args) => {
+      const reply = await attach(...args);
+      globalThis.startupAttachHeld = true;
       await promise;
-      return attach(...args);
+      return reply;
     });
   });
   try {
@@ -636,6 +672,7 @@ test("local terminal startup overlay is accessible in light and dark", async (co
     const overlay = page.locator('.tile-shell .tile-startup[data-remote="false"]');
     await expect(overlay).toHaveText("Starting on Local…");
     await expect(overlay).toBeVisible();
+    await expect.poll(() => app.evaluate(() => globalThis.startupAttachHeld)).toBe(true);
     // The shell wrapper is dimmed once focus moves to another tile.
     await page.locator(`.board-row[data-drag-session="${firstSession}"]`).press("Enter");
     await expect(overlay.locator("..")).toHaveCSS("opacity", "0.8");
@@ -651,10 +688,30 @@ test("local terminal startup overlay is accessible in light and dark", async (co
         path: evidencePath(`screenshots-1283/startup-${colorScheme}.png`),
       });
     }
+
+    // Two occupied columns in 104 CSS pixels produce the same 52px tile
+    // width as thirteen occupied columns across 676 CSS pixels.
+    await page.locator(".tile-area").evaluate((area) => {
+      area.style.width = "104px";
+    });
+    await expect(startingTile).toHaveCSS("width", "52px");
+    await expect(startingTile.getByRole("button", { name: /^Tile \d+ menu$/ })).toBeDisabled();
+    const close = startingTile.getByRole("button", { name: "Close", exact: true });
+    const target = await close.evaluate((button) => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+      return { width, height, hit: button.contains(hit) };
+    });
+    assert.ok(target.width >= 20 && target.height >= 20 && target.hit, JSON.stringify(target));
+    await close.click();
+    await expect(startingTile).toHaveCount(0);
   } finally {
     await app.evaluate(() => globalThis.releaseStartupAttach());
   }
   await expect(page.locator(".tile-startup")).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(async () => (await window.desktop.workspace()).terminals.length))
+    .toBe(1);
 });
 
 test("wide blank tiles start as columns, full boards grow right, and hide refills without moving siblings", async (context) => {

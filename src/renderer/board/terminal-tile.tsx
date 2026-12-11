@@ -43,6 +43,13 @@ import type {
   TerminalFocusRestoration,
 } from "../terminal/terminal-view-source.d";
 
+function isDisabledTitleControl(target: EventTarget): boolean {
+  return (
+    target instanceof Element &&
+    target.closest('button:disabled, button[aria-disabled="true"]') !== null
+  );
+}
+
 /** Shared title-bar state mark; illustration callers supply no live subscriptions. */
 export function TileLight({
   row,
@@ -461,12 +468,19 @@ export function Tile({
           className="tile-title"
           data-header-art={hasHeaderArt || undefined}
           draggable={!row?.startup}
+          onPointerDown={(event) => {
+            if (isDisabledTitleControl(event.target)) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
           onDoubleClick={(event) => {
             if (event.target instanceof Element && !event.target.closest("button"))
               action("maximize");
           }}
           onContextMenu={(event) => {
             event.preventDefault();
+            if (isDisabledTitleControl(event.target)) return;
             select();
             if (menuRef.current)
               setMenu({ anchor: menuRef.current, point: { x: event.clientX, y: event.clientY } });
@@ -675,12 +689,6 @@ export function Tile({
                 aria-disabled={Boolean(control.disabledReason) || undefined}
                 tabIndex={control.disabledReason ? -1 : undefined}
                 title={control.disabledReason ?? control.label}
-                onPointerDown={(event) => {
-                  if (control.disabledReason) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                  }
-                }}
                 onClick={() => {
                   if (!control.disabledReason) action(control.action);
                 }}

@@ -203,6 +203,8 @@ test("disabled header actions keep the tile and focus moves from Hide to Close o
   expect(close.tabIndex).toBe(-1);
   expect(document.activeElement).toBe(tile);
   expect(fireEvent.pointerDown(close)).toBe(false);
+  expect(fireEvent.contextMenu(close)).toBe(false);
+  expect(screen.queryByRole("dialog", { name: "Tile 1 menu" })).toBeNull();
   fireEvent.click(close);
   expect(document.activeElement).toBe(tile);
   expect(source.sidebarCommand).not.toHaveBeenCalled();
@@ -218,6 +220,8 @@ test("disabled header actions keep the tile and focus moves from Hide to Close o
   expect(hide.getAttribute("aria-disabled")).toBe("true");
   expect(hide.tabIndex).toBe(-1);
   expect(document.activeElement).toBe(close);
+  expect(fireEvent.contextMenu(hide)).toBe(false);
+  expect(screen.queryByRole("dialog", { name: "Tile 1 menu" })).toBeNull();
   fireEvent.click(hide);
   expect(tile.getAttribute("data-empty")).toBe("false");
 });
