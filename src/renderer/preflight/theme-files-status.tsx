@@ -1,4 +1,4 @@
-import { ActionError } from "../board/error-presentation";
+import { ActionError } from "../error-presentation";
 import { useState } from "react";
 import type { ThemeCatalog, ThemeKind } from "../../shared/theme-file";
 

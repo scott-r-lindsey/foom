@@ -247,7 +247,6 @@
     "about": {
       "publicModules": ["about-dialog.tsx", "legal-dialog.tsx"],
       "imports": {
-        "board": "value",
         "preflight": "value",
         "ui": "value"
       }
@@ -263,8 +262,6 @@
         "board-view.tsx",
         "board.d.ts",
         "direction-pad.tsx",
-        "error-presentation.tsx",
-        "focus-restore.ts",
         "live-board-source.ts",
         "panel-glyphs.tsx",
         "preview-composition.ts",
@@ -278,7 +275,6 @@
         "tiles.d.ts"
       ],
       "imports": {
-        "preflight": "value",
         "sound": "value",
         "terminal": "value",
         "ui": "value"
@@ -294,11 +290,9 @@
     },
     "preflight": {
       "publicModules": [
-        "config-controls.tsx",
         "custom-theme-hint.tsx",
         "launch-sequence.tsx",
         "preflight-view.tsx",
-        "setup-source.d.ts",
         "setup-source.ts",
         "use-settings-exit.tsx"
       ],
@@ -315,16 +309,9 @@
       "imports": {}
     },
     "sound": {
-      "publicModules": [
-        "sound-controller.ts",
-        "sound-controls.tsx",
-        "volume-control.tsx",
-        "web-audio.ts"
-      ],
+      "publicModules": ["sound-controls.tsx", "volume-control.tsx", "web-audio.ts"],
       "imports": {
-        "board": "value",
-        "data": "value",
-        "preflight": "type"
+        "data": "value"
       }
     },
     "styles": {
@@ -335,14 +322,10 @@
       "publicModules": [
         "middle-click.ts",
         "shell-controller.ts",
-        "terminal-menu.tsx",
         "terminal-view-source.d.ts",
         "terminal-view-source.ts"
       ],
-      "imports": {
-        "board": "value",
-        "preflight": "type"
-      }
+      "imports": {}
     },
     "ui": {
       "publicModules": [
@@ -351,9 +334,7 @@
         "interface-theme.ts",
         "wordmark.tsx"
       ],
-      "imports": {
-        "preflight": "type"
-      }
+      "imports": {}
     }
   }
 }

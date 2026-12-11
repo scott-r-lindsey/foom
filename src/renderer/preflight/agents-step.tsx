@@ -2,7 +2,7 @@ import { HostTerminal } from "./host-terminal";
 import { AgentStatus } from "./agent-status";
 import { AgentReload } from "./agent-reload";
 import { PluginSourceIcon } from "./plugin-source-icon";
-import { ActionError, useBackgroundErrors } from "../board/error-presentation";
+import { ActionError, useBackgroundErrors } from "../error-presentation";
 import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import { builtinAgent } from "../../shared/providers/catalog";
 import type { AgyPluginAction } from "../../shared/agy-plugin";

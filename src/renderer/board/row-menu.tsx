@@ -1,5 +1,5 @@
-import { restoreBoardFocus } from "./focus-restore";
-import { registerErrorFocus } from "./error-presentation";
+import { restoreBoardFocus } from "../focus-restore";
+import { registerErrorFocus } from "../error-presentation";
 import { AgentBadge } from "./agent-badge";
 import { CommandGlyph, PanelMark } from "./panel-glyphs";
 import type { CommandGlyphName } from "./panel-glyphs";

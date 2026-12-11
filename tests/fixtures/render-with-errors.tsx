@@ -1,9 +1,6 @@
 import type { ReactNode } from "react";
 import { render, type RenderOptions } from "@testing-library/react";
-import {
-  ErrorPresentation,
-  BackgroundErrorMark,
-} from "../../src/renderer/board/error-presentation";
+import { ErrorPresentation, BackgroundErrorMark } from "../../src/renderer/error-presentation";
 
 // Match the application error provider and its background failure affordance.
 export const renderWithErrors = (ui: ReactNode, options?: RenderOptions) =>

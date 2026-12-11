@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { TerminalMenu } from "../../../../src/renderer/terminal/terminal-menu";
-import { initialLayout } from "../../../../src/renderer/board/tiles";
+import { TerminalMenu } from "../../../src/renderer/terminal-menu";
+import { initialLayout } from "../../../src/renderer/board/tiles";
 
 afterEach(cleanup);
 test("commands and reused pads close and act; Copy requires a selection", () => {

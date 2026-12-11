@@ -5,7 +5,7 @@ import type { ReadinessReport } from "../../../../src/shared/readiness";
 import {
   ErrorPresentation,
   BackgroundErrorMark,
-} from "../../../../src/renderer/board/error-presentation";
+} from "../../../../src/renderer/error-presentation";
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";

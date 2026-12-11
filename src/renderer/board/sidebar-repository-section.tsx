@@ -1,5 +1,5 @@
 import { repositoryKey } from "./sidebar-model";
-import { BackgroundErrorMark } from "./error-presentation";
+import { BackgroundErrorMark } from "../error-presentation";
 import type { SidebarRowEvents } from "./sidebar-interactions.d";
 import type { ReactNode } from "react";
 import type { SidebarTree } from "./sidebar.d";

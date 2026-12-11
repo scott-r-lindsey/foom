@@ -1,4 +1,4 @@
-import { restoreBoardFocus } from "../board/focus-restore";
+import { restoreBoardFocus } from "../focus-restore";
 import {
   useCallback,
   useEffect,

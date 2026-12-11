@@ -14,7 +14,7 @@ import type { HostRow, HostsAction } from "../../shared/registered-hosts.d";
 import { hostDisplayName } from "../../shared/registered-hosts";
 import { builtinAgent } from "../../shared/providers/catalog";
 import { AgentBadge } from "../board/agent-badge";
-import { ActionError } from "../board/error-presentation";
+import { ActionError } from "../error-presentation";
 import { AgentsStep } from "./agents-step";
 import { AgentArguments } from "./agent-default-arguments";
 import { agentChoices } from "./preflight";

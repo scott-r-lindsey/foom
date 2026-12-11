@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
-import { restoreBoardFocus } from "../../../../src/renderer/board/focus-restore";
+import { restoreBoardFocus } from "../../../src/renderer/focus-restore";
 
 afterEach(() => {
   document.body.replaceChildren();

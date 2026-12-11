@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import type { SetupState } from "../../shared/setup";
 import type { UpdateNotice, UpdateState } from "../../shared/updates";
-import type { SetupSource } from "../preflight/setup-source.d";
+import type { SettingsSource } from "../settings-source.d";
 
 export function UpdateNotices({
   source,
 }: {
-  source: Pick<SetupSource, "state" | "subscribe" | "restartToUpdate" | "dismissUpdateNotice">;
+  source: Pick<SettingsSource, "state" | "subscribe" | "restartToUpdate" | "dismissUpdateNotice">;
 }) {
   const [updates, setUpdates] = useState<UpdateState>();
   const [error, setError] = useState("");
