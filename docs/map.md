@@ -54,20 +54,23 @@ The historical snapshot and pinned digest include this justified amendment;
 no reciprocal pairs were added. Delete `main/data-import` and its policy entries
 at the phase-D cutover, shrinking the active map as consumers disappear.
 
+Config consumes the bundled forge catalog from control. Control consumes
+preview document resolution, setup consumes control's forge and host helpers,
+and workspace consumes setup's host and environment services. The loaded forge
+manifest contract, inherited environment scrubber, repository path validator
+and uncertain checkout-creation error live at the main root. Preview placement
+uses the shared IPC type.
+
 ### Area boundary follow-ups
 
 The renderer has no reciprocal pairs left. The active policy still records
-nine reciprocal pairs in main:
+five reciprocal pairs in main:
 
 - `agents` ↔ `control`
 - `agents` ↔ `evaluator`
 - `agents` ↔ `setup`
 - `agents` ↔ `workspace`
-- `config` ↔ `control`
-- `control` ↔ `previews`
-- `control` ↔ `setup`
 - `control` ↔ `workspace`
-- `setup` ↔ `workspace`
 
 Removing these main pairs and giving each area a single public entry are
 follow-ups after their runtime dependencies are disentangled.
@@ -109,6 +112,9 @@ a generic process route alone does not identify feature policy.
 | `src/main/setup/settings.ts`, `src/main/setup/environment.ts`, `src/main/workspace/session-store.ts`, `src/main/workspace/worktree-store.ts`, `src/main/control/store.ts`, `src/main/config/service.ts`, `src/renderer/board/live-board-source.ts` | Existing persistence and main-owned data projections; phased SQLite/Drizzle and subscribed-query transition | [Data ownership](areas/data.md) |
 | `src/renderer/error-presentation.tsx`, `src/shared/application-error.d.ts`, `src/shared/application-errors.ts` | Fixed coded failures, action dialogs, focus restoration and operation-scoped background marks | [Errors](areas/errors.md), [behavior](behavior/errors.md) |
 | `src/shared/stdio-errors.ts`, `src/main/main.ts`, `src/main/wiring/`, `src/main/profile.ts`, `src/main/installer.ts` | Entry delegates to `application.ts` (startup/security/quit), `window.ts` (per-board composition), `workspace.ts` (app-wide services); live bindings in `application-wiring.d.ts` | [Boundaries](areas/boundaries.md), [profiles](areas/application.md) |
+| `src/main/inherited-environment.ts` | Scrubs the inherited environment used by agent, shell and forge launches | [Launch environment](areas/agent-launch.md#launch-environment-215), [forge](areas/forge.md) |
+| `src/main/loaded-forge-manifest.d.ts` | Validated forge manifest contract for config loading and forge execution | [Config](areas/config.md), [forge](areas/forge.md) |
+| `src/main/repository-path.ts`, `src/main/worktree-creation-error.ts` | Normalized absolute path validation and the shared error for uncertain checkout creation | [Worktrees](areas/worktrees.md), [hosts](areas/hosts.md), [orchestration](areas/orchestration.md) |
 | `src/main/updates.ts`, `src/main/update-http.ts`, `src/main/update-activity.ts`, `src/main/update-launch.ts`, `src/main/update-package.ts`, `src/renderer/board/update-notices.tsx` | App-owned update checks, fixed channel notices, native quit-time installation and anonymous metadata GETs | [Application](areas/application.md#updates-603), [settings](areas/settings.md), [privacy](areas/privacy.md#update-requests-603), [update policy](product.md#updates-603) |
 | `src/manual/`, `src/shared/manual-pages.ts`, `src/main/window/manual-shortcuts.ts` | Bundled offline user guide and build-time shortcut tables; prose follows current behavior and area docs | [Previews](areas/previews.md#bundled-manual-root), [commands](areas/commands.md), [brand](brand.md) |
 | `src/main/window/` | `window-ipc.ts` routes registered windows; `terminal-views.ts` reserves views; `window-placement.ts` persists geometry; `window-audio.ts` elects sound owner | [Windows](areas/windows.md), [behavior](behavior/windows.md) |

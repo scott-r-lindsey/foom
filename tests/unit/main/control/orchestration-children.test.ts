@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { replaceConfigProviders } from "../../../../src/main/agents/providers/registry";
 import { v2Provider } from "../../../../src/main/agents/providers/v2";
 import { locationId } from "../../../../src/main/control/metadata";
-import { UncertainEffect } from "../../../../src/main/workspace/worktree-outcome";
+import { UncertainEffect } from "../../../../src/main/worktree-creation-error";
 import type { Operation } from "../../../../src/main/control/types";
 import { LaunchFailure, LocalLaunchRefusal } from "../../../../src/shared/launch-failure";
 import { legacyLaunchRefusalResult } from "../../../../src/shared/control-errors";

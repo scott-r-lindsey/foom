@@ -1,4 +1,4 @@
-import type { ForgeManifest } from "../../shared/forge-plugin";
+import type { ForgeManifest } from "../shared/forge-plugin";
 export interface LoadedForgeManifest {
   manifest: ForgeManifest;
   digest: string;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { WebContents } from "electron";
 import type { WindowIpc } from "../window/window-ipc";
-import type { Placement } from "../control/previews";
+import type { PreviewPlacement as Placement } from "../../shared/previews";
 import { previewId } from "./registry";
 
 /** Bounded board round trip. Only its registered, trusted top frame can answer. */

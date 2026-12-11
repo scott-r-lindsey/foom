@@ -14,7 +14,8 @@ import { ControlError, exact, identifier } from "../../shared/control-validation
 import { locationId, metadataName } from "./metadata";
 import { OrchestrationAuthority } from "./orchestration-authority";
 import { WORKTREE_LIMIT } from "./orchestration-limits";
-import { NoCommitsError, UncertainEffect } from "../workspace/worktree-outcome";
+import { NoCommitsError } from "../workspace/worktree-outcome";
+import { UncertainEffect } from "../worktree-creation-error";
 import type { Operations } from "./operations";
 import type { Operation, Principal } from "./types";
 

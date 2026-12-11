@@ -237,6 +237,19 @@ test("renderer area imports have no reciprocal pairs", () => {
   }
 });
 
+test.each([
+  ["config", "control"],
+  ["control", "previews"],
+  ["control", "setup"],
+  ["setup", "workspace"],
+])("main areas %s and %s have no reciprocal edge", (from, to) => {
+  const main = areaPolicy["main"];
+  const source = main?.[from];
+  const target = main?.[to];
+  assert.ok(source && target);
+  expect(Object.hasOwn(source.imports, to) && Object.hasOwn(target.imports, from)).toBe(false);
+});
+
 test("area policy rejects a new public module, area and process", () => {
   expect(
     validateAreaPolicy({ main: { agents: { publicModules: ["internal.ts"], imports: {} } } }),

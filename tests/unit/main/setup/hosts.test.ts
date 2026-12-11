@@ -72,7 +72,7 @@ vi.mock("../../../../src/main/terminals/remote-transport", () => ({
 import { Setup } from "../../../../src/main/setup/setup";
 import { attachSetup } from "../../../../src/main/setup/setup-ipc";
 import { Hosts, hostsForStore } from "../../../../src/main/setup/hosts";
-import { UncertainEffect } from "../../../../src/main/workspace/worktree-outcome";
+import { UncertainEffect } from "../../../../src/main/worktree-creation-error";
 let settings: Settings;
 const store = {
   editSound: vi.fn(),

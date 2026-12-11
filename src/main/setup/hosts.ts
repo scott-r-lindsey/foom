@@ -9,7 +9,7 @@ import { bundledAgentData } from "../../shared/bundled-agent-data";
 import { parseAgentManifest } from "../../shared/agent-plugin-parser";
 import type { ForgeWorktree, ForgeInspection } from "../control/forge.d";
 import { ControlError } from "../../shared/control-validation";
-import { UncertainEffect } from "../workspace/worktree-outcome";
+import { UncertainEffect } from "../worktree-creation-error";
 import { isLaunchReason, LaunchFailure } from "../../shared/launch-failure";
 import { providerRevision } from "../agents/providers/registry";
 import { loginPath } from "../agents/agents";
@@ -51,7 +51,6 @@ import type {
 } from "../../shared/registered-hosts.d";
 import { hostRegistrationIdentity, type SettingsStore } from "./settings";
 import type { Repository, Worktree } from "../../shared/worktrees";
-import type { RemoteSavedPlacement } from "../workspace/session-restore.d";
 import type { DialogContent, DialogOutcome, PlainDialogContent } from "../../shared/confirmation";
 import type { RemoteSessionInfo, RemoteInventoryResult } from "../../shared/remote-host";
 import { locationId } from "../control/metadata";
@@ -210,6 +209,14 @@ export class HostSetupRefusal extends Error {
   constructor(readonly reason: HostSetupFailureReason) {
     super(reason);
   }
+}
+
+/** Main-owned launch provenance. Never supplied by hooks, IPC, or conversation metadata. */
+export interface RemoteSavedPlacement {
+  repository: string;
+  path: string;
+  identity: string;
+  branch: string;
 }
 
 export class Hosts {

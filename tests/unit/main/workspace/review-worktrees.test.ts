@@ -2,7 +2,7 @@ import { createWorktreeFixture } from "./worktree-git-fixture";
 import { CheckoutHolds } from "../../../../src/main/workspace/worktree-reservations";
 import { reviewExclusions } from "../../../../src/main/workspace/review-worktrees";
 import { writeFileSync } from "node:fs";
-import { UncertainEffect } from "../../../../src/main/workspace/worktree-outcome";
+import { UncertainEffect } from "../../../../src/main/worktree-creation-error";
 import { CleanupOwner } from "../../../../src/main/workspace/cleanup-owner";
 import type { CleanupOwnerDependencies } from "../../../../src/main/workspace/cleanup-owner";
 import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";

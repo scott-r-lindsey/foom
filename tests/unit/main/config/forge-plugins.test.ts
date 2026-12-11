@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConfigFiles } from "../../../../src/main/config/files";
 import { ConfigService } from "../../../../src/main/config/service";
-import type { LoadedForgeManifest } from "../../../../src/main/config/plugins";
+import type { LoadedForgeManifest } from "../../../../src/main/loaded-forge-manifest";
 import { configPart } from "../../../../src/main/config/approval";
 import { DEFAULT_SETTINGS } from "../../../../src/main/setup/settings";
 import github from "../../../../src/shared/bundled-forges/github.json";
