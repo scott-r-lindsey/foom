@@ -13,7 +13,7 @@ import { UnreadChildEvents } from "./unread-child-events";
 import { AttentionEvents } from "./attention-events";
 import { ChildEvents } from "./child-events";
 import { Handoffs } from "./handoffs";
-import type { OwnedWorktree, StoredSession } from "../workspace/session-restore.d";
+import type { OwnedWorktree, StoredSession } from "../session-records";
 import type {
   OrchestrationEntry,
   OrchestrationView,

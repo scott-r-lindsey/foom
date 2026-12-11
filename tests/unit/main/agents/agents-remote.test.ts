@@ -1,3 +1,4 @@
+import { ManualMcp } from "../../../../src/main/control/manual-mcp";
 import {
   agentProvider,
   replaceConfigProviders,
@@ -47,7 +48,13 @@ function fixture() {
     target?.ready({ hooks: false, mcp: true, channels: [], conversationId: "conversation" });
     return spec.id ?? "missing";
   });
-  const service = new AgentService({ listWorktrees, launchIdentity }, { create }, prepare, control);
+  const service = new AgentService(
+    () => ManualMcp.listen(),
+    { listWorktrees, launchIdentity },
+    { create },
+    prepare,
+    control,
+  );
   agentFixture.service = service;
   return { create, service, control, bind, dispose, target: () => target };
 }
@@ -86,7 +93,11 @@ test("remote mapping rejects ordinary sessions, unavailable control and checkout
       defaultArguments: ["--dangerously-skip-permissions"],
     }),
   ).rejects.toThrow("bypass");
-  const unavailable = new AgentService({ listWorktrees, launchIdentity }, { create: f.create });
+  const unavailable = new AgentService(
+    () => ManualMcp.listen(),
+    { listWorktrees, launchIdentity },
+    { create: f.create },
+  );
   await expect(
     unavailable.launch({ ...request, control: { parentId: "parent-id" } }),
   ).rejects.toThrow("unavailable");

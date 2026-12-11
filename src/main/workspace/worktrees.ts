@@ -11,7 +11,7 @@ import {
   assertReviewRules,
 } from "./review-worktrees";
 import type { ReviewCheckout } from "./review-worktrees";
-import { RemovalError } from "./worktree-outcome";
+import { RemovalError } from "../worktree-outcome";
 import { lstat, opendir, readFile, readdir, realpath, rm, rmdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";

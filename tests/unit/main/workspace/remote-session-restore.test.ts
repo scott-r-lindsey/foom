@@ -10,7 +10,7 @@ import { homeDirectory } from "../../../../src/main/workspace/home-shell";
 import { SessionStore } from "../../../../src/main/workspace/session-store";
 import { locationId } from "../../../../src/main/control/metadata";
 import type { Hosts } from "../../../../src/main/setup/hosts";
-import type { StoredSession } from "../../../../src/main/workspace/session-restore.d";
+import type { StoredSession } from "../../../../src/main/session-records";
 import type { AgentLaunch, AgentLaunched } from "../../../../src/shared/agents";
 import type { TerminalSpec } from "../../../../src/shared/desktop";
 import { remoteResponse } from "../../../../src/shared/remote-host-protocol";

@@ -16,13 +16,13 @@ import { renameSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { conversationId } from "../agents/conversation";
 import { WORKTREE_LIMIT } from "../control/orchestration-limits";
-import type { RemoteSavedPlacement } from "../setup/hosts";
 import type {
   OwnedWorktree,
+  RemoteSavedPlacement,
   StoredSession,
   AcceptedReview,
   HandoffReadCommit,
-} from "./session-restore.d";
+} from "../session-records";
 import type { Handoff } from "../../shared/handoff";
 import type { OrchestrationEntry } from "../../shared/workspace";
 

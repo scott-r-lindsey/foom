@@ -1,3 +1,5 @@
+import { ManualMcp } from "../../../../src/main/control/manual-mcp";
+import { evaluateRules } from "../../../../src/main/evaluator/evaluator";
 import { createWorktreeFixture } from "./worktree-git-fixture";
 import { mkdir, readFile, realpath, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -1009,6 +1011,8 @@ it.each(["detached", "untracked", "unpushed", "tracked", "external", "clean bran
       await service.removeWorktree(repo, path);
     }
     const workspace = new Workspace({
+      listenForManual: () => ManualMcp.listen(),
+      evaluateProbe: evaluateRules,
       worktrees: service,
       terminals: {
         create: () => Promise.reject(new Error("No launch")),
@@ -1051,6 +1055,8 @@ it.each(["detached", "untracked", "unpushed", "tracked", "external", "clean bran
 
 function cleanupWorkspace(extra: Partial<WorkspaceDependencies> = {}): Workspace {
   return new Workspace({
+    listenForManual: () => ManualMcp.listen(),
+    evaluateProbe: evaluateRules,
     worktrees: service,
     terminals: {
       create: () => Promise.reject(new Error("No launch expected")),

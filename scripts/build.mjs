@@ -103,7 +103,7 @@ const manual = await readFile(join(root, "src/manual/manual.html"), "utf8");
 const manualDocument = new JSDOM(manual.replace("<!-- SHORTCUTS -->", shortcuts));
 const document = manualDocument.window.document;
 const { launchReasons, launchRefusals } = await import("../build/shared/launch-failure.js");
-const { removalReasons } = await import("../build/main/workspace/worktree-outcome.js");
+const { removalReasons } = await import("../build/main/worktree-outcome.js");
 for (const [id, catalog] of [
   ["launch-reasons", { ...launchReasons, ...launchRefusals }],
   ["removal-reasons", removalReasons],

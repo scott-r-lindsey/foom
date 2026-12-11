@@ -1,3 +1,4 @@
+import { ManualMcp } from "../../../../src/main/control/manual-mcp";
 import { ENABLED_AGENTS } from "../../../helpers/enabled-agents";
 import { spawn } from "node:child_process";
 import { HookReceiver } from "../../../../src/main/agents/hook-receiver";
@@ -57,6 +58,7 @@ it.skipIf(process.platform === "win32")(
     const observerCommand = `sh '${adapter}'`;
     const create = vi.fn((_spec: TerminalSpec) => "real-probe-terminal");
     const service = new AgentService(
+      () => ManualMcp.listen(),
       {
         launchIdentity: () => Promise.resolve("validated-checkout"),
         listWorktrees: () =>

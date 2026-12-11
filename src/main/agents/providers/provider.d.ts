@@ -1,6 +1,6 @@
 import type { AgentPermissionLevel } from "../../../shared/agent-permissions";
 import type { AgentManifestV2 } from "../../../shared/agent-manifest-v2";
-import type { McpAttachment } from "../../control/types";
+import type { McpAttachment } from "../../control-launch";
 import type { AgentHooks, AgentId, AgentInstallation, AgentLaunch } from "../../../shared/agents";
 export interface PreparedLaunch {
   args: string[];

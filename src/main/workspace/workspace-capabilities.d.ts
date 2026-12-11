@@ -214,6 +214,7 @@ export interface ConfigLaunchContext {
       readonly screen: WorkspaceDependencies["terminals"]["screen"];
     };
     readonly placeChild: WorkspaceDependencies["placeChild"];
+    readonly evaluateProbe: WorkspaceDependencies["evaluateProbe"];
     readonly probeWaitingMs: WorkspaceDependencies["probeWaitingMs"];
     readonly verdicts: Pick<WorkspaceDependencies["verdicts"], "forget">;
     readonly environment: WorkspaceDependencies["environment"];

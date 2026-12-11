@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { SessionOwner } from "../../../../src/main/workspace/session-owner";
 import type { SessionOwnerDependencies } from "../../../../src/main/workspace/session-owner";
-import type { StoredSession } from "../../../../src/main/workspace/session-restore.d";
+import type { StoredSession } from "../../../../src/main/session-records";
 import type { WorkspaceTerminal } from "../../../../src/shared/workspace";
 import { Handoffs } from "../../../../src/main/control/handoffs";
 import { homeDirectory } from "../../../../src/main/workspace/home-shell";

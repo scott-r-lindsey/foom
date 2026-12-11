@@ -1,3 +1,4 @@
+import { evaluateRules } from "../../../../src/main/evaluator/evaluator";
 import { request } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -45,6 +46,7 @@ test("loopback probe endpoint enforces request boundaries and CLI credentials", 
   const root = await mkdtemp(join(tmpdir(), "foom-probe-http-"));
   let release!: (value: { lines: string[]; title: string }) => void;
   const backend = {
+    evaluateRules,
     create: vi.fn(() => Promise.resolve("terminal")),
     stop: vi.fn(() => Promise.resolve()),
     kill: vi.fn(() => Promise.resolve()),

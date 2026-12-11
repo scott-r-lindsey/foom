@@ -1,4 +1,4 @@
-import type { SharedReview } from "./session-restore.d";
+import type { SharedReview } from "../session-records";
 import type { WorkspaceTerminal } from "../../shared/workspace";
 
 /** Named branches share a reservation; detached checkouts reserve only their own path. */

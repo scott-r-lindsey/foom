@@ -1,4 +1,4 @@
-import type { StoredSession } from "../../../../src/main/workspace/session-restore.d";
+import type { StoredSession } from "../../../../src/main/session-records";
 import * as reviewSnapshots from "../../../../src/main/workspace/review-snapshot";
 import type { HostManagement } from "../../../../src/shared/registered-hosts.d";
 import { ForgeTracking } from "../../../../src/main/control/forge-tracking";

@@ -1,4 +1,4 @@
-import type { HandoffReadCommit, OwnedWorktree } from "../workspace/session-restore.d";
+import type { HandoffReadCommit, OwnedWorktree } from "../session-records";
 import type { ForgeWorktree } from "./forge.d";
 import type { ReviewSnapshot } from "./review-loops.d";
 import type { ForgeTracking } from "./forge-tracking";

@@ -3,7 +3,7 @@ import { expect, test, vi } from "vitest";
 import { WorktreeService } from "../../../../src/main/workspace/worktrees";
 import { WorkspaceContext } from "../../../../src/main/workspace/workspace-context";
 import { Workspace } from "../../../../src/main/workspace/workspace";
-import type { StoredSession } from "../../../../src/main/workspace/session-restore.d";
+import type { StoredSession } from "../../../../src/main/session-records";
 import type { Launched } from "./workspace-fixture";
 import {
   agents,

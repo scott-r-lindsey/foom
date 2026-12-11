@@ -9,7 +9,8 @@ import { ControlError } from "../../shared/control-validation";
 import type { ConfigStatus } from "../../shared/foom-config";
 import type { TerminalSpec } from "../../shared/desktop";
 import type { AgentProvider } from "./providers/provider";
-import { evaluateRules } from "../evaluator/evaluator";
+import type { AgentRule } from "../../shared/agent-rule-types";
+import type { EvaluationInput, Verdict } from "../../shared/evaluator";
 import type { PreparedProbe } from "./probe-launch";
 import { prepareProbe, probeEnvironment, probeProvider, scratchRepository } from "./probe-launch";
 
@@ -30,6 +31,7 @@ type Probe = {
   changed: Set<() => void>;
 };
 export interface ProbeBackend {
+  evaluateRules(input: EvaluationInput, rules?: AgentRule[]): Verdict;
   configStatus?(): Promise<ConfigStatus>;
   waitingChanged?(): void;
   create(spec: TerminalSpec): Promise<string>;
@@ -88,7 +90,7 @@ export class AgentProbes {
           this.sessions.get(owner) === probe && !probe.stopping && probe.revision === revision;
         const screen = await this.backend.screen(id);
         if (!current()) return;
-        const verdict = evaluateRules(
+        const verdict = this.backend.evaluateRules(
           {
             terminalId: id,
             agent: probe.provider?.id ?? "",
@@ -208,7 +210,7 @@ export class AgentProbes {
           this.owned(token, probe);
           return { capture };
         }
-        const verdict = evaluateRules(
+        const verdict = this.backend.evaluateRules(
           {
             terminalId: id,
             agent: probe.provider?.id ?? "",

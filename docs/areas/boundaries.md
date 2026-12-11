@@ -121,9 +121,8 @@ refused from terminal-host; the console cannot import main, Electron or terminal
 Within main and renderer, `foom/area-boundaries` also freezes cross-area edges and
 finite public-module lists. See the [incremental area import freeze](../map.md#area-import-freeze-1127)
 for the policy files, historical reciprocal-pair baseline and amendment process.
-The renderer has no reciprocal area pairs left. Removing the
-[nine remaining main pairs](../map.md#area-boundary-follow-ups) and giving each
-area a single public entry remain follow-ups.
+Main and renderer have no reciprocal area pairs left. Giving each area a
+[single public entry](../map.md#area-boundary-follow-ups) remains a follow-up.
 
 Import implementations and their types directly from their owning modules; do not
 add migration-only `export *` forwarding files. Provider launch preparation lives

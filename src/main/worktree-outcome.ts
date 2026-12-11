@@ -1,4 +1,4 @@
-import { launchRefusals } from "../../shared/launch-failure";
+import { launchRefusals } from "../shared/launch-failure";
 
 export class NoCommitsError extends Error {
   constructor() {

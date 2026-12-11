@@ -1,3 +1,4 @@
+import { ManualMcp } from "../../../../src/main/control/manual-mcp";
 import { createWorktreeFixture } from "./worktree-git-fixture";
 import * as operations from "../../../../src/main/workspace/worktree-operations";
 import * as fs from "node:fs/promises";
@@ -383,6 +384,8 @@ it.each([false, true])(
     const tree = (await service.createWorktree(repo, "shutdown-race")).path;
     if (dirty) await writeFile(join(tree, "reviewed.txt"), "reviewed");
     const workspace = new Workspace({
+      listenForManual: () => ManualMcp.listen(),
+      evaluateProbe: evaluateRules,
       worktrees: service,
       terminals: {
         create: () => Promise.resolve("terminal"),
