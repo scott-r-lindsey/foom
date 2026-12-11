@@ -42,6 +42,9 @@ const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const id = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= 200;
+const gestureId = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(value);
 function content(value: unknown): value is MoveContent {
   return (
     record(value) &&
@@ -65,7 +68,7 @@ function placement(value: unknown): value is MovePlacement {
 export class WindowMoves {
   private readonly ports = new Map<number, MovePort & { label: string; repositories: string[] }>();
   private drag:
-    | { token: string; source: number; content: MoveContent; expires: number }
+    | { token: string; gesture: string; source: number; content: MoveContent; expires: number }
     | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly pending = new Map<
@@ -74,14 +77,20 @@ export class WindowMoves {
   >();
   private readonly busy = new Set<number>();
 
-  private publish(): void {
-    for (const [window, port] of this.ports)
-      port.send("windows:drag", this.drag && this.drag.source !== window ? this.drag.token : null);
-  }
   private cancel(): void {
+    const drag = this.drag;
+    if (!drag) return;
     clearTimeout(this.timer);
+    this.timer = undefined;
     this.drag = undefined;
-    this.publish();
+    for (const [window, port] of this.ports) {
+      try {
+        if (window === drag.source) port.send("windows:drag-ended", drag.gesture);
+        else port.send("windows:drag", null);
+      } catch {
+        // Finish notifying the other boards even if one renderer is unavailable.
+      }
+    }
   }
   private async transfer(
     source: number,
@@ -187,13 +196,20 @@ export class WindowMoves {
       );
     });
     ipc.handle("windows:begin-drag", (_event, ...args) => {
-      const [item] = args;
-      if (args.length !== 1 || !content(item) || !port.owns(item) || this.busy.has(window))
+      const [item, gesture] = args;
+      if (
+        args.length !== 2 ||
+        !content(item) ||
+        !gestureId(gesture) ||
+        !port.owns(item) ||
+        this.busy.has(window)
+      )
         throw new Error("Invalid drag origin");
       this.cancel();
       const token = randomUUID();
       this.drag = {
         token,
+        gesture,
         source: window,
         content: { kind: item.kind, id: item.id },
         expires: Date.now() + 15000,
@@ -201,22 +217,30 @@ export class WindowMoves {
       this.timer = setTimeout(() => {
         this.cancel();
       }, 15000);
-      this.publish();
+      try {
+        for (const [target, destination] of this.ports)
+          if (target !== window) destination.send("windows:drag", token);
+      } catch (error) {
+        this.cancel();
+        throw error;
+      }
       return token;
     });
     ipc.handle("windows:end-drag", (_event, ...args) => {
-      const [token] = args;
-      if (args.length !== 1 || !id(token)) throw new Error("Invalid drag token");
-      if (this.drag?.source === window && this.drag.token === token) this.cancel();
+      const [key] = args;
+      if (args.length !== 1 || !gestureId(key)) throw new Error("Invalid drag key");
+      const drag = this.drag;
+      if (drag && key === (drag.source === window ? drag.gesture : drag.token)) this.cancel();
     });
     ipc.handle("windows:drop", async (_event, ...args) => {
       const [token, at] = args;
       if (args.length !== 2 || !id(token) || !placement(at)) throw new Error("Invalid drop");
       const drag = this.drag;
-      if (!drag || drag.token !== token || drag.expires <= Date.now() || drag.source === window)
+      if (!drag || drag.token !== token || drag.source === window)
         throw new Error("Unknown drag token");
       // Consume before any asynchronous placement/transfer, including refusal.
       this.cancel();
+      if (drag.expires <= Date.now()) throw new Error("Unknown drag token");
       await this.transfer(drag.source, window, drag.content, at);
     });
     ipc.handle("windows:move", async (_event, ...args) => {

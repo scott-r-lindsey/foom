@@ -460,6 +460,7 @@ export function Tile({
         <header
           className="tile-title"
           data-header-art={hasHeaderArt || undefined}
+          data-drag-content={row?.id ?? preview?.id}
           draggable={!row?.startup}
           onDoubleClick={(event) => {
             if (event.target instanceof Element && !event.target.closest("button"))
