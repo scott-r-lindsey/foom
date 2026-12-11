@@ -115,6 +115,10 @@
 .tile-title button:focus-visible {
   outline-offset: calc(-1 * var(--shape-bevel, 0px));
 }
+/* The board fallback takes over the action. Keep the header slot in place. */
+.tile-title button[inert] {
+  visibility: hidden;
+}
 .tile-heading-content,
 .tile-identity {
   display: flex;

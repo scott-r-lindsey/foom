@@ -653,7 +653,11 @@ test("right-clicking the disabled Close slot leaves the other shell focused", as
 });
 
 test("local terminal startup overlay is accessible in light and dark", async (context) => {
-  const app = await launchApp(context, { fixture: "empty-board" });
+  const capture = process.env.FOOM_SCREENSHOTS === "1";
+  const app = await launchApp(context, {
+    fixture: "empty-board",
+    args: capture ? ["--force-device-scale-factor=2"] : [],
+  });
   const page = await boardPage(app);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await sizeTileBoard(app, page);
@@ -674,27 +678,42 @@ test("local terminal startup overlay is accessible in light and dark", async (co
 
   // Hold the attachment reply so the overlay survives both scans and Close
   // cancels an attached shell without replaying an attach after revocation.
-  await app.evaluate(({ ipcMain }) => {
-    const channel = "terminal:attach";
-    const attach = ipcMain._invokeHandlers.get(channel);
-    const { promise, resolve } = Promise.withResolvers();
-    globalThis.startupAttachHeld = false;
-    globalThis.releaseStartupAttach = () => {
+  const holdAttachment = async () => {
+    await app.evaluate(({ ipcMain }) => {
+      const channel = "terminal:attach";
+      const attach = ipcMain._invokeHandlers.get(channel);
+      const { promise, resolve } = Promise.withResolvers();
+      globalThis.startupAttachHeld = false;
+      globalThis.releaseStartupAttach = () => {
+        ipcMain.removeHandler(channel);
+        ipcMain.handle(channel, attach);
+        resolve();
+      };
       ipcMain.removeHandler(channel);
-      ipcMain.handle(channel, attach);
-      resolve();
-    };
-    ipcMain.removeHandler(channel);
-    ipcMain.handle(channel, async (...args) => {
-      const reply = await attach(...args);
-      globalThis.startupAttachHeld = true;
-      await promise;
-      return reply;
+      ipcMain.handle(channel, async (...args) => {
+        const reply = await attach(...args);
+        globalThis.startupAttachHeld = true;
+        await promise;
+        return reply;
+      });
     });
-  });
+  };
+  const releaseAttachment = () => app.evaluate(() => globalThis.releaseStartupAttach());
+  const overlay = page.locator('.tile-shell .tile-startup[data-remote="false"]');
+  const starting = page.locator(".terminal-tile").filter({ has: overlay });
+  const access = page.getByRole("group", { name: "Tile controls", exact: true });
+  const fallbackCancel = access.getByRole("button", { name: /^Cancel tile \d+ startup$/ });
+  const tileArea = page.locator(".tile-area");
+  const setColumnWidth = async (width) => {
+    await tileArea.evaluate((area, width) => {
+      area.style.width = `${width * 2}px`;
+    }, width);
+    await expect(starting).toHaveCSS("width", `${width}px`);
+  };
+
+  await holdAttachment();
   try {
     await launch();
-    const overlay = page.locator('.tile-shell .tile-startup[data-remote="false"]');
     await expect(overlay).toHaveText("Starting on Local…");
     await expect(overlay).toBeVisible();
     await expect.poll(() => app.evaluate(() => globalThis.startupAttachHeld)).toBe(true);
@@ -702,37 +721,45 @@ test("local terminal startup overlay is accessible in light and dark", async (co
     await page.locator(`.board-row[data-drag-session="${firstSession}"]`).press("Enter");
     await expect(overlay.locator("..")).toHaveCSS("opacity", "0.8");
     await assertAccessible(page);
-    const startingTile = page.locator(".terminal-tile").filter({ has: overlay });
     for (const [colorScheme, surface] of [
       ["light", "rgb(233, 228, 245)"],
       ["dark", "rgb(13, 10, 23)"],
     ]) {
       await page.emulateMedia({ colorScheme });
       await expect(overlay).toHaveCSS("background-color", surface);
-      await startingTile.screenshot({
+      await starting.screenshot({
         path: evidencePath(`screenshots-1283/startup-${colorScheme}.png`),
       });
     }
 
     const running = page.locator('.terminal-tile[data-empty="false"]').filter({ hasNot: overlay });
-    const access = page.getByRole("group", { name: "Tile controls", exact: true });
-    const fallbackCancel = access.getByRole("button", { name: /^Cancel tile \d+ startup$/ });
+    const inlineMenu = running.locator(".tile-title .tile-number");
+    const inlineClose = starting.locator('.tile-controls button[aria-label="Close"]');
     // Layout repair shares the shortage between occupied leaves. Exercise
     // the 52px repro, both sides of the header cutoff, and narrower leaves.
     for (const width of [52, 48, 47, 26, 16]) {
-      await page.locator(".tile-area").evaluate((area, width) => {
-        area.style.width = `${width * 2}px`;
-      }, width);
-      await expect(startingTile).toHaveCSS("width", `${width}px`);
+      await setColumnWidth(width);
       const inline = width >= 48;
       const menu = (inline ? running : access).getByRole("button", {
         name: /^Tile \d+ menu$/,
       });
-      const cancel = inline
-        ? startingTile.getByRole("button", { name: "Close", exact: true })
-        : fallbackCancel;
+      const cancel = inline ? inlineClose : fallbackCancel;
       await expectTileButtonHitWidth(menu);
       await expectTileButtonHitWidth(cancel);
+      if (!inline) {
+        for (const replaced of [inlineMenu, inlineClose]) {
+          await expect(replaced).toHaveCSS("visibility", "hidden");
+          await expect(replaced).toHaveCSS("width", "20px");
+        }
+      }
+      if (capture && width === 47) {
+        await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(2);
+        await page.screenshot({
+          path: evidencePath("screenshots-1536/tile-fallback.png"),
+          clip: { x: 0, y: 0, width: 800, height: 500 },
+          scale: "device",
+        });
+      }
       if (width === 52 || width === 16) {
         const label = (await menu.getAttribute("aria-label")) ?? (await menu.innerText());
         await menu.click();
@@ -741,15 +768,48 @@ test("local terminal startup overlay is accessible in light and dark", async (co
         await panel.press("Escape");
       }
     }
+    await setColumnWidth(52);
+    await expect(access).toBeHidden();
+    await expect(page.locator(".tile-access button")).toHaveCount(0);
+    await expectTileButtonHitWidth(inlineMenu);
+    await expectTileButtonHitWidth(inlineClose);
+    await setColumnWidth(47);
     await fallbackCancel.click();
-    await expect(startingTile).toHaveCount(0);
+    await expect(starting).toHaveCount(0);
   } finally {
-    await app.evaluate(() => globalThis.releaseStartupAttach());
+    await releaseAttachment();
   }
   await expect(page.locator(".tile-startup")).toHaveCount(0);
   await expect
     .poll(() => page.evaluate(async () => (await window.desktop.workspace()).terminals.length))
     .toBe(1);
+
+  await tileArea.evaluate((area) => {
+    area.style.removeProperty("width");
+  });
+  await expect(access).toBeHidden();
+  await firstTileMenu.click();
+  await page.getByRole("menuitem", { name: "Split terminal right", exact: true }).press("Enter");
+  await expect(page.locator('.terminal-tile[data-empty="true"]')).toHaveCount(1);
+
+  let menuName;
+  await holdAttachment();
+  try {
+    await launch();
+    await expect(overlay).toBeVisible();
+    await expect.poll(() => app.evaluate(() => globalThis.startupAttachHeld)).toBe(true);
+    await setColumnWidth(47);
+    await expectTileButtonHitWidth(fallbackCancel);
+    menuName = await starting.locator(".tile-number").getAttribute("aria-label");
+    assert.ok(menuName);
+    await expect(access.getByRole("button", { name: menuName, exact: true })).toHaveCount(0);
+  } finally {
+    await releaseAttachment();
+  }
+  await expect(overlay).toHaveCount(0);
+  await expect(access).toBeVisible();
+  await expect(fallbackCancel).toHaveCount(0);
+  await expectTileButtonHitWidth(access.getByRole("button", { name: menuName, exact: true }));
 });
 
 test("wide blank tiles start as columns, full boards grow right, and hide refills without moving siblings", async (context) => {
