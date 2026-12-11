@@ -5,6 +5,7 @@ const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
+const { createConnection } = require("node:net");
 const { existsSync } = require("node:fs");
 const {
   mkdir,
@@ -41,7 +42,11 @@ test("a local orchestrator launches and resumes a remote child with private hook
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "fra-")));
   removeAfterApps(context, root);
   const remoteHome = await mkdtemp(path.join(await realpath("/tmp"), "r a'h-"));
+  const legacyHome = await mkdtemp(path.join(await realpath("/tmp"), "fsl-"));
   removeAfterApps(context, remoteHome);
+  removeAfterApps(context, legacyHome);
+  const useLegacyHost = path.join(root, "use-legacy-slot-host");
+  const legacyAgentRecord = path.join(root, "legacy-slot-child.json");
   const bin = path.join(root, "bin");
   const remoteBin = path.join(root, "remote-bin");
   const repo = path.join(root, "app");
@@ -59,6 +64,7 @@ test("a local orchestrator launches and resumes a remote child with private hook
       "password=fixture-secret",
     ].join("\r\n") + "\r\n";
   const remoteTree = path.join(root, "remote-tree");
+  const localSlotReady = path.join(root, "local-slot-ready");
   for (const dir of [bin, remoteBin, repo, home, remoteRepo, remoteTree])
     await mkdir(dir, { mode: 0o700 });
   await mkdir(path.join(remoteRepo, ".git", "worktrees", "fixture"), { recursive: true });
@@ -90,6 +96,11 @@ test("a local orchestrator launches and resumes a remote child with private hook
   process.stdin.resume();
   process.stdout.write(${JSON.stringify(parityScreen)});
   return;
+}
+if (args.some((arg) => arg.includes("CHECK_LOCAL_SLOT_PATH"))) {
+  const slot = require("node:child_process").spawnSync("foom-slot", [], { encoding: "utf8" });
+  if (slot.status !== 2 || !slot.stderr.includes("usage: foom-slot")) throw new Error("local slot unavailable");
+  require("node:fs").writeFileSync(${JSON.stringify(localSlotReady)}, "ready");
 }
 process.stdout.write("FOOM_AGENT_READY`,
     ) +
@@ -160,6 +171,13 @@ const { writeFileSync, renameSync } = require('node:fs');
 const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('2.1.296 (Claude Code)'); process.exit(0); }
 if (args[0] === '--help') { console.log('--settings --mcp-config'); process.exit(0); }
+if (args.some((arg) => arg.includes('LEGACY_VALIDATION_TASK'))) {
+  const slot = spawnSync('foom-slot', []);
+  writeFileSync(${JSON.stringify(legacyAgentRecord + ".tmp")}, JSON.stringify({args, slotError: slot.error?.code}));
+  renameSync(${JSON.stringify(legacyAgentRecord + ".tmp")}, ${JSON.stringify(legacyAgentRecord)});
+  process.stdin.resume();
+  return;
+}
 if (args.some((arg) => arg.includes('EXIT_BEFORE_HANDOFF'))) {
   const fs = require('node:fs');
   const release = ${JSON.stringify(exitRelease)};
@@ -188,9 +206,11 @@ const wait = (overrides) => {
   const { status, stderr } = spawnSync('foom', ['wait-for','--attention','--timeout','0','--json'], { env: {...env, ...overrides}, encoding: 'utf8' });
   return { status, stderr };
 };
+const slot = spawnSync('foom-slot', [], { env, encoding: 'utf8' });
+const slotUsage = { status: slot.status, stderr: slot.stderr };
 const deniedWait = wait({ FOOM_REMOTE_TOKEN: 'wrong' });
 const unavailableWait = wait({ FOOM_REMOTE_SOCKET: env.FOOM_REMOTE_SOCKET + '.missing' });
-save(${JSON.stringify(record)}, { args, env: Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('FOOM_'))), pid: process.pid, whoami: whoami.stdout, deniedWait, unavailableWait });
+save(${JSON.stringify(record)}, { args, env: Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('FOOM_'))), pid: process.pid, whoami: whoami.stdout, slotUsage, deniedWait, unavailableWait });
 process.stdout.write('\\x1b[?2004hREMOTE_AGENT_READY\\r\\n');
 hook('UserPromptSubmit');
 process.stdin.setRawMode(true);
@@ -254,9 +274,11 @@ const {appendFileSync, existsSync, watch, writeFileSync} = require('node:fs');
 const args = process.argv.slice(2); const split = args.indexOf('--');
 if (args.at(-1) === 'uname -s; uname -m') { process.stdout.write(require('node:os').type() + '\\n' + (process.arch === 'x64' ? 'x86_64' : process.platform === 'darwin' ? 'arm64' : 'aarch64') + '\\n'); process.exit(0); }
 if (args[split+1] !== 'fixture-agents') process.exit(2);
-appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
 function connect() {
-const child = spawn('/bin/sh',['-c','exec '+args.slice(split+2).join(' ')],{env:{HOME:${JSON.stringify(remoteHome)},PATH:${JSON.stringify(remoteBin)},SHELL:${JSON.stringify(shell)},LANG:'C'},stdio:['pipe','pipe','pipe']});
+const legacy = existsSync(${JSON.stringify(useLegacyHost)});
+const home = legacy ? ${JSON.stringify(legacyHome)} : ${JSON.stringify(remoteHome)};
+if (!legacy) appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
+const child = spawn('/bin/sh',['-c','exec '+args.slice(split+2).join(' ')],{env:{HOME:home,PATH:${JSON.stringify(remoteBin)},SHELL:${JSON.stringify(shell)},LANG:'C'},stdio:['pipe','pipe','pipe']});
 process.stdin.pipe(child.stdin); child.stdout.pipe(process.stdout); child.stderr.pipe(process.stderr);
 child.stdin.on('error',()=>{}); process.on('SIGTERM',()=>child.kill('SIGTERM')); child.on('close',code=>process.exit(code??1));
 }
@@ -334,11 +356,16 @@ else {
         async () => {
           if (operation.status === "running" || operation.status === "pending_confirmation")
             operation = await call("operation_status", { operationId: operation.operationId });
-          return operation.status;
+          return operation.status !== "running" && operation.status !== "pending_confirmation";
         },
         { timeout: deadline(30000) },
       )
-      .toBe("succeeded");
+      .toBe(true);
+    assert.equal(
+      operation.status,
+      "succeeded",
+      `${method}: ${operation.reason ?? operation.status}`,
+    );
     return operation;
   };
   const parentId = (await call("whoami")).terminalId;
@@ -530,8 +557,10 @@ else {
     worktreeId: localTree.resultId,
     agent: "claude",
     idempotencyKey: "local-child",
+    prompt: "CHECK_LOCAL_SLOT_PATH",
   });
   assert.deepEqual(localChild.placement, { kind: "local" });
+  await expect.poll(() => existsSync(localSlotReady)).toBe(true);
   const localRow = (await page.evaluate(() => window.desktop.workspace())).terminals.find(
     (row) => row.id === localChild.resultId,
   );
@@ -562,6 +591,9 @@ else {
   for (const secret of [id, parentId, parent.controlToken])
     assert.ok(!JSON.stringify(first).includes(secret));
   assert.equal(JSON.parse(first.whoami).role, "child");
+  assert.equal(first.slotUsage.status, 2);
+  assert.match(first.slotUsage.stderr, /usage: foom-slot -- <command>/);
+  assert.ok(first.args.some((arg) => arg.includes("foom-slot -- COMMAND")));
   assert.deepEqual(first.deniedWait, { status: 3, stderr: '{"error":"forbidden"}\n' });
   assert.deepEqual(first.unavailableWait, {
     status: 4,
@@ -573,6 +605,84 @@ else {
   );
   assert.doesNotMatch(JSON.parse(first.whoami).guidance, /As orchestrator|The human may make you/);
   assert.ok(!JSON.parse(first.whoami).terminalId);
+  const legacyBuild = "b".repeat(64);
+  // This plain Node daemon needs the same controlled readings as the fixture SEA.
+  const legacy = spawn(
+    process.execPath,
+    [
+      "-e",
+      `const resources = require(${JSON.stringify(path.resolve("build/terminal-host/remote/resources.js"))});
+       resources.launchResources = async () => ({
+         cores: 64, load: [0, 0, 0], memoryTotal: 256 * 1024 ** 3, memoryAvailable: 128 * 1024 ** 3,
+       });
+       const { serveHost } = require(${JSON.stringify(path.resolve("build/terminal-host/remote/daemon.js"))});
+       const host = serveHost(${JSON.stringify(legacyBuild)}, 0o077);
+       process.once("SIGTERM", () => void host.close().catch(() => process.exit(1)));`,
+    ],
+    {
+      env: { HOME: legacyHome, PATH: remoteBin, SHELL: shell },
+      stdio: ["ignore", "ignore", "pipe"],
+    },
+  );
+  cleanup.audit.add(legacy.pid);
+  legacy.stderr.resume();
+  cleanup.apps.push(async () => {
+    if (legacy.exitCode === null && legacy.signalCode === null) {
+      const closed = once(legacy, "close");
+      legacy.kill("SIGTERM");
+      await closed;
+    }
+  });
+  await openBusyLegacyShell(legacyHome, legacyBuild);
+  const legacyTree = await settle("create_worktree", {
+    branch: "child-legacy",
+    idempotencyKey: "legacy-slot-tree",
+  });
+  const legacyLocal = await page.evaluate(
+    async (repository) =>
+      (await window.desktop.worktrees(repository)).find((entry) => entry.branch === "child-legacy")
+        .path,
+    repo,
+  );
+  const mapRemoteCheckout = (directory) =>
+    app.evaluate((_electron, checkout) => {
+      const arg = process.argv.findIndex((entry) =>
+        entry.startsWith("--remote-agent-local-checkout="),
+      );
+      process.argv[arg] = `--remote-agent-local-checkout=${checkout}`;
+    }, directory);
+  await mapRemoteCheckout(legacyLocal);
+  await writeFile(useLegacyHost, "");
+  try {
+    const legacyChild = await settle("launch", {
+      worktreeId: legacyTree.resultId,
+      agent: "claude",
+      prompt: "LEGACY_VALIDATION_TASK",
+      idempotencyKey: "legacy-slot-launch",
+    });
+    assert.deepEqual(legacyChild.placement, child.placement);
+    assert.equal(legacyChild.pressure?.measured, true);
+    assert.equal(legacyChild.pressure?.budget, 64);
+    await expect.poll(() => existsSync(legacyAgentRecord)).toBe(true);
+    const legacyRecord = JSON.parse(await readFile(legacyAgentRecord, "utf8"));
+    assert.equal(legacyRecord.slotError, "ENOENT");
+    assert.ok(
+      legacyRecord.args.some(
+        (arg) =>
+          arg.includes("shared host validation schedule or wrapper") &&
+          arg.includes("LEGACY_VALIDATION_TASK"),
+      ),
+    );
+    assert.equal(legacy.exitCode, null, "busy older daemon must not upgrade during launch");
+    await settle("stop", { id: legacyChild.resultId, idempotencyKey: "legacy-slot-stop" });
+    await expect
+      .poll(async () => (await call("session_state", { id: legacyChild.resultId })).state)
+      .toBe("exited");
+    await settle("close", { id: legacyChild.resultId, idempotencyKey: "legacy-slot-close" });
+  } finally {
+    await rm(useLegacyHost);
+    await mapRemoteCheckout(local);
+  }
   await settle("send_keys", { id, keys: ["2"], idempotencyKey: "remote-permission" });
   await expect.poll(async () => (await row())?.execution?.phase).toBe("blocked");
   await settle("send_keys", { id, keys: ["1"], idempotencyKey: "remote-mcp" });
@@ -822,3 +932,50 @@ else {
   const saved = JSON.parse(await readFile(path.join(profile, "sessions.json"), "utf8"));
   assert.equal(saved.find((row) => row.id === localChild.resultId).remote, undefined);
 });
+
+// Keep the older daemon busy with a live PTY and no extra negotiation socket.
+async function openBusyLegacyShell(home, build) {
+  const socket = path.join(home, ".foom-host/host-v2.sock");
+  await expect.poll(() => existsSync(socket)).toBe(true);
+  const { RemoteFrames, remoteFrame } = require("../../build/shared/remote-host-protocol.js");
+  const channel = createConnection(socket);
+  const frames = new RemoteFrames();
+  try {
+    await new Promise((resolve, reject) => {
+      channel.once("error", reject);
+      channel.once("close", () =>
+        reject(new Error("legacy fixture disconnected before its PTY opened")),
+      );
+      channel.on("data", (bytes) => {
+        frames.push(bytes, (message) => {
+          if (message.type === "hello") {
+            if (message.build !== build || message.validationSlots !== undefined) {
+              reject(new Error("expected a compatible daemon with no validation asset"));
+              return;
+            }
+            channel.write(
+              remoteFrame({
+                type: "open",
+                id: "legacy-busy-shell",
+                request: 1,
+                cols: 80,
+                rows: 24,
+                reattach: false,
+                profile: "f".repeat(32),
+              }),
+            );
+          }
+          if (message.type === "open-result" && message.state === "live") resolve();
+          else if (message.type === "error") reject(new Error("legacy fixture refused its PTY"));
+        });
+      });
+      channel.write(remoteFrame({ type: "hello", build }));
+    });
+  } finally {
+    if (!channel.closed) {
+      const closed = once(channel, "close");
+      channel.destroy();
+      await closed;
+    }
+  }
+}

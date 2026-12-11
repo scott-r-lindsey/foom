@@ -47,6 +47,7 @@ function hello(value: object): boolean {
     (!("exitTailRecovery" in value) || value.exitTailRecovery === 1) &&
     (!("startupTheme" in value) || value.startupTheme === 1) &&
     (!("terminalCursor" in value) || value.terminalCursor === 1) &&
+    (!("validationSlots" in value) || value.validationSlots === 1) &&
     (!("originTrust" in value) || value.originTrust === 1) &&
     (!("agentSettings" in value) || value.agentSettings === 1) &&
     (!("codexApprovalCheck" in value) || value.codexApprovalCheck === 1) &&

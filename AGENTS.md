@@ -23,7 +23,10 @@ Keep that import beside every nested `AGENTS.md`; maintain rules in `AGENTS.md` 
 
 - Check `git status --short --branch` before editing; preserve unrelated changes.
 - Treat `inspiration/` as a read-only reference. Never include it in linting, testing, coverage, or packaged artifacts.
-- Application code belongs in TypeScript under `src/`. Keep main, sandboxed preload, and renderer responsibilities separate.
+- Application code belongs in TypeScript under `src/` except for small native
+  helpers under `src/native/`, which may use Go with the exact toolchain pinned
+  in [the native Go module](src/native/foom-slot/go.mod). Keep main, sandboxed
+  preload, and renderer responsibilities separate.
 - The renderer must not import Electron or Node APIs. Expose small, typed capabilities through the preload bridge. Validate IPC senders and runtime payloads; TypeScript does not validate messages at runtime.
 - Keep context isolation and sandboxing enabled, Node integration disabled, and the asset allowlist and CSP restrictive. Do not use `--no-sandbox` to make tests pass.
 - Put shared declarations in `.d.ts` files; do not add runtime imports to the sandboxed preload without accounting for its restricted module loader.
@@ -75,15 +78,16 @@ selected profile; they do not use the everyday `~/.foom` state.
 
 ## Tests and coverage
 
-- When more than three children are running on one host, coordinate heavy validation
-  across worktrees with shared host-local `flock` slots: `pnpm run check`,
-  `pnpm run test:coverage`, Electron tests, `pnpm run make`, packaged tests and
-  `git commit` (which runs validation through Husky). The orchestrator supplies
-  the same bounded slot pool or wrapper to every child; never use per-worktree
-  locks. Each slot holds one command, including its commit hook; each child runs
-  at most one heavy command at a time. Where `flock` is unavailable, the
-  orchestrator must schedule equivalent bounded concurrency explicitly.
-  Wait for a slot; never relax test deadlines to compensate for host load.
+- As a Foom child, check `command -v foom-slot` or the shell’s equivalent on
+  the target machine. When available, use `foom-slot -- <command> [args…]` for `pnpm run check`, `pnpm run test:coverage`, Electron
+  tests, `pnpm run make`, packaged tests and `git commit` with its Husky hook.
+  Run one heavy command at a time in each child and wrap the outer command once.
+  Foom shares a host-local pool across worktrees and profiles. When the wrapper
+  is absent, including on a busy older registered daemon, the orchestrator
+  supplies all children on that machine with the same bounded host-local
+  `flock` pool or wrapper. Where `flock` is unavailable, the orchestrator
+  schedules equivalent bounded concurrency explicitly. Wait for your turn
+  without extending deadlines. See [heavy validation](docs/areas/hosts.md#heavy-validation-slots-1320).
 
 - Tests spawning Git must use `tests/helpers/git.js` (`git` or `gitSync`), which removes inherited Git variables and disables global/system Git configuration. Never launch Git directly from a test.
 

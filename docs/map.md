@@ -154,6 +154,7 @@ a generic process route alone does not identify feature policy.
 | `src/node-common/vendor-install.ts`, `src/node-common/local-agent-install.ts` | Explicit-click bundled installer download, private files and fixed execution | [Hosts](areas/hosts.md#vendor-agent-installers-1071), [providers](areas/providers.md), [privacy](areas/privacy.md#vendor-installer-requests-1071) |
 | `src/node-common/launch-selection.ts` | Bounded child model/effort validation and manifest-declared argv replacement | [Launch](areas/agent-launch.md), [orchestration](areas/orchestration.md), [control](areas/control.md) |
 | `src/shared/mcp-protocol.ts` | Shared MCP version negotiation | [MCP](areas/mcp.md) |
+| `src/native/foom-slot/` | Native advisory validation wrapper and OS lock primitives for app and SSH host | [Hosts](areas/hosts.md#heavy-validation-slots-1320), [development](development.md#installation-and-native-dependencies) |
 | `src/node-common/` | Main/CLI-only private-file, handoff/control validators and bounded `probe-captures.ts` reads/replay (`owned-files.ts` containment); never renderer/shared/preload runtime | [Boundaries](areas/boundaries.md), [privacy](areas/privacy.md), [control](areas/control.md) |
 | `src/cli/` | Separate Node SEA console, bounded command parsing/client, pairing, handoff and offline config; no policy ownership | [Console ownership](areas/console.md), [console contract](contracts/console.md), [transport](contracts/control-transport.md) |
 
@@ -203,7 +204,7 @@ their feature rules here. These rows participate in the same union as those abov
 | `src/shared/desktop.d.ts`, `src/shared/toml.d.ts` | Aggregate desktop bridge and third-party parser declarations | [Boundaries](areas/boundaries.md), [IPC](areas/ipc.md), [config](areas/config.md) |
 
 Every top-level `src/` directory has an intentional route: `cli`, `main`, `manual`,
-`node-common`, `preload`, `renderer`, `shared`, `sounds`, and `terminal-host`.
+`native`, `node-common`, `preload`, `renderer`, `shared`, `sounds`, and `terminal-host`.
 
 ## Tests, tooling and references
 

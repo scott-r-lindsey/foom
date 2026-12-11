@@ -4,6 +4,7 @@ import { dispatcherLaunch } from "../../../src/shared/dispatcher-validation";
 import { expect, test } from "vitest";
 import {
   remoteAgentSpec,
+  withLegacyValidationGuidance,
   remoteAgentReady,
   remoteControlResult,
   remoteHook,
@@ -26,6 +27,20 @@ const spec = {
   defaults: [],
   hooks: true,
 };
+test("legacy slot guidance preserves absent and bounded prompts and dispatcher launches", () => {
+  expect(withLegacyValidationGuidance(spec)).toBe(spec);
+  expect(withLegacyValidationGuidance({ ...spec, prompt: "Run checks" }).prompt).toMatch(
+    /shared host validation schedule or wrapper.\n\nRun checks$/,
+  );
+  const maximum = { ...spec, prompt: "x".repeat(16384) };
+  expect(withLegacyValidationGuidance(maximum)).toBe(maximum);
+  const orchestrator = {
+    ...spec,
+    worktree: spec.repository,
+    orchestratorOrigin: "https://example.test/repo",
+  };
+  expect(withLegacyValidationGuidance(orchestrator)).toBe(orchestrator);
+});
 const identity = {
   type: "identity",
   alias: "11111111-1111-4111-8111-111111111111",

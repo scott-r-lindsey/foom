@@ -13,6 +13,7 @@ import {
   statSync,
 } from "node:fs";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
+import { nativeGoEnv } from "./go-toolchain.mjs";
 import { nodeRuntimeLicense } from "./node-runtime.mjs";
 
 const listDirectory = readdirSync;
@@ -166,8 +167,22 @@ export function buildEnvironmentFingerprint() {
     buildFileDigest(resolve(path), { optional: true }),
   );
   if (installState.every((hash) => hash === null)) throw new Error("Missing pnpm install state");
-  return createHash("sha256")
-    .update(JSON.stringify([process.execPath, process.env.PATH, process.env.NODE_PATH]))
+  const environment = createHash("sha256").update(
+    JSON.stringify([process.execPath, process.env.PATH, process.env.NODE_PATH]),
+  );
+  // Tooling fixtures with no native helper do not compile Go.
+  if (lstatSync(resolve("src/native/foom-slot/main.go"), { throwIfNoEntry: false })) {
+    const [goRoot, goTools] = nativeGoEnv("GOROOT", "GOTOOLDIR");
+    const suffix = process.platform === "win32" ? ".exe" : "";
+    const toolchain = [
+      join(goRoot, "bin", `go${suffix}`),
+      ...["compile", "link", "asm"].map((name) => join(goTools, name + suffix)),
+    ];
+    environment.update(
+      JSON.stringify(toolchain.map((path) => buildFileDigest(realpathSync(path)))),
+    );
+  }
+  return environment
     .update(JSON.stringify(installState))
     .update(
       fingerprint(["scripts", "package.json", "pnpm-lock.yaml", ".npmrc"], {

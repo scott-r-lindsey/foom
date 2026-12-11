@@ -1,3 +1,4 @@
+import { buildSlot } from "./build-slot.mjs";
 // Credential-free #851 feasibility proof. Both Darwin targets share one macOS runner.
 import assert from "node:assert/strict";
 import { build } from "esbuild";
@@ -48,7 +49,8 @@ child.onExit(({exitCode}) => { clearTimeout(timer); if (exitCode !== 0 || output
   const inputs = join(temporary, "inputs");
   const output = join(temporary, "assembly");
   const source = "0".repeat(40);
-  await writeDarwinInputs(inputs, bundle, { arch: process.arch, version: "0.0.0", source });
+  const slot = await buildSlot(temporary);
+  await writeDarwinInputs(inputs, bundle, slot, { arch: process.arch, version: "0.0.0", source });
   const executable = await assembleDarwinHost(
     inputs,
     output,

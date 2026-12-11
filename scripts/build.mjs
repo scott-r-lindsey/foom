@@ -188,6 +188,7 @@ const thirdPartyNotices = [
   "node_modules/punycode.js/LICENSE-MIT.txt",
   "node_modules/uc.micro/LICENSE.txt",
   "src/sounds/NOTICES.txt",
+  "src/native/foom-slot/GO-LICENSE.txt",
   "src/main/evaluator/agent-rules/LICENSE.txt",
 ];
 recordBuildDirectory(join(root, "src/renderer/fonts"));

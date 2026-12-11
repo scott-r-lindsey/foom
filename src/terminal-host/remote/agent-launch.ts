@@ -1,3 +1,5 @@
+import { getAsset, getAssetKeys, isSea } from "node:sea";
+import { VALIDATION_SLOT_GUIDANCE } from "../../shared/control-guidance";
 import {
   applyPermissionArguments,
   checkPermissionConflicts,
@@ -94,6 +96,10 @@ export function remoteMcpFile(content: string, helper: string, name: string): st
   };
   return JSON.stringify(value);
 }
+export function hostHasValidationSlot(): boolean {
+  return isSea() && getAssetKeys().includes("foom-slot");
+}
+
 export async function prepareRemoteAgent(
   request: RemoteAgentSpec,
   shell: string,
@@ -262,6 +268,11 @@ export async function prepareRemoteAgent(
       mode: 0o700,
       flag: "wx",
     });
+    if (hostHasValidationSlot())
+      await writeFile(join(bin, "foom-slot"), Buffer.from(getAsset("foom-slot")), {
+        mode: 0o700,
+        flag: "wx",
+      });
     env["PATH"] = `${bin}:${env["PATH"] ?? ""}`;
     for (const channel of model.hooks?.channels ?? []) {
       const attached = request.hooks && selected(channel.when, facts);
@@ -328,7 +339,7 @@ export async function prepareRemoteAgent(
       ? [
           (request.orchestratorOrigin
             ? "Task from your Foom dispatcher. Use whoami to confirm your repository authority.\n\n"
-            : "Task from your local Foom orchestrator (another agent, not the user). Before stopping when finished, blocked or CI fails, report with handoff({status: done|blocked|failed, summary, idempotencyKey}) or foom handoff --status done|blocked|failed --summary-file FILE|- [--link HTTPS_URL] --idempotency-key KEY. Handoffs are pull-only; they never type into a terminal.\n\n") +
+            : `Task from your local Foom orchestrator (another agent, not the user). Before stopping when finished, blocked or CI fails, report with handoff({status: done|blocked|failed, summary, idempotencyKey}) or foom handoff --status done|blocked|failed --summary-file FILE|- [--link HTTPS_URL] --idempotency-key KEY. Handoffs are pull-only; they never type into a terminal. ${VALIDATION_SLOT_GUIDANCE}\n\n`) +
             request.prompt,
         ]
       : [];

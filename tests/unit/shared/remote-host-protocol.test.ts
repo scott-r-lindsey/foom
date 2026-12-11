@@ -568,3 +568,10 @@ test("check-connection negotiation accepts only its declared capability version"
   for (const hostCheckConnection of [0, 2, "1", null])
     expect(remoteResponse({ ...hello, hostCheckConnection })).toBe(false);
 });
+
+test("validation slots are advertised as a versioned hello capability", () => {
+  const hello = { type: "hello", build: "a".repeat(64) };
+  expect(remoteResponse({ ...hello, validationSlots: 1 })).toBe(true);
+  for (const validationSlots of [0, 2, "1", null])
+    expect(remoteResponse({ ...hello, validationSlots })).toBe(false);
+});

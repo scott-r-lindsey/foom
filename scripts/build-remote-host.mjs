@@ -1,3 +1,4 @@
+import { buildSlot } from "./build-slot.mjs";
 import { recordBuildInput } from "./build-inputs.mjs";
 import { bundleBuild } from "./bundle-build.mjs";
 import { execFileSync } from "node:child_process";
@@ -17,6 +18,7 @@ const output = process.env.FOOM_REMOTE_HOST_OUTPUT
 const temporary = join(root, "build/remote-sea");
 await mkdir(output, { recursive: true, mode: 0o700 });
 await mkdir(temporary, { recursive: true });
+const slot = await buildSlot(temporary);
 const bundle = join(temporary, "host.cjs");
 await bundleBuild({
   entryPoints: [join(root, "src/terminal-host/remote/main.ts")],
@@ -64,7 +66,7 @@ if (process.platform === "darwin") {
   const inputRoot =
     process.env.FOOM_REMOTE_HOST_INPUTS_OUTPUT ?? join(root, "build/remote-host-inputs");
   const inputs = join(inputRoot, `darwin-${process.arch}`);
-  await writeDarwinInputs(inputs, bundle, metadata);
+  await writeDarwinInputs(inputs, bundle, slot, metadata);
   await assembleDarwinHost(inputs, temporary, `darwin-${process.arch}`, version, metadata.source, {
     identity: "-",
   });
@@ -87,6 +89,7 @@ if (process.platform === "darwin") {
       execArgvExtension: "none",
       assets: {
         "pty.node": pty,
+        "foom-slot": slot,
       },
     }),
   );

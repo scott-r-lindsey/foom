@@ -890,6 +890,7 @@ async function remoteAgent(
     startupTheme: 1,
     ...(capable ? { childPressure: 1 } : {}),
     ...(reviewer === "current" ? { inventoryPermissions: 1 } : {}),
+    ...(reviewer !== "legacy" ? { validationSlots: 1 } : {}),
     ...hello,
   });
   return {
@@ -913,10 +914,12 @@ test.each(["legacy", "current"] as const)(
       branch: "topic",
       ...(reviewer === "current" ? { reviewer: true } : {}),
     };
+    const launch = child.messages.find((value) => record(value) && value["type"] === "agent-open");
+    if (!record(launch) || !record(launch["spec"])) throw new Error("Missing remote launch");
+    expect(launch["context"]).toEqual(context);
     if (reviewer === "legacy") delete spec.reviewer;
-    expect(child.messages).toContainEqual(
-      expect.objectContaining({ type: "agent-open", spec, context }),
-    );
+    expect(launch["spec"]).toEqual(spec);
+    expect(launch["spec"]).not.toHaveProperty("prompt");
   },
 );
 

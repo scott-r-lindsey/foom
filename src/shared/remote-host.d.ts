@@ -166,6 +166,7 @@ export type RemoteResponse =
       originTrust?: 1;
       startupTheme?: 1;
       terminalCursor?: 1;
+      validationSlots?: 1;
     }
   | HostResponse
   | RemoteFragment

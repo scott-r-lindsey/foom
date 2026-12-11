@@ -107,7 +107,8 @@ qualification gaps are recorded in [agent evidence](../agents.md#orchestrator-wa
 The orchestrator owns shared CI observation, handoff verification and cleanup.
 Children report the PR/head and validation, avoid CI polling loops, rerun a
 documented flake's failed jobs once, then hand off; they never change host/system
-settings. Repository validation concurrency belongs in repository instructions.
+settings. The child brief names the advisory validation wrapper. Repositories
+choose which commands require a slot and set their own deadlines.
 
 ## Bundled manual (#699)
 

@@ -134,7 +134,12 @@ test("Darwin assembly signs native copies before embedding and enforces host ent
       );
       assert.deepEqual(
         signCalls.map(([, args]) => args.at(-1)),
-        [join(output, "pty.node"), join(output, "spawn-helper"), join(output, "foom-host")],
+        [
+          join(output, "pty.node"),
+          join(output, "spawn-helper"),
+          join(output, "foom-slot"),
+          join(output, "foom-host"),
+        ],
       );
       for (const [, args] of signCalls) {
         assert.ok(args.includes(identity));
@@ -144,11 +149,13 @@ test("Darwin assembly signs native copies before embedding and enforces host ent
       }
       assert.ok(!signCalls[0][1].includes("--entitlements"));
       assert.ok(
-        signCalls[2][1].some((arg) =>
-          arg.endsWith(
-            identity === "-" ? "entitlements-adhoc.plist" : "entitlements-remote-host.plist",
+        signCalls
+          .at(-1)[1]
+          .some((arg) =>
+            arg.endsWith(
+              identity === "-" ? "entitlements-adhoc.plist" : "entitlements-remote-host.plist",
+            ),
           ),
-        ),
       );
       const config = JSON.parse(await readFile(join(output, "sea.json"), "utf8"));
       assert.equal(config.useSnapshot, false);
@@ -157,6 +164,7 @@ test("Darwin assembly signs native copies before embedding and enforces host ent
       assert.deepEqual(config.assets, {
         "pty.node": join(output, "pty.node"),
         "spawn-helper": join(output, "spawn-helper"),
+        "foom-slot": join(output, "foom-slot"),
       });
       const blobIndex = calls.findIndex(([, args]) => args[0] === "--experimental-sea-config");
       assert.ok(

@@ -132,10 +132,9 @@ test("Electron shards register every test exactly once, preserve filtering and r
     }
     const hashCases = Array.from({ length: 41 }, (_, index) => `case ${index}`);
     const names = [...suiteNames, ...hashCases];
-    const suites = inventory.map((file) =>
-      suiteNames.filter((name) => registrations.get(name) === file),
-    );
-    const fixtures = [...suites, hashCases].map((cases, index) => {
+    // Real suite files were checked above. Group synthetic TAP cases into
+    // separate planned and hash fixtures to keep worker startup costs down.
+    const fixtures = [suiteNames, hashCases].map((cases, index) => {
       const file = path.join(directory, `${index}.test.cjs`);
       writeFileSync(
         file,

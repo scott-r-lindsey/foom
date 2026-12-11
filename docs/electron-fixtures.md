@@ -748,6 +748,8 @@ supply fixture values. The Electron runner builds its disposable remote SEA with
 `--fixture-resources`, replacing only the daemon launch-resource reader at bundle
 time. Production builds omit this flag and read real OS facts; there is no runtime
 or profile switch. Ordinary app/package builds clear the disposable build tree.
+The compatibility case starts a plain Node daemon without SEA assets and replaces
+the same resource reader in that fixture process before loading the daemon.
 Daemon unit tests exercise the real admission path with fixture OS measurements,
 including reservations, refusals, disconnects and unreadable observations.
 

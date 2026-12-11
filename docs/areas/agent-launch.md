@@ -286,6 +286,13 @@ rechecked around preparation and before start. Resume under the same live parent
 uses the same host capability and fresh credentials, never a local fallback.
 Remote inventories and host resource observations are described in [Hosts](hosts.md).
 
+## Child validation wrapper (#1320)
+
+Child orientation names `foom-slot` for heavy validation. The local console
+directory and the registered host's per-launch bin directory supply it on
+PATH. See [heavy validation slots](hosts.md#heavy-validation-slots-1320) for
+the executable, queue and per-machine limit.
+
 ## Human machine launches (#1024)
 
 Machine-row agents are human-owned terminals outside Git repository control.

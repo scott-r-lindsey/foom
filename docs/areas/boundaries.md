@@ -77,6 +77,7 @@ src/
     themes/           # custom palette catalog and theme IPC
     fonts/            # bounded system monospace enumeration
   cli/                # console helper: control client, pairing, handoff and offline config
+  native/             # standalone OS primitives bundled with the app or host
   node-common/        # Node-only validation/private-file helpers shared by main and CLI
   terminal-host/      # utility-process entry, PTYs, headless screens and activity
   preload/            # sandboxed window.desktop bridge
