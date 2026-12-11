@@ -1,3 +1,4 @@
+import type { RemoteSavedPlacement } from "../session-records";
 import { gitSlots, countSpawn } from "../process-spawns";
 import type { HostSetupFailureReason } from "../../shared/registered-hosts.d";
 import { HostObservations } from "../data/host-observations";
@@ -9,7 +10,7 @@ import { bundledAgentData } from "../../shared/bundled-agent-data";
 import { parseAgentManifest } from "../../shared/agent-plugin-parser";
 import type { ForgeWorktree, ForgeInspection } from "../control/forge.d";
 import { ControlError } from "../../shared/control-validation";
-import { UncertainEffect } from "../workspace/worktree-outcome";
+import { UncertainEffect } from "../worktree-creation-error";
 import { isLaunchReason, LaunchFailure } from "../../shared/launch-failure";
 import { providerRevision } from "../agents/providers/registry";
 import { loginPath } from "../agents/agents";
@@ -51,7 +52,6 @@ import type {
 } from "../../shared/registered-hosts.d";
 import { hostRegistrationIdentity, type SettingsStore } from "./settings";
 import type { Repository, Worktree } from "../../shared/worktrees";
-import type { RemoteSavedPlacement } from "../workspace/session-restore.d";
 import type { DialogContent, DialogOutcome, PlainDialogContent } from "../../shared/confirmation";
 import type { RemoteSessionInfo, RemoteInventoryResult } from "../../shared/remote-host";
 import { locationId } from "../control/metadata";
@@ -212,6 +212,7 @@ export class HostSetupRefusal extends Error {
   }
 }
 
+/** Main-owned launch provenance. Never supplied by hooks, IPC, or conversation metadata. */
 export class Hosts {
   private readonly setupAgents = new Map<string, HostSetupRun>();
   private readonly registrationLifetimes = new Map<string, symbol>();

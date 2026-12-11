@@ -1,6 +1,6 @@
 import type { DataViewApi } from "../../shared/data-views";
 import { useSoundsView } from "../data/view-hooks";
-import { ActionError, useBackgroundErrors } from "../board/error-presentation";
+import { ActionError, useBackgroundErrors } from "../error-presentation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SettingsPatch } from "../../shared/setup";
 import type {

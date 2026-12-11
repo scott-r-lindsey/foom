@@ -10,7 +10,7 @@ import { checkedForgeJson } from "./forge-execution";
 import type { SecretCipher } from "../../shared/secret-cipher";
 import type { GitLabTokenOutcome, GitLabTokenState } from "../../shared/forge-gitlab";
 import type { Settings } from "../../shared/setup";
-import type { LoadedForgeManifest } from "../config/plugins";
+import type { LoadedForgeManifest } from "../loaded-forge-manifest";
 import type { ForgeProviderFactory } from "./forge.d";
 import { forgeRemote } from "./forge-mapping";
 import { ForgeLifecycle } from "./forge-lifecycle";

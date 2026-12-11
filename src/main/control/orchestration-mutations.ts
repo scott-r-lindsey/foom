@@ -2,8 +2,8 @@ import { hostAlias, hostBranch } from "../../shared/registered-hosts";
 import { isLaunchRefusal, LaunchFailure, LocalLaunchRefusal } from "../../shared/launch-failure";
 import { selectionInput, validateSelection } from "../../node-common/launch-selection";
 import { ApplicationError } from "../../shared/application-errors";
-import { RemovalError } from "../workspace/worktree-outcome";
-import type { RemovalReason } from "../workspace/worktree-outcome";
+import { RemovalError } from "../worktree-outcome";
+import type { RemovalReason } from "../worktree-outcome";
 import type { ReviewOptions } from "../../shared/review";
 import { reviewInput, orchestrationAgent } from "../../shared/review-validation";
 import { AUTHOR_REVIEW_BRIEF, reviewerBrief } from "./review-loops";
@@ -14,7 +14,8 @@ import { ControlError, exact, identifier } from "../../shared/control-validation
 import { locationId, metadataName } from "./metadata";
 import { OrchestrationAuthority } from "./orchestration-authority";
 import { WORKTREE_LIMIT } from "./orchestration-limits";
-import { NoCommitsError, UncertainEffect } from "../workspace/worktree-outcome";
+import { NoCommitsError } from "../worktree-outcome";
+import { UncertainEffect } from "../worktree-creation-error";
 import type { Operations } from "./operations";
 import type { Operation, Principal } from "./types";
 

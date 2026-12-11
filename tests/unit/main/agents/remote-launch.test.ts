@@ -6,7 +6,7 @@ import type { RemoteHooks } from "../../../../src/main/agents/remote-launch";
 import type { TerminalSpec } from "../../../../src/shared/desktop";
 import type { RemoteAgentBinding } from "../../../../src/shared/remote-agent";
 import { remoteRequest } from "../../../../src/shared/remote-host-protocol";
-import type { ControlLaunch } from "../../../../src/main/control/types";
+import type { ControlLaunch } from "../../../../src/main/control-launch";
 import {
   replaceConfigProviders,
   agentProvider,

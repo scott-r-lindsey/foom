@@ -1,10 +1,10 @@
 import { forgeSlots } from "../process-spawns";
 import { manifestBatchSize, readsRequiredCheckPolicy } from "./forge-manifest-batch";
-import { inheritedEnvironment } from "../setup/environment";
+import { inheritedEnvironment } from "../inherited-environment";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { LoadedForgeManifest } from "../config/plugins";
+import type { LoadedForgeManifest } from "../loaded-forge-manifest";
 import type {
   AdoptionHead,
   PullRequest,

@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { forgeSlots } from "../process-spawns";
-import { inheritedEnvironment } from "../setup/environment";
+import { inheritedEnvironment } from "../inherited-environment";
 import { pullRequest } from "./forge";
 import {
   checkedForgeJson,

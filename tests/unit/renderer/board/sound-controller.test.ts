@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { SetupState } from "../../../../src/shared/setup";
 import type { BoardRow } from "../../../../src/renderer/board/board.d";
 import { createSampleSource } from "../../../../src/renderer/board/sample-board-source";
-import { createSoundController, REPEAT_MS } from "../../../../src/renderer/sound/sound-controller";
+import { createSoundController, REPEAT_MS } from "../../../../src/renderer/board/sound-controller";
 import { DEFAULT_SOUND } from "../../../../src/shared/sounds";
 import { setupState } from "../../../fixtures/setup";
 beforeEach(() => {

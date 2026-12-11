@@ -5,7 +5,7 @@ import {
   restorePlan,
   runRestore,
 } from "../../../../src/main/workspace/session-restore";
-import type { StoredSession } from "../../../../src/main/workspace/session-restore.d";
+import type { StoredSession } from "../../../../src/main/session-records";
 const row: StoredSession = {
   id: "agent",
   agent: "claude",

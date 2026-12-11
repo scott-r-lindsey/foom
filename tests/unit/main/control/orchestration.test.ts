@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { remoteOrchestratorControl } from "../../../../src/main/control/remote-control";
 import { ControlError } from "../../../../src/shared/control-validation";
 import { remotePublicResult } from "../../../../src/shared/remote-agent-protocol";
-import { NoCommitsError } from "../../../../src/main/workspace/worktree-outcome";
+import { NoCommitsError } from "../../../../src/main/worktree-outcome";
 import { ControlService } from "../../../../src/main/control/service";
 
 import { harness, history, other, repo } from "./orchestration-helpers";

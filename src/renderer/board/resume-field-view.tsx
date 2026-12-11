@@ -1,4 +1,4 @@
-import { ActionError } from "./error-presentation";
+import { ActionError } from "../error-presentation";
 import { errorMessage } from "../../shared/application-errors";
 import { useConfirmation } from "./use-confirmation";
 import type { ConfirmationClient } from "../../shared/confirmation";

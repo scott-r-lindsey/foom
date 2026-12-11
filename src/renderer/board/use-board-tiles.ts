@@ -1,12 +1,12 @@
 import { readPreferences } from "./sidebar-preferences";
 import { errorMessage } from "../../shared/application-errors";
 import { prepareMove, finishMove } from "./move-placement";
-import { useBackgroundErrors } from "./error-presentation";
+import { useBackgroundErrors } from "../error-presentation";
 import { projectStartupLayout, splitsStartupTile } from "./startup-layout";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TERMINAL_FONT_FALLBACK, terminalFontStack } from "../../shared/terminal-fonts";
 import type { PreviewSummary } from "../../shared/workspace";
-import type { SetupSource } from "../preflight/setup-source.d";
+import type { SettingsReader, SettingsSource } from "../settings-source.d";
 import type { BoardSource } from "./board-source.d";
 import type { BoardRow } from "./board.d";
 import {
@@ -40,9 +40,7 @@ export function useBoardTiles({
   setRemoveError,
 }: {
   source: BoardSource;
-  soundSetup:
-    | (Pick<SetupSource, "state" | "subscribe"> & Partial<Pick<SetupSource, "save">>)
-    | undefined;
+  soundSetup: (SettingsReader & Partial<Pick<SettingsSource, "save">>) | undefined;
   rows: readonly BoardRow[];
   previews: readonly PreviewSummary[];
   storageKey: string;

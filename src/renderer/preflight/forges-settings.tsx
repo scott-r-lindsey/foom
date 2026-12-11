@@ -3,7 +3,7 @@ import { useConfigView } from "../data/view-hooks";
 import { PluginSourceIcon } from "./plugin-source-icon";
 import { ForgeReadinessRows } from "./forge-readiness";
 import type { useReadiness } from "./use-readiness";
-import { ActionError, useBackgroundErrors } from "../board/error-presentation";
+import { ActionError, useBackgroundErrors } from "../error-presentation";
 import { useEffect, useState } from "react";
 import type { Settings, SettingsPatch } from "../../shared/setup";
 import type { StepHeading } from "./preflight-step.d";

@@ -18,11 +18,11 @@ import { conversationId } from "../agents/conversation";
 import { WORKTREE_LIMIT } from "../control/orchestration-limits";
 import type {
   OwnedWorktree,
-  StoredSession,
   RemoteSavedPlacement,
+  StoredSession,
   AcceptedReview,
   HandoffReadCommit,
-} from "./session-restore.d";
+} from "../session-records";
 import type { Handoff } from "../../shared/handoff";
 import type { OrchestrationEntry } from "../../shared/workspace";
 

@@ -9,7 +9,7 @@ import type {
 import { decisionKey, decisionLabel } from "./message-board-decisions";
 import { childPostText } from "../../shared/message-board-presentation";
 import { boardText } from "../../shared/message-board-validation";
-import { ActionError, useBackgroundErrors } from "./error-presentation";
+import { ActionError, useBackgroundErrors } from "../error-presentation";
 
 const states: Record<ThreadState, string> = {
   open: "Open",

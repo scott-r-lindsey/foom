@@ -1,5 +1,5 @@
 import { isTerminalSelection } from "../../shared/terminal-selection";
-import type { SetupSource } from "../preflight/setup-source.d";
+import type { SettingsReader } from "../settings-source.d";
 import type { Terminal } from "@xterm/xterm";
 
 /** Mouse reporting owns middle clicks; Shift retains native primary-selection paste. */
@@ -67,13 +67,13 @@ export const terminalSelectionBuffer = new TerminalSelectionBuffer();
 
 /** Window lifetime, including periods without mounted terminals. */
 export function attachTerminalSelectionBuffer(
-  source: Pick<SetupSource, "state" | "subscribe">,
+  source: SettingsReader,
   buffer = terminalSelectionBuffer,
   platform = navigator.platform,
 ) {
   let changed = false;
   let disposed = false;
-  const apply = (state: Awaited<ReturnType<SetupSource["state"]>>) => {
+  const apply = (state: Awaited<ReturnType<SettingsReader["state"]>>) => {
     buffer.setEnabled(platform.startsWith("Mac") && state.settings.middleClickPaste);
   };
   const off = source.subscribe((state) => {

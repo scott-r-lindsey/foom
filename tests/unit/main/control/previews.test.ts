@@ -16,19 +16,20 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PreviewBroker, PREVIEW_LIMITS } from "../../../../src/main/control/previews";
 import type {
   AgentPreview,
-  Placement,
   PreviewAudit,
   PreviewBackend,
 } from "../../../../src/main/control/previews";
 import type { Principal } from "../../../../src/main/control/types";
 import { ControlError, identifier, object } from "../../../../src/shared/control-validation";
 
+import type { PreviewPlacement } from "../../../../src/shared/previews";
+
 class Board implements PreviewBackend {
   landing: string | null = "t2";
   empty = ["t2", "t3"];
   focused = "t1";
   previews = new Map<string, { preview: AgentPreview; tile: string | null }>();
-  open(_actor: Principal, preview: AgentPreview, sidebar: boolean): Promise<Placement> {
+  open(_actor: Principal, preview: AgentPreview, sidebar: boolean): Promise<PreviewPlacement> {
     if (this.visible(preview.previewId)) return Promise.resolve("existing");
     const tile = sidebar ? null : (this.landing ?? this.empty[0] ?? null);
     const placement = tile === null ? "sidebar" : tile === this.landing ? "landing" : "empty";

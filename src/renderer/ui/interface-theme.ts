@@ -15,7 +15,7 @@ import {
   resolveInterfaceTheme,
 } from "../../shared/interface-themes";
 import type { Settings } from "../../shared/setup";
-import type { SetupSource } from "../preflight/setup-source.d";
+import type { SettingsReader } from "../settings-source.d";
 
 /** Palette for the fixed About and launch surfaces. */
 export const eclipseDarkArtColors: CSSProperties = Object.fromEntries(
@@ -45,7 +45,7 @@ export function applyInterfaceTypography(theme: InterfaceTheme, target: HTMLElem
 
 /** One subscription updates tokens without coupling high-frequency board data to React. */
 export function attachInterfaceTheme(
-  source: Pick<SetupSource, "state" | "subscribe">,
+  source: SettingsReader,
   target = document.documentElement,
   media = matchMedia("(prefers-color-scheme: dark)"),
   updateArt?: (art: ActiveThemeBitmaps | undefined) => void,

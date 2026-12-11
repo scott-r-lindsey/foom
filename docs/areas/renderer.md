@@ -133,7 +133,7 @@ focus still completes after the browser's own click focus action. An earlier que
 modal hide may blur the opener to the document body; that implicit fallback does
 not revoke a later dismissal's restoration request.
 Trusted scrims, About, legal views, action errors
-and menu dismissal share `board/focus-restore.ts` for detached or unfocusable
+and menu dismissal share `focus-restore.ts` for detached or unfocusable
 opener fallback. Pointer pinning of a hovered panel leaves focus to the pressed control so the
 launcher cannot scroll away between pointer-down and click; keyboard pinning
 still focuses the first enabled command. A coalesced prepare/dismiss pair still

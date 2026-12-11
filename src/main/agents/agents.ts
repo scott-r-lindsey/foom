@@ -21,8 +21,7 @@ import {
   providerRevision,
 } from "./providers/registry";
 import { AgyPlugin } from "./agy-plugin";
-import { ManualMcp } from "../control/manual-mcp";
-import type { ControlLaunch } from "../control/types";
+import type { ControlLaunch, McpAttachment } from "../control-launch";
 import { hasBypassArgument, parseAgentArguments } from "./default-arguments";
 import {
   availablePermissionLevels,
@@ -31,7 +30,8 @@ import {
 } from "../../shared/agent-permission-arguments";
 import type { AgentPermissionSettings } from "../../shared/agent-permissions";
 import { bypassConsentIdentity } from "./default-arguments";
-import { buildLaunchEnvironment, inheritedEnvironment } from "../setup/environment";
+import { buildLaunchEnvironment } from "../launch-environment";
+import { inheritedEnvironment } from "../inherited-environment";
 import { randomUUID } from "node:crypto";
 import { readLoginShell } from "../login-shell";
 import { constants } from "node:fs";
@@ -47,7 +47,7 @@ import type {
   AgentScan,
 } from "../../shared/agents";
 import type { TerminalSpec } from "../../shared/desktop";
-import type { WorktreeService } from "../workspace/worktrees";
+import type { Worktree } from "../../shared/worktrees";
 
 const probeOptions = { encoding: "utf8", timeout: 5000, maxBuffer: 256 * 1024 } as const;
 
@@ -172,7 +172,7 @@ async function detect(id: AgentId, path: string, probeEnabled = true): Promise<A
   return provider.discover(executable, version, help);
 }
 
-/** Main-only service, like WorktreeService. No agent config files are written. */
+/** Main-only service. No agent config files are written. */
 export class AgentService {
   private scanResult: AgentScan | undefined;
   private scannedRevision = -1;
@@ -185,14 +185,18 @@ export class AgentService {
   private readonly occupied = new Set<string>();
   private readonly launched = new Map<string, string>();
   private readonly mcpBindings = new Map<string, { dispose(): void }>();
-  private readonly manuals = new Map<string, ManualMcp>();
+  private readonly manuals = new Map<string, McpAttachment>();
   private readonly controls = new Map<string, ControlLaunch>();
   private readonly earlyExits = new Set<string>();
   private starting = 0;
   private readonly bindings = new Map<string, AgentHooks>();
 
   constructor(
-    private readonly worktrees: Pick<WorktreeService, "listWorktrees" | "launchIdentity">,
+    private readonly listenForManual: () => Promise<McpAttachment>,
+    private readonly worktrees: {
+      listWorktrees(repository: string): Promise<readonly Worktree[]>;
+      launchIdentity(repository: string, worktree: string): Promise<string>;
+    },
     private readonly terminals: {
       create(
         spec: TerminalSpec,
@@ -531,7 +535,7 @@ export class AgentService {
         }
       : undefined;
     let control: ControlLaunch | undefined;
-    let manual: ManualMcp | undefined;
+    let manual: McpAttachment | undefined;
     let manualEnvironment: Readonly<Record<string, string>> = {};
     let prepared: PreparedLaunch | undefined;
     try {
@@ -547,7 +551,7 @@ export class AgentService {
             )
           : undefined;
       if (config !== undefined && agent.mcp) {
-        manual = await ManualMcp.listen();
+        manual = await this.listenForManual();
         // Stdio plugin launchers need an identity and the packaged CLI, but this
         // credential still reaches only the dedicated manual endpoint.
         manualEnvironment = {

@@ -36,7 +36,7 @@ import type {
   SettingsPatch,
   SetupState,
 } from "../../shared/setup";
-import type { WorktreeService } from "../workspace/worktrees";
+import type { Repository } from "../../shared/worktrees";
 
 export { repositoryRequirementsForProfile } from "./repository-requirements";
 
@@ -72,7 +72,11 @@ export interface SetupDependencies {
     permissionScope?: string,
   ) => Promise<boolean>;
   code: {
-    worktrees: Pick<WorktreeService, "listRepositories" | "addRepository" | "removeRepository">;
+    worktrees: {
+      listRepositories: () => readonly Repository[];
+      addRepository: (path: string) => Promise<Repository>;
+      removeRepository: (path: string) => Promise<void>;
+    };
     /** The native folder picker; null when cancelled. */
     pickFolder(): Promise<string | null>;
     home: string;

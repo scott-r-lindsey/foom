@@ -1,5 +1,5 @@
 import { builtinAgent } from "../../shared/providers/catalog";
-import type { StoredSession } from "./session-restore.d";
+import type { StoredSession } from "../session-records";
 import type { AgentInstallation } from "../../shared/agents";
 
 export function restorePlan(entries: readonly StoredSession[], enabled: boolean): StoredSession[] {

@@ -923,6 +923,7 @@ export async function configCredential(
   if (!config || this.closed) throw new Error("Foom config unavailable");
   this.probes ??= new AgentProbes(
     {
+      evaluateRules: this.deps.evaluateProbe,
       configStatus: async () => {
         if (!config.status) throw new Error("Foom config status unavailable");
         return config.status();

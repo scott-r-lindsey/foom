@@ -12,7 +12,7 @@ import {
   ErrorPresentation,
   BackgroundErrorMark,
   useBackgroundErrors,
-} from "../board/error-presentation";
+} from "../error-presentation";
 import { SettingsFrame } from "./settings-frame";
 import { flushEnvironmentEdits } from "./environment-settings";
 import { message } from "./message";

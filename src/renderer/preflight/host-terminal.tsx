@@ -1,4 +1,4 @@
-import { TerminalMenu } from "../terminal/terminal-menu";
+import { TerminalMenu } from "../terminal-menu";
 import type { TerminalContextMenu } from "../terminal/terminal-view-source.d";
 import { useCallback, useEffect, useState, useRef } from "react";
 import type { SetupSource } from "./setup-source.d";

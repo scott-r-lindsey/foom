@@ -1,5 +1,5 @@
 import { ThemeArt } from "./theme-art";
-import { ActionError, BackgroundErrorMark } from "./error-presentation";
+import { ActionError, BackgroundErrorMark } from "../error-presentation";
 import { AgentBadge } from "./agent-badge";
 import { AppMenu } from "./app-menu";
 import { PanelMark } from "./panel-glyphs";

@@ -19,7 +19,8 @@ import type { HookSignal } from "../../shared/hooks";
 import type { WorkspaceTerminal } from "../../shared/workspace";
 import { AGENTS } from "../agents/agent-list";
 import { conversationId } from "../agents/conversation";
-import { NoCommitsError, UncertainEffect } from "./worktree-outcome";
+import { NoCommitsError } from "../worktree-outcome";
+import { UncertainEffect } from "../worktree-creation-error";
 import type {
   ExecutionEventsContext,
   OrchestrationCommandsContext,

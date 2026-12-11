@@ -1,4 +1,4 @@
-import { restoreBoardFocus } from "../board/focus-restore";
+import { restoreBoardFocus } from "../focus-restore";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AppMenuApi, LegalDocument } from "../../shared/app-menu";

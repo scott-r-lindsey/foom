@@ -4,14 +4,14 @@ import { viewChanges } from "../data/view-changes";
 import { remoteAgentTarget, remoteSpikeTarget } from "../terminals/remote-bootstrap";
 import { CheckoutHolds, worktreeReservation } from "./worktree-reservations";
 import type { CheckoutHold } from "./worktree-reservations";
-import type { StoredSession } from "./session-restore.d";
+import type { StoredSession } from "../session-records";
 import {
   discoverRemoteSessions,
   reattachRemoteSession,
   RemoteSessionExit,
 } from "./remote-session-restore";
 import type { OrchestrationHost } from "../control/orchestration.d";
-import { RemovalError } from "./worktree-outcome";
+import { RemovalError } from "../worktree-outcome";
 import { ApplicationError } from "../../shared/application-errors";
 import { workspaceFeatureWiring } from "./workspace-feature-wiring";
 import { workspaceOrchestrationHost } from "./workspace-orchestration-host";
@@ -48,7 +48,7 @@ import { flushV2Health } from "../agents/providers/v2-health";
 import { Orchestration } from "../control/orchestration";
 import type { ControlRuntime } from "../control/runtime";
 import { locationId } from "../control/metadata";
-import type { ControlLaunch } from "../control/types";
+import type { ControlLaunch } from "../control-launch";
 import { CleanupOwner } from "./cleanup-owner";
 import type { ApprovedCleanupSnapshot } from "./cleanup-owner";
 import { ExecutionOwner } from "./execution-owner";
@@ -575,6 +575,7 @@ export class WorkspaceContext {
     this.agents = deps.agents
       ? deps.agents(prepare, prepareControl)
       : new AgentService(
+          deps.listenForManual,
           deps.worktrees,
           { create: this.createTerminal.bind(this) },
           prepare,

@@ -1,11 +1,11 @@
-import { useBoardTiles } from "../../../../src/renderer/board/use-board-tiles";
-import { createSampleSource } from "../../../../src/renderer/board/sample-board-source";
+import { useBoardTiles } from "../../../src/renderer/board/use-board-tiles";
+import { createSampleSource } from "../../../src/renderer/board/sample-board-source";
 import {
   initialLayout,
   placeContent,
   saveLayout,
   TILE_STORAGE,
-} from "../../../../src/renderer/board/tiles";
+} from "../../../src/renderer/board/tiles";
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
@@ -17,7 +17,7 @@ import {
   BackgroundErrorMark,
   ErrorPresentation,
   useBackgroundErrors,
-} from "../../../../src/renderer/board/error-presentation";
+} from "../../../src/renderer/error-presentation";
 
 afterEach(cleanup);
 

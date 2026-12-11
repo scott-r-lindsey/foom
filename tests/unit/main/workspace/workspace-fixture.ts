@@ -1,3 +1,4 @@
+import { ManualMcp } from "../../../../src/main/control/manual-mcp";
 import { ENABLED_AGENTS } from "../../../helpers/enabled-agents";
 import { worktreeFake } from "./worktree-fake";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -132,6 +133,8 @@ beforeEach(async () => {
     permissionForLaunch: vi.fn(() => ({ level: undefined, validate: () => {} })),
   };
   deps = {
+    listenForManual: () => ManualMcp.listen(),
+    evaluateProbe: evaluateRules,
     agentPluginDirectory: await mkdtemp(join(tmpdir(), "foom-health-")),
     worktrees: worktreeFake(repo, tree, {
       cleanupStatus: vi.fn((repository: string, path: string) =>

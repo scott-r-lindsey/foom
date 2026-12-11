@@ -36,7 +36,7 @@ import { evaluateRules } from "../../../../src/main/evaluator/evaluator";
 import { detectAgent } from "../../../../src/main/evaluator/agent-rules";
 import type { AgentManifestV2 } from "../../../../src/shared/agent-manifest-v2";
 import type { AgentLaunch } from "../../../../src/shared/agents";
-import type { ControlLaunch } from "../../../../src/main/control/types";
+import type { ControlLaunch } from "../../../../src/main/control-launch";
 const cleanup: (() => void)[] = [];
 afterEach(() => {
   cleanup.splice(0).forEach((dispose) => {

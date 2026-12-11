@@ -1,7 +1,7 @@
 import {
   ErrorPresentation,
   BackgroundErrorMark,
-} from "../../../../src/renderer/board/error-presentation";
+} from "../../../../src/renderer/error-presentation";
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { readFile } from "node:fs/promises";

@@ -1,3 +1,5 @@
+import { ManualMcp } from "../../../../src/main/control/manual-mcp";
+import { evaluateRules } from "../../../../src/main/evaluator/evaluator";
 import { createWorktreeFixture } from "./worktree-git-fixture";
 import { mkdir, readFile, realpath, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -99,6 +101,8 @@ for (const mode of [
       const mutation = mode.startsWith("changed to") || mode.endsWith(" edit");
       const eligible = !["external", "untracked large", "ignored symlink"].includes(mode);
       const workspace = new Workspace({
+        listenForManual: () => ManualMcp.listen(),
+        evaluateProbe: evaluateRules,
         worktrees: service,
         terminals: {
           create: () => Promise.reject(new Error("No launch")),

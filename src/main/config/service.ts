@@ -4,7 +4,7 @@ import { ApplicationError } from "../../shared/application-errors";
 import { ConfigCatalog } from "./catalog";
 import { ConfigFiles, decode, ignore, MAX_CONFIG_FILE_BYTES, settle } from "./files";
 import { bundledForgeManifests } from "../control/forge-manifests";
-import type { LoadedForgeManifest } from "./plugins";
+import type { LoadedForgeManifest } from "../loaded-forge-manifest";
 import type { AgentProvider } from "../agents/providers/registry";
 import {
   readThemeCatalog,

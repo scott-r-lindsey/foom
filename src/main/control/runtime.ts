@@ -12,7 +12,8 @@ import { ControlStore } from "./store";
 import { atomicPrivate, privateDirectory } from "../../node-common/private-files";
 import type { Orchestration } from "./orchestration";
 import { Dispatcher, type DispatcherHost } from "./dispatcher";
-import type { ControlLaunch, PairingOptions, Role } from "./types";
+import type { PairingOptions, Role } from "./types";
+import type { ControlLaunch } from "../control-launch";
 
 /** Lazy app-owned endpoint. Startup failure never leaves published credentials or a listener. */
 export class ControlRuntime {

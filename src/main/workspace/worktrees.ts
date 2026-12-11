@@ -11,7 +11,7 @@ import {
   assertReviewRules,
 } from "./review-worktrees";
 import type { ReviewCheckout } from "./review-worktrees";
-import { RemovalError } from "./worktree-outcome";
+import { RemovalError } from "../worktree-outcome";
 import { lstat, opendir, readFile, readdir, realpath, rm, rmdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
@@ -46,8 +46,6 @@ import { WorktreeFetchState } from "./worktree-fetch-state";
 import { WorktreePanelFacts } from "./worktree-panel-facts";
 import { WorktreeMergePolicy } from "./worktree-merge-policy";
 import { WorktreeBranchCleanup } from "./worktree-branch-cleanup";
-
-export { absolutePath as registeredRepositoryPath } from "./worktree-operations";
 
 const unwatchedDisplayIntervalMs = 1000;
 

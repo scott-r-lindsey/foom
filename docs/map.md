@@ -21,9 +21,8 @@ unsupported alias targets fail closed.
 A permitted edge does not permit importing other modules inside the target area.
 Types count as dependencies; type-only edges cannot become runtime imports.
 
-This is the **first, incremental freeze** of existing dependencies. It adds no
-barrels or import rewrites: orchestration's leaf modules remain leaves. The
-historical [baseline](../scripts/area-boundaries-baseline.json) records the original
+The initial freeze captured existing imports and kept orchestration's leaf
+modules intact. The historical [baseline](../scripts/area-boundaries-baseline.json) records the original
 public modules, edges and all nine main and six renderer reciprocal pairs.
 The active policy may remove modules/edges or narrow value edges to types; lint
 rejects additions or widening beyond that ceiling. The historical snapshot has a
@@ -32,6 +31,12 @@ Do not regenerate it from new imports to make lint pass. An intentional amendmen
 needs a separate, explicitly justified boundary-policy PR updating the snapshot
 and its digest as well as the active map. Ordinary refactors should shrink the
 active policy when the last consumer disappears.
+
+Preflight consumes the board, sound, terminal and UI APIs. The board consumes
+the sound and terminal APIs. Shared renderer modules at the root provide the
+settings source contract, config decision, error presentation, focus restoration
+and terminal menu used across surfaces. Board sound scheduling lives with the
+board rows that drive it.
 
 `main/wiring` is the composition root and already has edges to every main area.
 Only `main/main.ts` may import its declared public application entry. Root-level
@@ -49,8 +54,22 @@ The historical snapshot and pinned digest include this justified amendment;
 no reciprocal pairs were added. Delete `main/data-import` and its policy entries
 at the phase-D cutover, shrinking the active map as consumers disappear.
 
-Removing the recorded reciprocal pairs and converging on single-entry APIs are
-follow-ups to this freeze, after their runtime dependencies are disentangled.
+Config consumes the bundled forge catalog from control. Control consumes
+preview document resolution, setup consumes control's forge and host helpers,
+and workspace consumes setup's host and environment services. The loaded forge
+manifest contract, inherited environment scrubber, repository path validator
+and uncertain checkout-creation error live at the main root. Preview placement
+uses the shared IPC type.
+
+Control, evaluator, setup and workspace consume agent APIs, and workspace
+consumes control APIs. Wiring supplies the manual MCP listener and the probe
+classifier as launch capabilities. Launch environment layering, control launch
+attachments, private session records and checkout outcomes live at the main root.
+
+### Area boundary follow-ups
+
+The active main and renderer policies have no reciprocal pairs. Single public
+entry points are a follow-up.
 File-level `import/no-cycle` remains disabled here: the exploratory full-repo run
 found existing cycles in the legacy forge test helpers and macOS signing scripts.
 Those cycles and further cycle-rule rollout are separate follow-ups, without
@@ -87,8 +106,12 @@ a generic process route alone does not identify feature policy.
 | `src/shared/secret-cipher.d.ts` | Main-only encryption capability declaration shared by JSON owners and SQLite preparation | [Data ownership](areas/data.md), [settings](areas/settings.md) |
 | `src/main/data/`, `src/renderer/data/`, `src/shared/data-views.d.ts` | Bounded JSON-backed view subscriptions, commit/live invalidation and TanStack Query caches | [Data ownership](areas/data.md), [IPC](areas/ipc.md), [settings](areas/settings.md) |
 | `src/main/setup/settings.ts`, `src/main/setup/environment.ts`, `src/main/workspace/session-store.ts`, `src/main/workspace/worktree-store.ts`, `src/main/control/store.ts`, `src/main/config/service.ts`, `src/renderer/board/live-board-source.ts` | Existing persistence and main-owned data projections; phased SQLite/Drizzle and subscribed-query transition | [Data ownership](areas/data.md) |
-| `src/renderer/board/error-presentation.tsx`, `src/shared/application-error.d.ts`, `src/shared/application-errors.ts` | Fixed coded failures, action dialogs, focus restoration and operation-scoped background marks | [Errors](areas/errors.md), [behavior](behavior/errors.md) |
+| `src/renderer/error-presentation.tsx`, `src/shared/application-error.d.ts`, `src/shared/application-errors.ts` | Fixed coded failures, action dialogs, focus restoration and operation-scoped background marks | [Errors](areas/errors.md), [behavior](behavior/errors.md) |
 | `src/shared/stdio-errors.ts`, `src/main/main.ts`, `src/main/wiring/`, `src/main/profile.ts`, `src/main/installer.ts` | Entry delegates to `application.ts` (startup/security/quit), `window.ts` (per-board composition), `workspace.ts` (app-wide services); live bindings in `application-wiring.d.ts` | [Boundaries](areas/boundaries.md), [profiles](areas/application.md) |
+| `src/main/inherited-environment.ts`, `src/main/launch-environment.ts` | Scrubs inherited environment and applies validated launch layers | [Launch environment](areas/agent-launch.md#launch-environment-215), [forge](areas/forge.md) |
+| `src/main/control-launch.d.ts` | Main-only MCP attachment and control launch contracts | [Control foundation](areas/control.md), [MCP](areas/mcp.md), [launch](areas/agent-launch.md) |
+| `src/main/loaded-forge-manifest.d.ts` | Validated forge manifest contract for config loading and forge execution | [Config](areas/config.md), [forge](areas/forge.md) |
+| `src/main/repository-path.ts`, `src/main/worktree-creation-error.ts` | Normalized absolute path validation and the shared error for uncertain checkout creation | [Worktrees](areas/worktrees.md), [hosts](areas/hosts.md), [orchestration](areas/orchestration.md) |
 | `src/main/updates.ts`, `src/main/update-http.ts`, `src/main/update-activity.ts`, `src/main/update-launch.ts`, `src/main/update-package.ts`, `src/renderer/board/update-notices.tsx` | App-owned update checks, fixed channel notices, native quit-time installation and anonymous metadata GETs | [Application](areas/application.md#updates-603), [settings](areas/settings.md), [privacy](areas/privacy.md#update-requests-603), [update policy](product.md#updates-603) |
 | `src/manual/`, `src/shared/manual-pages.ts`, `src/main/window/manual-shortcuts.ts` | Bundled offline user guide and build-time shortcut tables; prose follows current behavior and area docs | [Previews](areas/previews.md#bundled-manual-root), [commands](areas/commands.md), [brand](brand.md) |
 | `src/main/window/` | `window-ipc.ts` routes registered windows; `terminal-views.ts` reserves views; `window-placement.ts` persists geometry; `window-audio.ts` elects sound owner | [Windows](areas/windows.md), [behavior](behavior/windows.md) |
@@ -99,8 +122,8 @@ a generic process route alone does not identify feature policy.
 | `src/main/workspace/sidebar-commands.ts` | Sidebar inventory/dispatch, checkout creation/removal, config sessions and probe credentials | [Worktrees](areas/worktrees.md), [config](areas/config.md), [probes](areas/probes.md), [sidebar behavior](behavior/sidebar.md) |
 | `src/main/workspace/orchestration-commands.ts`, `src/main/workspace/workspace-orchestration-host.ts` | Role changes, child worktree/agent launches, terminal execution events and ordered evaluation | [Orchestration](areas/orchestration.md), [execution](areas/execution.md), [evaluator](areas/evaluator.md) |
 | `src/main/workspace/workspace-capabilities.d.ts`, `src/main/workspace/workspace-types.d.ts` | Independent capability contracts per feature; dependencies and feature method signatures | [Launch/composition](areas/agent-launch.md), [boundaries](areas/boundaries.md) |
-| `src/main/workspace/worktrees.ts`, `src/main/workspace/worktree-store.ts`, `src/main/workspace/worktree-removal-retry.ts`, `src/main/workspace/worktree-identity.ts`, `src/main/workspace/worktree-fetch-state.ts`, `src/main/workspace/worktree-panel-facts.ts`, `src/main/workspace/worktree-merge-policy.ts`, `src/main/workspace/worktree-branch-cleanup.ts`, `src/main/workspace/merge-proof.ts`, `src/main/workspace/worktree-state.d.ts`, `src/main/workspace/fetch-default.ts`, `src/main/workspace/cleanup-owner.ts`, `src/main/workspace/cleanup-run.ts`, `src/main/workspace/inventory-watch.ts`, `src/main/workspace/worktree-operations.ts`, `src/main/workspace/worktree-reservations.ts`, `src/main/workspace/worktree-features.d.ts`, `src/main/workspace/worktree-outcome.ts`, `src/main/workspace/review-worktrees.ts` | Git membership/identity, repository persistence, fetches, merged cleanup and local inventory watching | [Worktrees](areas/worktrees.md), [board inventory](areas/board.md), [behavior](behavior/worktrees.md) |
-| `src/main/workspace/session-owner.ts`, `src/main/workspace/session-store.ts`, `src/main/workspace/session-restore.ts`, `src/main/workspace/session-lifecycle.ts`, `src/main/workspace/home-shell.ts`, `src/main/workspace/session-restore.d.ts`, `src/main/workspace/remote-session-restore.ts` | Session records, restore/restart/quit freeze, exit phases/releases, home launch; owners receive narrow dependencies, never the facade/coordinator | [Sessions](areas/sessions.md), [panels/home](areas/panels.md), [behavior](behavior/sidebar.md) |
+| `src/main/workspace/worktrees.ts`, `src/main/workspace/worktree-store.ts`, `src/main/workspace/worktree-removal-retry.ts`, `src/main/workspace/worktree-identity.ts`, `src/main/workspace/worktree-fetch-state.ts`, `src/main/workspace/worktree-panel-facts.ts`, `src/main/workspace/worktree-merge-policy.ts`, `src/main/workspace/worktree-branch-cleanup.ts`, `src/main/workspace/merge-proof.ts`, `src/main/workspace/worktree-state.d.ts`, `src/main/workspace/fetch-default.ts`, `src/main/workspace/cleanup-owner.ts`, `src/main/workspace/cleanup-run.ts`, `src/main/workspace/inventory-watch.ts`, `src/main/workspace/worktree-operations.ts`, `src/main/workspace/worktree-reservations.ts`, `src/main/workspace/worktree-features.d.ts`, `src/main/worktree-outcome.ts`, `src/main/workspace/review-worktrees.ts` | Git membership/identity, repository persistence, fetches, merged cleanup and local inventory watching | [Worktrees](areas/worktrees.md), [board inventory](areas/board.md), [behavior](behavior/worktrees.md) |
+| `src/main/workspace/session-owner.ts`, `src/main/workspace/session-store.ts`, `src/main/workspace/session-restore.ts`, `src/main/workspace/session-lifecycle.ts`, `src/main/workspace/home-shell.ts`, `src/main/session-records.d.ts`, `src/main/workspace/remote-session-restore.ts` | Session records, restore/restart/quit freeze, exit phases/releases, home launch; owners receive narrow dependencies, never the facade/coordinator | [Sessions](areas/sessions.md), [panels/home](areas/panels.md), [behavior](behavior/sidebar.md) |
 | `src/main/workspace/execution-owner.ts`, `src/main/agents/execution.ts`, `src/main/workspace/waiting-state.ts` | Invocation execution, evidence, evaluation generations, feedback and dismissal; `waiting-state.ts` projects child waiting | [Execution](areas/execution.md), [evaluator](areas/evaluator.md), [attention behavior](behavior/attention.md) |
 | `src/main/evaluator/` | Pure local classification, bounded agent rules, tail redaction and verdict log | [Evaluator](areas/evaluator.md), [privacy](areas/privacy.md), [attention behavior](behavior/attention.md) |
 | `src/main/process-spawns.ts` | Main-process Git and forge admission and opt-in spawn counters | [Worktrees](areas/worktrees.md), [forge](areas/forge.md), [launch](areas/agent-launch.md) |
@@ -117,9 +140,10 @@ a generic process route alone does not identify feature policy.
 | `src/main/image-decod*.ts` | Disposable worker and shared main client for bounded PNG normalization | [Image paste](areas/terminals.md#image-paste-937), [theme bitmaps](areas/themes.md#decorative-bitmaps-1189), [privacy](areas/privacy.md) |
 | `src/main/theme-directory.ts` | Bounded directory enumeration for theme catalogs and bitmap loading | [Themes](areas/themes.md), [config](areas/config.md) |
 | `src/main/themes/`, `src/main/fonts/`, `src/renderer/ui/interface-theme.ts` | Palette catalogs/watchers, fixed monospace enumeration and interface token projection | [Themes](areas/themes.md), [font selection](areas/fonts.md#terminal-font-selection-363), [settings](areas/settings.md), [brand](brand.md) |
-| `src/main/sounds/`, `src/renderer/sound/`, `src/sounds/` | Bounded catalogs/recording bytes, execution-based playback, controls, approved recordings/manifest/notices | [Sound](areas/sound.md), [settings behavior](behavior/settings.md), [brand](brand.md) |
+| `src/main/sounds/`, `src/renderer/board/sound-controller.ts`, `src/renderer/sound/`, `src/sounds/` | Bounded catalogs/recording bytes, execution-based sound scheduling and playback, controls, approved recordings/manifest/notices | [Sound](areas/sound.md), [settings behavior](behavior/settings.md), [brand](brand.md) |
 | `src/preload/preload.ts` | Sandboxed typed `window.desktop` bridge and runtime response validation | [Boundaries](areas/boundaries.md), [IPC](areas/ipc.md); also the affected capability's area rules |
 | `src/renderer/renderer.tsx`, `src/renderer/app.tsx`, `src/renderer/board/`, `src/renderer/index.html`, `src/renderer/css.d.ts`, `src/renderer/global.d.ts`, `src/renderer/wheel-notch.ts` | Browser entry/composition; `live-board-source.ts` adapts IPC, `sample-board-source.ts` serves explicit dev builds; components keep view state | [Renderer](areas/renderer.md), [board](areas/board.md), [sidebar behavior](behavior/sidebar.md) |
+| `src/renderer/settings-source.d.ts`, `src/renderer/config-decision.tsx`, `src/renderer/focus-restore.ts`, `src/renderer/terminal-menu.tsx` | Shared renderer settings, approval, focus and menu contracts | [Renderer](areas/renderer.md), [settings](areas/settings.md), [terminal menus](areas/terminals.md#terminal-context-menu-936) |
 | `src/renderer/board/use-sidebar.tsx`, `src/renderer/board/use-sidebar-layout.ts`, `src/renderer/board/sidebar-*.tsx`, `src/renderer/board/panel-intent.ts`, `src/renderer/board/row-menu.tsx` | Sidebar interaction/layout hooks, tree sections, cancellable panels and keyboard menus | [Renderer](areas/renderer.md), [panels](areas/panels.md), [sidebar behavior](behavior/sidebar.md) |
 | `src/renderer/board/use-board-tiles.ts`, `src/renderer/board/use-board-activity.ts`, `src/renderer/board/tiles.ts`, `src/renderer/board/tile-area.tsx` | Tile placement/reservations, DOM-only activity/wait subscriptions, immutable split geometry and keyed leaves | [Board](areas/board.md), [renderer](areas/renderer.md), [tile behavior](behavior/tiles.md) |
 | `src/renderer/terminal/` | Imperative `shell-controller.ts`, serialized attachment/reply suppression, alternate wheel input and bounded WebGL ownership | [Terminals](areas/terminals.md), [rendering](areas/terminal-rendering.md), [renderer](areas/renderer.md) |

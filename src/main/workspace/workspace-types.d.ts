@@ -28,11 +28,12 @@ import type {
   WorkspaceTerminal,
 } from "../../shared/workspace";
 import type { BranchInventory, CreateOutcome, Worktree } from "../../shared/worktrees";
+import type { ProbeBackend } from "../agents/probes";
 import type { AgentService } from "../agents/agents";
 import type { HookRegistrar } from "../agents/providers/hook-launch";
 import type { ForgeTracking } from "../control/forge-tracking";
 import type { ControlRuntime } from "../control/runtime";
-import type { ControlLaunch } from "../control/types";
+import type { ControlLaunch, McpAttachment } from "../control-launch";
 import type { InventoryWatch } from "./inventory-watch";
 import type { SessionStore } from "./session-store";
 import type { WorktreeService } from "./worktrees";
@@ -247,6 +248,8 @@ export type Agents = Pick<
   | "permissionForLaunch"
 >;
 export interface WorkspaceDependencies {
+  listenForManual: () => Promise<McpAttachment>;
+  evaluateProbe: ProbeBackend["evaluateRules"];
   hosts?: Pick<Hosts, "fleet" | "worktree" | "registered" | "requireAgent"> &
     Partial<
       Pick<

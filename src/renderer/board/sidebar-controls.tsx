@@ -1,18 +1,17 @@
 import { changedSound } from "../../shared/sound-edit";
 import type { SoundEdit } from "../../shared/sound-edit";
-import { useBackgroundErrors } from "./error-presentation";
+import { useBackgroundErrors } from "../error-presentation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SCALES } from "../../shared/config-settings";
 import type { SettingsPatch } from "../../shared/setup";
 import type { AudioSink } from "../../shared/sound";
 import { DEFAULT_SOUND, soundVolume } from "../../shared/sounds";
-import type { SetupSource } from "../preflight/setup-source.d";
+import type { SettingsReader, SettingsSource } from "../settings-source.d";
 import { VolumeControl } from "../sound/volume-control";
 import { useWheelNotch } from "../wheel-notch";
 import { createAudioSink } from "../sound/web-audio";
 
-type FooterSource = Pick<SetupSource, "state" | "subscribe"> &
-  Partial<Pick<SetupSource, "save" | "editSound">>;
+type FooterSource = SettingsReader & Partial<Pick<SettingsSource, "save" | "editSound">>;
 export function SidebarControls({ source }: { source: FooterSource | undefined }) {
   const { report, clear } = useBackgroundErrors();
   const [settings, setSettings] = useState({ interfaceScale: 100, sound: DEFAULT_SOUND });

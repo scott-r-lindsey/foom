@@ -1,5 +1,5 @@
-import { restoreBoardFocus } from "./focus-restore";
-import { ActionError } from "./error-presentation";
+import { restoreBoardFocus } from "../focus-restore";
+import { ActionError } from "../error-presentation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppMenuApi, AppMenuEntry, CommandItem, ShortcutGroup } from "../../shared/app-menu";
 import { Chevron, RowMenu } from "./row-menu";

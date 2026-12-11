@@ -8,7 +8,9 @@ import { HookReceiver } from "../agents/hook-receiver";
 import { ProbeNotices } from "../agents/probe-notices";
 import { setupOffers } from "../agents/setup-offers";
 import { ForgeTracking } from "../control/forge-tracking";
+import { ManualMcp } from "../control/manual-mcp";
 import { ControlRuntime } from "../control/runtime";
+import { evaluateRules } from "../evaluator/evaluator";
 import { VerdictLog } from "../evaluator/verdict-log";
 import {
   decisionPreview,
@@ -16,7 +18,8 @@ import {
   previewBackend,
   resolveDecisionDocument,
 } from "../previews/control-backend";
-import { buildLaunchEnvironment, inheritedEnvironment } from "../setup/environment";
+import { buildLaunchEnvironment } from "../launch-environment";
+import { inheritedEnvironment } from "../inherited-environment";
 import { attachTerminal } from "../terminals/terminal-ipc";
 import { InventoryWatch } from "../workspace/inventory-watch";
 import { SessionStore } from "../workspace/session-store";
@@ -229,6 +232,8 @@ export async function initializeWorkspace(
     }
     const probeNotices = new ProbeNotices(app.getPath("userData"));
     wiring.workspace = new Workspace({
+      listenForManual: () => ManualMcp.listen(),
+      evaluateProbe: evaluateRules,
       openExternal: (url) => shell.openExternal(url),
       pluginStagingRoot: app.getPath("userData"),
       ...(forge === undefined ? {} : { forge }),

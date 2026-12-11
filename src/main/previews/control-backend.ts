@@ -9,7 +9,7 @@ import {
 } from "./contained-files";
 import { createPartition, previewPreferences } from "./partition";
 import { MAX_IMAGE_PIXELS } from "./image";
-import type { PreviewBackend } from "../control/previews";
+import type { PreviewPlacement as Placement } from "../../shared/previews";
 import { ControlError } from "../../shared/control-validation";
 import type { PreviewHost } from "./host";
 import type { PreviewPlacement } from "./placement";
@@ -54,9 +54,13 @@ export function previewBackend(
   placements: ReadonlyMap<number, Pick<PreviewPlacement, "place">>,
   board: (terminalId: string) => number | undefined,
   agent: (terminalId: string) => string = () => "agent",
-): PreviewBackend {
+) {
   return {
-    open: async (actor, preview, sidebar) => {
+    open: async (
+      actor: { terminalId: string },
+      preview: { previewId: string; worktree: string; path: string },
+      sidebar: boolean,
+    ): Promise<Placement> => {
       const existing = [...hosts.entries()].find(([, host]) =>
         host.registry.records.has(preview.previewId),
       );
@@ -77,12 +81,12 @@ export function previewBackend(
         ? "sidebar"
         : (placements.get(windowId)?.place(preview.previewId) ?? "sidebar");
     },
-    close: async (id) => {
+    close: async (id: string) => {
       const host = [...hosts.values()].find((host) => host.registry.records.has(id));
       if (host) await host.close(id);
     },
-    visible: (id) => [...hosts.values()].some((host) => host.visible(id)),
-    has: (id) => [...hosts.values()].some((host) => host.registry.records.has(id)),
+    visible: (id: string) => [...hosts.values()].some((host) => host.visible(id)),
+    has: (id: string) => [...hosts.values()].some((host) => host.registry.records.has(id)),
   };
 }
 

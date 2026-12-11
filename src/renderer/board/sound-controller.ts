@@ -1,8 +1,8 @@
 import type { AudioSink, SoundSettings } from "../../shared/sound";
 import { DEFAULT_SOUND, soundVolume } from "../../shared/sounds";
-import type { BoardSource } from "../board/board-source";
-import type { BoardRow } from "../board/board.d";
-import type { SetupSource } from "../preflight/setup-source.d";
+import type { BoardSource } from "./board-source";
+import type { BoardRow } from "./board.d";
+import type { SettingsReader } from "../settings-source.d";
 
 export const SETTLE_MS = 1000;
 export const DEBOUNCE_MS = 2000;
@@ -11,7 +11,7 @@ export const REPEAT_MS = 120_000;
 /** One steady voice for active agents. Terminal output never enters audio. */
 export function createSoundController(
   source: BoardSource,
-  setup: Pick<SetupSource, "state" | "subscribe">,
+  setup: SettingsReader,
   sink: AudioSink,
   focused: () => string | undefined,
   now: () => number = Date.now,

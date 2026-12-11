@@ -1,4 +1,4 @@
-import type { LoadedForgeManifest } from "../config/plugins";
+import type { LoadedForgeManifest } from "../loaded-forge-manifest";
 import type { ForgeRemote } from "./forge.d";
 
 export type ForgeExecutionState =

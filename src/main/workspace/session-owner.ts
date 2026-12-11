@@ -4,7 +4,7 @@ import type { WorkspaceTerminal } from "../../shared/workspace";
 import type { Orchestration } from "../control/orchestration";
 import { homeDirectory } from "./home-shell";
 import { restoreAuthority, restorePlan, runRestore } from "./session-restore";
-import type { HandoffReadCommit, StoredSession, RemoteSavedPlacement } from "./session-restore.d";
+import type { HandoffReadCommit, RemoteSavedPlacement, StoredSession } from "../session-records";
 import type { SessionStore } from "./session-store";
 import { ApplicationError } from "../../shared/application-errors";
 

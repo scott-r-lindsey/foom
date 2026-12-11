@@ -8,8 +8,7 @@ import type {
   RepositoryRequirements,
   RepositoryRequirementsAction,
 } from "../../shared/repository-requirements";
-import { registeredRepositoryPath } from "../workspace/worktrees";
-import type { WorktreeService } from "../workspace/worktrees";
+import { registeredRepositoryPath } from "../repository-path";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const maxMarkdownBytes = 16 * 1024;
@@ -237,8 +236,16 @@ export class RepositoryRequirementsStore {
   }
 }
 
-const stores = new WeakMap<WorktreeService, RepositoryRequirementsStore>();
-export function repositoryRequirementsForProfile(profile: string, worktrees: WorktreeService) {
+interface RepositoryRegistrations {
+  registrationIdentity(path: string): string;
+  preserveRegistrationIdentity(path: string, id: string): Promise<void>;
+}
+
+const stores = new WeakMap<RepositoryRegistrations, RepositoryRequirementsStore>();
+export function repositoryRequirementsForProfile(
+  profile: string,
+  worktrees: RepositoryRegistrations,
+) {
   let store = stores.get(worktrees);
   if (!store) {
     store = new RepositoryRequirementsStore(

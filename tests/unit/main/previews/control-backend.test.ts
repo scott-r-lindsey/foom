@@ -1,27 +1,8 @@
 import { expect, it, vi } from "vitest";
-import type { Principal } from "../../../../src/main/control/types";
-import type { AgentPreview } from "../../../../src/main/control/previews";
 import { previewBackend } from "../../../../src/main/previews/control-backend";
 import { PreviewRegistry } from "../../../../src/main/previews/registry";
-const actor: Principal = {
-  grantedAt: "2026-10-15T00:00:00.000Z",
-  generation: "g",
-  terminalId: "terminal",
-  sessionId: "session",
-  role: "agent",
-  parentId: null,
-  worktree: "/tree",
-  repository: "/tree",
-};
-const preview: AgentPreview = {
-  owner: "g",
-  previewId: "a".repeat(32),
-  session: "session",
-  worktree: "/tree",
-  path: "plan.md",
-  real: "/tree/plan.md",
-  kind: "markdown",
-};
+const actor = { terminalId: "terminal" };
+const preview = { previewId: "a".repeat(32), worktree: "/tree", path: "plan.md" };
 it("targets only the opener's selected host; sidebar registration never requests a tile", async () => {
   const host = {
     registry: new PreviewRegistry("unused"),
