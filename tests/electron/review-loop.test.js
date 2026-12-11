@@ -76,7 +76,8 @@ if (isChild) {
     // A Stop observation independently rechecks the forge. In the handoff
     // scenarios use a working hook to capture the conversation without
     // queuing an idle read that the handoff's fresh read must supersede.
-    const event = process.env.TEST_REVIEW_HANDOFF_DRIVEN === "1" ? "UserPromptSubmit" : "Stop";
+    const event = process.env.TEST_REVIEW_HANDOFF_DRIVEN === "1" ||
+      (!reviewer && process.env.TEST_REVIEW_BINDING === "1") ? "UserPromptSubmit" : "Stop";
     const hook = await fetch(process.env.FOOM_HOOK_URL, { method: "POST", headers: { Authorization: process.env.FOOM_TOKEN, "X-Foom-Session": process.env.FOOM_SESSION, "X-Foom-Event": event, "X-Foom-Channel": "lifecycle", "X-Foom-Sequence": "1", "Content-Type": "application/json" }, body: JSON.stringify({ session_id: reviewer ? "review-" + step : "author-conversation", hook_event_name: event }) });
     if (hook.status !== 204) { record("hook-error", String(hook.status)); process.exit(2); }
     if (event === "Stop") record(step + "-stop", "accepted");
@@ -155,6 +156,34 @@ async function reviewReadiness(context) {
   };
 }
 
+async function reuseFixtureForgeInspection(app, repository) {
+  await app.evaluate(
+    (_, { file, repository }) => {
+      const { realpathSync } = process.getBuiltinModule("node:fs");
+      const canonical = realpathSync(repository);
+      const { ForgeTracking } = process.getBuiltinModule("node:module").createRequire(file)(file);
+      const inspect = ForgeTracking.prototype.inspect;
+      const inspected = new WeakMap();
+      ForgeTracking.prototype.inspect = async function (entry, orchestrator) {
+        if (!orchestrator || entry.repository !== canonical || entry.remoteCheckout)
+          return inspect.call(this, entry, orchestrator);
+        // These fixtures leave checkout identity, branch, HEAD and origin fixed.
+        // Each new tracking entry still goes through the real inspection once.
+        const known = inspected.get(entry);
+        if (known !== undefined) {
+          entry.inspectedHead = known.head;
+          return known.remote;
+        }
+        const remote = await inspect.call(this, entry, orchestrator);
+        if (remote && entry.inspectedHead)
+          inspected.set(entry, { remote, head: entry.inspectedHead });
+        return remote;
+      };
+    },
+    { file: path.resolve("build/main/control/forge-tracking.js"), repository },
+  );
+}
+
 for (const scenario of [
   "clean",
   "fix",
@@ -191,7 +220,17 @@ for (const scenario of [
     const { existsSync } = require("node:fs");
     const started = performance.now();
     const phase = (name) => {
-      if (["one-shot", "concurrent", "fix", "binding", "red", "codex-bypass"].includes(scenario)) {
+      if (
+        [
+          "one-shot",
+          "concurrent",
+          "fix",
+          "binding",
+          "red",
+          "codex-bypass",
+          "restart-verdicts",
+        ].includes(scenario)
+      ) {
         // Node buffers context.diagnostic until the case finishes. Keep the
         // current phase in the job log even if the worker watchdog fires.
         console.info(
@@ -288,6 +327,7 @@ esac
         TEST_REVIEW_ROOT: root,
         ...(readiness ? { TEST_REVIEW_READY_URL: readiness.url } : {}),
         TEST_REVIEW_HANDOFF_DRIVEN: handoffDriven ? "1" : "0",
+        TEST_REVIEW_BINDING: scenario === "binding" ? "1" : "0",
         TEST_REVIEW_ALLOW_INPUT: scenario === "fix" ? "1" : "0",
         TEST_REVIEW_BLOCK: scenario === "blocked" ? "1" : "0",
         TEST_REVIEW_OUTPUT: scenario === "concurrent" ? "1" : "0",
@@ -308,6 +348,7 @@ esac
       credentials,
       options: options,
     });
+    if (findingsRound || scenario === "red") await reuseFixtureForgeInspection(app, repo);
     let parent = initialParent;
     const call = async (method, params = {}, error) => {
       const started = performance.now();
@@ -673,7 +714,11 @@ esac
           await readiness.wait(step);
           assert.ok(existsSync(file), `Fixture must publish ${step}`);
         } catch (error) {
-          await diagnoseParticipants();
+          context.diagnostic(`Fixture ${step} record present: ${existsSync(file)}`);
+          const reviewer = (await call("sessions").catch(() => undefined))?.sessions.find(
+            (child) => child.id !== authorId && child.review?.authorId === authorId,
+          );
+          await diagnoseParticipants(reviewer?.id);
           throw new Error(`Fixture must publish ${step}`, { cause: error });
         }
         phase(`observed fixture ${step}`);
