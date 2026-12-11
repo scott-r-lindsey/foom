@@ -39,4 +39,21 @@ async function expectTileHeaderHitTargets(tile, labels) {
   expect(hitTargets).toEqual(labels);
 }
 
-module.exports = { expectTileHeaderHitTargets, sizeTileBoard };
+async function expectTileButtonHitWidth(button) {
+  await expect(button).toBeEnabled();
+  const target = await button.evaluate((element) => {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    const center = left + width / 2;
+    const y = top + height / 2;
+    const misses = [];
+    // Sample across a continuous 20px band, including both outer pixel centers.
+    for (let offset = -9.75; offset < 10; offset += 0.5) {
+      if (!element.contains(document.elementFromPoint(center + offset, y))) misses.push(offset);
+    }
+    return { width, misses };
+  });
+  expect(target.width).toBeGreaterThanOrEqual(20);
+  expect(target.misses).toEqual([]);
+}
+
+module.exports = { expectTileButtonHitWidth, expectTileHeaderHitTargets, sizeTileBoard };

@@ -204,6 +204,7 @@ test("disabled header actions keep the tile and focus moves from Hide to Close o
   expect(document.activeElement).toBe(tile);
   expect(fireEvent.pointerDown(close)).toBe(false);
   expect(fireEvent.contextMenu(close)).toBe(false);
+  expect(fireEvent.keyDown(close, { key: "ContextMenu" })).toBe(false);
   expect(screen.queryByRole("dialog", { name: "Tile 1 menu" })).toBeNull();
   fireEvent.click(close);
   expect(document.activeElement).toBe(tile);

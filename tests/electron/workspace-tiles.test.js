@@ -1,4 +1,4 @@
-const { sizeTileBoard } = require("./tile-fixture.js");
+const { expectTileButtonHitWidth, sizeTileBoard } = require("./tile-fixture.js");
 const { evidencePath } = require("../helpers/evidence.js");
 const { gitSync: isolatedGit } = require("../helpers/git.js");
 const { test } = require("./test-shard.js");
@@ -602,7 +602,7 @@ test("right-clicking the disabled Close slot leaves the other shell focused", as
   await sizeTileBoard(app, page);
   const firstMenu = page.getByRole("button", { name: "Tile 1 menu", exact: true });
   const firstTile = page.locator(".terminal-tile").filter({ has: firstMenu });
-  await firstMenu.press("Enter");
+  await firstMenu.click();
   await page.getByRole("menuitem", { name: "Split terminal right", exact: true }).press("Enter");
   const space = page.locator('.terminal-tile[data-empty="true"]');
   await space.click({ button: "right" });
@@ -625,6 +625,31 @@ test("right-clicking the disabled Close slot leaves the other shell focused", as
   await expect(firstTile).toHaveAttribute("data-focused", "true");
   await expect(firstTile.locator(".xterm-helper-textarea")).toBeFocused();
   await expect(page.getByRole("dialog", { name: "Tile 2 menu", exact: true })).toHaveCount(0);
+
+  await firstTile.locator(".tile-heading").click({ button: "right" });
+  const firstPanel = page.getByRole("dialog", { name: "Tile 1 menu", exact: true });
+  const firstItem = firstPanel.getByRole("menuitem", { name: "Split terminal right", exact: true });
+  await firstItem.focus();
+  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, {
+    button: "right",
+  });
+  await expect(firstPanel).toBeVisible();
+  await expect(firstItem).toBeFocused();
+  await expect(firstTile).toHaveAttribute("data-focused", "true");
+
+  // An aria-disabled slot can receive programmatic focus even though Tab skips it.
+  await close.focus();
+  await expect(secondTile).toHaveAttribute("data-focused", "true");
+  for (const key of ["Shift+F10", "ContextMenu"]) {
+    await page.keyboard.press(key);
+    await expect(close).toBeFocused();
+    await expect(secondTile).toHaveAttribute("data-focused", "true");
+    await expect(firstPanel).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Tile 2 menu", exact: true })).toHaveCount(0);
+  }
+  await firstPanel.press("Escape");
+  await secondMenu.press("Shift+F10");
+  await expect(page.getByRole("dialog", { name: "Tile 2 menu", exact: true })).toBeVisible();
 });
 
 test("local terminal startup overlay is accessible in light and dark", async (context) => {
@@ -689,21 +714,34 @@ test("local terminal startup overlay is accessible in light and dark", async (co
       });
     }
 
-    // Two occupied columns in 104 CSS pixels produce the same 52px tile
-    // width as thirteen occupied columns across 676 CSS pixels.
-    await page.locator(".tile-area").evaluate((area) => {
-      area.style.width = "104px";
-    });
-    await expect(startingTile).toHaveCSS("width", "52px");
-    await expect(startingTile.getByRole("button", { name: /^Tile \d+ menu$/ })).toBeDisabled();
-    const close = startingTile.getByRole("button", { name: "Close", exact: true });
-    const target = await close.evaluate((button) => {
-      const { x, y, width, height } = button.getBoundingClientRect();
-      const hit = document.elementFromPoint(x + width / 2, y + height / 2);
-      return { width, height, hit: button.contains(hit) };
-    });
-    assert.ok(target.width >= 20 && target.height >= 20 && target.hit, JSON.stringify(target));
-    await close.click();
+    const running = page.locator('.terminal-tile[data-empty="false"]').filter({ hasNot: overlay });
+    const access = page.getByRole("group", { name: "Tile controls", exact: true });
+    const fallbackCancel = access.getByRole("button", { name: /^Cancel tile \d+ startup$/ });
+    // Layout repair shares the shortage between occupied leaves. Exercise
+    // the 52px repro, both sides of the header cutoff, and narrower leaves.
+    for (const width of [52, 48, 47, 26, 16]) {
+      await page.locator(".tile-area").evaluate((area, width) => {
+        area.style.width = `${width * 2}px`;
+      }, width);
+      await expect(startingTile).toHaveCSS("width", `${width}px`);
+      const inline = width >= 48;
+      const menu = (inline ? running : access).getByRole("button", {
+        name: /^Tile \d+ menu$/,
+      });
+      const cancel = inline
+        ? startingTile.getByRole("button", { name: "Close", exact: true })
+        : fallbackCancel;
+      await expectTileButtonHitWidth(menu);
+      await expectTileButtonHitWidth(cancel);
+      if (width === 52 || width === 16) {
+        const label = (await menu.getAttribute("aria-label")) ?? (await menu.innerText());
+        await menu.click();
+        const panel = page.getByRole("dialog", { name: label, exact: true });
+        await expect(panel).toBeVisible();
+        await panel.press("Escape");
+      }
+    }
+    await fallbackCancel.click();
     await expect(startingTile).toHaveCount(0);
   } finally {
     await app.evaluate(() => globalThis.releaseStartupAttach());

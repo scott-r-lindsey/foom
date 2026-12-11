@@ -399,6 +399,58 @@ test("keyboard Close cancels a tile before its launch completes", async () => {
   expect(tile.getAttribute("data-empty")).toBe("true");
 });
 
+test("the board controls operate a tile too narrow to fit its header", async () => {
+  const response = Promise.withResolvers<undefined>();
+  const cancel = vi.fn(async () => {});
+  const { screen, click } = setup(
+    {},
+    { sidebarCommand: () => response.promise, cancelSidebarLaunch: cancel },
+  );
+  const tile = screen.container.querySelector<HTMLElement>(".terminal-tile");
+  if (!tile) throw new Error("Missing tile");
+  const bounds = DOMRect.fromRect({ width: 16, height: 300 });
+  vi.spyOn(tile, "getBoundingClientRect").mockReturnValue(bounds);
+  vi.spyOn(tile, "getClientRects").mockReturnValue(
+    Object.assign([bounds], { item: (index: number) => (index === 0 ? bounds : null) }),
+  );
+  let measureHeader: (() => void) | undefined;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: () => void) {}
+      observe(element: Element) {
+        if (element === tile) measureHeader = this.callback;
+      }
+      disconnect() {}
+    },
+  );
+  fireEvent.contextMenu(tile);
+  fireEvent.click(screen.getByRole("menuitem", { name: "New shell here" }));
+  act(() => {
+    measureHeader?.();
+  });
+  const controls = within(screen.getByRole("group", { name: "Tile controls" }));
+  fireEvent.click(controls.getByRole("button", { name: "Cancel tile 1 startup" }));
+  expect(cancel).toHaveBeenCalledOnce();
+  await act(async () => {
+    response.resolve(undefined);
+    await response.promise;
+  });
+  expect(tile.getAttribute("data-empty")).toBe("true");
+
+  click(0);
+  act(() => {
+    measureHeader?.();
+  });
+  const menu = controls.getByRole("button", { name: "Tile 1 menu" });
+  fireEvent.keyDown(menu, { key: "F10", shiftKey: true });
+  expect(screen.getByRole("dialog", { name: "Tile 1 menu" })).toBeTruthy();
+  fireEvent.click(menu);
+  expect(screen.queryByRole("dialog", { name: "Tile 1 menu" })).toBeNull();
+  fireEvent.click(menu);
+  expect(screen.getByRole("dialog", { name: "Tile 1 menu" })).toBeTruthy();
+});
+
 test("Close during the startup handoff cancels the actual ID before React commits it", async () => {
   const response = Promise.withResolvers<{ terminalId: string }>();
   const discard = vi.fn(() => Promise.resolve());

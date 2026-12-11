@@ -48,6 +48,22 @@ for (const kind of ["md", "html"]) {
     const forward = tile.getByRole("button", { name: "Forward", exact: true });
     await expect(back).toBeEnabled();
     await expect(forward).toBeDisabled();
+    const menuButton = tile.locator(".tile-number");
+    const menuName = await menuButton.getAttribute("aria-label");
+    assert.ok(menuName);
+    await menuButton.click();
+    const menu = page.getByRole("dialog", { name: menuName, exact: true });
+    const focusedItem = menu.getByRole("menuitem", { name: "Split terminal right", exact: true });
+    await focusedItem.focus();
+    const bounds = await forward.boundingBox();
+    assert.ok(bounds);
+    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, {
+      button: "right",
+    });
+    await expect(menu).toBeVisible();
+    await expect(focusedItem).toBeFocused();
+    await expect(tile).toHaveAttribute("data-focused", "true");
+    await menu.press("Escape");
     await back.click();
     await loaded("Original document");
     await pollPreviewContents(app, id, "window.scrollY").toBe(1200);

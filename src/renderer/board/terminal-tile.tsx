@@ -20,7 +20,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import type { BoardSource } from "./board-source.d";
 import type { BoardRow } from "./board.d";
 import type { SidebarPreferences } from "./sidebar.d";
@@ -173,6 +174,7 @@ export const position = (rect: TileRect): CSSProperties => ({
 
 export function Tile({
   tile,
+  accessBar,
   emptyArtworkId,
   rect,
   number,
@@ -199,6 +201,7 @@ export function Tile({
   acknowledgePreview,
   startupReady,
 }: {
+  accessBar: HTMLDivElement | null;
   layout: TileLayout;
   measure?: (() => TileMetrics | undefined) | undefined;
   collapsing: boolean;
@@ -237,6 +240,7 @@ export function Tile({
     setTerminalMenu(undefined);
   }
   const menuRef = useRef<HTMLButtonElement>(null);
+  const accessRef = useRef<HTMLButtonElement>(null);
   const lightRef = useRef<HTMLSpanElement>(null);
   const elementRef = useRef<HTMLElement>(null);
   const rowId = row?.id;
@@ -248,6 +252,36 @@ export function Tile({
   const [hideControl, closeControl] = removalControls;
   const hideRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const [headerTooSmall, setHeaderTooSmall] = useState(false);
+  const terminal = Boolean(row && !preview);
+  useLayoutEffect(() => {
+    const element = elementRef.current;
+    if (!terminal || !element || !accessBar || typeof ResizeObserver === "undefined") return;
+    const measureHeader = () => {
+      if (!element.getClientRects().length) return;
+      const { width, height } = element.getBoundingClientRect();
+      // The compact header uses two rows. Allow for tile borders, padding
+      // and the part of an adjacent resize gutter inside the tile.
+      setHeaderTooSmall(width < 48 || height < (width < 74 ? 62 : 36));
+    };
+    const observer = new ResizeObserver(measureHeader);
+    observer.observe(element, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+    };
+  }, [terminal, accessBar]);
+  const access = terminal && headerTooSmall && accessBar && !inactive && !behind ? accessBar : null;
+  const openTitleMenu = (point?: { x: number; y: number }) => {
+    select();
+    const anchor = accessRef.current ?? menuRef.current;
+    if (anchor) setMenu(point ? { anchor, point } : { anchor });
+  };
+  const titleMenuKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!isDisabledTitleControl(event.target)) openTitleMenu();
+  };
   // Keep keyboard focus on the available removal action through startup and exit.
   useLayoutEffect(() => {
     const active = document.activeElement;
@@ -468,7 +502,7 @@ export function Tile({
           className="tile-title"
           data-header-art={hasHeaderArt || undefined}
           draggable={!row?.startup}
-          onPointerDown={(event) => {
+          onPointerDownCapture={(event) => {
             if (isDisabledTitleControl(event.target)) {
               event.preventDefault();
               event.stopPropagation();
@@ -481,10 +515,9 @@ export function Tile({
           onContextMenu={(event) => {
             event.preventDefault();
             if (isDisabledTitleControl(event.target)) return;
-            select();
-            if (menuRef.current)
-              setMenu({ anchor: menuRef.current, point: { x: event.clientX, y: event.clientY } });
+            openTitleMenu({ x: event.clientX, y: event.clientY });
           }}
+          onKeyDown={titleMenuKey}
         >
           <ThemeArt slot="tile-header" />
           <div className="tile-title-main">
@@ -619,6 +652,7 @@ export function Tile({
               type="button"
               className="tile-number"
               disabled={Boolean(row?.startup)}
+              inert={Boolean(access && !row?.startup)}
               aria-label={`Tile ${String(number)} menu`}
               aria-haspopup="dialog"
               aria-expanded={Boolean(menu)}
@@ -687,6 +721,7 @@ export function Tile({
                 type="button"
                 aria-label={control.label}
                 aria-disabled={Boolean(control.disabledReason) || undefined}
+                inert={Boolean(access && row?.startup && control.action === "close")}
                 tabIndex={control.disabledReason ? -1 : undefined}
                 title={control.disabledReason ?? control.label}
                 onClick={() => {
@@ -699,6 +734,34 @@ export function Tile({
           </div>
         </header>
       )}
+      {access &&
+        createPortal(
+          row?.startup ? (
+            <button
+              type="button"
+              onClick={() => {
+                action("close");
+              }}
+            >
+              Cancel tile {number} startup
+            </button>
+          ) : (
+            <button
+              type="button"
+              ref={accessRef}
+              aria-haspopup="dialog"
+              aria-expanded={Boolean(menu)}
+              onClick={() => {
+                if (menu) setMenu(undefined);
+                else openTitleMenu();
+              }}
+              onKeyDown={titleMenuKey}
+            >
+              Tile {number} menu
+            </button>
+          ),
+          access,
+        )}
       {!occupied && menu?.point && !inactive && !behind && (
         <SpaceMenu
           anchor={menu.anchor}
