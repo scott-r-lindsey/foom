@@ -174,10 +174,11 @@ func fixtureCommand(t *testing.T, dir *os.File, args ...string) *exec.Cmd {
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestSlotFixtureProcess$", "--"}, args...)...)
 	cmd.Env = append(os.Environ(), "FOOM_SLOT_TEST_DIR="+dir.Name())
+	cmd.WaitDelay = time.Second
 	return cmd
 }
 
-func startFixture(t *testing.T, command *exec.Cmd, ready string, stderr bool) string {
+func startFixture(t *testing.T, command *exec.Cmd, ready string, stderr bool, input io.Closer) string {
 	t.Helper()
 	var output io.ReadCloser
 	var err error
@@ -189,15 +190,25 @@ func startFixture(t *testing.T, command *exec.Cmd, ready string, stderr bool) st
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = output.Close() })
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = command.Process.Kill()
+		if input != nil {
+			// Give the wrapper a chance to reap its command group first.
+			_ = input.Close()
+		}
 		if command.ProcessState == nil {
+			if input == nil {
+				_ = command.Process.Kill()
+			}
 			_ = command.Wait()
 		}
 	})
+	if err := output.(*os.File).SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil && !errors.Is(err, os.ErrNoDeadline) {
+		t.Fatal(err)
+	}
 	line, err := bufio.NewReader(output).ReadString('\n')
 	if err != nil || !strings.Contains(line, ready) {
 		t.Fatalf("expected %q, got %q (%v)", ready, line, err)
@@ -222,11 +233,11 @@ func TestCrashReleasesSlotAndWaitingCommandPreservesArgv(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer input.Close()
-	startFixture(t, holder, "holder ready", false)
+	startFixture(t, holder, "holder ready", false, input)
 	waiter := fixtureCommand(t, dir, "--", os.Args[0], "-test.run=^TestSlotFixtureProcess$", "--", "argv", "two words", "$literal; &")
 	var stdout strings.Builder
 	waiter.Stdout = &stdout
-	startFixture(t, waiter, "waiting for one of 1 validation slots", true)
+	startFixture(t, waiter, "waiting for one of 1 validation slots", true, nil)
 	if err := holder.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -248,9 +259,9 @@ func TestHoldsSlotWhileGrandchildRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer input.Close()
-	startFixture(t, holder, "leaf ready", false)
+	startFixture(t, holder, "leaf ready", false, input)
 	waiter := fixtureCommand(t, dir, "--", os.Args[0], "-test.run=^TestSlotFixtureProcess$", "--", "argv")
-	startFixture(t, waiter, "waiting for one of 1 validation slots", true)
+	startFixture(t, waiter, "waiting for one of 1 validation slots", true, nil)
 	if err := input.Close(); err != nil {
 		t.Fatal(err)
 	}

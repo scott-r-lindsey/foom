@@ -16,7 +16,7 @@ func TestWrapperCrashTerminatesWindowsJobAndReleasesSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer input.Close()
-	line := startFixture(t, holder, "leaf ready", false)
+	line := startFixture(t, holder, "leaf ready", false, input)
 	var leaf, leader uint32
 	if _, err := fmt.Sscanf(line, "leaf ready %d %d", &leaf, &leader); err != nil {
 		t.Fatal(err)
@@ -27,16 +27,21 @@ func TestWrapperCrashTerminatesWindowsJobAndReleasesSlot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer syscall.CloseHandle(handle)
 		defer func() {
-			if t.Failed() {
+			defer syscall.CloseHandle(handle)
+			result, err := syscall.WaitForSingleObject(handle, 0)
+			if err == nil && result != syscall.WAIT_OBJECT_0 {
 				_ = syscall.TerminateProcess(handle, 1)
+				result, err = syscall.WaitForSingleObject(handle, 5000)
+			}
+			if err != nil || result != syscall.WAIT_OBJECT_0 {
+				t.Errorf("Job member survived fixture cleanup: %v (%v)", result, err)
 			}
 		}()
 		members = append(members, handle)
 	}
 	waiter := fixtureCommand(t, dir, "--", os.Args[0], "-test.run=^TestSlotFixtureProcess$", "--", "argv")
-	startFixture(t, waiter, "waiting for one of 1 validation slots", true)
+	startFixture(t, waiter, "waiting for one of 1 validation slots", true, nil)
 	if err := holder.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}

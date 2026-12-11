@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,9 +24,9 @@ func TestSignalCancelsWait(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer input.Close()
-			startFixture(t, holder, "holder ready", false)
+			startFixture(t, holder, "holder ready", false, input)
 			waiter := fixtureCommand(t, dir, "--", os.Args[0], "-test.run=^TestSlotFixtureProcess$", "--", "argv")
-			startFixture(t, waiter, "waiting for one of 1 validation slots", true)
+			startFixture(t, waiter, "waiting for one of 1 validation slots", true, nil)
 			if err := waiter.Process.Signal(sig); err != nil {
 				t.Fatal(err)
 			}
@@ -135,58 +136,73 @@ func awaitFixture(t *testing.T, ready func() bool) {
 	}
 }
 
-func fixtureGate(t *testing.T, dir *os.File) *os.File {
-	t.Helper()
-	path := filepath.Join(dir.Name(), "gate")
-	if err := syscall.Mkfifo(path, 0600); err != nil {
-		t.Fatal(err)
-	}
-	gate, err := os.OpenFile(path, os.O_RDWR, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Release the fixture worker even if an assertion fails.
-	t.Cleanup(func() {
-		_, _ = gate.WriteString("\n")
-		_ = gate.Close()
-	})
-	return gate
-}
-
 func TestLockSurvivesLeaderExitAndDescriptorScrubbing(t *testing.T) {
 	dir := oneSlot(t)
-	gate := fixtureGate(t, dir)
-	holder := fixtureCommand(t, dir, "--", "/bin/sh", "-c",
-		`(IFS= read -r line < "$1") 3>&- </dev/null >/dev/null 2>&1 & printf 'leader %s\n' "$$"; exit 23`,
-		"fixture", gate.Name())
-	awaitLeaderExit(t, holder)
+	holder, input, _ := startOrphanFixture(t, dir, true)
 
 	waiter := fixtureCommand(t, dir, "--", os.Args[0], "-test.run=^TestSlotFixtureProcess$", "--", "argv")
-	startFixture(t, waiter, "waiting for one of 1 validation slots", true)
-	if _, err := gate.WriteString("\n"); err != nil {
+	startFixture(t, waiter, "waiting for one of 1 validation slots", true, nil)
+	if err := input.Close(); err != nil {
 		t.Fatal(err)
 	}
 	assertExit(t, holder, 23)
 	assertExit(t, waiter, 37)
 }
 
-func awaitLeaderExit(t *testing.T, holder *exec.Cmd) {
+func startOrphanFixture(t *testing.T, dir *os.File, scrub bool) (*exec.Cmd, io.Closer, int) {
 	t.Helper()
-	line := startFixture(t, holder, "leader ", false)
+	// Become the fallback reaper on Linux if the test kills the wrapper.
+	if err := prepareGroupWait(); err != nil {
+		t.Fatal(err)
+	}
+	// EOF releases the worker even if it has not begun reading yet.
+	script := `exec 4<&0; (IFS= read -r line; :) <&4 4<&- >/dev/null 2>&1`
+	if scrub {
+		script += " 3>&-"
+	}
+	script += ` & printf 'leader %s\n' "$$"; exit 23`
+	holder := fixtureCommand(t, dir, "--", "/bin/sh", "-c", script)
+	readGate, input, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep the writer independent of holder.Wait so the crash case can
+	// observe the lock while the worker remains blocked on stdin.
+	holder.Stdin = readGate
+	t.Cleanup(func() { _ = readGate.Close() })
+	t.Cleanup(func() { _ = input.Close() })
 	var leader int
+	t.Cleanup(func() {
+		if leader > 0 && !fixtureGroupDrained(leader) {
+			if err := syscall.Kill(-leader, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+				t.Error(err)
+			}
+			awaitFixture(t, func() bool { return fixtureGroupDrained(leader) })
+		}
+	})
+	line := startFixture(t, holder, "leader ", false, input)
+	if err := readGate.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := fmt.Sscanf(line, "leader %d", &leader); err != nil {
 		t.Fatal(err)
 	}
 	awaitFixture(t, func() bool { return errors.Is(syscall.Kill(leader, 0), syscall.ESRCH) })
+	return holder, input, leader
+}
+
+func fixtureGroupDrained(group int) bool {
+	for {
+		pid, err := syscall.Wait4(-group, nil, syscall.WNOHANG, nil)
+		if pid <= 0 && !errors.Is(err, syscall.EINTR) {
+			return errors.Is(syscall.Kill(-group, 0), syscall.ESRCH)
+		}
+	}
 }
 
 func TestWrapperCrashLeavesLockWithLiveDescendant(t *testing.T) {
 	dir := oneSlot(t)
-	gate := fixtureGate(t, dir)
-	holder := fixtureCommand(t, dir, "--", "/bin/sh", "-c",
-		`(IFS= read -r line < "$1") </dev/null >/dev/null 2>&1 & printf 'leader %s\n' "$$"; exit 23`,
-		"fixture", gate.Name())
-	awaitLeaderExit(t, holder)
+	holder, input, group := startOrphanFixture(t, dir, false)
 	if err := holder.Process.Signal(syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
@@ -196,10 +212,11 @@ func TestWrapperCrashLeavesLockWithLiveDescendant(t *testing.T) {
 	}
 
 	waiter := fixtureCommand(t, dir, "--", os.Args[0], "-test.run=^TestSlotFixtureProcess$", "--", "argv")
-	startFixture(t, waiter, "waiting for one of 1 validation slots", true)
-	if _, err := gate.WriteString("\n"); err != nil {
+	startFixture(t, waiter, "waiting for one of 1 validation slots", true, nil)
+	if err := input.Close(); err != nil {
 		t.Fatal(err)
 	}
+	awaitFixture(t, func() bool { return fixtureGroupDrained(group) })
 	assertExit(t, waiter, 37)
 }
 
@@ -211,7 +228,7 @@ func TestWrapperSignalStopsGroupBeforeReleasingSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer input.Close()
-	startFixture(t, holder, "leaf ready", false)
+	startFixture(t, holder, "leaf ready", false, input)
 	if err := holder.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +238,7 @@ func TestWrapperSignalStopsGroupBeforeReleasingSlot(t *testing.T) {
 	})
 
 	waiter := fixtureCommand(t, dir, "--", os.Args[0], "-test.run=^TestSlotFixtureProcess$", "--", "argv")
-	startFixture(t, waiter, "waiting for one of 1 validation slots", true)
+	startFixture(t, waiter, "waiting for one of 1 validation slots", true, nil)
 	if err := input.Close(); err != nil {
 		t.Fatal(err)
 	}
