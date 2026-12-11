@@ -25,7 +25,13 @@ function fixture(
     checkForUpdates: vi.fn(),
     quitAndInstall: vi.fn(),
   });
-  const local = { url: "file:///test/feed.json", dispose: vi.fn(async () => {}) };
+  const local = {
+    url: "file:///test/feed.json",
+    archiveUrl: "file:///test/update.zip",
+    dispose: vi.fn(async () => {}),
+  };
+  const downloaded = (url = local.archiveUrl) =>
+    updater.emit("update-downloaded", {}, "", "", new Date(0), url);
   const deps = {
     packaged: true,
     version: "0.1.0",
@@ -51,11 +57,11 @@ function fixture(
     );
   const updates = new Updates(deps);
   active.push(updates);
-  return { updates, deps, updater, local };
+  return { updates, deps, updater, local, downloaded };
 }
 
 test("stable macOS stages silently; explicit restart only relaunches behind the normal quit barrier", async () => {
-  const { updates, deps, updater } = fixture();
+  const { updates, deps, updater, downloaded } = fixture();
   updates.configure(true);
   await vi.waitFor(() => {
     expect(updater.setFeedURL).toHaveBeenCalledWith({
@@ -65,7 +71,7 @@ test("stable macOS stages silently; explicit restart only relaunches behind the 
   });
   await updates.restartToUpdate();
   expect(deps.requestQuit).not.toHaveBeenCalled();
-  updater.emit("update-downloaded");
+  downloaded();
   expect(updates.state(3)).toEqual({ status: "downloaded", runningAgents: 3, readyNotice: true });
   await updates.check();
   expect(updater.checkForUpdates).toHaveBeenCalledOnce();
@@ -82,32 +88,92 @@ test("stable macOS stages silently; explicit restart only relaunches behind the 
 });
 
 test("dismissing a ready notice leaves its staged version available for restart", async () => {
-  const { updates, deps, updater } = fixture();
+  vi.useFakeTimers();
+  const { updates, updater, downloaded } = fixture();
   updates.dismissNotice("ready");
   updates.configure(true);
-  await vi.waitFor(() => {
-    expect(updater.checkForUpdates).toHaveBeenCalledOnce();
-  });
-  updater.emit("update-downloaded");
+  await vi.advanceTimersByTimeAsync(0);
+  downloaded();
   expect(updates.state(1).readyNotice).toBe(true);
   updates.dismissNotice("ready");
-  updater.emit("update-downloaded");
+  downloaded();
   expect(updates.state(2)).toEqual({ status: "downloaded", runningAgents: 2 });
   updates.configure(false);
+  expect(updates.state(1)).toEqual({ status: "idle", runningAgents: 1 });
   updates.configure(true);
-  await vi.waitFor(() => {
-    expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
-  });
-  updater.emit("update-downloaded");
-  expect(updates.state(1).readyNotice).toBeUndefined();
-  deps.getRelease.mockResolvedValue({ url: archive.replaceAll("0.2.0", "0.3.0") });
+  expect(updates.state(1)).toEqual({ status: "downloaded", runningAgents: 1 });
+  expect(updater.checkForUpdates).toHaveBeenCalledOnce();
+});
+
+test.each([false, true])(
+  "native download stays attributable through opt-out (completes while off: %s)",
+  async (whileOff) => {
+    vi.useFakeTimers();
+    const { updates, deps, updater, local, downloaded } = fixture();
+    updates.configure(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(updater.checkForUpdates).toHaveBeenCalledOnce();
+    updates.configure(false);
+    expect(local.dispose).not.toHaveBeenCalled();
+    expect(updates.state(0).status).toBe("idle");
+    deps.getRelease.mockRejectedValue(new Error("offline"));
+    if (whileOff) {
+      downloaded();
+      expect(updates.state(0).status).toBe("idle");
+      await updates.restartToUpdate();
+      expect(deps.requestQuit).not.toHaveBeenCalled();
+    }
+    updates.configure(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deps.getRelease).toHaveBeenCalledOnce();
+    if (!whileOff) {
+      expect(updates.state(0).status).toBe("checking");
+      downloaded();
+    }
+    expect(local.dispose).toHaveBeenCalledOnce();
+    expect(updates.state(0)).toEqual({ status: "downloaded", runningAgents: 0, readyNotice: true });
+    deps.getRelease.mockResolvedValue({ url: archive.replaceAll("0.2.0", "0.3.0") });
+    await updates.check();
+    expect(updater.checkForUpdates).toHaveBeenCalledOnce();
+    expect(updates.state(0).readyNotice).toBe(true);
+  },
+);
+
+test("a late acknowledgement cannot override a failed check or acknowledge a different staging attempt", async () => {
+  vi.useFakeTimers();
+  const { updates, deps, updater, local, downloaded } = fixture();
+  updates.configure(true);
+  await vi.advanceTimersByTimeAsync(0);
   updates.configure(false);
   updates.configure(true);
-  await vi.waitFor(() => {
-    expect(updater.checkForUpdates).toHaveBeenCalledTimes(3);
-  });
-  updater.emit("update-downloaded");
-  expect(updates.state(1).readyNotice).toBe(true);
+  updater.emit("error", new Error("native staging failed"));
+  expect(local.dispose).toHaveBeenCalledOnce();
+  deps.getRelease.mockRejectedValue(new Error("offline"));
+  await updates.check();
+  expect(updates.state(0).status).toBe("error");
+  downloaded();
+  expect(updates.state(0).status).toBe("error");
+
+  const next = { ...local, archiveUrl: "file:///next/update.zip", dispose: vi.fn(async () => {}) };
+  deps.prepareUpdate.mockResolvedValue(next);
+  deps.getRelease.mockResolvedValue({ url: archive.replaceAll("0.2.0", "0.3.0") });
+  await updates.check();
+  expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+  expect(deps.prepareUpdate).toHaveBeenLastCalledWith(
+    expect.objectContaining({ version: "0.3.0" }),
+    expect.any(AbortSignal),
+  );
+  downloaded();
+  expect(updates.state(0).status).toBe("checking");
+  expect(next.dispose).not.toHaveBeenCalled();
+  downloaded(next.archiveUrl);
+  expect(updates.state(0)).toEqual({ status: "downloaded", runningAgents: 0, readyNotice: true });
+  expect(next.dispose).toHaveBeenCalledOnce();
+  deps.changed.mockClear();
+  downloaded(next.archiveUrl);
+  updater.emit("update-not-available");
+  updater.emit("error");
+  expect(deps.changed).not.toHaveBeenCalled();
 });
 
 test("only packaged macOS records launch versions, independently of update checks", async ({
@@ -137,9 +203,11 @@ test("only packaged macOS records launch versions, independently of update check
 test.each(["0.1.0", "0.1.0-nightly.20261022+bbbbbbb"])(
   "cancelled or failed quit cannot relaunch, and duplicate restart requests share the quit (%s)",
   async (version) => {
-    const { updates, deps, updater } = fixture({ version });
+    vi.useFakeTimers();
+    const { updates, deps, updater, downloaded } = fixture({ version });
     updates.configure(true);
-    updater.emit("update-downloaded");
+    await vi.advanceTimersByTimeAsync(0);
+    downloaded();
     let finish: () => void = () => {};
     deps.requestQuit.mockImplementation(
       () =>
@@ -265,7 +333,9 @@ test.each(["linux", "win32"])(
 );
 
 test("macOS nightly stages an immutable archive and only restarts through the normal quit barrier", async () => {
-  const { updates, deps, updater } = fixture({ version: "0.1.0-nightly.20261022+bbbbbbb" });
+  const { updates, deps, updater, downloaded } = fixture({
+    version: "0.1.0-nightly.20261022+bbbbbbb",
+  });
   const metadata = nightly("0.1.0-nightly.20261023+aaaaaaa", "darwin", "arm64");
   deps.getRelease.mockResolvedValue(metadata);
   updates.configure(true);
@@ -286,7 +356,7 @@ test("macOS nightly stages an immutable archive and only restarts through the no
     },
     expect.any(AbortSignal),
   );
-  updater.emit("update-downloaded");
+  downloaded();
   expect(updates.state(4)).toEqual({ status: "downloaded", runningAgents: 4, readyNotice: true });
   expect(updates.quitting()).toBe(false);
   expect(deps.requestQuit).not.toHaveBeenCalled();
@@ -488,7 +558,7 @@ test.each(["0.1.0", "0.1.0-nightly.20261022+bbbbbbb"])(
 test.each(["0.1.0", "0.1.0-nightly.20261022+bbbbbbb"])(
   "last opt-out guard runs immediately before the native check (%s)",
   async (version) => {
-    const { updates, updater } = fixture({ version });
+    const { updates, updater, local } = fixture({ version });
     updater.setFeedURL.mockImplementationOnce(() => {
       updates.configure(false);
     });
@@ -497,17 +567,33 @@ test.each(["0.1.0", "0.1.0-nightly.20261022+bbbbbbb"])(
       expect(updater.setFeedURL).toHaveBeenCalledOnce();
     });
     expect(updater.checkForUpdates).not.toHaveBeenCalled();
+    expect(local.dispose).toHaveBeenCalledOnce();
   },
 );
+
+test("a synchronous native feed error releases the files and permits a retry", async () => {
+  vi.useFakeTimers();
+  const { updates, updater, local } = fixture();
+  updater.setFeedURL.mockImplementationOnce(() => {
+    updater.emit("error", new Error("native feed setup failed"));
+  });
+  updates.configure(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(updater.checkForUpdates).not.toHaveBeenCalled();
+  expect(updates.state(0).status).toBe("error");
+  expect(local.dispose).toHaveBeenCalledOnce();
+  await updates.check();
+  expect(updater.checkForUpdates).toHaveBeenCalledOnce();
+});
 
 test.each(["throw", "error", "stall", "quit throws"])(
   "native restart %s has a bounded shutdown fallback after disposal",
   async (failure) => {
     vi.useFakeTimers();
-    const { updates, deps, updater } = fixture();
+    const { updates, deps, updater, downloaded } = fixture();
     updates.configure(true);
     await vi.advanceTimersByTimeAsync(0);
-    updater.emit("update-downloaded");
+    downloaded();
     if (failure === "throw")
       updater.quitAndInstall.mockImplementationOnce(() => {
         throw new Error("native failed");

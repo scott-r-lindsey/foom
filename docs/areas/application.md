@@ -132,11 +132,15 @@ returning. The private local
 feed contains only the validated version and local ZIP URL; no remote fields or
 delta URLs pass to native code. The enabled flag and generation are rechecked
 after each awaited operation and immediately before the native check. Opt-out
-aborts Foom's HTTP requests, removes temporary staging, and prevents new native
-work. Native local work already started may finish and stage an update that
-installs on normal quit, or fail. Finished staging is
-removed on native completion, error or disposal. Crash-interrupted temporary
-files may remain in the profile; they are never reused as feeds.
+aborts Foom's HTTP requests and prevents new native work. An in-flight native
+check keeps its private files and version until completion, error or disposal.
+Re-enabling checks waits for that attempt to finish before starting another.
+The download acknowledgement must match the attempt's local ZIP URL. Once
+acknowledged, the staged version stays available for the current launch and
+the board shows its ready prompt whenever checks are enabled and the prompt
+hasn't been dismissed. The staged update can still install on normal quit
+while checks are disabled. Crash-interrupted temporary files may remain in the
+profile and are never reused as feeds.
 
 This uses the pinned Electron 44.9.3 behavior: its
 [macOS adapter](https://github.com/electron/electron/blob/v44.9.3/shell/browser/auto_updater_mac.mm)

@@ -17,6 +17,7 @@ export interface UpdatePackage {
 }
 export interface LocalUpdate {
   url: string;
+  archiveUrl: string;
   dispose(): Promise<void>;
 }
 
@@ -231,15 +232,16 @@ export async function prepareLocalUpdate(
       throw new Error("Update checksum mismatch");
     const feed = join(directory, "feed.json");
     const version = update.bundleVersion ?? update.version;
+    const archiveUrl = pathToFileURL(archive).href;
     await writeFile(
       feed,
       JSON.stringify({
         currentRelease: version,
-        releases: [{ version, updateTo: { url: pathToFileURL(archive).href } }],
+        releases: [{ version, updateTo: { url: archiveUrl } }],
       }),
       { mode: 0o600, flag: "wx" },
     );
-    return { url: pathToFileURL(feed).href, dispose };
+    return { url: pathToFileURL(feed).href, archiveUrl, dispose };
   } catch {
     controller.abort();
     await dispose();
