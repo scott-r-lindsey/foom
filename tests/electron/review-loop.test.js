@@ -76,8 +76,7 @@ if (isChild) {
     // A Stop observation independently rechecks the forge. In the handoff
     // scenarios use a working hook to capture the conversation without
     // queuing an idle read that the handoff's fresh read must supersede.
-    const event = process.env.TEST_REVIEW_HANDOFF_DRIVEN === "1" ||
-      (!reviewer && process.env.TEST_REVIEW_BINDING === "1") ? "UserPromptSubmit" : "Stop";
+    const event = process.env.TEST_REVIEW_HANDOFF_DRIVEN === "1" ? "UserPromptSubmit" : "Stop";
     const hook = await fetch(process.env.FOOM_HOOK_URL, { method: "POST", headers: { Authorization: process.env.FOOM_TOKEN, "X-Foom-Session": process.env.FOOM_SESSION, "X-Foom-Event": event, "X-Foom-Channel": "lifecycle", "X-Foom-Sequence": "1", "Content-Type": "application/json" }, body: JSON.stringify({ session_id: reviewer ? "review-" + step : "author-conversation", hook_event_name: event }) });
     if (hook.status !== 204) { record("hook-error", String(hook.status)); process.exit(2); }
     if (event === "Stop") record(step + "-stop", "accepted");
@@ -118,7 +117,7 @@ if (process.env.TEST_REVIEW_RESTORE === "1") {
 }
 `;
 
-async function reviewReadiness(context) {
+async function reviewReadiness(context, mark) {
   const { randomUUID } = require("node:crypto");
   const { EventEmitter, once } = require("node:events");
   const { createServer } = require("node:http");
@@ -133,6 +132,7 @@ async function reviewReadiness(context) {
       return;
     }
     response.writeHead(204, { Connection: "close" }).end();
+    mark("readiness POST received", step);
     ready.add(step);
     events.emit(step);
   });
@@ -156,32 +156,155 @@ async function reviewReadiness(context) {
   };
 }
 
-async function reuseFixtureForgeInspection(app, repository) {
+async function installReviewTimeline(app, repository) {
   await app.evaluate(
-    (_, { file, repository }) => {
+    (_, { directory, repository }) => {
       const { realpathSync } = process.getBuiltinModule("node:fs");
       const canonical = realpathSync(repository);
-      const { ForgeTracking } = process.getBuiltinModule("node:module").createRequire(file)(file);
-      const inspect = ForgeTracking.prototype.inspect;
-      const inspected = new WeakMap();
-      ForgeTracking.prototype.inspect = async function (entry, orchestrator) {
-        if (!orchestrator || entry.repository !== canonical || entry.remoteCheckout)
-          return inspect.call(this, entry, orchestrator);
-        // These fixtures leave checkout identity, branch, HEAD and origin fixed.
-        // Each new tracking entry still goes through the real inspection once.
-        const known = inspected.get(entry);
-        if (known !== undefined) {
-          entry.inspectedHead = known.head;
-          return known.remote;
+      const load = process.getBuiltinModule("node:module").createRequire(directory + "/trace.cjs");
+      const { ForgeTracking } = load("./forge-tracking.js");
+      const { ReviewLoops } = load("./review-loops.js");
+      const { ReviewEffects } = load("./review-effects.js");
+      const events = { checkout: [], review: [] };
+      const dropped = { checkout: 0, review: 0 };
+      let span = 0;
+      const record = (event, details = {}) => {
+        // A burst of checkout inspections must not evict the launch milestones.
+        const group = event.startsWith("checkout inspection") ? "checkout" : "review";
+        const buffer = events[group];
+        if (buffer.length === 256) {
+          buffer.shift();
+          dropped[group]++;
         }
-        const remote = await inspect.call(this, entry, orchestrator);
-        if (remote && entry.inspectedHead)
-          inspected.set(entry, { remote, head: entry.inspectedHead });
-        return remote;
+        buffer.push({ at: Date.now(), event, ...details });
+      };
+      globalThis.reviewTimeline = () => ({
+        events: [...events.checkout, ...events.review].sort((a, b) => a.at - b.at),
+        dropped,
+      });
+
+      // Observe the existing promise. In particular, return it unchanged to the caller.
+      const observe = (target, method, event, details, outcome = () => ({})) => {
+        const original = target[method];
+        target[method] = function (...args) {
+          const data = details(...args);
+          if (!data) return original.apply(this, args);
+          const id = ++span;
+          record(event + " start", { id, ...data });
+          let result;
+          try {
+            result = original.apply(this, args);
+          } catch (error) {
+            record(event + " rejected", { id });
+            throw error;
+          }
+          void result.then(
+            (value) => record(event + " end", { id, ...outcome(value) }),
+            () => record(event + " rejected", { id }),
+          );
+          return result;
+        };
+      };
+      const checkout = (entry) =>
+        entry?.repository === canonical
+          ? { checkout: entry.branch, refresh: entry.refresh, sampled: entry.sampledRefresh }
+          : null;
+      const forge = ForgeTracking.prototype;
+      observe(forge, "inspect", "checkout inspection", checkout, (remote) => ({
+        available: Boolean(remote),
+      }));
+      const recheck = forge.recheck;
+      forge.recheck = function (path) {
+        const entry = this.entries.get(path);
+        const before = entry?.refresh;
+        const result = recheck.call(this, path);
+        const data = checkout(entry);
+        if (data && data.refresh !== before) record("checks refresh requested", data);
+        return result;
+      };
+      const settleWaiters = forge.settleWaiters;
+      forge.settleWaiters = function (entry) {
+        const notified = settleWaiters.call(this, entry);
+        const data = checkout(entry);
+        if (data)
+          record("checks sample published", {
+            ...data,
+            checks: entry.available ? (entry.pr?.requiredChecks ?? null) : null,
+            notified,
+          });
+        return notified;
+      };
+
+      const loops = ReviewLoops.prototype;
+      const checks = loops.checksForHandoff;
+      loops.checksForHandoff = function (loop, head, seq, launching) {
+        const value = checks.call(this, loop, head, seq, launching);
+        record("review checks read", {
+          round: loop.state.round,
+          phase: loop.state.phase,
+          launching: launching === true,
+          accepted: value?.requiredChecks ?? null,
+        });
+        return value;
+      };
+      const launch = loops.launch;
+      const loopHosts = new WeakSet();
+      loops.launch = function (loop) {
+        if (!loopHosts.has(this.host)) {
+          loopHosts.add(this.host);
+          observe(this.host, "save", "review save", () => ({}));
+          observe(
+            this.host,
+            "step",
+            "review launch request",
+            (_author, reviewer) => ({ reviewer }),
+            (id) => ({ started: id !== undefined }),
+          );
+        }
+        return launch.call(this, loop);
+      };
+      const effects = ReviewEffects.prototype;
+      observe(effects, "snapshot", "review snapshot", () => ({}));
+      observe(
+        effects,
+        "stop",
+        "review stop",
+        () => ({}),
+        (outcome) => ({ outcome }),
+      );
+      const step = effects.step;
+      const effectHosts = new WeakSet();
+      effects.step = function (...args) {
+        if (!effectHosts.has(this.host)) {
+          effectHosts.add(this.host);
+          observe(
+            this.host,
+            "launch",
+            "host launch",
+            (_parent, _repo, _tree, _id, _agent, _prompt, options) =>
+              options?.loop
+                ? { round: options.loop.round, reviewer: options.reviewer === true }
+                : null,
+          );
+        }
+        return step.apply(this, args);
       };
     },
-    { file: path.resolve("build/main/control/forge-tracking.js"), repository },
+    { directory: path.resolve("build/main/control"), repository },
   );
+}
+
+async function snapshotReviewTimeline(app) {
+  const { setTimeout } = require("node:timers/promises");
+  const timeout = new AbortController();
+  try {
+    return await Promise.race([
+      app.evaluate(() => globalThis.reviewTimeline()).catch(() => ({ unavailable: "app closed" })),
+      setTimeout(1000, { unavailable: "diagnostic read timed out" }, { signal: timeout.signal }),
+    ]);
+  } finally {
+    timeout.abort();
+  }
 }
 
 for (const scenario of [
@@ -213,11 +336,34 @@ for (const scenario of [
       mkdir,
       readFile,
       rename,
+      stat,
       symlink,
       unlink,
       writeFile,
     } = require("node:fs/promises");
     const { existsSync } = require("node:fs");
+    const fixtureEvents = [];
+    const mark = (event, step) => fixtureEvents.push({ at: Date.now(), event, step });
+    let readAppTimeline = async () => ({ unavailable: "app timeline not installed" });
+    let credentialFile;
+    let reportedTimeline = false;
+    const reportTimeline = async (timeoutStep) => {
+      if (reportedTimeline) return;
+      reportedTimeline = true;
+      const main = await readAppTimeline();
+      const records = [];
+      if (credentialFile) {
+        for (const step of ["build", "review-1", "fix", "review-2"]) {
+          const file = await stat(`${credentialFile}.${step}`).catch(() => undefined);
+          if (file) records.push({ step, writtenAt: Math.round(file.mtimeMs) });
+        }
+      }
+      const report = JSON.stringify({ scenario, timeoutStep, main, records, fixtureEvents });
+      context.diagnostic(`Review timeline: ${report}`);
+      if (timeoutStep) console.info(`Review timeline on timeout: ${report}`);
+    };
+    // Collect while the app and fixture files still exist, before harness cleanup.
+    context.after(() => reportTimeline());
     const started = performance.now();
     const phase = (name) => {
       if (
@@ -312,8 +458,9 @@ esac
       }),
     );
     const credentials = path.join(root, "credentials.json");
+    credentialFile = credentials;
     const findingsRound = ["binding", "fix", "restart-verdicts"].includes(scenario);
-    const readiness = findingsRound ? await reviewReadiness(context) : undefined;
+    const readiness = findingsRound ? await reviewReadiness(context, mark) : undefined;
     const handoffDriven = ["fix", "restart-verdicts", "codex-bypass", "red"].includes(scenario);
     const options = {
       fixture: "agent",
@@ -327,7 +474,6 @@ esac
         TEST_REVIEW_ROOT: root,
         ...(readiness ? { TEST_REVIEW_READY_URL: readiness.url } : {}),
         TEST_REVIEW_HANDOFF_DRIVEN: handoffDriven ? "1" : "0",
-        TEST_REVIEW_BINDING: scenario === "binding" ? "1" : "0",
         TEST_REVIEW_ALLOW_INPUT: scenario === "fix" ? "1" : "0",
         TEST_REVIEW_BLOCK: scenario === "blocked" ? "1" : "0",
         TEST_REVIEW_OUTPUT: scenario === "concurrent" ? "1" : "0",
@@ -348,7 +494,12 @@ esac
       credentials,
       options: options,
     });
-    if (findingsRound || scenario === "red") await reuseFixtureForgeInspection(app, repo);
+    await installReviewTimeline(app, repo);
+    readAppTimeline = () => snapshotReviewTimeline(app);
+    const preserveAppTimeline = async () => {
+      const recorded = await readAppTimeline();
+      readAppTimeline = async () => recorded;
+    };
     let parent = initialParent;
     const call = async (method, params = {}, error) => {
       const started = performance.now();
@@ -608,6 +759,7 @@ esac
           .toBe(ids[0]);
       }
       phase("quit initial app");
+      await preserveAppTimeline();
       await quitAndWait(
         app,
         async () => {
@@ -704,49 +856,62 @@ esac
       }
       return errors;
     };
-    const waitStep = async (step) => {
+    const observedReviewerIds = new Set();
+    const waitStep = async (step, expectedReviewerId) => {
       phase(`wait for fixture ${step}`);
-      if (readiness) {
-        const file = `${credentials}.${step}`;
-        // The fixture signals after the atomic rename. Read the argv only
-        // after receiving that acknowledgement.
-        try {
+      mark("wait started", step);
+      const file = `${credentials}.${step}`;
+      try {
+        if (readiness) {
+          // The fixture signals after the atomic rename.
           await readiness.wait(step);
           assert.ok(existsSync(file), `Fixture must publish ${step}`);
-        } catch (error) {
-          context.diagnostic(`Fixture ${step} record present: ${existsSync(file)}`);
-          const reviewer = (await call("sessions").catch(() => undefined))?.sessions.find(
-            (child) => child.id !== authorId && child.review?.authorId === authorId,
+        } else if (scenario === "one-shot") {
+          await expect
+            .poll(
+              async () => {
+                assert.deepEqual(await fixtureErrors(), []);
+                return existsSync(file);
+              },
+              { message: `Fixture must publish ${step}` },
+            )
+            .toBe(true);
+        } else {
+          await waitForFixtureRecord(
+            file,
+            ["hook-error", "handoff-error", "fixture-error", "unexpected-input"].map(
+              (suffix) => `${credentials}.${suffix}`,
+            ),
+            context.signal,
           );
-          await diagnoseParticipants(reviewer?.id);
-          throw new Error(`Fixture must publish ${step}`, { cause: error });
         }
-        phase(`observed fixture ${step}`);
-        return;
+      } catch (error) {
+        await reportTimeline(step);
+        context.diagnostic(`Fixture ${step} record present: ${existsSync(file)}`);
+        let reviewer;
+        if (step === "review-1" || step === "review-2") {
+          const inventory = await call("sessions").catch(() => undefined);
+          reviewer = inventory?.sessions.find(
+            (child) =>
+              child.id !== authorId &&
+              (expectedReviewerId === undefined
+                ? child.review?.authorId === authorId
+                : child.id === expectedReviewerId) &&
+              !observedReviewerIds.has(child.id),
+          );
+          if (!reviewer) {
+            const message = inventory
+              ? `No new reviewer visible for ${step}`
+              : `Reviewer visibility unavailable for ${step}`;
+            context.diagnostic(message);
+            console.info(message);
+          }
+        }
+        await diagnoseParticipants(reviewer?.id);
+        throw new Error(`Fixture must publish ${step}`, { cause: error });
       }
-      if (scenario === "one-shot") {
-        // These records are durable and atomically published. Observe their
-        // state under the assertion deadline so progress cannot depend on a
-        // directory notification or consume the rest of the case budget.
-        await expect
-          .poll(
-            async () => {
-              const errors = await fixtureErrors();
-              assert.deepEqual(errors, []);
-              return existsSync(`${credentials}.${step}`);
-            },
-            { message: `Fixture must publish ${step}` },
-          )
-          .toBe(true);
-        return;
-      }
-      await waitForFixtureRecord(
-        `${credentials}.${step}`,
-        ["hook-error", "handoff-error", "fixture-error", "unexpected-input"].map(
-          (suffix) => `${credentials}.${suffix}`,
-        ),
-        context.signal,
-      );
+      mark("wait completed", step);
+      phase(`observed fixture ${step}`);
     };
     const shot = async (name) => {
       await page.screenshot({
@@ -757,6 +922,7 @@ esac
       const file = path.join(root, step + ".go");
       await writeFile(file + ".tmp", JSON.stringify(command));
       await rename(file + ".tmp", file);
+      mark("released", step);
     };
     if (scenario === "codex-bypass") {
       await waitStep("build");
@@ -849,7 +1015,7 @@ esac
         idempotencyKey: "one-shot",
       });
       assert.equal(reviewed.status, "succeeded");
-      await waitStep("review-1");
+      await waitStep("review-1", reviewed.resultId);
       phase("inspect detached reviewer");
       const invocation = JSON.parse(await readFile(`${credentials}.review-1`, "utf8"));
       assert.ok(invocation.args.at(-1).includes("changes since commit " + headSha));
@@ -1081,6 +1247,7 @@ esac
         (child) => child.id !== authorId && child.review?.authorId === authorId,
       );
       assert.ok(firstReviewer);
+      observedReviewerIds.add(firstReviewer.id);
       phase("release first reviewer");
       if (scenario === "no-verdict") {
         await go("review-1", { exitWithoutVerdict: true });
@@ -1179,6 +1346,7 @@ esac
             ),
           )
           .toBe("parent-conversation");
+        await preserveAppTimeline();
         await quitAndWait(
           app,
           async () => {
