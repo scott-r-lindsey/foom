@@ -11,14 +11,22 @@ interface Gesture {
   stop(): void;
 }
 
+interface LocalGesture extends Gesture {
+  native: boolean;
+}
+
+interface IncomingGesture extends Gesture {
+  overTarget: boolean;
+}
+
 export function useTileDrag(moves: WindowMovesApi | undefined) {
   const [drag, setDrag] = useState<TileDrag>();
   const [incomingDrag, setIncomingDrag] = useState<string | null>(null);
-  const local = useRef<Gesture | undefined>(undefined);
-  const incoming = useRef<Gesture | undefined>(undefined);
+  const local = useRef<LocalGesture | undefined>(undefined);
+  const incoming = useRef<IncomingGesture | undefined>(undefined);
   const nativeStartup = useRef(false);
   const finish = useCallback(
-    (current: typeof local, key: string, notifyMain: boolean) => {
+    (current: typeof local | typeof incoming, key: string, notifyMain: boolean) => {
       const gesture = current.current;
       if (gesture?.key !== key) return;
       current.current = undefined;
@@ -29,10 +37,17 @@ export function useTileDrag(moves: WindowMovesApi | undefined) {
     },
     [moves],
   );
-  const endDrag = useCallback(() => {
+  const endLocal = useCallback(() => {
     if (local.current) finish(local, local.current.key, true);
-    if (incoming.current) finish(incoming, incoming.current.key, true);
   }, [finish]);
+  const endDrag = useCallback(() => {
+    endLocal();
+    if (incoming.current?.overTarget) finish(incoming, incoming.current.key, true);
+  }, [endLocal, finish]);
+  const setIncomingTarget = (token: string | null | undefined, overTarget: boolean) => {
+    const gesture = incoming.current;
+    if (gesture && gesture.key === token) gesture.overTarget = overTarget;
+  };
 
   const startDrag = (
     origin: TileDrag,
@@ -40,7 +55,7 @@ export function useTileDrag(moves: WindowMovesApi | undefined) {
     content: MoveContent | undefined,
     native: boolean,
   ) => {
-    endDrag();
+    endLocal();
     nativeStartup.current = native;
     // Use the same key to register and cancel, even before main's reply.
     const key = crypto.randomUUID();
@@ -61,6 +76,7 @@ export function useTileDrag(moves: WindowMovesApi | undefined) {
     observer.observe(target, { attributeFilter: ["data-drag-content", "draggable"] });
     local.current = {
       key,
+      native,
       stop: () => {
         window.clearTimeout(timer);
         observer.disconnect();
@@ -78,10 +94,11 @@ export function useTileDrag(moves: WindowMovesApi | undefined) {
       if (incoming.current) finish(incoming, incoming.current.key, false);
       if (!key) return;
       const timer = window.setTimeout(() => {
-        finish(incoming, key, true);
+        finish(incoming, key, false);
       }, dragLifetime);
       incoming.current = {
         key,
+        overTarget: false,
         stop: () => {
           window.clearTimeout(timer);
         },
@@ -92,7 +109,7 @@ export function useTileDrag(moves: WindowMovesApi | undefined) {
       finish(local, key, false);
     });
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || (!local.current && !incoming.current)) return;
+      if (event.key !== "Escape" || (!local.current && !incoming.current?.overTarget)) return;
       event.preventDefault();
       event.stopPropagation();
       endDrag();
@@ -112,28 +129,32 @@ export function useTileDrag(moves: WindowMovesApi | undefined) {
         releasedCaptureFor = event.pointerId;
         return;
       }
-      endDrag();
+      endLocal();
     };
     const lostCapture = (event: PointerEvent) => {
-      if (event.pointerId !== releasedCaptureFor || !event.isTrusted) endDrag();
+      if (event.pointerId !== releasedCaptureFor || !event.isTrusted) endLocal();
       releasedCaptureFor = undefined;
     };
     const pointerMove = (event: PointerEvent) => {
       // Chromium can retarget a stationary pointer when a native preview is
       // covered at drag start. Look for actual motion with the button released.
-      if ((event.buttons & 1) === 0 && (event.movementX !== 0 || event.movementY !== 0)) endDrag();
+      if ((event.buttons & 1) === 0 && (event.movementX !== 0 || event.movementY !== 0)) endLocal();
+    };
+    const blur = () => {
+      // A native drag can transfer focus with the pointer still held. Its source
+      // dragend, resumed pointer input and expiry handle any eventual release.
+      if (local.current && !local.current.native) endLocal();
     };
     const listeners = new AbortController();
     const capture = { capture: true, signal: listeners.signal };
     window.addEventListener("keydown", escape, capture);
-    window.addEventListener("blur", endDrag, { signal: listeners.signal });
+    window.addEventListener("blur", blur, { signal: listeners.signal });
     window.addEventListener("drag", nativeDrag, capture);
     window.addEventListener("dragover", nativeDrag, capture);
-    window.addEventListener("dragend", endDrag, capture);
     window.addEventListener("pointercancel", pointerCancel, capture);
     window.addEventListener("lostpointercapture", lostCapture, capture);
-    window.addEventListener("pointerup", endDrag, capture);
-    window.addEventListener("pointerdown", endDrag, capture);
+    window.addEventListener("pointerup", endLocal, capture);
+    window.addEventListener("pointerdown", endLocal, capture);
     window.addEventListener("pointermove", pointerMove, capture);
     // TileArea handles the drop first. This also ends drops elsewhere.
     window.addEventListener("drop", endDrag, { signal: listeners.signal });
@@ -142,8 +163,9 @@ export function useTileDrag(moves: WindowMovesApi | undefined) {
       offIncoming?.();
       offLocal?.();
       endDrag();
+      if (incoming.current) finish(incoming, incoming.current.key, false);
     };
-  }, [moves, finish, endDrag]);
+  }, [moves, finish, endLocal, endDrag]);
 
-  return { drag, incomingDrag, startDrag, endDrag };
+  return { drag, incomingDrag, startDrag, endDrag, setIncomingTarget };
 }

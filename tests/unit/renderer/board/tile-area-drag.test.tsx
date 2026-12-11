@@ -185,6 +185,31 @@ test("removing the hovered drop tile ends the drag while its source is still mou
   expect(board?.getAttribute("data-dragging")).toBe("false");
 });
 
+test("maximizing a different tile cancels a drag whose hovered tile becomes inert", () => {
+  const { screen, click, send, row } = setup();
+  click(0);
+  const occupied = screen.container.querySelector('[data-empty="false"]');
+  send("split-right");
+  const target = screen.container.querySelector<HTMLElement>('[data-empty="true"]');
+  if (!target) throw new Error("Missing target");
+  vi.spyOn(target, "getBoundingClientRect").mockReturnValue(
+    DOMRect.fromRect({ width: 100, height: 100 }),
+  );
+  vi.stubGlobal("DragEvent", MouseEvent);
+  const board = screen.container.querySelector(".board-home");
+  const dataTransfer = { setData: vi.fn(), effectAllowed: "", dropEffect: "" };
+  fireEvent.dragStart(row(2), { dataTransfer });
+  fireEvent.dragOver(target, { dataTransfer, clientX: 50, clientY: 50 });
+  expect(screen.getByText("Place here")).toBeTruthy();
+
+  send("maximize");
+  expect(occupied?.getAttribute("data-maximized")).toBe("true");
+  expect(target.getAttribute("data-behind")).toBe("true");
+  expect(target.isConnected).toBe(true);
+  expect(screen.queryByText("Place here")).toBeNull();
+  expect(board?.getAttribute("data-dragging")).toBe("false");
+});
+
 test("an impossible edge drop shows its reason and preserves the source and destination", async () => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
     this: HTMLElement,

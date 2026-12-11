@@ -89,12 +89,14 @@ are never interpreted. Drop-time inventory and tree lookups reject stale origins
 and targets. Main publishes opaque tokens for drags from another registered Foom
 board; the destination never reads DataTransfer contents. Cross-window placement
 stages the same tile geometry before main transfers ownership (see [windows](windows.md#cross-window-moves-950)). Preview sidebar rows are local drag origins too.
-The board ends a drag on drop, Escape anywhere in its window, blur, interrupted
-pointer input or loss of the drag origin or hovered target. Leaving the board clears the outline
-while still allowing a drag to another Foom window. If a native release outside
-the window delivers no end event, ordinary pointer input on return or the same
-15-second lifetime as the main token clears the board. A failed registration also
-ends the drag.
+The source ends a drag on drop, Escape anywhere in its window, interrupted pointer
+input, or loss of its drag origin or hovered target. A destination can cancel while
+the gesture is over one of its tiles. A board that has only received the token
+leaves the gesture active. Leaving the board clears the outline while still
+allowing a drag to another Foom window, and a native drag can cross a focus change.
+If a native release outside the window delivers no end event, ordinary pointer
+input on return or the same 15-second lifetime as the main token clears the
+board. A failed registration also ends the drag.
 Edge drops obey the same measured floor, depth and leaf limits as ordinary splits.
 They repair the complete occupied candidate before checking its floor, so neighboring
 tiles may lend room. A pre-existing below-floor tile blocks only if the drop makes

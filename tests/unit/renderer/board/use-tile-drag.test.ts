@@ -39,9 +39,9 @@ function fixture() {
   const { result } = renderHook(() => useTileDrag(moves));
   const target = document.createElement("header");
   document.body.append(target);
-  const start = (native = false) => {
+  const start = (native = false, element = target) => {
     act(() => {
-      result.current.startDrag(origin, target, content, native);
+      result.current.startDrag(origin, element, content, native);
     });
     expect(result.current.drag).toBe(origin);
     const key = beginDrag.mock.lastCall?.[1];
@@ -84,7 +84,7 @@ test.each([
 ])("%s cancels a drag once even when dragend arrives afterward", (event) => {
   const f = fixture();
   const key = f.start();
-  fireEvent(window, new Event(event));
+  fireEvent(event === "dragend" ? f.target : window, new Event(event));
   fireEvent.dragEnd(f.target);
   expect(f.result.current.drag).toBeUndefined();
   expect(f.endDrag).toHaveBeenCalledExactlyOnceWith(key);
@@ -113,6 +113,13 @@ test("Escape works outside the board before beginDrag replies, and is consumed o
 
   f.receive("foreign");
   expect(f.result.current.incomingDrag).toBe("foreign");
+  expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(true);
+  f.result.current.setIncomingTarget("previous", true);
+  expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(true);
+  f.result.current.setIncomingTarget("foreign", true);
+  f.result.current.setIncomingTarget("foreign", false);
+  expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(true);
+  f.result.current.setIncomingTarget("foreign", true);
   expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
   expect(f.result.current.incomingDrag).toBeNull();
   expect(f.endDrag).toHaveBeenLastCalledWith("foreign");
@@ -179,12 +186,28 @@ test("a failed registration or missing reply/notification cannot keep a drag act
     vi.advanceTimersByTime(15000);
   });
   expect(f.result.current.incomingDrag).toBeNull();
-  expect(f.endDrag).toHaveBeenLastCalledWith("missed-clear");
+  expect(f.endDrag).toHaveBeenLastCalledWith(pending);
 
   f.receive("new");
   f.receive(null);
   expect(f.result.current.incomingDrag).toBeNull();
-  expect(f.endDrag).toHaveBeenCalledTimes(3);
+  expect(f.endDrag).toHaveBeenCalledTimes(2);
+});
+
+test("a late dragend from a previous origin leaves the replacement gesture active", () => {
+  const f = fixture();
+  const first = f.start();
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  const replacement = document.createElement("header");
+  document.body.append(replacement);
+  const second = f.start(false, replacement);
+
+  fireEvent.dragEnd(f.target);
+  expect(f.result.current.drag).toBe(origin);
+  expect(f.endDrag).toHaveBeenCalledExactlyOnceWith(first);
+  fireEvent.dragEnd(replacement);
+  expect(f.result.current.drag).toBeUndefined();
+  expect(f.endDrag.mock.calls).toEqual([[first], [second]]);
 });
 
 test("the trusted pointer suppression that starts native drag and drop leaves the gesture live", () => {

@@ -144,7 +144,9 @@ function BoardContents({
   useEffect(() => source.confirmations?.onApprovals?.(setApprovalCount), [source]);
   const configPanelRef = useRef<(() => void) | undefined>(undefined);
   const storageKey = source.windows ? `${TILE_STORAGE}.${source.windows.id}` : TILE_STORAGE;
-  const { drag, incomingDrag, startDrag, endDrag } = useTileDrag(source.windows?.moves);
+  const { drag, incomingDrag, startDrag, endDrag, setIncomingTarget } = useTileDrag(
+    source.windows?.moves,
+  );
   const { report: reportBackground, clear: clearBackground } = useBackgroundErrors();
   const [prune, setPrune] =
     useState<Extract<SidebarCommand, { kind: "remove-worktree" | "prune-worktree" }>>();
@@ -1077,6 +1079,7 @@ function BoardContents({
             drag={drag}
             foreign={incomingDrag}
             endDrag={endDrag}
+            setIncomingTarget={setIncomingTarget}
             source={source}
             layout={layout}
             focusRequest={focusRequest}

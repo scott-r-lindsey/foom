@@ -110,7 +110,6 @@ async function dragMove(from, selector, to, zone = "center") {
   await over(to, zone);
   await expect(to.locator(".tile-drop-preview")).toBeVisible();
   await over(to, zone, true);
-  await from.locator(".board-home").dispatchEvent("dragend");
   await expect(to.locator(".tile-drop-preview")).toHaveCount(0);
 }
 
@@ -174,6 +173,117 @@ test("abandoned tile drags clear both boards after Escape, source removal and an
   await expect(source.getByRole("menuitem", { name: "Move to window", exact: true })).toBeVisible();
 });
 
+test("a passive third board cannot cancel a drag between two other boards", {
+  timeout: deadline(60000),
+}, async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const source = await boardPage(app);
+  const destination = await newBoard(app, source);
+  const passive = await newBoard(app, source);
+  await startDrag(source, ".tile-title");
+  await expect(passive.locator(".board-home")).toHaveAttribute("data-dragging", "true");
+  await expect(destination.locator(".board-home")).toHaveAttribute("data-dragging", "true");
+  await passive.evaluate(async () => {
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new PointerEvent("pointermove", { buttons: 0, movementX: 1 }));
+    await window.desktop.windows.moves.list();
+  });
+  await over(destination);
+  await expect(destination.locator(".tile-drop-preview")).toBeVisible();
+  await over(destination, "center", true);
+  await expect(destination.locator('.terminal-tile[data-empty="false"]')).toHaveCount(1);
+  await expect(source.locator('.terminal-tile[data-empty="false"]')).toHaveCount(0);
+  await expect(passive.locator(".board-home")).toHaveAttribute("data-dragging", "false");
+});
+
+test("a Chromium cross-window tile drag survives the native window focus handoff", {
+  timeout: deadline(60000),
+}, async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const source = await boardPage(app);
+  const destination = await newBoard(app, source);
+  const sourceWindow = await app.browserWindow(source);
+  const destinationWindow = await app.browserWindow(destination);
+  const origin = await source.context().newCDPSession(source);
+  const target = await destination.context().newCDPSession(destination);
+  try {
+    // Playwright keeps documents focused by default. Let the BrowserWindows
+    // deliver the actual blur while Chromium's drag is held by CDP.
+    await origin.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+    await target.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+    await sourceWindow.evaluate((window) => {
+      window.focus();
+      window.webContents.focus();
+    });
+    await expect.poll(() => source.evaluate(() => document.hasFocus())).toBe(true);
+    await source.evaluate(() => {
+      window.trustedDragStarted = false;
+      window.blurredDuringDrag = false;
+      document.addEventListener("dragstart", (event) => {
+        window.trustedDragStarted = event.isTrusted;
+      });
+      window.addEventListener("blur", () => {
+        if (window.trustedDragStarted) window.blurredDuringDrag = true;
+      });
+    });
+    await destination.evaluate(() => {
+      window.trustedDrop = false;
+      document.addEventListener("drop", (event) => {
+        window.trustedDrop = event.isTrusted;
+      });
+    });
+
+    const from = await source.locator(".tile-title").boundingBox();
+    const to = await destination.locator(".terminal-tile").first().boundingBox();
+    assert.ok(from && to);
+    const x = from.x + 10;
+    const y = from.y + from.height / 2;
+    await origin.send("Input.setInterceptDrags", { enabled: true });
+    let data;
+    origin.once("Input.dragIntercepted", (event) => {
+      data = event.data;
+    });
+    await origin.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await origin.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x,
+      y,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    await origin.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: x + 40,
+      y: y + 10,
+      button: "left",
+      buttons: 1,
+    });
+    await expect.poll(() => Boolean(data)).toBe(true);
+    await expect(destination.locator(".board-home")).toHaveAttribute("data-dragging", "true");
+
+    await destinationWindow.evaluate((window) => {
+      window.focus();
+      window.webContents.focus();
+    });
+    await expect.poll(() => source.evaluate(() => window.blurredDuringDrag)).toBe(true);
+    const point = { x: to.x + to.width / 2, y: to.y + to.height / 2, data };
+    await target.send("Input.dispatchDragEvent", { type: "dragEnter", ...point });
+    await target.send("Input.dispatchDragEvent", { type: "dragOver", ...point });
+    await expect(destination.locator(".tile-drop-preview")).toBeVisible();
+    await target.send("Input.dispatchDragEvent", { type: "drop", ...point });
+    await expect.poll(() => destination.evaluate(() => window.trustedDrop)).toBe(true);
+    await expect(destination.locator('.terminal-tile[data-empty="false"]')).toHaveCount(1);
+    await expect(source.locator(".board-home")).toHaveAttribute("data-dragging", "false");
+  } finally {
+    await origin.send("Input.cancelDragging").catch(() => {});
+    await origin.detach();
+    await target.detach();
+    await sourceWindow.dispose();
+    await destinationWindow.dispose();
+  }
+});
+
 test("terminals move between boards through menus and token-backed sidebar/title drops", {
   timeout: deadline(60000),
 }, async (context) => {
@@ -218,7 +328,7 @@ test("terminals move between boards through menus and token-backed sidebar/title
     await over(second);
     await expect(second.locator(".tile-drop-preview")).toBeVisible();
     await second.screenshot({ path: `test-results/950-cross-window-drag/drop-${theme}.png` });
-    await first.locator(".board-home").dispatchEvent("dragend");
+    await first.locator(".tile-title").dispatchEvent("dragend");
     await expect(second.locator(".tile-drop-preview")).toHaveCount(0);
   }
   await first.getByRole("button", { name: "Tile 1 menu", exact: true }).click();
