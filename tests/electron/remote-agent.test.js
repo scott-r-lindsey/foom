@@ -356,11 +356,16 @@ else {
         async () => {
           if (operation.status === "running" || operation.status === "pending_confirmation")
             operation = await call("operation_status", { operationId: operation.operationId });
-          return operation.status;
+          return operation.status !== "running" && operation.status !== "pending_confirmation";
         },
         { timeout: deadline(30000) },
       )
-      .toBe("succeeded");
+      .toBe(true);
+    assert.equal(
+      operation.status,
+      "succeeded",
+      `${method}: ${operation.reason ?? operation.status}`,
+    );
     return operation;
   };
   const parentId = (await call("whoami")).terminalId;
@@ -601,11 +606,16 @@ else {
   assert.doesNotMatch(JSON.parse(first.whoami).guidance, /As orchestrator|The human may make you/);
   assert.ok(!JSON.parse(first.whoami).terminalId);
   const legacyBuild = "b".repeat(64);
+  // This plain Node daemon needs the same controlled readings as the fixture SEA.
   const legacy = spawn(
     process.execPath,
     [
       "-e",
-      `const { serveHost } = require(${JSON.stringify(path.resolve("build/terminal-host/remote/daemon.js"))});
+      `const resources = require(${JSON.stringify(path.resolve("build/terminal-host/remote/resources.js"))});
+       resources.launchResources = async () => ({
+         cores: 64, load: [0, 0, 0], memoryTotal: 256 * 1024 ** 3, memoryAvailable: 128 * 1024 ** 3,
+       });
+       const { serveHost } = require(${JSON.stringify(path.resolve("build/terminal-host/remote/daemon.js"))});
        const host = serveHost(${JSON.stringify(legacyBuild)}, 0o077);
        process.once("SIGTERM", () => void host.close().catch(() => process.exit(1)));`,
     ],
@@ -651,6 +661,8 @@ else {
       idempotencyKey: "legacy-slot-launch",
     });
     assert.deepEqual(legacyChild.placement, child.placement);
+    assert.equal(legacyChild.pressure?.measured, true);
+    assert.equal(legacyChild.pressure?.budget, 64);
     await expect.poll(() => existsSync(legacyAgentRecord)).toBe(true);
     const legacyRecord = JSON.parse(await readFile(legacyAgentRecord, "utf8"));
     assert.equal(legacyRecord.slotError, "ENOENT");
