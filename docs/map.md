@@ -32,12 +32,11 @@ needs a separate, explicitly justified boundary-policy PR updating the snapshot
 and its digest as well as the active map. Ordinary refactors should shrink the
 active policy when the last consumer disappears.
 
-The renderer policy now has one-way imports for all six former reciprocal
-pairs. Preflight consumes the board, sound, terminal and UI APIs. The board
-consumes the sound and terminal APIs. Shared renderer modules at the root
-provide the settings source contract, config decision, error presentation,
-focus restoration and terminal menu used across surfaces. Board sound
-scheduling lives with the board rows that drive it.
+Preflight consumes the board, sound, terminal and UI APIs. The board consumes
+the sound and terminal APIs. Shared renderer modules at the root provide the
+settings source contract, config decision, error presentation, focus restoration
+and terminal menu used across surfaces. Board sound scheduling lives with the
+board rows that drive it.
 
 `main/wiring` is the composition root and already has edges to every main area.
 Only `main/main.ts` may import its declared public application entry. Root-level
@@ -55,8 +54,23 @@ The historical snapshot and pinned digest include this justified amendment;
 no reciprocal pairs were added. Delete `main/data-import` and its policy entries
 at the phase-D cutover, shrinking the active map as consumers disappear.
 
-Removing the recorded reciprocal pairs and converging on single-entry APIs are
-follow-ups to this freeze, after their runtime dependencies are disentangled.
+### Area boundary follow-ups
+
+The renderer has no reciprocal pairs left. The active policy still records
+nine reciprocal pairs in main:
+
+- `agents` ↔ `control`
+- `agents` ↔ `evaluator`
+- `agents` ↔ `setup`
+- `agents` ↔ `workspace`
+- `config` ↔ `control`
+- `control` ↔ `previews`
+- `control` ↔ `setup`
+- `control` ↔ `workspace`
+- `setup` ↔ `workspace`
+
+Removing these main pairs and giving each area a single public entry are
+follow-ups after their runtime dependencies are disentangled.
 File-level `import/no-cycle` remains disabled here: the exploratory full-repo run
 found existing cycles in the legacy forge test helpers and macOS signing scripts.
 Those cycles and further cycle-rule rollout are separate follow-ups, without
@@ -123,7 +137,7 @@ a generic process route alone does not identify feature policy.
 | `src/main/image-decod*.ts` | Disposable worker and shared main client for bounded PNG normalization | [Image paste](areas/terminals.md#image-paste-937), [theme bitmaps](areas/themes.md#decorative-bitmaps-1189), [privacy](areas/privacy.md) |
 | `src/main/theme-directory.ts` | Bounded directory enumeration for theme catalogs and bitmap loading | [Themes](areas/themes.md), [config](areas/config.md) |
 | `src/main/themes/`, `src/main/fonts/`, `src/renderer/ui/interface-theme.ts` | Palette catalogs/watchers, fixed monospace enumeration and interface token projection | [Themes](areas/themes.md), [font selection](areas/fonts.md#terminal-font-selection-363), [settings](areas/settings.md), [brand](brand.md) |
-| `src/main/sounds/`, `src/renderer/sound/`, `src/sounds/` | Bounded catalogs/recording bytes, execution-based playback, controls, approved recordings/manifest/notices | [Sound](areas/sound.md), [settings behavior](behavior/settings.md), [brand](brand.md) |
+| `src/main/sounds/`, `src/renderer/board/sound-controller.ts`, `src/renderer/sound/`, `src/sounds/` | Bounded catalogs/recording bytes, execution-based sound scheduling and playback, controls, approved recordings/manifest/notices | [Sound](areas/sound.md), [settings behavior](behavior/settings.md), [brand](brand.md) |
 | `src/preload/preload.ts` | Sandboxed typed `window.desktop` bridge and runtime response validation | [Boundaries](areas/boundaries.md), [IPC](areas/ipc.md); also the affected capability's area rules |
 | `src/renderer/renderer.tsx`, `src/renderer/app.tsx`, `src/renderer/board/`, `src/renderer/index.html`, `src/renderer/css.d.ts`, `src/renderer/global.d.ts`, `src/renderer/wheel-notch.ts` | Browser entry/composition; `live-board-source.ts` adapts IPC, `sample-board-source.ts` serves explicit dev builds; components keep view state | [Renderer](areas/renderer.md), [board](areas/board.md), [sidebar behavior](behavior/sidebar.md) |
 | `src/renderer/settings-source.d.ts`, `src/renderer/config-decision.tsx`, `src/renderer/focus-restore.ts`, `src/renderer/terminal-menu.tsx` | Shared renderer settings, approval, focus and menu contracts | [Renderer](areas/renderer.md), [settings](areas/settings.md), [terminal menus](areas/terminals.md#terminal-context-menu-936) |
