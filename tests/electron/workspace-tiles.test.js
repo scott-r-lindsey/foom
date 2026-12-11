@@ -1,4 +1,4 @@
-const { sizeTileBoard } = require("./tile-fixture.js");
+const { expectTileButtonHitWidth, sizeTileBoard } = require("./tile-fixture.js");
 const { evidencePath } = require("../helpers/evidence.js");
 const { gitSync: isolatedGit } = require("../helpers/git.js");
 const { test } = require("./test-shard.js");
@@ -596,10 +596,67 @@ test("tile drag drops replace, split every edge, swap and move without reattachm
   await page.screenshot({ path: evidencePath("foom-133-tiles.png") });
 });
 
+test("right-clicking the disabled Close slot leaves the other shell focused", async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const page = await boardPage(app);
+  await sizeTileBoard(app, page);
+  const firstMenu = page.getByRole("button", { name: "Tile 1 menu", exact: true });
+  const firstTile = page.locator(".terminal-tile").filter({ has: firstMenu });
+  await firstMenu.click();
+  await page.getByRole("menuitem", { name: "Split terminal right", exact: true }).press("Enter");
+  const space = page.locator('.terminal-tile[data-empty="true"]');
+  await space.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "New shell here", exact: true }).click();
+
+  const secondMenu = page.getByRole("button", { name: "Tile 2 menu", exact: true });
+  const secondTile = page.locator(".terminal-tile").filter({ has: secondMenu });
+  await expect(secondMenu).toBeEnabled();
+  await firstTile.locator(".xterm-helper-textarea").focus();
+  await expect(firstTile).toHaveAttribute("data-focused", "true");
+  const close = secondTile.getByRole("button", { name: "Close", exact: true });
+  await expect(close).toBeDisabled();
+  // Playwright's normal click waits for an enabled button. Use the pointer
+  // directly so Chromium delivers the actual contextmenu event on the slot.
+  const bounds = await close.boundingBox();
+  assert.ok(bounds);
+  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, {
+    button: "right",
+  });
+  await expect(firstTile).toHaveAttribute("data-focused", "true");
+  await expect(firstTile.locator(".xterm-helper-textarea")).toBeFocused();
+  await expect(page.getByRole("dialog", { name: "Tile 2 menu", exact: true })).toHaveCount(0);
+
+  await firstTile.locator(".tile-heading").click({ button: "right" });
+  const firstPanel = page.getByRole("dialog", { name: "Tile 1 menu", exact: true });
+  const firstItem = firstPanel.getByRole("menuitem", { name: "Split terminal right", exact: true });
+  await firstItem.focus();
+  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, {
+    button: "right",
+  });
+  await expect(firstPanel).toBeVisible();
+  await expect(firstItem).toBeFocused();
+  await expect(firstTile).toHaveAttribute("data-focused", "true");
+
+  // An aria-disabled slot can receive programmatic focus even though Tab skips it.
+  await close.focus();
+  await expect(secondTile).toHaveAttribute("data-focused", "true");
+  for (const key of ["Shift+F10", "ContextMenu"]) {
+    await page.keyboard.press(key);
+    await expect(close).toBeFocused();
+    await expect(secondTile).toHaveAttribute("data-focused", "true");
+    await expect(firstPanel).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Tile 2 menu", exact: true })).toHaveCount(0);
+  }
+  await firstPanel.press("Escape");
+  await secondMenu.press("Shift+F10");
+  await expect(page.getByRole("dialog", { name: "Tile 2 menu", exact: true })).toBeVisible();
+});
+
 test("local terminal startup overlay is accessible in light and dark", async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
   const page = await boardPage(app);
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await sizeTileBoard(app, page);
   const launch = async () => {
     const actions = page.getByRole("button", { name: "Actions for Home shell", exact: true });
     await actions.press("Enter");
@@ -614,47 +671,175 @@ test("local terminal startup overlay is accessible in light and dark", async (co
   await page.getByRole("menuitem", { name: "Split terminal right", exact: true }).press("Enter");
   await expect(page.locator('.terminal-tile[data-empty="true"]')).toHaveCount(1);
   const firstSession = await page.locator(".board-row").getAttribute("data-drag-session");
+  assert.ok(firstSession);
 
-  // Hold the next local shell's first frame so the overlay survives both scans.
-  await app.evaluate(({ ipcMain }) => {
-    const channel = "terminal:attach";
-    const attach = ipcMain._invokeHandlers.get(channel);
-    const { promise, resolve } = Promise.withResolvers();
-    globalThis.releaseStartupAttach = () => {
+  // Hold the attachment reply so the overlay survives both scans and Close
+  // cancels an attached shell without replaying an attach after revocation.
+  const holdAttachment = async () => {
+    await app.evaluate(({ ipcMain }) => {
+      const channel = "terminal:attach";
+      const attach = ipcMain._invokeHandlers.get(channel);
+      const { promise, resolve } = Promise.withResolvers();
+      globalThis.startupAttachHeld = false;
+      globalThis.releaseStartupAttach = () => {
+        ipcMain.removeHandler(channel);
+        ipcMain.handle(channel, attach);
+        resolve();
+      };
       ipcMain.removeHandler(channel);
-      ipcMain.handle(channel, attach);
-      resolve();
-    };
-    ipcMain.removeHandler(channel);
-    ipcMain.handle(channel, async (...args) => {
-      await promise;
-      return attach(...args);
+      ipcMain.handle(channel, async (...args) => {
+        const reply = await attach(...args);
+        globalThis.startupAttachHeld = true;
+        await promise;
+        return reply;
+      });
     });
-  });
+  };
+  const releaseAttachment = () => app.evaluate(() => globalThis.releaseStartupAttach());
+  const overlay = page.locator('.tile-startup[data-remote="false"]');
+  const starting = page.locator(".terminal-tile").filter({ has: overlay });
+  const tileArea = page.locator(".tile-area");
+  const setColumnWidth = async (width) => {
+    await tileArea.evaluate((area, width) => {
+      area.style.width = `${width * 2}px`;
+    }, width);
+    await expect(starting).toHaveCSS("width", `${width}px`);
+  };
+
+  await holdAttachment();
   try {
     await launch();
-    const overlay = page.locator('.tile-shell .tile-startup[data-remote="false"]');
     await expect(overlay).toHaveText("Starting on Local…");
     await expect(overlay).toBeVisible();
+    await expect.poll(() => app.evaluate(() => globalThis.startupAttachHeld)).toBe(true);
     // The shell wrapper is dimmed once focus moves to another tile.
     await page.locator(`.board-row[data-drag-session="${firstSession}"]`).press("Enter");
     await expect(overlay.locator("..")).toHaveCSS("opacity", "0.8");
     await assertAccessible(page);
-    const startingTile = page.locator(".terminal-tile").filter({ has: overlay });
     for (const [colorScheme, surface] of [
       ["light", "rgb(233, 228, 245)"],
       ["dark", "rgb(13, 10, 23)"],
     ]) {
       await page.emulateMedia({ colorScheme });
       await expect(overlay).toHaveCSS("background-color", surface);
-      await startingTile.screenshot({
+      await starting.screenshot({
         path: evidencePath(`screenshots-1283/startup-${colorScheme}.png`),
       });
     }
+
+    const running = page.locator('.terminal-tile[data-empty="false"]').filter({ hasNot: overlay });
+    const inlineMenu = running.locator(".tile-title .tile-number");
+    await setColumnWidth(52);
+    await expectTileButtonHitWidth(inlineMenu);
+    await expectTileButtonHitWidth(starting.getByRole("button", { name: "Close", exact: true }));
+    const menuName = await starting.locator(".tile-number").getAttribute("aria-label");
+    const number = menuName?.match(/^Tile (\d+) menu$/)?.[1];
+    assert.ok(number);
+    // Occupied leaves can also share a shortage of vertical space.
+    await tileArea.evaluate((area) => {
+      area.style.flex = "0 0 42px";
+    });
+    await expect(starting).toHaveCSS("width", "52px");
+    await expect(starting).toHaveCSS("height", "42px");
+    const close = starting.locator('.tile-controls button[aria-label="Close"]');
+    await expect(close).toHaveCSS("visibility", "hidden");
+    assert.equal(
+      await close.evaluate((button) => {
+        button.focus();
+        return button.ownerDocument.activeElement === button;
+      }),
+      false,
+    );
+    await setColumnWidth(16);
+    await expect(starting).toHaveCSS("height", "42px");
+    for (const tile of [running, starting]) {
+      await expect(tile.locator(".tile-title button:visible")).toHaveCount(0);
+    }
+    await boardCommand(app, number, false);
+    await expect(starting).toHaveAttribute("data-focused", "true");
+    if (process.platform !== "darwin") await boardCommand(app, "Space");
+    await app.evaluate(({ BrowserWindow }) => {
+      const contents = BrowserWindow.getAllWindows().find(
+        (window) => window.webContents.getURL() === "app://bundle/index.html",
+      ).webContents;
+      const modifiers = process.platform === "darwin" ? ["meta", "alt", "shift"] : [];
+      for (const type of ["keyDown", "keyUp"])
+        contents.sendInputEvent({ type, keyCode: "W", modifiers });
+    });
+    await expect(starting).toHaveCount(0);
   } finally {
-    await app.evaluate(() => globalThis.releaseStartupAttach());
+    await releaseAttachment();
   }
   await expect(page.locator(".tile-startup")).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(async () => (await window.desktop.workspace()).terminals.length))
+    .toBe(1);
+
+  await tileArea.evaluate((area) => {
+    area.style.removeProperty("width");
+    area.style.removeProperty("flex");
+  });
+  await firstTileMenu.click();
+  await page.getByRole("menuitem", { name: "Split terminal right", exact: true }).press("Enter");
+  await expect(page.locator('.terminal-tile[data-empty="true"]')).toHaveCount(1);
+
+  await holdAttachment();
+  try {
+    // Delay the second launch before it publishes a session. The reservation
+    // is visible on the board but the sidebar only lists published rows.
+    const releaseLaunch = await app.evaluateHandle(({ ipcMain }) => {
+      const channel = "workspace:sidebar-command";
+      const command = ipcMain._invokeHandlers.get(channel);
+      const { promise, resolve } = Promise.withResolvers();
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, async (...args) => {
+        if (args[1]?.kind === "home-shell" && args[2]) await promise;
+        return command(...args);
+      });
+      return () => {
+        ipcMain.removeHandler(channel);
+        ipcMain.handle(channel, command);
+        resolve();
+      };
+    });
+    const sidebarRows = page.locator(".board-row");
+    try {
+      await launch();
+      await expect(overlay).toBeVisible();
+      await setColumnWidth(47);
+      await expect(sidebarRows).toHaveCount(1);
+      await expect(sidebarRows.first()).toHaveAttribute("data-drag-session", firstSession);
+    } finally {
+      await releaseLaunch.evaluate((release) => release());
+      await releaseLaunch.dispose();
+    }
+
+    await expect.poll(() => app.evaluate(() => globalThis.startupAttachHeld)).toBe(true);
+    const published = page.locator(`.board-row:not([data-drag-session="${firstSession}"])`);
+    const rowActions = published.getByRole("button", { name: /Actions for/ });
+    await expect(starting).toHaveCSS("width", "47px");
+    await expect(overlay).toBeVisible();
+    await rowActions.click();
+    await page.getByRole("menuitem", { name: "Stop shell", exact: true }).click();
+    const stop = page.getByRole("menuitem", { name: "Click again to stop", exact: true });
+    await expect(stop).toBeVisible();
+    // The inline confirmation rejects a second click within 300ms.
+    await page.waitForTimeout(310);
+    await stop.click();
+    await expect(published).toHaveAttribute("data-exited", "true");
+    await expect(overlay).toBeVisible();
+    await rowActions.click();
+    await page.getByRole("menuitem", { name: "Close", exact: true }).click();
+    await expect(published).toHaveCount(0);
+  } finally {
+    await releaseAttachment();
+  }
+  await expect(overlay).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(async () => (await window.desktop.workspace()).terminals.map(({ id }) => id)),
+    )
+    .toEqual([firstSession]);
 });
 
 test("wide blank tiles start as columns, full boards grow right, and hide refills without moving siblings", async (context) => {

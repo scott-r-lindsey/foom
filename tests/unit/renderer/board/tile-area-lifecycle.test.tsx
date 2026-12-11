@@ -378,23 +378,43 @@ test("startup stays in its tile until the first attachment frame and never remou
   expect(document.activeElement).toBe(hide);
 });
 
-test("keyboard Close cancels a tile before its launch completes", async () => {
+test("keyboard Close cancels startup with the title-bar controls hidden", async () => {
   const response = Promise.withResolvers<undefined>();
-  const cancel = vi.fn(() => Promise.resolve());
+  const cancel = vi.fn(async () => {});
   const { screen, send } = setup(
     {},
     { sidebarCommand: () => response.promise, cancelSidebarLaunch: cancel },
   );
-  const tile = screen.container.querySelector(".terminal-tile");
+  const tile = screen.container.querySelector<HTMLElement>(".terminal-tile");
   if (!tile) throw new Error("Missing tile");
+  const bounds = DOMRect.fromRect({ width: 16, height: 300 });
+  vi.spyOn(tile, "getBoundingClientRect").mockReturnValue(bounds);
+  vi.spyOn(tile, "getClientRects").mockReturnValue(
+    Object.assign([bounds], { item: (index: number) => (index === 0 ? bounds : null) }),
+  );
+  let measureHeader: (() => void) | undefined;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: () => void) {}
+      observe(element: Element) {
+        if (element === tile) measureHeader = this.callback;
+      }
+      disconnect() {}
+    },
+  );
   fireEvent.contextMenu(tile);
   fireEvent.click(screen.getByRole("menuitem", { name: "New shell here" }));
+  act(() => {
+    measureHeader?.();
+  });
+  expect(tile.querySelector(".tile-title")?.getAttribute("data-controls-hidden")).toBe("true");
   send("close-tile");
   expect(cancel).toHaveBeenCalledOnce();
   expect(screen.queryByText("Starting on Local…")).toBeNull();
   await act(async () => {
     response.resolve(undefined);
-    await Promise.resolve();
+    await response.promise;
   });
   expect(tile.getAttribute("data-empty")).toBe("true");
 });

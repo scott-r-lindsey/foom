@@ -47,16 +47,24 @@ another tile, that tile empties.
 
 Terminal title bars show the state light, agent badge, location and session name, followed by
 a tile number with a chevron ("Tile N menu") and three fixed slots for
-Maximize/Restore, Hide and Close. All three controls stay visible. Unavailable
+Maximize/Restore, Hide and Close. Unavailable
 actions are dimmed and disabled, with a tooltip that explains why.
-As the tile narrows, the light and menu stay visible, the session identity
-truncates and the three slots shrink together. The terminal header stays on
-one row to preserve screen height. The tile menu lists the available actions.
+As the tile narrows, the session identity truncates and the Maximize/Restore
+and Hide slots shrink. Compact headers place the three fixed slots on a
+second row. With enough height for the header, the tile menu and Close each
+keep a 20px hit target down to 52 CSS pixels. Tile title-bar buttons are hidden
+below that width or when the tile is too short to fit them. The **Close tile**
+shortcut still cancels startup in those leaves. The tile menu lists the
+available actions.
 Child terminals also show the sidebar’s robot mark, named Worker, including after takeover.
 Review-loop reviewers use the lens variant named Reviewer; authors and other children keep Worker.
-Double-clicking the title bar toggles maximize. Right-click opens the same tile
-panel at the pointer. The panel matches the sidebar panels: commands on the left,
-state and reason, live columns × rows, location and agent facts on the right.
+Double-clicking the title bar toggles maximize. Right-click on its background
+opens the tile panel at the pointer. Wide terminal headers leave room for
+this beside the window controls. Shift+F10 and the Context Menu key open the
+panel from an enabled title-bar control. Pointer and keyboard context-menu
+input on a disabled control preserve selection, focus and any open menu.
+The panel matches the sidebar panels: commands on the left, state and reason,
+live columns × rows, location and agent facts on the right.
 Commands begin with Split and Grow D-pads, each offering left, up, right and down.
 Split moves the terminal toward the chosen side and puts new space opposite it,
 retaining terminal focus and making that space the landing spot. Split accessible
@@ -263,11 +271,14 @@ keeps the label and a static ring; covered and hidden tiles do not animate.
 
 The same tile keeps its position until the first terminal attachment frame is
 ready, then reveals that frame. Startup failures replace the label in that tile.
-Close cancels the pending launch, checks cancellation before spawning and closes
-any terminal that finishes creation after cancellation. If that cleanup fails, the
-normal action error dialog says **Terminal may still be running.** A refused launch creates
-no terminal. These temporary presentations grant no terminal capability and are
-never session records.
+Close or the **Close tile** shortcut cancels the pending launch. Foom checks
+for cancellation before spawning and closes any terminal that finishes
+creation after cancellation. If that cleanup fails, the normal action error
+dialog says **Terminal may still be running.** A refused launch creates no
+terminal. These temporary presentations grant no terminal capability and
+are never session records. The sidebar shows the session after publication.
+Once the row appears, its Stop action can end the terminal while the tile
+is still starting, and Close removes the exited session.
 
 Pending and failed launch presentations are not saved as terminal assignments or
 untouched automatic geometry. Layout edits save immediately, including during a

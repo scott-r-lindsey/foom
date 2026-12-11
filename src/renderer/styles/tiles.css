@@ -70,6 +70,9 @@
 .terminal-tile[data-kind="preview"] {
   container: preview-tile / size;
 }
+.terminal-tile:not([data-kind="preview"]) {
+  container: terminal-tile / inline-size;
+}
 .terminal-tile[data-kind="preview"] .tile-title {
   flex-wrap: wrap;
 }
@@ -91,6 +94,10 @@
 }
 .tile-title button:focus-visible {
   outline-offset: calc(-1 * var(--shape-bevel, 0px));
+}
+/* Keep the slots without painting controls that would be clipped. */
+.tile-title[data-controls-hidden] button {
+  visibility: hidden;
 }
 .tile-heading-content,
 .tile-identity {
@@ -214,6 +221,8 @@
 }
 .terminal-tile:not([data-kind="preview"]) .tile-title .tile-number {
   flex-wrap: nowrap;
+  min-width: 20px;
+  min-height: 24px;
 }
 .terminal-tile:not([data-kind="preview"]) .tile-number span {
   min-width: 0;
@@ -242,9 +251,44 @@
   border: 0;
   background: transparent;
 }
-/* Keep all three window controls on one row with room for the light and menu. */
+/* Preserve the Close target and let the other two slots share the remainder. */
 .terminal-tile:not([data-kind="preview"]) .tile-controls {
-  width: min(60px, max(0px, calc(100% - 44px)));
+  width: clamp(32px, calc(100% - 44px), 60px);
+}
+.terminal-tile:not([data-kind="preview"]) .tile-controls button:last-child {
+  flex-shrink: 0;
+}
+@container terminal-tile (width > 112px) {
+  .tile-title {
+    /* Leave a title-bar surface beside the controls for header gestures. */
+    padding-inline-end: clamp(min(5px, 2%), calc(100cqw - 112px), 24px);
+  }
+}
+@container terminal-tile (width < 84px) {
+  .tile-title {
+    padding-inline: max(1px, min(5px, 2%));
+  }
+  .tile-title-main {
+    gap: 2px;
+  }
+  .tile-heading {
+    min-width: 12px;
+    overflow: clip;
+  }
+  .terminal-tile:not([data-kind="preview"]) .tile-controls {
+    width: clamp(26px, calc(100% - 36px), 60px);
+  }
+}
+@container terminal-tile (width < 64px) {
+  .tile-title {
+    flex-wrap: wrap;
+  }
+  .tile-title-main {
+    flex-basis: 100%;
+  }
+  .terminal-tile:not([data-kind="preview"]) .tile-controls {
+    width: clamp(32px, calc(100% - 44px), 60px);
+  }
 }
 /* Reserve the same window slots when preview navigation history appears. */
 .terminal-tile[data-kind="preview"] .tile-controls button {

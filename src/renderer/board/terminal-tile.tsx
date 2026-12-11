@@ -20,7 +20,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, KeyboardEvent } from "react";
 import type { BoardSource } from "./board-source.d";
 import type { BoardRow } from "./board.d";
 import type { SidebarPreferences } from "./sidebar.d";
@@ -42,6 +42,13 @@ import type {
   TerminalViewSource,
   TerminalFocusRestoration,
 } from "../terminal/terminal-view-source.d";
+
+function isDisabledTitleControl(target: EventTarget): boolean {
+  return (
+    target instanceof Element &&
+    target.closest('button:disabled, button[aria-disabled="true"]') !== null
+  );
+}
 
 /** Shared title-bar state mark; illustration callers supply no live subscriptions. */
 export function TileLight({
@@ -241,6 +248,41 @@ export function Tile({
   const [hideControl, closeControl] = removalControls;
   const hideRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const [titleControlsHidden, setTitleControlsHidden] = useState(false);
+  const terminal = Boolean(row && !preview);
+  useLayoutEffect(() => {
+    const element = elementRef.current;
+    const menu = menuRef.current;
+    const close = closeRef.current;
+    if (!terminal || !element || !menu || !close || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (!element.getClientRects().length) return;
+      const { width, bottom } = element.getBoundingClientRect();
+      const controlsBottom = Math.max(
+        menu.getBoundingClientRect().bottom,
+        close.getBoundingClientRect().bottom,
+      );
+      // Keep the buttons clear of the four-pixel overlap of a resize gutter.
+      setTitleControlsHidden(width < 52 || controlsBottom > bottom - 4);
+    });
+    observer.observe(element, { box: "border-box" });
+    observer.observe(menu, { box: "border-box" });
+    observer.observe(close, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+    };
+  }, [terminal]);
+  const openTitleMenu = (point?: { x: number; y: number }) => {
+    select();
+    const anchor = menuRef.current;
+    if (anchor) setMenu(point ? { anchor, point } : { anchor });
+  };
+  const titleMenuKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!isDisabledTitleControl(event.target)) openTitleMenu();
+  };
   // Keep keyboard focus on the available removal action through startup and exit.
   useLayoutEffect(() => {
     const active = document.activeElement;
@@ -460,18 +502,25 @@ export function Tile({
         <header
           className="tile-title"
           data-header-art={hasHeaderArt || undefined}
+          data-controls-hidden={(terminal && titleControlsHidden) || undefined}
           data-drag-content={row?.id ?? preview?.id}
           draggable={!row?.startup}
+          onPointerDownCapture={(event) => {
+            if (isDisabledTitleControl(event.target)) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
           onDoubleClick={(event) => {
             if (event.target instanceof Element && !event.target.closest("button"))
               action("maximize");
           }}
           onContextMenu={(event) => {
             event.preventDefault();
-            select();
-            if (menuRef.current)
-              setMenu({ anchor: menuRef.current, point: { x: event.clientX, y: event.clientY } });
+            if (isDisabledTitleControl(event.target)) return;
+            openTitleMenu({ x: event.clientX, y: event.clientY });
           }}
+          onKeyDown={titleMenuKey}
         >
           <ThemeArt slot="tile-header" />
           <div className="tile-title-main">
@@ -676,12 +725,6 @@ export function Tile({
                 aria-disabled={Boolean(control.disabledReason) || undefined}
                 tabIndex={control.disabledReason ? -1 : undefined}
                 title={control.disabledReason ?? control.label}
-                onPointerDown={(event) => {
-                  if (control.disabledReason) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                  }
-                }}
                 onClick={() => {
                   if (!control.disabledReason) action(control.action);
                 }}
