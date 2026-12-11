@@ -13,7 +13,7 @@ needed by the regression tests.
 | --- | --- | --- | --- |
 | Claude Code | Foom adds exact tool names to `--allowedTools` | User allow lists are merged; deny/managed rules still apply | Existing manifest `toolPermissions`; random launch server only |
 | Codex | Foom adds `default_tools_approval_mode="approve"` to its launch server | Defaults remain in order; the Foom override follows them, without changing other servers or the sandbox/approval policy | Manifest MCP `-c` override, including manual-only attachments |
-| Antigravity | Unconfigured MCP tools default to Ask | Explicit rules and execution/toolPermission modes determine prompting; Foom adds no approval | No scoped startup grant documented for agy 1.5.16. See the [Antigravity recheck](#antigravity) |
+| Antigravity | Unconfigured MCP tools default to Ask | Explicit rules and execution/toolPermission modes determine prompting; Foom adds no approval | No scoped startup grant documented for agy 1.5.28. See the [Antigravity recheck](#antigravity) |
 | GitHub Copilot | Foom adds exact server/tool allow arguments | Defaults remain; client deny/policy rules apply | Existing manifest `toolPermissions` using `--allow-tool` |
 | OpenCode | Foom supplies exact action/resource allow rules | User policy can still refuse tools | Existing manifest `toolPermissions.fileRules` in private launch configuration |
 | Pi | Core has no per-call permission popups | User permission extensions may intercept MCP calls | No built-in per-tool approval option in the documented registration/CLI API; Foom preserves extension handlers |
@@ -137,38 +137,41 @@ granted orchestrator role and child ownership, never completion or missing callb
 
 ### Antigravity
 
-On 2026-11-24, the public documentation review for #1308 found no documented
-startup option in agy 1.5.16 that grants approval only to Foom's MCP server.
-Google lists 1.5.16 as the latest CLI release on that date. Its notes describe
-changes to Auto mode's file-write policy and list no new MCP approval flag.
-[Antigravity CLI 1.5.16 release notes](https://antigravity.google/docs/changelog#rel-cli-1.5.16).
+On 2026-12-10, the documentation-only recheck for #1308 found no documented flag,
+environment variable, or invocation-only settings file that pre-approves Foom's
+MCP tools while preserving the prompt policy for other tools. Google's indexed
+Hindi changelog marks agy 1.5.28 as the latest release, dated 2026-12-10. The
+English changelog still listed 1.5.16 when checked. The 1.5.28 notes describe fixes
+to shared rule persistence and prompts triggered by explicit Ask rules, with no
+Foom-scoped startup approval mechanism. The binary was outside the review scope.
+[Antigravity CLI 1.5.28 release notes](https://antigravity.google/docs/changelog/?authuser=9&hl=hi#rel-cli-1.5.28),
+[English changelog](https://antigravity.google/docs/changelog/?tab=cli).
 
-The CLI documents server-specific `mcp(server/*)` rules, tool-specific
-`mcp(server/tool)` rules, and Deny > Ask > Allow precedence. `/permissions` saves
-rules at project, shared, or global scope. An interactive MCP approval can cover
-an expanded scope for the rest of the turn. `--project` selects a project with
-its saved settings, `--mode` selects an execution mode, and
-`--dangerously-skip-permissions` applies across tool permission requests. Foom
-leaves MCP approvals to the client and user.
+Unconfigured MCP tools default to Ask. Saved `permissions.allow` rules can target
+the plugin's `foom` server with `mcp(foom/*)` or one tool with `mcp(foom/tool)`.
+Deny takes precedence over Ask, which takes precedence over Allow. Google
+documents `~/.gemini/antigravity-cli/settings.json` for global CLI rules and the
+`/permissions` manager's Project, Shared, and Global scopes. These scopes persist
+beyond one launch. An operator can also widen some interactive MCP approvals for
+the rest of the turn. Foom leaves approval to the client and user and never edits
+global permission settings.
 [CLI permissions](https://antigravity.google/docs/permissions/#cli-fine-grained-permissions),
-[`/permissions`](https://antigravity.google/docs/cli/commands/permissions/),
-[startup flags](https://antigravity.google/docs/cli/reference/#command-line-flags).
+[`/permissions`](https://antigravity.google/docs/cli/commands/permissions/).
 
-The public docs establish the documented surface. The installed Linux 1.5.16
-binary remains unverified for this recheck. With user authorization, run
-`agy --version` to confirm 1.5.16, then inspect both stdout and stderr from
-`agy --help` for a startup flag that accepts an MCP server or tool selector, or
-loads invocation-only permission rules. If help exposes a candidate, verify in
-an isolated test launch that a Foom tool skips the prompt, a tool on a second MCP
-server still prompts, and a fresh launch without the candidate prompts for the
-Foom tool again. Any launch argument needs user approval before implementation.
+`--project` selects a project with its saved policy, `--mode` selects a general
+execution mode, and `--dangerously-skip-permissions` broadly auto-approves tool
+requests. The 1.5.8 notes mention `--settings` in a file-parsing fix, but neither
+the startup reference nor the CLI settings docs describe using it to apply a
+launch-only `permissions.allow` rule while preserving other permission rules.
+[Startup flags](https://antigravity.google/docs/cli/reference/#command-line-flags),
+[CLI settings](https://antigravity.google/docs/settings/?tab=cli#object-settings),
+[Antigravity CLI 1.5.8 release notes](https://antigravity.google/docs/changelog/#rel-cli-1.5.8).
 
-The documented CLI MCP setup uses global or workspace configuration. Installed help
-lists `mcp add/remove/list/enable/disable`, but no invocation-scoped MCP config flag.
-This is a verified absence in the inspected interface, not a claim that no future
-version can support it. Do not run `agy mcp add`, relocate HOME, or create
-`.agents/mcp_config.json` to simulate per-launch attachment.
-[MCP documentation](https://www.antigravity.google/docs/mcp/).
+Global, workspace, and plugin `mcp_config.json` files configure MCP registration.
+`enabledTools` limits which tools the agent sees. Tool calls still go through
+Antigravity's permission checks. Do not run `agy mcp add`, relocate HOME, or
+create `.agents/mcp_config.json` to simulate per-launch attachment.
+[MCP documentation](https://antigravity.google/docs/mcp/).
 
 The explicitly installed opt-in Foom lifecycle plugin version 4 adds one stdio
 server in `mcp_config.json` (`mcpServers.foom.command` and `args`). Its native
