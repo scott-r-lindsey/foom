@@ -1,3 +1,4 @@
+import { isSea } from "node:sea";
 import * as snapshots from "../../../../src/terminal-host/remote/review-snapshot";
 import type { HookSignal } from "../../../../src/shared/hooks";
 import {
@@ -25,6 +26,13 @@ import {
   hostProbe,
   remoteCheckout,
 } from "../../../../src/terminal-host/remote/agent-discovery";
+const { getSlotAsset } = vi.hoisted(() => ({
+  getSlotAsset: vi.fn<(key: string) => ArrayBuffer>(),
+}));
+vi.mock("node:sea", () => ({
+  isSea: vi.fn(() => false),
+  getAsset: getSlotAsset,
+}));
 vi.mock("../../../../src/terminal-host/remote/agent-discovery", () => ({
   hostEnvironment: () => ({ PATH: "/fixture" }),
   remoteCheckout: vi.fn(() => Promise.resolve("identity")),
@@ -59,6 +67,20 @@ const spec = {
   prompt: "Do the task",
 };
 const call = () => Promise.resolve({ type: "error" as const, error: "unavailable" as const });
+test.skipIf(process.platform === "win32")(
+  "a host SEA stages its validation wrapper in the child's private PATH",
+  async () => {
+    const asset = Uint8Array.from([0x66, 0x6f, 0x6f, 0x6d]);
+    vi.mocked(isSea).mockReturnValueOnce(true);
+    getSlotAsset.mockReturnValueOnce(asset.buffer);
+    const prepared = await prepareRemoteAgent(spec, "/fixture/shell", home, () => {}, call);
+    endpoints.push(prepared.endpoint);
+    const bin = prepared.spec.env?.["PATH"]?.split(":")[0];
+    expect(bin).toBe(join(prepared.endpoint.directory, "bin"));
+    expect(getSlotAsset).toHaveBeenCalledWith("foom-slot");
+    expect(await readFile(join(bin ?? "", "foom-slot"))).toEqual(Buffer.from(asset));
+  },
+);
 test.skipIf(process.platform === "win32")(
   "remote orchestrator launch pins the approved clone origin",
   async () => {

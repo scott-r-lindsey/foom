@@ -59,6 +59,7 @@ test("a local orchestrator launches and resumes a remote child with private hook
       "password=fixture-secret",
     ].join("\r\n") + "\r\n";
   const remoteTree = path.join(root, "remote-tree");
+  const localSlotReady = path.join(root, "local-slot-ready");
   for (const dir of [bin, remoteBin, repo, home, remoteRepo, remoteTree])
     await mkdir(dir, { mode: 0o700 });
   await mkdir(path.join(remoteRepo, ".git", "worktrees", "fixture"), { recursive: true });
@@ -90,6 +91,11 @@ test("a local orchestrator launches and resumes a remote child with private hook
   process.stdin.resume();
   process.stdout.write(${JSON.stringify(parityScreen)});
   return;
+}
+if (args.some((arg) => arg.includes("CHECK_LOCAL_SLOT_PATH"))) {
+  const slot = require("node:child_process").spawnSync("foom-slot", [], { encoding: "utf8" });
+  if (slot.status !== 2 || !slot.stderr.includes("usage: foom-slot")) throw new Error("local slot unavailable");
+  require("node:fs").writeFileSync(${JSON.stringify(localSlotReady)}, "ready");
 }
 process.stdout.write("FOOM_AGENT_READY`,
     ) +
@@ -188,9 +194,11 @@ const wait = (overrides) => {
   const { status, stderr } = spawnSync('foom', ['wait-for','--attention','--timeout','0','--json'], { env: {...env, ...overrides}, encoding: 'utf8' });
   return { status, stderr };
 };
+const slot = spawnSync('foom-slot', [], { env, encoding: 'utf8' });
+const slotUsage = { status: slot.status, stderr: slot.stderr };
 const deniedWait = wait({ FOOM_REMOTE_TOKEN: 'wrong' });
 const unavailableWait = wait({ FOOM_REMOTE_SOCKET: env.FOOM_REMOTE_SOCKET + '.missing' });
-save(${JSON.stringify(record)}, { args, env: Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('FOOM_'))), pid: process.pid, whoami: whoami.stdout, deniedWait, unavailableWait });
+save(${JSON.stringify(record)}, { args, env: Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('FOOM_'))), pid: process.pid, whoami: whoami.stdout, slotUsage, deniedWait, unavailableWait });
 process.stdout.write('\\x1b[?2004hREMOTE_AGENT_READY\\r\\n');
 hook('UserPromptSubmit');
 process.stdin.setRawMode(true);
@@ -530,8 +538,10 @@ else {
     worktreeId: localTree.resultId,
     agent: "claude",
     idempotencyKey: "local-child",
+    prompt: "CHECK_LOCAL_SLOT_PATH",
   });
   assert.deepEqual(localChild.placement, { kind: "local" });
+  await expect.poll(() => existsSync(localSlotReady)).toBe(true);
   const localRow = (await page.evaluate(() => window.desktop.workspace())).terminals.find(
     (row) => row.id === localChild.resultId,
   );
@@ -562,6 +572,9 @@ else {
   for (const secret of [id, parentId, parent.controlToken])
     assert.ok(!JSON.stringify(first).includes(secret));
   assert.equal(JSON.parse(first.whoami).role, "child");
+  assert.equal(first.slotUsage.status, 2);
+  assert.match(first.slotUsage.stderr, /usage: foom-slot -- <command>/);
+  assert.ok(first.args.some((arg) => arg.includes("foom-slot -- COMMAND")));
   assert.deepEqual(first.deniedWait, { status: 3, stderr: '{"error":"forbidden"}\n' });
   assert.deepEqual(first.unavailableWait, {
     status: 4,

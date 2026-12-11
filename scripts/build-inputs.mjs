@@ -254,8 +254,9 @@ function recordCommandInput(path) {
 
 function trackCommand(original) {
   return function (command, ...args) {
-    // The runner checks the Git revision and selected Node executable separately.
-    if (command === "git" || command === process.execPath) return original(command, ...args);
+    // The runner fingerprints Git revision and the Node and Go toolchains separately.
+    if (command === "git" || command === "go" || command === process.execPath)
+      return original(command, ...args);
     try {
       const options = Array.isArray(args[0]) ? args[1] : args[0];
       const cwd = options?.cwd instanceof URL ? fileURLToPath(options.cwd) : (options?.cwd ?? root);

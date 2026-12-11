@@ -308,8 +308,8 @@ work. A failed inventory connection reports `remote_host_unreachable`. The #971 
 Orchestrator session reads expose a bounded host list with fixed agent states and
 CPU/memory observations, including Local. Paths, raw probe output and credentials
 are omitted. Linux available memory uses MemAvailable; macOS uses the same
-free + inactive + speculative page definition locally and remotely. No polling,
-busy warning or Foom-enforced heavy-validation lock is added.
+free + inactive + speculative page definition locally and remotely. Heavy commands
+can queue separately through [the validation wrapper](#heavy-validation-slots-1320).
 
 Remote management Git reads disable replacement refs and legacy grafts, including
 checkout validation and identity rechecks. Detached worktree removal requires HEAD
@@ -1018,6 +1018,43 @@ share the machine budget. Fresh measurements and reservations are separate from
 cached host checks and inventory. Humans remain unrestricted. Older daemons and
 unreadable measurements allow unmeasured starts. See the [wire facts, thresholds
 and retry rules](../contracts/control-mutations.md#child-host-pressure-1046).
+
+## Heavy validation slots (#1320)
+
+Use `foom-slot -- <command> [args…]` around checks, coverage, Electron tests,
+packaging, packaged tests and commits that run hooks. Wrap the outer command
+once. The wrapper starts the executable with its original arguments and
+passes back its exit status. On Windows, supply a native executable or an
+explicit interpreter and its arguments, such as `node` and the package manager's
+JavaScript entry point. The wrapper prints one line to stderr when all slots
+are busy. Ctrl-C or SIGTERM cancels a wait. The wrapped command keeps its own
+deadlines.
+
+Slots are advisory and shared by Foom profiles and worktrees running as the
+same account on the same machine. On Unix the wrapper holds a kernel flock
+in `/tmp/foom-slots-UID` (macOS uses `/private/tmp`). The wrapper holds the
+lock while the command runs and passes the same open file description to the
+command so descendants can retain it. Windows uses a kernel byte-range lock
+and holds it while the command's Job Object has running processes. The OS
+releases locks when their last holder exits. The private lock directory and
+files must stay in place while commands are running.
+
+The default is half the machine's logical CPU count, rounded down with a
+minimum of one. To override it, put one decimal integer from 1 to 1024 in the
+`limit` file. On Linux and macOS the path is
+`~/.foom-slots/host-HOSTNAME/limit`, where HOSTNAME is the machine's hostname.
+The directories must have mode 0700 and the file must be owner-only. On Windows,
+use `%LOCALAPPDATA%\FoomSlots\limit` inside the wrapper-created directory,
+which uses a protected owner-only ACL. A missing file selects the default.
+An unsafe directory or invalid file prevents the command from starting.
+Change the limit while validation is idle so current holders can finish under
+the previous limit.
+
+Local child launches prepend the app's existing console directory to PATH.
+A current `foom-host` embeds the native executable and stages it in the
+private per-launch bin directory already prepended to its child PATH. Older
+daemons gain the wrapper when they are upgraded through the normal idle-host
+upgrade path. The wrapper runs with the child's existing account permissions.
 
 ## Accepting a new SSH host key (#1059)
 

@@ -784,6 +784,9 @@ test("packaged console helper runs without Node from relocated Unicode paths", a
   assert.equal(manifest.sha256, createHash("sha256").update(readFileSync(helper)).digest("hex"));
   assert.match(manifest.node, /^24\./);
   assert.ok(readFileSync(path.join(directory, "NODE-LICENSE.txt"), "utf8").includes("Node.js"));
+  const slot = path.join(directory, process.platform === "win32" ? "foom-slot.exe" : "foom-slot");
+  const slotLicense = execFileSync(slot, ["--license"], { encoding: "utf8", env: {} });
+  assert.match(slotLicense, /The Go Authors/);
   const scratch = mkdtempSync(path.join(tmpdir(), "foom console 日本語 "));
   // The synchronous helper calls wait for exit. Windows can briefly retain an
   // executable handle after that, so allow bounded backoff during removal.

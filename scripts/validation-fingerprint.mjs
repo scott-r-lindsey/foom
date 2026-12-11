@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   accessSync,
@@ -166,8 +167,27 @@ export function buildEnvironmentFingerprint() {
     buildFileDigest(resolve(path), { optional: true }),
   );
   if (installState.every((hash) => hash === null)) throw new Error("Missing pnpm install state");
-  return createHash("sha256")
-    .update(JSON.stringify([process.execPath, process.env.PATH, process.env.NODE_PATH]))
+  const environment = createHash("sha256").update(
+    JSON.stringify([process.execPath, process.env.PATH, process.env.NODE_PATH]),
+  );
+  // Tooling fixtures with no native helper do not compile Go.
+  if (lstatSync(resolve("src/native/foom-slot/main.go"), { throwIfNoEntry: false })) {
+    const [goRoot, goTools] = execFileSync("go", ["env", "GOROOT", "GOTOOLDIR"], {
+      encoding: "utf8",
+      env: { ...process.env, GOENV: "off", GOTOOLCHAIN: "local" },
+    })
+      .trim()
+      .split(/\r?\n/);
+    const suffix = process.platform === "win32" ? ".exe" : "";
+    const toolchain = [
+      join(goRoot, "bin", `go${suffix}`),
+      ...["compile", "link", "asm"].map((name) => join(goTools, name + suffix)),
+    ];
+    environment.update(
+      JSON.stringify(toolchain.map((path) => buildFileDigest(realpathSync(path)))),
+    );
+  }
+  return environment
     .update(JSON.stringify(installState))
     .update(
       fingerprint(["scripts", "package.json", "pnpm-lock.yaml", ".npmrc"], {

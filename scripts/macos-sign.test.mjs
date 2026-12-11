@@ -1,3 +1,4 @@
+import { darwinInputNames } from "./remote-host-darwin.mjs";
 import { createPackage, extractFile } from "@electron/asar";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -137,7 +138,7 @@ async function fixture(t, metadata = {}, packageManifest = { version: "0.1.0" })
       const inputs = join(root, "inputs", target);
       mkdirSync(inputs, { recursive: true });
       const files = {};
-      for (const name of ["node", "host.cjs", "pty.node", "spawn-helper"]) {
+      for (const name of darwinInputNames) {
         const bytes = Buffer.from("fixture host");
         writeFileSync(join(inputs, name), bytes);
         files[name] = { size: bytes.length, sha256: digest(bytes) };
@@ -245,7 +246,7 @@ test("signs every Mach-O inside out, ignores symlink aliases and grants only run
       .update(readFileSync(join(app, paths[5])))
       .digest("hex"),
   );
-  assert.equal(calls.filter(([, args]) => args.includes("--sign")).length, order.length + 6);
+  assert.equal(calls.filter(([, args]) => args.includes("--sign")).length, order.length + 8);
   assert.deepEqual(calls.at(-1), [
     "codesign",
     ["--verify", "--deep", "--strict", "--verbose=2", app],

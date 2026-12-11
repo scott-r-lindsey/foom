@@ -1,3 +1,4 @@
+import { buildSlot } from "./build-slot.mjs";
 import { bundleBuild } from "./bundle-build.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -12,6 +13,7 @@ const temporary = join(root, "build", "sea");
 if (process.versions.node.split(".")[0] !== "24") throw new Error("Build the CLI with Node 24");
 await mkdir(output, { recursive: true });
 await mkdir(temporary, { recursive: true });
+await buildSlot(output);
 const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 const bundle = join(temporary, "cli.cjs");
 await bundleBuild({

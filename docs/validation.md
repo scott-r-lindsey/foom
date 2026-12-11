@@ -432,7 +432,8 @@ configuration are unchanged: a failed host build blocks packaging, which remains
 required. Electron shards inherit that dependency through their platform companion.
 
 The combined Darwin job also uploads credential-free SEA inputs (#851): the bundled
-JavaScript, target Node executable, node-pty addon and spawn helper, plus a
+JavaScript, target Node executable, node-pty addon, spawn helper and
+`foom-slot` executable, plus a
 format/version/protocol/source-revision manifest with each file's size and SHA-256.
 The Node patch is pinned in `.nvmrc`: the blob generator must exactly match the
 input executable's version. Finished ad-hoc catalog entries remain available to
@@ -442,14 +443,14 @@ inside the application or its installers. Missing, stale, corrupt or incompatibl
 inputs stop signing before modifying the catalog.
 
 #851 amends #844's re-sign-only path: the signer verifies these inputs against
-the version and source revision sealed in ASAR, signs copies of `pty.node` and
-`spawn-helper` first, generates a fresh SEA blob from the signed bytes, injects it
+the version and source revision sealed in ASAR, signs copies of `pty.node`,
+`spawn-helper` and `foom-slot` first, generates a fresh SEA blob from the signed bytes, injects it
 into the target Node binary with postject, and signs the resulting host. Snapshots
 and V8 code cache are disabled, so one macOS signing runner can assemble both
 Darwin architectures without executing the other architecture's Node binary.
 No app rebuild or ASAR rewrite occurs. Developer ID signatures use hardened
 runtime, secure timestamps and allow-jit only; the signer reads back the host
-entitlements and requires both native assets and host to have the same Team ID.
+entitlements and requires all native assets and the host to have the same Team ID.
 Only ad-hoc host signatures use the library-validation exception.
 
 PR CI exercises that same assembly path with the ad-hoc identity on both

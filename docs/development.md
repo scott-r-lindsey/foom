@@ -10,6 +10,11 @@ The package manager is pinned in `package.json`. `.npmrc` keeps a hoisted layout
 
 `node-pty` is a native dependency. The build corrects executable permissions on its macOS prebuilt spawn helper to work around [node-pty #850](https://github.com/microsoft/node-pty/issues/850). If a prebuilt binary is unavailable, installation/rebuild requires Python and a C++ toolchain (Xcode command line tools on macOS, build-essential on Linux, Visual Studio C++ build tools on Windows).
 
+Application and remote-host builds use Go 1.22 or later to compile the native
+`foom-slot` helper. It builds without cgo or third-party modules. The packaged
+helper is standalone. `pnpm run test:ci` and `pnpm run test:packaged` run the
+short native lock fixtures on their host platform.
+
 ## How TypeScript fits into Electron
 
 Electron runs JavaScript compiled from your TypeScript. `pnpm start`, `pnpm run test:electron`, `pnpm run package`, and `pnpm run make` prepare the build automatically. Edit files in `src/`. Git ignores the generated `build/` directory.

@@ -6,10 +6,10 @@ import { digest } from "./remote-host-artifacts.mjs";
 import { run, signingArgs } from "./macos-sign.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-export const darwinInputNames = ["node", "host.cjs", "pty.node", "spawn-helper"];
+export const darwinInputNames = ["node", "host.cjs", "pty.node", "spawn-helper", "foom-slot"];
 
 /** Copy, never sign the shared dependency store or the installed Node executable. */
-export async function writeDarwinInputs(directory, bundle, metadata) {
+export async function writeDarwinInputs(directory, bundle, slot, metadata) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const native = join(root, `node_modules/node-pty/prebuilds/darwin-${metadata.arch}`);
   const sources = [
@@ -17,6 +17,7 @@ export async function writeDarwinInputs(directory, bundle, metadata) {
     bundle,
     join(native, "pty.node"),
     join(native, "spawn-helper"),
+    slot,
   ];
   const files = {};
   for (const [index, name] of darwinInputNames.entries()) {
@@ -102,9 +103,9 @@ export async function assembleDarwinHost(
   await mkdir(output, { recursive: true, mode: 0o700 });
   const assets = {};
   const teams = [];
-  for (const name of ["pty.node", "spawn-helper"]) {
+  for (const name of ["pty.node", "spawn-helper", "foom-slot"]) {
     const path = join(output, name);
-    await writeFile(path, files[name], { mode: name === "spawn-helper" ? 0o700 : 0o600 });
+    await writeFile(path, files[name], { mode: name === "pty.node" ? 0o600 : 0o700 });
     execute("codesign", signingArgs(path, options));
     execute("codesign", ["--verify", "--strict", path]);
     if (options.identity !== "-") teams.push(teamIdentifier(path, execute));
