@@ -4,7 +4,7 @@ import { Tile, position } from "./terminal-tile";
 
 import type { PreviewSummary } from "../../shared/workspace";
 
-import { use, useState } from "react";
+import { use, useLayoutEffect, useState } from "react";
 import type { DragEvent } from "react";
 import type { BoardSource } from "./board-source.d";
 import type { BoardRow } from "./board.d";
@@ -182,6 +182,11 @@ export function TileArea({
     lastPreview?.drag === drag && lastPreview?.token === foreign ? lastPreview : undefined;
   const noop = preview && isDropOnOrigin(layout, drag, preview.tile);
   const geometry = rectangles(layout.tree);
+  const targetLost =
+    preview !== undefined && !geometry.tiles.some(({ tile }) => tile.id === preview.tile);
+  useLayoutEffect(() => {
+    if (targetLost) endDrag();
+  }, [targetLost, endDrag]);
   const art = use(ThemeArtContext);
   const [emptyArt, setEmptyArt] = useState<ReadonlyMap<string, string>>(() => new Map());
   const distinctPieces =

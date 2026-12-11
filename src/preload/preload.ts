@@ -2246,8 +2246,8 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
       reportRepositories: async (ids) => {
         await ipcRenderer.invoke("windows:tile-repositories", ids);
       },
-      beginDrag: (content) => reply("windows:begin-drag", dragToken, content),
-      endDrag: (token) => invokeVoid("windows:end-drag", token),
+      beginDrag: (content, gesture) => reply("windows:begin-drag", dragToken, content, gesture),
+      endDrag: (key) => invokeVoid("windows:end-drag", key),
       drop: (token, placement) => invokeVoid("windows:drop", token, placement),
       move: (content, target) => invokeVoid("windows:move", content, target),
       ready: (request, accepted) => invokeVoid("windows:move-ready", request, accepted),
@@ -2258,6 +2258,15 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
         ipcRenderer.on("windows:drag", listener);
         return () => {
           ipcRenderer.removeListener("windows:drag", listener);
+        };
+      },
+      onDragEnded: (callback) => {
+        const listener = (_event: IpcRendererEvent, gesture: unknown) => {
+          if (dragToken(gesture)) callback(gesture);
+        };
+        ipcRenderer.on("windows:drag-ended", listener);
+        return () => {
+          ipcRenderer.removeListener("windows:drag-ended", listener);
         };
       },
       onPrepare: (callback) => {

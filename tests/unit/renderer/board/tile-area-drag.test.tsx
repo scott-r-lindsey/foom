@@ -160,6 +160,31 @@ test("empty-space placement marks only the drag target and clears on leave, end,
   vi.unstubAllGlobals();
 });
 
+test("removing the hovered drop tile ends the drag while its source is still mounted", () => {
+  const { screen, click, send, row } = setup();
+  click(0);
+  send("split-right");
+  const target = screen.container.querySelector<HTMLElement>('[data-empty="true"]');
+  if (!target) throw new Error("Missing target");
+  vi.spyOn(target, "getBoundingClientRect").mockReturnValue(
+    DOMRect.fromRect({ width: 100, height: 100 }),
+  );
+  vi.stubGlobal("DragEvent", MouseEvent);
+  const source = row(2);
+  const board = screen.container.querySelector(".board-home");
+  const dataTransfer = { setData: vi.fn(), effectAllowed: "", dropEffect: "" };
+  fireEvent.dragStart(source, { dataTransfer });
+  fireEvent.dragOver(target, { dataTransfer, clientX: 50, clientY: 50 });
+  expect(screen.getByText("Place here")).toBeTruthy();
+  expect(board?.getAttribute("data-dragging")).toBe("true");
+
+  send("tidy-tiles");
+  expect(target.isConnected).toBe(false);
+  expect(source.isConnected).toBe(true);
+  expect(screen.queryByText("Place here")).toBeNull();
+  expect(board?.getAttribute("data-dragging")).toBe("false");
+});
+
 test("an impossible edge drop shows its reason and preserves the source and destination", async () => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
     this: HTMLElement,

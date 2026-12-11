@@ -4,6 +4,8 @@ import type { WindowIpc } from "../../../../src/main/window/window-ipc";
 import { WindowMoves } from "../../../../src/main/window/window-moves";
 import type { MoveContent } from "../../../../src/shared/windows";
 
+const gesture = "00000000-0000-0000-0000-000000000001";
+const nextGesture = "00000000-0000-0000-0000-000000000002";
 const item: MoveContent = { kind: "terminal", id: "terminal" };
 function fixture() {
   vi.useFakeTimers();
@@ -51,9 +53,9 @@ test("opaque tokens broadcast only to other boards, consume once and preserve th
     { id: 2, label: "Lovelace", repositories: [] },
     { id: 3, label: "Shannon", repositories: [] },
   ]);
-  const token = a.invoke("begin-drag", item);
+  const token = a.invoke("begin-drag", item, gesture);
   expect(typeof token).toBe("string");
-  expect(a.port.send).toHaveBeenLastCalledWith("windows:drag", null);
+  expect(a.port.send).not.toHaveBeenCalled();
   expect(b.port.send).toHaveBeenLastCalledWith("windows:drag", token);
   const at = { tile: "tile", zone: "left" };
   const dropping = b.invoke("drop", token, at);
@@ -139,27 +141,30 @@ test("menu moves use the same transaction with default placement, including prev
 
 test("replaced, cancelled, expired, forged and same-window drags never transfer", async () => {
   const { a, b } = fixture();
-  const old = a.invoke("begin-drag", item);
-  const token = a.invoke("begin-drag", item);
+  const old = a.invoke("begin-drag", item, gesture);
+  const token = a.invoke("begin-drag", item, nextGesture);
   await expect(b.invoke("drop", old, null)).rejects.toThrow();
   await expect(a.invoke("drop", token, null)).rejects.toThrow();
-  b.invoke("end-drag", token);
-  a.invoke("end-drag", "wrong");
+  expect(() => a.invoke("end-drag", "wrong")).toThrow("Invalid drag key");
+  a.invoke("end-drag", gesture);
+  b.invoke("end-drag", nextGesture);
   expect(b.port.send).toHaveBeenLastCalledWith("windows:drag", token);
-  a.invoke("end-drag", token);
+  b.invoke("end-drag", token);
+  expect(a.port.send).toHaveBeenLastCalledWith("windows:drag-ended", nextGesture);
   await expect(b.invoke("drop", token, null)).rejects.toThrow();
-  const expired = a.invoke("begin-drag", item);
+  const expired = a.invoke("begin-drag", item, gesture);
   vi.setSystemTime(Date.now() + 15000);
   await expect(b.invoke("drop", expired, null)).rejects.toThrow();
   await vi.advanceTimersByTimeAsync(15000);
   expect(b.port.send).toHaveBeenLastCalledWith("windows:drag", null);
+  expect(a.port.send).toHaveBeenLastCalledWith("windows:drag-ended", gesture);
   await expect(b.invoke("drop", "forged", null)).rejects.toThrow();
   expect(a.port.move).not.toHaveBeenCalled();
 });
 
 test("refused or stalled placement consumes the token and leaves ownership intact", async () => {
   const { a, b } = fixture();
-  const token = a.invoke("begin-drag", item);
+  const token = a.invoke("begin-drag", item, gesture);
   const dropping = b.invoke("drop", token, { tile: "full", zone: "right" });
   const refusal = expect(dropping).rejects.toThrow();
   const request = b.ready(false);
@@ -177,10 +182,10 @@ test("refused or stalled placement consumes the token and leaves ownership intac
 test("ownership is checked at gesture start, at drop and after the destination round trip", async () => {
   const { a, b } = fixture();
   a.port.owns.mockReturnValue(false);
-  expect(() => a.invoke("begin-drag", item)).toThrow();
+  expect(() => a.invoke("begin-drag", item, gesture)).toThrow();
   await expect(a.invoke("move", item, 2)).rejects.toThrow();
   a.port.owns.mockReturnValue(true);
-  const token = a.invoke("begin-drag", item);
+  const token = a.invoke("begin-drag", item, gesture);
   a.port.owns.mockReturnValue(false);
   await expect(b.invoke("drop", token, null)).rejects.toThrow();
   a.port.owns.mockReturnValue(true);
@@ -194,11 +199,11 @@ test("ownership is checked at gesture start, at drop and after the destination r
 test("closed source/target and concurrent moves fail without committing placement", async () => {
   for (const closing of ["source", "target"] as const) {
     const { a, b, c } = fixture();
-    const token = a.invoke("begin-drag", item);
+    const token = a.invoke("begin-drag", item, gesture);
     const moving = b.invoke("drop", token, null);
     await expect(a.invoke("move", item, 3)).rejects.toThrow();
     await expect(c.invoke("move", item, 2)).rejects.toThrow();
-    expect(() => a.invoke("begin-drag", item)).toThrow();
+    expect(() => a.invoke("begin-drag", item, gesture)).toThrow();
     if (closing === "source") {
       a.dispose();
       b.ready();
@@ -212,7 +217,7 @@ test("closed source/target and concurrent moves fail without committing placemen
 
 test("closing the drag source revokes its token; transfer errors abort placement and free both boards", async () => {
   const { a, b } = fixture();
-  a.invoke("begin-drag", item);
+  a.invoke("begin-drag", item, gesture);
   a.dispose();
   expect(b.port.send).toHaveBeenLastCalledWith("windows:drag", null);
   const f = fixture();
@@ -238,7 +243,7 @@ test("all channels reject malformed payloads, excess fields and wrong-window pla
     { ...item, extra: true },
     { ...item, id: "x".repeat(201) },
   ]) {
-    expect(() => a.invoke("begin-drag", value)).toThrow();
+    expect(() => a.invoke("begin-drag", value, gesture)).toThrow();
     await expect(a.invoke("move", value, 2)).rejects.toThrow();
   }
   expect(() => a.invoke("begin-drag", item, 1)).toThrow();
@@ -298,7 +303,9 @@ test("existing pop-outs exclude token/menu moves until completion and release on
       }),
   );
   await expect(moves.popout(1, async () => {})).rejects.toThrow();
-  expect(() => handlers.get("windows:begin-drag")?.({} as IpcMainInvokeEvent, item)).toThrow();
+  expect(() =>
+    handlers.get("windows:begin-drag")?.({} as IpcMainInvokeEvent, item, gesture),
+  ).toThrow();
   release?.();
   await popping;
   await expect(moves.popout(1, () => Promise.reject(new Error("failed")))).rejects.toThrow(
@@ -307,4 +314,34 @@ test("existing pop-outs exclude token/menu moves until completion and release on
   await moves.popout(1, async () => {});
   dispose();
   await expect(moves.popout(1, async () => {})).rejects.toThrow();
+});
+
+test("drag publish failure rolls back the token and clears every reachable board", async () => {
+  const { a, b, c } = fixture();
+  c.port.send.mockImplementation(() => {
+    throw new Error("renderer unavailable");
+  });
+  expect(() => a.invoke("begin-drag", item, "invalid")).toThrow("Invalid drag origin");
+  expect(() => a.invoke("begin-drag", item, gesture)).toThrow("renderer unavailable");
+  const token = b.port.send.mock.calls[0]?.[1];
+  expect(typeof token).toBe("string");
+  expect(b.port.send).toHaveBeenLastCalledWith("windows:drag", null);
+  expect(a.port.send).toHaveBeenLastCalledWith("windows:drag-ended", gesture);
+  expect(c.port.send).toHaveBeenLastCalledWith("windows:drag", null);
+  await expect(b.invoke("drop", token, null)).rejects.toThrow("Unknown drag token");
+  expect(vi.getTimerCount()).toBe(0);
+
+  c.port.send.mockReset();
+  a.invoke("begin-drag", item, nextGesture);
+  b.port.send.mockImplementation(() => {
+    throw new Error("renderer unavailable");
+  });
+  a.invoke("end-drag", nextGesture);
+  a.invoke("end-drag", nextGesture);
+  expect(a.port.send.mock.calls).toEqual([
+    ["windows:drag-ended", gesture],
+    ["windows:drag-ended", nextGesture],
+  ]);
+  expect(c.port.send).toHaveBeenLastCalledWith("windows:drag", null);
+  expect(vi.getTimerCount()).toBe(0);
 });

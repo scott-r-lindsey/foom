@@ -11,12 +11,13 @@ export interface WindowDestination {
 export interface WindowMovesApi {
   list(): Promise<WindowDestination[]>;
   reportRepositories(ids: string[]): Promise<void>;
-  beginDrag(content: MoveContent): Promise<string>;
-  endDrag(token: string): Promise<void>;
+  beginDrag(content: MoveContent, gesture: string): Promise<string>;
+  endDrag(key: string): Promise<void>;
   drop(token: string, placement: MovePlacement): Promise<void>;
   move(content: MoveContent, target: number): Promise<void>;
   ready(request: string, accepted: boolean): Promise<void>;
   onDrag(callback: (token: string | null) => void): () => void;
+  onDragEnded(callback: (gesture: string) => void): () => void;
   onPrepare(callback: (request: string, placement: MovePlacement) => void): () => void;
   onFinish(callback: (request: string, content: MoveContent | null) => void): () => void;
 }

@@ -114,6 +114,66 @@ async function dragMove(from, selector, to, zone = "center") {
   await expect(to.locator(".tile-drop-preview")).toHaveCount(0);
 }
 
+test("abandoned tile drags clear both boards after Escape, source removal and an outside release", {
+  timeout: deadline(60000),
+}, async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const source = await boardPage(app);
+  const destination = await newBoard(app, source);
+  const title = source.locator(".tile-title");
+  const sourceBoard = source.locator(".board-home");
+  const targetBoard = destination.locator(".board-home");
+  await expect(title).toBeVisible();
+
+  const start = async () => {
+    await destination.evaluate(() => {
+      window.activeDragToken = new Promise((resolve) => {
+        const off = window.desktop.windows.moves.onDrag((token) => {
+          if (!token) return;
+          off();
+          resolve(token);
+        });
+      });
+    });
+    await startDrag(source, ".tile-title");
+    await expect(sourceBoard).toHaveAttribute("data-dragging", "true");
+    await expect(targetBoard).toHaveAttribute("data-dragging", "true");
+    return destination.evaluate(() => window.activeDragToken);
+  };
+  const cleared = async (token) => {
+    await expect(sourceBoard).toHaveAttribute("data-dragging", "false");
+    await expect(targetBoard).toHaveAttribute("data-dragging", "false");
+    await assert.rejects(
+      destination.evaluate((token) => window.desktop.windows.moves.drop(token, null), token),
+      /foom-error:operation-failed/,
+    );
+  };
+
+  // No dragend is sent. Escape arrives outside React's board subtree.
+  const escaped = await start();
+  await source.evaluate(() => {
+    document.activeElement.blur();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  await cleared(escaped);
+
+  // The native drag source can disappear before it has a chance to bubble dragend.
+  const detached = await start();
+  await source.evaluate(() => window.desktop.appMenu.execute("hide-session"));
+  await expect(title).toHaveCount(0);
+  await cleared(detached);
+  await source.locator(".board-row[data-drag-session]").press("Enter");
+  await expect(title).toBeVisible();
+
+  const outside = await start();
+  await source.evaluate(() =>
+    window.dispatchEvent(new PointerEvent("pointermove", { buttons: 0, movementX: 1 })),
+  );
+  await cleared(outside);
+  await source.getByRole("button", { name: "Tile 1 menu", exact: true }).press("Enter");
+  await expect(source.getByRole("menuitem", { name: "Move to window", exact: true })).toBeVisible();
+});
+
 test("terminals move between boards through menus and token-backed sidebar/title drops", {
   timeout: deadline(60000),
 }, async (context) => {

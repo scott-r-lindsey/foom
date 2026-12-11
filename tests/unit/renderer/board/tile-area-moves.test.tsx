@@ -21,7 +21,7 @@ function fixture(withPreview = false, overrides: Partial<BoardSource> = {}) {
       ]),
     ),
     reportRepositories: vi.fn(async () => {}),
-    beginDrag: vi.fn(() => Promise.resolve("token")),
+    beginDrag: vi.fn<NonNullable<WindowsApi["moves"]>["beginDrag"]>(() => Promise.resolve("token")),
     endDrag: vi.fn(async () => {}),
     drop: vi.fn(async () => {}),
     move: vi.fn(async () => {}),
@@ -32,6 +32,7 @@ function fixture(withPreview = false, overrides: Partial<BoardSource> = {}) {
         drag = undefined;
       };
     },
+    onDragEnded: () => () => {},
     onPrepare: (callback: typeof prepare) => {
       prepare = callback;
       return () => {
@@ -159,7 +160,7 @@ test("foreign drops use only main's token and clear highlights when the gesture 
   await act(async () => {});
 });
 
-test("local gestures register identity, cancel after a slow reply, and revoke on Escape or unmount", async () => {
+test("local gestures register identity, cancel before the reply, and revoke on Escape or unmount", async () => {
   const f = fixture();
   f.click(0);
   await act(async () => {});
@@ -169,8 +170,11 @@ test("local gestures register identity, cancel after a slow reply, and revoke on
   fireEvent.dragStart(title, { dataTransfer });
   fireEvent.dragEnd(title);
   await act(async () => {});
-  expect(f.moves.beginDrag).toHaveBeenCalledWith({ kind: "terminal", id: "permission" });
-  expect(f.moves.endDrag).toHaveBeenCalledWith("token");
+  expect(f.moves.beginDrag).toHaveBeenCalledWith(
+    { kind: "terminal", id: "permission" },
+    expect.any(String),
+  );
+  expect(f.moves.endDrag).toHaveBeenCalledWith(f.moves.beginDrag.mock.calls[0]?.[1]);
   fireEvent.dragStart(f.row(0), { dataTransfer });
   await act(async () => {});
   fireEvent.keyDown(title, { key: "Escape" });
@@ -293,7 +297,10 @@ test("preview sidebar and title gestures register only the preview identity", as
   if (!row) throw new Error("preview row");
   fireEvent.dragStart(row, { dataTransfer: transfer() });
   await act(async () => {});
-  expect(f.moves.beginDrag).toHaveBeenLastCalledWith({ kind: "preview", id: "p" });
+  expect(f.moves.beginDrag).toHaveBeenLastCalledWith(
+    { kind: "preview", id: "p" },
+    expect.any(String),
+  );
   fireEvent.dragEnd(row);
   fireEvent.click(row);
   await act(async () => {});
@@ -302,7 +309,10 @@ test("preview sidebar and title gestures register only the preview identity", as
   if (!title) throw new Error("preview title");
   fireEvent.dragStart(title, { dataTransfer: transfer() });
   await act(async () => {});
-  expect(f.moves.beginDrag).toHaveBeenLastCalledWith({ kind: "preview", id: "p" });
+  expect(f.moves.beginDrag).toHaveBeenLastCalledWith(
+    { kind: "preview", id: "p" },
+    expect.any(String),
+  );
   fireEvent.dragEnd(title);
   f.moves.beginDrag.mockRejectedValueOnce(new Error("stale"));
   fireEvent.dragStart(title, { dataTransfer: transfer() });
