@@ -5,7 +5,7 @@ import { Board } from "../../../../src/renderer/board/board-view";
 import { createSampleSource } from "../../../../src/renderer/board/sample-board-source";
 import * as audio from "../../../../src/renderer/sound/web-audio";
 import { setupState } from "../../../fixtures/setup";
-import { REPEAT_MS } from "../../../../src/renderer/sound/sound-controller";
+import { REPEAT_MS } from "../../../../src/renderer/board/sound-controller";
 afterEach(() => {
   cleanup();
   vi.useRealTimers();

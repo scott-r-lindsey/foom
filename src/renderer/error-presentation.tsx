@@ -1,6 +1,6 @@
-import { copyableErrorId } from "../../shared/application-errors";
-import type { CopyableErrorId } from "../../shared/application-error";
-import { CopyValue } from "../ui/copy-value";
+import { copyableErrorId } from "../shared/application-errors";
+import type { CopyableErrorId } from "../shared/application-error";
+import { CopyValue } from "./ui/copy-value";
 import { restoreBoardFocus } from "./focus-restore";
 import { createContext, useCallback, use, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";

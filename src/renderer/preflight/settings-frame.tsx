@@ -1,5 +1,5 @@
 import { settingsSections } from "../../shared/settings-window";
-import { ActionError } from "../board/error-presentation";
+import { ActionError } from "../error-presentation";
 import type { ReactNode } from "react";
 import type { SetupSource } from "./setup-source.d";
 

@@ -2,7 +2,7 @@ import { viewStream } from "../../../fixtures/view-stream";
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ErrorPresentation } from "../../../../src/renderer/board/error-presentation";
+import { ErrorPresentation } from "../../../../src/renderer/error-presentation";
 import { useSettingsView } from "../../../../src/renderer/data/view-hooks";
 import { useSetupState } from "../../../../src/renderer/preflight/use-setup-state";
 import { useSetupSaves } from "../../../../src/renderer/preflight/use-setup-saves";

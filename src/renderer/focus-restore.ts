@@ -1,4 +1,4 @@
-import type { TerminalFocusRestoration } from "../terminal/terminal-view-source.d";
+import type { TerminalFocusRestoration } from "./terminal/terminal-view-source.d";
 
 let terminalFocusGeneration = 0;
 

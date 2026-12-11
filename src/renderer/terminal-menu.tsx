@@ -1,7 +1,7 @@
-import { DirectionPad } from "../board/direction-pad";
-import { RowMenu } from "../board/row-menu";
-import type { TileMetrics, TileAction, TileLayout } from "../board/tiles.d";
-import type { TerminalContextMenu } from "./terminal-view-source.d";
+import { DirectionPad } from "./board/direction-pad";
+import { RowMenu } from "./board/row-menu";
+import type { TileMetrics, TileAction, TileLayout } from "./board/tiles.d";
+import type { TerminalContextMenu } from "./terminal/terminal-view-source.d";
 
 export function TerminalMenu({
   menu,

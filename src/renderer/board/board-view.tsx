@@ -1,7 +1,7 @@
 import type { ActiveThemeBitmaps } from "../../shared/theme-bitmap";
 import { ThemeArtContext } from "./theme-art";
 import type { TerminalFocusRestoration } from "../terminal/terminal-view-source.d";
-import { restoreBoardFocus, captureTerminalFocusRestoration } from "./focus-restore";
+import { restoreBoardFocus, captureTerminalFocusRestoration } from "../focus-restore";
 import type { ComponentProps, SetStateAction } from "react";
 import {
   useCallback,
@@ -16,8 +16,8 @@ import {
 import { applicationErrorCode, errorMessage } from "../../shared/application-errors";
 import type { WindowAudioState } from "../../shared/windows";
 import type { PreviewSummary, SidebarCommand } from "../../shared/workspace";
-import type { SetupSource } from "../preflight/setup-source.d";
-import { createSoundController } from "../sound/sound-controller";
+import type { SettingsReader, SettingsSource } from "../settings-source.d";
+import { createSoundController } from "./sound-controller";
 import { createAudioSink } from "../sound/web-audio";
 import { MessageBoardPanel } from "./message-board-view";
 import { decisionLabel, DecisionsDialog, useDecisionCounts } from "./message-board-decisions";
@@ -30,7 +30,7 @@ import {
   captureErrorFocus,
   ErrorPresentation,
   useBackgroundErrors,
-} from "./error-presentation";
+} from "../error-presentation";
 import { SidebarControls } from "./sidebar-controls";
 import {
   repositoryKey,
@@ -132,8 +132,7 @@ function BoardContents({
   updateSource,
 }: {
   source: BoardSource;
-  soundSetup?: Pick<SetupSource, "state" | "subscribe"> &
-    Partial<Pick<SetupSource, "save" | "editSound">>;
+  soundSetup?: SettingsReader & Partial<Pick<SettingsSource, "save" | "editSound">>;
   /** Preflight is covering the board; it stays mounted so terminals keep running. */
   inactive?: boolean;
   onSettings?: (section?: "config" | "hosts") => void;

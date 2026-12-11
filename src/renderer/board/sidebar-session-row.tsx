@@ -1,6 +1,6 @@
 import { decisionLabel } from "./message-board-decisions";
 import { reviewLabel } from "../../shared/review-state";
-import { BackgroundErrorMark } from "./error-presentation";
+import { BackgroundErrorMark } from "../error-presentation";
 import type { SidebarRowEvents } from "./sidebar-interactions.d";
 import type { CSSProperties, ReactNode } from "react";
 import type { BoardRow } from "./board.d";

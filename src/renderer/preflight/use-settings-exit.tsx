@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ActionError } from "../board/error-presentation";
-import { restoreBoardFocus } from "../board/focus-restore";
+import { ActionError } from "../error-presentation";
+import { restoreBoardFocus } from "../focus-restore";
 import type { SetupSource } from "./setup-source.d";
 
 /** Navigation only. Native window close and quit keep their existing main-owned gate. */

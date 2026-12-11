@@ -1,5 +1,5 @@
 import { repositoryKey } from "./sidebar-model";
-import { ActionError, useBackgroundErrors } from "./error-presentation";
+import { ActionError, useBackgroundErrors } from "../error-presentation";
 import { errorMessage } from "../../shared/application-errors";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { BranchInventory, CreateOutcome, Worktree } from "../../shared/worktrees";

@@ -3,10 +3,7 @@ import type { TerminalContextMenu } from "./terminal-view-source.d";
 import { createShell } from "./shell-controller";
 import type { TerminalViewSource } from "./terminal-view-source.d";
 import type { ShellView } from "./shell.d";
-import {
-  nextTerminalFocusGeneration,
-  isCurrentTerminalFocusGeneration,
-} from "../board/focus-restore";
+import { nextTerminalFocusGeneration, isCurrentTerminalFocusGeneration } from "../focus-restore";
 
 /** A view never creates or stops a process. Workspace lifecycle remains in main. */
 export function createTerminalView(

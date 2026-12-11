@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ErrorPresentation } from "../../../../src/renderer/board/error-presentation";
+import { ErrorPresentation } from "../../../../src/renderer/error-presentation";
 import { Board } from "../../../../src/renderer/board/board-view";
 import type { BoardSource } from "../../../../src/renderer/board/board-source.d";
 import { createSampleSource } from "../../../../src/renderer/board/sample-board-source";

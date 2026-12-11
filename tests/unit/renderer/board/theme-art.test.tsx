@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ActionError } from "../../../../src/renderer/board/error-presentation";
+import { ActionError } from "../../../../src/renderer/error-presentation";
 import {
   assignDistinctThemeArt,
   ThemeArt,

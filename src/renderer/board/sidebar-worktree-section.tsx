@@ -2,7 +2,7 @@ import { hostDisplayName } from "../../shared/registered-hosts";
 import { HostChip } from "./sidebar-machine-row";
 import type { SidebarMachine } from "../../shared/workspace";
 import { worktreeKey } from "./sidebar-model";
-import { BackgroundErrorMark } from "./error-presentation";
+import { BackgroundErrorMark } from "../error-presentation";
 import type { SidebarRowEvents } from "./sidebar-interactions.d";
 import type { ReactNode } from "react";
 import type { SidebarWorktree } from "./sidebar.d";

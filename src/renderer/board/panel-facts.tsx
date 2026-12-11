@@ -7,7 +7,7 @@ import type { ConfigStatus } from "../../shared/foom-config";
 import type { BoardSource, LaunchOptions } from "./board-source.d";
 import type { BoardRow } from "./board.d";
 import type { SidebarRepository, SidebarWorktree } from "./sidebar.d";
-import { ConfigDecision } from "../preflight/config-controls";
+import { ConfigDecision } from "../config-decision";
 import { light, waitTime } from "./board";
 import { sessionIdentity } from "./sidebar-model";
 export type PanelSubject =

@@ -2,7 +2,7 @@ import { changedSound } from "../../shared/sound-edit";
 import type { SoundEdit } from "../../shared/sound-edit";
 import type { AgentPermissionLevel } from "../../shared/agent-permissions";
 import { useCallback, useEffect, useRef } from "react";
-import { useBackgroundErrors } from "../board/error-presentation";
+import { useBackgroundErrors } from "../error-presentation";
 import type { SoundSettings } from "../../shared/sound";
 import type { SetupState } from "../../shared/setup";
 import type { SetupSource } from "./setup-source.d";

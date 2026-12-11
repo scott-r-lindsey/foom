@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { RuleTester } from "oxlint/plugins-dev";
@@ -109,18 +110,21 @@ const areaValid: [string, string][] = [
   ["main/wiring/example.ts", 'import { Workspace } from "../workspace/workspace";'],
   ["main/wiring/example.ts", 'import { ThemeLibrary } from "../themes/library";'],
   ["main/main.ts", 'import { runApplication } from "./wiring/application";'],
-  ["renderer/board/example.tsx", 'import { TerminalMenu } from "../terminal/terminal-menu";'],
-  ["renderer/board/example.tsx", 'export * from "../terminal/terminal-menu";'],
-  ["renderer/board/example.tsx", 'import("../terminal/terminal-menu");'],
-  ["renderer/board/example.tsx", 'const menu = require("../terminal/terminal-menu");'],
-  ["renderer/board/example.tsx", 'import menu = require("../terminal/terminal-menu");'],
-  ["renderer/board/example.tsx", 'import { useState } from "react";'],
-  ["renderer/board/example.tsx", 'import type { SetupSource } from "../preflight/setup-source";'],
-  ["renderer/board/example.tsx", 'import type { SetupSource } from "../preflight/setup-source.d";'],
   [
     "renderer/board/example.tsx",
-    'import type { SetupSource } from "../preflight/setup-source.d.ts";',
+    'import { createTerminalView } from "../terminal/terminal-view-source";',
   ],
+  ["renderer/board/example.tsx", 'export * from "../terminal/terminal-view-source";'],
+  ["renderer/board/example.tsx", 'import("../terminal/terminal-view-source");'],
+  ["renderer/board/example.tsx", 'const view = require("../terminal/terminal-view-source");'],
+  ["renderer/board/example.tsx", 'import view = require("../terminal/terminal-view-source");'],
+  ["renderer/board/example.tsx", 'import { useState } from "react";'],
+  ...["terminal-view-source", "terminal-view-source.d", "terminal-view-source.d.ts"].map<
+    [string, string]
+  >((specifier) => [
+    "renderer/board/example.tsx",
+    `import type { TerminalViewSource } from "../terminal/${specifier}";`,
+  ]),
   ["renderer/app.tsx", 'import { Board } from "./board/board-view";'],
   ["main/workspace/example.ts", 'import { profile } from "../profile";'],
 ];
@@ -218,6 +222,19 @@ test("area policy accepts removals and narrowing without changing the historical
     }),
   ).toEqual([]);
   expect(validateAreaPolicy(areaPolicy)).toEqual([]);
+});
+
+test("renderer area imports have no reciprocal pairs", () => {
+  const renderer = areaPolicy["renderer"];
+  assert.ok(renderer);
+  const areas = Object.entries(renderer);
+  for (const [name, area] of areas) {
+    for (const [target, dependency] of areas) {
+      if (Object.hasOwn(area.imports, target)) {
+        expect(Object.hasOwn(dependency.imports, name), `${name} ↔ ${target}`).toBe(false);
+      }
+    }
+  }
 });
 
 test("area policy rejects a new public module, area and process", () => {

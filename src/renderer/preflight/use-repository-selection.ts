@@ -2,7 +2,7 @@ import { useRepositoriesView, useViewState } from "../data/view-hooks";
 import { useEffect, useMemo, useState } from "react";
 import type { Repository } from "../../shared/worktrees";
 import type { RepositoryUpdate } from "../../shared/setup";
-import { useBackgroundErrors } from "../board/error-presentation";
+import { useBackgroundErrors } from "../error-presentation";
 import type { SetupSource } from "./setup-source.d";
 import type { CodeSelection, Scanning } from "./repository-picker";
 import { defaultSelection } from "./repository-picker";

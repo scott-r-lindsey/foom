@@ -21,9 +21,8 @@ unsupported alias targets fail closed.
 A permitted edge does not permit importing other modules inside the target area.
 Types count as dependencies; type-only edges cannot become runtime imports.
 
-This is the **first, incremental freeze** of existing dependencies. It adds no
-barrels or import rewrites: orchestration's leaf modules remain leaves. The
-historical [baseline](../scripts/area-boundaries-baseline.json) records the original
+The initial freeze captured existing imports and kept orchestration's leaf
+modules intact. The historical [baseline](../scripts/area-boundaries-baseline.json) records the original
 public modules, edges and all nine main and six renderer reciprocal pairs.
 The active policy may remove modules/edges or narrow value edges to types; lint
 rejects additions or widening beyond that ceiling. The historical snapshot has a
@@ -32,6 +31,13 @@ Do not regenerate it from new imports to make lint pass. An intentional amendmen
 needs a separate, explicitly justified boundary-policy PR updating the snapshot
 and its digest as well as the active map. Ordinary refactors should shrink the
 active policy when the last consumer disappears.
+
+The renderer policy now has one-way imports for all six former reciprocal
+pairs. Preflight consumes the board, sound, terminal and UI APIs. The board
+consumes the sound and terminal APIs. Shared renderer modules at the root
+provide the settings source contract, config decision, error presentation,
+focus restoration and terminal menu used across surfaces. Board sound
+scheduling lives with the board rows that drive it.
 
 `main/wiring` is the composition root and already has edges to every main area.
 Only `main/main.ts` may import its declared public application entry. Root-level
@@ -87,7 +93,7 @@ a generic process route alone does not identify feature policy.
 | `src/shared/secret-cipher.d.ts` | Main-only encryption capability declaration shared by JSON owners and SQLite preparation | [Data ownership](areas/data.md), [settings](areas/settings.md) |
 | `src/main/data/`, `src/renderer/data/`, `src/shared/data-views.d.ts` | Bounded JSON-backed view subscriptions, commit/live invalidation and TanStack Query caches | [Data ownership](areas/data.md), [IPC](areas/ipc.md), [settings](areas/settings.md) |
 | `src/main/setup/settings.ts`, `src/main/setup/environment.ts`, `src/main/workspace/session-store.ts`, `src/main/workspace/worktree-store.ts`, `src/main/control/store.ts`, `src/main/config/service.ts`, `src/renderer/board/live-board-source.ts` | Existing persistence and main-owned data projections; phased SQLite/Drizzle and subscribed-query transition | [Data ownership](areas/data.md) |
-| `src/renderer/board/error-presentation.tsx`, `src/shared/application-error.d.ts`, `src/shared/application-errors.ts` | Fixed coded failures, action dialogs, focus restoration and operation-scoped background marks | [Errors](areas/errors.md), [behavior](behavior/errors.md) |
+| `src/renderer/error-presentation.tsx`, `src/shared/application-error.d.ts`, `src/shared/application-errors.ts` | Fixed coded failures, action dialogs, focus restoration and operation-scoped background marks | [Errors](areas/errors.md), [behavior](behavior/errors.md) |
 | `src/shared/stdio-errors.ts`, `src/main/main.ts`, `src/main/wiring/`, `src/main/profile.ts`, `src/main/installer.ts` | Entry delegates to `application.ts` (startup/security/quit), `window.ts` (per-board composition), `workspace.ts` (app-wide services); live bindings in `application-wiring.d.ts` | [Boundaries](areas/boundaries.md), [profiles](areas/application.md) |
 | `src/main/updates.ts`, `src/main/update-http.ts`, `src/main/update-activity.ts`, `src/main/update-launch.ts`, `src/main/update-package.ts`, `src/renderer/board/update-notices.tsx` | App-owned update checks, fixed channel notices, native quit-time installation and anonymous metadata GETs | [Application](areas/application.md#updates-603), [settings](areas/settings.md), [privacy](areas/privacy.md#update-requests-603), [update policy](product.md#updates-603) |
 | `src/manual/`, `src/shared/manual-pages.ts`, `src/main/window/manual-shortcuts.ts` | Bundled offline user guide and build-time shortcut tables; prose follows current behavior and area docs | [Previews](areas/previews.md#bundled-manual-root), [commands](areas/commands.md), [brand](brand.md) |
@@ -120,6 +126,7 @@ a generic process route alone does not identify feature policy.
 | `src/main/sounds/`, `src/renderer/sound/`, `src/sounds/` | Bounded catalogs/recording bytes, execution-based playback, controls, approved recordings/manifest/notices | [Sound](areas/sound.md), [settings behavior](behavior/settings.md), [brand](brand.md) |
 | `src/preload/preload.ts` | Sandboxed typed `window.desktop` bridge and runtime response validation | [Boundaries](areas/boundaries.md), [IPC](areas/ipc.md); also the affected capability's area rules |
 | `src/renderer/renderer.tsx`, `src/renderer/app.tsx`, `src/renderer/board/`, `src/renderer/index.html`, `src/renderer/css.d.ts`, `src/renderer/global.d.ts`, `src/renderer/wheel-notch.ts` | Browser entry/composition; `live-board-source.ts` adapts IPC, `sample-board-source.ts` serves explicit dev builds; components keep view state | [Renderer](areas/renderer.md), [board](areas/board.md), [sidebar behavior](behavior/sidebar.md) |
+| `src/renderer/settings-source.d.ts`, `src/renderer/config-decision.tsx`, `src/renderer/focus-restore.ts`, `src/renderer/terminal-menu.tsx` | Shared renderer settings, approval, focus and menu contracts | [Renderer](areas/renderer.md), [settings](areas/settings.md), [terminal menus](areas/terminals.md#terminal-context-menu-936) |
 | `src/renderer/board/use-sidebar.tsx`, `src/renderer/board/use-sidebar-layout.ts`, `src/renderer/board/sidebar-*.tsx`, `src/renderer/board/panel-intent.ts`, `src/renderer/board/row-menu.tsx` | Sidebar interaction/layout hooks, tree sections, cancellable panels and keyboard menus | [Renderer](areas/renderer.md), [panels](areas/panels.md), [sidebar behavior](behavior/sidebar.md) |
 | `src/renderer/board/use-board-tiles.ts`, `src/renderer/board/use-board-activity.ts`, `src/renderer/board/tiles.ts`, `src/renderer/board/tile-area.tsx` | Tile placement/reservations, DOM-only activity/wait subscriptions, immutable split geometry and keyed leaves | [Board](areas/board.md), [renderer](areas/renderer.md), [tile behavior](behavior/tiles.md) |
 | `src/renderer/terminal/` | Imperative `shell-controller.ts`, serialized attachment/reply suppression, alternate wheel input and bounded WebGL ownership | [Terminals](areas/terminals.md), [rendering](areas/terminal-rendering.md), [renderer](areas/renderer.md) |

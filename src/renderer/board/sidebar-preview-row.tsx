@@ -1,4 +1,4 @@
-import { BackgroundErrorMark } from "./error-presentation";
+import { BackgroundErrorMark } from "../error-presentation";
 import type { PreviewSummary } from "../../shared/workspace";
 import { Highlight } from "./text-highlight";
 export interface SidebarPreviewRowProps {
