@@ -50,17 +50,21 @@ a tile number with a chevron ("Tile N menu") and three fixed slots for
 Maximize/Restore, Hide and Close. Unavailable
 actions are dimmed and disabled, with a tooltip that explains why.
 As the tile narrows, the session identity truncates and the Maximize/Restore
-and Hide slots shrink. The tile menu and Close each keep a 20px hit target
-down to 52 CSS pixels. Compact headers place the three fixed slots on a
-second row. Tile title-bar buttons are hidden below 52 CSS pixels. The tile
-menu lists the available actions.
+and Hide slots shrink. Compact headers place the three fixed slots on a
+second row. With enough height for the header, the tile menu and Close each
+keep a 20px hit target down to 52 CSS pixels. Tile title-bar buttons are hidden
+below that width or when the tile is too short to fit them. The **Close tile**
+shortcut still cancels startup in those leaves. The tile menu lists the
+available actions.
 Child terminals also show the sidebar’s robot mark, named Worker, including after takeover.
 Review-loop reviewers use the lens variant named Reviewer; authors and other children keep Worker.
-Double-clicking the title bar toggles maximize. Right-click opens the same tile
-panel at the pointer. Shift+F10 and the Context Menu key open it from an enabled
-title-bar control. Pointer and keyboard context-menu input on a disabled control
-preserve selection, focus and any open menu. The panel matches the sidebar panels: commands on the left,
-state and reason, live columns × rows, location and agent facts on the right.
+Double-clicking the title bar toggles maximize. Right-click on its background
+opens the tile panel at the pointer. Wide terminal headers leave room for
+this beside the window controls. Shift+F10 and the Context Menu key open the
+panel from an enabled title-bar control. Pointer and keyboard context-menu
+input on a disabled control preserve selection, focus and any open menu.
+The panel matches the sidebar panels: commands on the left, state and reason,
+live columns × rows, location and agent facts on the right.
 Commands begin with Split and Grow D-pads, each offering left, up, right and down.
 Split moves the terminal toward the chosen side and puts new space opposite it,
 retaining terminal focus and making that space the landing spot. Split accessible

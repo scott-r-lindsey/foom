@@ -141,10 +141,14 @@ running-agent count, optional ready flag and local installed version in
 
 Registered board main frames use `windows:list` (no arguments → bounded live
 window IDs, pioneer labels and repository names), `windows:tile-repositories`
-(up to 256 repository IDs, one per occupied repository tile), `windows:begin-drag` (terminal/preview kind and ID → opaque
-UUID), `windows:end-drag` (token), `windows:drop` (token and nullable tile/edge
-placement), and `windows:move` (kind/ID and existing target window number).
-Main sends `windows:drag` with only a token or null. `windows:prepare-move` carries
+(up to 256 repository IDs, one per occupied repository tile), `windows:begin-drag`
+(terminal/preview kind and ID plus a source gesture UUID → opaque main-issued drop
+token), `windows:end-drag` (the caller's gesture UUID or its incoming drop token),
+`windows:drop` (drop token and nullable tile/edge placement), and `windows:move`
+(kind/ID and existing target window number). Main sends `windows:drag` with only
+the drop token or null to destinations, and `windows:drag-ended` with the gesture
+UUID to its source. The gesture UUID lets the source cancel before the begin
+reply and gives no authority to drop. `windows:prepare-move` carries
 a UUID request and nullable placement, answered by `windows:move-ready` with that
 request and a boolean from the requesting destination only. `windows:finish-move`
 carries the same request and transferred kind/ID or null on refusal. The preload

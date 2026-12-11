@@ -4,7 +4,7 @@ import { Tile, position } from "./terminal-tile";
 
 import type { PreviewSummary } from "../../shared/workspace";
 
-import { use, useState } from "react";
+import { use, useLayoutEffect, useState } from "react";
 import type { DragEvent } from "react";
 import type { BoardSource } from "./board-source.d";
 import type { BoardRow } from "./board.d";
@@ -129,6 +129,7 @@ export function TileArea({
   drag,
   foreign,
   endDrag,
+  setIncomingTarget,
   dropLayout,
   source,
   layout,
@@ -152,6 +153,7 @@ export function TileArea({
   drag?: TileDrag | undefined;
   foreign?: string | null;
   endDrag: () => void;
+  setIncomingTarget: (token: string | null | undefined, overTarget: boolean) => void;
   dropLayout: (next: TileLayout) => void;
   source: BoardSource;
   layout: TileLayout;
@@ -182,6 +184,14 @@ export function TileArea({
     lastPreview?.drag === drag && lastPreview?.token === foreign ? lastPreview : undefined;
   const noop = preview && isDropOnOrigin(layout, drag, preview.tile);
   const geometry = rectangles(layout.tree);
+  const targetAvailable = (id: string) =>
+    !inactive &&
+    (layout.maximized === null || layout.maximized === id) &&
+    geometry.tiles.some(({ tile }) => tile.id === id);
+  const targetLost = preview !== undefined && !targetAvailable(preview.tile);
+  useLayoutEffect(() => {
+    if (targetLost) endDrag();
+  }, [targetLost, endDrag]);
   const art = use(ThemeArtContext);
   const [emptyArt, setEmptyArt] = useState<ReadonlyMap<string, string>>(() => new Map());
   const distinctPieces =
@@ -200,7 +210,6 @@ export function TileArea({
   const targetAt = (event: DragEvent<HTMLDivElement>) => {
     if (
       (!drag && !foreign) ||
-      inactive ||
       !(event.target instanceof Element) ||
       (drag?.kind === "session" &&
         !rows.some((row) => row.id === drag.id && !(row.dormant && row.exited)))
@@ -208,7 +217,7 @@ export function TileArea({
       return;
     const tile = event.target.closest<HTMLElement>("[data-tile]");
     const id = tile?.dataset["tile"];
-    if (!tile || !id) return;
+    if (!tile || !id || !targetAvailable(id)) return;
     const bounds = tile.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
     return {
@@ -232,7 +241,11 @@ export function TileArea({
       hidden={inactive}
       onDragOver={(event) => {
         const target = targetAt(event);
-        if (!target) return;
+        setIncomingTarget(foreign, Boolean(target));
+        if (!target) {
+          setLastPreview(undefined);
+          return;
+        }
         event.preventDefault();
         event.dataTransfer.dropEffect =
           isDropOnOrigin(layout, drag, target.tile) ||
@@ -245,11 +258,14 @@ export function TileArea({
         if (
           !(event.relatedTarget instanceof Node) ||
           !event.currentTarget.contains(event.relatedTarget)
-        )
+        ) {
+          setIncomingTarget(foreign, false);
           setLastPreview(undefined);
+        }
       }}
       onDrop={(event) => {
         const target = targetAt(event);
+        if (target) setIncomingTarget(foreign, true);
         if (target && !dropReason(layout, drag, target.tile, target.zone, measure?.()) && foreign) {
           event.preventDefault();
           void source.windows?.moves

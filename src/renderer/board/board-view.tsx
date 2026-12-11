@@ -61,6 +61,7 @@ import type { TileAction, TileDrag } from "./tiles.d";
 import { useBoardCommands } from "./use-board-commands";
 import { useBoardOptions } from "./use-board-options";
 import { useBoardTiles } from "./use-board-tiles";
+import { useTileDrag } from "./use-tile-drag";
 
 import { useBoardActivity } from "./use-board-activity";
 const commandFailures: Readonly<Record<SidebarCommand["kind"], string>> = {
@@ -143,25 +144,8 @@ function BoardContents({
   useEffect(() => source.confirmations?.onApprovals?.(setApprovalCount), [source]);
   const configPanelRef = useRef<(() => void) | undefined>(undefined);
   const storageKey = source.windows ? `${TILE_STORAGE}.${source.windows.id}` : TILE_STORAGE;
-  const [drag, setDrag] = useState<TileDrag>();
-  const [incomingDrag, setIncomingDrag] = useState<string | null>(null);
-  const dragGestureRef = useRef<object | undefined>(undefined);
-  const dragTokenRef = useRef<string | undefined>(undefined);
-  const endDrag = () => {
-    dragGestureRef.current = undefined;
-    const token = dragTokenRef.current;
-    dragTokenRef.current = undefined;
-    if (token) void source.windows?.moves?.endDrag(token).catch(() => {});
-    setDrag(undefined);
-  };
-  useEffect(() => source.windows?.moves?.onDrag(setIncomingDrag), [source]);
-  useEffect(
-    () => () => {
-      dragGestureRef.current = undefined;
-      const token = dragTokenRef.current;
-      if (token) void source.windows?.moves?.endDrag(token).catch(() => {});
-    },
-    [source],
+  const { drag, incomingDrag, startDrag, endDrag, setIncomingTarget } = useTileDrag(
+    source.windows?.moves,
   );
   const { report: reportBackground, clear: clearBackground } = useBackgroundErrors();
   const [prune, setPrune] =
@@ -215,6 +199,9 @@ function BoardContents({
   const boardShown = boardOpen && !logOpen;
   const overlayOpen = logOpen || boardShown;
   const paneInactive = inactive || overlayOpen;
+  useEffect(() => {
+    if (paneInactive) endDrag();
+  }, [paneInactive, endDrag]);
   const liveRows = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [startingRows, setStartingRows] = useState<BoardRow[]>([]);
   const pendingLaunchesRef = useRef(new Map<string, string>());
@@ -877,7 +864,6 @@ function BoardContents({
           : preview
             ? { kind: "preview", id: preview }
             : { kind: "tile", id: tile ?? "" };
-        setDrag(origin);
         const content = session
           ? { kind: "terminal" as const, id: session }
           : preview
@@ -890,24 +876,12 @@ function BoardContents({
                   ? { kind: item.kind, id: item.kind === "terminal" ? item.session : item.preview }
                   : undefined;
               })();
-        const gesture = {};
-        dragGestureRef.current = gesture;
-        if (content)
-          void source.windows?.moves
-            ?.beginDrag(content)
-            .then((token) => {
-              if (dragGestureRef.current === gesture) dragTokenRef.current = token;
-              else void source.windows?.moves?.endDrag(token).catch(() => {});
-            })
-            .catch(() => {});
-      }}
-      onDragEnd={endDrag}
-      onKeyDownCapture={(event) => {
-        if (drag && event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          endDrag();
-        }
+        startDrag(
+          origin,
+          event.target.closest<HTMLElement>("[draggable]") ?? event.target,
+          content,
+          event.nativeEvent.isTrusted,
+        );
       }}
     >
       {actionMessage && (
@@ -1105,6 +1079,7 @@ function BoardContents({
             drag={drag}
             foreign={incomingDrag}
             endDrag={endDrag}
+            setIncomingTarget={setIncomingTarget}
             source={source}
             layout={layout}
             focusRequest={focusRequest}

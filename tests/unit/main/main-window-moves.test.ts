@@ -2,6 +2,8 @@ import { mock, start, invokeWindow, newWindow, forgeUi } from "./main-fixture";
 import { expect, test, vi } from "vitest";
 import type { MoveContent } from "../../../src/shared/windows";
 
+const gesture = "00000000-0000-0000-0000-000000000001";
+
 async function accept(target: number, before?: () => void) {
   let request: unknown;
   await vi.waitFor(() => {
@@ -20,7 +22,12 @@ test("window move wiring transfers reservations before committing a destination 
   await start();
   await newWindow();
   await invokeWindow(0, "windows:sync", ["t1"]);
-  const token = await invokeWindow(0, "windows:begin-drag", { kind: "terminal", id: "t1" });
+  const token = await invokeWindow(
+    0,
+    "windows:begin-drag",
+    { kind: "terminal", id: "t1" },
+    gesture,
+  );
   const dropping = invokeWindow(1, "windows:drop", token, { tile: "target", zone: "down" });
   const request = await accept(1);
   await dropping;
@@ -32,11 +39,11 @@ test("window move wiring transfers reservations before committing a destination 
   });
   expect(await invokeWindow(1, "windows:views")).toEqual([{ id: "t1", window: 0 }]);
   await expect(
-    invokeWindow(0, "windows:begin-drag", { kind: "terminal", id: "t1" }),
+    invokeWindow(0, "windows:begin-drag", { kind: "terminal", id: "t1" }, gesture),
   ).rejects.toThrow();
   mock.workspace.ownsSession.mockReturnValueOnce(false);
   await expect(
-    invokeWindow(0, "windows:begin-drag", { kind: "terminal", id: "unknown" }),
+    invokeWindow(0, "windows:begin-drag", { kind: "terminal", id: "unknown" }, gesture),
   ).rejects.toThrow();
   // Unshown, app-owned sessions may originate from the local sidebar too.
   const hidden = invokeWindow(0, "windows:move", { kind: "terminal", id: "t2" }, 2);
@@ -99,7 +106,7 @@ test("preview moves reuse the pop-out transfer and reject a vanished destination
   const missing = invokeWindow(0, "windows:move", content, 2);
   await accept(1);
   await expect(missing).rejects.toThrow();
-  await expect(invokeWindow(1, "windows:begin-drag", content)).rejects.toThrow();
+  await expect(invokeWindow(1, "windows:begin-drag", content, gesture)).rejects.toThrow();
 });
 
 test("a destroyed target and a racing reservation refusal abort before destination placement", async () => {
@@ -120,9 +127,9 @@ test("a destroyed target and a racing reservation refusal abort before destinati
   await expect(raced).rejects.toThrow();
   expect(mock.terminals.detachView).not.toHaveBeenCalled();
   mock.window.webContents.isDestroyed.mockReturnValue(true);
-  const token = await invokeWindow(1, "windows:begin-drag", { kind: "terminal", id: "t2" });
+  await invokeWindow(1, "windows:begin-drag", { kind: "terminal", id: "t2" }, gesture);
   mock.window.isDestroyed.mockReturnValue(true);
-  await invokeWindow(1, "windows:end-drag", token);
+  await invokeWindow(1, "windows:end-drag", gesture);
   mock.window.isDestroyed.mockReturnValue(false);
   mock.window.webContents.isDestroyed.mockReturnValue(false);
 });
@@ -145,14 +152,14 @@ test("archived sessions without a host screen cannot register a drag or move", a
   await start();
   await newWindow();
   const content: MoveContent = { kind: "terminal", id: "t1" };
-  await expect(invokeWindow(0, "windows:begin-drag", content)).rejects.toThrow();
+  await expect(invokeWindow(0, "windows:begin-drag", content, gesture)).rejects.toThrow();
   await expect(invokeWindow(0, "windows:move", content, 2)).rejects.toThrow();
   const row = forgeUi.rows[0];
   if (!row) throw new Error("Missing session");
   row.dormant = false;
-  const token = await invokeWindow(0, "windows:begin-drag", content);
+  const token = await invokeWindow(0, "windows:begin-drag", content, gesture);
   expect(typeof token).toBe("string");
-  await invokeWindow(0, "windows:end-drag", token);
+  await invokeWindow(0, "windows:end-drag", gesture);
 });
 
 for (const afterCommit of [false, true])
@@ -177,8 +184,10 @@ for (const afterCommit of [false, true])
       request,
       afterCommit ? item : null,
     );
-    await expect(invokeWindow(afterCommit ? 1 : 0, "windows:begin-drag", item)).resolves.toEqual(
-      expect.any(String),
-    );
-    await expect(invokeWindow(afterCommit ? 0 : 1, "windows:begin-drag", item)).rejects.toThrow();
+    await expect(
+      invokeWindow(afterCommit ? 1 : 0, "windows:begin-drag", item, gesture),
+    ).resolves.toEqual(expect.any(String));
+    await expect(
+      invokeWindow(afterCommit ? 0 : 1, "windows:begin-drag", item, gesture),
+    ).rejects.toThrow();
   });

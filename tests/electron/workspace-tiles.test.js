@@ -735,7 +735,23 @@ test("local terminal startup overlay is accessible in light and dark", async (co
     const menuName = await starting.locator(".tile-number").getAttribute("aria-label");
     const number = menuName?.match(/^Tile (\d+) menu$/)?.[1];
     assert.ok(number);
+    // Occupied leaves can also share a shortage of vertical space.
+    await tileArea.evaluate((area) => {
+      area.style.flex = "0 0 42px";
+    });
+    await expect(starting).toHaveCSS("width", "52px");
+    await expect(starting).toHaveCSS("height", "42px");
+    const close = starting.locator('.tile-controls button[aria-label="Close"]');
+    await expect(close).toHaveCSS("visibility", "hidden");
+    assert.equal(
+      await close.evaluate((button) => {
+        button.focus();
+        return button.ownerDocument.activeElement === button;
+      }),
+      false,
+    );
     await setColumnWidth(16);
+    await expect(starting).toHaveCSS("height", "42px");
     for (const tile of [running, starting]) {
       await expect(tile.locator(".tile-title button:visible")).toHaveCount(0);
     }
@@ -761,6 +777,7 @@ test("local terminal startup overlay is accessible in light and dark", async (co
 
   await tileArea.evaluate((area) => {
     area.style.removeProperty("width");
+    area.style.removeProperty("flex");
   });
   await firstTileMenu.click();
   await page.getByRole("menuitem", { name: "Split terminal right", exact: true }).press("Enter");

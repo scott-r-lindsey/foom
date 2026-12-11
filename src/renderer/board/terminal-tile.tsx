@@ -252,12 +252,22 @@ export function Tile({
   const terminal = Boolean(row && !preview);
   useLayoutEffect(() => {
     const element = elementRef.current;
-    if (!terminal || !element || typeof ResizeObserver === "undefined") return;
+    const menu = menuRef.current;
+    const close = closeRef.current;
+    if (!terminal || !element || !menu || !close || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (!element.getClientRects().length) return;
-      setTitleControlsHidden(element.getBoundingClientRect().width < 52);
+      const { width, bottom } = element.getBoundingClientRect();
+      const controlsBottom = Math.max(
+        menu.getBoundingClientRect().bottom,
+        close.getBoundingClientRect().bottom,
+      );
+      // Keep the buttons clear of the four-pixel overlap of a resize gutter.
+      setTitleControlsHidden(width < 52 || controlsBottom > bottom - 4);
     });
     observer.observe(element, { box: "border-box" });
+    observer.observe(menu, { box: "border-box" });
+    observer.observe(close, { box: "border-box" });
     return () => {
       observer.disconnect();
     };
@@ -493,6 +503,7 @@ export function Tile({
           className="tile-title"
           data-header-art={hasHeaderArt || undefined}
           data-controls-hidden={(terminal && titleControlsHidden) || undefined}
+          data-drag-content={row?.id ?? preview?.id}
           draggable={!row?.startup}
           onPointerDownCapture={(event) => {
             if (isDisabledTitleControl(event.target)) {

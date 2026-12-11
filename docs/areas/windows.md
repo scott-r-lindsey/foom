@@ -114,9 +114,12 @@ confirmation, recipe and draft lifetimes.
 
 `window-moves.ts` keeps the active 15-second, one-use drag token in main, bound to
 its source board and terminal/preview identity. Only the opaque token is published
-to other registered boards. The source registers local sidebar/title gestures and
-revokes on end or Escape; no DataTransfer contents are read. Drops send only the
-token and tile/edge placement. Main consumes the token before awaiting placement,
+to other registered boards. The source registers local sidebar/title gestures
+with a cancellation key scoped to its window. Ending or expiring a gesture
+clears its drop token and notifies both the source and the destination boards.
+A failed announcement also revokes the token and clears boards that received it.
+Drops send only the token and tile/edge placement. Main consumes the token before
+awaiting placement,
 rechecks source ownership and both registrations, and serializes moves involving
 either board. Closing a source revokes its gesture. Forged, stale, expired and
 replayed tokens and archived sessions without a host screen refuse without changing
