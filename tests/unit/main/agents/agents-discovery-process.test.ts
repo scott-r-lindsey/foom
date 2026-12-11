@@ -1,3 +1,4 @@
+import { ManualMcp } from "../../../../src/main/control/manual-mcp";
 import type { TerminalSpec } from "../../../../src/shared/desktop";
 import { ENABLED_AGENTS } from "../../../helpers/enabled-agents";
 import { execFile } from "node:child_process";
@@ -36,6 +37,7 @@ it.skipIf(process.platform === "win32").each(["timeout", "version", "stdout", "s
       );
     }
     const service = new AgentService(
+      () => ManualMcp.listen(),
       { listWorktrees: vi.fn(), launchIdentity: vi.fn() },
       { create: vi.fn() },
     );
@@ -112,6 +114,7 @@ else process.stdout.write('No imported plugins.');
     );
     const create = vi.fn((_spec: TerminalSpec) => "fixture-terminal");
     const service = new AgentService(
+      () => ManualMcp.listen(),
       { listWorktrees: vi.fn(), launchIdentity: vi.fn() },
       { create },
     );
@@ -161,6 +164,7 @@ else if (process.argv[2] === '--help') {
         { mode: 0o700 },
       );
       const service = new AgentService(
+        () => ManualMcp.listen(),
         { listWorktrees: vi.fn(), launchIdentity: vi.fn() },
         { create: vi.fn() },
       );

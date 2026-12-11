@@ -6,7 +6,7 @@ import { registeredHosts, hostAlias } from "../../shared/registered-hosts";
 import { readSessions } from "../workspace/session-store";
 import { record } from "../../shared/remote-agent-protocol";
 import type { RegisteredHost } from "../../shared/registered-hosts.d";
-import type { StoredSession } from "../workspace/session-restore.d";
+import type { StoredSession } from "../session-records";
 import type { ProfileDatabase } from "../data/sqlite/database";
 import * as tables from "../data/sqlite/schema";
 

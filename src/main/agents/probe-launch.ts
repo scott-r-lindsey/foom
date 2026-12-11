@@ -27,7 +27,7 @@ import { agentProvider } from "./providers/registry";
 import { v2Provider } from "./providers/v2";
 import { readOwnedFile } from "./providers/v2-files";
 import { bypassEnvironment, matchesArguments } from "../../shared/agent-launch-values";
-import { buildLaunchEnvironment } from "../setup/environment";
+import { buildLaunchEnvironment } from "../launch-environment";
 import { inheritedEnvironment } from "../inherited-environment";
 import type { ProbeRequest } from "../../node-common/agent-probe";
 import type { AgentProvider } from "./providers/provider";

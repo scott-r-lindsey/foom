@@ -6,7 +6,7 @@ import type { HookSignal } from "../../shared/hooks";
 import type { V2HookRuntime } from "../../shared/v2-hooks";
 import type { TerminalSpec } from "../../shared/desktop";
 import type { RemoteAgentReady } from "../../shared/remote-agent";
-import type { ControlLaunch } from "../control/types";
+import type { ControlLaunch } from "../control-launch";
 import type { remoteAgentTarget } from "../terminals/remote-bootstrap";
 import { agentProvider } from "./providers/registry";
 import { V2ExecutionHooks } from "./providers/v2-health";

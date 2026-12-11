@@ -1,6 +1,6 @@
 import type { AgentLaunch, AgentLaunched } from "../../shared/agents";
 import type { TerminalSpec } from "../../shared/desktop";
-import type { StoredSession } from "./session-restore.d";
+import type { StoredSession } from "../session-records";
 import type { Hosts } from "../setup/hosts";
 import { builtinAgent } from "../../shared/providers/catalog";
 import { imagePasteRecipient } from "../../shared/image-paste";

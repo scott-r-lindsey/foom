@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { HandoffReadCommit } from "../../../../src/main/workspace/session-restore.d";
+import type { HandoffReadCommit } from "../../../../src/main/session-records";
 
 import { harness, repo } from "./orchestration-helpers";
 

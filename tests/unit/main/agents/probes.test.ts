@@ -1,3 +1,4 @@
+import { evaluateRules } from "../../../../src/main/evaluator/evaluator";
 import { mkdtemp, access, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +19,7 @@ async function fixture(limit = 600000) {
   const configRoot = await mkdtemp(join(tmpdir(), "foom-probe-config-"));
   roots.push(cwd, configRoot);
   const backend = {
+    evaluateRules,
     create: vi.fn((_spec: TerminalSpec) => Promise.resolve("terminal")),
     stop: vi.fn(() => Promise.resolve()),
     kill: vi.fn(() => Promise.resolve()),

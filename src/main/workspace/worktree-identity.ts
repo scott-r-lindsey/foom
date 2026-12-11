@@ -1,4 +1,4 @@
-import { RemovalError } from "./worktree-outcome";
+import { RemovalError } from "../worktree-outcome";
 import { constants } from "node:fs";
 import { lstat, open, realpath, stat as fileStat } from "node:fs/promises";
 import { join, resolve } from "node:path";

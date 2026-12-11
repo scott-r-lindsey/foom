@@ -460,6 +460,9 @@ export function workspaceFeatureWiring(owner: WorkspaceContext): {
         get placeChild() {
           return owner.deps.placeChild?.bind(owner.deps);
         },
+        get evaluateProbe() {
+          return owner.deps.evaluateProbe;
+        },
         get probeWaitingMs() {
           return owner.deps.probeWaitingMs;
         },

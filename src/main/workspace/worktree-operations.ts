@@ -8,7 +8,7 @@ import { ControlError } from "../../shared/control-validation";
 import type { CreatedWorktree, CreateWorktreeOptions, Worktree } from "../../shared/worktrees";
 import { forgeBranch } from "../control/forge";
 import type { ForgeProviderFactory } from "../control/forge.d";
-import { NoCommitsError } from "./worktree-outcome";
+import { NoCommitsError } from "../worktree-outcome";
 import { UncertainEffect } from "../worktree-creation-error";
 import type {
   AdoptionService,

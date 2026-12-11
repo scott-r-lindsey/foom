@@ -1,7 +1,6 @@
-import type { RemoteSavedPlacement } from "../setup/hosts";
-import type { ReviewOptions } from "../../shared/review";
-import type { Handoff } from "../../shared/handoff";
-import type { OrchestrationEntry, WorkspaceTerminal } from "../../shared/workspace";
+import type { ReviewOptions } from "../shared/review";
+import type { Handoff } from "../shared/handoff";
+import type { OrchestrationEntry, WorkspaceTerminal } from "../shared/workspace";
 
 export interface OwnedWorktree {
   path: string;
@@ -65,4 +64,11 @@ export interface StoredSession extends WorkspaceTerminal {
     uncertain?: number;
   };
   parentId?: string;
+}
+
+export interface RemoteSavedPlacement {
+  repository: string;
+  path: string;
+  identity: string;
+  branch: string;
 }

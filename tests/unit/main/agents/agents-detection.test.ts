@@ -1,3 +1,4 @@
+import { ManualMcp } from "../../../../src/main/control/manual-mcp";
 import { ENABLED_AGENTS } from "../../../helpers/enabled-agents";
 import {
   enabledAgentService,
@@ -342,7 +343,12 @@ it.each([{}, { codex: false }])(
 );
 
 it("a launch before explicit configuration runs no provider probes", async () => {
-  const service = new AgentService({ listWorktrees, launchIdentity }, { create }, prepare);
+  const service = new AgentService(
+    () => ManualMcp.listen(),
+    { listWorktrees, launchIdentity },
+    { create },
+    prepare,
+  );
   await service.launch(request);
   expect(
     vi

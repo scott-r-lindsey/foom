@@ -29,11 +29,7 @@
         "setup-offers.ts"
       ],
       "imports": {
-        "control": "value",
-        "evaluator": "value",
-        "setup": "value",
-        "terminals": "value",
-        "workspace": "type"
+        "terminals": "value"
       }
     },
     "config": {
@@ -73,8 +69,7 @@
       "imports": {
         "agents": "value",
         "evaluator": "value",
-        "previews": "value",
-        "workspace": "value"
+        "previews": "value"
       }
     },
     "data": {
@@ -210,11 +205,9 @@
       "publicModules": [
         "inventory-watch.ts",
         "review-worktrees.ts",
-        "session-restore.d.ts",
         "session-store.ts",
         "workspace-ipc.ts",
         "workspace.ts",
-        "worktree-outcome.ts",
         "worktrees.ts"
       ],
       "imports": {

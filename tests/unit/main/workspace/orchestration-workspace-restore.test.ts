@@ -1,4 +1,4 @@
-import type { StoredSession } from "../../../../src/main/workspace/session-restore.d";
+import type { StoredSession } from "../../../../src/main/session-records";
 import { ForgeTracking } from "../../../../src/main/control/forge-tracking";
 import { expect, it, vi } from "vitest";
 import type { WorkspaceDependencies } from "../../../../src/main/workspace/workspace-types";

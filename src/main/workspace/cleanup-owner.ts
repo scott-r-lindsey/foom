@@ -1,5 +1,5 @@
 import { LaunchFailure } from "../../shared/launch-failure";
-import { RemovalError } from "./worktree-outcome";
+import { RemovalError } from "../worktree-outcome";
 import { removalStatus } from "./worktree-operations";
 import type { CheckoutHold, CheckoutHolds } from "./worktree-reservations";
 import { basename } from "node:path";

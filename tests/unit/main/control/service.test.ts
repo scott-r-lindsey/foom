@@ -1,6 +1,6 @@
 import { roleGuidance } from "../../../../src/shared/control-guidance";
 import { launchReasons, launchRefusals } from "../../../../src/shared/launch-failure";
-import { removalReasons } from "../../../../src/main/workspace/worktree-outcome";
+import { removalReasons } from "../../../../src/main/worktree-outcome";
 import { locationId, metadataName } from "../../../../src/main/control/metadata";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";

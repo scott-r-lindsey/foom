@@ -619,7 +619,7 @@ else {
     "invalid_request",
   );
   const { launchReasons, launchRefusals } = require("../../build/shared/launch-failure.js");
-  const { removalReasons } = require("../../build/main/workspace/worktree-outcome.js");
+  const { removalReasons } = require("../../build/main/worktree-outcome.js");
   for (const [code, explanation] of Object.entries({
     ...launchReasons,
     ...launchRefusals,

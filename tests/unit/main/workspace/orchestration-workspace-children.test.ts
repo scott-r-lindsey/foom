@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { NoCommitsError } from "../../../../src/main/workspace/worktree-outcome";
+import { NoCommitsError } from "../../../../src/main/worktree-outcome";
 import { Operations } from "../../../../src/main/control/operations";
 import type { Operation } from "../../../../src/main/control/types";
 import type { WorkspaceConfirmation } from "../../../../src/shared/confirmation";

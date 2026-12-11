@@ -1,3 +1,4 @@
+import type { RemoteSavedPlacement } from "../session-records";
 import { gitSlots, countSpawn } from "../process-spawns";
 import type { HostSetupFailureReason } from "../../shared/registered-hosts.d";
 import { HostObservations } from "../data/host-observations";
@@ -212,13 +213,6 @@ export class HostSetupRefusal extends Error {
 }
 
 /** Main-owned launch provenance. Never supplied by hooks, IPC, or conversation metadata. */
-export interface RemoteSavedPlacement {
-  repository: string;
-  path: string;
-  identity: string;
-  branch: string;
-}
-
 export class Hosts {
   private readonly setupAgents = new Map<string, HostSetupRun>();
   private readonly registrationLifetimes = new Map<string, symbol>();

@@ -1,3 +1,5 @@
+import { ManualMcp } from "../../../../src/main/control/manual-mcp";
+import { evaluateRules } from "../../../../src/main/evaluator/evaluator";
 import { ENABLED_AGENTS } from "../../../helpers/enabled-agents";
 import { agentProvider } from "../../../../src/main/agents/providers/registry";
 import { afterEach, beforeEach, vi } from "vitest";
@@ -56,6 +58,8 @@ beforeEach(() => {
   confirm = vi.fn((_request: WorkspaceConfirmation) => Promise.resolve(true));
   setRole = vi.fn<ControlRuntime["setRole"]>();
   deps = {
+    listenForManual: () => ManualMcp.listen(),
+    evaluateProbe: evaluateRules,
     control: () =>
       Promise.resolve({
         prepare: vi.fn<ControlRuntime["prepare"]>(),

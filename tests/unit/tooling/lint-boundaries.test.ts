@@ -70,15 +70,15 @@ writeFileSync(
   resolve(aliasDirectory, "package.json"),
   JSON.stringify({
     imports: {
-      "#workspace": "./workspace/worktrees.ts",
-      "#internal": "./workspace/worktree-store.ts",
+      "#window": "./window/appearance.ts",
+      "#internal": "./agents/providers/provider.d.ts",
       "#missing-file": "./agents/does-not-exist.ts",
       "#blocked": null,
       "#allowed": "./agents/agents.ts",
-      "#patterns/*": "./workspace/*.ts",
+      "#patterns/*": "./window/*.ts",
       "#agents*agents": "./agents/agents.ts",
       "#two*stars*": "./agents/agents.ts",
-      "#conditional": { import: "./agents/agents.ts", require: "./workspace/worktrees.ts" },
+      "#conditional": { import: "./agents/agents.ts", require: "./window/appearance.ts" },
     },
   }),
   { flag: "wx" },
@@ -86,7 +86,7 @@ writeFileSync(
 afterAll(() => {
   rmSync(resolve(aliasDirectory, "package.json"));
 });
-const aliasFile = resolve(aliasDirectory, "agents/example.ts");
+const aliasFile = resolve(aliasDirectory, "config/example.ts");
 
 const areaValid: [string, string][] = [
   ["main/data-import/example.ts", 'import { ProfileDatabase } from "../data/sqlite/database";'],
@@ -102,11 +102,11 @@ const areaValid: [string, string][] = [
   ["main/workspace/example.ts", "import(`./internal`);"],
   ["main/workspace/example.ts", "require(`./internal`);"],
   ["main/workspace/example.ts", 'import type { Shell } from "../../shared/workspace";'],
-  ["main/agents/example.ts", 'import type { WorktreeService } from "../workspace/worktrees";'],
-  ["main/agents/example.ts", 'import { type WorktreeService } from "../workspace/worktrees.js";'],
-  ["main/agents/example.ts", 'export type { WorktreeService } from "../workspace/worktrees";'],
-  ["main/agents/example.ts", 'export { type WorktreeService } from "../workspace/worktrees";'],
-  ["main/agents/example.ts", 'type Service = import("../workspace/worktrees").WorktreeService;'],
+  ["main/config/example.ts", 'import type { Size } from "../window/appearance";'],
+  ["main/config/example.ts", 'import { type Size } from "../window/appearance.js";'],
+  ["main/config/example.ts", 'export type { Size } from "../window/appearance";'],
+  ["main/config/example.ts", 'export { type Size } from "../window/appearance";'],
+  ["main/config/example.ts", 'type WindowSize = import("../window/appearance").Size;'],
   ["main/wiring/example.ts", 'import { Workspace } from "../workspace/workspace";'],
   ["main/wiring/example.ts", 'import { ThemeLibrary } from "../themes/library";'],
   ["main/main.ts", 'import { runApplication } from "./wiring/application";'],
@@ -137,27 +137,28 @@ const areaInvalid: [string, string, string][] = [
   ["main/data-import/example.ts", 'import "../data/view-registry";', "entry"],
   ["main/data-import/example.ts", 'import "../terminals/terminal-ipc";', "edge"],
   ["main/wiring/example.ts", 'import "../data-import/legacy-batch";', "entry"],
-  ["main/agents/example.ts", "import(`../workspace/worktrees`);", "types"],
-  ["main/agents/example.ts", "require(`../workspace/worktrees`);", "types"],
-  ["main/agents/example.ts", "import(`../workspace/${name}`);", "unresolved"],
-  ["main/agents/example.ts", "require(`../workspace/${name}`);", "unresolved"],
-  ["main/agents/example.ts", "import(path);", "unresolved"],
+  ["main/config/example.ts", "import(`../window/appearance`);", "types"],
+  ["main/config/example.ts", "require(`../window/appearance`);", "types"],
+  ["main/config/example.ts", "import(`../window/${name}`);", "unresolved"],
+  ["main/config/example.ts", "require(`../window/${name}`);", "unresolved"],
+  ["main/config/example.ts", "import(path);", "unresolved"],
   ...["cts", "mts", "js", "cjs", "mjs"].flatMap<[string, string, string]>((extension) => [
-    [`main/agents/new-file.${extension}`, 'import("../workspace/worktrees");', "types"],
+    [`main/config/new-file.${extension}`, 'import("../window/appearance");', "types"],
     [`renderer/new-area/new-file.${extension}`, "const local = 1; void local;", "unknown"],
   ]),
   ["main/terminals/example.ts", 'import type { Workspace } from "../workspace/workspace";', "edge"],
-  ["main/agents/example.ts", 'import { WorktreeService } from "../workspace/worktrees";', "types"],
   [
     "main/agents/example.ts",
-    'import { type WorktreeService, runtime } from "../workspace/worktrees";',
-    "types",
+    'import type { WorktreeService } from "../workspace/worktrees";',
+    "edge",
   ],
-  ["main/agents/example.ts", 'import "../workspace/worktrees";', "types"],
-  ["main/agents/example.ts", 'export * from "../workspace/worktrees";', "types"],
-  ["main/agents/example.ts", 'import("../workspace/worktrees");', "types"],
-  ["main/agents/example.ts", 'require("../workspace/worktrees");', "types"],
-  ["main/agents/example.ts", 'import service = require("../workspace/worktrees");', "types"],
+  ["main/config/example.ts", 'import { Size } from "../window/appearance";', "types"],
+  ["main/config/example.ts", 'import { type Size, runtime } from "../window/appearance";', "types"],
+  ["main/config/example.ts", 'import "../window/appearance";', "types"],
+  ["main/config/example.ts", 'export * from "../window/appearance";', "types"],
+  ["main/config/example.ts", 'import("../window/appearance");', "types"],
+  ["main/config/example.ts", 'require("../window/appearance");', "types"],
+  ["main/config/example.ts", 'import service = require("../window/appearance");', "types"],
   ["main/workspace/example.ts", 'import { helper } from "../agents/command-path";', "entry"],
   ["main/wiring/example.ts", 'import { helper } from "../workspace/internal";', "entry"],
   [
@@ -179,14 +180,14 @@ const areaInvalid: [string, string, string][] = [
 ];
 
 const aliasInvalid: [string, string][] = [
-  ['import("#workspace");', "types"],
-  ['import type { WorktreeService } from "#internal";', "entry"],
+  ['import("#window");', "types"],
+  ['import type { AgentProvider } from "#internal";', "entry"],
   ['export * from "#missing";', "unresolved"],
   ['import "#missing-file";', "unresolved"],
   ['import "#blocked";', "unresolved"],
   ['import "#agents";', "unresolved"],
   ['import "#twostars";', "unresolved"],
-  ['require("#patterns/worktrees");', "types"],
+  ['require("#patterns/appearance");', "types"],
   ['import("#conditional");', "types"],
 ];
 
@@ -195,7 +196,7 @@ new RuleTester().run("area-boundaries", areaBoundaries, {
     .map(([file, code]) => ({ filename: resolve("src", file), code }))
     .concat([
       { filename: aliasFile, code: 'import "#allowed";' },
-      { filename: aliasFile, code: 'import type { WorktreeService } from "#workspace";' },
+      { filename: aliasFile, code: 'import type { Size } from "#window";' },
     ]),
   invalid: areaInvalid
     .map(([file, code, messageId]) => ({
@@ -224,30 +225,16 @@ test("area policy accepts removals and narrowing without changing the historical
   expect(validateAreaPolicy(areaPolicy)).toEqual([]);
 });
 
-test("renderer area imports have no reciprocal pairs", () => {
-  const renderer = areaPolicy["renderer"];
-  assert.ok(renderer);
-  const areas = Object.entries(renderer);
-  for (const [name, area] of areas) {
-    for (const [target, dependency] of areas) {
-      if (Object.hasOwn(area.imports, target)) {
-        expect(Object.hasOwn(dependency.imports, name), `${name} ↔ ${target}`).toBe(false);
-      }
+test.each(["main", "renderer"])("%s area imports have no reciprocal pairs", (process) => {
+  const policy = areaPolicy[process];
+  assert.ok(policy);
+  for (const [name, area] of Object.entries(policy)) {
+    for (const target of Object.keys(area.imports)) {
+      const dependency = policy[target];
+      assert.ok(dependency);
+      expect(Object.hasOwn(dependency.imports, name), `${name} ↔ ${target}`).toBe(false);
     }
   }
-});
-
-test.each([
-  ["config", "control"],
-  ["control", "previews"],
-  ["control", "setup"],
-  ["setup", "workspace"],
-])("main areas %s and %s have no reciprocal edge", (from, to) => {
-  const main = areaPolicy["main"];
-  const source = main?.[from];
-  const target = main?.[to];
-  assert.ok(source && target);
-  expect(Object.hasOwn(source.imports, to) && Object.hasOwn(target.imports, from)).toBe(false);
 });
 
 test("area policy rejects a new public module, area and process", () => {

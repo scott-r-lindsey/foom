@@ -61,19 +61,15 @@ manifest contract, inherited environment scrubber, repository path validator
 and uncertain checkout-creation error live at the main root. Preview placement
 uses the shared IPC type.
 
+Control, evaluator, setup and workspace consume agent APIs, and workspace
+consumes control APIs. Wiring supplies the manual MCP listener and the probe
+classifier as launch capabilities. Launch environment layering, control launch
+attachments, private session records and checkout outcomes live at the main root.
+
 ### Area boundary follow-ups
 
-The renderer has no reciprocal pairs left. The active policy still records
-five reciprocal pairs in main:
-
-- `agents` ↔ `control`
-- `agents` ↔ `evaluator`
-- `agents` ↔ `setup`
-- `agents` ↔ `workspace`
-- `control` ↔ `workspace`
-
-Removing these main pairs and giving each area a single public entry are
-follow-ups after their runtime dependencies are disentangled.
+The active main and renderer policies have no reciprocal pairs. Single public
+entry points are a follow-up.
 File-level `import/no-cycle` remains disabled here: the exploratory full-repo run
 found existing cycles in the legacy forge test helpers and macOS signing scripts.
 Those cycles and further cycle-rule rollout are separate follow-ups, without
@@ -112,7 +108,8 @@ a generic process route alone does not identify feature policy.
 | `src/main/setup/settings.ts`, `src/main/setup/environment.ts`, `src/main/workspace/session-store.ts`, `src/main/workspace/worktree-store.ts`, `src/main/control/store.ts`, `src/main/config/service.ts`, `src/renderer/board/live-board-source.ts` | Existing persistence and main-owned data projections; phased SQLite/Drizzle and subscribed-query transition | [Data ownership](areas/data.md) |
 | `src/renderer/error-presentation.tsx`, `src/shared/application-error.d.ts`, `src/shared/application-errors.ts` | Fixed coded failures, action dialogs, focus restoration and operation-scoped background marks | [Errors](areas/errors.md), [behavior](behavior/errors.md) |
 | `src/shared/stdio-errors.ts`, `src/main/main.ts`, `src/main/wiring/`, `src/main/profile.ts`, `src/main/installer.ts` | Entry delegates to `application.ts` (startup/security/quit), `window.ts` (per-board composition), `workspace.ts` (app-wide services); live bindings in `application-wiring.d.ts` | [Boundaries](areas/boundaries.md), [profiles](areas/application.md) |
-| `src/main/inherited-environment.ts` | Scrubs the inherited environment used by agent, shell and forge launches | [Launch environment](areas/agent-launch.md#launch-environment-215), [forge](areas/forge.md) |
+| `src/main/inherited-environment.ts`, `src/main/launch-environment.ts` | Scrubs inherited environment and applies validated launch layers | [Launch environment](areas/agent-launch.md#launch-environment-215), [forge](areas/forge.md) |
+| `src/main/control-launch.d.ts` | Main-only MCP attachment and control launch contracts | [Control foundation](areas/control.md), [MCP](areas/mcp.md), [launch](areas/agent-launch.md) |
 | `src/main/loaded-forge-manifest.d.ts` | Validated forge manifest contract for config loading and forge execution | [Config](areas/config.md), [forge](areas/forge.md) |
 | `src/main/repository-path.ts`, `src/main/worktree-creation-error.ts` | Normalized absolute path validation and the shared error for uncertain checkout creation | [Worktrees](areas/worktrees.md), [hosts](areas/hosts.md), [orchestration](areas/orchestration.md) |
 | `src/main/updates.ts`, `src/main/update-http.ts`, `src/main/update-activity.ts`, `src/main/update-launch.ts`, `src/main/update-package.ts`, `src/renderer/board/update-notices.tsx` | App-owned update checks, fixed channel notices, native quit-time installation and anonymous metadata GETs | [Application](areas/application.md#updates-603), [settings](areas/settings.md), [privacy](areas/privacy.md#update-requests-603), [update policy](product.md#updates-603) |
@@ -125,8 +122,8 @@ a generic process route alone does not identify feature policy.
 | `src/main/workspace/sidebar-commands.ts` | Sidebar inventory/dispatch, checkout creation/removal, config sessions and probe credentials | [Worktrees](areas/worktrees.md), [config](areas/config.md), [probes](areas/probes.md), [sidebar behavior](behavior/sidebar.md) |
 | `src/main/workspace/orchestration-commands.ts`, `src/main/workspace/workspace-orchestration-host.ts` | Role changes, child worktree/agent launches, terminal execution events and ordered evaluation | [Orchestration](areas/orchestration.md), [execution](areas/execution.md), [evaluator](areas/evaluator.md) |
 | `src/main/workspace/workspace-capabilities.d.ts`, `src/main/workspace/workspace-types.d.ts` | Independent capability contracts per feature; dependencies and feature method signatures | [Launch/composition](areas/agent-launch.md), [boundaries](areas/boundaries.md) |
-| `src/main/workspace/worktrees.ts`, `src/main/workspace/worktree-store.ts`, `src/main/workspace/worktree-removal-retry.ts`, `src/main/workspace/worktree-identity.ts`, `src/main/workspace/worktree-fetch-state.ts`, `src/main/workspace/worktree-panel-facts.ts`, `src/main/workspace/worktree-merge-policy.ts`, `src/main/workspace/worktree-branch-cleanup.ts`, `src/main/workspace/merge-proof.ts`, `src/main/workspace/worktree-state.d.ts`, `src/main/workspace/fetch-default.ts`, `src/main/workspace/cleanup-owner.ts`, `src/main/workspace/cleanup-run.ts`, `src/main/workspace/inventory-watch.ts`, `src/main/workspace/worktree-operations.ts`, `src/main/workspace/worktree-reservations.ts`, `src/main/workspace/worktree-features.d.ts`, `src/main/workspace/worktree-outcome.ts`, `src/main/workspace/review-worktrees.ts` | Git membership/identity, repository persistence, fetches, merged cleanup and local inventory watching | [Worktrees](areas/worktrees.md), [board inventory](areas/board.md), [behavior](behavior/worktrees.md) |
-| `src/main/workspace/session-owner.ts`, `src/main/workspace/session-store.ts`, `src/main/workspace/session-restore.ts`, `src/main/workspace/session-lifecycle.ts`, `src/main/workspace/home-shell.ts`, `src/main/workspace/session-restore.d.ts`, `src/main/workspace/remote-session-restore.ts` | Session records, restore/restart/quit freeze, exit phases/releases, home launch; owners receive narrow dependencies, never the facade/coordinator | [Sessions](areas/sessions.md), [panels/home](areas/panels.md), [behavior](behavior/sidebar.md) |
+| `src/main/workspace/worktrees.ts`, `src/main/workspace/worktree-store.ts`, `src/main/workspace/worktree-removal-retry.ts`, `src/main/workspace/worktree-identity.ts`, `src/main/workspace/worktree-fetch-state.ts`, `src/main/workspace/worktree-panel-facts.ts`, `src/main/workspace/worktree-merge-policy.ts`, `src/main/workspace/worktree-branch-cleanup.ts`, `src/main/workspace/merge-proof.ts`, `src/main/workspace/worktree-state.d.ts`, `src/main/workspace/fetch-default.ts`, `src/main/workspace/cleanup-owner.ts`, `src/main/workspace/cleanup-run.ts`, `src/main/workspace/inventory-watch.ts`, `src/main/workspace/worktree-operations.ts`, `src/main/workspace/worktree-reservations.ts`, `src/main/workspace/worktree-features.d.ts`, `src/main/worktree-outcome.ts`, `src/main/workspace/review-worktrees.ts` | Git membership/identity, repository persistence, fetches, merged cleanup and local inventory watching | [Worktrees](areas/worktrees.md), [board inventory](areas/board.md), [behavior](behavior/worktrees.md) |
+| `src/main/workspace/session-owner.ts`, `src/main/workspace/session-store.ts`, `src/main/workspace/session-restore.ts`, `src/main/workspace/session-lifecycle.ts`, `src/main/workspace/home-shell.ts`, `src/main/session-records.d.ts`, `src/main/workspace/remote-session-restore.ts` | Session records, restore/restart/quit freeze, exit phases/releases, home launch; owners receive narrow dependencies, never the facade/coordinator | [Sessions](areas/sessions.md), [panels/home](areas/panels.md), [behavior](behavior/sidebar.md) |
 | `src/main/workspace/execution-owner.ts`, `src/main/agents/execution.ts`, `src/main/workspace/waiting-state.ts` | Invocation execution, evidence, evaluation generations, feedback and dismissal; `waiting-state.ts` projects child waiting | [Execution](areas/execution.md), [evaluator](areas/evaluator.md), [attention behavior](behavior/attention.md) |
 | `src/main/evaluator/` | Pure local classification, bounded agent rules, tail redaction and verdict log | [Evaluator](areas/evaluator.md), [privacy](areas/privacy.md), [attention behavior](behavior/attention.md) |
 | `src/main/process-spawns.ts` | Main-process Git and forge admission and opt-in spawn counters | [Worktrees](areas/worktrees.md), [forge](areas/forge.md), [launch](areas/agent-launch.md) |

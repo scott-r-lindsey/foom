@@ -1,7 +1,7 @@
 import { ControlError } from "../../shared/control-validation";
 import { LaunchFailure } from "../../shared/launch-failure";
 import type { ReviewOptions, ReviewReason, ReviewState, ReviewVerdict } from "../../shared/review";
-import type { AcceptedReview } from "../workspace/session-restore.d";
+import type { AcceptedReview } from "../session-records";
 import type { ReviewLoop, ReviewLoopHost, ReviewSnapshot } from "./review-loops.d";
 import type { PullRequest } from "./forge.d";
 import { ATTENTION_STALL_MS } from "./attention-events";

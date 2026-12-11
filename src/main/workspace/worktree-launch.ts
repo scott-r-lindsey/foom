@@ -27,7 +27,7 @@ import { PluginSetup } from "../agents/plugin-setup";
 import { stagePlugin } from "../agents/plugin-staging";
 import { observerHealth } from "../agents/providers/installed-observers";
 import { agentProvider, knownAgentId, providerRevision } from "../agents/providers/registry";
-import { buildLaunchEnvironment } from "../setup/environment";
+import { buildLaunchEnvironment } from "../launch-environment";
 import { inheritedEnvironment } from "../inherited-environment";
 import type { AgentSetupContext, WorktreeLaunchContext } from "./workspace-capabilities";
 import type { WorkspaceMethods } from "./workspace-types";

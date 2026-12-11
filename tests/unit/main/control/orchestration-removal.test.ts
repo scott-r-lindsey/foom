@@ -1,4 +1,4 @@
-import { RemovalError, removalReasons } from "../../../../src/main/workspace/worktree-outcome";
+import { RemovalError, removalReasons } from "../../../../src/main/worktree-outcome";
 import { ApplicationError } from "../../../../src/shared/application-errors";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";

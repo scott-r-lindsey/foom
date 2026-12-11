@@ -5,6 +5,7 @@ import { access, stat } from "node:fs/promises";
 import type * as Os from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, vi } from "vitest";
+import { ManualMcp } from "../../../../src/main/control/manual-mcp";
 import { AgentService, invalidateLoginPath } from "../../../../src/main/agents/agents";
 import {
   agentProviders,
@@ -86,11 +87,12 @@ export const request: AgentLaunch = {
   rows: 24,
 };
 
+type AgentServiceLaunchArguments =
+  ConstructorParameters<typeof AgentService> extends [unknown, ...infer Args] ? Args : never;
+
 /** Tests opt into the providers whose fixture CLIs they exercise. */
-export function enabledAgentService(
-  ...args: ConstructorParameters<typeof AgentService>
-): AgentService {
-  const service = new AgentService(...args);
+export function enabledAgentService(...args: AgentServiceLaunchArguments): AgentService {
+  const service = new AgentService(() => ManualMcp.listen(), ...args);
   service.setEnabled(Object.fromEntries(agentProviders().map(({ id }) => [id, true])));
   return service;
 }
