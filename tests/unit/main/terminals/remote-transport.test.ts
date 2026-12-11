@@ -917,14 +917,9 @@ test.each(["legacy", "current"] as const)(
     const launch = child.messages.find((value) => record(value) && value["type"] === "agent-open");
     if (!record(launch) || !record(launch["spec"])) throw new Error("Missing remote launch");
     expect(launch["context"]).toEqual(context);
-    const { prompt, ...sent } = launch["spec"];
-    if (reviewer === "legacy") {
-      delete spec.reviewer;
-      expect(prompt).toContain("shared host validation schedule or wrapper");
-      expect(sent).toEqual(spec);
-    } else {
-      expect(launch["spec"]).toEqual(spec);
-    }
+    if (reviewer === "legacy") delete spec.reviewer;
+    expect(launch["spec"]).toEqual(spec);
+    expect(launch["spec"]).not.toHaveProperty("prompt");
   },
 );
 

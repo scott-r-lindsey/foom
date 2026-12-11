@@ -205,7 +205,7 @@ func suspendForegroundJob(tty *os.File, commandGroup int) {
 	_ = syscall.Kill(-commandGroup, syscall.SIGCONT)
 }
 
-func runCommand(args []string, stopping <-chan os.Signal) (int, error) {
+func runCommand(args []string, lock *os.File, stopping <-chan os.Signal) (int, error) {
 	path, err := exec.LookPath(args[0])
 	if err != nil {
 		return 1, err
@@ -214,7 +214,9 @@ func runCommand(args []string, stopping <-chan os.Signal) (int, error) {
 		return 1, err
 	}
 	attributes := &os.ProcAttr{
-		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
+		// Inherited copies keep the flock alive if the wrapper is killed.
+		// The group waiter still covers members that close their copy.
+		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr, lock},
 		Sys:   &syscall.SysProcAttr{Setpgid: true},
 	}
 	tty := foregroundTerminal()

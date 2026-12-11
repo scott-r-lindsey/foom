@@ -1035,6 +1035,10 @@ same account on the same machine. On Unix the wrapper holds a kernel flock
 in `/tmp/foom-slots-UID` (macOS uses `/private/tmp`). The wrapper holds the
 lock until the command's process group empties, including descendants that
 remain in that group after the leader exits or close inherited descriptors.
+The command also inherits the lock descriptor, so descendants that keep it
+can hold the slot after the wrapper is killed. A descendant that detaches
+with `setsid` leaves the group the wrapper waits on and signals. An inherited
+lock stays active until its last holder closes that descriptor or exits.
 The command group owns the foreground PTY while it runs. Signals addressed
 to the wrapper are forwarded to that group. Windows assigns the command to
 its Job Object at process creation and holds a kernel byte-range lock until
@@ -1059,9 +1063,10 @@ A current `foom-host` embeds the native executable and stages it in the
 private per-launch bin directory already prepended to its child PATH. Older
 daemons gain the wrapper when they are upgraded through the normal idle-host
 upgrade path. The hub observes the daemon's `validationSlots: 1` hello field
-and includes fallback guidance on compatible older launches when it fits the
-existing prompt bounds. Children check for `foom-slot` on their PATH. Until
-it is available, the orchestrator supplies a shared host-local `flock` pool
+and prefixes an existing child prompt on compatible older launches when the
+guidance fits the prompt bounds. For promptless launches, the repository and
+manual describe the fallback. Children check for `foom-slot` on their PATH.
+Until it is available, the orchestrator supplies a shared host-local `flock` pool
 or wrapper across worktrees, or schedules equivalent bounded concurrency
 where `flock` is unavailable. The wrapper runs with the child's existing
 account permissions.

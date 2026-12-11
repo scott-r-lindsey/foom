@@ -135,11 +135,10 @@ export function remoteAgentSpec(value: unknown): value is RemoteAgentSpec {
   );
 }
 export function withLegacyValidationGuidance(spec: RemoteAgentSpec): RemoteAgentSpec {
-  if (spec.orchestratorOrigin || !remoteAgentSpec(spec)) return spec;
+  if (spec.prompt === undefined || spec.orchestratorOrigin || !remoteAgentSpec(spec)) return spec;
   const guidance =
     "This host's daemon has no bundled validation wrapper. Check foom-slot in this session's PATH. If absent, wait for your orchestrator's shared host validation schedule or wrapper.";
-  const prompt = spec.prompt ? `${guidance}\n\n${spec.prompt}` : guidance;
-  const enriched = { ...spec, prompt };
+  const enriched = { ...spec, prompt: `${guidance}\n\n${spec.prompt}` };
   // Preserve the caller's prompt if the extra guidance would exceed the old
   // daemon's wire limits. The same fallback is in the repository and manual.
   return remoteAgentSpec(enriched) ? enriched : spec;

@@ -231,7 +231,7 @@ type jobAccounting struct {
 	pageFaults, total, active, terminated uint32
 }
 
-func runCommand(args []string, stopping <-chan os.Signal) (int, error) {
+func runCommand(args []string, _ *os.File, stopping <-chan os.Signal) (int, error) {
 	executable, err := exec.LookPath(args[0])
 	if err != nil {
 		return 1, err

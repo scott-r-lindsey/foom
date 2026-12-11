@@ -27,7 +27,8 @@ const spec = {
   defaults: [],
   hooks: true,
 };
-test("legacy slot guidance preserves both bounded launch prompts and dispatcher launches", () => {
+test("legacy slot guidance preserves absent and bounded prompts and dispatcher launches", () => {
+  expect(withLegacyValidationGuidance(spec)).toBe(spec);
   expect(withLegacyValidationGuidance({ ...spec, prompt: "Run checks" }).prompt).toMatch(
     /shared host validation schedule or wrapper.\n\nRun checks$/,
   );

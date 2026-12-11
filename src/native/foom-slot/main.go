@@ -132,7 +132,7 @@ func run(args []string, state func() (*os.File, *os.File, error)) (int, error) {
 	if ctx.Err() != nil {
 		return signalCode(<-stopping), nil
 	}
-	return runCommand(args[1:], stopping)
+	return runCommand(args[1:], lock, stopping)
 }
 
 func main() {
