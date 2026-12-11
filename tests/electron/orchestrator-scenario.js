@@ -331,12 +331,21 @@ process.stdout.write("FOOM_AGENT_READY`,
     return { status: response.status, body: await response.json() };
   };
   const call = async (token, method, params = {}) => {
-    if (cliOnly && elevated && token === parent.controlToken && method !== "whoami") {
+    if (
+      cliOnly &&
+      elevated &&
+      token === parent.controlToken &&
+      (method !== "whoami" || phase === "no-commits")
+    ) {
       const args = [method.replaceAll("_", "-")];
       if (phase === "no-commits") args.push("--json");
       if (params.branch) args.push(params.branch);
       if (params.worktreeId) args.push(params.worktreeId);
       if (params.id) args.push(params.id);
+      if (params.errors) args.push("--errors");
+      if (params.includeHosts) args.push("--include-hosts");
+      if (params.section) args.push("--section", params.section);
+      if (params.page !== undefined) args.push("--page", String(params.page));
       if (params.ids) args.push(...params.ids);
       for (const [key, flag] of [
         ["idempotencyKey", "--idempotency-key"],
@@ -608,7 +617,24 @@ process.stdout.write("FOOM_AGENT_READY`,
       handoffMcp("tools/call", { name, arguments: args }, headers);
     const message =
       "This repository has no commits yet. Make an initial commit on the default branch first.";
+    assert.equal("launchReasons" in whoami.body.result, false);
+    assert.equal("removalReasons" in whoami.body.result, false);
+    const state = (await call(parent.controlToken, "session_state", { id: parentId })).body.result;
+    const withHosts = (
+      await call(parent.controlToken, "session_state", { id: parentId, includeHosts: true })
+    ).body.result;
+    assert.equal("hosts" in state, false);
+    assert.ok(withHosts.hosts.some(({ host }) => host === null));
     if (cliOnly) {
+      const catalog = await call(parent.controlToken, "whoami", { errors: true });
+      assert.equal(catalog.body.result.launchReasons["no-commits"], message);
+      const args = { section: "orchestrator-playbook" };
+      const first = (await call(parent.controlToken, "manual", args)).body.result;
+      assert.match(first.text, /\n\n$/u);
+      assert.equal(first.nextPage, 1);
+      const next = (await call(parent.controlToken, "manual", { ...args, page: first.nextPage }))
+        .body.result;
+      assert.equal(next.page, first.nextPage);
       const created = await call(parent.controlToken, "create_worktree", {
         branch: "main",
         idempotencyKey: "empty-create-cli",
@@ -630,15 +656,47 @@ process.stdout.write("FOOM_AGENT_READY`,
       clientInfo: { name: "fixture", version: "1" },
     });
     await handoffMcp("notifications/initialized");
-    assert.equal("no-commits" in whoami.body.result.launchReasons, false);
+    const errors = { errors: true };
+    const legacyCatalog = (await control("whoami", errors)).body.result;
+    assert.equal("no-commits" in legacyCatalog.launchReasons, false);
+    const catalog = (await control("whoami", errors, refusals)).body.result;
+    assert.equal(catalog.launchReasons["no-commits"], message);
+    assert.equal("launchReasons" in (await mcpTool("whoami")).structuredContent, false);
     assert.equal(
-      (await control("whoami", {}, refusals)).body.result.launchReasons["no-commits"],
+      "no-commits" in (await mcpTool("whoami", errors)).structuredContent.launchReasons,
+      false,
+    );
+    assert.equal(
+      (await mcpTool("whoami", errors, refusals)).structuredContent.launchReasons["no-commits"],
       message,
     );
-    assert.equal("no-commits" in (await mcpTool("whoami")).structuredContent.launchReasons, false);
     assert.equal(
-      (await mcpTool("whoami", {}, refusals)).structuredContent.launchReasons["no-commits"],
-      message,
+      "hosts" in (await mcpTool("session_state", { id: parentId })).structuredContent,
+      false,
+    );
+    assert.deepEqual(
+      (await mcpTool("session_state", { id: parentId, includeHosts: true })).structuredContent
+        .hosts,
+      withHosts.hosts,
+    );
+    // The opt-in results restore the baseline fields. The old manual discovery had no CLI label.
+    const baseline = {
+      ...legacyCatalog,
+      tools: legacyCatalog.tools.map((tool) =>
+        tool.name === "manual" ? { name: "manual" } : tool,
+      ),
+    };
+    context.diagnostic(
+      JSON.stringify({
+        whoami: [
+          Buffer.byteLength(JSON.stringify(baseline)),
+          Buffer.byteLength(JSON.stringify(whoami.body.result)),
+        ],
+        session_state: [
+          Buffer.byteLength(JSON.stringify(withHosts)),
+          Buffer.byteLength(JSON.stringify(state)),
+        ],
+      }),
     );
 
     const mcpCreateArgs = { branch: "main", idempotencyKey: "empty-create-mcp" };

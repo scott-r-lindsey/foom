@@ -145,7 +145,10 @@ async function assertManualAgent(page, repository, report, index) {
     result.sections.map((section) => section.id),
     index.map((section) => section.id),
   );
-  assert.equal(result.text, index.find((section) => section.id === "shortcuts").text);
+  assert.equal(
+    result.text,
+    index.find((section) => section.id === "shortcuts").paragraphs.join("\n\n"),
+  );
   assert.match(result.text, /New Window/);
   let terminal;
   await expect

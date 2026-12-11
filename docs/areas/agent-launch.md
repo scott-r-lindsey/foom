@@ -269,7 +269,7 @@ changes. A saved local session resumes locally even when its path now matches a
 remote mapping. Remote rows reattach through profile-scoped recovery after hub restart; closing
 one still reconnects to clean up its remote process and launch assets.
 
-Launch diagnostics use the fixed `launchReasons` codes in
+Launch diagnostics use the fixed `launchReasons` codes available with `whoami({errors: true})` in
 [the control contract](../contracts/control-mutations.md#launch-failure-reasons).
 Main logs one bounded code-only failure line. Remote output, stderr, paths and
 provider text never select or enter a diagnostic message.

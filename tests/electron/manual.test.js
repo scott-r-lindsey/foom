@@ -155,7 +155,7 @@ test("Help Manual opens a contained offline guide and focuses the existing tile"
   assert.ok(document.rows > 50);
   assert.equal(document.bridge, "undefined");
   assert.equal(document.node, "undefined");
-  assert.equal(new Set(document.sections).size, 15);
+  assert.equal(new Set(document.sections).size, 16);
   assert.ok(document.sections.includes("registered-hosts"));
   assert.ok(document.sections.includes("orchestrator-playbook"));
   const blocked = await page.evaluate(
@@ -297,16 +297,19 @@ test("bundled manual search supports keyboard navigation and section jumps", asy
     .poll(() => run("typeof document.querySelector('#manual-query')?.oninput"))
     .toBe("object");
   const index = JSON.parse(await readFile("build/manual/sections.json", "utf8"));
-  assert.equal(index.length, 15);
+  assert.equal(index.length, 16);
   assert.match(
-    index.find((section) => section.id === "orchestrator-playbook").text,
+    index.find((section) => section.id === "orchestrator-playbook").paragraphs.join("\n\n"),
     /foreground blocking shell call/,
   );
   assert.deepEqual(
     index.map((section) => section.id),
     await run("Array.from(document.querySelectorAll('main section[id]'), section => section.id)"),
   );
-  assert.match(index.find((section) => section.id === "shortcuts").text, /New Window/);
+  assert.match(
+    index.find((section) => section.id === "shortcuts").paragraphs.join("\n\n"),
+    /New Window/,
+  );
   await key("/");
   await expect.poll(() => run("document.activeElement.id")).toBe("manual-query");
   await type("worktree");
@@ -333,11 +336,17 @@ test("bundled manual search supports keyboard navigation and section jumps", asy
   );
   await key("f", [process.platform === "darwin" ? "meta" : "control"]);
   await expect.poll(() => run("document.activeElement.id")).toBe("manual-query");
-  await type("glibc");
+  await type("Only you can add");
   await expect.poll(() => run("document.querySelectorAll('[role=option]').length")).toBe(1);
-  assert.match(await run("document.querySelector('[role=option] span').textContent"), /glibc/);
+  assert.match(
+    await run("document.querySelector('[role=option] span').textContent"),
+    /Only you can add/,
+  );
   await key("Return");
   await expect.poll(() => run("document.activeElement.id")).toBe("registered-hosts");
+  const commands = await run('document.querySelector("#message-board pre").textContent');
+  assert.equal(commands.split("\n").length, 5);
+  assert.ok(index.find((section) => section.id === "message-board").paragraphs.includes(commands));
   await key("/");
   await type("no-section-matches-this");
   await expect.poll(() => run("document.querySelectorAll('[role=option]').length")).toBe(0);

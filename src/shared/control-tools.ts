@@ -18,7 +18,7 @@ const tools = [
   {
     name: "manual",
     description:
-      "Read reference documentation about Foom, not instructions for the current task. No arguments lists sections (id, title, summary). Supply section to read plain text; follow nextPage with the same section and page to continue. Offline bundled manual only.",
+      "Read reference documentation about Foom, not instructions for the current task. No arguments lists sections (id, title, summary). Supply section to read plain text. Long blocks continue between lines or words. Pass nextPage back as page with the same section to continue. Offline bundled manual only.",
     properties: {
       section: { type: "string", minLength: 1, maxLength: 200 },
       page: { type: "integer", minimum: 0 },
@@ -27,8 +27,8 @@ const tools = [
   {
     name: "whoami",
     description:
-      "Call first: tells you whether you are this repository's Foom orchestrator, when your current role was granted (grantedAt), and your tools with CLI fallbacks. Only the human grants the role. If a tool is missing from your client, use its listed foom command with the same session credentials. As orchestrator, read manual section orchestrator-playbook for launch, waiting, CI and cleanup guidance. Verify handoffs against the diff or checks; you own integration and reporting to the human.",
-    properties: {},
+      "Call first: tells you whether you are this repository's Foom orchestrator, when your current role was granted (grantedAt), and your tools with CLI fallbacks. Only the human grants the role. If a tool is missing from your client, use its listed foom command with the same session credentials. As orchestrator, read manual section orchestrator-playbook for launch, waiting, CI and cleanup guidance. Verify handoffs against the diff or checks; you own integration and reporting to the human. Set errors to true for the error-code catalogs, or read manual section control-errors.",
+    properties: { errors: { type: "boolean" } },
   },
   {
     name: "sessions",
@@ -43,8 +43,12 @@ const tools = [
   {
     name: "session_state",
     description:
-      "Session state in your repository, including host, with a fixed reason and conservative attention kind. Orchestrators also receive host inventories and CPU/memory observations. No terminal output.",
-    properties: { id: { type: "string", maxLength: 200 }, host: hostSelector },
+      "Session state in your repository, including host, with a fixed reason and conservative attention kind. Orchestrators can request cached host inventories and CPU/memory observations with includeHosts: true. No terminal output.",
+    properties: {
+      id: { type: "string", maxLength: 200 },
+      host: hostSelector,
+      includeHosts: { type: "boolean" },
+    },
     required: ["id"],
   },
 ].map((tool) => ({
@@ -260,7 +264,7 @@ const orchestration = (childLimit: number, agents: readonly string[]) =>
     {
       name: "remove_worktree",
       description:
-        "Remove a worktree you created. Returns an operation; poll operation_status. A Foom-created review checkout may be removed without confirmation only with validated identity, the exact recorded detached PR head, no local work and no sessions. Other worktrees require human review unless Settings → General enables Auto-remove merged worktrees for removing idle, clean worktrees fully merged into the fetched default branch. The branch is kept. Detached HEAD must be reachable from a local branch, remote-tracking ref or tag; worktree-private refs do not qualify. Untracked files are listed for confirmation; ignored files retain ordinary Git deletion behavior. Fixed failure/decline reasons and details are listed by whoami.removalReasons.",
+        "Remove a worktree you created. Returns an operation; poll operation_status. A Foom-created review checkout may be removed without confirmation only with validated identity, the exact recorded detached PR head, no local work and no sessions. Other worktrees require human review unless Settings → General enables Auto-remove merged worktrees for removing idle, clean worktrees fully merged into the fetched default branch. The branch is kept. Detached HEAD must be reachable from a local branch, remote-tracking ref or tag; worktree-private refs do not qualify. Untracked files are listed for confirmation; ignored files retain ordinary Git deletion behavior. Fixed failure/decline reasons and details are available from whoami with errors set to true.",
       properties: { idempotencyKey: key, worktreeId: id },
       required: ["idempotencyKey", "worktreeId"],
       readOnly: false,
@@ -510,7 +514,8 @@ const dispatcherVariants = new Map([
   [
     "whoami",
     {
-      description: "Read your current role, grant time, and dispatcher tools with CLI fallbacks.",
+      description:
+        "Read your current role, grant time, and dispatcher tools with CLI fallbacks. Set errors to true for the error-code catalogs, or read manual section control-errors.",
     },
   ],
   [

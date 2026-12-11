@@ -1,3 +1,4 @@
+import { readOption } from "../../shared/control-read-options";
 import { hostAlias } from "../../shared/registered-hosts";
 import type { ReviewState } from "../../shared/review";
 import type { HandoffMetadata } from "../../shared/handoff";
@@ -58,7 +59,11 @@ export class SessionMetadata {
     method: "sessions" | "session_state",
     params: Record<string, unknown>,
   ): unknown {
-    exact(params, method === "sessions" ? ["cursor", "limit", "host"] : ["id", "host"]);
+    exact(
+      params,
+      method === "sessions" ? ["cursor", "limit", "host"] : ["id", "host", "includeHosts"],
+    );
+    readOption(params, "includeHosts");
     const host = params["host"];
     if (host !== undefined && !hostAlias(host)) throw new ControlError("invalid_request");
     const rows = this.source().filter(

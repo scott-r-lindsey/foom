@@ -1,17 +1,13 @@
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  bundledManual,
-  Manual,
-  MANUAL_PAGE_SIZE,
-  ManualSectionError,
-} from "../../../../src/main/control/manual";
+import { bundledManual, Manual, ManualSectionError } from "../../../../src/main/control/manual";
+import { MANUAL_PAGE_SIZE, manualPages } from "../../../../src/shared/manual-pages";
 import { sectionIndex } from "../../../../src/manual/section-index";
 
 vi.mock("node:fs", async (original) => ({ ...(await original<object>()), readFileSync: vi.fn() }));
 afterEach(() => vi.resetAllMocks());
-const index = [{ id: "start", heading: "Start", text: "Start Foom works offline." }];
+const index = [{ id: "start", heading: "Start", paragraphs: ["Start", "Foom works offline."] }];
 
 it("lists IDs, titles and summaries and reads the section without authority", () => {
   const manual = new Manual(index);
@@ -21,7 +17,7 @@ it("lists IDs, titles and summaries and reads the section without authority", ()
   expect(manual.read({ section: "start" })).toEqual({
     id: "start",
     title: "Start",
-    text: index[0]?.text,
+    text: "Start\n\nFoom works offline.",
     page: 0,
   });
   expect(() => manual.read({ section: "../secret" })).toThrow(ManualSectionError);
@@ -42,6 +38,7 @@ it.each([
   { page: 0 },
   { section: "start", page: null },
   { section: "start", page: -1 },
+  { section: "start", page: -0 },
   { section: "start", page: 0.5 },
   { section: "start", page: "1" },
   { section: "start", page: Number.MAX_SAFE_INTEGER + 1 },
@@ -50,14 +47,21 @@ it.each([
   expect(() => new Manual(index).read(input)).toThrow("invalid_request");
 });
 
-it("caps pages and preserves all Unicode text across page boundaries", () => {
-  const text = "a".repeat(2047) + "🚀".repeat(3000) + "\u0000".repeat(3000);
-  const manual = new Manual([{ id: "long", heading: "Long", text }]);
-  let page = 0;
-  let combined = "";
-  for (;;) {
-    const result = manual.read({ section: "long", page });
-    if (!("text" in result)) throw new Error("Expected section");
+it("returns a whole section when it fits and otherwise continues between paragraphs", () => {
+  const paragraphs = ["Long", "word ".repeat(699) + "🚀", "second ".repeat(500) + "end", "Last."];
+  const manual = new Manual([{ id: "long", heading: "Long", paragraphs }]);
+  const first = manual.read({ section: "long" });
+  if (!("text" in first)) throw new Error("Expected section");
+  expect(first).toMatchObject({ text: paragraphs.slice(0, 2).join("\n\n") + "\n\n", nextPage: 1 });
+  const second = manual.read({ section: "long", page: first.nextPage });
+  if (!("text" in second)) throw new Error("Expected section");
+  expect(second).toEqual({
+    id: "long",
+    title: "Long",
+    text: paragraphs.slice(2).join("\n\n"),
+    page: 1,
+  });
+  for (const result of [first, second]) {
     expect(result.text.length).toBeLessThanOrEqual(MANUAL_PAGE_SIZE);
     const content = JSON.stringify(result);
     expect(
@@ -65,15 +69,71 @@ it("caps pages and preserves all Unicode text across page boundaries", () => {
         JSON.stringify({ content: [{ type: "text", text: content }], structuredContent: result }),
       ),
     ).toBeLessThan(65536);
-    combined += result.text;
-    if (!("nextPage" in result)) break;
-    page = result.nextPage;
   }
-  expect(combined).toBe(text);
-  expect(() => manual.read({ section: "long", page: page + 1 })).toThrow("invalid_request");
+  expect(first.text + second.text).toBe(paragraphs.join("\n\n"));
+  expect(() => manual.read({ section: "long", page: 2 })).toThrow("invalid_request");
   expect(
-    new Manual([{ id: "empty", heading: "Empty", text: "" }]).read({ section: "empty" }),
+    new Manual([{ id: "empty", heading: "Empty", paragraphs: [] }]).read({ section: "empty" }),
   ).toMatchObject({ text: "", page: 0 });
+});
+
+function readPages(manual: Manual, section: string): string[] {
+  const pages: string[] = [];
+  let page: number | undefined = 0;
+  do {
+    const result = manual.read({ section, page });
+    if (!("text" in result)) throw new Error("Expected a manual page");
+    expect(result.page).toBe(page);
+    expect(result.text.length).toBeGreaterThan(0);
+    expect(result.text.length).toBeLessThanOrEqual(MANUAL_PAGE_SIZE);
+    pages.push(result.text);
+    page = result.nextPage;
+  } while (page !== undefined);
+  return pages;
+}
+
+it("paginates a 5000-unit block and keeps short bundled sections available", () => {
+  const block = "word ".repeat(999) + "token";
+  const long = { id: "long", heading: "Long", paragraphs: [block] };
+  vi.mocked(readFileSync).mockReturnValue(JSON.stringify([long, ...index]));
+  const bundled = bundledManual();
+  expect(bundled.read({}).sections?.map(({ id }) => id)).toEqual(["long", "start"]);
+  expect(bundled.read({ section: "start" })).toMatchObject({
+    text: "Start\n\nFoom works offline.",
+  });
+  for (const manual of [bundled, new Manual([long])]) {
+    const pages = readPages(manual, "long");
+    expect(pages).toEqual(["word ".repeat(819), "word ".repeat(180) + "token"]);
+    expect(pages.join("")).toBe(block);
+  }
+});
+
+it("keeps the original line breaks and indentation through preformatted page splits", () => {
+  const lines = "  foom whoami --json\n    foom manual\n".repeat(160);
+  const block = `${lines}    foom <manual>\n  `;
+  const dom = new JSDOM(
+    `<main><section id="pre"><h2>Commands</h2><pre><code>${lines}<em>    foom &lt;manual&gt;</em>\n  </code></pre><p>End.</p></section></main>`,
+  );
+  const sections = sectionIndex(dom.window.document);
+  expect(sections[0]?.paragraphs).toEqual(["Commands", block, "End."]);
+  const pages = readPages(new Manual(sections), "pre");
+  expect(pages.length).toBeGreaterThan(2);
+  expect(pages[1]?.startsWith("  foom")).toBe(true);
+  expect(pages[1]).toMatch(/\n$/u);
+  expect(pages.join("")).toBe(`Commands\n\n${block}\n\nEnd.`);
+  dom.window.close();
+});
+
+it("rejects a token that cannot fit and preserves the longest valid token", () => {
+  const token = "🚀".repeat(MANUAL_PAGE_SIZE / 2);
+  expect(manualPages([token, "end"])).toEqual([token, "\n\nend"]);
+  expect(manualPages([`prefix\n${token}x end`])).toBeUndefined();
+  const manual = new Manual([
+    { id: "invalid", heading: "Invalid", paragraphs: [token + "x"] },
+    ...index,
+  ]);
+  expect(() => manual.read({ section: "invalid" })).toThrow("unavailable");
+  expect(manual.read({ section: "start" })).toMatchObject({ text: "Start\n\nFoom works offline." });
 });
 
 it("uses exactly the search extractor's index and the fixed native bundle path", () => {
@@ -92,7 +152,7 @@ it("uses exactly the search extractor's index and the fixed native bundle path",
   );
   for (const section of sections)
     expect(manual.read({ section: section.id })).toMatchObject({
-      text: section.text,
+      text: section.paragraphs.join("\n\n"),
       title: section.heading,
     });
   document.window.close();
@@ -101,12 +161,13 @@ it("uses exactly the search extractor's index and the fixed native bundle path",
 it.each([
   {},
   Array(101).fill(index[0]),
-  [{ id: 3, heading: "H", text: "T" }],
-  [{ id: "x".repeat(201), heading: "H", text: "T" }],
-  [{ id: "x", heading: 3, text: "T" }],
-  [{ id: "x", heading: "H".repeat(201), text: "T" }],
-  [{ id: "x", heading: "H", text: 3 }],
-  [{ id: "x", heading: "H", text: "T".repeat(1_048_577) }],
+  [{ id: 3, heading: "H", paragraphs: ["T"] }],
+  [{ id: "x".repeat(201), heading: "H", paragraphs: ["T"] }],
+  [{ id: "x", heading: 3, paragraphs: ["T"] }],
+  [{ id: "x", heading: "H".repeat(201), paragraphs: ["T"] }],
+  [{ id: "x", heading: "H", paragraphs: 3 }],
+  [{ id: "x", heading: "H", paragraphs: [8] }],
+  [{ id: "x", heading: "H", paragraphs: Array(257).fill("T".repeat(MANUAL_PAGE_SIZE - 2)) }],
 ])("refuses an invalid bundled index", (index) => {
   vi.mocked(readFileSync).mockReturnValue(JSON.stringify(index));
   expect(bundledManual).toThrow("unavailable");
@@ -115,9 +176,11 @@ it.each([
 it("publishes the complete bundled orchestrator playbook through paginated manual reads", async () => {
   const fs = await vi.importActual<{ readFileSync: typeof readFileSync }>("node:fs");
   const dom = new JSDOM(fs.readFileSync("src/manual/manual.html", "utf8"));
-  expect(dom.window.document.querySelectorAll("main > section")).toHaveLength(15);
+  expect(dom.window.document.querySelectorAll("main > section")).toHaveLength(16);
   expect(dom.window.document.querySelectorAll("section section")).toHaveLength(0);
-  const manual = new Manual(sectionIndex(dom.window.document));
+  const sections = sectionIndex(dom.window.document);
+  vi.mocked(readFileSync).mockReturnValue(JSON.stringify(sections));
+  const manual = bundledManual();
   expect(manual.read({}).sections).toContainEqual(
     expect.objectContaining({ id: "orchestrator-playbook", title: "Orchestrator playbook" }),
   );
@@ -131,6 +194,9 @@ it("publishes the complete bundled orchestrator playbook through paginated manua
     page = result.nextPage;
   }
   expect(page).toBeGreaterThan(0);
+  expect(text).toBe(
+    sections.find(({ id }) => id === "orchestrator-playbook")?.paragraphs.join("\n\n"),
+  );
   for (const phrase of [
     'wait_for({mode: "attention", timeoutMs: 25000})',
     "follows all your children and reviewers",

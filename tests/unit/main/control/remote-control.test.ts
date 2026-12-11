@@ -19,7 +19,8 @@ vi.mock("../../../../src/main/control/manual", async (original) => {
   const actual = await original<typeof ManualModule>();
   return {
     ...actual,
-    bundledManual: () => new actual.Manual([{ id: "intro", heading: "Intro", text: manual.text }]),
+    bundledManual: () =>
+      new actual.Manual([{ id: "intro", heading: "Intro", paragraphs: [manual.text] }]),
   };
 });
 function fixture() {

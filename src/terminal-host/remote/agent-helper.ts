@@ -1,5 +1,6 @@
 import { isDetailedLaunchRefusal, isLaunchRefusal } from "../../shared/launch-failure";
 import { controlErrorBody, formatControlError } from "../../shared/control-errors";
+import { manualFlags, sessionStateFlags } from "../../shared/control-read-flags";
 import { CHILD_GUIDANCE } from "../../shared/control-guidance";
 import type { Readable } from "node:stream";
 import { negotiateMcpVersion } from "../../shared/mcp-protocol";
@@ -118,12 +119,13 @@ export async function remoteCli(
     args[0] === "help" ||
     (args.length === 2 &&
       args[1] === "--help" &&
-      ["whoami", "manual", "handoff", "wait-for"].includes(args[0] ?? ""))
+      ["whoami", "manual", "handoff", "wait-for", "session-state"].includes(args[0] ?? ""))
   )
     return {
       usage: [
-        "foom whoami --json",
+        "foom whoami [--errors] --json (--errors for remote orchestrators)",
         "foom manual [--section ID] [--page N] --json",
+        "foom session-state ID [--host HOST] [--include-hosts] --json (remote orchestrators)",
         "foom handoff --status done|blocked|failed --summary-file FILE|- [--link HTTPS_URL] --idempotency-key KEY [--review JSON] --json",
         "foom wait-for --attention [--cursor CURSOR] [--board-after EVENT] [--timeout SECONDS] --json (remote orchestrators)",
         "foom wait-for --until handoff|attention [--timeout SECONDS] --json (remote orchestrators)",
@@ -131,9 +133,22 @@ export async function remoteCli(
       restriction: REMOTE_PHASE_2_REASON,
     };
   const method = args[0]?.replaceAll("-", "_");
-  if (method === "whoami" && args.slice(1).every((arg) => arg === "--json")) {
-    const result = await endpointRequest("/call", { method, params: {} });
-    return result ? remotePublicResult(result) : controlErrorBody(new ControlError("unavailable"));
+  if (method === "whoami" || method === "manual" || method === "session_state") {
+    const words = args.slice(1).filter((arg) => arg !== "--json");
+    if (args.length > 30 || args.length - words.length > 2)
+      throw new ControlError("invalid_request");
+    if (method === "session_state") {
+      const reply = await orchestratorCall(method, () => sessionStateFlags(words));
+      return record(reply) && "error" in reply ? reply : { result: reply };
+    }
+    let params = {};
+    if (method === "manual") params = manualFlags(words);
+    else if (words.length === 1 && words[0] === "--errors") params = { errors: true };
+    else if (words.length) throw new ControlError("invalid_request");
+    const result = await endpointRequest("/call", { method, params });
+    return result
+      ? remotePublicResult(result, true)
+      : controlErrorBody(new ControlError("unavailable"));
   }
   if (isRemoteWaitCommand(args)) {
     const words = args.slice(1).filter((arg) => arg !== "--json");
@@ -157,8 +172,7 @@ export async function remoteCli(
       return { error: "invalid_request" };
     return orchestratorCall(target, () => JSON.parse(input));
   }
-  if (method !== "handoff" && method !== "manual")
-    return { error: "phase_2_restricted", reason: REMOTE_PHASE_2_REASON };
+  if (method !== "handoff") return { error: "phase_2_restricted", reason: REMOTE_PHASE_2_REASON };
   const params: Record<string, unknown> = {};
   const links: string[] = [];
   let summaryFile: string | undefined;
@@ -168,12 +182,7 @@ export async function remoteCli(
     if (flag === "--json") continue;
     const value = args[++index];
     if (!value) throw new Error("Missing argument");
-    if (method === "manual") {
-      if (flag === "--section" && params["section"] === undefined) params["section"] = value;
-      else if (flag === "--page" && params["page"] === undefined && /^\d+$/u.test(value))
-        params["page"] = Number(value);
-      else throw new Error("Invalid manual argument");
-    } else if (flag === "--summary-file" && summaryFile === undefined) summaryFile = value;
+    if (flag === "--summary-file" && summaryFile === undefined) summaryFile = value;
     else if (flag === "--link") {
       links.push(value);
       params["links"] = links;
@@ -190,26 +199,24 @@ export async function remoteCli(
       params[key] = key === "review" ? (JSON.parse(value) as unknown) : value;
     }
   }
-  if (method === "handoff") {
-    if (!summaryFile) throw new Error("Missing summary");
-    if (summaryFile === "-") params["summary"] = await boundedInput(input, 8192);
-    else {
-      const file = await open(
-        summaryFile,
-        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  if (!summaryFile) throw new Error("Missing summary");
+  if (summaryFile === "-") params["summary"] = await boundedInput(input, 8192);
+  else {
+    const file = await open(
+      summaryFile,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.size > 8192) throw new Error("Invalid summary file");
+      const buffer = Buffer.alloc(8193);
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, null);
+      if (bytesRead > 8192) throw new Error("Summary too large");
+      params["summary"] = new TextDecoder("utf-8", { fatal: true }).decode(
+        buffer.subarray(0, bytesRead),
       );
-      try {
-        const info = await file.stat();
-        if (!info.isFile() || info.size > 8192) throw new Error("Invalid summary file");
-        const buffer = Buffer.alloc(8193);
-        const { bytesRead } = await file.read(buffer, 0, buffer.length, null);
-        if (bytesRead > 8192) throw new Error("Summary too large");
-        params["summary"] = new TextDecoder("utf-8", { fatal: true }).decode(
-          buffer.subarray(0, bytesRead),
-        );
-      } finally {
-        await file.close();
-      }
+    } finally {
+      await file.close();
     }
   }
   const result = await endpointRequest("/call", { method, params });
@@ -330,6 +337,7 @@ export async function remoteMcp(
                       ...tool,
                       description:
                         "Your opaque remote launch alias and restricted child capabilities.",
+                      inputSchema: { ...tool.inputSchema, properties: {} },
                     }
                   : tool,
               ),

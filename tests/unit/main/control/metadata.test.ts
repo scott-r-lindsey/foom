@@ -1,3 +1,5 @@
+import { remoteOrchestratorControl } from "../../../../src/main/control/remote-control";
+import { remotePublicResult } from "../../../../src/shared/remote-agent-protocol";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -331,12 +333,38 @@ it("host filters and metadata keep identical remote paths distinct and attach fl
     hosts: [{ host: "worker" }],
   });
   expect(hosts).toHaveBeenLastCalledWith(true);
-  expect(await call("session_state", { id: "local" })).toMatchObject({
+  hosts.mockClear();
+  const state = await call("session_state", { id: "local" });
+  expect(state).not.toHaveProperty("hosts");
+  expect(await call("session_state", { id: "local", includeHosts: false })).toEqual(state);
+  for (const includeHosts of ["true", 1, null])
+    await expect(call("session_state", { id: "local", includeHosts })).rejects.toThrow(
+      "invalid_request",
+    );
+  expect(hosts).not.toHaveBeenCalled();
+  expect(await call("session_state", { id: "local", includeHosts: true })).toMatchObject({
     host: null,
     placement: { kind: "local" },
     hosts: [{ host: "worker" }],
   });
   expect(hosts).toHaveBeenLastCalledWith(false);
+  const remote = remoteOrchestratorControl(service, () => actor);
+  expect(remotePublicResult(await remote("session_state", { id: "local" }))).toEqual(state);
+  expect(
+    remotePublicResult(await remote("session_state", { id: "local", includeHosts: true })),
+  ).toMatchObject({
+    hosts: [{ host: "worker" }],
+  });
+  const identity = remotePublicResult(await remote("whoami", {}));
+  expect(identity).not.toHaveProperty("launchReasons");
+  const catalog = remotePublicResult(await remote("whoami", { errors: true }));
+  expect(catalog).toMatchObject({
+    role: "orchestrator",
+  });
+  expect(catalog).toHaveProperty("launchReasons.no-commits");
+  expect(catalog).toHaveProperty("removalReasons.not_found");
+  expect(catalog).not.toHaveProperty("terminalId");
+  expect(catalog).not.toHaveProperty("generation");
   await expect(call("session_state", { id: "remote", host: "other" })).rejects.toThrow("not_found");
   await expect(call("sessions", { host: "-evil" })).rejects.toThrow("invalid_request");
   hosts.mockClear();
@@ -346,8 +374,8 @@ it("host filters and metadata keep identical remote paths distinct and attach fl
     await service.call(ordinary, {
       version: 1,
       instanceId: service.instanceId,
-      method: "sessions",
-      params: {},
+      method: "session_state",
+      params: { id: "local", includeHosts: true },
     }),
   ).not.toHaveProperty("hosts");
   expect(hosts).not.toHaveBeenCalled();

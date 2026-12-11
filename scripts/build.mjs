@@ -100,8 +100,24 @@ await bundleBuild({
   outfile: join(root, "build/manual/search.js"),
 });
 const manual = await readFile(join(root, "src/manual/manual.html"), "utf8");
-const completedManual = manual.replace("<!-- SHORTCUTS -->", shortcuts);
-await writeFile(join(root, "build/manual/manual.html"), completedManual);
+const manualDocument = new JSDOM(manual.replace("<!-- SHORTCUTS -->", shortcuts));
+const document = manualDocument.window.document;
+const { launchReasons, launchRefusals } = await import("../build/shared/launch-failure.js");
+const { removalReasons } = await import("../build/main/workspace/worktree-outcome.js");
+for (const [id, catalog] of [
+  ["launch-reasons", { ...launchReasons, ...launchRefusals }],
+  ["removal-reasons", removalReasons],
+]) {
+  const list = document.getElementById(id);
+  if (!list) throw new Error(`Missing manual catalog ${id}`);
+  for (const [code, description] of Object.entries(catalog)) {
+    const term = document.createElement("dt");
+    const explanation = document.createElement("dd");
+    term.textContent = code;
+    explanation.textContent = description;
+    list.append(term, explanation);
+  }
+}
 // Share one extraction definition with the page; future main-process consumers
 // can read this bundled artifact without a DOM or a second list of section IDs.
 const indexModule = join(root, "build/manual-index.cjs");
@@ -113,11 +129,15 @@ await bundleBuild({
   outfile: indexModule,
 });
 const { sectionIndex } = await import("../build/manual-index.cjs");
-const manualDocument = new JSDOM(completedManual);
-await writeFile(
-  join(root, "build/manual/sections.json"),
-  `${JSON.stringify(sectionIndex(manualDocument.window.document))}\n`,
-);
+const { manualPages, MANUAL_PAGE_SIZE } = await import("../build/shared/manual-pages.js");
+const sections = sectionIndex(document);
+for (const { id, paragraphs } of sections)
+  if (!manualPages(paragraphs))
+    throw new Error(
+      `Manual section "${id}" has a token longer than ${MANUAL_PAGE_SIZE} UTF-16 code units. Add a line or word break.`,
+    );
+await writeFile(join(root, "build/manual/manual.html"), manualDocument.serialize());
+await writeFile(join(root, "build/manual/sections.json"), `${JSON.stringify(sections)}\n`);
 manualDocument.window.close();
 await rm(indexModule);
 for (const font of ["geist.ttf", "geist-mono.ttf"]) {

@@ -242,7 +242,7 @@ reported capacity line and upstream render snapshots are in
 
 ### Removal reason codes (#819)
 
-`whoami.removalReasons` lists fixed removal reason codes and their short product
+`whoami({errors: true}).removalReasons` lists fixed removal reason codes and their short product
 details. `operation_status` and duplicate mutation responses include `reason`
 and `detail` for failed/declined removals. No Git stderr or exception text is
 returned. Codes are `not_found`, `not_owned`, `locked`, `prunable`, `main_checkout`,

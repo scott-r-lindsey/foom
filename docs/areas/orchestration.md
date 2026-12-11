@@ -325,8 +325,9 @@ changes again on the host before deletion, keeping the branch. Unavailable remot
 merged-clean proof falls back to review; local auto-removal policy is unchanged.
 A lost removal result is indeterminate. Sidebar checkout labels include the SSH
 host in text. Session metadata retains actual placement and adds `host` (null for
-Local); orchestrator reads also include host resource/agent observations. Host
-filters affect rows, not authority. Remote ownership/reattachment after hub restart
+Local). Orchestrator `sessions` reads include host resource and agent observations.
+Request cached observations in `session_state` with `includeHosts: true` or
+`foom session-state ID --include-hosts`. Host filters narrow the returned rows. Remote ownership/reattachment after hub restart
 follows #757 PR 2. Detached remote review checkouts and developer spike mappings
 retain `remote_review_unsupported`.
 

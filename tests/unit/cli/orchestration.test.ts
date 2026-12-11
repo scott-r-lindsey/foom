@@ -3,6 +3,17 @@ import { command } from "../../../src/cli/commands";
 
 const key = ["--idempotency-key", "retry-1"];
 it.each([
+  [["whoami", "--errors"], "whoami", { errors: true }],
+  [
+    ["manual", "--section", "orchestrator-playbook", "--page", "1"],
+    "manual",
+    { section: "orchestrator-playbook", page: 1 },
+  ],
+  [
+    ["session-state", "child", "--include-hosts", "--host", "worker"],
+    "session_state",
+    { id: "child", host: "worker", includeHosts: true },
+  ],
   [
     ["create-worktree", "feature/test", ...key],
     "create_worktree",
@@ -82,6 +93,10 @@ it.each([
   ["wait-for", "a", "--timeout-ms", "-1"],
   ["wait-for", "a", "--timeout-ms", "01"],
   ["whoami", "--token", "SECRET"],
+  ["whoami", "--errors", "--errors"],
+  ["manual", "--page", "1"],
+  ["manual", "--section", "start", "--page", "01"],
+  ["session-state", "child", "--include-hosts", "--include-hosts"],
   ["unknown"],
 ])("rejects malformed orchestration argv %j", (...args) => {
   expect(() => command(args)).toThrow("invalid_request");

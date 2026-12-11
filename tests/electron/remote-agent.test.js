@@ -206,6 +206,17 @@ process.stdin.on('data', (bytes) => {
     return;
   }
   if (key.includes('1')) {
+    let catalog = '';
+    let page;
+    do {
+      // The catalog needs only the manual command and cursor understood by older helpers.
+      const flags = page === undefined ? [] : ['--page', String(page)];
+      const reply = spawnSync('foom', ['manual', '--section', 'control-errors', ...flags, '--json'], { env, encoding: 'utf8' });
+      if (reply.status !== 0) throw new Error('fixture manual read failed');
+      const result = JSON.parse(reply.stdout);
+      catalog += result.text;
+      page = result.nextPage;
+    } while (page !== undefined);
     const messages = [
       {jsonrpc:'2.0', id:1, method:'initialize', params:{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'fixture',version:'1'}}},
       {jsonrpc:'2.0', method:'notifications/initialized'},
@@ -214,9 +225,12 @@ process.stdin.on('data', (bytes) => {
       {jsonrpc:'2.0', id:4, method:'tools/call', params:{name:'manual',arguments:{}}},
       {jsonrpc:'2.0', id:5, method:'tools/call', params:{name:'open_preview',arguments:{path:'/remote/file'}}},
       {jsonrpc:'2.0', id:6, method:'tools/call', params:{name:'handoff',arguments:{status:'done',summary:'Remote fixture complete',review:{verdict:'clean'},idempotencyKey:'remote-report'}}},
+      {jsonrpc:'2.0', id:7, method:'tools/call', params:{name:'manual',arguments:{section:'orchestrator-playbook'}}},
+      {jsonrpc:'2.0', id:8, method:'tools/call', params:{name:'manual',arguments:{section:'orchestrator-playbook',page:1}}},
+      {jsonrpc:'2.0', id:9, method:'tools/call', params:{name:'manual',arguments:{section:'orchestrator-playbook',page:999}}},
     ];
     const result = spawnSync(env.FOOM_REMOTE_HELPER, ['--mcp'], { env, input: messages.map(value => JSON.stringify(value)).join('\\n') + '\\n', encoding:'utf8' });
-    save(${JSON.stringify(mcpRecord)}, { status:result.status, output:result.stdout });
+    save(${JSON.stringify(mcpRecord)}, { status:result.status, output:result.stdout, catalog });
   }
   if (key.includes('2')) { hook('PermissionRequest'); process.stdout.write('Continue? (y/n)\\r\\n'); }
   if (key.includes('3')) {
@@ -595,6 +609,23 @@ else {
     results.find((value) => value.id === 5).result.structuredContent.error,
     "phase_2_restricted",
   );
+  const firstPage = results.find((value) => value.id === 7).result.structuredContent;
+  assert.equal(firstPage.nextPage, 1);
+  assert.match(firstPage.text, /\n\n$/u);
+  const secondPage = results.find((value) => value.id === 8).result.structuredContent;
+  assert.equal(secondPage.page, firstPage.nextPage);
+  assert.equal(
+    results.find((value) => value.id === 9).result.structuredContent.error,
+    "invalid_request",
+  );
+  const { launchReasons, launchRefusals } = require("../../build/shared/launch-failure.js");
+  const { removalReasons } = require("../../build/main/workspace/worktree-outcome.js");
+  for (const [code, explanation] of Object.entries({
+    ...launchReasons,
+    ...launchRefusals,
+    ...removalReasons,
+  }))
+    assert.ok(mcp.catalog.includes(`${code}\n\n${explanation}`), `Missing manual code ${code}`);
   assert.equal((await call("read_handoff", { id })).summary, "Remote fixture complete");
   await settle("send_keys", { id, keys: ["3"], idempotencyKey: "remote-working" });
   // The fixture has answered its permission prompt; do not race a working hook

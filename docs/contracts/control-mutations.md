@@ -198,7 +198,7 @@ and [CLI flags](console.md).
 
 ### Launch failure reasons
 
-`whoami.launchReasons` publishes these fixed codes and descriptions, alongside
+`whoami({errors: true}).launchReasons` publishes these fixed codes and descriptions, alongside
 `removalReasons`. Failed `origin-auth` operations also include fixed authentication hints in `detail` (HTTPS through gh, deploy key, ssh-agent); these are guidance, not actions Foom performs. Failed launch operations record one of the following; main logs
 one bounded code-only line. No remote text, host output or stderr is returned or
 logged. Ownership/grant refusals retain their existing control error semantics.
@@ -310,12 +310,15 @@ the human can launch or review removal of a validated recovered checkout.
 
 `sessions` and `session_state` accept optional `host` to filter for that remote
 host. Every row includes `host: SSH_ALIAS | null` alongside actual `placement`.
-Orchestrator calls also return `hosts`: observations with `host`, `resources`
+For orchestrators, `sessions` returns `hosts` by default. `session_state`
+returns `hosts` only with `includeHosts: true` in MCP arguments or HTTP params,
+or `foom session-state ID --include-hosts`. The optional field must be a boolean.
+This also applies to registered-host orchestrators. `hosts` contains observations with `host`, `resources`
 (cores, three load averages, memoryTotal and memoryAvailable in bytes) and `agents`
 (id and ready/missing/unable state). Null resources plus a fixed `reason` indicate
 an unavailable host observation. Local uses null for its host. These observations
 inform placement; there is no Foom validation lock or busy classification.
-`session_state` uses cached host observations so reading a session never waits for
+The `session_state` opt-in uses cached host observations so reading a session never waits for
 SSH inventory; `sessions` retains on-demand inventory refresh (#1025).
 
 ### Review continuation and explicit binding (#972)

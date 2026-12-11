@@ -45,13 +45,11 @@ describe("control identity and capability checks", () => {
       repository: locationId(actor.repository),
       worktree: locationId(actor.worktree),
       name: metadataName(basename(actor.worktree)),
-      removalReasons,
-      launchReasons: { ...launchReasons, ...launchRefusals },
       tools: [
         { name: "whoami", cli: "foom whoami" },
         { name: "sessions", cli: "foom sessions" },
         { name: "session_state", cli: "foom session-state" },
-        { name: "manual" },
+        { name: "manual", cli: "foom manual" },
         { name: "open_preview", cli: "foom open-preview" },
         { name: "list_previews", cli: "foom previews" },
         { name: "close_preview", cli: "foom close-preview" },
@@ -68,7 +66,18 @@ describe("control identity and capability checks", () => {
         "operation_status",
       ],
     });
-    expect(JSON.stringify(service.dispatch(actor, request("whoami")))).not.toContain(token);
+    const identity = service.dispatch(actor, request("whoami"));
+    expect(JSON.stringify(identity)).not.toContain(token);
+    expect(service.dispatch(actor, request("whoami", { errors: false }))).toEqual(identity);
+    expect(service.dispatch(actor, request("whoami", { errors: true }))).toEqual({
+      ...object(identity),
+      removalReasons,
+      launchReasons: { ...launchReasons, ...launchRefusals },
+    });
+    for (const errors of ["true", 1, null])
+      expect(() => service.dispatch(actor, request("whoami", { errors }))).toThrow(
+        "invalid_request",
+      );
     expect(() => {
       grant.bind("other");
     }).toThrow("unauthorized");

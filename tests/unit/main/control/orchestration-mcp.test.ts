@@ -528,7 +528,11 @@ it("advertises only current capabilities with CLI fallbacks accepted by the real
         }
       : {}),
   }));
-  const expected = [...cliExpected.slice(0, 3), { name: "manual" }, ...cliExpected.slice(3)];
+  const expected = [
+    ...cliExpected.slice(0, 3),
+    { name: "manual", cli: "foom manual" },
+    ...cliExpected.slice(3),
+  ];
   expect(identity["tools"]).toEqual(expected);
   expect(identity["capabilities"]).toEqual(expected.map((tool) => tool.name));
   service.setRole("parent", "agent");

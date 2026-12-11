@@ -1,3 +1,4 @@
+import { readOption } from "../../shared/control-read-options";
 import { roleGuidance } from "../../shared/control-guidance";
 import { boardPost, boardResolve } from "../../shared/message-board-validation";
 import type { BoardAnswerNotice, MessageBoard } from "./message-board";
@@ -274,26 +275,24 @@ export class ControlService {
       case "manual":
         if (actor.role === "cli") throw new ControlError("forbidden");
         return bundledManual().read(params);
-      case "whoami":
-        exact(params, []);
+      case "whoami": {
+        exact(params, ["errors"]);
+        const errors = readOption(params, "errors");
         return {
           ...actor,
           guidance: roleGuidance(actor),
           repository: locationId(actor.repository),
           worktree: locationId(actor.worktree),
           name: metadataName(basename(actor.worktree)),
-          removalReasons,
-          launchReasons: { ...launchReasons, ...launchRefusals },
+          ...(errors
+            ? { removalReasons, launchReasons: { ...launchReasons, ...launchRefusals } }
+            : {}),
           capabilities: this.capabilities(actor),
           tools: this.capabilities(actor).map((name) => ({
             name,
-            ...(name === "manual"
-              ? {}
-              : {
-                  cli:
-                    (actor.role === "dispatcher" ? dispatcherCli.get(name) : undefined) ??
-                    `foom ${name.startsWith("board_") ? name.replace("board_", "board ") : name === "list_previews" ? "previews" : name.replaceAll("_", "-")}`,
-                }),
+            cli:
+              (actor.role === "dispatcher" ? dispatcherCli.get(name) : undefined) ??
+              `foom ${name.startsWith("board_") ? name.replace("board_", "board ") : name === "list_previews" ? "previews" : name.replaceAll("_", "-")}`,
             ...(name === "wait_for" && actor.role !== "dispatcher"
               ? {
                   attentionWait:
@@ -304,6 +303,7 @@ export class ControlService {
               : {}),
           })),
         };
+      }
       case "sessions":
       case "session_state": {
         const result = this.metadata.read(actor, request["method"], params);
@@ -530,7 +530,9 @@ export class ControlService {
     }
     if (actor.role === "orchestrator" && (method === "sessions" || method === "session_state")) {
       const result = object(this.dispatch(actor, input));
-      const hosts = (await this.orchestration?.hosts?.(method === "sessions")) ?? [];
+      const refresh = method === "sessions";
+      if (!refresh && object(request["params"])["includeHosts"] !== true) return result;
+      const hosts = (await this.orchestration?.hosts?.(refresh)) ?? [];
       this.assertActive(actor);
       return { ...result, hosts };
     }
