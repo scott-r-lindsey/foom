@@ -37,6 +37,7 @@ function fixture(context, { timeout } = {}) {
     "electron-registration-worker.cjs",
     "electron-summary.mjs",
     "validation-fingerprint.mjs",
+    "go-toolchain.mjs",
     "build-inputs.mjs",
     "bundle-build.mjs",
     "node-runtime.mjs",

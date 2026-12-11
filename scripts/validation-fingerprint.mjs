@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   accessSync,
@@ -14,6 +13,7 @@ import {
   statSync,
 } from "node:fs";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
+import { nativeGoEnv } from "./go-toolchain.mjs";
 import { nodeRuntimeLicense } from "./node-runtime.mjs";
 
 const listDirectory = readdirSync;
@@ -172,12 +172,7 @@ export function buildEnvironmentFingerprint() {
   );
   // Tooling fixtures with no native helper do not compile Go.
   if (lstatSync(resolve("src/native/foom-slot/main.go"), { throwIfNoEntry: false })) {
-    const [goRoot, goTools] = execFileSync("go", ["env", "GOROOT", "GOTOOLDIR"], {
-      encoding: "utf8",
-      env: { ...process.env, GOENV: "off", GOTOOLCHAIN: "local" },
-    })
-      .trim()
-      .split(/\r?\n/);
+    const [goRoot, goTools] = nativeGoEnv("GOROOT", "GOTOOLDIR");
     const suffix = process.platform === "win32" ? ".exe" : "";
     const toolchain = [
       join(goRoot, "bin", `go${suffix}`),

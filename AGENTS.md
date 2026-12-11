@@ -23,7 +23,10 @@ Keep that import beside every nested `AGENTS.md`; maintain rules in `AGENTS.md` 
 
 - Check `git status --short --branch` before editing; preserve unrelated changes.
 - Treat `inspiration/` as a read-only reference. Never include it in linting, testing, coverage, or packaged artifacts.
-- Application code belongs in TypeScript under `src/`. Keep main, sandboxed preload, and renderer responsibilities separate.
+- Application code belongs in TypeScript under `src/` except for small native
+  helpers under `src/native/`, which may use Go with the exact toolchain pinned
+  in [the native Go module](src/native/foom-slot/go.mod). Keep main, sandboxed
+  preload, and renderer responsibilities separate.
 - The renderer must not import Electron or Node APIs. Expose small, typed capabilities through the preload bridge. Validate IPC senders and runtime payloads; TypeScript does not validate messages at runtime.
 - Keep context isolation and sandboxing enabled, Node integration disabled, and the asset allowlist and CSP restrictive. Do not use `--no-sandbox` to make tests pass.
 - Put shared declarations in `.d.ts` files; do not add runtime imports to the sandboxed preload without accounting for its restricted module loader.

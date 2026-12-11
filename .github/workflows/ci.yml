@@ -132,6 +132,13 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      # Read the module toolchain pin even if the runner exports GOTOOLCHAIN=local.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        env:
+          GOTOOLCHAIN: auto
+        with:
+          go-version-file: src/native/foom-slot/go.mod
+          cache: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm run format:check
       - run: pnpm run docs:check
@@ -377,6 +384,12 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        env:
+          GOTOOLCHAIN: auto
+        with:
+          go-version-file: src/native/foom-slot/go.mod
+          cache: false
       - run: pnpm install --frozen-lockfile
       - name: Stamp nightly host version identically to the app
         if: >-
@@ -494,6 +507,12 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        env:
+          GOTOOLCHAIN: auto
+        with:
+          go-version-file: src/native/foom-slot/go.mod
+          cache: false
       - run: pnpm install --frozen-lockfile
       - name: Electron cache identity
         id: electron

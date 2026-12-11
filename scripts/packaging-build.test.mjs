@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -62,4 +63,19 @@ test("packaged macOS bundles prevent Squirrel downgrades", () => {
 test("macOS packaging preserves full app identity while supplying numeric Squirrel bundle version", () => {
   const { packagerConfig } = require("../forge.config.js");
   assert.equal(packagerConfig.appVersion, undefined, "infer semver from the source package");
+});
+
+test("the native helper reports its pinned Go version when Go is unavailable", (t) => {
+  const emptyPath = mkdtempSync(join(tmpdir(), "foom-no-go-"));
+  t.after(() => rmSync(emptyPath, { recursive: true, force: true }));
+  const moduleFile = readFileSync(join(root, "src/native/foom-slot/go.mod"), "utf8");
+  const pinned = /^toolchain go(\d+\.\d+\.\d+)$/m.exec(moduleFile)?.[1];
+  assert.ok(pinned);
+  const result = childProcess.spawnSync(process.execPath, [join(root, "scripts/test-slot.mjs")], {
+    cwd: emptyPath,
+    env: { ...process.env, PATH: emptyPath },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes(`foom-slot requires Go ${pinned}.`), result.stderr);
 });
