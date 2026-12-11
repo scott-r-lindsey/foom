@@ -21,7 +21,10 @@ import {
   ReviewChecksPending,
 } from "../../shared/launch-failure";
 import { ControlError } from "../../shared/control-validation";
-import { remoteControlResult } from "../../shared/remote-agent-protocol";
+import {
+  remoteControlResult,
+  withLegacyValidationGuidance,
+} from "../../shared/remote-agent-protocol";
 import { ApplicationError } from "../../shared/application-errors";
 import { EventEmitter } from "node:events";
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -144,6 +147,7 @@ export class RemoteTransport extends EventEmitter {
   private dimensions: Extract<HostRequest, { type: "resize" }> | undefined;
   private theme: Extract<HostRequest, { type: "theme" }> | undefined;
   private cursorSupported = false;
+  private validationSlots = false;
   private cursor: Extract<HostRequest, { type: "cursor" }>["cursor"] | undefined;
   private openingCursor: typeof this.cursor;
   private legacyToken: string | undefined;
@@ -294,7 +298,7 @@ export class RemoteTransport extends EventEmitter {
           request,
           cols: session.spec.cols,
           rows: session.spec.rows,
-          spec: agent,
+          spec: this.validationSlots ? agent : withLegacyValidationGuidance(agent),
           ...metadata,
         }
       : {
@@ -571,6 +575,7 @@ export class RemoteTransport extends EventEmitter {
             this.permissionMetadata = value.inventoryPermissions === 1;
             this.exitTailRecovery = value.exitTailRecovery === 1;
             this.cursorSupported = value.terminalCursor === 1;
+            this.validationSlots = value.validationSlots === 1;
             controlErrorDetails = value.controlErrorDetails === 1;
             controlLaunchRefusals = value.controlLaunchRefusals === 2;
             controlLaunchRefusalReceipts = value.controlLaunchRefusalReceipts === 1;

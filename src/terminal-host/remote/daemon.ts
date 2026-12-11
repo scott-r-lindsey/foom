@@ -30,7 +30,7 @@ import { version } from "../../../package.json";
 import { LaunchFailure } from "../../shared/launch-failure";
 import { record } from "../../shared/remote-agent-protocol";
 import { remoteControlDeadline } from "../../shared/remote-agent-deadline";
-import { prepareRemoteAgent } from "./agent-launch";
+import { hostHasValidationSlot, prepareRemoteAgent } from "./agent-launch";
 import type { RemoteControlResult } from "../../shared/remote-agent";
 import type { HookSignal } from "../../shared/hooks";
 import { accessSync, chmodSync, constants, statSync } from "node:fs";
@@ -498,6 +498,7 @@ export function serveHost(
           originTrust: 1,
           startupTheme: 1,
           terminalCursor: 1,
+          ...(hostHasValidationSlot() ? { validationSlots: 1 } : {}),
         });
         return;
       }

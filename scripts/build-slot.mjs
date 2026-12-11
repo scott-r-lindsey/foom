@@ -33,7 +33,11 @@ export function slotGo(args) {
 export async function buildSlot(directory) {
   recordBuildDirectory(source);
   for (const file of await readdir(source)) {
-    if (file === "GO-LICENSE.txt" || (file.endsWith(".go") && !file.endsWith("_test.go")))
+    if (
+      file === "GO-LICENSE.txt" ||
+      file.endsWith(".s") ||
+      (file.endsWith(".go") && !file.endsWith("_test.go"))
+    )
       recordBuildInput(join(source, file));
   }
   const output = join(directory, process.platform === "win32" ? "foom-slot.exe" : "foom-slot");

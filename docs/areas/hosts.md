@@ -1033,11 +1033,15 @@ deadlines.
 Slots are advisory and shared by Foom profiles and worktrees running as the
 same account on the same machine. On Unix the wrapper holds a kernel flock
 in `/tmp/foom-slots-UID` (macOS uses `/private/tmp`). The wrapper holds the
-lock while the command runs and passes the same open file description to the
-command so descendants can retain it. Windows uses a kernel byte-range lock
-and holds it while the command's Job Object has running processes. The OS
-releases locks when their last holder exits. The private lock directory and
-files must stay in place while commands are running.
+lock until the command's process group empties, including descendants that
+remain in that group after the leader exits or close inherited descriptors.
+The command group owns the foreground PTY while it runs. Signals addressed
+to the wrapper are forwarded to that group. Windows assigns the command to
+its Job Object at process creation and holds a kernel byte-range lock until
+the job has no running processes. The OS releases locks when their holder
+exits. Unix opens settings and locks relative to validated directory
+descriptors. Windows keeps the validated directory and live lock handles
+open without delete sharing.
 
 The default is half the machine's logical CPU count, rounded down with a
 minimum of one. To override it, put one decimal integer from 1 to 1024 in the
@@ -1054,7 +1058,13 @@ Local child launches prepend the app's existing console directory to PATH.
 A current `foom-host` embeds the native executable and stages it in the
 private per-launch bin directory already prepended to its child PATH. Older
 daemons gain the wrapper when they are upgraded through the normal idle-host
-upgrade path. The wrapper runs with the child's existing account permissions.
+upgrade path. The hub observes the daemon's `validationSlots: 1` hello field
+and includes fallback guidance on compatible older launches when it fits the
+existing prompt bounds. Children check for `foom-slot` on their PATH. Until
+it is available, the orchestrator supplies a shared host-local `flock` pool
+or wrapper across worktrees, or schedules equivalent bounded concurrency
+where `flock` is unavailable. The wrapper runs with the child's existing
+account permissions.
 
 ## Accepting a new SSH host key (#1059)
 

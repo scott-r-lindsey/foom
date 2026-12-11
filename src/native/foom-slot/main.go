@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -21,8 +20,8 @@ var goLicense string
 
 const retryInterval = 100 * time.Millisecond
 
-func slotLimit(dir string) (int, error) {
-	file, err := openPrivateFile(filepath.Join(dir, "limit"), false)
+func slotLimit(dir *os.File) (int, error) {
+	file, err := openPrivateFile(dir, "limit", false)
 	if errors.Is(err, os.ErrNotExist) {
 		// NumCPU can reflect process affinity. Use the same machine-wide count
 		// for children even when they have different process affinity.
@@ -47,7 +46,7 @@ func slotLimit(dir string) (int, error) {
 	return limit, nil
 }
 
-func acquire(ctx context.Context, dir string, limit int, waiting func()) (*os.File, error) {
+func acquire(ctx context.Context, dir *os.File, limit int, waiting func()) (*os.File, error) {
 	ticker := time.NewTicker(retryInterval)
 	defer ticker.Stop()
 	announced := false
@@ -56,7 +55,7 @@ func acquire(ctx context.Context, dir string, limit int, waiting func()) (*os.Fi
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			file, err := openPrivateFile(filepath.Join(dir, fmt.Sprintf("slot-%d", index)), true)
+			file, err := openPrivateFile(dir, fmt.Sprintf("slot-%d", index), true)
 			if err != nil {
 				return nil, err
 			}
@@ -81,7 +80,7 @@ func acquire(ctx context.Context, dir string, limit int, waiting func()) (*os.Fi
 	}
 }
 
-func run(args []string, state func() (string, string, error)) (int, error) {
+func run(args []string, state func() (*os.File, *os.File, error)) (int, error) {
 	if len(args) < 2 || args[0] != "--" || args[1] == "" {
 		return 2, errors.New("usage: foom-slot -- <command> [args…]")
 	}
@@ -91,21 +90,34 @@ func run(args []string, state func() (string, string, error)) (int, error) {
 	signal.Notify(signals, stopSignals...)
 	defer signal.Stop(signals)
 	stopping := make(chan os.Signal, 1)
+	finished := make(chan struct{})
+	defer close(finished)
 	go func() {
-		select {
-		case sig := <-signals:
-			stopping <- sig
-			cancel()
-		case <-ctx.Done():
+		for {
+			select {
+			case sig := <-signals:
+				select {
+				case stopping <- sig:
+					cancel()
+				case <-finished:
+					return
+				}
+			case <-finished:
+				return
+			}
 		}
 	}()
 	settingsDir, lockDir, err := state()
 	if err != nil {
 		return 1, err
 	}
+	defer settingsDir.Close()
+	if lockDir != settingsDir {
+		defer lockDir.Close()
+	}
 	limit, err := slotLimit(settingsDir)
 	if err != nil {
-		return 1, fmt.Errorf("invalid slot setting in %q: %w", settingsDir, err)
+		return 1, fmt.Errorf("invalid slot setting in %q: %w", settingsDir.Name(), err)
 	}
 	lock, err := acquire(ctx, lockDir, limit, func() {
 		fmt.Fprintf(os.Stderr, "foom-slot: waiting for one of %d validation slots to run %q\n", limit, args[1])
@@ -120,7 +132,7 @@ func run(args []string, state func() (string, string, error)) (int, error) {
 	if ctx.Err() != nil {
 		return signalCode(<-stopping), nil
 	}
-	return runCommand(args[1:], lock, stopping)
+	return runCommand(args[1:], stopping)
 }
 
 func main() {

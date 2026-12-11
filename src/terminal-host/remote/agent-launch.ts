@@ -1,4 +1,4 @@
-import { getAsset, isSea } from "node:sea";
+import { getAsset, getAssetKeys, isSea } from "node:sea";
 import { VALIDATION_SLOT_GUIDANCE } from "../../shared/control-guidance";
 import {
   applyPermissionArguments,
@@ -96,6 +96,10 @@ export function remoteMcpFile(content: string, helper: string, name: string): st
   };
   return JSON.stringify(value);
 }
+export function hostHasValidationSlot(): boolean {
+  return isSea() && getAssetKeys().includes("foom-slot");
+}
+
 export async function prepareRemoteAgent(
   request: RemoteAgentSpec,
   shell: string,
@@ -264,7 +268,7 @@ export async function prepareRemoteAgent(
       mode: 0o700,
       flag: "wx",
     });
-    if (isSea())
+    if (hostHasValidationSlot())
       await writeFile(join(bin, "foom-slot"), Buffer.from(getAsset("foom-slot")), {
         mode: 0o700,
         flag: "wx",

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -27,7 +28,9 @@ var (
 	createJob               = kernel32.NewProc("CreateJobObjectW")
 	setJob                  = kernel32.NewProc("SetInformationJobObject")
 	queryJob                = kernel32.NewProc("QueryInformationJobObject")
-	assignJob               = kernel32.NewProc("AssignProcessToJobObject")
+	initializeAttributes    = kernel32.NewProc("InitializeProcThreadAttributeList")
+	updateAttribute         = kernel32.NewProc("UpdateProcThreadAttribute")
+	deleteAttributes        = kernel32.NewProc("DeleteProcThreadAttributeList")
 	terminateJob            = kernel32.NewProc("TerminateJobObject")
 	resumeThread            = kernel32.NewProc("ResumeThread")
 	getKnownFolder          = shell32.NewProc("SHGetKnownFolderPath")
@@ -44,7 +47,7 @@ const (
 	backupSemantics  = 0x02000000
 	readControl      = 0x00020000
 	reparsePoint     = 0x400
-	shareAll         = syscall.FILE_SHARE_READ | syscall.FILE_SHARE_WRITE | syscall.FILE_SHARE_DELETE
+	sharePrivate     = syscall.FILE_SHARE_READ | syscall.FILE_SHARE_WRITE
 )
 
 func machineCores() int {
@@ -55,14 +58,14 @@ func machineCores() int {
 	return fallbackCores()
 }
 
-func slotDirectories() (string, string, error) {
+func slotDirectories() (*os.File, *os.File, error) {
 	// FOLDERID_LocalAppData, independent of launch environment and profile.
 	folder := syscall.GUID{Data1: 0xf1b32785, Data2: 0x6fba, Data3: 0x4fcf,
 		Data4: [8]byte{0x9d, 0x55, 0x7b, 0x8e, 0x7f, 0x15, 0x70, 0x91}}
 	var path *uint16
 	result, _, _ := getKnownFolder.Call(uintptr(unsafe.Pointer(&folder)), 0, 0, uintptr(unsafe.Pointer(&path)))
 	if result != 0 || path == nil {
-		return "", "", fmt.Errorf("cannot locate Local AppData (HRESULT %#x)", result)
+		return nil, nil, fmt.Errorf("cannot locate Local AppData (HRESULT %#x)", result)
 	}
 	defer freeKnownFolder.Call(uintptr(unsafe.Pointer(path)))
 	length := 0
@@ -70,7 +73,8 @@ func slotDirectories() (string, string, error) {
 		length++
 	}
 	dir := filepath.Join(syscall.UTF16ToString(unsafe.Slice(path, length)), "FoomSlots")
-	return dir, dir, privateDirectory(dir)
+	handle, err := privateDirectory(dir)
+	return handle, handle, err
 }
 
 type aclHeader struct {
@@ -95,57 +99,62 @@ func aclBytes(acl *aclHeader) []byte {
 	return unsafe.Slice((*byte)(unsafe.Pointer(acl)), acl.size)
 }
 
-func privateDirectory(path string) error {
+func privateDirectory(path string) (*os.File, error) {
 	token, err := syscall.OpenCurrentProcessToken()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer token.Close()
 	user, err := token.GetTokenUser()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	sid, err := user.User.Sid.String()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	sddl, err := syscall.UTF16PtrFromString("O:" + sid + "D:P(A;OICI;FA;;;" + sid + ")")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var expected uintptr
 	ok, _, callErr := convertSD.Call(uintptr(unsafe.Pointer(sddl)), 1, uintptr(unsafe.Pointer(&expected)), 0)
 	if ok == 0 {
-		return callErr
+		return nil, callErr
 	}
 	defer syscall.LocalFree(syscall.Handle(expected))
 	name, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	attrs := syscall.SecurityAttributes{Length: uint32(unsafe.Sizeof(syscall.SecurityAttributes{})), SecurityDescriptor: expected}
 	if err := syscall.CreateDirectory(name, &attrs); err != nil && !errors.Is(err, syscall.ERROR_ALREADY_EXISTS) {
-		return err
+		return nil, err
 	}
-	handle, err := syscall.CreateFile(name, readControl, shareAll, nil, syscall.OPEN_EXISTING, openReparsePoint|backupSemantics, 0)
+	handle, err := syscall.CreateFile(name, readControl, sharePrivate, nil, syscall.OPEN_EXISTING, openReparsePoint|backupSemantics, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer syscall.CloseHandle(handle)
+	keep := false
+	defer func() {
+		if !keep {
+			_ = syscall.CloseHandle(handle)
+		}
+	}()
 	var info syscall.ByHandleFileInformation
 	if err := syscall.GetFileInformationByHandle(handle, &info); err != nil {
-		return err
+		return nil, err
 	}
 	unsafeDir := fmt.Errorf("unsafe private directory %q (requires a protected owner-only ACL)", path)
 	if info.FileAttributes&(syscall.FILE_ATTRIBUTE_DIRECTORY|reparsePoint) != syscall.FILE_ATTRIBUTE_DIRECTORY {
-		return unsafeDir
+		return nil, unsafeDir
 	}
 	var owner, actual uintptr
 	var acl *aclHeader
 	result, _, _ := getSecurity.Call(uintptr(handle), 1, 5, uintptr(unsafe.Pointer(&owner)), 0,
 		uintptr(unsafe.Pointer(&acl)), 0, uintptr(unsafe.Pointer(&actual)))
 	if result != 0 {
-		return syscall.Errno(result)
+		return nil, syscall.Errno(result)
 	}
 	defer syscall.LocalFree(syscall.Handle(actual))
 	same, _, _ := equalSID.Call(owner, uintptr(unsafe.Pointer(user.User.Sid)))
@@ -153,19 +162,21 @@ func privateDirectory(path string) error {
 	var revision uint32
 	ok, _, callErr = getControl.Call(actual, uintptr(unsafe.Pointer(&control)), uintptr(unsafe.Pointer(&revision)))
 	if ok == 0 {
-		return callErr
+		return nil, callErr
 	}
 	expectedACL, err := descriptorDACL(expected)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if same == 0 || control&0x1000 == 0 || acl == nil || !bytes.Equal(aclBytes(acl), aclBytes(expectedACL)) {
-		return unsafeDir
+		return nil, unsafeDir
 	}
-	return nil
+	keep = true
+	return os.NewFile(uintptr(handle), path), nil
 }
 
-func openPrivateFile(path string, create bool) (*os.File, error) {
+func openPrivateFile(dir *os.File, base string, create bool) (*os.File, error) {
+	path := filepath.Join(dir.Name(), base)
 	name, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
@@ -175,7 +186,7 @@ func openPrivateFile(path string, create bool) (*os.File, error) {
 		access |= syscall.GENERIC_WRITE
 		mode = syscall.OPEN_ALWAYS
 	}
-	handle, err := syscall.CreateFile(name, access, shareAll, nil, mode, openReparsePoint, 0)
+	handle, err := syscall.CreateFile(name, access, sharePrivate, nil, mode, openReparsePoint, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
@@ -220,7 +231,7 @@ type jobAccounting struct {
 	pageFaults, total, active, terminated uint32
 }
 
-func runCommand(args []string, _ *os.File, stopping <-chan os.Signal) (int, error) {
+func runCommand(args []string, stopping <-chan os.Signal) (int, error) {
 	executable, err := exec.LookPath(args[0])
 	if err != nil {
 		return 1, err
@@ -255,9 +266,45 @@ func runCommand(args []string, _ *os.File, stopping <-chan os.Signal) (int, erro
 	if ok, _, err := setJob.Call(job, 9, uintptr(unsafe.Pointer(&limits)), unsafe.Sizeof(limits)); ok == 0 {
 		return 1, err
 	}
-	var startup syscall.StartupInfo
+	const (
+		jobListAttribute           = 0x0002000d // PROC_THREAD_ATTRIBUTE_JOB_LIST
+		createSuspended            = 0x00000004
+		extendedStartupInfoPresent = 0x00080000
+	)
+	var attributeSize uintptr
+	// The first call reports the required size and is expected to fail.
+	initializeAttributes.Call(0, 1, 0, uintptr(unsafe.Pointer(&attributeSize)))
+	if attributeSize == 0 {
+		return 1, errors.New("cannot size process startup attributes")
+	}
+	// The list must be naturally aligned and live through DeleteProcThreadAttributeList.
+	align := unsafe.Sizeof(uintptr(0))
+	attributes := make([]uintptr, (attributeSize+align-1)/align)
+	list := unsafe.Pointer(&attributes[0])
+	if ok, _, err := initializeAttributes.Call(uintptr(list), 1, 0, uintptr(unsafe.Pointer(&attributeSize))); ok == 0 {
+		return 1, err
+	}
+	jobs := [1]syscall.Handle{syscall.Handle(job)}
+	var pin runtime.Pinner
+	pin.Pin(&jobs[0])
+	defer pin.Unpin()
+	defer func() {
+		deleteAttributes.Call(uintptr(list))
+		runtime.KeepAlive(&jobs)
+		runtime.KeepAlive(attributes)
+	}()
+	if ok, _, err := updateAttribute.Call(uintptr(list), 0, jobListAttribute,
+		uintptr(unsafe.Pointer(&jobs[0])), unsafe.Sizeof(jobs), 0, 0); ok == 0 {
+		return 1, err
+	}
+
+	var startup struct {
+		syscall.StartupInfo
+		attributeList unsafe.Pointer
+	}
 	startup.Cb = uint32(unsafe.Sizeof(startup))
 	startup.Flags = syscall.STARTF_USESTDHANDLES
+	startup.attributeList = list
 	current, err := syscall.GetCurrentProcess()
 	if err != nil {
 		return 1, err
@@ -272,15 +319,11 @@ func runCommand(args []string, _ *os.File, stopping <-chan os.Signal) (int, erro
 		defer syscall.CloseHandle(*stream.dest)
 	}
 	var process syscall.ProcessInformation
-	if err := syscall.CreateProcess(application, line, nil, nil, true, 4 /* CREATE_SUSPENDED */, nil, nil, &startup, &process); err != nil {
+	if err := syscall.CreateProcess(application, line, nil, nil, true, createSuspended|extendedStartupInfoPresent, nil, nil, &startup.StartupInfo, &process); err != nil {
 		return 1, err
 	}
 	defer syscall.CloseHandle(process.Process)
 	defer syscall.CloseHandle(process.Thread)
-	if ok, _, err := assignJob.Call(job, uintptr(process.Process)); ok == 0 {
-		_ = syscall.TerminateProcess(process.Process, 1)
-		return 1, err
-	}
 	if resumed, _, err := resumeThread.Call(uintptr(process.Thread)); uint32(resumed) == 0xffffffff {
 		return 1, err
 	}

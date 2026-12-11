@@ -1,5 +1,5 @@
 export const VALIDATION_SLOT_GUIDANCE =
-  "Run heavy validation one command at a time with foom-slot -- COMMAND [ARGS…], including check, coverage, Electron tests, make, packaged tests and git commit with its hook. Wait for the host slot without changing deadlines.";
+  "Check whether foom-slot is on your PATH. If available, run heavy validation one command at a time with foom-slot -- COMMAND [ARGS…], including check, coverage, Electron tests, make, packaged tests and git commit with its hook. Otherwise use your orchestrator’s shared host validation schedule or wrapper. Wait without changing deadlines.";
 
 /** Orientation only: service authorization always checks the live principal. */
 export const CHILD_GUIDANCE =

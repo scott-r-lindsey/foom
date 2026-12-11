@@ -31,6 +31,7 @@ const { getSlotAsset } = vi.hoisted(() => ({
 }));
 vi.mock("node:sea", () => ({
   isSea: vi.fn(() => false),
+  getAssetKeys: () => ["foom-slot"],
   getAsset: getSlotAsset,
 }));
 vi.mock("../../../../src/terminal-host/remote/agent-discovery", () => ({

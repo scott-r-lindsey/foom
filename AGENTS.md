@@ -75,11 +75,15 @@ selected profile; they do not use the everyday `~/.foom` state.
 
 ## Tests and coverage
 
-- Run heavy validation under `foom-slot -- <command> [args…]` when working as
-  a Foom child. Use it for `pnpm run check`, `pnpm run test:coverage`, Electron
+- As a Foom child, check `command -v foom-slot` or the shell’s equivalent on
+  the target machine. When available, use `foom-slot -- <command> [args…]` for `pnpm run check`, `pnpm run test:coverage`, Electron
   tests, `pnpm run make`, packaged tests and `git commit` with its Husky hook.
   Run one heavy command at a time in each child and wrap the outer command once.
-  Foom shares a host-local pool across worktrees and profiles. Wait for a slot
+  Foom shares a host-local pool across worktrees and profiles. When the wrapper
+  is absent, including on a busy older registered daemon, the orchestrator
+  supplies all children on that machine with the same bounded host-local
+  `flock` pool or wrapper. Where `flock` is unavailable, the orchestrator
+  schedules equivalent bounded concurrency explicitly. Wait for your turn
   without extending deadlines. See [heavy validation](docs/areas/hosts.md#heavy-validation-slots-1320).
 
 - Tests spawning Git must use `tests/helpers/git.js` (`git` or `gitSync`), which removes inherited Git variables and disables global/system Git configuration. Never launch Git directly from a test.
