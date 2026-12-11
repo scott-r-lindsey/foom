@@ -41,7 +41,7 @@ test("downloaded macOS restart waits for confirmation and PTY shutdown before na
     ([event]) => event === "update-downloaded",
   )?.[1];
   if (typeof downloaded !== "function") throw new Error("Missing native update listener");
-  downloaded();
+  downloaded({}, "", "", new Date(0), "file:///test/update.zip");
   expect(updateMock.updater.quitAndInstall).not.toHaveBeenCalled();
   mock.terminals.runningCount = 1;
   await wiring.updates.restartToUpdate(); // Cancel defaults to response 0.

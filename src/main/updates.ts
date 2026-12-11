@@ -3,12 +3,14 @@ import type { LocalUpdate, UpdatePackage } from "./update-package";
 import type { UpdateNotice, UpdateState } from "../shared/updates";
 import { recordUpdateLaunch } from "./update-launch";
 
+type NativeListener = (...args: unknown[]) => void;
+
 export interface NativeUpdater {
   setFeedURL(options: { url: string; serverType: "json" }): void;
   checkForUpdates(): void;
   quitAndInstall(): void;
-  on(event: string, listener: () => void): unknown;
-  removeListener(event: string, listener: () => void): unknown;
+  on(event: string, listener: NativeListener): unknown;
+  removeListener(event: string, listener: NativeListener): unknown;
 }
 
 export interface UpdateDependencies {
@@ -56,8 +58,7 @@ export class Updates {
   private request: AbortController | undefined;
   private generation = 0;
   private restart = false;
-  private local: LocalUpdate | undefined;
-  private stagingVersion: string | undefined;
+  private staging: { local: LocalUpdate; version: string } | undefined;
   private downloadedVersion: string | undefined;
   private readonly dismissedVersions = new Set<string>();
   private installedVersion: string | undefined;
@@ -66,7 +67,7 @@ export class Updates {
   private exitTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly nightly: RegExpExecArray | null;
   private readonly native: boolean;
-  private readonly listeners: ReadonlyArray<readonly [string, () => void]>;
+  private readonly listeners: ReadonlyArray<readonly [string, NativeListener]>;
 
   constructor(private readonly deps: UpdateDependencies) {
     this.nightly = NIGHTLY.exec(deps.version);
@@ -76,21 +77,22 @@ export class Updates {
       [
         "update-not-available",
         () => {
-          this.finish("idle");
+          this.finishNative("idle");
         },
       ],
       [
         "update-downloaded",
-        () => {
-          if (this.stagingVersion) this.downloadedVersion = this.stagingVersion;
-          this.finish("downloaded");
+        (_event, _notes, _name, _date, url) => {
+          // Electron echoes the unique local ZIP URL from the native attempt.
+          if (this.staging && this.staging.local.archiveUrl === url)
+            this.finishNative("downloaded");
         },
       ],
       [
         "error",
         () => {
           if (this.installing) this.fallbackQuit();
-          this.finish("error");
+          this.finishNative("error");
         },
       ],
     ];
@@ -145,7 +147,6 @@ export class Updates {
     this.request?.abort();
     this.request = undefined;
     if (!enabled) {
-      this.releaseLocal();
       this.status = "idle";
       this.restart = false;
       this.deps.changed();
@@ -158,14 +159,23 @@ export class Updates {
       6 * 60 * 60 * 1000,
     );
     this.timer.unref();
-    void this.check();
+    if (this.downloadedVersion) this.finish("downloaded");
+    else if (this.staging) this.finish("checking");
+    else void this.check();
   }
 
   private finish(status: UpdateState["status"]): void {
-    if (status !== "checking") this.releaseLocal();
     if (!this.enabled) return;
     this.status = status;
     this.deps.changed();
+  }
+
+  private finishNative(status: "idle" | "downloaded" | "error"): void {
+    const staging = this.staging;
+    if (!staging) return;
+    if (status === "downloaded") this.downloadedVersion = staging.version;
+    this.releaseStaging();
+    this.finish(status);
   }
 
   async check(): Promise<void> {
@@ -226,13 +236,7 @@ export class Updates {
           await local.dispose();
           return;
         }
-        this.local = local;
-        this.stagingVersion = update.version;
-        // No await between the final opt-out check and native invocation. Both
-        // feed and ZIP are private local files; Squirrel has no outbound URL.
-        this.deps.updater.setFeedURL({ url: local.url, serverType: "json" });
-        if (!this.current(generation)) return;
-        this.deps.updater.checkForUpdates();
+        this.stageNative(local, update.version, generation);
         return;
       }
       if (
@@ -248,6 +252,24 @@ export class Updates {
       if (generation === this.generation) this.finish("error");
     } finally {
       if (generation === this.generation) this.request = undefined;
+    }
+  }
+
+  private stageNative(local: LocalUpdate, version: string, generation: number): void {
+    const staging = { local, version };
+    this.staging = staging;
+    try {
+      // No await between the final opt-out check and native invocation. Both
+      // feed and ZIP are private local files; Squirrel has no outbound URL.
+      this.deps.updater.setFeedURL({ url: local.url, serverType: "json" });
+      if (this.staging !== staging) return;
+      if (this.current(generation)) this.deps.updater.checkForUpdates();
+      else {
+        this.finishNative("idle");
+        void this.check();
+      }
+    } catch {
+      if (this.staging === staging) this.finishNative("error");
     }
   }
 
@@ -311,16 +333,15 @@ export class Updates {
     }
   }
 
-  private releaseLocal(): void {
-    const local = this.local;
-    this.local = undefined;
-    this.stagingVersion = undefined;
-    void local?.dispose().catch(() => undefined);
+  private releaseStaging(): void {
+    const staging = this.staging;
+    this.staging = undefined;
+    void staging?.local.dispose().catch(() => undefined);
   }
 
   dispose(): void {
     this.configure(false);
-    this.releaseLocal();
+    this.releaseStaging();
     if (this.native)
       // Keep the error listener (and installation watchdog) after disposal so a
       // late native failure still exits safely and cannot be unhandled.

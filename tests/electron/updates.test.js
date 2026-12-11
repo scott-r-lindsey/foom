@@ -37,10 +37,18 @@ async function profileFixture(context, version) {
 
 async function stageUpdate(app, page) {
   const settings = await openSettingsScreen(page, "general");
-  await settings.getByRole("checkbox", { name: "Check for updates", exact: true }).check();
-  await closeSettingsScreen(settings);
+  const checks = settings.getByRole("checkbox", { name: "Check for updates", exact: true });
+  await checks.check();
   await expect.poll(() => app.evaluate(() => globalThis.fakeUpdateChecks)).toBe(1);
+  await checks.uncheck();
+  const status = () =>
+    page.evaluate(async () => (await window.desktop.setupState()).updates.status);
+  await expect.poll(status).toBe("idle");
+  await checks.check();
+  await expect.poll(status).toBe("checking");
+  await closeSettingsScreen(settings);
   await app.evaluate(() => globalThis.finishFakeUpdate());
+  assert.equal(await app.evaluate(() => globalThis.fakeUpdateChecks), 1);
 }
 
 test("macOS update ready can be dismissed and restart waits for trusted confirmation", {

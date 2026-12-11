@@ -8,12 +8,13 @@ const updateMock = vi.hoisted(() => ({
     setFeedURL: vi.fn(),
     checkForUpdates: vi.fn(),
     quitAndInstall: vi.fn(),
-    on: vi.fn<(event: string, callback: () => void) => void>(),
+    on: vi.fn<(event: string, callback: (...args: unknown[]) => void) => void>(),
     removeListener: vi.fn(),
   },
   prepareUpdate: vi.fn(() =>
     Promise.resolve({
       url: "file:///test/feed.json",
+      archiveUrl: "file:///test/update.zip",
       dispose: () => Promise.resolve(),
     }),
   ),

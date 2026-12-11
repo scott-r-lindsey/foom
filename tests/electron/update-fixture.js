@@ -5,6 +5,7 @@ const { app } = require("electron");
 
 function install(entry, { version, installLog }) {
   const module = require(join(entry, "build/main/updates.js"));
+  const archiveUrl = "file:///fixture/update.zip";
   const updater = Object.assign(new EventEmitter(), {
     setFeedURL() {},
     checkForUpdates() {
@@ -16,7 +17,8 @@ function install(entry, { version, installLog }) {
     },
   });
   globalThis.fakeUpdateChecks = 0;
-  globalThis.finishFakeUpdate = () => updater.emit("update-downloaded");
+  globalThis.finishFakeUpdate = () =>
+    updater.emit("update-downloaded", {}, "", "", new Date(0), archiveUrl);
   const Updates = module.Updates;
   module.Updates = class extends Updates {
     constructor(deps) {
@@ -31,7 +33,11 @@ function install(entry, { version, installLog }) {
         getRelease: async () => ({
           url: "https://github.com/scott-r-lindsey/foom/releases/download/v0.2.0/Foom-darwin-arm64-0.2.0.zip",
         }),
-        prepareUpdate: async () => ({ url: "file:///fixture/feed.json", dispose: async () => {} }),
+        prepareUpdate: async () => ({
+          url: "file:///fixture/feed.json",
+          archiveUrl,
+          dispose: async () => {},
+        }),
       });
     }
   };

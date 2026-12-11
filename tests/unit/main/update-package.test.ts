@@ -89,9 +89,10 @@ test("ignores remote notes/name/delta; only a repository/version/architecture-bo
   const local = await prepareLocalUpdate(directory, update, signal());
   const feed: unknown = JSON.parse(await readFile(fileURLToPath(local.url), "utf8"));
   const zip = join(fileURLToPath(new URL(".", local.url)), "update.zip");
+  expect(local.archiveUrl).toBe(new URL("update.zip", local.url).href);
   expect(feed).toEqual({
     currentRelease: "0.2.0",
-    releases: [{ version: "0.2.0", updateTo: { url: new URL("update.zip", local.url).href } }],
+    releases: [{ version: "0.2.0", updateTo: { url: local.archiveUrl } }],
   });
   expect(await readFile(zip, "utf8")).toBe("fake signed archive");
   if (process.platform !== "win32") expect((await stat(zip)).mode & 0o777).toBe(0o600);

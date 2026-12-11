@@ -108,9 +108,11 @@ Session restoration follows the saved setting on the next launch. If native
 restart errors or has not exited within five seconds after shutdown, Foom calls
 `app.quit`, then `app.exit(0)` one second later if still alive.
 
-Once macOS finishes staging a stable or nightly update, the board shows
-**Update ready** with the same restart action. Dismissing the prompt hides it
-for that version until the next launch. A normal quit still installs the update.
+While **Check for updates** is enabled, the board shows **Update ready** with
+**Restart to update** for a staged stable or nightly macOS update. Turning checks
+back on shows the notice for an already staged update if you haven't dismissed
+it. Dismissing the prompt hides it for that version until the next launch.
+A normal quit still installs the update.
 
 On the first packaged macOS launch with a version newer than the profile's
 last-launched version, the board shows a dismissible `Updated to <version>`
