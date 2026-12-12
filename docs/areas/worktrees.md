@@ -46,9 +46,10 @@ holds its own slot. Fetch and remote-default discovery use at most two of the
 four Git slots so slow network requests leave room for local reads.
 Checkout mutations reserve a Git slot before validation.
 Their nested Git reads and mutation commands use that slot serially. At most
-two mutations reserve slots so unrelated checks can still run. PR adoption takes
-a network permit before reserving a Git slot and shares that permit across its
-network commands.
+two mutations reserve slots so unrelated checks can still run. PR adoption waits
+for a mutation slot before taking a network permit, leaving both permits available
+for cleanup while local mutations run. It reserves a Git slot only after acquiring
+the permit and shares that permit across its network commands.
 Set `FOOM_DEBUG_SPAWNS=1` at startup to collect process-local counts by fixed Git
 subcommand, login-PATH and forge purpose. The same switch counts started, joined, superseded and published sidebar reads. The manual Linux measurement in
 `tests/electron/spawn-measurement.js` reads these counts under Xvfb with a
