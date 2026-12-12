@@ -23,6 +23,10 @@ type Client = {
   dropped: (launch: Launch) => void;
 };
 
+export function isLocalSessionId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-zA-Z0-9_.-]{1,200}$/u.test(value);
+}
+
 /** Host-internal operations behind a single authenticated app connection. */
 export class LocalSessions {
   readonly epoch = randomUUID();
@@ -127,6 +131,23 @@ export class LocalSessions {
     this.onIdle();
   }
 
+  /** A read-only authenticated probe never takes the lease or renews absence. */
+  inventory() {
+    const now = Date.now();
+    if (this.closing || (this.deadline !== undefined && now >= this.deadline))
+      throw new Error("Local host unavailable");
+    this.prune(now);
+    return [
+      ...Array.from(this.sessions.values(), ({ launch, code }) => ({ ...launch, code })),
+      ...Array.from(this.exits.values(), ({ epoch, id, generation, code }) => ({
+        epoch,
+        id,
+        generation,
+        code,
+      })),
+    ];
+  }
+
   connect(client: Client) {
     const now = Date.now();
     if (!this.closing && this.deadline !== undefined && now >= this.deadline) this.expire();
@@ -160,19 +181,11 @@ export class LocalSessions {
       },
       inventory: () => {
         current();
-        this.prune(Date.now());
-        return [
-          ...Array.from(this.sessions.values(), ({ launch, code }) => ({ ...launch, code })),
-          ...Array.from(this.exits.values(), ({ epoch, id, generation, code }) => ({
-            epoch,
-            id,
-            generation,
-            code,
-          })),
-        ];
+        return this.inventory();
       },
       create: (id: string, spec: TerminalSpec): Launch => {
         current();
+        if (!isLocalSessionId(id)) throw new Error("Invalid local session ID");
         this.prune(Date.now());
         if (this.sessions.has(id) || this.exits.has(id)) throw new Error("Duplicate terminal");
         if (this.sessions.size >= maxSessions) throw new Error("Local host session limit");

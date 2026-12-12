@@ -250,3 +250,17 @@ test("disconnect during shutdown revokes pending replay and live views across re
   expect(client.dropped).not.toHaveBeenCalled();
   expect(idle).toHaveBeenCalledOnce();
 });
+
+test("inventory probes neither replace the app nor renew an expired absence", async () => {
+  const app = host.connect(client);
+  const launch = app.create("child", spec);
+  expect(host.inventory()).toEqual([launch]);
+  expect(app.inventory()).toEqual([launch]);
+  app.disconnect();
+  vi.setSystemTime(Date.now() + day - 1);
+  expect(host.inventory()).toEqual([launch]);
+  vi.setSystemTime(Date.now() + 1);
+  expect(() => host.inventory()).toThrow("unavailable");
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(idle).toHaveBeenCalledOnce();
+});

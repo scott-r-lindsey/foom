@@ -334,5 +334,7 @@ image. Animated PNG (APNG), corrupt or oversized images and SVG entries are refu
 ## Local session lifetime (#861)
 
 Hiding a terminal keeps it running while Foom is open. Confirmed quit still
-stops local processes. The [local host lifecycle](../areas/terminals.md#local-host-lifecycle-861-first-phase-a-slice)
-is exercised only in fixtures. There is no Keep running option in the app yet.
+stops local processes. The [local host lifecycle](../areas/terminals.md#local-host-lifecycle-861)
+and authenticated inventory run only in fixtures. Opening a board does not
+enroll the profile or reconnect to a background host. There is no Keep running
+option in the app yet.

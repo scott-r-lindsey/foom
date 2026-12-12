@@ -1,0 +1,61 @@
+import type { Socket } from "node:net";
+import { constants, hkdfSync } from "node:crypto";
+import { createServer } from "node:tls";
+import { isLocalSessionId, type LocalSessions } from "./local-sessions";
+
+// One mutually authenticated TLS connection requests one inventory. No
+// application bytes are interpreted and no session lease is acquired.
+export function localInventoryServer(
+  host: Pick<LocalSessions, "inventory" | "epoch">,
+  profileId: string,
+  secret: Buffer,
+) {
+  if (!/^[a-f0-9]{32}$/u.test(profileId) || secret.length !== 32)
+    throw new Error("Invalid local host identity");
+  const identity = "foom-inventory-v1";
+  const key = Buffer.from(hkdfSync("sha256", secret, profileId, identity + "/" + host.epoch, 32));
+  const server = createServer(
+    {
+      minVersion: "TLSv1.2",
+      maxVersion: "TLSv1.2",
+      ciphers: "PSK-AES256-GCM-SHA384",
+      secureOptions: constants.SSL_OP_NO_TICKET | constants.SSL_OP_NO_RENEGOTIATION,
+      pskCallback: (_socket, name) => (name === identity ? key : null),
+      handshakeTimeout: 3000,
+    },
+    (socket) => {
+      socket.on("error", () => {
+        socket.destroy();
+      });
+      try {
+        const rows = host.inventory();
+        if (rows.length > 96 || rows.some((row) => !isLocalSessionId(row.id))) {
+          socket.end();
+          return;
+        }
+        const sessions = rows.map(({ epoch, id, generation, code }) => ({
+          epoch,
+          id,
+          generation,
+          code,
+        }));
+        const body = Buffer.from(JSON.stringify({ epoch: host.epoch, sessions }));
+        if (body.length > 65536) socket.end();
+        else socket.end(body);
+      } catch {
+        socket.end();
+      }
+    },
+  );
+  server.maxConnections = 8;
+  server.on("connection", (socket: Socket) => {
+    // Total budget, including peers that trickle handshake bytes or never read.
+    const deadline = setTimeout(() => {
+      socket.destroy();
+    }, 5000);
+    socket.once("close", () => {
+      clearTimeout(deadline);
+    });
+  });
+  return server;
+}
