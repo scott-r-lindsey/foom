@@ -1,19 +1,45 @@
 # Foom
 
-A desktop workspace for running coding agents in Git worktrees, with terminal tiles
-and lights that route your attention. Built with Electron, strict TypeScript,
-xterm.js and node-pty.
+Foom is a desktop workspace for running coding agents in Git worktrees.
 
-## Try a nightly
+## Download
 
-Download the latest tested build from the [rolling nightly prerelease](https://github.com/scott-r-lindsey/foom/releases/tag/nightly).
-The [Releases page](https://github.com/scott-r-lindsey/foom/releases) also keeps the 14 most recent nightlies under `nightly-YYYYMMDD-<shortsha>` tags.
-Each build includes macOS arm64, Linux x64 and Windows x64 installers, ZIPs and `SHA256SUMS`.
-Follow the [unsigned-build opening steps](docs/nightly-opening.md).
+Check [Releases](https://github.com/scott-r-lindsey/foom/releases) for stable builds.
+The first stable release (v0.1.0) is planned for two platforms.
+
+- **macOS on Apple silicon (arm64)** — Open the signed, notarized DMG and drag
+  Foom to Applications. Intel Macs are unsupported.
+- **Linux x64** — Choose the `.deb` or `.rpm` for your distribution, or use the ZIP.
+
+For a preview, download the [rolling nightly](https://github.com/scott-r-lindsey/foom/releases/tag/nightly).
+The Releases page also lists the 14 newest dated prereleases (`nightly-YYYYMMDD-<sha>`).
+**Windows x64** is nightly-only. Its installer and ZIP are unsigned.
+See [opening instructions](docs/nightly-opening.md) for Windows, Linux ZIPs and local macOS builds.
+
+Nightlies include `SHA256SUMS`. Before opening a file, compare its SHA-256 hash
+with the entry for that filename from the same release. Use `shasum -a 256 FILE`
+on macOS, `sha256sum FILE` on Linux or `Get-FileHash FILE` in PowerShell.
+If the hashes differ, discard the download.
+
+## Updates
+
+On macOS, stable and nightly builds install downloaded updates the next time
+you quit normally. Linux and Windows show **Update available** so you can
+update manually. Nightly builds stay on the nightly channel.
+To stop future checks, turn off **Settings → General → Check for updates**.
+An [update already staged on macOS](docs/product.md#updates-603) can still install on quit.
+
+## What it does
+
+Run agents and shells side by side in terminal tiles. Hidden terminals keep
+running, and the sidebar shows which sessions need your attention. See the
+[product guide](docs/product.md) for setup, settings and session behavior.
 
 ## Develop
 
-Use Node.js 24 LTS (`nvm use`) and the pinned pnpm version through Corepack:
+You don’t need Go to run a downloaded build. To build from source, put the
+[exact Go toolchain pinned in go.mod](src/native/foom-slot/go.mod) on your PATH.
+Use Node.js 24 LTS (`nvm use`) and the pinned pnpm version through Corepack.
 
 ```sh
 corepack enable
@@ -21,45 +47,11 @@ pnpm install --frozen-lockfile
 pnpm start
 ```
 
-Development launches use the persistent **Foom Dev** profile. Run everyday Foom
-from a packaged build or a dedicated checkout no agent edits, and develop in a
-separate worktree. See [contributor setup](AGENTS.md#building-foom-inside-foom).
-Restart `pnpm start` after source edits; quit the existing Foom Dev app first.
+Quit **Foom Dev** before restarting it after edits. Use `pnpm run start:fresh`
+for a disposable profile. Run `pnpm run check` before committing or pushing.
 
-The first launch opens **preflight**: welcome, agents, repositories, then go / no-go.
-Repositories start with 30 days of recent activity; edit the day count in place (1–365)
-to regroup results without rescanning. Settings → General holds worktree placement;
-Appearance holds mode and scale, and Themes holds interface and terminal themes.
-After setup, launch shells and agents from checkout panels, a shell from the home
-row, or create a checkout with **New worktree** in a repository panel. Hidden
-terminals keep running. **Settings** is in the Foom config gear panel and app menu.
-
-Session restoration is on by default. Eligible local sessions relaunch, with
-agents resuming recorded conversations. Dormant rows remain available for manual
-resume. Live sessions on registered hosts can reconnect and replay their screens. See
-[saved conversations](docs/architecture.md#saved-conversations) for eligibility and
-[Settings](docs/product.md#settings) for the restore switch.
-
-To try first run with a disposable profile:
-
-```sh
-pnpm run start:fresh        # deleted when Foom quits
-pnpm run start:fresh --keep  # retain the profile to reopen later
-```
-
-Run `pnpm run check` before committing or pushing. For native prerequisites,
-build details and command reference, see the [development guide](docs/development.md).
-Required checks and delivery rules are in [AGENTS.md](AGENTS.md); CI and packaging
-are explained in [validation](docs/validation.md).
-
-## Documentation
-
-Start with the [documentation map](docs/README.md). It identifies authoritative
-product, architecture, contributor and protocol documents, recommended reading
-paths, and material that is proposed design or historical research.
-
-In Foom, open **Help → Manual → Registered SSH hosts** for host setup, remote
-checkouts, agent availability and session recovery.
+See the [development guide](docs/development.md), [contributor rules](AGENTS.md),
+[CI and packaging guide](docs/validation.md) and [documentation map](docs/README.md).
 
 ## License
 
