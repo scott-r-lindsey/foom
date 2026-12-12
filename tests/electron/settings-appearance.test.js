@@ -59,6 +59,29 @@ async function expectThemeRejection(scope, entry) {
   await expect(rejection.getByRole("listitem")).toHaveText(entry);
 }
 
+test("Theme menu paints bundled empty artwork before selection and preserves keyboard focus", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const page = await openSettingsScreen(await boardPage(app), "appearance");
+  const trigger = page.getByRole("button", { name: /^Theme Default/ });
+  await trigger.click();
+  const menu = page.getByRole("menu", { name: "Theme" });
+  const { builtinThemePackages } = require("../../build/shared/builtin-theme-packages.js");
+  for (const { theme } of Object.values(builtinThemePackages)) {
+    const row = menu.getByRole("menuitemradio", { name: theme.name, exact: true });
+    const size = await row.locator(".theme-thumbnail").evaluate(async (node) => {
+      const image = new Image();
+      image.src = getComputedStyle(node).backgroundImage.slice(5, -2);
+      await image.decode();
+      return [image.naturalWidth, image.naturalHeight];
+    });
+    assert.deepEqual(size, [96, 48]);
+  }
+  await page.keyboard.type("gre");
+  await expect(menu.getByRole("menuitemradio", { name: "Greenbar" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+});
+
 test("appearance switches light and dark, and zoom shortcuts resize the interface", async (context) => {
   const app = await launchApp(context, { fixture: "first-run" });
   const page = await boardPage(app);

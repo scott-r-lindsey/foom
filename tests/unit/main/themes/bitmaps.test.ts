@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import { link, mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,6 +7,7 @@ import sharp from "sharp";
 import { decodeThemeBitmap } from "../../../../src/main/image-decode";
 import {
   ThemeBitmaps,
+  builtinThemePreviews,
   ThemeLibrary,
   themeBitmapResponse,
 } from "../../../../src/main/themes/library";
@@ -582,3 +584,23 @@ test.each([
     await expect(bitmaps.loadBuiltin("sample", header)).rejects.toThrow("image-contrast");
   },
 );
+
+test("bundled previews accept only matching content IDs and tolerate missing data", async () => {
+  const root = await mkdtemp(join(tmpdir(), "foom-menu-previews-"));
+  roots.push(root);
+  const file = join(root, "previews.json");
+  expect(builtinThemePreviews(file).size).toBe(0);
+  await writeFile(file, "null");
+  expect(builtinThemePreviews(file).size).toBe(0);
+  const png = await sharp({ create: { width: 96, height: 48, channels: 3, background: "white" } })
+    .png()
+    .toBuffer();
+  const id = createHash("sha256").update(png).digest("hex");
+  await writeFile(
+    file,
+    JSON.stringify({ [id]: png.toString("base64"), ["a".repeat(64)]: "wrong", missing: null }),
+  );
+  const previews = builtinThemePreviews(file);
+  expect(previews.size).toBe(1);
+  expect(previews.get(id)).toEqual(png);
+});

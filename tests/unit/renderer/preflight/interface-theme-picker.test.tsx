@@ -195,3 +195,63 @@ test.each([false, true])(
     );
   },
 );
+
+test("menu previews preserve names and typeahead, with only active custom artwork", () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  const builtin = "a".repeat(64);
+  const active = "b".repeat(64);
+  vi.stubGlobal("FOOM_THEME_PREVIEWS", { greenbar: builtin });
+  const onChange = vi.fn();
+  const picker = (selected: "user:active" | "user:other") => (
+    <InterfaceThemePicker
+      compact
+      settings={setupState({ interfaceTheme: selected }).settings}
+      onChange={onChange}
+      catalog={{
+        interface: [
+          { id: "user:active", theme: { ...interfaceThemes.graphite, name: "Personal" } },
+          { id: "user:other", theme: { ...interfaceThemes.moonlight, name: "Other" } },
+        ],
+        terminal: [],
+        errors: [],
+        activeBitmaps: {
+          theme: "user:active",
+          slots: {
+            empty: [{ id: active, opacity: 0.3, fit: "cover", blend: "normal", anchor: "center" }],
+          },
+        },
+      }}
+    />
+  );
+  const view = render(picker("user:active"));
+  fireEvent.keyDown(screen.getByRole("button", { name: "Theme Personal" }), { key: "g" });
+  const row = (name: string) => screen.getByRole("menuitemradio", { name });
+  const thumbnail = (name: string) =>
+    row(name).querySelector<HTMLElement>(".theme-thumbnail")?.style.backgroundImage;
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "r" });
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "e" });
+  expect(document.activeElement).toBe(row("Greenbar"));
+  expect(thumbnail("Greenbar")).toContain(`foom-theme://bitmap/${builtin}`);
+  expect(thumbnail("Personal")).toContain(`foom-theme://bitmap/${active}`);
+  expect(thumbnail("Other")).toBeUndefined();
+  expect(onChange).not.toHaveBeenCalled();
+  for (const theme of [interfaceThemes.greenbar, interfaceThemes["eclipse-dark"]]) {
+    const { bg, surface, accent, highlight, attention, done, failed } = theme.colors;
+    const strip = row(theme.name).querySelector('.theme-menu-preview[aria-hidden="true"]');
+    const cells = strip?.querySelectorAll<HTMLElement>("span:not(.theme-thumbnail)") ?? [];
+    expect(Array.from(cells, (cell) => cell.style.backgroundColor)).toEqual(
+      [bg, surface, accent, highlight ?? accent, attention, done, failed].map((color) => {
+        const style = document.createElement("span").style;
+        style.backgroundColor = color;
+        return style.backgroundColor;
+      }),
+    );
+  }
+  view.rerender(picker("user:other"));
+  expect(thumbnail("Personal")).toBeUndefined();
+  expect(thumbnail("Other")).toBeUndefined();
+});

@@ -248,9 +248,16 @@ permissions are added. Built-in packages use the same v2 parser and reject every
 Appearance owns the interface Theme menu and its folder/status/errors; Terminal
 owns Colors and its folder/status/errors and terminal preview. Built-ins precede
 user entries below a divider. The first-run rail shares the interface menu without
-folder controls, previews or the custom-theme hint. Default uses the existing
+folder controls, the separate status preview or the custom-theme hint. Default uses the existing
 `follow` ID: interface Default follows the OS live, terminal Default follows the
 resolved interface theme’s companion palette when available and its base otherwise. See [migration](settings.md#settings-and-setup).
+
+Each interface menu row shows background, surface, accent, highlight (falling
+back to accent), Needs you, Done and Failed swatches. Default shows both Eclipse
+palettes when the OS appearance is unknown. The menu uses the first available
+`empty` image for a thumbnail. Built-ins use bundled thumbnails and user themes
+can only show artwork already available in the active snapshot. Previews are
+decorative and leave the name and keyboard search unchanged.
 
 While interface Default is selected, it displays its live resolved name in both
 the closed picker and menu row: `Default · Eclipse Light` / `Default · Eclipse Dark`
@@ -403,7 +410,7 @@ bytes does not decode inactive artwork.
 
 Theme bitmaps add only `foom-theme://bitmap` to the board’s `img-src`. The board
 keeps `data:` for decision previews. The scheme handler accepts GET requests
-for opaque IDs of active PNGs. It serves memory only, with a PNG content type
+for opaque IDs of active PNGs and bundled menu thumbnails. It serves memory only, with a PNG content type
 and no caching or fetch API access. The renderer bridge projects bounded lists
 of IDs and placement values. The confirmation partition keeps its existing
 CSP and has no bitmap handler. See [theme image privacy](privacy.md#theme-bitmaps-1189).
@@ -418,7 +425,10 @@ package data, and rasterizer version. It writes them to `build/theme-art/` and
 validates every declared image through the same decode and diagnostic rules as
 user artwork. Any warning or read error fails the build. Forge bundles the PNGs
 as unpacked resources so main can use the same descriptor and identity checks.
-Only the active built-in is decoded during ordinary use. Its normalized artwork
+The build also downsizes the first normalized empty image of each package to
+a 96 × 48 PNG for the Theme menu. Main loads these thumbnails from the app
+archive and the renderer bundle carries only their content IDs. Only the
+active built-in needs full-size artwork decoding during ordinary use. Its normalized artwork
 travels through the existing bitmap response and settings view.
 
 Greenbar stretches the paper bands across empty tiles and the sidebar, with

@@ -281,7 +281,8 @@ the board paints a normalized PNG. The renderer receives bounded lists of opaque
 Original bytes, absolute paths, source metadata, raw decoder errors and
 sampled colors stay out of the renderer, diagnostics and control tools. No network request or agent input carries theme artwork.
 The board adds only `foom-theme://bitmap` to `img-src`. Its dedicated handler
-serves active image IDs in the board session. Artwork applies automatically in
+serves active image IDs and bundled menu thumbnail IDs in the board session.
+The Theme menu never loads artwork from inactive user themes. Artwork applies automatically in
 empty board regions, the lower sidebar and tile headers. Dialogs, confirmations,
 the approval queue, the decisions stepper and terminal text have no artwork. The
 confirmation partition keeps its existing CSP and has no bitmap handler.
