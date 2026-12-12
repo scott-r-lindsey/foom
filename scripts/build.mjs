@@ -27,6 +27,19 @@ for (const config of ["tsconfig.main.json", "tsconfig.renderer.json"]) {
     { cwd: root, stdio: "inherit" },
   );
 }
+// Reset counters after synchronous dependency evaluation, before app startup.
+// Only the entry's offsets change. Its top level is never credited.
+if (coverage) {
+  const entry = join(root, "build/main/main.js");
+  const code = await readFile(entry, "utf8");
+  const marker = "(0, stdio_errors_1.guardStandardOutput)";
+  if (!code.includes(marker)) throw new Error("Missing main coverage boundary");
+  await writeFile(
+    entry,
+    code.replace(marker, `require("electron").app.emit("coverage-entry");${marker}`),
+  );
+}
+
 // Reviewed data migrations stay private to main inside ASAR.
 await cp(
   join(root, "src/main/data/sqlite/migrations"),

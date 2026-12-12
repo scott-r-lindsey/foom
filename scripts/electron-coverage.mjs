@@ -7,6 +7,7 @@ import { decodedMappings, TraceMap } from "@jridgewell/trace-mapping";
 import { suiteFiles } from "../tests/electron/test-suites.js";
 
 const output = "scripts/electron-coverage-map.json";
+const buildPath = /^(?:[\w-]+\/)+[\w.-]+\.js$/;
 const portable = (path) => path.split(sep).join("/");
 
 export function inputDigest(root = ".") {
@@ -72,16 +73,21 @@ function readCapture(directory, root, visit) {
         throw new Error(`Invalid launch completion: ${file}`);
       const rows = body.trimEnd().split("\n").map(JSON.parse);
       if (rows.some((row) => row.failed)) throw new Error(`Profiler failed: ${file}`);
-      const main = rows.at(-1)?.main;
+      const { main, startupMain = [] } = rows.at(-1);
       const windows = rows.slice(0, -1);
       if (
         !Array.isArray(main) ||
-        !main.some((path) => path.startsWith("main/")) ||
+        !Array.isArray(startupMain) ||
+        ![...main, ...startupMain].some((path) => path.startsWith("main/")) ||
         windows.some((row) => row.main)
       )
         throw new Error(`Missing main coverage: ${file}`);
       if (!windowless) {
-        requireChannels([...main, ...windows.map((row) => row.bundle ?? row.file)], file, "");
+        requireChannels(
+          [...main, ...startupMain, ...windows.map((row) => row.bundle ?? row.file)],
+          file,
+          "",
+        );
       } else if (windows.length) throw new Error(`Unexpected window coverage: ${file}`);
       visit?.(suite, rows, windowless);
     }
@@ -114,17 +120,19 @@ export function startCapture(directory, full, root = ".") {
   };
 }
 
-// V8 reports nested function/block ranges, including zero-count holes inside
-// executed scripts. At each mapped UTF-16 offset only the innermost range wins.
+// Each range is one called function, never an enclosing script or block.
+// Use the first mapped token inside it, without crediting nested functions.
 export function executedSources(points, ranges) {
   const files = new Set();
-  const pending = ranges.toSorted((a, b) => a[0] - b[0] || b[1] - a[1]);
-  const stack = [];
-  let index = 0;
-  for (const [offset, file] of points) {
-    while (pending[index]?.[0] <= offset) stack.push(pending[index++]);
-    while (stack.at(-1)?.[1] <= offset) stack.pop();
-    if (stack.at(-1)?.[2]) files.add(file);
+  for (const [start, end] of ranges) {
+    let low = 0;
+    let high = points.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (points[mid][0] < start) low = mid + 1;
+      else high = mid;
+    }
+    if (points[low]?.[0] < end) files.add(points[low][1]);
   }
   return files;
 }
@@ -133,7 +141,7 @@ export function sourceIndex(root) {
   const cache = new Map();
   return (file) => {
     if (cache.has(file)) return cache.get(file);
-    if (!/^(?:[\w-]+\/)+[\w.-]+\.js$/.test(file)) throw new Error(`Unknown build path: ${file}`);
+    if (!buildPath.test(file)) throw new Error(`Unknown build path: ${file}`);
     const script = join(root, "build", file);
     const map = new TraceMap(readFileSync(script + ".map", "utf8"));
     const sources = map.resolvedSources.map((source) => {
@@ -171,6 +179,15 @@ export function validateMap(map, root = ".") {
     !names.every((name) => Object.hasOwn(map.suites, name))
   )
     throw new Error("Incorrect suite inventory");
+  if (
+    !Array.isArray(map.sharedStartup) ||
+    !map.sharedStartup.every(
+      (file, i) => typeof file === "string" && (!i || file > map.sharedStartup[i - 1]),
+    ) ||
+    !map.conservativeBundles ||
+    Object.keys(map.conservativeBundles).length !== names.length
+  )
+    throw new Error("Invalid coverage attribution");
   const checked = new Set();
   for (const [suite, paths] of Object.entries(map.suites)) {
     if (!Array.isArray(paths) || (suite === auditSuite && paths.length))
@@ -187,7 +204,21 @@ export function validateMap(map, root = ".") {
         throw new Error(`Invalid source path: ${path}`);
       checked.add(path);
     }
-    if (suite !== auditSuite) requireChannels(paths, suite);
+    const bundles = map.conservativeBundles[suite];
+    if (
+      !Array.isArray(bundles) ||
+      (suite === auditSuite && bundles.length) ||
+      !bundles.every(
+        (file, i) =>
+          typeof file === "string" && buildPath.test(file) && (!i || file > bundles[i - 1]),
+      )
+    )
+      throw new Error(`Invalid conservative bundles: ${suite}`);
+    if (suite !== auditSuite) {
+      requireChannels(paths, suite);
+      if (!map.sharedStartup.every((file) => paths.includes(file)))
+        throw new Error(`Missing shared startup source: ${suite}`);
+    }
   }
   return map;
 }
@@ -199,28 +230,61 @@ export function generate(directory, root = ".") {
   if (testExitCode !== 0) throw new Error("Expected successful Electron run");
   if (digest !== inputDigest(root)) throw new Error("Stale coverage inputs");
   const lookup = sourceIndex(root);
-  const hits = new Map(inventory(root).map((name) => [name, new Set()]));
+  const names = inventory(root);
+  const sets = () => new Map(names.map((name) => [name, new Set()]));
+  const hits = sets();
+  const startup = sets();
+  const conservative = sets();
   const actual = readCapture(directory, root, (suite, rows, windowless) => {
     const sources = new Set();
-    for (const { main, file, ranges, bundle } of rows) {
+    function include(bundle) {
+      const paths = lookup(bundle).sources;
+      if (!paths.length) throw new Error(`Missing bundle mapping: ${bundle}`);
+      conservative.get(suite).add(bundle);
+      for (const source of paths) sources.add(source);
+    }
+    const observed = new Set();
+    const mapped = new Set();
+    for (const { main, startupMain = [], file, ranges, bundle, startup: loading } of rows) {
       if (main) {
-        for (const script of main) {
-          const source = lookup(script).points[0]?.[1];
+        for (const script of [...startupMain, ...main]) {
+          const [source, extra] = lookup(script).sources;
           if (!source) throw new Error(`Missing main mapping: ${script}`);
-          sources.add(source);
+          if (extra) include(script);
+          else {
+            sources.add(source);
+            if (startupMain.includes(script)) startup.get(suite).add(source);
+          }
         }
-      } else if (bundle) {
-        for (const source of lookup(bundle).sources) sources.add(source);
-      } else {
-        for (const source of executedSources(lookup(file).points, ranges)) sources.add(source);
+      } else if (bundle) include(bundle);
+      else {
+        observed.add(file);
+        for (const source of executedSources(lookup(file).points, ranges)) {
+          mapped.add(file);
+          sources.add(source);
+          if (loading) startup.get(suite).add(source);
+        }
       }
     }
+    for (const file of observed) if (!mapped.has(file)) include(file);
     if (!windowless) requireChannels([...sources], suite);
     for (const path of sources) hits.get(suite).add(path);
   });
   if (!isDeepStrictEqual(files, actual)) throw new Error("Coverage files changed after capture");
-  const suites = Object.fromEntries([...hits].map(([name, set]) => [name, [...set].sort()]));
-  return validateMap({ digest, testExitCode, suites }, root);
+  const sorted = (sets) =>
+    Object.fromEntries([...sets].map(([name, set]) => [name, [...set].sort()]));
+  startup.delete(auditSuite);
+  const sharedStartup = [...startup.values()].reduce((a, b) => a.intersection(b));
+  return validateMap(
+    {
+      digest,
+      testExitCode,
+      sharedStartup: [...sharedStartup].sort(),
+      conservativeBundles: sorted(conservative),
+      suites: sorted(hits),
+    },
+    root,
+  );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

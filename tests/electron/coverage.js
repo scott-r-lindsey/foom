@@ -1,5 +1,5 @@
 const { createHash } = require("node:crypto");
-const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
+const { appendFileSync, writeFileSync } = require("node:fs");
 const { Session } = require("node:inspector");
 const { basename, join, resolve } = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -46,44 +46,47 @@ const windows = new Map([
   ]),
 ]);
 
+// The first range describes the function. Later ranges are blocks, which
+// cannot prove a call. The script/CommonJS wrapper starts at offset zero.
+function calls(functions) {
+  return functions.flatMap(({ ranges: [range] }) =>
+    range.count > 0 && range.startOffset > 0 ? [[range.startOffset, range.endOffset]] : [],
+  );
+}
+
 // Run inside the fixture's main process before any application modules load.
 // Retain only build-relative names and offsets, never page sources or arbitrary URLs.
 function install({ app }, output) {
   const build = join(app.getAppPath(), "build");
   const prefix = pathToFileURL(build).href + "/";
   const { record, complete } = recorder(output, process.pid);
-  function recordRanges(file, functions, offset = 0) {
-    record({
-      file,
-      ranges: functions.flatMap((fn) =>
-        fn.ranges.map(({ startOffset, endOffset, count }) => [
-          startOffset - offset,
-          endOffset - offset,
-          count > 0,
-        ]),
-      ),
-    });
-  }
   const main = new Session();
   main.connect();
   main.post("Profiler.enable");
-  main.post("Profiler.startPreciseCoverage", { callCount: false, detailed: false });
-  app.once("quit", () => {
+  app.once("coverage-entry", () => {
+    main.post("Profiler.startPreciseCoverage", { callCount: true, detailed: false });
+  });
+  let startupMain;
+  const pending = new Set();
+  function sampleMain(startup) {
     main.post("Profiler.takePreciseCoverage", (error, data) => {
       if (error) throw error;
-      // tsc emits one file per module. A positive script count proves execution.
-      record({
-        main: data.result
-          .filter(
-            ({ url, functions }) =>
-              url.startsWith(prefix) &&
-              url.endsWith(".js") &&
-              functions.some((fn) => fn.ranges[0].count > 0),
-          )
-          .map(({ url }) => url.slice(prefix.length)),
-      });
-      complete();
+      const paths = data.result
+        .filter(
+          ({ url, functions }) =>
+            url.startsWith(prefix) && url.endsWith(".js") && calls(functions).length,
+        )
+        .map(({ url }) => url.slice(prefix.length));
+      if (startup) startupMain = paths;
+      else {
+        for (const script of pending) record(script);
+        record({ main: paths, startupMain });
+        complete();
+      }
     });
+  }
+  app.once("quit", () => {
+    sampleMain(false);
     main.disconnect();
   });
 
@@ -109,35 +112,46 @@ function install({ app }, output) {
     client.attach("1.3");
     // Sandboxed preloads may run before the profiler starts. Keep their
     // sourceURL when the debugger reports the already parsed script.
+    const parsed = new Map();
+    const reset = new Set();
+
     client.on("message", (_, method, params) => {
-      if (method !== "Debugger.scriptParsed") return;
-      const file = windows.get(params.url);
-      if (file?.startsWith("preload/")) record({ bundle: file });
+      if (method === "Debugger.scriptParsed") {
+        const file = windows.get(params.url);
+        if (file?.startsWith("preload/")) record({ bundle: file });
+        else if (file) {
+          const script = { bundle: file };
+          parsed.set(params.scriptId, script);
+          pending.add(script);
+        }
+      }
+      if (method === "Debugger.paused") {
+        const id = params.callFrames[0].location.scriptId;
+        // The coverage build pauses at the entry after evaluating imports.
+        // Taking precise coverage resets counters, including import-only calls.
+        client
+          .sendCommand("Profiler.takePreciseCoverage")
+          .then(() => reset.add(id))
+          .finally(() => client.sendCommand("Debugger.resume"))
+          .catch((error) => failed(contents, error));
+      }
     });
     const start = Promise.all([
       client.sendCommand("Debugger.enable"),
       client.sendCommand("Profiler.enable"),
-      client.sendCommand("Profiler.startPreciseCoverage", { callCount: true, detailed: true }),
+      client.sendCommand("Profiler.startPreciseCoverage", { callCount: true, detailed: false }),
     ]).catch((error) => failed(contents, error));
-    const offsets = new Map();
-    async function take() {
+    async function take(startup = false) {
       try {
         await start;
         const { result } = await client.sendCommand("Profiler.takePreciseCoverage");
-        for (const { url, scriptId, functions } of result) {
-          const file = windows.get(url);
-          if (!file) continue;
-          // Sandboxed preload offsets include Electron's injected function wrapper.
-          if (file.startsWith("preload/") && !offsets.has(scriptId)) {
-            const { scriptSource } = await client.sendCommand("Debugger.getScriptSource", {
-              scriptId,
-            });
-            const offset = scriptSource.indexOf(readFileSync(join(build, file), "utf8"));
-            if (offset < 0) throw new Error("Unexpected sandbox wrapper");
-            offsets.set(scriptId, offset);
-          }
-          const offset = offsets.get(scriptId) ?? 0;
-          recordRanges(file, functions, offset);
+        for (const { scriptId, functions } of result) {
+          const script = parsed.get(scriptId);
+          if (!script || !reset.has(scriptId)) continue;
+          const ranges = calls(functions);
+          if (!ranges.length) continue;
+          pending.delete(script);
+          record({ file: script.bundle, ranges, startup });
         }
       } catch (error) {
         failed(contents, error);
@@ -145,8 +159,11 @@ function install({ app }, output) {
     }
     collectors.add(take);
     contents.once("destroyed", () => collectors.delete(take));
-    contents.on("did-finish-load", take);
-    window.on("hide", take);
+    contents.on("did-finish-load", () => {
+      if (!startupMain && contents.getURL().startsWith("app://bundle/")) sampleMain(true);
+      return take(true);
+    });
+    window.on("hide", () => take());
   });
 
   // Preview WebContentsViews use their own debugger during navigation tests.
@@ -183,4 +200,4 @@ function install({ app }, output) {
   });
 }
 
-module.exports = { bootstrap, install, expectLaunch, recorder };
+module.exports = { bootstrap, install, expectLaunch, recorder, calls };
