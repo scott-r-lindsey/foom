@@ -224,8 +224,19 @@ async function installReviewFixture(app, repository, reuseInspections) {
         if (data && data.refresh !== before) record("checks refresh requested", data);
         return result;
       };
+      let tracker;
+      globalThis.retainedReviewsSettled = (paths) =>
+        paths.every((path) => {
+          const entry = tracker?.entries.get(path);
+          return (
+            entry?.available &&
+            entry.sampledRefresh === entry.refresh &&
+            tracker.readBoard(canonical, path)?.state === "CLOSED"
+          );
+        });
       const settleWaiters = forge.settleWaiters;
       forge.settleWaiters = function (entry) {
+        if (entry.repository === canonical) tracker = this;
         const notified = settleWaiters.call(this, entry);
         const data = checkout(entry);
         if (data)
@@ -466,6 +477,11 @@ esac
     const credentials = path.join(root, "credentials.json");
     credentialFile = credentials;
     const findingsRound = ["binding", "fix", "restart-verdicts"].includes(scenario);
+    // These cases release the author into automatic review. Even edit changes
+    // only worktree contents, which the live review snapshot still checks.
+    const fixedCheckoutReview =
+      findingsRound ||
+      ["clean", "cap", "red", "codex-bypass", "blocked", "edit", "no-verdict"].includes(scenario);
     const readiness = findingsRound ? await reviewReadiness(context, mark) : undefined;
     const handoffDriven = ["fix", "restart-verdicts", "codex-bypass", "red"].includes(scenario);
     const options = {
@@ -500,11 +516,7 @@ esac
       credentials,
       options: options,
     });
-    await installReviewFixture(
-      app,
-      repo,
-      findingsRound || ["clean", "cap", "red", "codex-bypass"].includes(scenario),
-    );
+    await installReviewFixture(app, repo, fixedCheckoutReview);
     readAppTimeline = () => snapshotReviewTimeline(app);
     const preserveAppTimeline = async () => {
       const recorded = await readAppTimeline();
@@ -616,7 +628,7 @@ esac
         }),
       {
         oneShot: scenario === "one-shot",
-        controlOnly: handoffDriven || ["binding", "skip-bound", "clean", "cap"].includes(scenario),
+        controlOnly: fixedCheckoutReview || scenario === "skip-bound",
         retainReviewers: scenario === "restart-verdicts",
       },
     );
@@ -1105,6 +1117,12 @@ esac
         await expect(confirmation.getByText(checkout.path, { exact: true }).first()).toBeVisible();
       await expect(confirmation.getByText("review.txt", { exact: true })).toHaveCount(2);
       await expect(confirmation.locator(".approval-row")).toHaveCount(2);
+      // An earlier poll can offer both removals before the board refresh settles.
+      // Removing one path mid-refresh invalidates the batch for the other.
+      const paths = retained.map((checkout) => checkout.path);
+      await expect
+        .poll(() => app.evaluate((_, paths) => globalThis.retainedReviewsSettled(paths), paths))
+        .toBe(true);
       for (const checkout of retained) {
         phase("approve retained checkout removal");
         const request = confirmation
