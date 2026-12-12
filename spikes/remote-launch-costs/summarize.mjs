@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
-const input = process.argv[2] ?? "test-results/1098-startup/measurements.json";
+const input = process.argv[2] ?? "test-results/1098-worker/measurements.json";
 const data = JSON.parse(await readFile(input, "utf8"));
 const elapsed = (events, from, to) => {
   const start = events.find((row) => row.stage === from)?.at;
@@ -14,6 +14,7 @@ const delta = (events, from, to) => {
 };
 const intervalsWithIndependentTimestamps = new Set(["authenticatedToMarkerMs", "connectorStartupMs"]);
 const realSsh = data.transport === "loopback" || data.runs[0]?.sshEvents.some(({ stage }) => stage === "bootstrap-ssh-authenticated");
+const single = realSsh || data.worker === true;
 const rows = data.runs.map((run) => {
   const events = [
     ...run.events,
@@ -33,14 +34,16 @@ const rows = data.runs.map((run) => {
     openMs: delta(events, "launch-start", "open-reply"),
     outputMs: delta(events, "launch-start", "pty-output-ready"),
     preflightMs: delta(events, "launch-start", "local-hash-start"),
+    openToPtyMs: delta(events, "open-reply", "pty-output-ready"),
     ...(realSsh ? {
       preflightAuthMs: delta(events, "preflight-ssh-start", "preflight-ssh-authenticated"),
       bootstrapAuthMs: delta(events, "bootstrap-ssh-start", "bootstrap-ssh-authenticated"),
       authenticatedToMarkerMs: observedDelta("authenticatedToMarkerMs", "bootstrap-ssh-authenticated", firstMarker),
-      openToPtyMs: delta(events, "open-reply", "pty-output-ready"),
     } : {}),
-    artifactReadMs: delta(events, "artifact-read-start", "artifact-read-end"),
-    artifactKeyMs: delta(events, "artifact-key-start", "artifact-key-end"),
+    ...(data.worker ? {} : {
+      artifactReadMs: delta(events, "artifact-read-start", "artifact-read-end"),
+      artifactKeyMs: delta(events, "artifact-key-start", "artifact-key-end"),
+    }),
     localVerificationMs: delta(events, "local-hash-start", "local-hash-end"),
     firstMarkerMs: delta(events, "ssh-spawn", firstMarker),
     uploadMs: delta(events, "FOOM-UPLOAD", "FOOM-READY"),
@@ -55,7 +58,7 @@ const rows = data.runs.map((run) => {
     preparationAndPtyMs: delta(events, "hello-reply", "open-reply"),
   };
 });
-assert.equal(rows.length, realSsh ? 7 : 14, "Expected one upload and six cached launches per version");
+assert.equal(rows.length, single ? 7 : 14, "Expected one upload and six cached launches per version");
 for (const row of rows) {
   for (const [key, value] of Object.entries(row)) {
     if (!key.endsWith("Ms")) continue;
@@ -84,15 +87,20 @@ const summary = {
   outputDirectory: input.slice(0, input.lastIndexOf("/")),
   executableBytes: data.runs[0].bytes,
   gzipBytes: {
-    ...(realSsh ? {} : { baseline: data.runs.find((row) => row.mode === "baseline").gzipBytes }),
+    ...(single ? {} : { baseline: data.runs.find((row) => row.mode === "baseline").gzipBytes }),
     fixed: data.runs.find((row) => row.mode === "fixed").gzipBytes,
   },
   daemonStartup: { baseline: data.baselineDaemonStartup, fixed: data.fixedDaemonStartup },
   rows,
   cached: {},
 };
-for (const mode of realSsh ? ["fixed"] : ["baseline", "fixed"]) {
+for (const mode of single ? ["fixed"] : ["baseline", "fixed"]) {
   const cached = rows.filter((row) => row.mode === mode && row.index > 0);
+  assert.equal(cached.length, 6);
+  const startup = summary.daemonStartup[mode];
+  const events = startup.events.map(({ cost1098, at }) => ({ stage: cost1098, at }));
+  startup.selfHashMs = delta(events, "self-hash-start", "self-hash-end");
+  assert.ok(Number.isFinite(startup.selfHashMs) && startup.selfHashMs >= 0, "Missing daemon self hash");
   summary.cached[mode] = {};
   for (const key of Object.keys(rows[0]).filter((key) => key.endsWith("Ms"))) {
     const values = cached.map((row) => row[key]).filter((value) => value !== null);

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 // Test-build-only instrumentation: no production metrics, paths or wire changes.
-export function instrumentation(baseline) {
+export function instrumentation() {
   const clock = `function cost1098(stage) { process.stderr.write(JSON.stringify({cost1098: stage, at: performance.timeOrigin + performance.now()}) + '\\n'); }`;
   const replace = (source, from, to) => {
     if (!source.includes(from)) throw new Error(`Profiling anchor changed: ${from}`);
@@ -15,20 +15,6 @@ export function instrumentation(baseline) {
         async ({ path }) => {
           let source = await readFile(path, "utf8");
           if (path.endsWith("/main.ts")) {
-            if (baseline)
-              source =
-                [
-                  "./daemon",
-                  "./agent-helper",
-                  "./host-recipe",
-                  "./agent-launch",
-                  "./agent-discovery",
-                  "../../node-common/repository-setup-run",
-                ]
-                  .map((path) => `import ${JSON.stringify(path)};`)
-                  .join("\n") +
-                "\n" +
-                source;
             const hash =
               'const build = createHash("sha256").update(readFileSync(process.execPath)).digest("hex");';
             source = replace(

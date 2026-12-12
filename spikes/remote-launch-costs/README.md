@@ -13,8 +13,9 @@ SSH/EC2 latency, remote storage performance or real-agent startup costs.
 
 ## Follow-up
 
-The current harness profiles deferred connector module initialization; see
-[the follow-up report](startup.md) for reproduction and current measurements.
+The [artifact worker profile](worker.md) covers the current runner and measures
+local verification alongside bootstrap, connector startup and PTY readiness.
+See [connector initialization](startup.md) for the earlier eager/deferred comparison.
 The results below preserve PR #1172's original unused-hash experiment. Its exact
 harness is available at that PR's revision; the current runner no longer restores
 the unused connector hash.
