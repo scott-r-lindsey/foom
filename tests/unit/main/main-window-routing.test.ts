@@ -894,6 +894,42 @@ test
   },
 );
 
+test.skipIf(process.platform === "win32")(
+  "reconciled installer removal after exit leaves no retry timer or close barrier",
+  async () => {
+    await start();
+    const install = mock.setup.deps?.localAgentInstall;
+    if (!install) throw new Error("Missing installer");
+    const close = mock.windowEvents.get("close");
+    const crash = mock.windowEvents.get("render-process-gone");
+    await newWindow();
+    await install("claude");
+    const exit = mock.terminals.onExit.mock.calls.at(-1)?.[0];
+    mock.terminals.stop.mockImplementationOnce(() => {
+      exit?.("local-install", 129);
+      return Promise.resolve(true);
+    });
+    mock.terminals.kill.mockRejectedValueOnce(new Error("Terminal host request timed out"));
+    vi.useFakeTimers();
+    try {
+      crash?.({ preventDefault: vi.fn() });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mock.workspace.removed).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mock.workspace.removed).toHaveBeenCalledExactlyOnceWith("local-install");
+      expect(vi.getTimerCount()).toBe(0);
+      const event = { preventDefault: vi.fn() };
+      if (!close) throw new Error("Missing owner close handler");
+      close(event);
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      expect(mock.terminals.removeRecipe).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("gh sign-in stays in its Settings window and binds output, clipboard and fixed browser effects", async () => {
   await start();
   const { shell, clipboard } = await import("electron");

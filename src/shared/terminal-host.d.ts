@@ -44,6 +44,6 @@ export type HostResponse =
       cols?: number;
       rows?: number;
     }
-  | { type: "error"; request: number; id: string }
+  | { type: "error"; request: number; id: string; reason?: "unknown-terminal" }
   | { type: "data"; id: string; view: string; token: string; data: string; cursorBlink?: boolean }
   | { type: "exit"; id: string; code: number };

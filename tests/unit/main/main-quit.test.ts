@@ -196,6 +196,57 @@ test.each(["success", "failure"])(
   },
 );
 
+test.skipIf(process.platform === "win32").each(["success", "failure"])(
+  "a scheduled orphan installer retry waits for committed quit and respects shutdown %s",
+  async (outcome) => {
+    await start();
+    const install = mock.setup.deps?.localAgentInstall;
+    if (!install) throw new Error("Missing installer");
+    await install("claude");
+    const exit = mock.terminals.onExit.mock.calls.at(-1)?.[0];
+    mock.terminals.runningCount = 1;
+    mock.message.mockResolvedValue({ response: 1 });
+    mock.terminals.stop.mockRejectedValueOnce(new Error("Stop failed"));
+    const shutdown = Promise.withResolvers<undefined>();
+    mock.terminals.shutdown.mockReturnValueOnce(shutdown.promise);
+    vi.useFakeTimers();
+    try {
+      mock.windowEvents.get("render-process-gone")?.({ preventDefault: vi.fn() });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mock.terminals.stop).toHaveBeenCalledExactlyOnceWith("local-install");
+      quitting();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(mock.terminals.shutdown).toHaveBeenCalledOnce();
+      expect(mock.terminals.stop).toHaveBeenCalledOnce();
+      if (outcome === "failure") {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const retry = Promise.withResolvers<boolean>();
+        mock.terminals.stop.mockReturnValueOnce(retry.promise);
+        shutdown.reject(new Error("Shutdown failed"));
+        await vi.advanceTimersByTimeAsync(1);
+        expect(mock.terminals.stop).toHaveBeenCalledTimes(2);
+        expect(mock.quit).not.toHaveBeenCalled();
+        exit?.("local-install", 129);
+        retry.resolve(true);
+      } else {
+        exit?.("local-install", 129);
+        shutdown.resolve(undefined);
+      }
+      await vi.advanceTimersByTimeAsync(5000);
+      if (outcome === "success") {
+        expect(mock.quit).toHaveBeenCalledOnce();
+        expect(mock.terminals.removeRecipe).toHaveBeenCalledOnce();
+        expect(mock.terminals.kill).not.toHaveBeenCalled();
+      } else {
+        expect(mock.terminals.removeRecipe).toHaveBeenCalledTimes(2);
+        expect(mock.workspace.removed).toHaveBeenCalledExactlyOnceWith("local-install");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 test.each(["cancelled", "confirmed", "failed"] as const)(
   "an owner stop that fails while the quit prompt is open follows the %s decision",
   async (decision) => {

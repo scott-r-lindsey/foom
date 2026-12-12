@@ -79,6 +79,8 @@ test("rejects malformed host replies and events before main uses them", () => {
     expect(hostResponse({ ...base, type, lines: [] })).toBe(true);
     expect(hostResponse({ ...base, type, request: 0, lines: [] })).toBe(false);
   }
+  expect(hostResponse({ ...base, type: "error", reason: "unknown-terminal" })).toBe(true);
+  expect(hostResponse({ ...base, type: "error", reason: "other" })).toBe(false);
   for (const lines of [null, [1], Array.from({ length: 10001 }, () => "a")])
     expect(hostResponse({ ...base, type: "result", lines })).toBe(false);
   expect(hostResponse({ ...base, type: "data", view: "view", token: "view", data: "" })).toBe(true);

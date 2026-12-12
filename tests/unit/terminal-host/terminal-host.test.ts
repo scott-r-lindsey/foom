@@ -133,14 +133,25 @@ test("dispatches validated terminal operations and reports events with IDs", asy
   expect(port.postMessage).toHaveBeenCalledWith({ type: "exit", id: "one", code: 3 });
   await message({ type: "kill", id: "one", request: 3 });
   expect(mock.kill).toHaveBeenCalledWith("one");
-  await message({ type: "write", id: "one", request: 4, data: "stale" });
-  expect(port.postMessage).toHaveBeenLastCalledWith({ type: "error", id: "one", request: 4 });
+  await message({ type: "kill", id: "one", request: 4 });
+  expect(mock.kill).toHaveBeenCalledOnce();
+  expect(port.postMessage).toHaveBeenLastCalledWith({
+    type: "error",
+    id: "one",
+    request: 4,
+    reason: "unknown-terminal",
+  });
 });
 test("rejects invalid, foreign and duplicate requests; a spawn failure can retry", async () => {
   await message(null);
   expect(port.postMessage).not.toHaveBeenCalled();
   await message({ type: "attach", view: "view", id: "foreign", request: 1 });
-  expect(port.postMessage).toHaveBeenLastCalledWith({ type: "error", id: "foreign", request: 1 });
+  expect(port.postMessage).toHaveBeenLastCalledWith({
+    type: "error",
+    id: "foreign",
+    request: 1,
+    reason: "unknown-terminal",
+  });
   mock.create.mockImplementationOnce(() => {
     throw new Error("missing binary");
   });

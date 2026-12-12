@@ -69,7 +69,10 @@ port.on("message", (event: { data: unknown }) => {
       manager.create(message.spec, id, message.theme ?? message.dark, message.cursor);
       owned.add(id);
     } else {
-      if (!owned.has(id)) throw new Error("Unknown terminal");
+      if (!owned.has(id)) {
+        send({ type: "error", id, request, reason: "unknown-terminal" });
+        return;
+      }
       switch (message.type) {
         case "cursor":
           manager.setCursor(id, message.cursor);

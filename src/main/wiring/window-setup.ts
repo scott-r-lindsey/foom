@@ -494,7 +494,14 @@ export function attachWindowSetup(
     if (!id || target.retrying || wiring.quitting) return;
     target.retrying = true;
     const retry = () => {
+      // Committed quit owns PTY shutdown. Resume only if that shutdown fails.
       if (wiring.quitting) return;
+      if (wiring.quitCommitted) {
+        void wiring.pendingQuit?.then(() => {
+          if (!wiring.quitCommitted) retry();
+        });
+        return;
+      }
       void wiring.terminals.removeRecipe(id).catch(() => {
         setTimeout(retry, 1000).unref();
       });

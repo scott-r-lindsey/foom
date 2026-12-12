@@ -121,18 +121,16 @@ export async function initializeWorkspace(
       wiring.previewHosts,
       wiring.previewPlacements,
     );
+    // Reading a crashed renderer's main frame throws. Skip it so terminal
+    // exit and removal can still reach the surviving boards.
+    const canNotify = (owner: BrowserWindow) =>
+      !owner.webContents.isDestroyed() && !owner.webContents.isCrashed();
     const notifyWindows = (localOnly?: boolean, change?: SidebarChange) => {
-      // Reading a crashed renderer's main frame throws. Do not interrupt
-      // terminal removal or prevent surviving boards receiving the change.
-      for (const entry of wiring.windows.values()) {
-        const contents = entry.window.webContents;
-        if (!contents.isDestroyed() && !contents.isCrashed())
-          entry.workspaceIpc.sendChanged(localOnly, change);
-      }
+      for (const entry of wiring.windows.values())
+        if (canNotify(entry.window)) entry.workspaceIpc.sendChanged(localOnly, change);
       if (change && change.cause !== "git") return;
-      const contents = wiring.settingsEntry?.window.webContents;
-      if (contents && !contents.isDestroyed() && !contents.isCrashed())
-        contents.send("workspace:changed");
+      const settings = wiring.settingsEntry?.window;
+      if (settings && canNotify(settings)) settings.webContents.send("workspace:changed");
     };
     const forge = await ForgeTracking.open(
       app.getPath("userData"),
@@ -401,10 +399,12 @@ export async function initializeWorkspace(
         wiring.attention();
       },
       onExecution: (event) => {
-        for (const entry of wiring.windows.values()) entry.workspaceIpc.sendExecution(event);
+        for (const entry of wiring.windows.values())
+          if (canNotify(entry.window)) entry.workspaceIpc.sendExecution(event);
       },
       onState: (state) => {
-        for (const entry of wiring.windows.values()) entry.workspaceIpc.sendState(state);
+        for (const entry of wiring.windows.values())
+          if (canNotify(entry.window)) entry.workspaceIpc.sendState(state);
         wiring.attention();
       },
     });

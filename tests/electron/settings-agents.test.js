@@ -499,6 +499,76 @@ async function openInstallerBoards(app) {
   return { board, page, other, closeOwner };
 }
 
+async function delayedInstallerRemoval(app, board) {
+  const id = await board.evaluate(
+    async () =>
+      (await window.desktop.workspace()).terminals.find((row) => row.recipe && !row.exited)?.id,
+  );
+  assert.ok(id);
+  const other = await secondBoard(app, board);
+  const owner = await app.browserWindow(board);
+  await app.evaluate(
+    ({ dialog }, { entry, id }) => {
+      const load = process.getBuiltinModule("node:module").createRequire(entry);
+      const { TerminalHostClient } = load("./terminals/terminal-host-client.js");
+      const { Workspace } = load("./workspace/workspace.js");
+      const receive = TerminalHostClient.prototype.receive;
+      const removed = Workspace.prototype.removed;
+      const healthy = Promise.withResolvers();
+      globalThis.hostAnswered = healthy.promise;
+      const counts = { kills: 0, absent: 0, removals: 0 };
+      globalThis.removalCounts = counts;
+      let delayed;
+      // Hold only the acknowledgement. The real utility host has already
+      // removed the ID and still answers the production liveness probe.
+      TerminalHostClient.prototype.receive = function (child, message) {
+        if (message.id === id && this.pending.get(message.request)?.type === "kill") {
+          counts.kills++;
+          if (counts.kills === 1 && message.type === "result") {
+            delayed = message;
+            return;
+          }
+          if (message.reason === "unknown-terminal") counts.absent++;
+        }
+        receive.call(this, child, message);
+        if (delayed && message.type === "pong") {
+          receive.call(this, child, delayed);
+          delayed = undefined;
+          healthy.resolve();
+        }
+      };
+      Workspace.prototype.removed = function (session) {
+        if (session === id) counts.removals++;
+        return removed.call(this, session);
+      };
+      dialog.showMessageBox = async () => ({ response: 0 });
+    },
+    { entry: path.resolve("build/main/main.js"), id },
+  );
+  await owner.evaluate((window) => window.webContents.forcefullyCrashRenderer());
+  await app.evaluate(() => globalThis.hostAnswered);
+  await expect
+    .poll(() => app.evaluate(() => globalThis.removalCounts))
+    .toEqual({
+      kills: 2,
+      absent: 1,
+      removals: 1,
+    });
+  await expect
+    .poll(() =>
+      owner.evaluate(
+        (window) =>
+          !window.webContents.isCrashed() &&
+          window.webContents.getURL() === "app://bundle/index.html",
+      ),
+    )
+    .toBe(true);
+  await owner.evaluate((window) => window.close());
+  await expect.poll(() => owner.evaluate((window) => window.isDestroyed())).toBe(true);
+  assert.equal(other.isClosed(), false);
+  assert.equal(await app.evaluate(() => globalThis.removalCounts.removals), 1);
+}
+
 async function preflightInstaller(context, mode) {
   const root = await mkdtemp(path.join(tmpdir(), "foom-preflight-install-"));
   removeAfterApps(context, root);
@@ -537,6 +607,7 @@ async function preflightInstaller(context, mode) {
   const start = (page) => install(page).getByRole("button", { name: "Install", exact: true });
   await start(board).click();
   await expect(install(board).locator(".xterm-screen")).toContainText("Fixture installer ready");
+  if (mode === "delayed-kill") return delayedInstallerRemoval(app, board);
   if (mode === "reload") {
     const runningRecipe = () =>
       board.evaluate(
@@ -685,6 +756,7 @@ for (const [mode, name] of [
   ["finish", "preflight Launch waits for a running local installer"],
   ["stop", "preflight Launch succeeds after stopping a local installer"],
   ["crash", "preflight Launch on another board succeeds after the installer renderer crashes"],
+  ["delayed-kill", "preflight owner closes after a delayed installer kill reply on a healthy host"],
   ["pending-stop", "preflight shares a pending manual installer Stop with crash cleanup"],
   ["reload", "preflight reattaches a running local installer after board reload"],
 ]) {

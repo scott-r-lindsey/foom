@@ -43,7 +43,10 @@ final screen output and before acknowledging stop. An already exited PTY returns
 false. Main-owned review automation uses this acknowledgement to distinguish
 expected stop exits from natural failures.
 
-Host requests and responses are validated at runtime and carry terminal IDs; request/reply pairs also carry a monotonic request number. Each attach has a main-generated view generation so late output from a previous view is ignored. Creation IDs are allocated in main. Unknown and duplicate IDs are rejected by the host. Renderer payloads cannot choose executables or working directories. A local request exceeding its 10-second deadline rejects only that operation. Main
+Host requests and responses are validated at runtime and carry terminal IDs; request/reply pairs also carry a monotonic request number. Each attach has a main-generated view generation so late output from a previous view is ignored. Creation IDs are allocated in main. Unknown and duplicate IDs are rejected by the host. A local kill can remove the
+session before its acknowledgement times out. Main accepts a matching
+`unknown-terminal` error on kill as completed removal only after observing that
+session's exit. Other failures remain retryable. Renderer payloads cannot choose executables or working directories. A local request exceeding its 10-second deadline rejects only that operation. Main
 then sends one coalesced `ping {id: "host", request}` liveness probe, answered by a
 runtime-validated matching `pong` directly on the host event loop, independently
 of terminal parser and shutdown barriers. Ordinary replies, activity and stale or
