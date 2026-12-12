@@ -46,6 +46,10 @@ test("the unread reminder clock is absent without fixture opt-in", async (contex
   const app = await launchApp(context, { fixture: "empty-board" });
   await boardPage(app);
   assert.equal(await app.evaluate(() => Object.hasOwn(globalThis, "unreadReminderClock")), false);
+  assert.equal(
+    await app.evaluate(({ app }) => Object.hasOwn(app, "captureElectronCoverage")),
+    Boolean(process.env.FOOM_ELECTRON_COVERAGE),
+  );
 });
 
 test("Electron fixture shells refuse unisolated interactive PTYs", () => {

@@ -73,6 +73,7 @@ test("profile lock focuses the first app, exits duplicates and permits another p
     child.once("exit", (code, signal) => resolve({ code, signal }));
   });
   fixtureCleanup(context).audit.add(child.pid);
+  if (process.env.FOOM_ELECTRON_COVERAGE) require("./coverage.js").expectLaunch(child.pid, true);
   await expect.poll(() => child.exitCode, { timeout: deadline(10000) }).toBe(0);
   assert.deepEqual(await exited, { code: 0, signal: null });
   await expect

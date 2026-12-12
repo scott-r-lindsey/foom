@@ -154,6 +154,56 @@ both durations. These cases keep stdin open until the child exits and keep the
 three-second assertion. Supervisor wait deadlines and kill-on-close cleanup
 remain in effect.
 
+### Electron suite coverage map (#1084)
+
+The checked-in `scripts/electron-coverage-map.json` records observed execution by
+suite filename. Neither local nor CI selection reads it. The existing affected
+suite rules, full runs and unit coverage thresholds are unchanged.
+
+To regenerate on Linux, use a clean checkout with installed dependencies, an
+empty capture directory and no shard, suite or name filter. Run the generator
+before another build replaces the source maps. Use the heavy validation wrapper
+when available.
+
+```sh
+mkdir -p test-results
+capture=$(mktemp -d -p test-results electron-coverage-XXXXXX)
+FOOM_ELECTRON_COVERAGE="$capture" foom-slot -- xvfb-run -a pnpm run test:electron &&
+  node scripts/electron-coverage.mjs "$capture" &&
+  node scripts/electron-coverage.mjs --check
+```
+
+Without `foom-slot`, omit `foom-slot --`. Capture forces a fresh development build
+with TypeScript and esbuild source maps and leaves no reusable build receipt.
+The opt-in fixture starts V8 coverage with the Node inspector before loading
+main and uses the Chromium profiler for BrowserWindow renderers and isolated
+preloads. It samples on load, hide and harness teardown. Preload scripts can
+run before the profiler starts. For parsed sandbox preloads and best-effort
+Markdown and manual preview samples, the generator conservatively includes
+all first-party sources in the observed bundle. It maps precise renderer ranges
+to source positions and counts main module initialization as execution.
+
+The test worker records each expected process ID separately from its coverage.
+Each process ends its own JSONL file with the ID and a SHA-256 digest of its
+records. The profile-lock duplicate exits without a window and supplies main
+coverage only. Every regular launch must supply main, preload and renderer
+evidence. The Windows process audit never launches the app and has an empty list.
+
+Only a successful unfiltered run can seal the launch lists and raw files in
+`complete.json`. Failed runs keep diagnostic evidence in the capture directory
+and cannot replace the checked-in map. Generation verifies the seals, launch
+completions and the SHA-256 digest of paths and bytes under `src/` and `tests/`.
+The standalone `--check` requires a successful status, matching input digest,
+the exact suite inventory and sorted, unique paths to existing source files
+covering all three areas in each app suite. A matching digest cannot establish
+coverage of platform skips, work between snapshots in short-lived windows or
+unobserved code paths. An absent entry does not prove a suite is safe to skip.
+
+For the checked-in map on Linux under Xvfb, the Node test runner reported
+2,763.08 seconds without capture and 2,921.94 seconds with capture
+(+158.86 seconds, +5.75%, excluding build time). Each run passed 578 tests
+and skipped three. This is one pair of runs on a shared host.
+
 ## Test evidence and worktree cleanliness (#822)
 
 Electron and packaged tests write evidence images through
