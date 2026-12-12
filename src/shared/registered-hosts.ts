@@ -112,24 +112,34 @@ export function hostNicknameError(
 ): string | undefined {
   if (nickname !== "" && !hostNickname(nickname))
     return "Use 1–40 visible characters. Use single spaces within the name.";
-  return hostNameInUse(hosts, host, nickname, false) ? "Name already used" : undefined;
+  return hostNameInUse(hosts, host, nickname, "edit") ? "Name already used" : undefined;
 }
 
 function hostNameInUse(
   hosts: readonly RegisteredHost[],
   host: string,
   nickname: string,
-  stored: boolean,
+  source: "edit" | "list" | "disk",
 ): boolean {
   const name = nickname || hostDisplayName({ host });
   const folded = foldHostName(name);
+  // Canonical equivalents may put combining iota on different sides of an accent.
+  const canonical = foldHostName(name.normalize("NFD"));
   return hosts.some((entry) => {
     if (entry.host === host || (nickname === "" && entry.nickname === undefined)) return false;
     const other = hostDisplayName(entry);
-    if (foldHostName(other) !== folded) return false;
+    if (foldHostName(other) !== folded && foldHostName(other.normalize("NFD")) !== canonical)
+      return false;
+    // Before #1446 the entire name was decomposed before folding. Only restore
+    // a newly colliding pair from disk if that comparison distinguished it.
+    if (
+      source === "disk" &&
+      foldHostName(other.normalize("NFKD")) !== foldHostName(name.normalize("NFKD"))
+    )
+      return false;
     // Keep pairs that could coexist before compatibility folding was introduced.
     return !(
-      stored &&
+      source !== "edit" &&
       (!nickname || legacyHostName(nickname)) &&
       (entry.nickname === undefined || legacyHostName(entry.nickname)) &&
       other.toLowerCase() !== name.toLowerCase()
@@ -161,12 +171,12 @@ export function recoverStoredHostNicknames(value: unknown): unknown {
     return value;
 
   for (const [index, host] of hosts.entries()) {
-    if (host === value[index] || !hostNameInUse(hosts, host.host, "", true)) continue;
+    if (host === value[index] || !hostNameInUse(hosts, host.host, "", "list")) continue;
     // Leave five characters for the largest possible suffix among 32 hosts.
     const prefix = hostDisplayName(host).slice(0, 35);
     let suffix = 2;
     let nickname = `${prefix} (${String(suffix)})`;
-    while (hostNameInUse(hosts, host.host, nickname, false))
+    while (hostNameInUse(hosts, host.host, nickname, "edit"))
       nickname = `${prefix} (${String(++suffix)})`;
     hosts[index] = { ...host, nickname };
   }
@@ -174,13 +184,22 @@ export function recoverStoredHostNicknames(value: unknown): unknown {
 }
 
 export function registeredHosts(value: unknown): value is RegisteredHost[] {
+  return validHostList(value, "list");
+}
+
+/** Only for loading existing profile registrations and importing legacy JSON. */
+export function storedRegisteredHosts(value: unknown): value is RegisteredHost[] {
+  return validHostList(value, "disk");
+}
+
+function validHostList(value: unknown, source: "list" | "disk"): value is RegisteredHost[] {
   return (
     Array.isArray(value) &&
     value.length <= 32 &&
     value.every(registeredHost) &&
     new Set(value.map((entry: RegisteredHost) => entry.host)).size === value.length &&
     value.every(
-      (entry: RegisteredHost) => !hostNameInUse(value, entry.host, entry.nickname ?? "", true),
+      (entry: RegisteredHost) => !hostNameInUse(value, entry.host, entry.nickname ?? "", source),
     )
   );
 }

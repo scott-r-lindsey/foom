@@ -8,6 +8,7 @@ import {
   hostAlias,
   recoverStoredHostNicknames,
   registeredHosts,
+  storedRegisteredHosts,
 } from "../../shared/registered-hosts";
 import type { RegisteredHost } from "../../shared/registered-hosts.d";
 import type { AgentPermissionSettings } from "../../shared/agent-permissions";
@@ -189,6 +190,10 @@ function agentPermissions(value: unknown): value is AgentPermissionSettings {
  * rejected, so nothing the renderer invents is ever stored.
  */
 export function parseSettingsPatch(value: unknown): SettingsPatch {
+  return parsePatch(value, registeredHosts);
+}
+
+function parsePatch(value: unknown, validateHosts: typeof registeredHosts): SettingsPatch {
   if (!record(value)) throw new Error("Invalid settings");
   const patch: SettingsPatch = {};
   for (const [key, entry] of Object.entries(value)) {
@@ -261,7 +266,7 @@ export function parseSettingsPatch(value: unknown): SettingsPatch {
       entry <= 1440
     )
       patch.wakeIntervalMinutes = entry;
-    else if (key === "registeredHosts" && registeredHosts(entry))
+    else if (key === "registeredHosts" && validateHosts(entry))
       patch.registeredHosts = entry.map((host) => ({ ...host }));
     else if (key === "forges") patch.forges = parseForgeEnablement(entry);
     else if (key === "forgeHosts") patch.forgeHosts = parseForgeHosts(entry);
@@ -414,7 +419,7 @@ export class SettingsStore {
         if (recoveredHostNicknames) kept["registeredHosts"] = recoveredHosts;
         if (!isTerminalCursorStyle(kept["terminalCursorStyle"])) delete kept["terminalCursorStyle"];
         if (typeof kept["terminalCursorBlink"] !== "boolean") delete kept["terminalCursorBlink"];
-        const parsed = parseSettingsPatch(kept);
+        const parsed = parsePatch(kept, storedRegisteredHosts);
         store.settings = {
           ...DEFAULT_SETTINGS,
           ...parsed,
