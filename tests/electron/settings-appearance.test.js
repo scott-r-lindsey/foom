@@ -2,6 +2,7 @@ const { sizeTileBoard } = require("./tile-fixture.js");
 const { evidencePath } = require("../helpers/evidence.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const path = require("node:path");
 const {
   copyFile,
@@ -58,6 +59,40 @@ async function expectThemeRejection(scope, entry) {
   await rejection.locator("summary").press("Enter");
   await expect(rejection.getByRole("listitem")).toHaveText(entry);
 }
+
+test("Theme menu paints bundled empty artwork before selection and preserves keyboard focus", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const page = await openSettingsScreen(await boardPage(app), "appearance");
+  const trigger = page.getByRole("button", { name: /^Theme Default/ });
+  await trigger.click();
+  const menu = page.getByRole("menu", { name: "Theme" });
+  const { builtinThemePackages } = require("../../build/shared/builtin-theme-packages.js");
+  const sharp = require("sharp");
+  const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  for (const [id, { theme, images }] of Object.entries(builtinThemePackages)) {
+    const row = menu.getByRole("menuitemradio", { name: theme.name, exact: true });
+    const { url, size } = await row.locator(".theme-thumbnail").evaluate(async (node) => {
+      const image = new Image();
+      image.src = getComputedStyle(node).backgroundImage.slice(5, -2);
+      await image.decode();
+      return { url: image.src, size: [image.naturalWidth, image.naturalHeight] };
+    });
+    assert.deepEqual(size, [96, 48]);
+    // Derive the expected ID from the source artwork, independently of both preview maps.
+    const source = path.join(__dirname, "../../build/theme-art", id, images.empty.files[0]);
+    const expected = hash(await sharp(source).resize(96, 48).png().toBuffer());
+    assert.equal(url, `foom-theme://bitmap/${expected}`, theme.name);
+    const delivered = await app.evaluate(async ({ net }, src) => {
+      const response = await net.fetch(src);
+      return [...new Uint8Array(await response.arrayBuffer())];
+    }, url);
+    assert.equal(hash(Buffer.from(delivered)), expected, theme.name);
+  }
+  await page.keyboard.type("gre");
+  await expect(menu.getByRole("menuitemradio", { name: "Greenbar" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+});
 
 test("appearance switches light and dark, and zoom shortcuts resize the interface", async (context) => {
   const app = await launchApp(context, { fixture: "first-run" });

@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { inspectThemeFolder, readThemeFile, themeDirectoryIdentity } from "../theme-directory";
 import { dirname, join } from "node:path";
@@ -273,7 +274,25 @@ export class ThemeBitmaps {
   }
 }
 
-/** The board session can read only an exact ID from the active snapshot. */
+/** Build-time thumbnails live inside ASAR. No request or profile data enters the path. */
+export function builtinThemePreviews(file: string): ReadonlyMap<string, Uint8Array> {
+  const previews = new Map<string, Uint8Array>();
+  try {
+    const data: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (data && typeof data === "object") {
+      for (const [id, encoded] of Object.entries(data)) {
+        if (typeof encoded !== "string") continue;
+        const png = Buffer.from(encoded, "base64");
+        if (createHash("sha256").update(png).digest("hex") === id) previews.set(id, png);
+      }
+    }
+  } catch {
+    // Missing previews leave the menu names and palettes usable.
+  }
+  return previews;
+}
+
+/** Only exact IDs from the active snapshot or bundled thumbnails are served. */
 export function themeBitmapResponse(
   request: Request,
   image: (id: string) => Uint8Array | undefined,

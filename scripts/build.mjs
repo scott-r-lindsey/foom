@@ -1,5 +1,6 @@
 import { recordBuildDirectory } from "./build-inputs.mjs";
 import { bundleBuild } from "./bundle-build.mjs";
+import { buildThemePreviews } from "./theme-art/previews.mjs";
 import { JSDOM } from "jsdom";
 import { execFileSync } from "node:child_process";
 import { copyFile, cp, glob, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -92,22 +93,6 @@ await bundleBuild({
   entryPoints: [fileURLToPath(new URL("../src/renderer/styles/styles.css", import.meta.url))],
   bundle: true,
   outfile: fileURLToPath(new URL("../build/renderer/styles.css", import.meta.url)),
-});
-
-await bundleBuild({
-  entryPoints: [fileURLToPath(new URL("../src/renderer/renderer.tsx", import.meta.url))],
-  bundle: true,
-  tsconfig: fileURLToPath(new URL("../tsconfig.renderer.json", import.meta.url)),
-  // React and xterm contain guarded Node fallbacks; the sandbox is browser-only.
-  define: {
-    "process.env.NODE_ENV": '"production"',
-    process: "undefined",
-    FOOM_SAMPLE_BOARD: String(process.argv.includes("--samples")),
-  },
-  minify: true,
-  platform: "browser",
-  format: "esm",
-  outfile: fileURLToPath(new URL("../build/renderer/renderer.js", import.meta.url)),
 });
 
 // Bundle the read-only guide and project shortcuts from the compiled command registry.
@@ -290,11 +275,25 @@ const themePackages = new Map(
 const artworkDirectory = join(root, "build/theme-art");
 await writeThemeArtwork(artworkDirectory, themePackages);
 const artworkGate = new ThemeBitmaps(artworkDirectory, decodeThemeBitmap);
-try {
-  for (const [id, theme] of themePackages) await artworkGate.loadBuiltin(id, theme);
-} finally {
-  artworkGate.dispose();
-}
+const { previews, previewIds } = await buildThemePreviews(themePackages, artworkGate);
+await writeFile(join(root, "build/main/theme-previews.json"), JSON.stringify(previews));
+
+await bundleBuild({
+  entryPoints: [fileURLToPath(new URL("../src/renderer/renderer.tsx", import.meta.url))],
+  bundle: true,
+  tsconfig: fileURLToPath(new URL("../tsconfig.renderer.json", import.meta.url)),
+  // React and xterm contain guarded Node fallbacks; the sandbox is browser-only.
+  define: {
+    "process.env.NODE_ENV": '"production"',
+    process: "undefined",
+    FOOM_THEME_PREVIEWS: JSON.stringify(previewIds),
+    FOOM_SAMPLE_BOARD: String(process.argv.includes("--samples")),
+  },
+  minify: true,
+  platform: "browser",
+  format: "esm",
+  outfile: fileURLToPath(new URL("../build/renderer/renderer.js", import.meta.url)),
+});
 
 const { agyPluginFiles } = await import("../build/main/agents/agy-observer.js");
 await mkdir(join(root, "build/observers/foom"), { recursive: true });
