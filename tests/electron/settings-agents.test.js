@@ -457,6 +457,8 @@ async function useLocalInstallerFixture(app, root) {
       Workspace.prototype.startLocalAgentInstall = async function (id) {
         const config = this.owner.deps.config;
         const previous = config.cliDirectory;
+        globalThis.installerRunning = () =>
+          this.snapshot().terminals.some((row) => row.recipe && !row.exited);
         config.cliDirectory = directory;
         try {
           return await original.call(this, id);
@@ -469,8 +471,7 @@ async function useLocalInstallerFixture(app, root) {
   );
 }
 
-async function openInstallerBoards(app) {
-  const board = await boardPage(app);
+async function secondBoard(app, board) {
   await board.evaluate(() => window.desktop.appMenu.execute("new-window"));
   await expect
     .poll(() => app.windows().filter((window) => window.url() === "app://bundle/index.html").length)
@@ -479,6 +480,12 @@ async function openInstallerBoards(app) {
     .windows()
     .find((window) => window !== board && window.url() === "app://bundle/index.html");
   assert.ok(other);
+  return other;
+}
+
+async function openInstallerBoards(app) {
+  const board = await boardPage(app);
+  const other = await secondBoard(app, board);
   const page = await openSettingsScreen(board, "agents");
   const closeOwner = async () => {
     await app.evaluate(({ BrowserWindow }) =>
@@ -518,7 +525,7 @@ async function preflightInstaller(context, mode) {
   await app.evaluate(({ dialog }, directory) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
   }, code);
-  const board = await boardPage(app);
+  let board = await boardPage(app);
   await board.emulateMedia({ reducedMotion: "reduce" });
   await board.getByRole("button", { name: "Start preflight" }).click();
   for (const id of ["codex", "claude"]) {
@@ -552,6 +559,14 @@ async function preflightInstaller(context, mode) {
     await expect(start(board)).toBeDisabled();
     assert.equal(await runningRecipe(), original);
   }
+  const owner = await app.browserWindow(board);
+  if (mode === "crash") {
+    board = await secondBoard(app, board);
+    await board.emulateMedia({ reducedMotion: "reduce" });
+    await board.getByRole("button", { name: "Start preflight" }).click();
+    await expect(install(board).getByRole("switch")).toBeChecked();
+    await expect(install(board).getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  }
   const next = board.getByRole("button", { name: "Continue", exact: true });
   await next.click();
   await board.getByRole("button", { name: "Choose folder…" }).click();
@@ -566,6 +581,27 @@ async function preflightInstaller(context, mode) {
     false,
   );
   await blocked.getByRole("button", { name: "Dismiss" }).click();
+  if (mode === "crash") {
+    assert.equal(await app.evaluate(() => globalThis.installerRunning()), true);
+    try {
+      await owner.evaluate((window) => window.webContents.forcefullyCrashRenderer());
+      await expect.poll(() => app.evaluate(() => globalThis.installerRunning())).toBe(false);
+      assert.equal(await owner.evaluate((window) => window.isDestroyed()), false);
+      await launch.click();
+      await expect
+        .poll(() =>
+          board.evaluate(async () => (await window.desktop.setupState()).settings.setupComplete),
+        )
+        .toBe(true);
+      assert.equal(await owner.evaluate((window) => window.webContents.isCrashed()), true);
+    } finally {
+      // Quit diagnostics inspect each page, which requires a live renderer.
+      await owner.evaluate((window) => {
+        window.destroy();
+      });
+    }
+    return;
+  }
   const steps = board.getByRole("navigation", { name: "Preflight steps" });
   await steps.getByRole("button", { name: /Agents/ }).click();
   const claude = install(board).getByRole("switch");
@@ -611,6 +647,7 @@ async function preflightInstaller(context, mode) {
 for (const [mode, name] of [
   ["finish", "preflight Launch waits for a running local installer"],
   ["stop", "preflight Launch succeeds after stopping a local installer"],
+  ["crash", "preflight Launch on another board succeeds after the installer renderer crashes"],
   ["reload", "preflight reattaches a running local installer after board reload"],
 ]) {
   test(

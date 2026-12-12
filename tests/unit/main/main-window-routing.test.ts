@@ -724,6 +724,95 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
+test.skipIf(process.platform === "win32")(
+  "a crashed board drains its pending installer and holds the profile lock until exit",
+  async () => {
+    await start();
+    const install = mock.setup.deps?.localAgentInstall;
+    if (!install) throw new Error("Missing installer");
+    const gone = mock.windowEvents.get("render-process-gone");
+    const navigate = mock.windowEvents.get("did-navigate");
+    await newWindow();
+    const other = mock.setup.deps;
+    const launch = Promise.withResolvers<string>();
+    mock.workspace.startLocalAgentInstall.mockReturnValueOnce(launch.promise);
+    const installing = install("claude");
+    const exit = mock.terminals.onExit.mock.calls.at(-1)?.[0];
+    const event = { preventDefault: vi.fn() };
+    navigate?.(event);
+    mock.windowEvents.get("render-process-gone")?.(event);
+    expect((await other?.localAgentInstall?.(undefined))?.activeInstall).toBeUndefined();
+    expect(mock.terminals.stop).not.toHaveBeenCalled();
+    const stopped = Promise.withResolvers<boolean>();
+    mock.terminals.stop.mockReturnValueOnce(stopped.promise);
+    gone?.(event);
+    launch.resolve("local-install");
+    await installing;
+    await vi.waitFor(() => {
+      expect(mock.terminals.stop).toHaveBeenCalledWith("local-install");
+    });
+    const save = vi.fn(() => Promise.resolve(setupState({ setupComplete: true })));
+    await expect(other?.completePreflight?.(save)).rejects.toThrow("preflight-installer-running");
+    await expect(other?.localAgentInstall?.("codex")).rejects.toThrow("already running");
+    expect(mock.terminals.kill).not.toHaveBeenCalled();
+    exit?.("local-install", 1);
+    stopped.resolve(true);
+    await vi.waitFor(() => {
+      expect(mock.workspace.removed).toHaveBeenCalledWith("local-install");
+    });
+    expect(mock.window.close).not.toHaveBeenCalled();
+    await other?.completePreflight?.(save);
+    expect(save).toHaveBeenCalledOnce();
+  },
+);
+
+test.skipIf(process.platform === "win32").each(["navigation", "destroy"] as const)(
+  "an installer stops on owner %s even without a native close request",
+  async (loss) => {
+    await start();
+    const install = mock.setup.deps?.localAgentInstall;
+    if (!install) throw new Error("Missing installer");
+    await install("claude");
+    const event = { preventDefault: vi.fn() };
+    mock.windowEvents.get("did-navigate")?.(event);
+    expect((await install(undefined)).activeInstall?.session).toBe("local-install");
+    expect(mock.terminals.stop).not.toHaveBeenCalled();
+    if (loss === "destroy") {
+      mock.window.isDestroyed.mockReturnValue(true);
+      mock.readyEvents.get("closed")?.();
+      await Promise.resolve();
+      mock.window.isDestroyed.mockReturnValue(false);
+    } else {
+      vi.spyOn(mock.window.webContents, "getURL").mockReturnValue("about:blank");
+      mock.windowEvents.get("did-navigate")?.(event);
+    }
+    await vi.waitFor(() => {
+      expect(mock.terminals.stop).toHaveBeenCalledExactlyOnceWith("local-install");
+      expect(mock.workspace.removed).toHaveBeenCalledWith("local-install");
+    });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "failed crash cleanup reloads the owner for retry without starting a second installer",
+  async () => {
+    await start();
+    const install = mock.setup.deps?.localAgentInstall;
+    if (!install) throw new Error("Missing installer");
+    await install("claude");
+    mock.window.webContents.isCrashed.mockReturnValue(true);
+    mock.terminals.stop.mockRejectedValueOnce(new Error("Stop failed"));
+    mock.windowEvents.get("render-process-gone")?.({ preventDefault: vi.fn() });
+    await vi.waitFor(() => {
+      expect(mock.window.webContents.reload).toHaveBeenCalledOnce();
+    });
+    mock.window.webContents.isCrashed.mockReturnValue(false);
+    expect((await install(undefined)).activeInstall?.session).toBe("local-install");
+    await expect(install("codex")).rejects.toThrow("already running");
+    expect(mock.workspace.startLocalAgentInstall).toHaveBeenCalledOnce();
+  },
+);
+
 test("gh sign-in stays in its Settings window and binds output, clipboard and fixed browser effects", async () => {
   await start();
   const { shell, clipboard } = await import("electron");

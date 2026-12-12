@@ -28,7 +28,11 @@ repository and readiness controls. Main gates preflight writes on active setup.
 Completing preflight and starting a local installer share a profile-wide
 reservation. Launch requires the user to finish or stop the installer in
 preflight. The board retains ownership across reloads, and returning to Agents
-reattaches its running installer terminal and Stop control.
+reattaches its running installer terminal and Stop control. If the board renderer
+crashes, fails to load or navigates away from the board, main stops the installer,
+including one still starting. Its exit releases the reservation. No other board
+receives access to the terminal. If Stop fails after a crash, main reloads the
+board so the user can retry in Agents.
 
 User-started Settings confirmations belong to its trusted child. This includes
 host removal, host-key trust, plugin setup, permission and launch-default

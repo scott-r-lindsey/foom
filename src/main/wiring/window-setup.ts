@@ -118,19 +118,21 @@ export function attachWindowSetup(
   window.once("closed", () => {
     githubSignIn.dispose();
   });
+  const contents = window.webContents;
+  const canNotify = () => !window.isDestroyed() && !window.webContents.isCrashed();
   const settingsLaunches = new Set<Promise<string>>();
-  // The board owns this recipe across renderer navigations, including while the PTY starts.
+  // A board can recover this recipe across trusted reloads, even while the PTY starts.
   let localInstaller: { agent: string; launch: Promise<string> } | undefined;
   let settingsStop: Promise<void> | undefined;
   let settingsStopping = 0;
   // An owner close and a confirmed app quit can both be waiting on this board.
   const beginSettingsStopping = () => {
     settingsStopping++;
-    if (settingsStopping === 1 && !window.isDestroyed())
+    if (settingsStopping === 1 && canNotify())
       window.webContents.send("windows:settings-stopping", true);
     return () => {
       settingsStopping--;
-      if (settingsStopping === 0 && !window.isDestroyed())
+      if (settingsStopping === 0 && canNotify())
         window.webContents.send("windows:settings-stopping", false);
     };
   };
@@ -153,7 +155,7 @@ export function attachWindowSetup(
             off?.();
             void githubSignIn.finish(exitedId, code);
             finished();
-            if (!window.isDestroyed()) window.webContents.send("workspace:changed");
+            if (canNotify()) window.webContents.send("workspace:changed");
           }
         })
       : undefined;
@@ -472,18 +474,30 @@ export function attachWindowSetup(
     confirmations.cancelOwnerActions();
     return flushWrites();
   };
-  const stopRecipes = (proceed: () => void, onFailure?: () => void) => {
+  // A native close can arrive while renderer-loss cleanup is already in flight.
+  let afterStop: { proceed: () => void; failed: (() => void) | undefined } | undefined;
+  const stopRecipes = (proceed?: () => void, onFailure?: () => void) => {
     if (settingsStop) {
+      if (proceed) afterStop ??= { proceed, failed: onFailure };
       return true;
     }
     const settingsSessions = wiring.views.settingsSessions(window.id);
     if (!settingsSessions.length && !settingsLaunches.size) return false;
+    if (proceed) afterStop = { proceed, failed: onFailure };
     const finishProgress = beginSettingsStopping();
     settingsStop = (async () => {
-      await Promise.allSettled(settingsLaunches);
-      const ids = wiring.views.settingsSessions(window.id);
+      // Forced destruction also drops the window's view reservations.
+      const launches = await Promise.allSettled(settingsLaunches);
+      const destroyed = window.isDestroyed();
+      const ids = destroyed ? settingsSessions : wiring.views.settingsSessions(window.id);
+      if (destroyed) {
+        for (const launch of launches)
+          if (launch.status === "fulfilled" && !ids.includes(launch.value)) ids.push(launch.value);
+      }
       if (ids.length) {
-        const resume = await wiring.terminals.suspendViews(window.webContents, ids);
+        const resume = destroyed
+          ? undefined
+          : await wiring.terminals.suspendViews(window.webContents, ids);
         try {
           for (const id of ids) {
             // Keep the PTY and its exit listener until Stop confirms process exit.
@@ -493,7 +507,7 @@ export function attachWindowSetup(
             wiring.views.forgetSettings(id);
           }
         } finally {
-          resume();
+          resume?.();
         }
       }
     })().finally(finishProgress);
@@ -502,18 +516,40 @@ export function attachWindowSetup(
         // Let the intercepted native close unwind. A pending quit owns the outcome.
         setImmediate(() => {
           settingsStop = undefined;
-          if (!window.isDestroyed() && (role === "settings" || !wiring.quitPending)) proceed();
+          const next = afterStop;
+          afterStop = undefined;
+          if (!window.isDestroyed() && (role === "settings" || !wiring.quitPending))
+            next?.proceed();
         });
       },
       () => {
         settingsStop = undefined;
-        onFailure?.();
+        const next = afterStop;
+        afterStop = undefined;
+        next?.failed?.();
+        // If Stop failed, restore the board so the owner can retry in Agents.
+        if (role === "board" && localInstaller && !window.isDestroyed() && contents.isCrashed())
+          contents.reload();
         wiring.reportOwnerCloseFailure(window);
       },
     );
     return true;
   };
+  const stopOrphanedInstaller = () => {
+    if (localInstaller && !wiring.quitting) stopRecipes();
+  };
+  // Settings handles crashes through its own close/quit sequence. Only a board
+  // reloading its trusted document can recover the installer's Stop control.
+  if (role === "board") contents.on("render-process-gone", stopOrphanedInstaller);
+  contents.on("did-navigate", () => {
+    if (role === "settings" || contents.getURL() !== url) stopOrphanedInstaller();
+  });
+  contents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => {
+    // ERR_ABORTED can just mean another navigation superseded this one.
+    if (mainFrame && code !== -3) stopOrphanedInstaller();
+  });
   window.once("closed", () => {
+    stopOrphanedInstaller();
     disposeDataViews();
     setupIpc.dispose();
     environmentIpc?.dispose();
