@@ -646,6 +646,7 @@ esac
       assert.equal(operation.status, "failed");
       return;
     }
+    const focus = 'Measure "clearance"\nCheck assembly';
     const result = await call("launch", {
       worktreeId: tree.resultId,
       agent: "claude",
@@ -655,6 +656,7 @@ esac
         ? {}
         : {
             review: {
+              ...(scenario === "restart-verdicts" && { focus }),
               rounds: skipsReview ? 0 : 3,
               ...(scenario === "codex-bypass" && { agent: "codex" }),
             },
@@ -1323,6 +1325,11 @@ esac
         throw error;
       }
       if (scenario === "restart-verdicts") {
+        for (const step of ["review-1", "review-2"]) {
+          const invocation = JSON.parse(await readFile(`${credentials}.${step}`, "utf8"));
+          assert.equal(invocation.args.at(-1).split(JSON.stringify(focus)).length, 2);
+        }
+        await expect(row.locator('[data-review-phase="clean"]')).toHaveAttribute("title", focus);
         const reviewers = (await call("sessions")).sessions.filter(
           (child) => child.id !== authorId && child.review?.authorId === authorId,
         );
@@ -1360,6 +1367,7 @@ esac
         const restored = await launchApp(context, { ...options, fixture: "restored" });
         await boardPage(restored);
         await restoreParentGrant();
+        await expect.poll(async () => (await state())?.focus).toBe(focus);
         for (const reviewer of reviewers) {
           const index = reviewer.id === firstReviewer.id ? 0 : 1;
           await expect

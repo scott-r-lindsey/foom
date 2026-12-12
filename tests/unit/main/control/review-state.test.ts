@@ -57,6 +57,9 @@ describe("review presentation and safe restore", () => {
       null,
       [],
       { ...state, authorId: "../x" },
+      { ...state, focus: "" },
+      { ...state, focus: 7 },
+      { ...state, focus: "é".repeat(2049) },
       { ...state, rounds: 6 },
       { ...state, round: -1 },
       { ...state, round: 4 },
@@ -79,10 +82,11 @@ describe("review presentation and safe restore", () => {
       parentId: "parent",
       running: true,
       conversationId: "conversation",
-      review: { ...state, implicit: true },
+      review: { ...state, focus: "Check tolerances", implicit: true },
     };
     const restored = readSessions([saved]);
     expect(restored[0]?.review).toMatchObject({
+      focus: "Check tolerances",
       implicit: true,
       phase: "escalated",
       reason: "restored",
