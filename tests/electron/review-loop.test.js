@@ -503,7 +503,7 @@ esac
     await installReviewFixture(
       app,
       repo,
-      findingsRound || ["clean", "cap", "red"].includes(scenario),
+      findingsRound || ["clean", "cap", "red", "codex-bypass"].includes(scenario),
     );
     readAppTimeline = () => snapshotReviewTimeline(app);
     const preserveAppTimeline = async () => {
@@ -952,16 +952,6 @@ esac
       const consent = await confirmationPage(app, "Save bypass defaults for Codex?");
       await consent.getByRole("button", { name: "Save bypass defaults", exact: true }).click();
       await save;
-      const childTree = await call("create_worktree", {
-        branch: "child-bypass",
-        idempotencyKey: "bypass-tree",
-      });
-      const refusal = await call(
-        "launch",
-        { worktreeId: childTree.resultId, agent: "codex", idempotencyKey: "bypass-child" },
-        "bypass_default",
-      );
-      assert.deepEqual(refusal, { error: "bypass_default", agent: "codex" });
       // Let the review reach the reviewer launch guard with a bound green PR.
       await expect
         .poll(async () => (await call("session_state", { id: authorId })).pullRequest, {
@@ -977,6 +967,18 @@ esac
         throw error;
       }
       phase("observed bypass escalation");
+      // Create the direct-launch checkout only after the review so its initial
+      // forge scan cannot join the author's handoff and exit refreshes.
+      const childTree = await call("create_worktree", {
+        branch: "child-bypass",
+        idempotencyKey: "bypass-tree",
+      });
+      const refusal = await call(
+        "launch",
+        { worktreeId: childTree.resultId, agent: "codex", idempotencyKey: "bypass-child" },
+        "bypass_default",
+      );
+      assert.deepEqual(refusal, { error: "bypass_default", agent: "codex" });
       assert.equal(existsSync(path.join(root, "codex-spawned")), false);
       const workspace = await page.evaluate(() => window.desktop.workspace());
       assert.equal(
