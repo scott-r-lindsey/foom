@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 
 /** The same keyboard-accessible theme menu in Settings and the first-run rail. */
 export function ThemeMenu({
@@ -9,7 +9,7 @@ export function ThemeMenu({
 }: {
   label: string;
   selected: string;
-  choices: readonly { id: string; name: string; custom?: boolean }[];
+  choices: readonly { id: string; name: string; custom?: boolean; preview?: ReactNode }[];
   onChange: (id: string) => void;
 }) {
   const id = useId();
@@ -80,9 +80,10 @@ export function ThemeMenu({
           }
           searchRef.current = { text: "", time: 0 };
           const rect = anchor.getBoundingClientRect();
-          node.style.left = `${String(Math.max(8, Math.min(rect.left, window.innerWidth - 292)))}px`;
+          node.style.maxHeight = "";
           node.togglePopover();
-          const height = node.getBoundingClientRect().height;
+          const { width, height } = node.getBoundingClientRect();
+          node.style.left = `${String(Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)))}px`;
           const top = Math.max(
             8,
             rect.bottom + height + 12 <= window.innerHeight
@@ -166,6 +167,7 @@ export function ThemeMenu({
                 {selected === choice.id ? "✓" : ""}
               </span>
               <span>{choice.name}</span>
+              {choice.preview}
             </button>
           </div>
         ))}

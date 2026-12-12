@@ -48,7 +48,12 @@ import { DEFAULT_SETTINGS, SettingsStore } from "../setup/settings";
 import type { Setup } from "../setup/setup";
 import type { attachTerminal } from "../terminals/terminal-ipc";
 import { normalizeThemeBitmap } from "../image-decoder";
-import { ThemeBitmaps, ThemeLibrary, themeBitmapResponse } from "../themes/library";
+import {
+  ThemeBitmaps,
+  ThemeLibrary,
+  themeBitmapResponse,
+  builtinThemePreviews,
+} from "../themes/library";
 import type { attachAppMenu } from "../window/app-menu";
 import type { Size } from "../window/appearance";
 import { updateAttention } from "../window/attention-badge";
@@ -1024,7 +1029,8 @@ async function startApplication(wiring: ApplicationWiring): Promise<void> {
   }
   await wiring.themes.initialize();
   wiring.applyThemeSettings();
-  attachAssetSecurity((id) => wiring.config.activeThemeImage(id));
+  const previews = builtinThemePreviews(path.join(__dirname, "../theme-previews.json"));
+  attachAssetSecurity((id) => previews.get(id) ?? wiring.config.activeThemeImage(id));
   if (placements.length)
     for (const placement of placements) await wiring.createWindow(undefined, placement);
   else await wiring.createWindow(await loadWindowSize(app.getPath("userData")));
