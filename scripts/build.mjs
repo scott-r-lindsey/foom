@@ -1,7 +1,6 @@
 import { recordBuildDirectory } from "./build-inputs.mjs";
 import { bundleBuild } from "./bundle-build.mjs";
-import sharp from "sharp";
-import { createHash } from "node:crypto";
+import { buildThemePreviews } from "./theme-art/previews.mjs";
 import { JSDOM } from "jsdom";
 import { execFileSync } from "node:child_process";
 import { copyFile, cp, glob, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -276,22 +275,7 @@ const themePackages = new Map(
 const artworkDirectory = join(root, "build/theme-art");
 await writeThemeArtwork(artworkDirectory, themePackages);
 const artworkGate = new ThemeBitmaps(artworkDirectory, decodeThemeBitmap);
-const previews = {};
-const previewIds = {};
-try {
-  for (const [id, theme] of themePackages) {
-    const snapshot = await artworkGate.loadBuiltin(id, theme);
-    const empty = snapshot.slots.empty?.[0];
-    if (!empty) continue;
-    const png = await sharp(empty.png).resize(96, 48).png().toBuffer();
-    const digest = createHash("sha256").update(png).digest("hex");
-    previews[digest] = png.toString("base64");
-    previewIds[id] = digest;
-  }
-} finally {
-  artworkGate.dispose();
-}
-
+const { previews, previewIds } = await buildThemePreviews(themePackages, artworkGate);
 await writeFile(join(root, "build/main/theme-previews.json"), JSON.stringify(previews));
 
 await bundleBuild({

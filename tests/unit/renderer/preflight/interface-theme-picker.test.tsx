@@ -202,9 +202,10 @@ test("menu previews preserve names and typeahead, with only active custom artwor
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
-  const builtin = "a".repeat(64);
+  const greenbar = "a".repeat(64);
+  const sumi = "c".repeat(64);
   const active = "b".repeat(64);
-  vi.stubGlobal("FOOM_THEME_PREVIEWS", { greenbar: builtin });
+  vi.stubGlobal("FOOM_THEME_PREVIEWS", { greenbar, sumi });
   const onChange = vi.fn();
   const picker = (selected: "user:active" | "user:other") => (
     <InterfaceThemePicker
@@ -235,7 +236,9 @@ test("menu previews preserve names and typeahead, with only active custom artwor
   fireEvent.keyDown(screen.getByRole("menu"), { key: "r" });
   fireEvent.keyDown(screen.getByRole("menu"), { key: "e" });
   expect(document.activeElement).toBe(row("Greenbar"));
-  expect(thumbnail("Greenbar")).toContain(`foom-theme://bitmap/${builtin}`);
+  expect(thumbnail("Greenbar")).toContain(`foom-theme://bitmap/${greenbar}`);
+  expect(thumbnail("Sumi")).toContain(`foom-theme://bitmap/${sumi}`);
+  expect(thumbnail("Graphite")).toBeUndefined();
   expect(thumbnail("Personal")).toContain(`foom-theme://bitmap/${active}`);
   expect(thumbnail("Other")).toBeUndefined();
   expect(onChange).not.toHaveBeenCalled();

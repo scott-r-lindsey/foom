@@ -4,6 +4,7 @@ import { link, mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import sharp from "sharp";
+import { buildThemePreviews } from "../../../../scripts/theme-art/previews.mjs";
 import { decodeThemeBitmap } from "../../../../src/main/image-decode";
 import {
   ThemeBitmaps,
@@ -603,4 +604,45 @@ test("bundled previews accept only matching content IDs and tolerate missing dat
   const previews = builtinThemePreviews(file);
   expect(previews.size).toBe(1);
   expect(previews.get(id)).toEqual(png);
+});
+
+test("independent preview builds hash the first empty piece of each theme", async () => {
+  const root = await mkdtemp(join(tmpdir(), "foom-preview-build-"));
+  roots.push(root);
+  const theme = parseThemeFile(
+    JSON.stringify({
+      ...base,
+      version: 2,
+      images: { empty: { files: ["z-first.png", "a-second.png"] } },
+    }),
+    "theme",
+  );
+  if (theme.kind !== "theme") throw Error("fixture");
+  const packages = new Map([
+    ["ocean", theme],
+    ["forest", theme],
+  ]);
+  const solid = (background: string) =>
+    sharp({ create: { width: 96, height: 48, channels: 4, background } })
+      .png()
+      .toBuffer();
+  const ocean = await solid("#112244");
+  const forest = await solid("#113322");
+  for (const [id, first, second] of [
+    ["ocean", ocean, forest],
+    ["forest", forest, ocean],
+  ] as const) {
+    await mkdir(join(root, id));
+    await writeFile(join(root, id, "z-first.png"), first);
+    await writeFile(join(root, id, "a-second.png"), second);
+  }
+  const build = () => buildThemePreviews(packages, new ThemeBitmaps(root, decodeThemeBitmap));
+  const first = await build();
+  const hash = (png: Buffer) => createHash("sha256").update(png).digest("hex");
+  expect(first.previewIds).toEqual({ ocean: hash(ocean), forest: hash(forest) });
+  expect(first.previews).toEqual({
+    [hash(ocean)]: ocean.toString("base64"),
+    [hash(forest)]: forest.toString("base64"),
+  });
+  expect(await build()).toEqual(first);
 });
