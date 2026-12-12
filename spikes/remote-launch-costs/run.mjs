@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import { withPrivateBuilder } from "./private-builder.mjs";
 import { loopback } from "./loopback.mjs";
 
 assert.equal(process.platform, "linux");
@@ -57,8 +58,6 @@ builder = builder.replace(
   `banner: { js: ${JSON.stringify(bundleClock)} }, plugins: [instrumentation(),`,
 );
 builder = `import { instrumentation } from ${JSON.stringify(pathToFileURL(resolve("spikes/remote-launch-costs/instrument.mjs")).href)};\n${builder}`;
-const builderPath = join(out, "build-profile.mjs");
-await writeFile(builderPath, builder);
 
 await build({
   stdin: {
@@ -99,12 +98,14 @@ const { selectHostArtifact, bootstrapArguments, RemoteFrames, remoteFrame, remot
 async function profile() {
   if (signal.aborted) return;
   const mode = "fixed";
-  execFileSync(process.execPath, [builderPath], {
-    env: {
-      ...process.env,
-      FOOM_REMOTE_HOST_OUTPUT: join(out, mode),
-    },
-    stdio: "inherit",
+  await withPrivateBuilder(out, builder, (builderPath) => {
+    execFileSync(process.execPath, [builderPath], {
+      env: {
+        ...process.env,
+        FOOM_REMOTE_HOST_OUTPUT: join(out, mode),
+      },
+      stdio: "inherit",
+    });
   });
   const artifactDir = join(out, mode, `${process.platform}-${process.arch}`);
   const manifest = JSON.parse(await readFile(join(artifactDir, "manifest.json"), "utf8"));

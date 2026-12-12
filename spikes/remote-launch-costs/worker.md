@@ -19,12 +19,16 @@ Run from the repository root on Linux with the pinned dependencies, Node 24
 and the pinned Go toolchain. Use the shared validation slot when available.
 
 ```sh
+node --test spikes/remote-launch-costs/private-builder.test.mjs
 foom-slot -- node spikes/remote-launch-costs/run.mjs
 node spikes/remote-launch-costs/summarize.mjs
 ```
 
 The runner builds the worker beside its client and uses the production host
-builder with timing markers. The default profile uses local pipes, a private
+builder with timing markers. Each build uses a private temporary directory under
+`test-results/1098-worker/` for the generated builder and SEA intermediates.
+The runner removes that directory even if the build fails. The default profile
+uses local pipes, a private
 temporary HOME, an allowlisted PATH, a fixture login shell and fake Claude.
 It never contacts a host or model. The first launch forces an upload to an
 empty executable cache. Six further launches reuse that executable. All seven
@@ -83,5 +87,5 @@ Cached verification fell by 12.0 and 12.8 ms, about 29% in both orders. The
 cached open differences of 10.7 and 22.2 ms include variation in other stages.
 First-upload totals moved in opposite directions as transfer and decompression
 varied. These samples support overlapping local reads and hashing only.
-Network connection, authentication, real CLI discovery and real-host performance
-remain unmeasured under fixture-only authorization.
+Refs #1098. Real-host network and authentication timings and real CLI discovery
+remain open for a separate decision by the user.
