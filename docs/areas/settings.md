@@ -31,8 +31,12 @@ preflight. The board retains ownership across reloads, and returning to Agents
 reattaches its running installer terminal and Stop control. If the board renderer
 crashes, fails to load or navigates away from the board, main stops the installer,
 including one still starting. Its exit releases the reservation. No other board
-receives access to the terminal. If Stop fails after a crash, main reloads the
-board so the user can retry in Agents.
+receives access to the terminal. Main records the terminal ID before reserving
+its view. Once created, only an observed exit releases the lock. UI Stop, owner
+cleanup and retries share one removal per ID. If cleanup fails after owner loss,
+main retains the ID and exit subscription and retries removal even after window
+destruction. A surviving board loads the trusted board URL so Agents can
+reattach. Recovery never starts an installer.
 
 User-started Settings confirmations belong to its trusted child. This includes
 host removal, host-key trust, plugin setup, permission and launch-default

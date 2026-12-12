@@ -122,11 +122,17 @@ export async function initializeWorkspace(
       wiring.previewPlacements,
     );
     const notifyWindows = (localOnly?: boolean, change?: SidebarChange) => {
-      for (const entry of wiring.windows.values())
-        entry.workspaceIpc.sendChanged(localOnly, change);
+      // Reading a crashed renderer's main frame throws. Do not interrupt
+      // terminal removal or prevent surviving boards receiving the change.
+      for (const entry of wiring.windows.values()) {
+        const contents = entry.window.webContents;
+        if (!contents.isDestroyed() && !contents.isCrashed())
+          entry.workspaceIpc.sendChanged(localOnly, change);
+      }
       if (change && change.cause !== "git") return;
       const contents = wiring.settingsEntry?.window.webContents;
-      if (contents && !contents.isDestroyed()) contents.send("workspace:changed");
+      if (contents && !contents.isDestroyed() && !contents.isCrashed())
+        contents.send("workspace:changed");
     };
     const forge = await ForgeTracking.open(
       app.getPath("userData"),

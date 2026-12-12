@@ -22,7 +22,14 @@ import { attachGitLabTokens, attachSetup } from "../setup/setup-ipc";
 import type { SoundLibrary } from "../sounds/library";
 import type { ApplicationWiring } from "./application-wiring";
 
-const localHostMutations = new WeakMap<object, "install" | "preflight">();
+interface LocalInstaller {
+  localAgent: string;
+  session?: string;
+  orphaned?: boolean;
+  retrying?: boolean;
+}
+
+const localHostMutations = new WeakMap<object, LocalInstaller | "preflight">();
 
 export function attachWindowSetup(
   wiring: ApplicationWiring,
@@ -122,7 +129,7 @@ export function attachWindowSetup(
   const canNotify = () => !window.isDestroyed() && !window.webContents.isCrashed();
   const settingsLaunches = new Set<Promise<string>>();
   // A board can recover this recipe across trusted reloads, even while the PTY starts.
-  let localInstaller: { agent: string; launch: Promise<string> } | undefined;
+  let localInstaller: { target: LocalInstaller; launch: Promise<string> } | undefined;
   let settingsStop: Promise<void> | undefined;
   let settingsStopping = 0;
   // An owner close and a confirmed app quit can both be waiting on this board.
@@ -136,10 +143,7 @@ export function attachWindowSetup(
         window.webContents.send("windows:settings-stopping", false);
     };
   };
-  const startRecipe = async (
-    target: RemoteTarget | { localAgent: string },
-    finished?: () => void,
-  ) => {
+  const startRecipe = async (target: RemoteTarget | LocalInstaller, finished?: () => void) => {
     let id: string | undefined;
     // Creation and exit can share one host frame, before the launch promise settles.
     const earlyExits = new Map<string, number>();
@@ -164,12 +168,14 @@ export function attachWindowSetup(
         "localAgent" in target
           ? await wiring.workspace.startLocalAgentInstall(target.localAgent)
           : await wiring.workspace.startHostRecipe(target);
-      if (window.isDestroyed()) {
-        await wiring.terminals.kill(id);
-        wiring.workspace.removed(id);
+      // Record creation before touching the window. Its close handler drains
+      // pending launches, even if the view reservation is already gone.
+      if ("localAgent" in target) target.session = id;
+      if (!window.isDestroyed()) wiring.views.reserveSettings(id, window.id);
+      else if (!("localAgent" in target)) {
+        await wiring.terminals.removeRecipe(id);
         throw new Error("Settings window closed");
       }
-      wiring.views.reserveSettings(id, window.id);
       const gh =
         "recipe" in target &&
         target.recipe.tool === "gh" &&
@@ -199,7 +205,7 @@ export function attachWindowSetup(
       }
       return id;
     } catch (error) {
-      off?.();
+      if (!("localAgent" in target) || !target.session) off?.();
       throw error;
     }
   };
@@ -215,7 +221,7 @@ export function attachWindowSetup(
   const setup = new Setup({
     completePreflight: async (save) => {
       const active = localHostMutations.get(wiring.settings);
-      if (active === "install") throw new ApplicationError("preflight-installer-running");
+      if (typeof active === "object") throw new ApplicationError("preflight-installer-running");
       if (active === "preflight") throw new ApplicationError("settings-busy");
       localHostMutations.set(wiring.settings, "preflight");
       try {
@@ -241,31 +247,38 @@ export function attachWindowSetup(
       if (id === undefined) {
         const installer = role === "board" ? localInstaller : undefined;
         if (installer) {
-          const session = await installer.launch.catch(() => undefined);
+          const session = await installer.launch.catch(() => installer.target.session);
           if (session && localInstaller === installer)
-            return { available, activeInstall: { agent: installer.agent, session } };
+            return { available, activeInstall: { agent: installer.target.localAgent, session } };
         }
         return { available };
       }
       if (typeof id !== "string" || !available.includes(id))
         throw new Error("Installer unavailable");
       const active = localHostMutations.get(wiring.settings);
-      if (active === "install") throw new Error("Installer already running");
+      if (typeof active === "object") throw new Error("Installer already running");
       if (active === "preflight") throw new ApplicationError("settings-busy");
-      localHostMutations.set(wiring.settings, "install");
-      try {
-        const launch = launchRecipe({ localAgent: id }, () => {
-          localInstaller = undefined;
-          localHostMutations.delete(wiring.settings);
-          void wiring.workspace.scanAgents(true, id).catch(() => {
-            console.warn("Installer row refresh failed");
-          });
-        });
-        localInstaller = { agent: id, launch };
-        return { available, recipeSession: await launch };
-      } catch (error) {
+      const target: LocalInstaller = { localAgent: id };
+      localHostMutations.set(wiring.settings, target);
+      const release = () => {
+        if (localHostMutations.get(wiring.settings) !== target) return;
         localInstaller = undefined;
         localHostMutations.delete(wiring.settings);
+      };
+      const launch = launchRecipe(target, () => {
+        release();
+        void wiring.workspace.scanAgents(true, id).catch(() => {
+          console.warn("Installer row refresh failed");
+        });
+      });
+      localInstaller = { target, launch };
+      try {
+        return { available, recipeSession: await launch };
+      } catch (error) {
+        // Only a failed creation has no PTY to wait for. Once assigned, the
+        // session's exit listener exclusively owns release of this reservation.
+        if (!target.session) release();
+        else stopOrphanedInstaller();
         throw error;
       }
     },
@@ -474,6 +487,25 @@ export function attachWindowSetup(
     confirmations.cancelOwnerActions();
     return flushWrites();
   };
+  // Neither a view reservation nor a surviving BrowserWindow is required
+  // to retry a failed stop. Never start a new installer from this path.
+  const recoverInstaller = (target: LocalInstaller) => {
+    const id = target.session;
+    if (!id || target.retrying || wiring.quitting) return;
+    target.retrying = true;
+    const retry = () => {
+      if (wiring.quitting) return;
+      void wiring.terminals.removeRecipe(id).catch(() => {
+        setTimeout(retry, 1000).unref();
+      });
+    };
+    setTimeout(retry, 1000).unref();
+    if (role === "board" && !window.isDestroyed()) {
+      void window.loadURL(url).catch(() => {
+        console.warn("Unable to restore installer board");
+      });
+    }
+  };
   // A native close can arrive while renderer-loss cleanup is already in flight.
   let afterStop: { proceed: () => void; failed: (() => void) | undefined } | undefined;
   const stopRecipes = (proceed?: () => void, onFailure?: () => void) => {
@@ -481,31 +513,23 @@ export function attachWindowSetup(
       if (proceed) afterStop ??= { proceed, failed: onFailure };
       return true;
     }
+    const installer = localInstaller?.target;
     const settingsSessions = wiring.views.settingsSessions(window.id);
-    if (!settingsSessions.length && !settingsLaunches.size) return false;
+    if (!installer && !settingsSessions.length && !settingsLaunches.size) return false;
     if (proceed) afterStop = { proceed, failed: onFailure };
     const finishProgress = beginSettingsStopping();
     settingsStop = (async () => {
       // Forced destruction also drops the window's view reservations.
-      const launches = await Promise.allSettled(settingsLaunches);
+      await Promise.allSettled(settingsLaunches);
       const destroyed = window.isDestroyed();
       const ids = destroyed ? settingsSessions : wiring.views.settingsSessions(window.id);
-      if (destroyed) {
-        for (const launch of launches)
-          if (launch.status === "fulfilled" && !ids.includes(launch.value)) ids.push(launch.value);
-      }
+      if (installer?.session && !ids.includes(installer.session)) ids.push(installer.session);
       if (ids.length) {
         const resume = destroyed
           ? undefined
           : await wiring.terminals.suspendViews(window.webContents, ids);
         try {
-          for (const id of ids) {
-            // Keep the PTY and its exit listener until Stop confirms process exit.
-            await wiring.terminals.stop(id);
-            await wiring.terminals.kill(id);
-            wiring.workspace.removed(id);
-            wiring.views.forgetSettings(id);
-          }
+          for (const id of ids) await wiring.terminals.removeRecipe(id);
         } finally {
           resume?.();
         }
@@ -527,16 +551,18 @@ export function attachWindowSetup(
         const next = afterStop;
         afterStop = undefined;
         next?.failed?.();
-        // If Stop failed, restore the board so the owner can retry in Agents.
-        if (role === "board" && localInstaller && !window.isDestroyed() && contents.isCrashed())
-          contents.reload();
+        if (installer && (installer.orphaned || window.isDestroyed() || contents.isCrashed()))
+          recoverInstaller(installer);
         wiring.reportOwnerCloseFailure(window);
       },
     );
     return true;
   };
   const stopOrphanedInstaller = () => {
-    if (localInstaller && !wiring.quitting) stopRecipes();
+    const installer = localInstaller?.target;
+    if (!installer || wiring.quitting || installer.retrying) return;
+    installer.orphaned = true;
+    stopRecipes();
   };
   // Settings handles crashes through its own close/quit sequence. Only a board
   // reloading its trusted document can recover the installer's Stop control.

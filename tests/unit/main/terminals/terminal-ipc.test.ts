@@ -204,6 +204,8 @@ const spec = { command: "/bin/bash", args: ["-l"], cwd: "/tmp", cols: 80, rows: 
 let manager: TerminalManager;
 let terminalControl: ReturnType<typeof attachTerminal>;
 const exited = vi.fn();
+const removed = vi.fn();
+const ownsRecipe = vi.fn<(id: string) => boolean>(() => false);
 beforeEach(() => {
   vi.clearAllMocks();
   mock.imagePasteStatus.mockReturnValue("available");
@@ -218,7 +220,16 @@ beforeEach(() => {
     ptys.push(next);
     return next;
   });
-  terminalControl = attachTerminal(window as unknown as BrowserWindow);
+  terminalControl = attachTerminal(
+    window as unknown as BrowserWindow,
+    { onRemoved: removed },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    ownsRecipe,
+  );
   manager = new TerminalManager(exited);
 });
 afterEach(async () => {
@@ -1187,6 +1198,34 @@ test("reports quiet, input, exit and removal for owned terminals and grants main
     expect(events.onRemoved).not.toHaveBeenCalledWith(internalId);
     window.once.mock.calls.at(-1)?.[1]();
   }
+});
+
+test("a pending UI Stop shares removal with owner cleanup and a failed attempt is retryable", async () => {
+  const { TerminalHostClient } = await import(
+    "../../../../src/main/terminals/terminal-host-client"
+  );
+  const id = await terminalControl.create({ ...spec, settingsRecipe: true });
+  const pending = Promise.withResolvers<undefined>();
+  const kill = vi.spyOn(TerminalHostClient.prototype, "kill").mockReturnValueOnce(pending.promise);
+  const stop = vi.spyOn(TerminalHostClient.prototype, "stop");
+  ownsRecipe.mockReturnValueOnce(true);
+  const manual = invoke("kill", [id]);
+  contents.on.mock.calls.find(([name]) => name === "render-process-gone")?.[1]();
+  const cleanup = terminalControl.removeRecipe(id);
+  expect(kill).toHaveBeenCalledExactlyOnceWith(id);
+  expect(stop).not.toHaveBeenCalled();
+  pending.reject(new Error("Termination failed"));
+  await expect(manual).rejects.toThrow("Termination failed");
+  await expect(cleanup).rejects.toThrow("Termination failed");
+  expect(terminalControl.owns(id)).toBe(true);
+  expect(removed).not.toHaveBeenCalled();
+  const retry = terminalControl.removeRecipe(id);
+  await Promise.all([retry, terminalControl.removeRecipe(id)]);
+  await terminalControl.removeRecipe(id);
+  expect(stop).toHaveBeenCalledExactlyOnceWith(id);
+  expect(kill).toHaveBeenCalledTimes(2);
+  expect(removed).toHaveBeenCalledExactlyOnceWith(id);
+  expect(terminalControl.owns(id)).toBe(false);
 });
 
 test("stopping publishes the exit before returning and retains an owned readable terminal", async () => {
