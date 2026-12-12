@@ -9,7 +9,10 @@ Alongside Geist, Geist Mono and the two system stacks, Foom bundles upright vari
 Latin subsets of Crimson Pro (`crimson-pro`, 200–900), Oswald (`oswald`, 200–700)
 and Chivo Mono (`chivo-mono`, 100–900). Chromium matches the nearest available
 weight and falls back to the generic family for missing glyphs. Archivo Black,
-Courier Prime and terminal settings are independent.
+Courier Prime and terminal settings are independent. The three subsets use private
+CSS aliases beginning with `_Foom `. Terminal family names must begin with a letter
+or number, so saved selections still resolve to installed faces or the usual Hack
+fallback even when the names match these theme families.
 
 The [font sources and licenses](../../src/renderer/fonts/README.md) ship with
 the app as provenance records and OFL texts. The theme parser and both sandboxed

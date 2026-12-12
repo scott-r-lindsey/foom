@@ -12,9 +12,9 @@ afterEach(() => {
   document.documentElement.removeAttribute("style");
 });
 test.each([
-  ["crimson-pro", '"Crimson Pro", serif'],
-  ["oswald", '"Oswald", sans-serif'],
-  ["chivo-mono", '"Chivo Mono", monospace'],
+  ["crimson-pro", '"_Foom Crimson Pro", serif'],
+  ["oswald", '"_Foom Oswald", sans-serif'],
+  ["chivo-mono", '"_Foom Chivo Mono", monospace'],
 ] as const)("projects %s only onto interface and data text", (family, stack) => {
   const target = document.createElement("div");
   applyInterfaceTypography(

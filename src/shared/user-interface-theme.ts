@@ -25,9 +25,9 @@ export const interfaceAreas = [
 export const interfaceFontStacks = {
   geist: '"Geist", sans-serif',
   "geist-mono": '"Geist Mono", monospace',
-  "crimson-pro": '"Crimson Pro", serif',
-  oswald: '"Oswald", sans-serif',
-  "chivo-mono": '"Chivo Mono", monospace',
+  "crimson-pro": '"_Foom Crimson Pro", serif',
+  oswald: '"_Foom Oswald", sans-serif',
+  "chivo-mono": '"_Foom Chivo Mono", monospace',
   system: "system-ui, sans-serif",
   "system-mono": "ui-monospace, monospace",
 } as const;
