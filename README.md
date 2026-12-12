@@ -16,10 +16,10 @@ The Releases page also lists the 14 newest dated prereleases (`nightly-YYYYMMDD-
 **Windows x64** is nightly-only. Its installer and ZIP are unsigned.
 See [opening instructions](docs/nightly-opening.md) for Windows, Linux ZIPs and local macOS builds.
 
-Nightlies include `SHA256SUMS`. Before opening a file, compare its SHA-256 hash
-with the entry for that filename from the same release. Use `shasum -a 256 FILE`
-on macOS, `sha256sum FILE` on Linux or `Get-FileHash FILE` in PowerShell.
-If the hashes differ, discard the download.
+For both releases and nightlies, compare your file’s SHA-256 hash with the
+digest GitHub shows beside the matching asset. Nightlies also list these hashes
+in `SHA256SUMS`. Use `shasum -a 256 FILE` on macOS, `sha256sum FILE` on Linux
+or `Get-FileHash FILE` in PowerShell. If the hashes differ, discard the download.
 
 ## Updates
 
