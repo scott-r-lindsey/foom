@@ -27,6 +27,63 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
+test.each([1, 2])("startup repairs preserve sparse version %s settings", async (version) => {
+  const dir = await directory();
+  const file = path.join(dir, "settings.json");
+  const settings = { setupComplete: true, agentBypassAcknowledged: { claude: true } };
+  await writeFile(
+    file,
+    JSON.stringify({
+      version,
+      settings: { ...settings, inferenceTimeoutMs: 5000, autoRemoveMergedWorktrees: [] },
+    }),
+  );
+  const store = await SettingsStore.open(dir);
+  expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+    version,
+    remoteProfile: store.profileTag(),
+    settings: {
+      ...settings,
+      autoRemoveMergedWorktrees: false,
+      agentBypassIdentities: { claude: legacyBypassIdentities["claude"] },
+    },
+  });
+});
+
+test("assigning a profile tag preserves omitted fields and an explicit default scale", async () => {
+  const dir = await directory();
+  const file = path.join(dir, "settings.json");
+  const settings = { interfaceScale: 100 };
+  await writeFile(file, JSON.stringify({ version: 1, settings }));
+  const store = await SettingsStore.open(dir);
+  expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+    version: 1,
+    remoteProfile: store.profileTag(),
+    settings,
+  });
+  expect((await SettingsStore.open(dir)).legacyConfig()).toEqual(settings);
+});
+
+test("baseline updates leave sparse v1 settings intact until config attaches", async () => {
+  const dir = await directory();
+  const file = path.join(dir, "settings.json");
+  const original = JSON.stringify({
+    version: 1,
+    remoteProfile: "a".repeat(32),
+    settings: { hooks: false },
+  });
+  await writeFile(file, original);
+  const store = await SettingsStore.open(dir);
+  const text = '{"kind":"settings","hooks":false}';
+  await store.setConfigBaseline("b".repeat(64), text);
+  await store.setThemeDigest("themes/example", "c".repeat(64));
+  expect(await readFile(file, "utf8")).toBe(original);
+  await store.attachConfig(async () => {}, { hooks: false }, store.configDigest());
+  const reopened = await SettingsStore.open(dir);
+  expect(reopened.configText()).toBe(text);
+  expect(reopened.themeDigest("themes/example")).toBe("c".repeat(64));
+});
+
 test.each([1, 2])("profile version %s drops the retired source directory once", async (version) => {
   const root = await directory();
   const codeFolder = await directory();
@@ -350,6 +407,7 @@ test("patches copy only known, well-formed fields", () => {
 test("a missing, corrupt or unsupported file starts from defaults", async () => {
   const dir = await directory();
   expect((await SettingsStore.open(dir)).get()).toBe(DEFAULT_SETTINGS);
+  expect((await SettingsStore.open(dir)).legacyConfig()).toEqual({});
   const file = path.join(dir, "settings.json");
   for (const contents of [
     "not json",
@@ -1284,7 +1342,11 @@ test.each([
     expect(store.get()).toMatchObject(expected);
     expect(store.get().registeredHosts).toEqual(expected.registeredHosts);
     expect(() => parseSettingsPatch({ registeredHosts })).toThrow("Invalid settings");
-    expect(await readFile(file, "utf8")).not.toContain("Build\u3164Box");
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+      version: 1,
+      remoteProfile: "a".repeat(32),
+      settings: expected,
+    });
     expect((await SettingsStore.open(dir)).get()).toMatchObject(expected);
   },
 );

@@ -350,7 +350,7 @@ export class SettingsStore {
     ];
     for (const file of keys) await rm(join(userData, file), { force: true });
     const store = new SettingsStore(join(userData, "settings.json"), retireForgeTokens);
-    let migrated = false;
+    let repair: string | undefined;
     let hasRemoteProfile = false;
     let droppedSourceDirectory = false;
     let backup: string | undefined;
@@ -425,6 +425,7 @@ export class SettingsStore {
         };
         // ID-only consent is provable only for historically reserved built-ins.
         // Pin their historical identity, never the current provider's identity.
+        let pinnedIdentities = false;
         const identities = { ...store.settings.agentBypassIdentities };
         for (const [agent, identity] of Object.entries(legacyBypassIdentities)) {
           if (
@@ -433,10 +434,11 @@ export class SettingsStore {
             Object.keys(identities).length < 100
           ) {
             identities[agent] = identity;
-            migrated = true;
+            pinnedIdentities = true;
           }
         }
-        if (migrated) store.settings = { ...store.settings, agentBypassIdentities: identities };
+        if (pinnedIdentities)
+          store.settings = { ...store.settings, agentBypassIdentities: identities };
         if (Object.values(recovered).some((args) => args.length > 0))
           store.argumentsToMove = recovered;
         if (version === 2) {
@@ -477,7 +479,26 @@ export class SettingsStore {
         delete original["inferenceTimeoutMs"];
         backup = JSON.stringify({ ...state, settings: original });
         droppedSourceDirectory = legacySource;
-        migrated ||= legacy || legacyAutoRemove || legacySource || recoveredHostNicknames;
+        // Startup may stop before config creation. Preserve absent fields so a
+        // restart can still distinguish a saved scale from the in-memory default.
+        if (
+          !hasRemoteProfile ||
+          legacy ||
+          legacyAutoRemove ||
+          legacySource ||
+          recoveredHostNicknames ||
+          pinnedIdentities
+        ) {
+          if (recoveredHostNicknames) original["registeredHosts"] = recoveredHosts;
+          if (legacyAutoRemove)
+            original["autoRemoveMergedWorktrees"] = parsed.autoRemoveMergedWorktrees;
+          if (pinnedIdentities) original["agentBypassIdentities"] = identities;
+          repair = JSON.stringify({
+            ...state,
+            remoteProfile: store.remoteProfile,
+            settings: original,
+          });
+        }
       }
     } catch {
       // Defaults.
@@ -496,7 +517,9 @@ export class SettingsStore {
         await rm(temporary, { force: true });
       }
     }
-    if (migrated || !hasRemoteProfile) await store.write(() => {});
+    if (!hasRemoteProfile)
+      repair ??= JSON.stringify({ version: 1, remoteProfile: store.remoteProfile, settings: {} });
+    if (repair !== undefined) await store.write({ repair });
     if (droppedSourceDirectory) console.info("Removed the retired sourceDirectory setting.");
     store.committedSettings = freezeSettings(store.settings);
     return store;
@@ -712,8 +735,28 @@ export class SettingsStore {
     return this.committedSettings;
   }
 
+  private serialize(): string {
+    if (!this.migrated)
+      return JSON.stringify({
+        version: 1,
+        remoteProfile: this.remoteProfile,
+        settings: this.settings,
+      });
+    return JSON.stringify({
+      version: 2,
+      remoteProfile: this.remoteProfile,
+      settings: {
+        ...profileOnly(this.settings),
+        ...(this.argumentsToMove ? { agentArguments: this.argumentsToMove } : {}),
+      },
+      configDigest: this.digest,
+      ...(this.text === null ? {} : { configText: this.text }),
+      ...(Object.keys(this.themeDigests).length ? { themeDigests: this.themeDigests } : {}),
+    });
+  }
+
   private async write(
-    change: () => void | Promise<void>,
+    change: (() => void | Promise<void>) | { repair: string },
     canCommit?: () => boolean,
   ): Promise<void> {
     const write = this.pending
@@ -732,31 +775,21 @@ export class SettingsStore {
         let finishRetirement: ((committed: boolean) => Promise<void>) | undefined;
         let committed = false;
         try {
-          await change();
+          let contents: string;
+          if (typeof change === "function") {
+            await change();
+            // Config and theme baselines have no v1 representation. Keep them
+            // queued in memory until attachConfig can persist them in v2.
+            if (!this.migrated && snapshot.settings === this.settings) {
+              settingsChanged(snapshot.settings, this.settings);
+              return;
+            }
+            contents = this.serialize();
+          } else contents = change.repair;
           await mkdir(dirname(this.file), { recursive: true, mode: 0o700 });
           const temporary = `${this.file}.${randomUUID()}.tmp`;
           try {
-            await writeFile(
-              temporary,
-              JSON.stringify(
-                this.migrated
-                  ? {
-                      version: 2,
-                      remoteProfile: this.remoteProfile,
-                      settings: {
-                        ...profileOnly(this.settings),
-                        ...(this.argumentsToMove ? { agentArguments: this.argumentsToMove } : {}),
-                      },
-                      configDigest: this.digest,
-                      ...(this.text === null ? {} : { configText: this.text }),
-                      ...(Object.keys(this.themeDigests).length
-                        ? { themeDigests: this.themeDigests }
-                        : {}),
-                    }
-                  : { version: 1, remoteProfile: this.remoteProfile, settings: this.settings },
-              ),
-              { flag: "wx", mode: 0o600 },
-            );
+            await writeFile(temporary, contents, { flag: "wx", mode: 0o600 });
             if (snapshot.settings.forgeHosts !== this.settings.forgeHosts)
               finishRetirement = await this.retireForgeTokens?.(this.settings.forgeHosts);
             if (canCommit) {
