@@ -122,9 +122,18 @@ export function startCapture(directory, full, root = ".") {
 
 // Each range is one called function, never an enclosing script or block.
 // Use the first mapped token inside it, without crediting nested functions.
-export function executedSources(points, ranges) {
+export function executedSources({ points, code }, ranges) {
+  let unresolved = false;
   const files = new Set();
   for (const [start, end] of ranges) {
+    if (
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      start < 0 ||
+      start >= end ||
+      end > code.length
+    )
+      throw new Error("Invalid function range");
     let low = 0;
     let high = points.length;
     while (low < high) {
@@ -132,9 +141,26 @@ export function executedSources(points, ranges) {
       if (points[mid][0] < start) low = mid + 1;
       else high = mid;
     }
-    if (points[low]?.[0] < end) files.add(points[low][1]);
+    const point = points[low];
+    if (point && point[0] < end && point[1] !== undefined) {
+      // null is an explicit node_modules mapping.
+      if (point[1] !== null) files.add(point[1]);
+      continue;
+    }
+    // esbuild emits a live-binding getter in the unmapped interop preamble.
+    // Recognize just that generated function, never arbitrary mapping gaps.
+    if (
+      low === 0 &&
+      point &&
+      end <= point[0] &&
+      code.slice(start - 5, start) === "{get:" &&
+      /^\(\)=>[\w$]+\[[\w$]+\]$/.test(code.slice(start, end)) &&
+      code.startsWith(",enumerable:", end)
+    )
+      continue;
+    unresolved = true;
   }
-  return files;
+  return { files, unresolved };
 }
 
 export function sourceIndex(root) {
@@ -146,7 +172,7 @@ export function sourceIndex(root) {
     const map = new TraceMap(readFileSync(script + ".map", "utf8"));
     const sources = map.resolvedSources.map((source) => {
       const path = portable(relative(root, resolve(dirname(script), source)));
-      if (path.startsWith("node_modules/")) return;
+      if (path.startsWith("node_modules/")) return null;
       if (
         !path.startsWith("src/") ||
         !lstatSync(join(root, path), { throwIfNoEntry: false })?.isFile()
@@ -154,16 +180,33 @@ export function sourceIndex(root) {
         throw new Error(`Unknown source: ${path}`);
       return path;
     });
+    const originals = sources.map((path) =>
+      path ? readFileSync(join(root, path), "utf8").split("\n") : null,
+    );
     const points = [];
-    const lines = readFileSync(script, "utf8").split("\n");
+    const code = readFileSync(script, "utf8");
+    const lines = code.split("\n");
     let start = 0;
     for (const [line, segments] of decodedMappings(map).entries()) {
-      for (const [column, id] of segments) {
-        if (sources[id]) points.push([start + column, sources[id]]);
+      if (line >= lines.length) throw new Error(`Invalid generated line: ${file}`);
+      for (const segment of segments) {
+        const [column, id, originalLine, originalColumn, name] = segment;
+        const original = originals[id];
+        if (
+          ![1, 4, 5].includes(segment.length) ||
+          !segment.every((value) => Number.isSafeInteger(value) && value >= 0) ||
+          column > lines[line].length ||
+          (id !== undefined && id >= sources.length) ||
+          (original &&
+            (originalLine >= original.length || originalColumn > original[originalLine].length)) ||
+          (name !== undefined && name >= map.names.length)
+        )
+          throw new Error(`Invalid source map segment: ${file}`);
+        points.push([start + column, sources[id]]);
       }
       start += lines[line].length + 1;
     }
-    const entry = { points, sources: sources.filter(Boolean) };
+    const entry = { code, points, sources: sources.filter(Boolean) };
     cache.set(file, entry);
     return entry;
   };
@@ -258,9 +301,11 @@ export function generate(directory, root = ".") {
         }
       } else if (bundle) include(bundle);
       else {
+        const attribution = executedSources(lookup(file), ranges);
         observed.add(file);
-        for (const source of executedSources(lookup(file).points, ranges)) {
-          mapped.add(file);
+        if (attribution.unresolved) include(file);
+        if (attribution.files.size) mapped.add(file);
+        for (const source of attribution.files) {
           sources.add(source);
           if (loading) startup.get(suite).add(source);
         }

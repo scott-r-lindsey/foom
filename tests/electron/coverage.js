@@ -1,5 +1,5 @@
 const { createHash } = require("node:crypto");
-const { appendFileSync, writeFileSync } = require("node:fs");
+const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
 const { Session } = require("node:inspector");
 const { basename, join, resolve } = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -19,6 +19,28 @@ function bootstrap(directory, file) {
 function expectLaunch(pid, windowless = false) {
   const prefix = resolve(process.env.FOOM_ELECTRON_COVERAGE, basename(process.argv[1]));
   appendFileSync(prefix + ".launches", JSON.stringify({ pid, windowless }) + "\n");
+}
+
+// Chromium can release the old document before its counters reach the next
+// entry pause. Sample while Playwright still owns the live page.
+function captureBeforeReload(app) {
+  const wrapped = new WeakSet();
+  function attach(page) {
+    if (wrapped.has(page)) return;
+    wrapped.add(page);
+    const reload = page.reload.bind(page);
+    page.reload = async (...args) => {
+      const native = await app.browserWindow(page);
+      try {
+        await native.evaluate((window) => window.webContents.captureElectronCoverage?.());
+      } finally {
+        await native.dispose();
+      }
+      return reload(...args);
+    };
+  }
+  app.on("window", attach);
+  for (const page of app.windows()) attach(page);
 }
 
 function recorder(prefix, pid) {
@@ -47,11 +69,13 @@ const windows = new Map([
 ]);
 
 // The first range describes the function. Later ranges are blocks, which
-// cannot prove a call. The script/CommonJS wrapper starts at offset zero.
-function calls(functions) {
-  return functions.flatMap(({ ranges: [range] }) =>
-    range.count > 0 && range.startOffset > 0 ? [[range.startOffset, range.endOffset]] : [],
-  );
+// cannot prove a call. A declaration can also begin at zero, so only the
+// anonymous range spanning the entire script is a wrapper.
+function calls(functions, scriptLength) {
+  return functions.flatMap(({ functionName, ranges: [{ startOffset, endOffset, count }] }) => {
+    if (!count || (!functionName && startOffset === 0 && endOffset === scriptLength())) return [];
+    return [[startOffset, endOffset]];
+  });
 }
 
 // Run inside the fixture's main process before any application modules load.
@@ -74,12 +98,14 @@ function install({ app }, output) {
       const paths = data.result
         .filter(
           ({ url, functions }) =>
-            url.startsWith(prefix) && url.endsWith(".js") && calls(functions).length,
+            url.startsWith(prefix) &&
+            url.endsWith(".js") &&
+            calls(functions, () => readFileSync(new URL(url), "utf8").length).length,
         )
         .map(({ url }) => url.slice(prefix.length));
       if (startup) startupMain = paths;
       else {
-        for (const script of pending) record(script);
+        for (const { bundle } of pending) record({ bundle });
         record({ main: paths, startupMain });
         complete();
       }
@@ -115,13 +141,25 @@ function install({ app }, output) {
     const parsed = new Map();
     const reset = new Set();
 
+    function collect(result, startup) {
+      for (const { scriptId, functions } of result) {
+        const script = parsed.get(scriptId);
+        if (!script || !reset.has(scriptId)) continue;
+        const ranges = calls(functions, () => script.length);
+        if (!ranges.length) continue;
+        pending.delete(script);
+        record({ file: script.bundle, ranges, startup });
+      }
+    }
+
     client.on("message", (_, method, params) => {
       if (method === "Debugger.scriptParsed") {
         const file = windows.get(params.url);
         if (file?.startsWith("preload/")) record({ bundle: file });
         else if (file) {
-          const script = { bundle: file };
-          parsed.set(params.scriptId, script);
+          const script = { bundle: file, length: params.length };
+          if (Number.isSafeInteger(script.length) && script.length > 0)
+            parsed.set(params.scriptId, script);
           pending.add(script);
         }
       }
@@ -131,7 +169,12 @@ function install({ app }, output) {
         // Taking precise coverage resets counters, including import-only calls.
         client
           .sendCommand("Profiler.takePreciseCoverage")
-          .then(() => reset.add(id))
+          .then(({ result }) => {
+            // Reset is target-wide. A reload can return event handlers from
+            // the previous document alongside the new entry's import calls.
+            collect(result, false);
+            if (parsed.has(id)) reset.add(id);
+          })
           .finally(() => client.sendCommand("Debugger.resume"))
           .catch((error) => failed(contents, error));
       }
@@ -145,18 +188,13 @@ function install({ app }, output) {
       try {
         await start;
         const { result } = await client.sendCommand("Profiler.takePreciseCoverage");
-        for (const { scriptId, functions } of result) {
-          const script = parsed.get(scriptId);
-          if (!script || !reset.has(scriptId)) continue;
-          const ranges = calls(functions);
-          if (!ranges.length) continue;
-          pending.delete(script);
-          record({ file: script.bundle, ranges, startup });
-        }
+        collect(result, startup);
       } catch (error) {
         failed(contents, error);
       }
     }
+    // Reloading one window must not wait for another stalled debugger target.
+    contents.captureElectronCoverage = take;
     collectors.add(take);
     contents.once("destroyed", () => collectors.delete(take));
     contents.on("did-finish-load", () => {
@@ -200,4 +238,4 @@ function install({ app }, output) {
   });
 }
 
-module.exports = { bootstrap, install, expectLaunch, recorder, calls };
+module.exports = { bootstrap, install, expectLaunch, captureBeforeReload, recorder, calls };

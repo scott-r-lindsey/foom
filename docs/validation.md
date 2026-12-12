@@ -179,16 +179,20 @@ with TypeScript and esbuild source maps and leaves no reusable build receipt.
 
 The coverage build separates static imports from startup in both processes.
 In main, an entry marker starts precise V8 profiling after the CommonJS imports
-and before the first application call. In each bundled ESM renderer, the fixture
-takes and discards a precise coverage snapshot at a debugger statement inserted
-after imports. That resets V8 counters, including calls made only while loading
-dependencies. Neither marker is present in regular builds.
+and before the first application call. Each ESM renderer pauses at a debugger
+statement after imports. The profiler resets counters across the target, so the
+fixture records calls from previously initialized scripts as non-startup work
+before discarding the new script's import calls. Neither marker is present in
+regular builds. The fixture also samples before Playwright reloads a page, while
+the previous document is still available, and on load, hide and harness teardown.
 
-Only a positive function range counts. The outer script or module starts at
-offset zero and is ignored, as are block counts. Main scripts map one-to-one
-through the TypeScript maps. For a renderer call the generator looks up the
-first mapped first-party token inside the function's UTF-16 range. It samples
-on load, hide and harness teardown.
+Only a positive function range counts. The anonymous wrapper spans the entire
+script. A function starting at zero can still count. Main scripts map one-to-one
+through the TypeScript maps. For each renderer call the generator checks the
+first source map segment in its UTF-16 range. It ignores explicit vendor mappings
+and the recognized esbuild live-binding getter in the unmapped preamble.
+Invalid segment indices or positions in the generated or first-party source
+fail generation.
 
 The map retains startup calls in each suite. `sharedStartup` lists files with
 startup calls in every app suite, including files also called later. Main startup
@@ -199,9 +203,9 @@ These hits show shared dependencies and do not establish feature-specific use.
 preloads can precede profiling, and Markdown and manual previews only supply
 best-effort evidence. These include all first-party sources in the observed
 bundle. So does a parsed renderer without a usable post-import sample, a
-renderer with no attributable calls across a launch, or a main script mapping
-to multiple sources. Missing channels or unusable source maps still prevent
-publication.
+renderer with even one unresolved call or no first-party calls across a launch,
+or a main script mapping to multiple sources. Missing channels or unusable
+source maps still prevent publication.
 
 The test worker records each expected process ID separately from its coverage.
 Each process ends its own JSONL file with the ID and a SHA-256 digest of its
@@ -220,15 +224,17 @@ coverage of platform skips, work between snapshots in short-lived windows or
 unobserved code paths. An absent entry does not prove a suite is safe to skip.
 
 The function-level capture at base `80d253d1` passed 581 tests and skipped three
-in 3,328.38 seconds under Xvfb. It records 15,209 suite/source pairs across
-438 files. Of these, 142 have shared startup calls, 208 reach all 57 app suites,
-and 225 reach at least 50 of 58 suites. The median is 52 suites per mapped file.
+in 3,245.66 seconds under Xvfb. It records 15,283 suite/source pairs across
+449 files. Of these, 142 have shared startup calls, 208 reach all 57 app suites,
+and 226 reach at least 50 of 58 suites. The median is 51 suites per mapped file.
+An unresolved range in `settings-agents.test.js` triggered inclusion of the
+whole board renderer in that suite, even though other calls mapped successfully.
 The previous map had 25,194 pairs, 441 of 461 files reaching at least 50 suites,
 and a median of 57.
 
 For the last ten first-parent merges changing `src/` through that base, unioning
 suites for mapped source paths gives 57 for #1545, #1549, #1547, #1541, #1540,
-#1537, #1536, #1535 and #1531. It gives 28 for #1529. Every diff also includes
+#1537, #1536, #1535 and #1531. It gives 29 for #1529. Every diff also includes
 unmapped paths, including tests, so a full fallback on any unmapped change
 would select all 58 suites in all ten cases. This replay estimates selection
 only. It does not measure CI time saved.
