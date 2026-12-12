@@ -75,7 +75,7 @@ export class SessionMetadata {
       const id = identifier(params["id"]);
       const row = rows.find((entry) => entry.id === id);
       if (!row) throw new ControlError("not_found");
-      return this.row(row, actor);
+      return this.row(row, actor, "session_state");
     }
     const limit = params["limit"] ?? 100;
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 100)
@@ -89,7 +89,7 @@ export class SessionMetadata {
     }
     const page = rows.slice(start, start + limit);
     return {
-      sessions: page.map((row) => this.row(row, actor, false)),
+      sessions: page.map((row) => this.row(row, actor, "sessions")),
       unreadHandoffs: rows.filter((row) => this.handoff(row, actor)?.unread).map((row) => row.id),
       nextCursor: start + limit < rows.length ? (page.at(-1)?.id ?? null) : null,
     };
@@ -105,15 +105,18 @@ export class SessionMetadata {
     return ids.map((id) => {
       const row = rows.get(id);
       if (!row) throw new ControlError("not_found");
-      return this.row(row, actor);
+      return this.row(row, actor, "wait_for");
     });
   }
 
-  private row(row: WorkspaceTerminal, actor: Principal, contents = true) {
+  private row(
+    row: WorkspaceTerminal,
+    actor: Principal,
+    method: "sessions" | "session_state" | "wait_for",
+  ) {
     const handoff = this.handoff(row, actor);
     const savedReview = this.review(row);
-    const owner = this.childContents(row, actor);
-    const owned = contents && owner;
+    const owned = method !== "sessions" && this.childContents(row, actor);
     const exitCode = owned && row.exited ? row.exitCode : undefined;
     const review = savedReview
       ? {
@@ -124,7 +127,8 @@ export class SessionMetadata {
       : undefined;
     if (review) {
       if (review.running) review.roundsRemaining = review.rounds - review.round;
-      if (!owner) delete review.focus;
+      // Repeating escaped scope on every row can exhaust the transport response budget.
+      if (!owned || method !== "session_state") delete review.focus;
       if (!owned) {
         delete review.lastVerdict;
         delete review.lastVerdictRound;

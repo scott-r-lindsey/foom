@@ -144,7 +144,10 @@ As of #217, Foom never emits `checking` in control API or MCP session states. An
 bytes). Each reviewer receives it once as JSON-quoted, untrusted scope from the
 orchestrator. It grants no permission to edit or merge. The worktree retains
 the focus for later launches that inherit saved options, including after restart.
-Only the owning orchestrator sees `review.focus` in control session metadata.
+Only the owning orchestrator's single-child `session_state` includes `review.focus`.
+`sessions` and `wait_for` omit it to keep aggregate replies within the transport budget.
+Both one-shot and loop briefs escape Unicode line and paragraph separators in
+the quoted scope so it stays on one line.
 Rounds must be 0–5. Zero skips the loop for this launch, including on a bound PR
 or continued checkout with saved review options. It does not need a reviewer.
 An unbound launch with no supplied or saved review options skips review.
