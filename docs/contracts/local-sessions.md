@@ -1,8 +1,9 @@
 # Local session lifecycle (#861)
 
-This internal host API assumes a trusted caller. A future transport must
-authenticate the app and profile and validate bounded requests before calling
-it. No socket, renderer capability or discovery file is introduced here.
+This internal host API assumes a trusted caller. Only the fixture inventory
+transport described below may expose a read-only snapshot. All lease and
+terminal operations remain in process. There is no renderer capability or
+discovery file.
 Terminal IDs, launch generations and host epochs identify launches. None
 authenticates an app. Private Unix modes alone allow other same-UID processes
 to connect. Even with app authentication, hostile same-UID processes that can
@@ -64,3 +65,38 @@ exited. Inspection failures and ambiguous ownership fail shutdown.
 These checks reduce PID reuse risk but the process snapshot and
 signal are separate system calls. Start times have second precision. Descendants
 that leave the original process group are outside this shutdown guarantee.
+
+## Fixture enrollment and inventory
+
+After profile selection and single-instance admission, enrollment takes a
+canonical Mac or Linux profile path. It rejects a socket path over 100 UTF-8
+bytes, foreign ownership, symlinks and writable ancestors other than trusted
+sticky directories. The profile must belong to this user and disallow group
+and other writes. Only exclusive creation of the 0700 `local-host` directory
+permits generating a random 128-bit profile ID and 256-bit management key.
+Electron safeStorage encrypts the version, path, ID and key together. Main
+requires both a supported backend and available encryption. The 0600
+`identity` file must be a singly linked regular file of at most 4096 bytes.
+Missing or unreadable data in an existing directory, including interrupted
+enrollment, requires recovery. Reopening never regenerates a key. Copying
+the ciphertext to another profile fails the path check. Filesystem checks
+are separate observations and do not defend against hostile same-UID races.
+
+The Node fixture owns binding and cleanup of a 0600 Unix socket inside a
+private temporary directory. The server itself starts unbound. Both sides
+already know the host epoch. TLS 1.2 with only `PSK-AES256-GCM-SHA384`
+uses identity `foom-inventory-v1`. HKDF-SHA256 derives a 32-byte PSK from
+the management key, with the lowercase hexadecimal profile ID as UTF-8 salt
+and `foom-inventory-v1/<epoch>` as UTF-8 info. TLS authenticates both peers
+with fresh handshake randoms and provides directional record keys. Tickets
+and renegotiation are disabled. This suite lacks forward secrecy. Electron
+client support remains unverified and must be resolved before integration.
+
+A successful handshake requests one UTF-8 JSON object with `epoch` and
+`sessions` followed by EOF. Each row contains only epoch, ID, generation and
+optional exit code. The server accepts no application commands. It caps
+connections at eight, handshake time at three seconds, total connection time
+at five seconds, and output at 96 rows and 64 KiB. An empty response means
+failure. Probes cannot replace an app or renew absence. Closing or overdue
+hosts refuse inventory. Production socket ownership, discovery, bootstrap,
+advisory locking, recovery and a validated desktop client remain open.

@@ -654,13 +654,20 @@ subsequent operations require a fresh eligibility check. There is no wall-clock
 bound on this synchronous window under OS scheduling. The separate documented
 provider input-state race also remains.
 
-## Local host lifecycle (#861, first phase A slice)
+## Local host lifecycle (#861)
 
 [LocalSessions](../../src/terminal-host/local-sessions.ts) wraps TerminalManager
 for the [local session contract](../contracts/local-sessions.md). Only fixtures
 instantiate it. Desktop startup, utility-process shutdown, renderer IPC and the
 SSH daemon remain unchanged. The local policy bounds **live** absence, unlike
-the SSH daemon. No listener or persistent credential is enabled by this slice.
+the SSH daemon.
+
+Only fixtures call [main enrollment](../../src/main/terminals/local-enrollment.ts)
+or bind the [inventory server](../../src/terminal-host/local-inventory.ts) to a
+private Unix socket. Enrollment requires the main-owned safeStorage cipher.
+The Node test client and server exercise a read-only profile and epoch scoped
+request. Inventory cannot acquire the app lease, start a terminal or renew
+retention. No listener or persistent credential is enabled at app startup.
 
 The local fixture alone opts into [Unix process-group shutdown](../contracts/local-sessions.md).
 A spontaneous leader exit starts cleanup of surviving group members even

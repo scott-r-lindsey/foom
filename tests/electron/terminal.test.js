@@ -2609,3 +2609,40 @@ test("OSC 52 clipboard writes require consent and reject queries, malformed outp
   assert.equal(await clipboard(), "after write");
   await page.keyboard.type("x");
 });
+
+test("local host enrollment uses native safeStorage or refuses persistence", {
+  timeout: deadline(45_000),
+}, async (context) => {
+  const profile = await mkdtemp(path.join(tmpdir(), "p"));
+  removeAfterApps(context, profile);
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const result = await app.evaluate(
+    async ({ safeStorage }, { modulePath, profile }) => {
+      const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+      const { localEnrollment } = load(modulePath);
+      const { safeStorageCipher } = load("../setup/environment.js");
+      const fs = load("node:fs/promises");
+      const root = await fs.realpath(profile);
+      const cipher = safeStorageCipher(safeStorage);
+      if (process.platform === "win32" || !cipher.supported() || !cipher.available()) {
+        try {
+          await localEnrollment(root, cipher);
+          return false;
+        } catch {
+          return (await fs.readdir(root)).length === 0;
+        }
+      }
+      const first = await localEnrollment(root, cipher);
+      const second = await localEnrollment(root, cipher);
+      const bytes = await fs.readFile(load("node:path").join(root, "local-host", "identity"));
+      return (
+        first.secret.equals(second.secret) &&
+        first.profileId === second.profileId &&
+        !bytes.includes(first.secret) &&
+        !bytes.includes(first.secret.toString("hex"))
+      );
+    },
+    { modulePath: path.resolve("build/main/terminals/local-enrollment.js"), profile },
+  );
+  assert.equal(result, true);
+});
