@@ -95,12 +95,14 @@ export function fanOut({ bySource }, files) {
 const displayPath = (path) =>
   JSON.stringify(path).replaceAll("::", "\\u003a:").replaceAll("##[", "\\u0023#[");
 
+const reportTitle = "### Draft Linux Electron evidence (report only)";
+
 export function formatEvidence(plan, ranking) {
   const { stale, full, rows, candidates, total } = plan;
   const lines = [
-    "### Draft Electron evidence (report only)",
+    reportTitle,
     "",
-    stale ? "Stale coverage map — full suite required." : "Coverage map matches this checkout.",
+    stale ? "Stale coverage map — full suite recommended." : "Coverage map matches this checkout.",
     "",
     full ? "Evidence plan — full suite" : `Evidence plan — ${candidates.length}/${total} suites`,
     "",
@@ -169,7 +171,7 @@ export function reportEvidence(fanOnly) {
     report = formatEvidence(plan, ranking);
   } catch (error) {
     if (fanOnly) throw error;
-    report = `### Draft Electron evidence (report only)\n\nFull suite — ${failure}.\n`;
+    report = `${reportTitle}\n\nFull suite — ${failure}.\n`;
   }
   console.log(report);
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);

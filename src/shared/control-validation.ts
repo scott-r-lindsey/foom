@@ -49,6 +49,19 @@ export class ControlError extends Error {
     super(code);
   }
 }
+export function controlText(value: unknown, bytes: number): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    new TextEncoder().encode(value).length > bytes ||
+    // Prompts may span lines; other control and bidi formatting characters are refused.
+    /[^\P{Cc}\n\t]|\p{Cf}/u.test(value) ||
+    value.trimStart().startsWith("-")
+  )
+    throw new ControlError("invalid_request");
+  return value;
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

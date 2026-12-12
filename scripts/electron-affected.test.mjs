@@ -472,7 +472,8 @@ test("a stale map forces full and preserves the per-path evidence and sorted uni
     { path: "zero", count: 0 },
   ]);
   const report = formatEvidence(stale, ranking);
-  assert.match(report, /^Stale coverage map — full suite required\.$/m);
+  assert.match(report, /^### Draft Linux Electron evidence \(report only\)/);
+  assert.match(report, /^Stale coverage map — full suite recommended\.$/m);
   assert.match(report, /Evidence plan — full suite/);
   assert.match(report, /"src\/renderer\/index.ts" → 1\/3 suites\n +z.test.js/);
   assert.match(report, /Map union before fallbacks — 2\/3 suites\n\n +a.test.js, z.test.js/);

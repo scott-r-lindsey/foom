@@ -196,6 +196,9 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
 
   const notices = extractFile(archive, path.join("build", "THIRD_PARTY_NOTICES.txt")).toString();
   for (const name of [
+    "crimson-pro-OFL.txt",
+    "oswald-OFL.txt",
+    "chivo-mono-OFL.txt",
     "hack-LICENSE.txt",
     "nerd-fonts-LICENSE.txt",
     "nerd-fonts-glyphs-NOTICES.txt",
@@ -207,8 +210,13 @@ test("packaged utility host runs native PTYs with RunAsNode disabled", {
     );
     assert.ok(notices.includes(source), `${name} is included in packaged third-party notices`);
   }
-  for (const weight of ["Regular", "Bold"]) {
-    const name = `HackNerdFontMono-${weight}.woff2`;
+  for (const name of [
+    "HackNerdFontMono-Regular.woff2",
+    "HackNerdFontMono-Bold.woff2",
+    "crimson-pro.woff2",
+    "oswald.woff2",
+    "chivo-mono.woff2",
+  ]) {
     assert.deepEqual(
       extractFile(archive, path.join("build", "renderer", "fonts", name)),
       readFileSync(path.join(__dirname, "../../src/renderer/fonts", name)),

@@ -1508,6 +1508,23 @@ test("reconstructs the error branch of a sound reply", async () => {
   ).resolves.toStrictEqual({ error: "Unavailable" });
 });
 
+test("checks review scope bytes and characters in workspace snapshots", async () => {
+  const api = await bridge();
+  const terminal = workspace.terminals[0];
+  if (!terminal?.review) throw new Error("Missing fixture review");
+  const reply = (focus: unknown) =>
+    mock.invoke.mockResolvedValue({
+      ...workspace,
+      terminals: [{ ...terminal, review: { ...terminal.review, focus } }],
+    });
+  reply("é".repeat(2048));
+  expect((await api.workspace()).terminals[0]?.review?.focus).toBe("é".repeat(2048));
+  for (const focus of [null, 1, "", "é".repeat(2049), "bad\0", "bad\u202e", " -flag"]) {
+    reply(focus);
+    await expect(api.workspace()).rejects.toThrow();
+  }
+});
+
 test("validates requested child selections in session replies", async () => {
   const api = await bridge();
   const terminal = workspace.terminals[0];

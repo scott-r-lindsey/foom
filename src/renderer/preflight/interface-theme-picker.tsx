@@ -9,7 +9,7 @@ import {
   resolveInterfaceTheme,
   parseInterfaceTheme,
 } from "../../shared/interface-themes";
-import type { InterfaceThemeId } from "../../shared/interface-theme";
+import type { InterfaceTheme, InterfaceThemeId } from "../../shared/interface-theme";
 import type { Settings, SettingsPatch } from "../../shared/setup";
 
 const choices: readonly InterfaceThemeId[] = [
@@ -29,6 +29,45 @@ const choices: readonly InterfaceThemeId[] = [
   "bathysphere",
   "night-market",
 ];
+const swatches = ["bg", "surface", "accent", "highlight", "attention", "done", "failed"] as const;
+
+function MenuPreview({
+  colors,
+  image,
+  alternate,
+}: {
+  colors: InterfaceTheme["colors"];
+  image?: string | undefined;
+  alternate?: InterfaceTheme["colors"] | undefined;
+}) {
+  return (
+    <span className="theme-menu-preview" aria-hidden="true">
+      {image && (
+        <span
+          className="theme-thumbnail"
+          style={{
+            backgroundColor: colors.bg,
+            backgroundImage: `url("foom-theme://bitmap/${image}")`,
+          }}
+        />
+      )}
+      {swatches.map((key) => {
+        const color = colors[key] ?? colors.accent;
+        return (
+          <span
+            key={key}
+            style={{
+              background: alternate
+                ? `linear-gradient(to bottom, ${color} 50%, ${alternate[key] ?? alternate.accent} 50%)`
+                : color,
+            }}
+          />
+        );
+      })}
+    </span>
+  );
+}
+
 const states = [
   { state: "working", label: "Working", reason: "Output is arriving", ink: "accent" },
   {
@@ -75,16 +114,46 @@ export function InterfaceThemePicker({
           choices={[
             {
               id: "follow",
+              preview:
+                selected === "follow" ? (
+                  <MenuPreview colors={theme.colors} />
+                ) : (
+                  <MenuPreview
+                    colors={interfaceThemes["eclipse-light"].colors}
+                    alternate={interfaceThemes["eclipse-dark"].colors}
+                  />
+                ),
               name:
                 selected === "follow"
                   ? `Default · Eclipse ${systemDark ? "Dark" : "Light"}`
                   : "Default",
             },
-            ...choices.map((id) => ({ id, name: interfaceThemes[id].name })),
+            ...choices.map((id) => ({
+              id,
+              name: interfaceThemes[id].name,
+              preview: (
+                <MenuPreview
+                  colors={interfaceThemes[id].colors}
+                  image={
+                    typeof FOOM_THEME_PREVIEWS === "undefined" ? undefined : FOOM_THEME_PREVIEWS[id]
+                  }
+                />
+              ),
+            })),
             ...(catalog?.interface ?? []).map((entry) => ({
               id: entry.id,
               name: entry.theme.name,
               custom: true,
+              preview: (
+                <MenuPreview
+                  colors={entry.theme.colors}
+                  image={
+                    selected === entry.id && catalog?.activeBitmaps?.theme === entry.id
+                      ? catalog.activeBitmaps.slots.empty?.[0]?.id
+                      : undefined
+                  }
+                />
+              ),
             })),
           ]}
           onChange={(id) => {

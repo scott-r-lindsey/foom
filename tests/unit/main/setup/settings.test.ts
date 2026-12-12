@@ -1318,6 +1318,24 @@ test("registered hosts persist only validated profile-owned folders, including p
     { host: "worker", codeFolder: "~/foom" },
   ]);
 });
+test("profile reload preserves previously distinct nicknames without relaxing new patches", async () => {
+  const dir = await directory();
+  const registeredHosts = [
+    { host: "worker", codeFolder: "~/code", nickname: "host\u037a\u0301" },
+    { host: "other", codeFolder: "/code", nickname: "host ί" },
+  ];
+  const settings = { registeredHosts, setupComplete: true, restoreSessions: false };
+  await writeFile(path.join(dir, "settings.json"), JSON.stringify({ version: 1, settings }));
+  const store = await SettingsStore.open(dir);
+  expect(store.get()).toMatchObject(settings);
+  expect(() => parseSettingsPatch({ registeredHosts })).toThrow("Invalid settings");
+  await store.update({ showPullRequests: true });
+  expect((await SettingsStore.open(dir)).get()).toMatchObject({
+    ...settings,
+    showPullRequests: true,
+  });
+});
+
 test.each([
   { otherNickname: "Compiler", recoveredNickname: undefined },
   { otherNickname: "worker", recoveredNickname: "worker (2)" },

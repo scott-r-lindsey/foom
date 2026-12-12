@@ -330,3 +330,11 @@ appears as a failed row after restart for inspection and another explicit attemp
 Image previews open PNG, JPEG and WebP in Fit mode. Choose Actual size to scroll
 the image at its natural dimensions. The light or dark frame never recolors the
 image. Animated PNG (APNG), corrupt or oversized images and SVG entries are refused.
+
+## Local session lifetime (#861)
+
+Hiding a terminal keeps it running while Foom is open. Confirmed quit still
+stops local processes. The [local host lifecycle](../areas/terminals.md#local-host-lifecycle-861)
+and authenticated inventory run only in fixtures. Opening a board does not
+enroll the profile or reconnect to a background host. There is no Keep running
+option in the app yet.

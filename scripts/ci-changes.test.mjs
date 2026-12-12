@@ -305,7 +305,7 @@ test("desktop jobs use five Linux, six Windows and eight macOS shards", () => {
   ]);
 });
 
-test("macOS desktop jobs wait for Linux Electron while Linux and Windows packaging still run independently", async () => {
+test("only full macOS desktop jobs wait for Linux Electron and drafts build for Linux shards only", async () => {
   const { readFileSync } = await import("node:fs");
   const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
   const job = (name) => workflow.split(`\n  ${name}:\n`)[1].split(/\n {2}[a-z-]+:\n/)[0];
@@ -321,6 +321,9 @@ test("macOS desktop jobs wait for Linux Electron while Linux and Windows packagi
   // All packages still need the complete same-run host catalog.
   assert.deepEqual(needs("platform"), ["changes", "remote-host"]);
   assert.deepEqual(needs("platform-macos"), ["changes", "remote-host", "desktop-linux"]);
+  assert.deepEqual(needs("platform-macos-draft"), ["changes", "remote-host"]);
+  assert.match(job("platform-macos-draft"), /os: \[macos-15\]/);
+  assert.match(job("platform-macos-draft"), /^ {4}steps: \*platform_steps$/m);
   assert.match(job("platform"), /os: \[ubuntu-24.04\]/);
   assert.deepEqual(needs("platform-windows"), ["changes", "remote-host"]);
   assert.match(job("platform-windows"), /os: \[windows-2025\]/);
@@ -368,11 +371,13 @@ test("macOS desktop jobs wait for Linux Electron while Linux and Windows packagi
   assert.ok(
     job("platform").includes(
       "      - name: Build shared Electron app and fixtures\n" +
+        "        if: runner.os == 'Linux' || needs.changes.outputs.draft == 'false'\n" +
         "        id: electron-build\n" +
         "        env:\n" +
         "          FOOM_CI_ELECTRON_BUILD_DIR: ${{ runner.temp }}\n" +
         "        run: node scripts/test-temp.mjs scripts/electron-tests.mjs --pack-ci-build\n" +
         "      - name: Upload shared Electron build\n" +
+        "        if: runner.os == 'Linux' || needs.changes.outputs.draft == 'false'\n" +
         "        id: upload-electron-build\n",
     ),
   );
@@ -388,12 +393,15 @@ test("macOS desktop jobs wait for Linux Electron while Linux and Windows packagi
     "platform",
     "platform-windows",
     "platform-macos",
+    "platform-macos-draft",
   ]) {
     // With no status override, GitHub skips these jobs after any unmet dependency.
-    assert.match(
-      job(name),
-      /^ {4}if: needs\.changes\.outputs\.desktop_required == 'true' && needs\.changes\.outputs\.reused_run_id == ''$/m,
-    );
+    let condition =
+      "needs.changes.outputs.desktop_required == 'true' && needs.changes.outputs.reused_run_id == ''";
+    if (["desktop-windows", "desktop-macos", "platform-macos"].includes(name))
+      condition += " && needs.changes.outputs.draft == 'false'";
+    if (name === "platform-macos-draft") condition += " && needs.changes.outputs.draft == 'true'";
+    assert.equal(parse(workflow).jobs[name].if, condition);
     assert.doesNotMatch(job(name), /^ {4}continue-on-error:/m);
   }
 });
@@ -518,6 +526,7 @@ test("CLI uses real Git history, includes renamed source paths, and emits no ski
           }),
       );
     const full = {
+      draft: false,
       desktop_matrix_linux: desktopMatrix(["ubuntu-24.04"]),
       desktop_matrix_windows: desktopMatrix(["windows-2025"]),
       desktop_matrix_macos: desktopMatrix(["macos-15"]),
@@ -535,8 +544,9 @@ test("CLI uses real Git history, includes renamed source paths, and emits no ski
     assert.deepEqual(draftOutputs, {
       desktop_required: true,
       desktop_matrix_linux: [{ os: "ubuntu-24.04", shard: "1/1" }],
-      desktop_matrix_windows: [{ os: "windows-2025", shard: "1/1" }],
-      desktop_matrix_macos: [{ os: "macos-15", shard: "1/1" }],
+      draft: true,
+      desktop_matrix_windows: [],
+      desktop_matrix_macos: [],
     });
     assert.equal(electron_suites.length, 7);
     assert.equal(run(docs, mapped, false).status, 0);
@@ -549,6 +559,12 @@ test("CLI uses real Git history, includes renamed source paths, and emits no ski
     git("add", ".github");
     git("-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "workflow");
     const updated = git("rev-parse", "HEAD");
+    assert.equal(run(docs, updated, true).status, 0);
+    assert.deepEqual(outputs(), {
+      ...draftOutputs,
+      electron_suites: [],
+      desktop_matrix_linux: full.desktop_matrix_linux,
+    });
     assert.equal(run(docs, updated, false, initial).status, 0);
     assert.equal(
       outputs().workflow_fingerprint,
@@ -724,7 +740,10 @@ test("the shared gate rejects any required job that fails, is cancelled or is sk
     PLATFORM: "platform",
     PLATFORM_WINDOWS: "platform-windows",
     PLATFORM_MACOS: "platform-macos",
+    PLATFORM_MACOS_DRAFT: "platform-macos-draft",
   };
+  assert.equal(gate.env.DRAFT, "${{ needs.changes.outputs.draft }}");
+  assert.equal(parse(workflow).jobs.changes.outputs.draft, "${{ steps.changes.outputs.draft }}");
   assert.match(quality.if, /^always\(\)/);
   assert.deepEqual(quality.needs, Object.values(bindings));
   for (const [variable, job] of Object.entries(bindings))
@@ -737,18 +756,32 @@ test("the shared gate rejects any required job that fails, is cancelled or is sk
         CHANGES: "success",
         CHECKS: "success",
         UNIT: "success",
+        DRAFT: "false",
         DESKTOP_REQUIRED: required,
         ...Object.fromEntries(
           desktopJobs.map((job) => [job, required === "true" ? "success" : "skipped"]),
         ),
+        PLATFORM_MACOS_DRAFT: "skipped",
         ...overrides,
       },
     }).status;
   assert.equal(run("true"), 0);
   assert.equal(run("false"), 0);
-  for (const variable of Object.keys(bindings)) {
-    for (const result of ["failure", "cancelled", "skipped", ""]) {
-      assert.equal(run("true", { [variable]: result }), 1, `${variable}: ${result}`);
+  const draft = {
+    DRAFT: "true",
+    DESKTOP_WINDOWS: "skipped",
+    DESKTOP_MACOS: "skipped",
+    PLATFORM_MACOS: "skipped",
+    PLATFORM_MACOS_DRAFT: "success",
+  };
+  assert.equal(run("true", draft), 0);
+  assert.equal(run("false", { DRAFT: "true" }), 0);
+  for (const mode of [{ PLATFORM_MACOS_DRAFT: "skipped" }, draft]) {
+    for (const variable of Object.keys(bindings)) {
+      for (const result of ["success", "failure", "cancelled", "skipped", ""]) {
+        if (result !== (mode[variable] ?? "success"))
+          assert.equal(run("true", { ...mode, [variable]: result }), 1, `${variable}: ${result}`);
+      }
     }
   }
   for (const result of ["failure", "cancelled", "skipped"]) {
@@ -1149,6 +1182,19 @@ test("ready reuse verifies an exact full CI attempt before returning its run ID"
   assert.equal(await fixture.find(), "123");
 });
 
+test("ready reuse requires every full job even when the draft passed all Linux shards", async () => {
+  const draft = readyReuseFixture();
+  draft.report.jobs = draft.jobs.filter(({ name }) => !/^Electron \((windows|macos)-/.test(name));
+  draft.report.total_count = draft.report.jobs.length;
+  assert.equal(await draft.find(), "");
+  for (const { name } of readyReuseFixture().jobs) {
+    const fixture = readyReuseFixture();
+    fixture.report.jobs = fixture.jobs.filter((job) => job.name !== name);
+    fixture.report.total_count--;
+    assert.equal(await fixture.find(), "", name);
+  }
+});
+
 test("ready reuse rejects mismatched or incomplete proof and falls back on API failure", async () => {
   for (const [reason, alter] of Object.entries({
     "new push": ({ context }) => (context.payload.action = "synchronize"),
@@ -1218,7 +1264,7 @@ test("only Change detection can look up previous CI and only on the ready transi
   assert.match(changes, /Record full PR inputs .*steps\.changes\.outputs\.workflow_fingerprint/);
   assert.match(
     changes,
-    /steps\.changes\.outputs\.desktop_required == 'true' && steps\.changes\.outputs\.electron_suites == '\[\]'/,
+    /steps\.changes\.outputs\.desktop_required == 'true' && steps\.changes\.outputs\.draft == 'false'/,
   );
   assert.match(
     reuse,

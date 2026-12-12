@@ -1,3 +1,4 @@
+const { waitForHostsSnapshot } = require("./view-fixture.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
@@ -2767,22 +2768,16 @@ test("Hosts Git reload reply matches the subscribed recipes after a failed insta
   assert.equal(refused.recipeFailure, "recipe-unavailable");
 
   await updateScenario({});
-  const { reply, snapshot } = await page.evaluate(async () => {
-    const reply = await window.desktop.hosts({
+  const reply = await page.evaluate(() =>
+    window.desktop.hosts({
       action: "reload",
       host: "fixture-cloud",
       target: { kind: "tool", tool: "git" },
-    });
-    const snapshot = await new Promise((resolve) => {
-      const off = window.desktop.subscribeView("hosts", {}, (snapshot) => {
-        off();
-        resolve(snapshot);
-      });
-    });
-    return { reply, snapshot };
-  });
+    }),
+  );
   assert.equal(reply.preflight?.result.ok, true);
-  assert.equal(reply.viewRevision, snapshot.data?.viewRevision);
+  const snapshot = await page.evaluate(waitForHostsSnapshot, reply.viewRevision);
+  assert.ok(snapshot.data.viewRevision >= reply.viewRevision);
   assert.deepEqual(reply.hosts[0].recipes, snapshot.data.hosts[0].recipes);
   assert.equal(reply.hosts[0].recipes.find((recipe) => recipe.tool === "git")?.install, true);
 });

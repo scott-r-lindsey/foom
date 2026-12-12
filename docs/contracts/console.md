@@ -52,7 +52,7 @@ Orchestrator commands (all support `--json`):
 foom create-worktree BRANCH [--host HOST] --idempotency-key KEY
 foom create-worktree --pull-request N [--review] [--host HOST] --idempotency-key KEY
 foom review --pull-request N [--author CHILD_ID] [--agent PROVIDER] [--since SHA] [--focus TEXT] [--post-findings true|false] --idempotency-key KEY
-foom launch WORKTREE_ID [--pull-request N] [--agent PROVIDER] [--host HOST] [--model MODEL] [--effort EFFORT] [--prompt TEXT] [--review-model MODEL] [--review-effort EFFORT] --idempotency-key KEY
+foom launch WORKTREE_ID [--pull-request N] [--agent PROVIDER] [--host HOST] [--model MODEL] [--effort EFFORT] [--prompt TEXT] [--review-model MODEL] [--review-effort EFFORT] [--review-focus TEXT] --idempotency-key KEY
 foom stop ID --idempotency-key KEY
 foom close ID --idempotency-key KEY
 foom remove-worktree WORKTREE_ID --idempotency-key KEY
@@ -181,8 +181,10 @@ for channel selection, exit codes and extension ownership.
 `--pull-request N`. A PR binding alone defaults to one round. Unbound launches
 without supplied or saved review options skip review.
 The console also accepts `--review-agent`,
-`--review-post-findings` and `--review-parent-wait-minutes` flags. Either
-`--review-model` or `--review-effort` opts into review with the usual defaults.
+`--review-post-findings` and `--review-parent-wait-minutes` flags.
+`--review-model`, `--review-effort` or `--review-focus TEXT` alone opts into review
+with the usual defaults. Focus follows the same rules as `review --focus`
+(1–4096 UTF-8 bytes) and applies to every reviewer round.
 Model/effort fields use the same bounded tokens, manifest support and enum checks
 as [MCP launch](control-mutations.md#per-child-selections-853). The console never
 accepts free-form child arguments. Manifest validation stays in main; `unsupported`

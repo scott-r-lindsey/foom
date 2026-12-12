@@ -120,19 +120,17 @@ export function withGitMutation<T>(
 ): Promise<T> {
   if (reserved.getStore()?.live) return work();
   const mutate = () =>
-    mutationSlots.run(() =>
-      gitSlots.run(async () => {
-        const reservation = { slots: new ProcessSlots(1), live: true, network };
-        try {
-          return await reserved.run(reservation, work);
-        } finally {
-          reservation.live = false;
-          // A rejected Promise.all may leave sibling processes draining.
-          await reservation.slots.run(() => Promise.resolve());
-        }
-      }),
-    );
-  // Acquire permits in the same order as standalone network reads. Waiting for
-  // a network permit must not tie up a Git slot those reads might need.
-  return network ? gitNetworkSlots.run(mutate) : mutate();
+    gitSlots.run(async () => {
+      const reservation = { slots: new ProcessSlots(1), live: true, network };
+      try {
+        return await reserved.run(reservation, work);
+      } finally {
+        reservation.live = false;
+        // A rejected Promise.all may leave sibling processes draining.
+        await reservation.slots.run(() => Promise.resolve());
+      }
+    });
+  // Queue behind other mutations before taking a network permit. Like standalone
+  // fetches, wait for that permit before reserving Git capacity used by local reads.
+  return mutationSlots.run(() => (network ? gitNetworkSlots.run(mutate) : mutate()));
 }

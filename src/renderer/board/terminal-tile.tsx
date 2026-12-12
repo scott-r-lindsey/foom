@@ -548,6 +548,7 @@ export function Tile({
                       {row.review && (
                         <span
                           className="session-orchestration"
+                          title={row.review.focus}
                           data-review-phase={row.review.phase}
                         >
                           {reviewLabel(row.review)}

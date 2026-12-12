@@ -156,9 +156,9 @@ async function reviewReadiness(context, mark) {
   };
 }
 
-async function installReviewTimeline(app, repository) {
+async function installReviewFixture(app, repository, reuseInspections) {
   await app.evaluate(
-    (_, { directory, repository }) => {
+    (_, { directory, repository, fixture }) => {
       const { realpathSync } = process.getBuiltinModule("node:fs");
       const canonical = realpathSync(repository);
       const load = process.getBuiltinModule("node:module").createRequire(directory + "/trace.cjs");
@@ -213,6 +213,8 @@ async function installReviewTimeline(app, repository) {
       observe(forge, "inspect", "checkout inspection", checkout, (remote) => ({
         available: Boolean(remote),
       }));
+      // Trace actual inspections, excluding the fixture's reused samples.
+      if (fixture) forge.inspect = load(fixture).reviewFixtureInspection(forge.inspect, canonical);
       const recheck = forge.recheck;
       forge.recheck = function (path) {
         const entry = this.entries.get(path);
@@ -222,8 +224,19 @@ async function installReviewTimeline(app, repository) {
         if (data && data.refresh !== before) record("checks refresh requested", data);
         return result;
       };
+      let tracker;
+      globalThis.retainedReviewsSettled = (paths) =>
+        paths.every((path) => {
+          const entry = tracker?.entries.get(path);
+          return (
+            entry?.available &&
+            entry.sampledRefresh === entry.refresh &&
+            tracker.readBoard(canonical, path)?.state === "CLOSED"
+          );
+        });
       const settleWaiters = forge.settleWaiters;
       forge.settleWaiters = function (entry) {
+        if (entry.repository === canonical) tracker = this;
         const notified = settleWaiters.call(this, entry);
         const data = checkout(entry);
         if (data)
@@ -290,7 +303,11 @@ async function installReviewTimeline(app, repository) {
         return step.apply(this, args);
       };
     },
-    { directory: path.resolve("build/main/control"), repository },
+    {
+      directory: path.resolve("build/main/control"),
+      repository,
+      fixture: reuseInspections ? require.resolve("./review-fixture.js") : undefined,
+    },
   );
 }
 
@@ -460,6 +477,11 @@ esac
     const credentials = path.join(root, "credentials.json");
     credentialFile = credentials;
     const findingsRound = ["binding", "fix", "restart-verdicts"].includes(scenario);
+    // These cases release the author into automatic review. Even edit changes
+    // only worktree contents, which the live review snapshot still checks.
+    const fixedCheckoutReview =
+      findingsRound ||
+      ["clean", "cap", "red", "codex-bypass", "blocked", "edit", "no-verdict"].includes(scenario);
     const readiness = findingsRound ? await reviewReadiness(context, mark) : undefined;
     const handoffDriven = ["fix", "restart-verdicts", "codex-bypass", "red"].includes(scenario);
     const options = {
@@ -494,7 +516,7 @@ esac
       credentials,
       options: options,
     });
-    await installReviewTimeline(app, repo);
+    await installReviewFixture(app, repo, fixedCheckoutReview);
     readAppTimeline = () => snapshotReviewTimeline(app);
     const preserveAppTimeline = async () => {
       const recorded = await readAppTimeline();
@@ -594,20 +616,19 @@ esac
     // This fixture explicitly chooses its reviewer; production starts with no provider default.
     await evaluateSettings(
       page,
-      ({ oneShot, handoffDriven, binding, retainReviewers }) =>
+      ({ oneShot, controlOnly, retainReviewers }) =>
         window.desktop.saveSetup({
           defaultAgent: "claude",
           ...(retainReviewers ? { closeFinishedAgents: false } : {}),
           // Control still observes the owned author. Keep board scans of
           // unrelated checkouts out of its serial forge reads.
           // The detached review resolves its own PR before board scans start.
-          ...(oneShot || handoffDriven || binding ? { showPullRequests: false } : {}),
-          ...(handoffDriven || binding ? { githubTransports: { "github.com": "cli" } } : {}),
+          ...(oneShot || controlOnly ? { showPullRequests: false } : {}),
+          ...(controlOnly ? { githubTransports: { "github.com": "cli" } } : {}),
         }),
       {
         oneShot: scenario === "one-shot",
-        handoffDriven,
-        binding: ["binding", "skip-bound"].includes(scenario),
+        controlOnly: fixedCheckoutReview || scenario === "skip-bound",
         retainReviewers: scenario === "restart-verdicts",
       },
     );
@@ -646,6 +667,7 @@ esac
       assert.equal(operation.status, "failed");
       return;
     }
+    const focus = 'Measure "clearance"\nCheck assembly';
     const result = await call("launch", {
       worktreeId: tree.resultId,
       agent: "claude",
@@ -655,6 +677,7 @@ esac
         ? {}
         : {
             review: {
+              ...(scenario === "restart-verdicts" && { focus }),
               rounds: skipsReview ? 0 : 3,
               ...(scenario === "codex-bypass" && { agent: "codex" }),
             },
@@ -941,16 +964,6 @@ esac
       const consent = await confirmationPage(app, "Save bypass defaults for Codex?");
       await consent.getByRole("button", { name: "Save bypass defaults", exact: true }).click();
       await save;
-      const childTree = await call("create_worktree", {
-        branch: "child-bypass",
-        idempotencyKey: "bypass-tree",
-      });
-      const refusal = await call(
-        "launch",
-        { worktreeId: childTree.resultId, agent: "codex", idempotencyKey: "bypass-child" },
-        "bypass_default",
-      );
-      assert.deepEqual(refusal, { error: "bypass_default", agent: "codex" });
       // Let the review reach the reviewer launch guard with a bound green PR.
       await expect
         .poll(async () => (await call("session_state", { id: authorId })).pullRequest, {
@@ -966,6 +979,18 @@ esac
         throw error;
       }
       phase("observed bypass escalation");
+      // Create the direct-launch checkout only after the review so its initial
+      // forge scan cannot join the author's handoff and exit refreshes.
+      const childTree = await call("create_worktree", {
+        branch: "child-bypass",
+        idempotencyKey: "bypass-tree",
+      });
+      const refusal = await call(
+        "launch",
+        { worktreeId: childTree.resultId, agent: "codex", idempotencyKey: "bypass-child" },
+        "bypass_default",
+      );
+      assert.deepEqual(refusal, { error: "bypass_default", agent: "codex" });
       assert.equal(existsSync(path.join(root, "codex-spawned")), false);
       const workspace = await page.evaluate(() => window.desktop.workspace());
       assert.equal(
@@ -1092,6 +1117,12 @@ esac
         await expect(confirmation.getByText(checkout.path, { exact: true }).first()).toBeVisible();
       await expect(confirmation.getByText("review.txt", { exact: true })).toHaveCount(2);
       await expect(confirmation.locator(".approval-row")).toHaveCount(2);
+      // An earlier poll can offer both removals before the board refresh settles.
+      // Removing one path mid-refresh invalidates the batch for the other.
+      const paths = retained.map((checkout) => checkout.path);
+      await expect
+        .poll(() => app.evaluate((_, paths) => globalThis.retainedReviewsSettled(paths), paths))
+        .toBe(true);
       for (const checkout of retained) {
         phase("approve retained checkout removal");
         const request = confirmation
@@ -1323,6 +1354,11 @@ esac
         throw error;
       }
       if (scenario === "restart-verdicts") {
+        for (const step of ["review-1", "review-2"]) {
+          const invocation = JSON.parse(await readFile(`${credentials}.${step}`, "utf8"));
+          assert.equal(invocation.args.at(-1).split(JSON.stringify(focus)).length, 2);
+        }
+        await expect(row.locator('[data-review-phase="clean"]')).toHaveAttribute("title", focus);
         const reviewers = (await call("sessions")).sessions.filter(
           (child) => child.id !== authorId && child.review?.authorId === authorId,
         );
@@ -1360,6 +1396,7 @@ esac
         const restored = await launchApp(context, { ...options, fixture: "restored" });
         await boardPage(restored);
         await restoreParentGrant();
+        await expect.poll(async () => (await state())?.focus).toBe(focus);
         for (const reviewer of reviewers) {
           const index = reviewer.id === firstReviewer.id ? 0 : 1;
           await expect
@@ -1427,10 +1464,8 @@ esac
         (child) => child.id !== authorId && child.review?.authorId === authorId,
       );
       assert.ok(reviewer);
-      // A repeated true setting is a no-op. Disable board observations first so
-      // re-enabling after the fake merge requests a read even when the reviewer's
-      // exit-triggered read already observed OPEN (settled polling takes 2 min).
-      await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: false }));
+      // Board observations are still off. Enabling them after the fake merge
+      // requests a read even if the exit-triggered read already observed OPEN.
       await writeFile(
         `${forgeState}.tmp`,
         JSON.stringify({

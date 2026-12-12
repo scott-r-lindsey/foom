@@ -18,11 +18,13 @@ const bashGuard = `fixture_deadline=$((SECONDS + 30))
 fixture_alive() {
   [ -d "$HOME" ] && [ "$SECONDS" -lt "$fixture_deadline" ]
 }
-fixture_wait_for_file() {
-  until [ -f "$1" ]; do
-    fixture_alive || exit 0
-    /bin/sleep 0.01
-  done
+# Open both ends before announcing readiness. This keeps open nonblocking
+# and lets the guarded read replace a fork of /bin/sleep every 10 ms per shell.
+fixture_wait() {
+  exec 3<> "$HOME/release" || exit 1
+  echo $$ >> "$HOME/$1" || exit 1
+  fixture_read <&3 || exit 1
+  exec 3>&-
 }
 fixture_read() {
   local started
@@ -180,42 +182,70 @@ async function detachedFixture(mode: DetachedFixtureMode) {
   }
 }
 
-it.skipIf(process.platform === "win32").each(["login", "probe"])(
-  "%s concurrent interactive reads never stop the foreground PTY process group",
-  async (mode) => {
-    const { shell, options } = await fixture();
+async function foregroundFixture(mode: "login" | "probe", skipMetadata = false) {
+  const { shell, options } = await fixture();
+  await run("mkfifo", [join(directory, "release")], { env: options.env });
+  await writeFile(join(directory, "rc"), "fixture_wait login\n");
+  const bundled = join(directory, "reader.cjs");
+  await build({
+    entryPoints: [mode === "probe" ? "src/main/agents/probe-launch.ts" : "src/main/login-shell.ts"],
+    outfile: bundled,
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+  });
+  if (mode === "probe") {
     await writeFile(
-      join(directory, "rc"),
-      'printf "%s\\n" "$$" >> "$HOME/ready" || exit 1\nfixture_wait_for_file "$HOME/release"\n',
+      join(directory, "draft.json"),
+      await readFile("tests/fixtures/agent-plugins-v2/copilot.json"),
     );
-    const bundled = join(directory, "reader.cjs");
-    await build({
-      entryPoints: [
-        mode === "probe" ? "src/main/agents/probe-launch.ts" : "src/main/login-shell.ts",
-      ],
-      outfile: bundled,
-      bundle: true,
-      platform: "node",
-      format: "cjs",
-    });
-    if (mode === "probe") {
-      await writeFile(
-        join(directory, "draft.json"),
-        await readFile("tests/fixtures/agent-plugins-v2/copilot.json"),
-      );
-      await writeFile(
-        join(directory, "copilot"),
-        `#!/bin/bash
+    await writeFile(
+      join(directory, "copilot"),
+      `#!/bin/bash
 if [ "$1" = "--version" ] || [ "$1" = "--help" ]; then
-  exec /bin/bash --noprofile --norc -ic '. "$HOME/guard.sh" || exit 1; echo $$ >> "$HOME/metadata-ready" || exit 1; fixture_wait_for_file "$HOME/metadata-release"; echo "GitHub Copilot CLI 1.0.95. --interactive"'
+  exec /bin/bash --noprofile --norc -ic '
+    . "$HOME/guard.sh" || exit 1
+    ${skipMetadata ? "" : 'if [ "$1" = "--version" ]; then fixture_wait metadata; fi'}
+    echo "GitHub Copilot CLI 1.0.95. --interactive"
+  ' fixture "$1"
 fi
 . "$HOME/guard.sh" || exit 1
-printf 'FIXTURE_CLI_SCREEN\\r\\n'
-fixture_read
+printf 'FIXTURE_CLI_'
+printf 'SCREEN\\r\\n'
+echo "waiting for PTY input" >> "$HOME/progress"
+fixture_read && echo "received PTY input" >> "$HOME/progress"
 `,
-        { mode: 0o700 },
-      );
-    }
+      { mode: 0o700 },
+    );
+  }
+  const args = nodeArgs(
+    resolve("tests/fixtures/login-shell/foreground.js"),
+    bundled,
+    shell,
+    mode === "probe" ? resolve("tests/fixtures/login-shell/probe.js") : "",
+  );
+  const env = { ...options.env, TMPDIR: directory, FIXTURE_PTY: resolve("node_modules/node-pty") };
+  return { args, options: { ...options, env } };
+}
+
+it.skipIf(process.platform === "win32")(
+  "rejects a probe that completes preparation without releasing the metadata cohort",
+  async () => {
+    const { args, options } = await foregroundFixture("probe", true);
+    const result = run(process.execPath, args, options);
+    await expect(result).rejects.toHaveProperty("code", 1);
+    await expect(result).rejects.toHaveProperty(
+      "stderr",
+      expect.stringContaining("metadata finished without releasing 24 readers"),
+    );
+    await expect(result).rejects.toHaveProperty("stdout", expect.not.stringContaining("COMPLETE"));
+  },
+);
+
+it.skipIf(process.platform === "win32").each(["login", "probe"] as const)(
+  "%s concurrent interactive reads never stop the foreground PTY process group",
+  async (mode) => {
+    const { args, options } = await foregroundFixture(mode);
     const pty = await import("node-pty");
     const terminal = pty.spawn(
       "/bin/bash",
@@ -226,16 +256,11 @@ fixture_read
         '. "$HOME/guard.sh" || exit 1; "$@"; result=$?; if [ "$result" -eq 0 ]; then exit 0; fi; fixture_read',
         "supervisor",
         process.execPath,
-        ...nodeArgs(
-          resolve("tests/fixtures/login-shell/foreground.js"),
-          bundled,
-          shell,
-          mode === "probe" ? resolve("tests/fixtures/login-shell/probe.js") : "",
-        ),
+        ...args,
       ],
       {
         cwd: directory,
-        env: { ...options.env, TMPDIR: directory, FIXTURE_PTY: resolve("node_modules/node-pty") },
+        env: options.env,
       },
     );
     let output = "";
@@ -248,6 +273,7 @@ fixture_read
     });
     const pids = new Set<number>([terminal.pid]);
     let stopped = "";
+    let live: string[][] = [];
     try {
       const deadline = Date.now() + 4000;
       while (!state.exited && Date.now() < deadline) {
@@ -259,22 +285,41 @@ fixture_read
           .split("\n")
           .map((line) => line.trim().split(/\s+/));
         // Include descendants that bash moved into their own job-control groups.
-        for (let pass = 0; pass < rows.length; pass++) {
+        for (;;) {
+          const before = pids.size;
           for (const [pid, parent] of rows) if (pids.has(Number(parent))) pids.add(Number(pid));
+          if (pids.size === before) break;
         }
-        stopped = rows
-          .filter(([pid, , , state]) => pids.has(Number(pid)) && state?.includes("T"))
+        live = rows.filter(([pid]) => pids.has(Number(pid)));
+        stopped = live
+          .filter(([, , , state]) => state?.includes("T"))
           .map((row) => row.join(" "))
           .join("\n");
         if (stopped) break;
         await new Promise((resolvePoll) => setTimeout(resolvePoll, 10));
       }
-      expect(stopped, `stopped processes; output=${output}`).toBe("");
-      expect(output).not.toContain("Stopped");
-      expect(output).toContain("READY:");
-      expect(output).toContain("COMPLETE");
-      if (mode === "probe") expect(output).toContain("FIXTURE_CLI_SCREEN");
-      expect(state.exited).toBe(true);
+      const snapshot = { output, exited: state.exited };
+      expect(stopped, `stopped processes; output=${snapshot.output}`).toBe("");
+      expect(snapshot.output).not.toContain("Stopped");
+      let diagnostics = "";
+      if (!snapshot.exited || !snapshot.output.includes("COMPLETE")) {
+        const [progress, login, metadata] = await Promise.all(
+          ["progress", "login", "metadata"].map((name) =>
+            readFile(join(directory, name), "utf8").catch(() => ""),
+          ),
+        );
+        diagnostics = JSON.stringify({
+          ...snapshot,
+          progress,
+          login,
+          metadata,
+          live,
+        });
+      }
+      expect(snapshot.output, diagnostics).toContain("READY:");
+      expect(snapshot.output, diagnostics).toContain("COMPLETE");
+      if (mode === "probe") expect(snapshot.output).toContain("FIXTURE_CLI_SCREEN");
+      expect(snapshot.exited, diagnostics).toBe(true);
     } finally {
       for (const pid of pids) {
         try {

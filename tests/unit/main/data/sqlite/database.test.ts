@@ -281,6 +281,24 @@ test("clean importer keeps recovery originals, imports out-of-order children and
   expect(recovery).toEqual(input);
 });
 
+test("legacy import preserves both host labels when only the new folding rules collide", async () => {
+  const { db, profile, file } = await fixture();
+  const registeredHosts = [
+    { host: "example", codeFolder: "~/code", nickname: "host\u037a\u0301" },
+    { host: "other", codeFolder: "/code", nickname: "host ί" },
+  ];
+  await put(profile, {
+    ...sources([]),
+    "settings.json": JSON.stringify({ version: 2, settings: { registeredHosts } }),
+  });
+  const result = await importLegacy(db, profile);
+  expect(JSON.parse(result.value.report)).toMatchObject({ quarantined: 0 });
+  inspect(file, (raw) => {
+    const rows = raw.prepare("SELECT data FROM hosts ORDER BY alias").all();
+    expect(rows.map((row): unknown => JSON.parse(String(row["data"])))).toEqual(registeredHosts);
+  });
+});
+
 test("orphan rows are quarantined with fixed reports and no synthesized parent", async () => {
   const { db, profile, file } = await fixture();
   await put(

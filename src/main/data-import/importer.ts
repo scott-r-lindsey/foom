@@ -11,7 +11,7 @@ import {
   verifyLegacyProfileFile,
   verifyPrivate,
 } from "../../node-common/private-files";
-import { registeredHosts } from "../../shared/registered-hosts";
+import { storedRegisteredHosts } from "../../shared/registered-hosts";
 import { record } from "../../shared/remote-agent-protocol";
 import { readSessions } from "../workspace/session-store";
 import { insertSession, savedPath, worktreeClaim, RelationshipError } from "./commands";
@@ -239,7 +239,7 @@ export function importRows(db: DataTransaction, input: Originals): ImportReport 
         for (const [position, host] of hosts.entries()) {
           const candidate: unknown = host;
           const list = [candidate];
-          if (!registeredHosts(list) || !registeredHosts([...accepted, ...list])) {
+          if (!storedRegisteredHosts(list) || !storedRegisteredHosts([...accepted, ...list])) {
             quarantine("settings.json#settings.registeredHosts", position, "invalid");
             continue;
           }

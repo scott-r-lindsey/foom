@@ -27,6 +27,26 @@ test("Git and forge slots bound concurrency and release capacity after cancellat
   expect(ran).toEqual([1, 2]);
 });
 
+test("PR adoptions queued behind local mutations leave both network permits for cleanup", async () => {
+  const release = Promise.withResolvers<undefined>();
+  const signal = new AbortController().signal;
+  const creations = Array.from({ length: 2 }, () => withGitMutation(() => release.promise));
+  const adopt = vi.fn(() => runGitProcess(() => Promise.resolve(), signal, true));
+  const adoptions = Array.from({ length: 2 }, () => withGitMutation(adopt, { network: true }));
+  // Cleanup runs fetch and remote-default discovery concurrently.
+  const remote = vi.fn(() => release.promise);
+  const cleanup = Array.from({ length: 2 }, () => runGitProcess(remote, signal, true));
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(remote).toHaveBeenCalledTimes(2);
+    expect(adopt).not.toHaveBeenCalled();
+  } finally {
+    release.resolve(undefined);
+    await Promise.all([...creations, ...adoptions, ...cleanup]);
+  }
+  expect(adopt).toHaveBeenCalledTimes(2);
+});
+
 test("network mutations waiting on background fetches leave Git slots for panel reads", async () => {
   const release = Promise.withResolvers<undefined>();
   const signal = new AbortController().signal;

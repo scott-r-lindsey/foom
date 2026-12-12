@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, type Hash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
@@ -9,7 +9,7 @@ import { createGunzip, gzipSync } from "node:zlib";
 export const ARTIFACT_WORKER = "foom-host-artifacts";
 export const MAX_ARTIFACT_SIZE = 200 * 1024 * 1024;
 
-export async function boundedFile(path: string, limit: number): Promise<Buffer> {
+export async function boundedFile(path: string, limit: number, hash?: Hash): Promise<Buffer> {
   const fd = await open(
     path,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_NOCTTY,
@@ -20,10 +20,18 @@ export async function boundedFile(path: string, limit: number): Promise<Buffer> 
       throw new Error("Invalid host artifact");
     const bytes = Buffer.from(new ArrayBuffer(info.size + 1));
     let used = 0;
-    while (used < bytes.length) {
-      const { bytesRead } = await fd.read(bytes, used, bytes.length - used, null);
+    // Read one byte beyond stat size to detect growth. While the next read
+    // fills a disjoint slice, hash only bytes returned by the previous read.
+    const read = () => fd.read(bytes, used, Math.min(1024 * 1024, bytes.length - used), null);
+    let pending = read();
+    for (;;) {
+      const { bytesRead } = await pending;
       if (!bytesRead) break;
+      const start = used;
       used += bytesRead;
+      if (used > info.size) break;
+      pending = read();
+      hash?.update(bytes.subarray(start, used));
     }
     if (used !== info.size) throw new Error("Host artifact changed");
     return bytes.subarray(0, used);
@@ -43,10 +51,11 @@ function digest(bytes: Buffer): string {
 
 export async function readArtifact({ path, expectedSource, cached }: ArtifactRequest) {
   if (!isAbsolute(path)) throw new Error("Host artifact must be absolute");
-  const stored = await boundedFile(path, MAX_ARTIFACT_SIZE);
+  const hash = createHash("sha256");
+  const stored = await boundedFile(path, MAX_ARTIFACT_SIZE, hash);
   const compressed = path.endsWith(".gz");
   const manifest = await boundedFile(join(dirname(path), "manifest.json"), 4096);
-  const storedDigest = digest(stored);
+  const storedDigest = hash.digest("hex");
   const key = createHash("sha256")
     .update(JSON.stringify([storedDigest, digest(manifest), compressed, expectedSource]))
     .digest("hex");

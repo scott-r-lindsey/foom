@@ -23,7 +23,7 @@ export function requiresDesktop(paths) {
   );
 }
 
-/** Every run, including draft pull requests, validates all three platforms. */
+/** Full Electron runs and all desktop packaging runs cover all three platforms. */
 const platformsByJob = { linux: "ubuntu-24.04", windows: "windows-2025", macos: "macos-15" };
 export const allPlatforms = Object.values(platformsByJob);
 
@@ -39,6 +39,14 @@ export function desktopMatrix(platforms = allPlatforms) {
   });
 }
 
+function isDraft(eventName, event) {
+  return (
+    eventName === "pull_request" &&
+    event.action !== "ready_for_review" &&
+    event.pull_request?.draft === true
+  );
+}
+
 // Only an explicit draft PR can reduce Electron coverage. All other events
 // retain the full matrix, including ready_for_review without another push.
 export function electronSelection(
@@ -50,12 +58,7 @@ export function electronSelection(
     }),
   inventory = suiteFiles().map((file) => file.split(/[\\/]/).at(-1)),
 ) {
-  if (
-    eventName !== "pull_request" ||
-    event.action === "ready_for_review" ||
-    event.pull_request?.draft !== true
-  )
-    return [];
+  if (!isDraft(eventName, event)) return [];
   const { base, head } = event.pull_request;
   if (![base?.sha, head?.sha].every((sha) => typeof sha === "string" && /^[a-f0-9]{40}$/.test(sha)))
     throw new Error("Missing or invalid comparison commit");
@@ -114,12 +117,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
   const required = detectDesktop(process.env.GITHUB_EVENT_NAME, event);
   const suites = electronSelection(process.env.GITHUB_EVENT_NAME, event);
+  const draft = isDraft(process.env.GITHUB_EVENT_NAME, event);
   const matrices = Object.entries(platformsByJob).map(([job, os]) => {
-    const matrix = suites.length > 0 ? [{ os, shard: "1/1" }] : desktopMatrix([os]);
+    const matrix =
+      draft && job !== "linux"
+        ? []
+        : suites.length > 0
+          ? [{ os, shard: "1/1" }]
+          : desktopMatrix([os]);
     return `desktop_matrix_${job}=${JSON.stringify(matrix)}`;
   });
   const outputs = [
     `desktop_required=${required}`,
+    `draft=${draft}`,
     ...matrices,
     `electron_suites=${JSON.stringify(suites)}`,
   ];

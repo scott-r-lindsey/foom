@@ -5,7 +5,10 @@ import { createHash } from "node:crypto";
 import { MessageChannel } from "node:worker_threads";
 import { gzipSync } from "node:zlib";
 import { expect, test } from "vitest";
-import { serveArtifacts } from "../../../../src/main/terminals/remote-artifact-worker";
+import {
+  readArtifact,
+  serveArtifacts,
+} from "../../../../src/main/terminals/remote-artifact-worker";
 
 test("the worker checks messages and returns bytes only for new verified content", async () => {
   const root = await mkdtemp(join(tmpdir(), "host-verification-"));
@@ -74,3 +77,40 @@ test("the worker checks messages and returns bytes only for new verified content
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test.each([2 * 1024 * 1024, 2 * 1024 * 1024 + 17])(
+  "a cached %i-byte artifact is checked through the final chunk on every read",
+  async (size) => {
+    const root = await mkdtemp(join(tmpdir(), "host-chunks-"));
+    try {
+      const path = join(root, "foom-host");
+      const bytes = Buffer.alloc(size, 1);
+      bytes.fill(2, 1024 * 1024);
+      bytes.writeUInt8(3, size - 1);
+      const expectedSource = "a".repeat(40);
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      await writeFile(path, bytes);
+      await writeFile(
+        join(root, "manifest.json"),
+        JSON.stringify({
+          version: "0.1.0",
+          source: expectedSource,
+          protocol: 3,
+          platform: "linux",
+          arch: "x64",
+          size,
+          sha256,
+        }),
+      );
+      const { key, artifact } = await readArtifact({ path, expectedSource, cached: [] });
+      expect(artifact?.sha256).toBe(sha256);
+      const request = { path, expectedSource, cached: [key] };
+      await expect(readArtifact(request)).resolves.toEqual({ key });
+      bytes.writeUInt8(4, size - 1);
+      await writeFile(path, bytes);
+      await expect(readArtifact(request)).rejects.toThrow("Host artifact manifest mismatch");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

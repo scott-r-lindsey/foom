@@ -367,7 +367,15 @@ const validInterfaceTheme: Validator<InterfaceTheme> = shape({
   type: either(
     absent,
     partial({
-      family: literal("geist", "geist-mono", "system", "system-mono"),
+      family: literal(
+        "geist",
+        "geist-mono",
+        "crimson-pro",
+        "oswald",
+        "chivo-mono",
+        "system",
+        "system-mono",
+      ),
       scale: range(0.85, 1.25),
       weight: range(400, 600),
       "strong-weight": range(500, 800),
@@ -1193,6 +1201,15 @@ const validReviewState: Validator<ReviewState> = shape({
   rounds: count,
   agent: text,
   postFindings: boolean,
+  focus: either(
+    absent,
+    (value): value is string =>
+      typeof value === "string" &&
+      value.length > 0 &&
+      new TextEncoder().encode(value).length <= 4096 &&
+      !/[^\P{Cc}\n\t]|\p{Cf}/u.test(value) &&
+      !value.trimStart().startsWith("-"),
+  ),
   parentWaitMinutes: either(absent, count),
 } satisfies Contract<ReviewState>);
 

@@ -29,7 +29,7 @@ import {
   themeDirectoryIdentity,
 } from "../theme-directory";
 import type { ThemeDirectoryIdentity } from "../theme-directory";
-export { ThemeBitmaps, themeBitmapResponse } from "./bitmaps";
+export { ThemeBitmaps, themeBitmapResponse, builtinThemePreviews } from "./bitmaps";
 
 const kinds = ["theme", "terminal-theme"] as const;
 // The bounded directory scan limits file rejections, and admission limits
