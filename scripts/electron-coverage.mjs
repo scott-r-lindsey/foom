@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
-import { decodedMappings, TraceMap } from "@jridgewell/trace-mapping";
+import { createRequire } from "node:module";
 import { suiteFiles } from "../tests/electron/test-suites.js";
 
 const output = "scripts/electron-coverage-map.json";
@@ -130,6 +130,8 @@ export function executedSources(points, ranges) {
 }
 
 export function sourceIndex(root) {
+  // Change detection reads the map before CI installs build dependencies.
+  const { decodedMappings, TraceMap } = createRequire(import.meta.url)("@jridgewell/trace-mapping");
   const cache = new Map();
   return (file) => {
     if (cache.has(file)) return cache.get(file);
@@ -161,12 +163,17 @@ export function sourceIndex(root) {
   };
 }
 
-export function validateMap(map, root = ".") {
+export function inspectMap(map, root = ".") {
   if (map?.testExitCode !== 0) throw new Error("Expected successful Electron run");
-  if (map.digest !== inputDigest(root)) throw new Error("Stale Electron coverage map");
-  const names = inventory(root);
+  if (typeof map.digest !== "string" || !/^[a-f0-9]{64}$/.test(map.digest))
+    throw new Error("Invalid coverage digest");
+  const stale = map.digest !== inputDigest(root);
+  // Historical evidence can reference files or suites removed since capture.
+  const names = stale ? Object.keys(map.suites ?? {}) : inventory(root);
   if (
     !map.suites ||
+    !names.length ||
+    names.some((name) => !/^[a-z0-9-]+\.test\.js$/.test(name)) ||
     Object.keys(map.suites).length !== names.length ||
     !names.every((name) => Object.hasOwn(map.suites, name))
   )
@@ -182,13 +189,18 @@ export function validateMap(map, root = ".") {
       if (
         !/^src\/(?:[\w-]+\/)+[\w.-]+\.(?:tsx?|json)$/.test(path) ||
         path.endsWith(".d.ts") ||
-        !lstatSync(join(root, path), { throwIfNoEntry: false })?.isFile()
+        (!stale && !lstatSync(join(root, path), { throwIfNoEntry: false })?.isFile())
       )
         throw new Error(`Invalid source path: ${path}`);
       checked.add(path);
     }
     if (suite !== auditSuite) requireChannels(paths, suite);
   }
+  return { stale, suites: map.suites };
+}
+
+export function validateMap(map, root = ".") {
+  if (inspectMap(map, root).stale) throw new Error("Stale Electron coverage map");
   return map;
 }
 
