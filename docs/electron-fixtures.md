@@ -242,7 +242,7 @@ In the [failed macOS run](https://github.com/scott-r-lindsey/foom/actions/runs/4
 for #1533, both reviewers had handed off and exited. The exit-triggered
 forge refresh was still inspecting checkouts when the final phase wait
 expired. The [next cap failure](https://github.com/scott-r-lindsey/foom/actions/runs/48961223789/job/150607061679)
-shows 16 serial checkout inspections in the preceding refresh, eight for
+shows 15 serial checkout inspections in the preceding refresh, seven for
 the parent branch. The same refresh sequence precedes first reviewer startup.
 
 The review-loop fixture keeps board polling off during clean and capped
