@@ -72,7 +72,7 @@ export interface DesktopApi
     openConfigLaunchers(): Promise<void>;
     onConfigLaunchers: (callback: () => void) => () => void;
     hostSuggestion(): Promise<HostSuggestion | undefined>;
-    hostResult(code: Exclude<HostSuggestionResult, "busy">): Promise<void>;
+    hostResult(code: Extract<HostSuggestionResult, "cancelled" | "failed">): Promise<void>;
     section(): Promise<SettingsSection>;
     rememberSection(section: SettingsSection): Promise<void>;
     onSection(callback: (section: SettingsSection) => void): () => void;

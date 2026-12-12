@@ -1,4 +1,4 @@
-import type { GithubSignInState } from "../../shared/registered-hosts.d";
+import type { GithubSignInState, HostsState } from "../../shared/registered-hosts.d";
 import { viewChanges } from "../data/view-changes";
 import type { WorkspaceTerminal } from "../../shared/workspace";
 import { hostsAction } from "../../shared/registered-hosts";
@@ -45,6 +45,7 @@ export interface SetupDependencies {
   hosts?: Hosts;
   repositoryRequirements?: RepositoryRequirementsStore;
   hostsChanged?: () => void;
+  trackHostAdd?: (host: string, outcome: Promise<HostsState>) => void;
   hostSessions?: () => readonly WorkspaceTerminal[];
   localAgentInstall?: (id: unknown) => Promise<LocalAgentInstallState>;
   launchHostRecipe?: (target: RemoteTarget, finished?: () => void) => Promise<unknown>;
@@ -226,21 +227,21 @@ export class Setup {
           throw new Error("Host sessions changed");
       }
     }
-    return this.deps.hosts
-      .action(
-        input,
-        this.deps.confirmRemoteSessions,
-        this.deps.launchHostRecipe,
-        this.hostTrust.signal,
-        this.deps.confirmHostKey,
-      )
-      .then((state) => {
-        if (state.preflightSaveFailed) return state;
-        if (input.action === "rename") this.refresh();
-        if (!["progress", "cancel-trust", "list", "reload"].includes(input.action))
-          this.deps.hostsChanged?.();
-        return state;
-      });
+    const outcome = this.deps.hosts.action(
+      input,
+      this.deps.confirmRemoteSessions,
+      this.deps.launchHostRecipe,
+      this.hostTrust.signal,
+      this.deps.confirmHostKey,
+    );
+    if (input.action === "add") this.deps.trackHostAdd?.(input.host, outcome);
+    return outcome.then((state) => {
+      if (state.preflightSaveFailed) return state;
+      if (input.action === "rename") this.refresh();
+      if (!["progress", "cancel-trust", "list", "reload"].includes(input.action))
+        this.deps.hostsChanged?.();
+      return state;
+    });
   }
 
   readinessView(): Promise<ReadinessReport> {

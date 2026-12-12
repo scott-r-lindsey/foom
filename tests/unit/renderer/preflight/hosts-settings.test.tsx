@@ -3070,9 +3070,8 @@ test("a suggestion requires Test for the current fields and an explicit Add clic
   expect(hosts.mock.calls.some(([a]) => a.action === "add")).toBe(false);
   expect(suggestion.hostResult).not.toHaveBeenCalled();
   fireEvent.click(add());
-  await waitFor(() => {
-    expect(suggestion.hostResult).toHaveBeenCalledWith("added");
-  });
+  await screen.findByRole("region", { name: "worker" });
+  expect(suggestion.hostResult).not.toHaveBeenCalled();
   expect(hosts).toHaveBeenCalledWith({ action: "add", host: "worker", codeFolder: "~/new" });
 });
 test.each(["cancelled", "failed"] as const)("a %s suggestion never enrolls", async (code) => {
@@ -3126,8 +3125,8 @@ test.each(["load", "inspection", "add"])(
       await screen.findByText(
         stage === "inspection" ? "Code folder unavailable" : "Unable to add host",
       );
-      expect(suggestion.hostResult).toHaveBeenCalledWith("failed");
     }
+    expect(suggestion.hostResult).toHaveBeenCalledExactlyOnceWith("failed");
     expect(screen.queryByText("private")).toBeNull();
   },
 );

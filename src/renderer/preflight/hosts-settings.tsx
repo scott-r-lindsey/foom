@@ -891,7 +891,9 @@ export function HostsSettings({
         setLoadingSuggestion(false);
       },
       () => {
-        if (active) setLoadingSuggestion(false);
+        if (!active) return;
+        void bridge.hostResult("failed").catch(() => undefined);
+        setLoadingSuggestion(false);
       },
     );
     return () => {
@@ -1220,7 +1222,7 @@ export function HostsSettings({
     [api],
   );
 
-  const finishSuggestion = (code: "added" | "cancelled" | "failed") => {
+  const finishSuggestion = (code?: "cancelled" | "failed") => {
     if (!suggested) return;
     setSuggested(false);
     setTested(false);
@@ -1228,7 +1230,7 @@ export function HostsSettings({
     setHost("");
     setFolder("~/foom");
     setNickname("");
-    void source.suggestion?.hostResult(code).catch(() => undefined);
+    if (code) void source.suggestion?.hostResult(code).catch(() => undefined);
   };
   const testSuggestion = async () => {
     setAddBusy(true);
@@ -1276,7 +1278,7 @@ export function HostsSettings({
       }
       if (action.action === "add" && suggested) {
         const added = next?.hosts.some((entry) => entry.host === action.host);
-        finishSuggestion(added ? "added" : "failed");
+        finishSuggestion();
         if (!added) setError("Unable to add host");
       }
       if (!next) return;

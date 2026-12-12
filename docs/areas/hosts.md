@@ -16,7 +16,9 @@ fresh Settings → Hosts form. An open or opening Settings window returns
 no registration or enrollment state. The human reviews the fields, clicks
 Test for a read-only inspection, then clicks Add host. Editing either field
 requires another successful Test. Add uses the ordinary enrollment checks.
-Cancellation, leaving Hosts, reload or close discards the suggestion.
+Cancelling, leaving Hosts, reloading or closing discards an unsubmitted draft.
+Once Add starts, main reports the enrollment outcome even if the human leaves
+Hosts before the renderer receives the reply.
 
 Only the same launch can read its last result with `host_suggestion_result`
 (no arguments). Replies carry only a code (`none`, `pending`, `busy`, `added`,

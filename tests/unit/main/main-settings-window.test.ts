@@ -928,7 +928,7 @@ test("a Settings renderer that stops answering cannot prevent native close", asy
   }
 });
 
-test("config suggestions belong to one Settings document and never replace an open draft", async () => {
+async function suggestionFixture() {
   await start();
   const { ManualMcp } = await import("../../../src/main/control/manual-mcp");
   const listen = vi.spyOn(ManualMcp, "listen");
@@ -942,6 +942,11 @@ test("config suggestions belong to one Settings document and never replace an op
   await vi.waitFor(() => {
     expect(mock.instances).toHaveLength(2);
   });
+  return { result, fields, suggest };
+}
+
+test("config suggestions belong to one Settings document and never replace an open draft", async () => {
+  const { result, fields, suggest } = await suggestionFixture();
   await expect(invokeWindow(1, "settings:route")).resolves.toBe("hosts");
   await expect(invokeWindow(0, "settings:host-suggestion")).rejects.toThrow();
   await expect(invokeWindow(1, "settings:host-suggestion", fields)).rejects.toThrow();
@@ -950,7 +955,45 @@ test("config suggestions belong to one Settings document and never replace an op
   await expect(invokeWindow(0, "settings:host-result", "added")).rejects.toThrow();
   await invokeWindow(1, "settings:remember-section", "general");
   await expect(result).resolves.toBe("cancelled");
-  await invokeWindow(1, "settings:host-result", "added");
+  await expect(invokeWindow(1, "settings:host-result", "added")).rejects.toThrow();
+  await invokeWindow(1, "settings:host-result", "cancelled");
   await expect(invokeWindow(1, "settings:host-suggestion")).resolves.toBeUndefined();
   await expect(suggest(fields)).resolves.toBe("busy");
 });
+
+test.each(["added", "refused", "rejected"])(
+  "navigation waits for a delayed %s Add outcome",
+  async (outcome) => {
+    const { result } = await suggestionFixture();
+    const track = mock.setup.deps?.trackHostAdd;
+    if (!track) throw Error("Missing Add observer");
+    let release: () => void = () => {
+      throw Error("Missing Add reply");
+    };
+    const reply = new Promise<void>((resolve) => {
+      release = () => {
+        resolve();
+      };
+    });
+    const row = {
+      host: "edited",
+      codeFolder: "/code",
+      registrationId: "00000000-0000-4000-8000-000000000001",
+    };
+    track(
+      row.host,
+      reply.then(() => {
+        if (outcome === "rejected") throw Error("private");
+        return { hosts: outcome === "added" ? [row] : [], locations: [] };
+      }),
+    );
+    const settled = vi.fn();
+    void result.then(settled);
+    await invokeWindow(1, "settings:remember-section", "general");
+    await invokeWindow(0, "settings:open", "agents");
+    await invokeWindow(1, "settings:host-result", "cancelled");
+    expect(settled).not.toHaveBeenCalled();
+    release();
+    await expect(result).resolves.toBe(outcome === "added" ? "added" : "failed");
+  },
+);

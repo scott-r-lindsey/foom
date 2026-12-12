@@ -701,6 +701,25 @@ test("host copies require both registered host service and main clipboard capabi
   hostService.dispose();
 });
 
+test("only validated Add requests hand their outcome to the Settings observer", async () => {
+  const { Hosts } = await import("../../../../src/main/setup/hosts");
+  const hosts = new Hosts(deps.store, () => [], "0.1.0");
+  const outcome = Promise.resolve({ hosts: [], locations: [] });
+  vi.spyOn(hosts, "action").mockReturnValue(outcome);
+  const trackHostAdd = vi.fn();
+  const setup = new Setup({ ...deps, hosts, trackHostAdd });
+  const fields = { host: "edited", codeFolder: "~/code" };
+  await expect(setup.hosts({ action: "add", ...fields, extra: true })).rejects.toThrow(
+    "Invalid host action",
+  );
+  await setup.hosts({ action: "test", ...fields });
+  expect(trackHostAdd).not.toHaveBeenCalled();
+  const reply = setup.hosts({ action: "add", ...fields });
+  expect(trackHostAdd).toHaveBeenCalledExactlyOnceWith("edited", outcome);
+  await reply;
+  hosts.dispose();
+});
+
 test("completed host checks refresh inventory while saved list/progress reads and rejected actions publish nothing", async () => {
   const { Hosts } = await import("../../../../src/main/setup/hosts");
   const hosts = new Hosts(deps.store, () => [], "0.1.0");

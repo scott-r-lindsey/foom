@@ -240,6 +240,21 @@ export async function buildSettingsWindow(
     placeHostSetupAgent,
     undefined,
     acceptsActions,
+    (host, outcome) => {
+      // Once Add starts, only its main-process outcome can settle this suggestion.
+      // Section changes and document teardown can still discard an unsubmitted draft.
+      const pending = suggestion;
+      if (!pending) return;
+      suggestion = undefined;
+      void outcome.then(
+        ({ hosts }) => {
+          pending.finish(hosts.some((row) => row.host === host) ? "added" : "failed");
+        },
+        () => {
+          pending.finish("failed");
+        },
+      );
+    },
   );
   const owns = (id: string) => wiring.views.ownsSettings(id, window.id);
   wiring.terminals.addWindow(window, owns, SETTINGS_URL, true);
@@ -267,7 +282,7 @@ export async function buildSettingsWindow(
   });
   ipc.handle("settings:host-result", (_event, ...args) => {
     const [code] = args;
-    if (args.length !== 1 || (code !== "added" && code !== "cancelled" && code !== "failed"))
+    if (args.length !== 1 || (code !== "cancelled" && code !== "failed"))
       throw new Error("Invalid suggestion result");
     finishSuggestion(code);
   });
