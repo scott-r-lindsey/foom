@@ -210,7 +210,8 @@ background. Theme validation checks the wordmark area's space ink against the
 theme's global hole.
 Opaque area roots retain their own effective-palette checks.
 
-Optional `type` has only `family` (`geist`, `geist-mono`, `system`, `system-mono`),
+Optional `type` has only `family` (`geist`, `geist-mono`, `crimson-pro`,
+`oswald`, `chivo-mono`, `system`, `system-mono`),
 `scale` (0.85–1.25), `weight` (400–600), and `strong-weight` (500–800). These select
 fixed bundled/system stacks and bounded interface text sizes/weights. Display and
 voice faces stay bundled. Terminal font family/size and Chromium interface zoom are

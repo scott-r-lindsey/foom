@@ -1268,6 +1268,29 @@ test("Terminal cursor settings update an open shell", async (context) => {
   await expect(cursor).not.toHaveClass(/xterm-cursor-blink/);
 });
 
+test("saved terminal families do not match bundled interface subsets", async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const page = await boardPage(app);
+  const settings = await openSettingsScreen(page, "terminal");
+  for (const family of ["Crimson Pro", "Oswald", "Chivo Mono"]) {
+    await settings.evaluate((terminalFont) => window.desktop.saveSetup({ terminalFont }), family);
+    // Chromium serializes single identifiers without quotes in computed styles.
+    const first = family.includes(" ") ? `"${family}"` : family;
+    const stack = `${first}, "Hack Nerd Font Mono", "Geist Mono", monospace`;
+    await expect(page.locator(".xterm-rows")).toHaveCSS("font-family", stack);
+    await expect(settings.getByLabel("Terminal theme preview")).toHaveCSS("font-family", stack);
+    // FontFaceSet returns web faces only, regardless of locally installed fonts.
+    for (const surface of [page, settings]) {
+      const matches = await surface.evaluate(async (name) => {
+        const faces = await document.fonts.load(`14px "${name}"`, "W");
+        return faces.map((face) => face.family);
+      }, family);
+      assert.deepEqual(matches, [], `${family} must resolve locally or fall back to Hack`);
+    }
+  }
+  await closeSettingsScreen(settings);
+});
+
 test("terminal font picker updates open shells and config shells and refits their grids", async (context) => {
   const app = await launchApp(context, { fixture: "running-shell" });
   const page = await boardPage(app);
@@ -1747,6 +1770,25 @@ test("extended user themes apply through both bridges and reject malformed theme
       animations: "disabled",
     });
   }
+  const families = [
+    ["crimson-pro", "Crimson Pro"],
+    ["oswald", "Oswald"],
+    ["chivo-mono", "Chivo Mono"],
+  ];
+  for (const [family, face] of families) {
+    theme = { ...theme, type: { ...theme.type, family } };
+    await writeFile(file, JSON.stringify(theme));
+    await expect(page.locator("body")).toHaveCSS("font-family", new RegExp(`_Foom ${face}`));
+    await expect(page.locator(".wordmark")).toHaveCSS("font-family", /Archivo Black/);
+    assert.equal(
+      await page.evaluate(async (name) => {
+        const faces = await document.fonts.load(`450 14px "_Foom ${name}"`);
+        return faces.length === 1 && faces[0].status === "loaded";
+      }, face),
+      true,
+      `${face} loads from the bundle`,
+    );
+  }
   // Rejected file edits must retain the complete last-good theme through the watcher.
   const good = structuredClone(theme);
   await writeFile(file, JSON.stringify({ ...theme, type: { scale: 2 } }));
@@ -1823,6 +1865,11 @@ test("extended user themes apply through both bridges and reject malformed theme
     accept: "Continue",
     theme: good,
   };
+  const fontRequests = families.map(([family]) => ({
+    ...request,
+    id: family,
+    theme: { ...good, type: { ...good.type, family } },
+  }));
   await dialog.evaluate(() => {
     window.themeRequests = [];
     window.confirmation.render((request) => {
@@ -1837,7 +1884,7 @@ test("extended user themes apply through both bridges and reject malformed theme
       for (const request of requests) child.webContents.send("confirmation:render", request);
     },
     [
-      request,
+      ...fontRequests,
       ...malformed.map((theme) => ({ ...request, id: "invalid", theme })),
       { ...request, id: "last-valid" },
     ],
@@ -1847,7 +1894,7 @@ test("extended user themes apply through both bridges and reject malformed theme
     .toBe("last-valid");
   assert.deepEqual(
     await dialog.evaluate(() => window.themeRequests),
-    [request, { ...request, id: "last-valid" }],
+    [...fontRequests, { ...request, id: "last-valid" }],
     "Confirmation bridge copies valid extensions and drops malformed requests",
   );
   for (const theme of malformed) {

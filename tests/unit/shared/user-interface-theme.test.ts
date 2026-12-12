@@ -115,7 +115,15 @@ test("attention conflicts name each pair, and areas list only pairs the palette 
 });
 
 test("new areas, per-area scrollbars and all allowlisted typography choices round trip", () => {
-  for (const family of ["geist", "geist-mono", "system", "system-mono"]) {
+  for (const family of [
+    "geist",
+    "geist-mono",
+    "crimson-pro",
+    "oswald",
+    "chivo-mono",
+    "system",
+    "system-mono",
+  ]) {
     for (const type of [
       { family, scale: 0.85, weight: 400, "strong-weight": 500 },
       { family, scale: 1.25, weight: 600, "strong-weight": 800 },

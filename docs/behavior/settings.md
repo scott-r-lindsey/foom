@@ -539,7 +539,8 @@ focus suppression and the accepted best-effort screen/input race. See
 
 Version 2 theme files can separately color the title bar, tile headers, empty board,
 status badges, wordmark and dialog headers, and set scrollbar colors per area.
-Optional `type` selects `geist`, `geist-mono`, `system` or `system-mono`, a size
+Optional `type` selects `geist`, `geist-mono`, `crimson-pro`,
+`oswald`, `chivo-mono`, `system` or `system-mono`, a size
 scale from 0.85 to 1.25, normal weight 400–600 and strong weight 500–800. This does
 not change terminal fonts or sizes.
 
