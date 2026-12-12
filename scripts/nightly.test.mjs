@@ -128,13 +128,11 @@ function api(previous, failure) {
   };
 }
 
-test("the schedule retries a matching prerelease until the site upload is recorded", async () => {
-  const context = { sha, repo: { owner: "test", repo: "foom" } };
-  const release = { id: 10, prerelease: true, draft: false, body: `Commit: ${sha}\nNotes\n` };
-  const mock = api(release);
-  const info = identity(sha, "2026-10-08T00:00:00Z", "0.1.0");
-  mock.github.paginate = async () => [dated(info)];
-  const status = { ...mock, context, siteEnabled: true, info };
+test("the schedule retries a matching prerelease until the site upload is recorded", async (t) => {
+  const status = { ...archiveFixture(t), siteEnabled: true };
+  await archiveNightly(status);
+  const release = status.releases[0];
+  const { context } = status;
   assert.equal(await nightlyPublished(status), false);
   assert.equal(await nightlyPublished({ ...status, ...api() }), false);
   await assert.rejects(
@@ -142,14 +140,10 @@ test("the schedule retries a matching prerelease until the site upload is record
     /unavailable/,
   );
   await markSitePublished(status);
-  const [method, args] = mock.calls.at(-1);
-  assert.equal(method, "updateRelease");
-  assert.equal(args.release_id, release.id);
-  assert.match(args.body, /^Commit: .+\nNotes\n<!-- nightly site publication complete -->$/);
-  release.body = args.body;
+  assert.match(release.body, /^Commit: .+\nNotes\n<!-- nightly site publication complete -->$/);
   assert.equal(await nightlyPublished(status), true);
   await markSitePublished(status);
-  assert.equal(mock.calls.filter(([name]) => name === "updateRelease").length, 1);
+  assert.equal(status.notes.length, 1);
   const other = { ...context, sha: "b".repeat(40) };
   assert.equal(await nightlyPublished({ ...status, context: other }), false);
   await assert.rejects(markSitePublished({ ...status, context: other }), /no longer matches/);
@@ -317,6 +311,9 @@ function publication(failAt) {
         },
       },
       git: {
+        async getRef() {
+          return { data: { object: { sha: tag } } };
+        },
         async updateRef({ sha: value }) {
           fail("tag");
           tag = value;
@@ -480,6 +477,8 @@ function archiveFixture(t) {
   const archived = [];
   const releases = [rolling];
   const writes = [];
+  const notes = [];
+  const targets = new Map([["tags/nightly", info.sha]]);
   const repos = {
     listReleases() {},
     listReleaseAssets() {},
@@ -509,12 +508,24 @@ function archiveFixture(t) {
       writes.push(args.name);
     },
     async updateRelease(args) {
+      if (args.release_id === rolling.id) {
+        notes.push(args.body);
+        rolling.body = args.body;
+        return;
+      }
       assert.equal(args.release_id, current.id);
+      targets.set(`tags/${current.tag_name}`, info.sha);
       assert.equal(args.make_latest, "false");
       assert.ok(!args.draft && args.prerelease);
       assert.equal(archived.length, 10);
       Object.assign(releases.at(-1), args, { published_at: info.date });
       writes.push("publish");
+    },
+    async deleteReleaseAsset({ asset_id }) {
+      writes.push(`remove ${asset_id}`);
+      const index = archived.findIndex((item) => item.id === asset_id);
+      assert.ok(index >= 0);
+      archived.splice(index, 1);
     },
     async deleteRelease({ release_id }) {
       writes.push(release_id);
@@ -529,12 +540,11 @@ function archiveFixture(t) {
       repos,
       git: {
         async getRef({ ref }) {
-          assert.equal(ref, `tags/${current.tag_name}`);
-          if (!releases.some((item) => item.id === current.id && !item.draft))
-            throw Object.assign(new Error("No tag"), { status: 404 });
-          return { data: { object: { sha: info.sha } } };
+          if (!targets.has(ref)) throw Object.assign(new Error("No tag"), { status: 404 });
+          return { data: { object: { sha: targets.get(ref) } } };
         },
         async deleteRef({ ref }) {
+          targets.delete(ref);
           writes.push(ref);
         },
       },
@@ -545,7 +555,7 @@ function archiveFixture(t) {
       return release_id === rolling.id ? original : archived;
     },
   };
-  return { github, context, releases, writes, original, archived, files };
+  return { github, context, releases, writes, original, archived, files, notes, targets };
 }
 
 test("dated nightly mirrors rolling bytes and a completed duplicate performs no writes", async (t) => {
@@ -575,6 +585,8 @@ test("only the 14 most recently published dated prereleases survive, including s
     { ...older[0], id: 23, tag_name: "nightly-20250101-abcdef0-extra" },
   ];
   mock.releases.push(...protectedReleases, ...older);
+  for (const { tag_name } of older)
+    mock.targets.set(`tags/${tag_name}`, tag_name.slice(-7).padEnd(40, "0"));
   await assert.rejects(pruneNightlies(mock), /missing/);
   assert.deepEqual(mock.writes, []);
   await archiveNightly(mock);
@@ -620,3 +632,100 @@ test("a colliding dated tag cannot publish a release at a different commit", asy
   await assert.rejects(archiveNightly(mock), /Conflicting dated nightly tag/);
   assert.deepEqual(mock.writes, []);
 });
+
+test("a retry finishes exactly the recorded tag deletion before skipping the commit", async (t) => {
+  const mock = archiveFixture(t);
+  const rolling = mock.releases[0];
+  const notes = rolling.body;
+  for (let id = 0; id < 14; id++) {
+    const tag = `nightly-20260101-${id.toString(16).padStart(7, "a")}`;
+    mock.releases.push({
+      id,
+      tag_name: tag,
+      draft: false,
+      prerelease: true,
+      published_at: new Date(id * 1000).toISOString(),
+    });
+    mock.targets.set(`tags/${tag}`, tag.slice(-7).padEnd(40, "b"));
+  }
+  const ref = `tags/${mock.releases[1].tag_name}`;
+  const target = mock.targets.get(ref);
+  await archiveNightly(mock);
+  const git = mock.github.rest.git;
+  const remove = git.deleteRef;
+  git.deleteRef = async () => {
+    throw new Error("interrupted between deletes");
+  };
+  await assert.rejects(pruneNightlies(mock), /interrupted between deletes/);
+  assert.equal(mock.writes.at(-1), 0);
+  assert.ok(rolling.body.includes(`${ref.slice(5)} ${target}`));
+  assert.equal(await nightlyPublished(mock), false);
+  git.deleteRef = remove;
+  mock.targets.set(ref, target.slice(0, 7) + "c".repeat(33));
+  await assert.rejects(publish(mock), /tag moved/);
+  assert.ok(mock.targets.has(ref));
+  mock.targets.set(ref, target);
+  mock.writes.length = 0;
+  assert.equal(await publish(mock), "skip");
+  assert.deepEqual(mock.writes, [ref]);
+  assert.equal(rolling.body, notes);
+  assert.equal(await nightlyPublished(mock), true);
+});
+
+test("a matching draft retries only empty starter assets left by a failed upload", async (t) => {
+  const mock = archiveFixture(t);
+  const repos = mock.github.rest.repos;
+  const upload = repos.uploadReleaseAsset;
+  repos.uploadReleaseAsset = async ({ name }) => {
+    mock.archived.push({ name, id: 42, state: "starter", size: 0 });
+    throw Object.assign(new Error("Bad gateway"), { status: 502 });
+  };
+  await assert.rejects(archiveNightly(mock), /Bad gateway/);
+  repos.uploadReleaseAsset = upload;
+  mock.writes.length = 0;
+  const placeholder = mock.archived[0];
+  for (const [state, size] of [
+    ["uploaded", 0],
+    ["starter", 1],
+    ["uploaded", 1],
+  ]) {
+    Object.assign(placeholder, { state, size, digest: "sha256:" + "a".repeat(64) });
+    await assert.rejects(archiveNightly(mock), /Conflicting dated nightly draft asset/);
+    assert.deepEqual(mock.writes, []);
+  }
+  Object.assign(placeholder, { state: "starter", size: 0 });
+  await archiveNightly(mock);
+  assert.equal(mock.writes[0], "remove 42");
+  assert.deepEqual(mock.archived, mock.original);
+});
+
+test("correct rolling notes and assets cannot mask a stale rolling tag", async (t) => {
+  const mock = archiveFixture(t);
+  mock.targets.set("tags/nightly", sha);
+  await assert.rejects(archiveNightly(mock), /Rolling nightly tag/);
+  assert.deepEqual(mock.writes, []);
+  mock.targets.set("tags/nightly", mock.context.sha);
+  await archiveNightly(mock);
+  mock.targets.set("tags/nightly", sha);
+  assert.equal(await nightlyPublished(mock), false);
+  await assert.rejects(pruneNightlies(mock), /verified nightly/);
+});
+
+for (const failure of ["dated tag", "dated digest", "rolling digest"]) {
+  test(`public verification failure cannot skip a site-disabled rerun: ${failure}`, async (t) => {
+    const mock = archiveFixture(t);
+    const repos = mock.github.rest.repos;
+    const update = repos.updateRelease;
+    repos.updateRelease = async (args) => {
+      await update(args);
+      if (failure === "dated tag") mock.targets.set(`tags/${mock.releases[1].tag_name}`, sha);
+      else
+        (failure === "dated digest" ? mock.archived : mock.original)[0].digest =
+          "sha256:" + "a".repeat(64);
+    };
+    await assert.rejects(archiveNightly(mock), /publication failed verification/);
+    assert.equal(mock.releases[1].draft, false);
+    assert.equal(await nightlyPublished({ ...mock, siteEnabled: false }), false);
+    if (failure !== "rolling digest") assert.equal(await publish(mock), true);
+  });
+}

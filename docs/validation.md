@@ -663,13 +663,21 @@ Its tag is `nightly-YYYYMMDD-<shortsha>`, using the same UTC commit date and
 first seven SHA characters as the packages. Both prereleases use the same
 tested installers, ZIPs and `SHA256SUMS` and neither becomes Latest. A retry
 resumes a matching draft and checks the original bytes against GitHub’s digests.
-The publisher verifies the public dated release, tag target and assets before
-uploading the configured site feed.
+If a failed upload leaves an empty `starter` asset, the publisher replaces only
+that expected placeholder in the matching draft. It rejects conflicting uploads.
+Before uploading the configured site feed, pruning, or skipping a completed
+commit, the publisher verifies both tag targets, validates the rolling checksum
+file and compares all public asset digests across the two releases.
 
 Only after those steps succeed does it prune the paginated release list by
 publication time, newest first, breaking ties by higher release ID. It keeps
 14 published dated prereleases and deletes each older matching release and
 its tag. Drafts, stable versions and the rolling release are outside this set.
+Before each deletion, the publisher records the exact dated tag and full target
+SHA in a hidden comment on the rolling release. After an interruption, the
+publisher checks for a remaining release or draft before removing the recorded
+tag. A changed target stops cleanup. The publisher clears the comment when
+cleanup succeeds or the release still exists for normal retention selection.
 After merge, the user verifies the first real publication with `publish_nightly`
 on `main`.
 
