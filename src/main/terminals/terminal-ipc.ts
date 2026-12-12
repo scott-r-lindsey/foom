@@ -205,6 +205,29 @@ export function attachTerminal(
     cols <= 500 &&
     rows >= 2 &&
     rows <= 300;
+  // Share the entire operation, including capability revocation and workspace
+  // removal. A rejected stop leaves ownership intact for the next attempt.
+  const removals = new Map<string, Promise<void>>();
+  const remove = (id: string, stopFirst: boolean) => {
+    const pending = removals.get(id);
+    if (pending) return pending;
+    if (!owned.has(id)) return Promise.resolve();
+    const removal = (async () => {
+      if (stopFirst) await manager.stop(id);
+      await manager.kill(id);
+      closeImages(id);
+      owned.delete(id);
+      running.delete(id);
+      attached.delete(id);
+      broadcast("terminal:availability", [id], false);
+      recipes.delete(id);
+      events.onRemoved?.(id);
+    })().finally(() => {
+      removals.delete(id);
+    });
+    removals.set(id, removal);
+    return removal;
+  };
   const handlers = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>();
   handlers.set("terminal:create", async (event, cols, rows) => {
     if (!trusted(event) || windows.get(event.sender)?.recipesOnly)
@@ -271,14 +294,8 @@ export function attachTerminal(
           manager.detach(id);
         }
       } else {
-        await manager.kill(id);
-        closeImages(id);
-        owned.delete(id);
-        running.delete(id);
-        invalidatePaste(id);
-        attached.delete(id);
-        broadcast("terminal:availability", [id], false);
-        events.onRemoved?.(id);
+        // The host's kill already waits for a live local installer's exit.
+        await remove(id, false);
       }
     });
   }
@@ -665,6 +682,7 @@ export function attachTerminal(
         throw error;
       }
     },
+    removeRecipe: (id: string) => remove(id, true),
     async kill(id: string, remoteHost?: string) {
       if (remoteHost === undefined) await manager.kill(id);
       else if (remoteProfile) await manager.kill(id, remoteHost, remoteProfile);

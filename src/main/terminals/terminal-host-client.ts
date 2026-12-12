@@ -37,6 +37,7 @@ type Command = HostRequest extends infer R
     : never
   : never;
 type Pending = {
+  type: Command["type"];
   id: string;
   resolve: (result: {
     lines: string[];
@@ -306,6 +307,19 @@ export class TerminalHostClient {
       if (!pending || pending.id !== message.id) return;
       this.pending.delete(message.request);
       clearTimeout(pending.timer);
+      // A kill can remove the host session before its reply times out. Only
+      // confirmed local exit makes an absent ID equivalent to that lost reply.
+      if (
+        message.type === "error" &&
+        message.reason === "unknown-terminal" &&
+        pending.type === "kill" &&
+        !this.remote &&
+        session?.available &&
+        !session.alive
+      ) {
+        pending.resolve({ lines: [] });
+        return;
+      }
       if (message.type === "error")
         pending.reject(
           child instanceof RemoteTransport
@@ -434,7 +448,7 @@ export class TerminalHostClient {
             ? 125000 + (this.remote.agent || this.remote.machine ? HOST_PREPARATION_TIMEOUT_MS : 0)
             : 10000,
       );
-      this.pending.set(request, { id: command.id, resolve, reject, timer });
+      this.pending.set(request, { type: command.type, id: command.id, resolve, reject, timer });
       try {
         child.postMessage(message);
       } catch {

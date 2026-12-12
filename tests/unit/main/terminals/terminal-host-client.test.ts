@@ -348,6 +348,57 @@ test("local recipe removal waits for exit, shares in-flight removal and allows r
   expect(child.postMessage).toHaveBeenCalledTimes(2);
 });
 
+test("a delayed kill reply on a healthy host reconciles an already removed exited installer", async () => {
+  const other = await create();
+  const creating = client.create({ ...spec, settingsRecipe: true });
+  child.reply();
+  const id = await creating;
+  child.emit("message", { type: "exit", id, code: 129 });
+  const timers = vi.getTimerCount();
+  const timeout = expect(client.kill(id)).rejects.toThrow("timed out");
+  const delayed = child.postMessage.mock.calls.length - 1;
+  expect(child.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "kill", id }));
+  await vi.advanceTimersByTimeAsync(10000);
+  await timeout;
+  const ping = child.postMessage.mock.calls.at(-1)?.[0];
+  if (!ping || ping === "shutdown" || ping.type !== "ping") throw new Error("Missing ping");
+  child.emit("message", { type: "pong", id: "host", request: ping.request });
+  child.reply(delayed);
+  const retry = client.kill(id);
+  expect(child.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "kill", id }));
+  child.reply(undefined, { type: "error", reason: "unknown-terminal" });
+  await retry;
+  child.postMessage.mockClear();
+  await client.kill(id);
+  await vi.advanceTimersByTimeAsync(15000);
+  expect(vi.getTimerCount()).toBe(timers);
+  expect(child.postMessage).not.toHaveBeenCalled();
+  expect(child.kill).not.toHaveBeenCalled();
+  expect(exited).toHaveBeenCalledExactlyOnceWith(id, 129);
+  const tail = client.tail(other, 1);
+  child.reply(undefined, { lines: ["still running"] });
+  await expect(tail).resolves.toEqual(["still running"]);
+});
+
+test("unknown IDs do not prove exit and unrelated failures do not prove removal", async () => {
+  const id = await create();
+  const missing = { type: "error", reason: "unknown-terminal" };
+  const live = client.kill(id);
+  child.reply(undefined, missing);
+  await expect(live).rejects.toThrow("operation failed");
+  expect(client.runningCount).toBe(1);
+  child.emit("message", { type: "exit", id, code: 0 });
+  const read = client.tail(id, 1);
+  child.reply(undefined, missing);
+  await expect(read).rejects.toThrow("operation failed");
+  const failed = client.kill(id);
+  child.reply(undefined, { type: "error" });
+  await expect(failed).rejects.toThrow("operation failed");
+  const retry = client.kill(id);
+  child.reply();
+  await retry;
+});
+
 test("confirmed shutdown blocks new terminals, waits for the host and permits retry after failure", async () => {
   const id = await create();
   expect(client.runningCount).toBe(1);

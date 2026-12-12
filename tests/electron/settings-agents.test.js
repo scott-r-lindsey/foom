@@ -457,6 +457,8 @@ async function useLocalInstallerFixture(app, root) {
       Workspace.prototype.startLocalAgentInstall = async function (id) {
         const config = this.owner.deps.config;
         const previous = config.cliDirectory;
+        globalThis.installerRunning = () =>
+          this.snapshot().terminals.some((row) => row.recipe && !row.exited);
         config.cliDirectory = directory;
         try {
           return await original.call(this, id);
@@ -469,8 +471,7 @@ async function useLocalInstallerFixture(app, root) {
   );
 }
 
-async function openInstallerBoards(app) {
-  const board = await boardPage(app);
+async function secondBoard(app, board) {
   await board.evaluate(() => window.desktop.appMenu.execute("new-window"));
   await expect
     .poll(() => app.windows().filter((window) => window.url() === "app://bundle/index.html").length)
@@ -479,6 +480,12 @@ async function openInstallerBoards(app) {
     .windows()
     .find((window) => window !== board && window.url() === "app://bundle/index.html");
   assert.ok(other);
+  return other;
+}
+
+async function openInstallerBoards(app) {
+  const board = await boardPage(app);
+  const other = await secondBoard(app, board);
   const page = await openSettingsScreen(board, "agents");
   const closeOwner = async () => {
     await app.evaluate(({ BrowserWindow }) =>
@@ -490,6 +497,102 @@ async function openInstallerBoards(app) {
     await dialog.getByRole("button", { name: "Stop", exact: true }).click();
   };
   return { board, page, other, closeOwner };
+}
+
+async function crashInstallerOwner(app, owner, other) {
+  const survivor = await app.browserWindow(other);
+  const otherPid = await survivor.evaluate((window) => window.webContents.getOSProcessId());
+  const pid = await owner.evaluate((window) => {
+    const contents = window.webContents;
+    contents.once("render-process-gone", (_event, details) => {
+      globalThis.installerRendererLoss = details.reason;
+    });
+    return contents.getOSProcessId();
+  });
+  if (process.platform === "linux") {
+    // A renderer-directed crash can stall on Linux CI. Kill only the isolated
+    // owner renderer, without requiring it to process a crash request.
+    assert.ok(Number.isSafeInteger(pid) && pid > 1);
+    assert.ok(otherPid > 1);
+    assert.notEqual(pid, otherPid);
+    assert.notEqual(pid, app.process().pid);
+    process.kill(pid, "SIGKILL");
+  } else {
+    await owner.evaluate((window) => window.webContents.forcefullyCrashRenderer());
+  }
+  await expect
+    .poll(() => app.evaluate(() => globalThis.installerRendererLoss))
+    .toMatch(/^(crashed|killed)$/);
+}
+
+async function delayedInstallerRemoval(app, board) {
+  const id = await board.evaluate(
+    async () =>
+      (await window.desktop.workspace()).terminals.find((row) => row.recipe && !row.exited)?.id,
+  );
+  assert.ok(id);
+  const other = await secondBoard(app, board);
+  const owner = await app.browserWindow(board);
+  await app.evaluate(
+    ({ dialog }, { entry, id }) => {
+      const load = process.getBuiltinModule("node:module").createRequire(entry);
+      const { TerminalHostClient } = load("./terminals/terminal-host-client.js");
+      const { Workspace } = load("./workspace/workspace.js");
+      const receive = TerminalHostClient.prototype.receive;
+      const removed = Workspace.prototype.removed;
+      const healthy = Promise.withResolvers();
+      globalThis.hostAnswered = healthy.promise;
+      const counts = { kills: 0, absent: 0, removals: 0 };
+      globalThis.removalCounts = counts;
+      let delayed;
+      // Hold only the acknowledgement. The real utility host has already
+      // removed the ID and still answers the production liveness probe.
+      TerminalHostClient.prototype.receive = function (child, message) {
+        if (message.id === id && this.pending.get(message.request)?.type === "kill") {
+          counts.kills++;
+          if (counts.kills === 1 && message.type === "result") {
+            delayed = message;
+            return;
+          }
+          if (message.reason === "unknown-terminal") counts.absent++;
+        }
+        receive.call(this, child, message);
+        if (delayed && message.type === "pong") {
+          receive.call(this, child, delayed);
+          delayed = undefined;
+          healthy.resolve();
+        }
+      };
+      Workspace.prototype.removed = function (session) {
+        if (session === id) counts.removals++;
+        return removed.call(this, session);
+      };
+      dialog.showMessageBox = async () => ({ response: 0 });
+    },
+    { entry: path.resolve("build/main/main.js"), id },
+  );
+  await crashInstallerOwner(app, owner, other);
+  await app.evaluate(() => globalThis.hostAnswered);
+  await expect
+    .poll(() => app.evaluate(() => globalThis.removalCounts))
+    .toEqual({
+      kills: 2,
+      absent: 1,
+      removals: 1,
+    });
+  await expect
+    .poll(() =>
+      owner.evaluate(
+        (window) =>
+          !window.webContents.isCrashed() &&
+          window.webContents.getURL() === "app://bundle/index.html",
+      ),
+    )
+    .toBe(true);
+  await owner.evaluate((window) => window.close());
+  await expect.poll(() => owner.evaluate((window) => window.isDestroyed())).toBe(true);
+  assert.equal(other.isClosed(), false);
+  assert.equal(await app.evaluate(() => globalThis.removalCounts.removals), 1);
 }
 
 async function preflightInstaller(context, mode) {
@@ -518,7 +621,7 @@ async function preflightInstaller(context, mode) {
   await app.evaluate(({ dialog }, directory) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
   }, code);
-  const board = await boardPage(app);
+  let board = await boardPage(app);
   await board.emulateMedia({ reducedMotion: "reduce" });
   await board.getByRole("button", { name: "Start preflight" }).click();
   for (const id of ["codex", "claude"]) {
@@ -530,6 +633,7 @@ async function preflightInstaller(context, mode) {
   const start = (page) => install(page).getByRole("button", { name: "Install", exact: true });
   await start(board).click();
   await expect(install(board).locator(".xterm-screen")).toContainText("Fixture installer ready");
+  if (mode === "delayed-kill") return delayedInstallerRemoval(app, board);
   if (mode === "reload") {
     const runningRecipe = () =>
       board.evaluate(
@@ -552,6 +656,16 @@ async function preflightInstaller(context, mode) {
     await expect(start(board)).toBeDisabled();
     assert.equal(await runningRecipe(), original);
   }
+  const ownerPage = board;
+  const owner = await app.browserWindow(ownerPage);
+  const crash = mode === "crash" || mode === "pending-stop";
+  if (crash) {
+    board = await secondBoard(app, board);
+    await board.emulateMedia({ reducedMotion: "reduce" });
+    await board.getByRole("button", { name: "Start preflight" }).click();
+    await expect(install(board).getByRole("switch")).toBeChecked();
+    await expect(install(board).getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  }
   const next = board.getByRole("button", { name: "Continue", exact: true });
   await next.click();
   await board.getByRole("button", { name: "Choose folder…" }).click();
@@ -566,6 +680,56 @@ async function preflightInstaller(context, mode) {
     false,
   );
   await blocked.getByRole("button", { name: "Dismiss" }).click();
+  if (crash) {
+    assert.equal(await app.evaluate(() => globalThis.installerRunning()), true);
+    if (mode === "pending-stop") {
+      await app.evaluate((_electron, directory) => {
+        const load = process.getBuiltinModule("node:module").createRequire(directory);
+        const { TerminalHostClient } = load("./terminals/terminal-host-client.js");
+        const { Workspace } = load("./workspace/workspace.js");
+        const stop = TerminalHostClient.prototype.stop;
+        const removed = Workspace.prototype.removed;
+        const gate = Promise.withResolvers();
+        globalThis.releaseStop = gate.resolve;
+        globalThis.installerCalls = { stops: 0, removals: 0 };
+        TerminalHostClient.prototype.stop = async function (id) {
+          globalThis.installerCalls.stops++;
+          await gate.promise;
+          return stop.call(this, id);
+        };
+        Workspace.prototype.removed = function (id) {
+          globalThis.installerCalls.removals++;
+          return removed.call(this, id);
+        };
+      }, path.resolve("build/main/main.js"));
+      await install(ownerPage).getByRole("button", { name: "Stop", exact: true }).click();
+      await expect.poll(() => app.evaluate(() => globalThis.installerCalls.stops)).toBe(1);
+    }
+    try {
+      await crashInstallerOwner(app, owner, board);
+      if (mode === "pending-stop") await app.evaluate(() => globalThis.releaseStop());
+      await expect.poll(() => app.evaluate(() => globalThis.installerRunning())).toBe(false);
+      assert.equal(await owner.evaluate((window) => window.isDestroyed()), false);
+      await launch.click();
+      await expect
+        .poll(() =>
+          board.evaluate(async () => (await window.desktop.setupState()).settings.setupComplete),
+        )
+        .toBe(true);
+      assert.equal(await owner.evaluate((window) => window.webContents.isCrashed()), true);
+      if (mode === "pending-stop") {
+        await expect
+          .poll(() => app.evaluate(() => globalThis.installerCalls))
+          .toEqual({ stops: 1, removals: 1 });
+      }
+    } finally {
+      // Quit diagnostics inspect each page, which requires a live renderer.
+      await owner.evaluate((window) => {
+        window.destroy();
+      });
+    }
+    return;
+  }
   const steps = board.getByRole("navigation", { name: "Preflight steps" });
   await steps.getByRole("button", { name: /Agents/ }).click();
   const claude = install(board).getByRole("switch");
@@ -611,6 +775,9 @@ async function preflightInstaller(context, mode) {
 for (const [mode, name] of [
   ["finish", "preflight Launch waits for a running local installer"],
   ["stop", "preflight Launch succeeds after stopping a local installer"],
+  ["crash", "preflight Launch on another board succeeds after the installer renderer crashes"],
+  ["delayed-kill", "preflight owner closes after a delayed installer kill reply on a healthy host"],
+  ["pending-stop", "preflight shares a pending manual installer Stop with crash cleanup"],
   ["reload", "preflight reattaches a running local installer after board reload"],
 ]) {
   test(

@@ -133,7 +133,10 @@ export function hostResponse(value: unknown): value is HostResponse {
     case "pong":
       return value["id"] === "host" && integer(value["request"], 1, Number.MAX_SAFE_INTEGER);
     case "error":
-      return integer(value["request"], 1, Number.MAX_SAFE_INTEGER);
+      return (
+        integer(value["request"], 1, Number.MAX_SAFE_INTEGER) &&
+        (value["reason"] === undefined || value["reason"] === "unknown-terminal")
+      );
     case "data":
       return (
         text(value["view"]) &&

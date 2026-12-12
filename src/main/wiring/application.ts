@@ -224,8 +224,9 @@ export function runApplication() {
   const windowEntries = () =>
     settingsEntry ? [...windows.values(), settingsEntry] : [...windows.values()];
   const appPage = (window: BrowserWindow) =>
+    !window.webContents.isCrashed() &&
     window.webContents.mainFrame.url ===
-    (window === settingsEntry?.window ? SETTINGS_URL : APP_URL);
+      (window === settingsEntry?.window ? SETTINGS_URL : APP_URL);
   let quickSettingsWrite: Promise<unknown> = Promise.resolve();
   const settingsWrites = new Set<Promise<unknown>>();
   function trackSettingsWrite<T>(work: () => Promise<T>): Promise<T> {
@@ -268,7 +269,7 @@ export function runApplication() {
   const publishViews = () => {
     const snapshot = views.snapshot();
     for (const { window } of windows.values())
-      if (!window.webContents.isDestroyed())
+      if (!window.webContents.isDestroyed() && !window.webContents.isCrashed())
         window.webContents.send(
           "windows:changed",
           snapshot.map((view) => ({

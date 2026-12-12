@@ -724,6 +724,212 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
+test.skipIf(process.platform === "win32")(
+  "a crashed board drains its pending installer and holds the profile lock until exit",
+  async () => {
+    await start();
+    const install = mock.setup.deps?.localAgentInstall;
+    if (!install) throw new Error("Missing installer");
+    const gone = mock.windowEvents.get("render-process-gone");
+    const navigate = mock.windowEvents.get("did-navigate");
+    await newWindow();
+    const other = mock.setup.deps;
+    const launch = Promise.withResolvers<string>();
+    mock.workspace.startLocalAgentInstall.mockReturnValueOnce(launch.promise);
+    const installing = install("claude");
+    const exit = mock.terminals.onExit.mock.calls.at(-1)?.[0];
+    const event = { preventDefault: vi.fn() };
+    navigate?.(event);
+    mock.windowEvents.get("render-process-gone")?.(event);
+    expect((await other?.localAgentInstall?.(undefined))?.activeInstall).toBeUndefined();
+    expect(mock.terminals.stop).not.toHaveBeenCalled();
+    const stopped = Promise.withResolvers<boolean>();
+    mock.terminals.stop.mockReturnValueOnce(stopped.promise);
+    gone?.(event);
+    launch.resolve("local-install");
+    await installing;
+    await vi.waitFor(() => {
+      expect(mock.terminals.stop).toHaveBeenCalledWith("local-install");
+    });
+    const save = vi.fn(() => Promise.resolve(setupState({ setupComplete: true })));
+    await expect(other?.completePreflight?.(save)).rejects.toThrow("preflight-installer-running");
+    await expect(other?.localAgentInstall?.("codex")).rejects.toThrow("already running");
+    expect(mock.terminals.kill).not.toHaveBeenCalled();
+    exit?.("local-install", 1);
+    stopped.resolve(true);
+    await vi.waitFor(() => {
+      expect(mock.workspace.removed).toHaveBeenCalledWith("local-install");
+    });
+    expect(mock.window.close).not.toHaveBeenCalled();
+    await other?.completePreflight?.(save);
+    expect(save).toHaveBeenCalledOnce();
+  },
+);
+
+test.skipIf(process.platform === "win32").each(["navigation", "destroy"] as const)(
+  "an installer stops on owner %s even without a native close request",
+  async (loss) => {
+    await start();
+    const install = mock.setup.deps?.localAgentInstall;
+    if (!install) throw new Error("Missing installer");
+    await install("claude");
+    const event = { preventDefault: vi.fn() };
+    mock.windowEvents.get("did-navigate")?.(event);
+    expect((await install(undefined)).activeInstall?.session).toBe("local-install");
+    expect(mock.terminals.stop).not.toHaveBeenCalled();
+    if (loss === "destroy") {
+      mock.window.isDestroyed.mockReturnValue(true);
+      mock.readyEvents.get("closed")?.();
+      await Promise.resolve();
+      mock.window.isDestroyed.mockReturnValue(false);
+    } else {
+      vi.spyOn(mock.window.webContents, "getURL").mockReturnValue("about:blank");
+      mock.windowEvents.get("did-navigate")?.(event);
+    }
+    await vi.waitFor(() => {
+      expect(mock.terminals.stop).toHaveBeenCalledExactlyOnceWith("local-install");
+      expect(mock.workspace.removed).toHaveBeenCalledWith("local-install");
+    });
+  },
+);
+
+test
+  .skipIf(process.platform === "win32")
+  .each([
+    "destroy during creation",
+    "destroy",
+    "navigation",
+    "failed load",
+    "crash",
+    "reservation error",
+  ] as const)(
+  "failed installer stop after %s retains the lock and retries by ID until exit",
+  async (loss) => {
+    await start();
+    const install = mock.setup.deps?.localAgentInstall;
+    if (!install) throw new Error("Missing installer");
+    const closed = mock.readyEvents.get("closed");
+    const events = new Map(mock.windowEvents);
+    await newWindow();
+    const other = mock.setup.deps;
+    const launch = Promise.withResolvers<string>();
+    mock.workspace.startLocalAgentInstall.mockReturnValueOnce(launch.promise);
+    const unsubscribe = vi.fn();
+    mock.terminals.onExit.mockReturnValueOnce(unsubscribe);
+    if (loss === "reservation error") {
+      const { TerminalViews } = await import("../../../src/main/window/terminal-views");
+      vi.spyOn(TerminalViews.prototype, "reserveSettings").mockImplementationOnce(() => {
+        throw new Error("Reservation failed");
+      });
+    }
+    const installing = install("claude");
+    const exit = mock.terminals.onExit.mock.calls.at(-1)?.[0];
+    if (loss !== "destroy during creation" && loss !== "reservation error") {
+      launch.resolve("local-install");
+      await installing;
+    }
+    const stopped = Promise.withResolvers<boolean>();
+    mock.terminals.stop.mockRejectedValueOnce(new Error("Stop failed"));
+    if (loss === "destroy during creation") {
+      mock.terminals.stop.mockResolvedValueOnce(true);
+      mock.terminals.kill.mockRejectedValueOnce(new Error("Removal failed"));
+    } else mock.terminals.stop.mockRejectedValueOnce(new Error("Still running"));
+    mock.terminals.stop.mockReturnValueOnce(stopped.promise);
+    const event = { preventDefault: vi.fn() };
+    mock.window.loadURL.mockClear();
+    vi.useFakeTimers();
+    try {
+      if (loss === "destroy" || loss === "destroy during creation") {
+        mock.window.isDestroyed.mockReturnValue(true);
+        closed?.();
+      } else if (loss === "navigation") {
+        vi.spyOn(mock.window.webContents, "getURL").mockReturnValue("about:blank");
+        events.get("did-navigate")?.(event);
+      } else if (loss === "failed load") {
+        const failed = events.get("did-fail-load");
+        if (!failed) throw new Error("Missing load listener");
+        Reflect.apply(failed, undefined, [event, -2, "failed", "app://bundle/index.html", true]);
+      } else if (loss === "reservation error") {
+        launch.resolve("local-install");
+        await expect(installing).rejects.toThrow("Reservation failed");
+      } else {
+        mock.window.webContents.isCrashed.mockReturnValue(true);
+        events.get("render-process-gone")?.(event);
+      }
+      if (loss === "destroy during creation") {
+        launch.resolve("local-install");
+        await installing;
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mock.terminals.stop).toHaveBeenCalledExactlyOnceWith("local-install");
+      if (loss.startsWith("destroy")) expect(mock.window.loadURL).not.toHaveBeenCalled();
+      else {
+        expect(mock.window.loadURL).toHaveBeenCalledExactlyOnceWith("app://bundle/index.html");
+        expect((await install(undefined)).activeInstall?.session).toBe("local-install");
+      }
+      const save = vi.fn(() => Promise.resolve(setupState({ setupComplete: true })));
+      await expect(other?.completePreflight?.(save)).rejects.toThrow("preflight-installer-running");
+      await expect(other?.localAgentInstall?.("codex")).rejects.toThrow("already running");
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(mock.terminals.stop.mock.calls).toEqual([
+        ["local-install"],
+        ["local-install"],
+        ["local-install"],
+      ]);
+      expect(mock.workspace.startLocalAgentInstall).toHaveBeenCalledOnce();
+      expect(unsubscribe).not.toHaveBeenCalled();
+      expect(mock.workspace.removed).not.toHaveBeenCalled();
+      await expect(other?.completePreflight?.(save)).rejects.toThrow("preflight-installer-running");
+      exit?.("local-install", 1);
+      stopped.resolve(true);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(unsubscribe).toHaveBeenCalledOnce();
+      expect(mock.workspace.removed).toHaveBeenCalledExactlyOnceWith("local-install");
+      await other?.completePreflight?.(save);
+      expect(save).toHaveBeenCalledOnce();
+    } finally {
+      mock.window.isDestroyed.mockReturnValue(false);
+      vi.useRealTimers();
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "reconciled installer removal after exit leaves no retry timer or close barrier",
+  async () => {
+    await start();
+    const install = mock.setup.deps?.localAgentInstall;
+    if (!install) throw new Error("Missing installer");
+    const close = mock.windowEvents.get("close");
+    const crash = mock.windowEvents.get("render-process-gone");
+    await newWindow();
+    await install("claude");
+    const exit = mock.terminals.onExit.mock.calls.at(-1)?.[0];
+    mock.terminals.stop.mockImplementationOnce(() => {
+      exit?.("local-install", 129);
+      return Promise.resolve(true);
+    });
+    mock.terminals.kill.mockRejectedValueOnce(new Error("Terminal host request timed out"));
+    vi.useFakeTimers();
+    try {
+      crash?.({ preventDefault: vi.fn() });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mock.workspace.removed).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mock.workspace.removed).toHaveBeenCalledExactlyOnceWith("local-install");
+      expect(vi.getTimerCount()).toBe(0);
+      const event = { preventDefault: vi.fn() };
+      if (!close) throw new Error("Missing owner close handler");
+      close(event);
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      expect(mock.terminals.removeRecipe).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("gh sign-in stays in its Settings window and binds output, clipboard and fixed browser effects", async () => {
   await start();
   const { shell, clipboard } = await import("electron");

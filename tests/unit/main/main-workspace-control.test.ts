@@ -59,6 +59,14 @@ test("routes terminal events, hook signals and state through the workspace", asy
   expect(mock.ipc.sendExecution).toHaveBeenCalledWith({ terminalId: "a" });
   deps.onState({ id: "a" });
   expect(mock.ipc.sendState).toHaveBeenCalledWith({ id: "a" });
+  mock.window.webContents.isCrashed.mockReturnValue(true);
+  deps.onChange();
+  deps.onExecution({ terminalId: "a" });
+  deps.onState({ id: "a" });
+  expect(mock.ipc.sendChanged).toHaveBeenCalledOnce();
+  expect(mock.ipc.sendExecution).toHaveBeenCalledOnce();
+  expect(mock.ipc.sendState).toHaveBeenCalledOnce();
+  mock.window.webContents.isCrashed.mockReturnValue(false);
   mock.listen.mockResolvedValue("receiver");
   await expect(deps.receiver()).resolves.toBe("receiver");
   const onSignal = mock.listen.mock.calls[0]?.[0] as (signal: unknown) => void;

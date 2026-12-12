@@ -1,7 +1,7 @@
 // Vitest isolates this module per test file. Keep hoisted mocks and registration
 // together, before start() dynamically imports the application; never cache it globally.
 import type * as UpdatePackageModule from "../../../src/main/update-package";
-import type { TerminalControl } from "../../../src/main/terminals/terminal-ipc";
+import type { TerminalControl, TerminalEvents } from "../../../src/main/terminals/terminal-ipc";
 
 const updateMock = vi.hoisted(() => ({
   updater: {
@@ -352,7 +352,7 @@ import { beforeEach, expect, vi } from "vitest";
 vi.mock("../../../src/main/terminals/terminal-ipc", () => ({
   attachTerminal: (
     _window: unknown,
-    events: Record<string, (...args: never[]) => void>,
+    events: TerminalEvents,
     allow: (contents: unknown, id: string) => boolean,
     shellEnvironment: () => Record<string, string>,
     copyOnSelect: () => boolean,
@@ -366,6 +366,11 @@ vi.mock("../../../src/main/terminals/terminal-ipc", () => ({
     mock.clipboardWrites = clipboardWrites;
     mock.ownsInitialRecipe = ownsInitialRecipe;
     mock.terminalEvents = events;
+    mock.terminals.removeRecipe.mockImplementation(async (id) => {
+      await mock.terminals.stop(id);
+      await mock.terminals.kill(id);
+      events.onRemoved?.(id);
+    });
     return mock.terminals;
   },
 }));
@@ -668,7 +673,8 @@ const mock = vi.hoisted(() => {
       ),
       stop: vi.fn<(id: string) => Promise<boolean>>(() => Promise.resolve(true)),
       onOutput: vi.fn<(listener: (id: string) => void) => () => void>(() => () => {}),
-      kill: vi.fn(() => Promise.resolve()),
+      removeRecipe: vi.fn<(id: string) => Promise<void>>(),
+      kill: vi.fn<(id: string) => Promise<void>>(() => Promise.resolve()),
       recheckWake: vi.fn(),
       onExit: vi.fn<(listener: (id: string, code: number) => void) => () => void>(() => () => {}),
       dispose: vi.fn(() => Promise.resolve()),
