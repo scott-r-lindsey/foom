@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { loadPlacements } from "../../../../src/main/window/window-placement";
@@ -6,6 +6,63 @@ import { SettingsStore } from "../../../../src/main/setup/settings";
 import { ConfigFiles } from "../../../../src/main/config/files";
 import { digest } from "../../../../src/main/config/layout";
 import { fixture, palette, theme } from "./service-fixture";
+
+async function saveLegacyWindow(profile: string) {
+  await writeFile(
+    join(profile, "windows.json"),
+    JSON.stringify([
+      {
+        id: "board",
+        display: 1,
+        maximized: false,
+        scale: 175,
+        bounds: { x: 0, y: 0, width: 1000, height: 800 },
+      },
+    ]),
+  );
+}
+
+async function startupConfig(profile: string, store: SettingsStore) {
+  const placements = await loadPlacements(profile);
+  const legacy = store.legacyConfig();
+  const scale = legacy?.interfaceScale ?? placements[0]?.scale;
+  return scale === undefined ? legacy : { ...legacy, interfaceScale: scale };
+}
+
+test("workspace backfill after config creation fails preserves window zoom on restart", async () => {
+  const f = await fixture();
+  const profile = join(f.root, "profile");
+  await mkdir(profile);
+  const file = join(profile, "settings.json");
+  const metadata = { version: 1, remoteProfile: "a".repeat(32) };
+  await writeFile(file, JSON.stringify({ ...metadata, settings: { setupComplete: true } }));
+  await saveLegacyWindow(profile);
+  await writeFile(f.folder, "config root is a file");
+  const first = await SettingsStore.open(profile);
+  await expect(f.service.initialize(await startupConfig(profile, first))).rejects.toThrow(
+    "not a folder",
+  );
+  // initializeWorkspace records forge availability even when config could not attach.
+  expect(first.get().showPullRequests).toBeUndefined();
+  await first.update({ showPullRequests: false });
+  const saved: unknown = JSON.parse(await readFile(file, "utf8"));
+
+  // Stop before saving placements and restore config access for the next launch.
+  await rm(f.folder);
+  const store = await SettingsStore.open(profile);
+  const values = await f.service.initialize(await startupConfig(profile, store));
+  await store.attachConfig((patch) => f.service.write(patch), values, f.baseline());
+  expect(store.get().interfaceScale).toBe(175);
+  expect(store.get().showPullRequests).toBe(false);
+  expect(saved).toEqual({
+    ...metadata,
+    settings: { setupComplete: true, showPullRequests: false },
+  });
+  expect(JSON.parse(await f.read("settings.json"))).toEqual({
+    kind: "settings",
+    interfaceScale: 175,
+  });
+});
 
 test.each([
   { nickname: "Build\u3164Box", safe: false },
@@ -21,29 +78,13 @@ test.each([
     const named = { ...host, nickname };
     const metadata = { version: 1, remoteProfile: "a".repeat(32) };
     await writeFile(file, JSON.stringify({ ...metadata, settings: { registeredHosts: [named] } }));
-    await writeFile(
-      join(profile, "windows.json"),
-      JSON.stringify([
-        {
-          id: "board",
-          display: 1,
-          maximized: false,
-          scale: 175,
-          bounds: { x: 0, y: 0, width: 1000, height: 800 },
-        },
-      ]),
-    );
+    await saveLegacyWindow(profile);
 
     // Stop before config initialization, then start again from the saved profile.
     await SettingsStore.open(profile);
     const saved: unknown = JSON.parse(await readFile(file, "utf8"));
     const store = await SettingsStore.open(profile);
-    const placements = await loadPlacements(profile);
-    const legacy = store.legacyConfig();
-    const scale = legacy?.interfaceScale ?? placements[0]?.scale;
-    const values = await f.service.initialize(
-      scale === undefined ? legacy : { ...legacy, interfaceScale: scale },
-    );
+    const values = await f.service.initialize(await startupConfig(profile, store));
     await store.attachConfig((patch) => f.service.write(patch), values, f.baseline());
     expect(store.get().interfaceScale).toBe(175);
     expect(JSON.parse(await f.read("settings.json"))).toEqual({

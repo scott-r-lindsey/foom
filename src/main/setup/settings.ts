@@ -313,7 +313,8 @@ export class SettingsStore {
     return this.remoteProfile;
   }
   private pending: Promise<void> = Promise.resolve();
-  private legacy: ConfigSettings | undefined;
+  /** Only fields supplied by a v1 profile or an explicit edit, never runtime defaults. */
+  private legacySettings: SettingsPatch = {};
   private migrated = false;
   private argumentsToMove: Settings["agentArguments"] | undefined;
   private digest: string | null = null;
@@ -462,14 +463,12 @@ export class SettingsStore {
             store.themeDigests = Object.fromEntries(kept.reverse());
           }
         } else {
-          store.legacy = Object.fromEntries(
-            CONFIG_SETTINGS.filter(
-              (key) =>
-                key in parsed ||
-                (key === "sound" && sound !== undefined) ||
-                (key === "agentArguments" && store.argumentsToMove !== undefined),
-            ).map((key) => [key, store.settings[key]]),
-          );
+          store.legacySettings = {
+            ...parsed,
+            ...(pinnedIdentities ? { agentBypassIdentities: identities } : {}),
+            ...(sound === undefined ? {} : { sound: store.settings.sound }),
+            ...(agentArguments === undefined ? {} : { agentArguments: recovered }),
+          };
         }
         // Older builds reject sparse profile consent maps and may rewrite defaults.
         // Retain the original valid profile once, without retired inference secrets.
@@ -531,11 +530,19 @@ export class SettingsStore {
 
   /** Agent-editable values a version 1 profile still holds; undefined once migrated. */
   legacyConfig(): ConfigSettings | undefined {
-    return this.migrated
-      ? this.argumentsToMove
+    if (this.migrated)
+      return this.argumentsToMove
         ? freezeSettings({ agentArguments: this.argumentsToMove })
-        : undefined
-      : freezeSettings(this.legacy ?? {});
+        : undefined;
+    return freezeSettings(
+      Object.fromEntries(
+        Object.entries(this.legacySettings).filter(
+          ([key]) =>
+            isConfigSetting(key) &&
+            (key !== "agentArguments" || this.argumentsToMove !== undefined),
+        ),
+      ),
+    );
   }
 
   /** Digest of the config file this profile last applied: the approval baseline. */
@@ -556,10 +563,9 @@ export class SettingsStore {
     await this.write(() => {
       this.writer = writer;
       this.migrated = true;
-      this.legacy = undefined;
       this.argumentsToMove = undefined;
       this.digest = digest;
-      this.settings = { ...this.settings, ...CONFIG_DEFAULTS, ...snapshot };
+      return { ...CONFIG_DEFAULTS, ...snapshot };
     });
   }
 
@@ -587,6 +593,7 @@ export class SettingsStore {
     const approval = structuredClone(digest);
     await this.write(() => {
       this.rememberThemeDigest(file, approval);
+      return undefined;
     });
   }
 
@@ -607,15 +614,13 @@ export class SettingsStore {
       this.digest = digest;
       this.text = text;
       if (approvedTheme) this.rememberThemeDigest(approvedTheme.file, approvedTheme.digest);
+      return undefined;
     });
   }
 
   async editSound(update: SoundUpdate): Promise<Settings> {
     if (this.writer) await this.writer(update);
-    else
-      await this.write(() => {
-        this.settings = { ...this.settings, sound: update(this.settings.sound) };
-      });
+    else await this.write(() => ({ sound: update(this.settings.sound) }));
     return this.committedSettings;
   }
 
@@ -624,7 +629,7 @@ export class SettingsStore {
     else
       await this.write(() => {
         const agents = { ...this.settings.agents, [id]: enabled };
-        this.settings = { ...this.settings, ...parseConfigSettings({ agents }) };
+        return parseConfigSettings({ agents });
       });
     return this.committedSettings;
   }
@@ -679,10 +684,17 @@ export class SettingsStore {
       const argumentsPatch = profile.agentArguments;
       if (baseline && argumentsPatch)
         verifyArgumentBaseline(this.settings.agentArguments, baseline);
-      const agentArguments = argumentsPatch
-        ? parseStoredAgentDefaults({ ...this.settings.agentArguments, ...argumentsPatch })
-        : this.settings.agentArguments;
-      const next = { ...this.settings, ...profile, agentArguments };
+      const next = { ...profile };
+      if (argumentsPatch) {
+        const args = parseStoredAgentDefaults({
+          ...this.settings.agentArguments,
+          ...argumentsPatch,
+        });
+        next.agentArguments = args;
+        this.argumentsToMove = Object.values(args).some((values) => values.length)
+          ? args
+          : undefined;
+      }
       if (profile.agentBypassAcknowledged)
         next.agentBypassAcknowledged = {
           ...this.settings.agentBypassAcknowledged,
@@ -702,12 +714,10 @@ export class SettingsStore {
         }
       }
       if (profile.agentPermissions || (profile.registeredHosts && this.settings.agentPermissions)) {
+        const hosts = profile.registeredHosts ?? this.settings.registeredHosts;
         const permissions = { ...this.settings.agentPermissions };
         for (const [scope, choices] of Object.entries(profile.agentPermissions ?? {})) {
-          if (
-            scope.startsWith("host:") &&
-            !next.registeredHosts?.some(({ host }) => scope === `host:${host}`)
-          )
+          if (scope.startsWith("host:") && !hosts?.some(({ host }) => scope === `host:${host}`))
             throw new Error("Machine is no longer registered.");
           permissions[scope] = Object.fromEntries(
             Object.entries({ ...permissions[scope], ...choices }).filter(
@@ -719,28 +729,23 @@ export class SettingsStore {
           Object.entries(permissions).filter(
             ([scope, choices]) =>
               Object.keys(choices).length > 0 &&
-              (!scope.startsWith("host:") ||
-                next.registeredHosts?.some(({ host }) => scope === `host:${host}`)),
+              (!scope.startsWith("host:") || hosts?.some(({ host }) => scope === `host:${host}`)),
           ),
         );
         if (!agentPermissions(merged)) throw new Error("Too many agent permission choices.");
         next.agentPermissions = merged;
       }
-      this.settings = next;
-      if (argumentsPatch)
-        this.argumentsToMove = Object.values(agentArguments).some((args) => args.length)
-          ? agentArguments
-          : undefined;
+      return next;
     }, canCommit);
     return this.committedSettings;
   }
 
-  private serialize(): string {
+  private serialize(legacySettings: SettingsPatch): string {
     if (!this.migrated)
       return JSON.stringify({
         version: 1,
         remoteProfile: this.remoteProfile,
-        settings: this.settings,
+        settings: legacySettings,
       });
     return JSON.stringify({
       version: 2,
@@ -756,7 +761,7 @@ export class SettingsStore {
   }
 
   private async write(
-    change: (() => void | Promise<void>) | { repair: string },
+    change: (() => SettingsPatch | undefined) | { repair: string },
     canCommit?: () => boolean,
   ): Promise<void> {
     const write = this.pending
@@ -769,22 +774,26 @@ export class SettingsStore {
           text: this.text,
           themeDigests: this.themeDigests,
           writer: this.writer,
-          legacy: this.legacy,
           argumentsToMove: this.argumentsToMove,
         };
         let finishRetirement: ((committed: boolean) => Promise<void>) | undefined;
         let committed = false;
         try {
           let contents: string;
+          let legacySettings = this.legacySettings;
           if (typeof change === "function") {
-            await change();
+            const patch = change();
+            if (patch) {
+              this.settings = { ...this.settings, ...patch };
+              if (!this.migrated) legacySettings = { ...legacySettings, ...patch };
+            }
             // Config and theme baselines have no v1 representation. Keep them
             // queued in memory until attachConfig can persist them in v2.
-            if (!this.migrated && snapshot.settings === this.settings) {
+            if (!this.migrated && !patch) {
               settingsChanged(snapshot.settings, this.settings);
               return;
             }
-            contents = this.serialize();
+            contents = this.serialize(legacySettings);
           } else contents = change.repair;
           await mkdir(dirname(this.file), { recursive: true, mode: 0o700 });
           const temporary = `${this.file}.${randomUUID()}.tmp`;
@@ -799,6 +808,7 @@ export class SettingsStore {
             } else {
               await rename(temporary, this.file);
             }
+            this.legacySettings = this.migrated ? {} : legacySettings;
             committed = true;
           } finally {
             await rm(temporary, { force: true });
@@ -813,7 +823,6 @@ export class SettingsStore {
           this.text = snapshot.text;
           this.themeDigests = snapshot.themeDigests;
           this.writer = snapshot.writer;
-          this.legacy = snapshot.legacy;
           this.argumentsToMove = snapshot.argumentsToMove;
           if (error !== SUPERSEDED_PROFILE_WRITE) throw error;
           return;

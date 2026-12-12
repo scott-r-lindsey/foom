@@ -285,17 +285,18 @@ test.each(["update", "attachConfig", "setConfig"] as const)(
 
     await store.update({ setupComplete: true });
     const reopened = await SettingsStore.open(root);
-    // Attached config values are restored separately by the config service.
-    expect(reopened.get().sound).toEqual(
-      method === "attachConfig" ? DEFAULT_SETTINGS.sound : expected,
-    );
+    // Only an explicit profile edit should save sound alongside setupComplete.
+    expect(reopened.get().sound).toEqual(method === "update" ? expected : DEFAULT_SETTINGS.sound);
   },
 );
 
 test("settings snapshots and legacy arguments cannot be changed through returned values", async () => {
   const root = await directory();
   let store = await SettingsStore.open(root);
-  const written = await store.update({ agentArguments: { codex: ["--oss"] } });
+  const written = await store.update({
+    sound: DEFAULT_SETTINGS.sound,
+    agentArguments: { codex: ["--oss"] },
+  });
   const expected = structuredClone(written);
   expect(Reflect.set(written.sound.choices.done, "file", "changed.ogg")).toBe(false);
   expect(Reflect.set(written.agentArguments, "codex", [])).toBe(false);
@@ -452,7 +453,12 @@ test("updates are private, atomic, serialized and survive a restart", async () =
   expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
     version: 1,
     remoteProfile: store.profileTag(),
-    settings: second,
+    settings: {
+      hooks: false,
+      worktreeLocation: "adjacent",
+      terminalFontSize: 32,
+      terminalFont: "Missing Mono",
+    },
   });
   expect((await SettingsStore.open(dir)).get()).toEqual(second);
 });
@@ -463,8 +469,9 @@ test("a failed write leaves settings unchanged and later writes still work", asy
   const store = await SettingsStore.open(dir);
   await rm(dir, { recursive: true, force: true });
   await writeFile(dir, "a file where the folder should be");
-  await expect(store.update({ setupComplete: true })).rejects.toThrow();
+  await expect(store.update({ setupComplete: true, interfaceScale: 100 })).rejects.toThrow();
   expect(store.get().setupComplete).toBe(false);
+  expect(store.legacyConfig()).toEqual({});
   await rm(dir);
   await expect(store.update({ setupComplete: true })).resolves.toMatchObject({
     setupComplete: true,
@@ -1347,6 +1354,12 @@ test.each([
       remoteProfile: "a".repeat(32),
       settings: expected,
     });
+    await store.update({ showPullRequests: true });
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+      version: 1,
+      remoteProfile: "a".repeat(32),
+      settings: { ...expected, showPullRequests: true },
+    });
     expect((await SettingsStore.open(dir)).get()).toMatchObject(expected);
   },
 );
@@ -1469,11 +1482,11 @@ test("empty agent maps are valid and new profile writes do not add provider keys
   ).toEqual({ agents: {}, agentArguments: {}, agentBypassAcknowledged: {} });
   const root = await directory();
   const store = await SettingsStore.open(root);
+  const maps = { agents: {}, agentArguments: {}, agentBypassAcknowledged: {} };
+  await store.update(maps);
   await store.update({ setupComplete: true });
   const saved: unknown = JSON.parse(await readFile(path.join(root, "settings.json"), "utf8"));
-  expect(saved).toMatchObject({
-    settings: { agents: {}, agentArguments: {}, agentBypassAcknowledged: {} },
-  });
+  expect(saved).toMatchObject({ settings: { ...maps, setupComplete: true } });
 });
 
 test("migration preserves a private original profile for downgrade recovery without retired secrets", async () => {
