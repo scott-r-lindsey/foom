@@ -1,40 +1,54 @@
 // Runs as the foreground PTY job, independently of the observing test process.
 const { readLoginShell, complete } = require(process.argv[4] || process.argv[2]);
-const { readFileSync, writeFileSync } = require("node:fs");
+const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-console.log(`READY:${process.pid}`);
-const release = setInterval(() => {
-  try {
-    if (readFileSync(join(process.env.HOME, "ready"), "utf8").trim().split("\n").length === 24) {
-      writeFileSync(join(process.env.HOME, "release"), "");
-      clearInterval(release);
+const root = process.env.HOME;
+const readers = 24;
+
+// Keep progress independent of PTY delivery. Only the failing test prints it.
+function trace(stage) {
+  appendFileSync(join(root, "progress"), `${stage}\n`);
+}
+
+async function concurrentReads(stage, read) {
+  trace(stage);
+  const release = setInterval(() => {
+    let ready;
+    try {
+      ready = readFileSync(join(root, stage), "utf8");
+    } catch (error) {
+      if (error.code === "ENOENT") return;
+      throw error;
     }
-  } catch {
-    /* Readers have not entered the fixture rc yet. */
+    if (ready.split("\n").length - 1 === readers) {
+      clearInterval(release);
+      // Each reader has already opened the FIFO and consumes exactly one newline.
+      writeFileSync(join(root, "release"), "\n".repeat(readers), { flag: "r+" });
+      trace(`${stage} released`);
+    }
+  }, 10);
+  try {
+    return await Promise.all(Array.from({ length: readers }, () => read()));
+  } finally {
+    clearInterval(release);
   }
-}, 10);
-Promise.all(
-  Array.from({ length: 24 }, () =>
-    readLoginShell(process.argv[3], ["-ilc", "printf 'fixture-value'"], {
-      encoding: "utf8",
-      timeout: 5000,
-      maxBuffer: 256 * 1024,
-      cwd: process.env.HOME,
-    }),
-  ),
+}
+
+console.log(`READY:${process.pid}`);
+concurrentReads("login", () =>
+  readLoginShell(process.argv[3], ["-ilc", "printf 'fixture-value'"], {
+    encoding: "utf8",
+    timeout: 5000,
+    maxBuffer: 256 * 1024,
+    cwd: root,
+  }),
 )
-  .finally(() => clearInterval(release))
-  .then(
-    async (results) => {
-      if (results.some(({ stdout }) => stdout !== "fixture-value")) process.exitCode = 1;
-      await complete?.();
-      console.log("COMPLETE");
-    },
-    (error) => {
-      console.error(error);
-      process.exitCode = 1;
-    },
-  )
+  .then(async (results) => {
+    if (results.some(({ stdout }) => stdout !== "fixture-value")) process.exitCode = 1;
+    await complete?.(concurrentReads, trace);
+    console.log("COMPLETE");
+    trace("complete");
+  })
   .catch((error) => {
     console.error(error);
     process.exitCode = 1;
