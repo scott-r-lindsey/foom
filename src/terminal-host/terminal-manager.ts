@@ -22,6 +22,7 @@ type View = {
   token: string;
   send: (token: string, data: string, cursorBlink?: boolean) => void;
 };
+type OwnedGroup = { leaderExited: () => void; stop: () => Promise<void> };
 type Session = {
   evidence: AgentEvidence;
   evidenceChanged: boolean;
@@ -39,6 +40,7 @@ type Session = {
   viewBlocked: boolean;
   exited: boolean;
   exitSettled: Promise<void>;
+  group?: OwnedGroup;
   stopGraceMs: number;
   terminationRequested: boolean;
   generation: number;
@@ -50,10 +52,12 @@ export class TerminalManager {
   private shuttingDown = false;
   private readonly pendingExits = new Map<Session, Promise<void>>();
 
+  private readonly orphanedGroups = new Set<OwnedGroup>();
   private readonly activity: TerminalActivityMeter;
   constructor(
     private readonly onExit: (id: string, code: number) => void,
     private readonly events: TerminalTelemetry = {},
+    private readonly ownGroup?: (pid: number, graceMs: number) => OwnedGroup,
   ) {
     this.activity = new TerminalActivityMeter(events);
   }
@@ -133,6 +137,7 @@ export class TerminalManager {
       terminationRequested: false,
       generation: 0,
     };
+    if (this.ownGroup) session.group = this.ownGroup(pty.pid, session.stopGraceMs);
     const foreground = spec.shellIntegration
       ? new ForegroundProgram(
           spec.command,
@@ -221,6 +226,15 @@ export class TerminalManager {
       foreground?.dispose();
       shell?.dispose();
       this.activity.remove(id);
+      // A spontaneous exit can leave workers with no open PTY descriptors.
+      // Retain just the group, independently of screen or tombstone lifetime.
+      if (session.group) {
+        session.group.leaderExited();
+        this.orphanedGroups.add(session.group);
+        void this.drainGroup(session.group).catch(() => {
+          // Shutdown retries unconfirmed drains before the host can go idle.
+        });
+      }
       this.pendingExits.delete(session);
       exitSubscription.dispose();
       resolveExit();
@@ -494,7 +508,7 @@ export class TerminalManager {
   }
 
   get hasPendingExits(): boolean {
-    return this.pendingExits.size > 0;
+    return this.pendingExits.size > 0 || this.orphanedGroups.size > 0;
   }
 
   /** The process must stay alive until native PTY exit callbacks have drained. */
@@ -527,15 +541,32 @@ export class TerminalManager {
     const session = this.get(id);
     const signaled = !session.exited;
     if (signaled) await this.stopSession(session);
+    else if (session.group) await this.drainGroup(session.group);
     // A caller can dispose the session after Stop. Deliver its exit first.
     await session.exitSettled;
     return signaled;
+  }
+
+  private async drainGroup(group: OwnedGroup): Promise<void> {
+    await group.stop();
+    this.orphanedGroups.delete(group);
   }
 
   private async stopSession(session: Session): Promise<void> {
     if (session.paused) {
       session.pty.resume();
       session.paused = false;
+    }
+    if (session.group) {
+      session.terminationRequested = true;
+      try {
+        await session.group.stop();
+      } finally {
+        // A failed inspection can leave a live PTY without sending a signal.
+        session.terminationRequested = false;
+        this.updateFlow(session);
+      }
+      return;
     }
     await new Promise<void>((resolve, reject) => {
       const finish = (error?: Error) => {
@@ -571,11 +602,10 @@ export class TerminalManager {
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
     try {
-      const results = await Promise.allSettled(
-        [...this.pendingExits.keys()].map(async (session) => {
-          await this.stopSession(session);
-        }),
-      );
+      const results = await Promise.allSettled([
+        ...Array.from(this.orphanedGroups, (group) => this.drainGroup(group)),
+        ...Array.from(this.pendingExits.keys(), (session) => this.stopSession(session)),
+      ]);
       const failure = results.find((result) => result.status === "rejected");
       if (failure) throw failure.reason;
       // Removed terminals may still have native exit callbacks in flight.
@@ -583,6 +613,7 @@ export class TerminalManager {
       this.dispose();
     } catch (error) {
       this.shuttingDown = false;
+      for (const session of this.pendingExits.keys()) this.updateFlow(session);
       throw error;
     }
   }
