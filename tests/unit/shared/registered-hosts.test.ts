@@ -8,6 +8,7 @@ import {
   hostNickname,
   hostNicknameError,
   registeredHosts,
+  storedRegisteredHosts,
   gitOrigin,
   hostManagement,
   hostResult,
@@ -533,6 +534,20 @@ test.each([
   const entries = [{ host: "worker", codeFolder: "~/code", nickname }];
   expect(hostNicknameError(entries, "other", candidate)).toBe("Name already used");
 });
+
+test.each([
+  { nickname: "host\u037a\u0301", candidate: "host ί", previouslyAllowed: true },
+  { nickname: "host\u1fb3\u0301", candidate: "host\u1fb4", previouslyAllowed: false },
+])(
+  "nickname uniqueness rejects Greek equivalents $nickname and $candidate",
+  ({ nickname, candidate, previouslyAllowed }) => {
+    const first = { host: "worker", codeFolder: "~/code", nickname };
+    const second = { host: "other", codeFolder: "~/code", nickname: candidate };
+    expect(hostNicknameError([first], second.host, second.nickname)).toBe("Name already used");
+    expect(registeredHosts([first, second])).toBe(false);
+    expect(storedRegisteredHosts([first, second])).toBe(previouslyAllowed);
+  },
+);
 
 test("host nicknames preserve legacy names and check new names against existing display names", () => {
   expect(hostNickname(undefined)).toBe(false);
