@@ -23,10 +23,9 @@ for (const name of ["SIGINT", "SIGTERM"]) {
 }
 const { signal } = shutdown;
 const root = resolve(".");
-const reverse = process.env.FOOM_COST_REVERSE === "1";
 const realSsh = process.argv.includes("--loopback");
 const target = realSsh ? "127.0.0.1" : "fixture-costs";
-const out = resolve(realSsh ? "test-results/1098-loopback" : `test-results/1098-startup${reverse ? "-reverse" : ""}`);
+const out = resolve(realSsh ? "test-results/1098-loopback" : "test-results/1098-worker");
 await mkdir(out, { recursive: true });
 const measurementsPath = join(out, "measurements.json");
 // A failed rerun must not leave a previous run available for summarization.
@@ -34,7 +33,7 @@ await rm(measurementsPath, { force: true });
 await rm(join(out, "summary.json"), { force: true });
 const require = createRequire(import.meta.url);
 const now = () => performance.timeOrigin + performance.now();
-const results = { node: process.version, platform: process.platform, arch: process.arch, transport: realSsh ? "loopback" : "fixture", runs: [] };
+const results = { node: process.version, platform: process.platform, arch: process.arch, worker: true, transport: realSsh ? "loopback" : "fixture", runs: [] };
 // Build a private copy of the production builder, adding only test instrumentation.
 // This retains the production native loader, SEA options and manifest generation.
 let builder = await readFile("scripts/build-remote-host.mjs", "utf8");
@@ -45,7 +44,7 @@ for (const anchor of [
   '"./remote-host-darwin.mjs"',
 ])
   assert.ok(builder.includes(anchor), `Production builder anchor changed: ${anchor}`);
-for (const name of ["remote-host-artifacts", "remote-host-darwin"])
+for (const name of ["remote-host-artifacts", "remote-host-darwin", "build-slot", "build-inputs", "bundle-build"])
   builder = builder.replace(
     `"./${name}.mjs"`,
     JSON.stringify(pathToFileURL(resolve(`scripts/${name}.mjs`)).href),
@@ -55,7 +54,7 @@ const bundleClock =
   'process.stderr.write(JSON.stringify({cost1098: "bundle-entry", at: performance.timeOrigin + performance.now()}) + "\\n");';
 builder = builder.replace(
   "plugins: [",
-  `banner: { js: ${JSON.stringify(bundleClock)} }, plugins: [instrumentation(process.env.FOOM_COST_BASELINE === "1"),`,
+  `banner: { js: ${JSON.stringify(bundleClock)} }, plugins: [instrumentation(),`,
 );
 builder = `import { instrumentation } from ${JSON.stringify(pathToFileURL(resolve("spikes/remote-launch-costs/instrument.mjs")).href)};\n${builder}`;
 const builderPath = join(out, "build-profile.mjs");
@@ -64,7 +63,7 @@ await writeFile(builderPath, builder);
 await build({
   stdin: {
     contents:
-      'export {selectHostArtifact} from "./src/main/terminals/remote-bootstrap"; export {RemoteFrames,remoteFrame,remoteResponse,remoteRequest} from "./src/shared/remote-host-protocol";',
+      'export {selectHostArtifact,bootstrapArguments} from "./src/main/terminals/remote-bootstrap"; export {RemoteFrames,remoteFrame,remoteResponse,remoteRequest} from "./src/shared/remote-host-protocol";',
     resolveDir: root,
   },
   bundle: true,
@@ -75,31 +74,12 @@ await build({
     {
       name: "artifact-timing",
       setup(api) {
-        api.onLoad({ filter: /remote-bootstrap\.ts$/ }, async ({ path }) => {
-          let source = await readFile(path, "utf8");
-          source = source.replace(
-            "export async function hostArtifact(",
-            "async function measuredArtifact(",
-          );
-          for (const [from, to] of [
-            [
-              "  const stored = await boundedFile(path, 200 * 1024 * 1024);",
-              '  globalThis.cost1098("artifact-read-start"); const stored = await boundedFile(path, 200 * 1024 * 1024); globalThis.cost1098("artifact-read-end");',
-            ],
-            [
-              '  const key = createHash("sha256")',
-              '  globalThis.cost1098("artifact-key-start"); const key = createHash("sha256")',
-            ],
-            [
-              "  if (verifiedArtifact?.key === key)",
-              '  globalThis.cost1098("artifact-key-end"); if (verifiedArtifact?.key === key)',
-            ],
-          ]) {
-            assert.ok(source.includes(from), `Artifact anchor changed: ${from}`);
-            source = source.replace(from, to);
-          }
-          source +=
-            '\nasync function hostArtifact(...args: Parameters<typeof measuredArtifact>) { globalThis.cost1098("local-hash-start"); try { return await measuredArtifact(...args); } finally { globalThis.cost1098("local-hash-end"); } }';
+        api.onLoad({ filter: /remote-artifact\.ts$/ }, async ({ path }) => {
+          const original = await readFile(path, "utf8");
+          const anchor = "export function hostArtifact(";
+          assert.ok(original.includes(anchor), "Artifact worker client changed");
+          const source = original.replace(anchor, "function measuredArtifact(") +
+            '\nexport async function hostArtifact(...args: Parameters<typeof measuredArtifact>) { globalThis.cost1098("local-hash-start"); try { return await measuredArtifact(...args); } finally { globalThis.cost1098("local-hash-end"); } }';
           return { contents: source, loader: "ts" };
         });
       },
@@ -107,30 +87,29 @@ await build({
   ],
 });
 await build({
-  entryPoints: ["src/main/terminals/remote-bootstrap.ts"],
+  entryPoints: ["src/main/terminals/remote-artifact-worker.ts"],
   bundle: true,
   platform: "node",
   format: "cjs",
-  outfile: join(out, "bootstrap.cjs"),
+  outfile: join(out, "remote-artifact-worker.cjs"),
 });
-const { selectHostArtifact, RemoteFrames, remoteFrame, remoteResponse, remoteRequest } = require(
+const { selectHostArtifact, bootstrapArguments, RemoteFrames, remoteFrame, remoteResponse, remoteRequest } = require(
   join(out, "client.cjs"),
 );
-for (const baseline of realSsh ? [false] : reverse ? [false, true] : [true, false]) {
-  if (signal.aborted) break;
-  const mode = baseline ? "baseline" : "fixed";
+async function profile() {
+  if (signal.aborted) return;
+  const mode = "fixed";
   execFileSync(process.execPath, [builderPath], {
     env: {
       ...process.env,
       FOOM_REMOTE_HOST_OUTPUT: join(out, mode),
-      FOOM_COST_BASELINE: baseline ? "1" : "0",
     },
     stdio: "inherit",
   });
   const artifactDir = join(out, mode, `${process.platform}-${process.arch}`);
   const manifest = JSON.parse(await readFile(join(artifactDir, "manifest.json"), "utf8"));
   results.source = manifest.source;
-  if (signal.aborted) break;
+  if (signal.aborted) return;
   const home = await mkdtemp("/tmp/f1098-");
   const previousEnv = process.env;
   const daemonEvents = [];
@@ -253,15 +232,13 @@ child.on('close',code=>process.exit(code ?? 1));
       );
       launchSignal.throwIfAborted();
       record("selection-end");
-      // Import the same bootstrap argv builder from the client bundle below.
-      const { bootstrapArguments } = require(join(out, "bootstrap.cjs"));
       const child = spawn(
         "ssh",
         bootstrapArguments(
           target,
           selected.version,
           selected.sha256,
-          selected.bytes.length,
+          selected.size,
           selected.upload.length,
           selected.platform,
           selected.arch,
@@ -421,6 +398,7 @@ child.on('close',code=>process.exit(code ?? 1));
     }
   }
 }
+await profile();
 if (!signal.aborted) {
   await writeFile(measurementsPath, JSON.stringify(results, null, 2));
   if (signal.aborted) await rm(measurementsPath, { force: true });

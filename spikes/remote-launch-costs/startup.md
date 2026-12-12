@@ -8,6 +8,8 @@ SSH, network, real agent CLI or user profile is involved.
 
 ## Reproduce
 
+Use the harness at `c1a41c37` for this historical comparison. The [current runner](worker.md)
+measures the production worker and deferred connector only.
 With Node 24 and the pinned dependencies installed, run each profile through the
 shared host's heavy-command lock when one is supplied:
 
