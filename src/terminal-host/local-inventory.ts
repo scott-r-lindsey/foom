@@ -1,7 +1,7 @@
 import type { Socket } from "node:net";
 import { constants, hkdfSync } from "node:crypto";
 import { createServer } from "node:tls";
-import type { LocalSessions } from "./local-sessions";
+import { isLocalSessionId, type LocalSessions } from "./local-sessions";
 
 // One mutually authenticated TLS connection requests one inventory. No
 // application bytes are interpreted and no session lease is acquired.
@@ -29,7 +29,7 @@ export function localInventoryServer(
       });
       try {
         const rows = host.inventory();
-        if (rows.length > 96 || rows.some((row) => !/^[a-zA-Z0-9_-]{1,200}$/u.test(row.id))) {
+        if (rows.length > 96 || rows.some((row) => !isLocalSessionId(row.id))) {
           socket.end();
           return;
         }

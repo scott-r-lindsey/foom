@@ -10,6 +10,11 @@ to connect. Even with app authentication, hostile same-UID processes that can
 inspect memory, signal the host or access the user's keychain, and root, are
 outside the isolation guarantee.
 
+Local session IDs contain 1 to 200 ASCII letters, digits, underscores, hyphens
+or dots in any position. The host checks this rule before spawning a PTY and
+again when serializing live sessions and retained exits. Rejected IDs consume
+no session slot and leave the inventory unchanged.
+
 Each host has one current app connection. Replacing it detaches all views.
 A stale disconnect has no effect. Operations must match the current connection,
 host epoch, terminal ID and launch generation. Closing an exited terminal frees
@@ -89,8 +94,10 @@ uses identity `foom-inventory-v1`. HKDF-SHA256 derives a 32-byte PSK from
 the management key, with the lowercase hexadecimal profile ID as UTF-8 salt
 and `foom-inventory-v1/<epoch>` as UTF-8 info. TLS authenticates both peers
 with fresh handshake randoms and provides directional record keys. Tickets
-and renegotiation are disabled. This suite lacks forward secrecy. Electron
-client support remains unverified and must be resolved before integration.
+and renegotiation are disabled. This static PSK suite lacks forward secrecy and
+is limited to fixture inventory. Before any management or terminal traffic
+uses the socket, [phase A](../spikes/846-local-foom-host.md#socket-authentication-and-same-uid-boundary-question-6)
+requires forward secrecy and verified Electron client support.
 
 A successful handshake requests one UTF-8 JSON object with `epoch` and
 `sessions` followed by EOF. Each row contains only epoch, ID, generation and

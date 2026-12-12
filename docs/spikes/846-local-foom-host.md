@@ -192,6 +192,13 @@ Store no raw token, terminal screen or launch environment in discovery, logs or
 session files. Host-held hook and control secrets live only in memory, independently
 of the app-management credential, and never reach renderer IPC.
 
+**Phase A transport gate (#861).** Static TLS 1.2 PSK is acceptable only
+for the read-only inventory fixture. Later compromise of the PSK could expose
+recorded traffic. Before carrying any management or terminal traffic over
+the socket, require a mutually authenticated channel with forward secrecy
+and verify negotiation with the actual Electron client. Refuse fallback
+to static PSK. See [RFC 9325 §4](https://www.rfc-editor.org/rfc/rfc9325.html#section-4).
+
 Specify a bounded mutually authenticated nonce handshake binding profile identity,
 host epoch, client/server nonces and negotiated protocol to a MAC before accepting
 management messages. Derive direction-specific session keys or use a reviewed
@@ -414,6 +421,9 @@ preceding phase unless noted; do not mark #846 closed through this spike PR.
 
 ### A. Local transport, host identity and lifecycle behind an opt-in flag
 
+- First, require forward secrecy and verify Electron support before any
+  management or terminal traffic uses the socket. Static TLS 1.2 PSK remains
+  limited to fixture inventory.
 - Reuse the PTY manager in a detached host with isolated profile socket,
   authenticated app channel, generations, lock/recovery and immutable resources.
 - Fixture app exits normally and by SIGKILL; the same shell PID/state and replay

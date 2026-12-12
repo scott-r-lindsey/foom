@@ -7,22 +7,27 @@ import { join } from "node:path";
 import { connect, type TLSSocket } from "node:tls";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { localEnrollment } from "../../../src/main/terminals/local-enrollment";
-import type { LocalSessions } from "../../../src/terminal-host/local-sessions";
+import { LocalSessions } from "../../../src/terminal-host/local-sessions";
 import { localInventoryServer } from "../../../src/terminal-host/local-inventory";
+
+const spawn = vi.hoisted(() => vi.fn());
+vi.mock("node-pty", () => ({ spawn }));
+vi.mock("../../../src/terminal-host/local-process-group", () => ({
+  localProcessGroup: () => ({ leaderExited: vi.fn(), stop: vi.fn().mockResolvedValue(undefined) }),
+}));
 
 describe.skipIf(process.platform === "win32")("local inventory over a fixture Unix socket", () => {
   let profile: string;
   let secret: Buffer;
-  const epoch = randomUUID();
-  const launch = { epoch, id: "shell", generation: randomUUID(), code: undefined };
-  const inventory = vi.fn<LocalSessions["inventory"]>(() => [launch]);
-  const host = { epoch, inventory };
+  let host: LocalSessions;
+  let epoch: string;
   let root: string;
   let path: string;
   let server: ReturnType<typeof localInventoryServer>;
 
   beforeEach(async () => {
-    inventory.mockReset();
+    host = new LocalSessions(vi.fn());
+    epoch = host.epoch;
     root = await realpath(await mkdtemp(join(tmpdir(), "i")));
     const vault = new Map<string, string>();
     const cipher = {
@@ -86,13 +91,65 @@ describe.skipIf(process.platform === "win32")("local inventory over a fixture Un
   }
 
   test("only the enrolled key for this profile, epoch and protocol can read inventory", async () => {
+    const inventory = vi.spyOn(host, "inventory");
     await expect(request(randomBytes(32))).rejects.toThrow();
     await expect(request(secret, "0".repeat(32))).rejects.toThrow();
     await expect(request(secret, profile, randomUUID())).rejects.toThrow();
     await expect(request(secret, profile, epoch, "foom-inventory-v0")).rejects.toThrow();
     expect(inventory).not.toHaveBeenCalled();
-    expect(await request()).toBe(JSON.stringify({ epoch, sessions: [launch] }));
+    expect(await request()).toBe(JSON.stringify({ epoch, sessions: [] }));
     expect(inventory).toHaveBeenCalledOnce();
+  });
+
+  test("admitted IDs survive inventory and exit while invalid IDs never spawn", async () => {
+    const exits = new Map<string, () => void>();
+    const client = { exit: vi.fn(), output: vi.fn(() => true), dropped: vi.fn() };
+    let app = host.connect(client);
+    const spec = { command: "fixture", args: [], cwd: "/", cols: 80, rows: 24 };
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-";
+    const ids = ["shell", "shell.1", "_", "-", ".", alphabet, "x".repeat(200)];
+    try {
+      const launches = ids.map((id) => {
+        spawn.mockReturnValueOnce({
+          pid: 123,
+          onData: () => ({ dispose: vi.fn() }),
+          onExit(handler: (event: { exitCode: number }) => void) {
+            exits.set(id, () => {
+              handler({ exitCode: 7 });
+            });
+            return {
+              dispose: () => {
+                exits.delete(id);
+              },
+            };
+          },
+        });
+        return app.create(id, spec);
+      });
+      const live = JSON.stringify({ epoch, sessions: launches });
+      expect(await request()).toBe(live);
+      for (const id of ["", "bad id", "a/b", "a\0", "x".repeat(201)]) {
+        expect(() => app.create(id, spec)).toThrow("Invalid local session ID");
+      }
+      expect(spawn).toHaveBeenCalledTimes(ids.length);
+      expect(await request()).toBe(live);
+      app.disconnect();
+      for (const [id, exit] of exits) if (id !== "shell") exit();
+      await vi.waitFor(() => {
+        expect(host.inventory().filter((row) => row.code === 7)).toHaveLength(ids.length - 1);
+      });
+      app = host.connect(client);
+      const retained = launches.map((row) => (row.id === "shell" ? row : { ...row, code: 7 }));
+      expect(() => app.create("bad id", spec)).toThrow("Invalid local session ID");
+      expect(spawn).toHaveBeenCalledTimes(ids.length);
+      const sessions = host.inventory();
+      expect(sessions).toEqual(expect.arrayContaining(retained));
+      expect(sessions).toHaveLength(ids.length);
+      expect(await request()).toBe(JSON.stringify({ epoch, sessions }));
+    } finally {
+      for (const exit of exits.values()) exit();
+      await host.connect(client).shutdown();
+    }
   });
 
   test("a transport error after authentication closes only that peer", async () => {
@@ -103,7 +160,7 @@ describe.skipIf(process.platform === "win32")("local inventory over a fixture Un
     });
     await Promise.allSettled([request()]);
     expect(closed).toBe(true);
-    expect(await request()).toBe(JSON.stringify({ epoch, sessions: [launch] }));
+    expect(await request()).toBe(JSON.stringify({ epoch, sessions: [] }));
   });
 
   test("invalid enrollment cannot initialize a server", () => {
@@ -112,6 +169,8 @@ describe.skipIf(process.platform === "win32")("local inventory over a fixture Un
   });
 
   test("unavailable, invalid or oversized inventory sends no partial state or diagnostics", async () => {
+    const launch = { epoch, id: "shell", generation: randomUUID(), code: undefined };
+    const inventory = vi.spyOn(host, "inventory");
     inventory.mockImplementationOnce(() => {
       throw new Error("private");
     });
@@ -122,6 +181,7 @@ describe.skipIf(process.platform === "win32")("local inventory over a fixture Un
   });
 
   test("raw connections are capped and expire even without a handshake", async () => {
+    const inventory = vi.spyOn(host, "inventory");
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const clients = Array.from({ length: 8 }, () => createConnection(path));
     try {

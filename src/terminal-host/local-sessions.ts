@@ -23,6 +23,10 @@ type Client = {
   dropped: (launch: Launch) => void;
 };
 
+export function isLocalSessionId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-zA-Z0-9_.-]{1,200}$/u.test(value);
+}
+
 /** Host-internal operations behind a single authenticated app connection. */
 export class LocalSessions {
   readonly epoch = randomUUID();
@@ -181,6 +185,7 @@ export class LocalSessions {
       },
       create: (id: string, spec: TerminalSpec): Launch => {
         current();
+        if (!isLocalSessionId(id)) throw new Error("Invalid local session ID");
         this.prune(Date.now());
         if (this.sessions.has(id) || this.exits.has(id)) throw new Error("Duplicate terminal");
         if (this.sessions.size >= maxSessions) throw new Error("Local host session limit");
