@@ -1,3 +1,4 @@
+import type { HostSuggestion, HostSuggestionResult } from "./registered-hosts.d";
 import type { GitLabTokenApi } from "./forge-gitlab";
 import type { SoundEdit } from "./sound-edit";
 import type { SetupState } from "./setup";
@@ -70,6 +71,8 @@ export interface DesktopApi
     close(): Promise<void>;
     openConfigLaunchers(): Promise<void>;
     onConfigLaunchers: (callback: () => void) => () => void;
+    hostSuggestion(): Promise<HostSuggestion | undefined>;
+    hostResult(code: Exclude<HostSuggestionResult, "busy">): Promise<void>;
     section(): Promise<SettingsSection>;
     rememberSection(section: SettingsSection): Promise<void>;
     onSection(callback: (section: SettingsSection) => void): () => void;

@@ -1,3 +1,9 @@
+export interface HostSuggestion {
+  host: string;
+  codeFolder: string;
+}
+export type HostSuggestionResult = "added" | "cancelled" | "failed" | "busy";
+
 import type { LocalLaunchRefusalReason } from "./launch-failure";
 import type { RemoteReviewSnapshot } from "./remote-agent";
 export interface RegisteredHost {

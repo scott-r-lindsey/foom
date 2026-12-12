@@ -6,6 +6,7 @@ const { mkdir, mkdtemp, readFile, realpath, writeFile } = require("node:fs/promi
 const { tmpdir } = require("node:os");
 const { deadline, expect } = require("./test-policy.js");
 const {
+  waitForSettingsScreen,
   evaluateSettings,
   assertAccessible,
   openSettingsScreen,
@@ -191,6 +192,7 @@ process.stdin.on("data", (key) => {
   await assertAccessible(page);
 });
 
+// Keep the shard-plan name. The config attachment now also offers a prefill and status lookup.
 test("config agents receive only the bundled manual and revoke the attachment on exit", {
   timeout: deadline(90_000),
 }, async (context) => {
@@ -209,6 +211,17 @@ test("config agents receive only the bundled manual and revoke the attachment on
     .getByRole("dialog", { name: "Foom config details and commands" })
     .getByRole("menuitem", { name: "Via Codex", exact: true })
     .click();
+  const settings = await waitForSettingsScreen(page);
+  await expect(settings.getByLabel("SSH host", { exact: true })).toHaveValue("user@worker");
+  await expect(settings.getByLabel("Code folder", { exact: true })).toHaveValue("~/work");
+  await expect(settings.getByRole("button", { name: "Test", exact: true })).toBeEnabled();
+  await expect(settings.getByRole("button", { name: "Add host", exact: true })).toBeDisabled();
+  const registrations = () =>
+    settings.evaluate(async () => (await window.desktop.hosts({ action: "list" })).hosts);
+  assert.deepEqual(await registrations(), []);
+  await settings.locator(".host-add").getByRole("button", { name: "Cancel" }).click();
+  assert.deepEqual(await registrations(), []);
+  await closeSettingsScreen(settings);
   let result;
   await expect
     .poll(async () => {
@@ -221,7 +234,12 @@ test("config agents receive only the bundled manual and revoke the attachment on
     })
     .toBe(true);
   assert.equal(result.error, undefined);
-  assert.deepEqual(result.tools, ["manual"]);
+  assert.deepEqual(result.tools, ["manual", "suggest_host", "host_suggestion_result"]);
+  assert.deepEqual(result.suggestion, {
+    isError: false,
+    content: [{ type: "text", text: "cancelled" }],
+    structuredContent: { code: "cancelled" },
+  });
   assert.equal(result.instructions, "For questions about using Foom, call manual.");
   assert.ok(result.refused.includes("whoami"));
   assert.ok(result.refused.includes("handoff"));

@@ -26,6 +26,7 @@ const {
   launchApp,
   quitAndWait,
   openSettingsScreen,
+  waitForSettingsScreen,
   closeSettingsScreen,
   evaluateSettings,
   removeAfterApps,
@@ -104,7 +105,12 @@ async function hostsFixture(
   context,
   captureEnrollment = false,
   initialScenario = {},
-  { trackSidebar = false, failFirstChecklistSave = false, setupAgent = false } = {},
+  {
+    trackSidebar = false,
+    failFirstChecklistSave = false,
+    setupAgent = false,
+    suggestHost = false,
+  } = {},
 ) {
   const root = await mkdtemp(path.join(tmpdir(), "hosts-settings-"));
   removeAfterApps(context, root);
@@ -386,6 +392,9 @@ process.stdin.on('data', bytes => {
 `,
     { mode: 0o700 },
   );
+  const suggestionReport = suggestHost
+    ? await require("./manual-agent.js").installManualAgent(root, bin, true)
+    : undefined;
   const app = await launchApp(context, {
     fixture: "repository",
     env: { PATH: bin },
@@ -468,6 +477,7 @@ process.stdin.on('data', bytes => {
       assert.equal((await board.evaluate(() => window.desktop.addRepository())).name, name);
     }
   }
+  if (suggestionReport) return { board, suggestionReport, calls };
   const page = await openSettingsScreen(board, "hosts");
   const navigation = page.getByRole("navigation", { name: "Settings sections" });
   await navigation.getByRole("button", { name: "Hosts", exact: true }).click();
@@ -522,6 +532,48 @@ process.stdin.on('data', bytes => {
     setupArguments,
   };
 }
+
+test("Hosts requires a human Test and Add click for a config agent suggestion", {
+  skip: process.platform === "win32",
+  timeout: deadline(60000),
+}, async (context) => {
+  const { board, suggestionReport, calls } = await hostsFixture(
+    context,
+    false,
+    {},
+    { suggestHost: true },
+  );
+  await board.locator(".config-gear").click();
+  await board
+    .getByRole("dialog", { name: "Foom config details and commands" })
+    .getByRole("menuitem", { name: "Via Codex", exact: true })
+    .click();
+  const page = await waitForSettingsScreen(board);
+  const host = page.getByLabel("SSH host", { exact: true });
+  await expect(host).toHaveValue("user@worker");
+  assert.equal(await readFile(calls, "utf8"), "");
+  await host.fill("fixture-cloud");
+  await page.getByRole("button", { name: "Test", exact: true }).click();
+  const add = page.getByRole("button", { name: "Add host", exact: true });
+  await expect(add).toBeEnabled();
+  assert.match(await readFile(calls, "utf8"), /fixture-cloud/u);
+  assert.deepEqual(
+    await page.evaluate(async () => (await window.desktop.hosts({ action: "list" })).hosts),
+    [],
+  );
+  await add.click();
+  await expect(page.getByRole("region", { name: "fixture-cloud", exact: true })).toBeVisible();
+  await expect
+    .poll(async () => {
+      const text = await readFile(suggestionReport, "utf8").catch(() => undefined);
+      return text && JSON.parse(text).suggestion;
+    })
+    .toEqual({
+      content: [{ type: "text", text: "added" }],
+      structuredContent: { code: "added" },
+      isError: false,
+    });
+});
 
 test("Hosts setup agent dialog launches locally, keeps Settings open and rechecks on exit", {
   skip: process.platform === "win32",

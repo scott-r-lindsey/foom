@@ -3035,3 +3035,99 @@ test("simultaneous host checks show their own progress and completing one retain
     expect(view.container.querySelector(".host-throbber")).toBeNull();
   });
 });
+
+test("a suggestion requires Test for the current fields and an explicit Add click", async () => {
+  const suggestion = {
+    hostSuggestion: () => Promise.resolve({ host: "worker", codeFolder: "~/code" }),
+    hostResult: vi.fn(() => Promise.resolve()),
+  };
+  const hosts = vi.fn(
+    (action: HostsAction): Promise<HostsState> =>
+      Promise.resolve(
+        action.action === "add" || action.action === "preflight"
+          ? initial
+          : {
+              hosts: [],
+              locations: [],
+              ...(action.action === "test" ? { result: host.result } : {}),
+            },
+      ),
+  );
+  render(<HostsSettings source={{ hosts, suggestion }} headingRef={createRef()} />);
+  const field = await screen.findByLabelText("SSH host");
+  expect(field.getAttribute("value")).toBe("worker");
+  const add = () => screen.getByRole<HTMLButtonElement>("button", { name: "Add host" });
+  expect(add().disabled).toBe(true);
+  expect(hosts.mock.calls.map(([a]) => a.action)).toEqual(["list"]);
+  fireEvent.click(screen.getByText("Test"));
+  await screen.findByText("Test passed");
+  expect(hosts).toHaveBeenCalledWith({ action: "test", host: "worker", codeFolder: "~/code" });
+  fireEvent.change(screen.getByLabelText("Code folder"), { target: { value: "~/new" } });
+  expect(add().disabled).toBe(true);
+  fireEvent.click(screen.getByText("Test"));
+  await screen.findByText("Test passed");
+  fireEvent.submit(field.closest("form") ?? field);
+  expect(hosts.mock.calls.some(([a]) => a.action === "add")).toBe(false);
+  expect(suggestion.hostResult).not.toHaveBeenCalled();
+  fireEvent.click(add());
+  await waitFor(() => {
+    expect(suggestion.hostResult).toHaveBeenCalledWith("added");
+  });
+  expect(hosts).toHaveBeenCalledWith({ action: "add", host: "worker", codeFolder: "~/new" });
+});
+test.each(["cancelled", "failed"] as const)("a %s suggestion never enrolls", async (code) => {
+  const suggestion = {
+    hostSuggestion: () => Promise.resolve({ host: "worker", codeFolder: "~/code" }),
+    hostResult: vi.fn(() => Promise.resolve()),
+  };
+  const hosts = vi.fn((action: HostsAction): Promise<HostsState> => {
+    if (action.action === "test") return Promise.reject(Error("private SSH output"));
+    return Promise.resolve({ hosts: [], locations: [] });
+  });
+  render(<HostsSettings source={{ hosts, suggestion }} headingRef={createRef()} />);
+  fireEvent.click(await screen.findByText(code === "cancelled" ? "Cancel" : "Test"));
+  await waitFor(() => {
+    expect(suggestion.hostResult).toHaveBeenCalledWith(code);
+  });
+  expect(hosts.mock.calls.some(([a]) => a.action === "add")).toBe(false);
+  expect(screen.queryByText("private SSH output")).toBeNull();
+});
+
+test.each(["load", "inspection", "add"])(
+  "a suggestion handles %s failure without leaking details",
+  async (stage) => {
+    const suggestion = {
+      hostSuggestion: () =>
+        stage === "load"
+          ? Promise.reject(Error("private"))
+          : Promise.resolve({ host: "worker", codeFolder: "~/code" }),
+      hostResult: vi.fn(() => Promise.resolve()),
+    };
+    const hosts = vi.fn((action: HostsAction): Promise<HostsState> => {
+      if (action.action === "add") return Promise.reject(Error("private"));
+      if (action.action === "test")
+        return Promise.resolve({
+          hosts: [],
+          locations: [],
+          result: stage === "inspection" ? { ok: false, reason: "folder-refused" } : host.result,
+        });
+      return Promise.resolve({ hosts: [], locations: [] });
+    });
+    render(<HostsSettings source={{ hosts, suggestion }} headingRef={createRef()} />);
+    if (stage === "load") {
+      await screen.findByRole("button", { name: "Add host" });
+      expect(screen.queryByLabelText("SSH host")).toBeNull();
+    } else {
+      fireEvent.click(await screen.findByText("Test"));
+      if (stage === "add") {
+        await screen.findByText("Test passed");
+        fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+      }
+      await screen.findByText(
+        stage === "inspection" ? "Code folder unavailable" : "Unable to add host",
+      );
+      expect(suggestion.hostResult).toHaveBeenCalledWith("failed");
+    }
+    expect(screen.queryByText("private")).toBeNull();
+  },
+);

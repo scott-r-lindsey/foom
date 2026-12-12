@@ -1,3 +1,5 @@
+import type { HostSuggestion, HostSuggestionResult } from "../../shared/registered-hosts.d";
+import { hostAlias, codeFolder } from "../../shared/registered-hosts";
 import { controlErrorBody } from "../../shared/control-errors";
 import { ControlError } from "../../shared/control-validation";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -7,6 +9,33 @@ import { manualTools } from "../../shared/control-tools";
 import { exact, object } from "../../shared/control-validation";
 
 import { MCP_VERSIONS as versions, negotiateMcpVersion } from "../../shared/mcp-protocol";
+const suggestionTools = [
+  {
+    name: "suggest_host",
+    description:
+      "Open Settings → Hosts with a suggested SSH host. Only the human can Test and Add. Read host_suggestion_result later.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["host"],
+      properties: {
+        host: { type: "string", maxLength: 253, description: "SSH alias or user@host" },
+        codeFolder: {
+          type: "string",
+          maxLength: 4096,
+          description: "Absolute or ~/ path, defaults to ~/foom",
+        },
+      },
+    },
+  },
+  {
+    name: "host_suggestion_result",
+    description: "Read the last host suggestion status for this launch.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+];
+type SuggestHost = (proposal: HostSuggestion) => Promise<HostSuggestionResult>;
+
 /** Deliberately independent of ControlService/ControlMcp: no path to repository tools. */
 export class ManualMcp {
   readonly token = randomBytes(32).toString("hex");
@@ -175,12 +204,24 @@ export class ManualMcp {
           exact(params, []);
 
           result({
-            tools: manualTools,
+            tools: this.suggest ? [...manualTools, ...suggestionTools] : manualTools,
           });
           return;
         }
         if (value["method"] === "tools/call") {
           exact(params, ["name", "arguments"]);
+          if (
+            this.suggest &&
+            (params["name"] === "suggest_host" || params["name"] === "host_suggestion_result")
+          ) {
+            const code = this.hostRequest(params["name"], params["arguments"], this.suggest);
+            result({
+              content: [{ type: "text", text: code }],
+              structuredContent: { code },
+              isError: code === "invalid_request" || code === "busy" || code === "failed",
+            });
+            return;
+          }
           if (params["name"] !== "manual") {
             end(200, { jsonrpc: "2.0", id, error: { code: -32602, message: "Unknown tool" } });
             return;
@@ -214,10 +255,39 @@ export class ManualMcp {
       }
     });
   });
-  private constructor() {}
+  private status: HostSuggestionResult | "pending" | "none" = "none";
+  private hostRequest(name: string, input: unknown, suggest: SuggestHost) {
+    try {
+      const args = object(input === undefined ? {} : input);
+      if (name === "host_suggestion_result") {
+        exact(args, []);
+        return this.status;
+      }
+      exact(args, ["host", "codeFolder"]);
+      const host = args["host"];
+      const folder = args["codeFolder"] === undefined ? "~/foom" : args["codeFolder"];
+      if (!hostAlias(host) || !codeFolder(folder)) return "invalid_request";
+      if (this.status === "pending") return "busy";
+      const work = suggest({ host, codeFolder: folder });
+      this.status = "pending";
+      void work.then(
+        (code) => {
+          this.status =
+            code === "added" || code === "cancelled" || code === "busy" ? code : "failed";
+        },
+        () => {
+          this.status = "failed";
+        },
+      );
+      return "pending";
+    } catch {
+      return "invalid_request";
+    }
+  }
+  private constructor(private readonly suggest?: SuggestHost) {}
 
-  static async listen(): Promise<ManualMcp> {
-    const mcp = new ManualMcp();
+  static async listen(suggest?: SuggestHost): Promise<ManualMcp> {
+    const mcp = new ManualMcp(suggest);
     await new Promise<void>((resolve, reject) => {
       mcp.server.once("error", reject);
       mcp.server.listen(0, "127.0.0.1", () => {
@@ -237,7 +307,9 @@ export class ManualMcp {
     // Names are the provider attachment ABI, not a ControlService grant.
     return { FOOM_CONTROL_URL: this.url, FOOM_CONTROL_TOKEN: this.token };
   }
-  readonly toolNames = ["manual"];
+  get toolNames() {
+    return this.suggest ? ["manual", ...suggestionTools.map((tool) => tool.name)] : ["manual"];
+  }
   dispose(): void {
     this.close();
   }

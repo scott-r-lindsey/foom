@@ -12,7 +12,7 @@ needed by the regression tests.
 | Agent | Empty default arguments | With Settings default arguments | Invocation-scoped Foom approval |
 | --- | --- | --- | --- |
 | Claude Code | Foom adds exact tool names to `--allowedTools` | User allow lists are merged; deny/managed rules still apply | Existing manifest `toolPermissions`; random launch server only |
-| Codex | Foom adds `default_tools_approval_mode="approve"` to its launch server | Defaults remain in order; the Foom override follows them, without changing other servers or the sandbox/approval policy | Manifest MCP `-c` override, including manual-only attachments |
+| Codex | Foom adds `default_tools_approval_mode="approve"` to its launch server | Defaults remain in order; the Foom override follows them, without changing other servers or the sandbox/approval policy | Manifest MCP `-c` override, including config-session attachments |
 | Antigravity | Unconfigured MCP tools default to Ask | Explicit rules and execution/toolPermission modes determine prompting; Foom adds no approval | No scoped startup grant documented for agy 1.5.28. See the [Antigravity recheck](#antigravity) |
 | GitHub Copilot | Foom adds exact server/tool allow arguments | Defaults remain; client deny/policy rules apply | Existing manifest `toolPermissions` using `--allow-tool` |
 | OpenCode | Foom supplies exact action/resource allow rules | User policy can still refuse tools | Existing manifest `toolPermissions.fileRules` in private launch configuration |
@@ -23,7 +23,7 @@ Codex's old “needs no corresponding grant” statement was stale. Its current
 provides server defaults and per-tool approval overrides. Tests in
 `tests/unit/main/agents/mcp-launch.test.ts` parse the generated approval TOML with
 empty, Settings-style and explicit sandbox/approval defaults, check preservation
-of another server's configuration, and cover manual-only attachment. The bundled
+of another server's configuration, and cover config-session attachment. The bundled
 Codex test also checks Resume/observer/prompt ordering. The native Electron manual
 fixture rejects launches missing the scoped approval argument, including config
 sessions. The remote launch unit test checks that the override survives conversion.
@@ -43,7 +43,7 @@ Client pre-approval never grants a Foom role. `read_handoff` is always in the lo
 control MCP catalog with the orchestrator-only description, including before a
 human grant. Each call still checks the live role and child ownership. Clients
 can use their cached catalog after a grant without reconnecting. The isolated
-manual-only and restricted remote servers keep their existing smaller catalogs.
+config-session and restricted remote servers keep their existing smaller catalogs.
 
 
 ### Claude Code
@@ -234,7 +234,7 @@ The existing MCP catalog includes tools a role might be granted later. Pi's
 adapter exposes only names in the authenticated `whoami` capability list,
 intersected with main's classified registry, with all other tools hidden. It
 refreshes at session start and before new work and withdraws the registration if
-that bounded lookup fails. Config sessions expose only `manual`; verification
+that bounded lookup fails. Config sessions expose only `manual`, `suggest_host` and `host_suggestion_result`; verification
 probes expose only `ping` through their independent listeners. Pi's normal tool
 validation and permission handlers still run. Every Foom call rechecks current
 server-side authority, including revocation while a turn is running.

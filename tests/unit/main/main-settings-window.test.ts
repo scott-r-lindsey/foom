@@ -927,3 +927,30 @@ test("a Settings renderer that stops answering cannot prevent native close", asy
     vi.useRealTimers();
   }
 });
+
+test("config suggestions belong to one Settings document and never replace an open draft", async () => {
+  await start();
+  const { ManualMcp } = await import("../../../src/main/control/manual-mcp");
+  const listen = vi.spyOn(ManualMcp, "listen");
+  const attachment = await mock.workspace.deps?.listenForManual();
+  attachment?.dispose();
+  const suggest = listen.mock.lastCall?.[0];
+  if (!suggest) throw Error("Missing host proposal capability");
+  const fields = { host: "worker", codeFolder: "~/code" };
+  const result = suggest(fields);
+  await expect(suggest(fields)).resolves.toBe("busy");
+  await vi.waitFor(() => {
+    expect(mock.instances).toHaveLength(2);
+  });
+  await expect(invokeWindow(1, "settings:route")).resolves.toBe("hosts");
+  await expect(invokeWindow(0, "settings:host-suggestion")).rejects.toThrow();
+  await expect(invokeWindow(1, "settings:host-suggestion", fields)).rejects.toThrow();
+  await expect(invokeWindow(1, "settings:host-suggestion")).resolves.toEqual(fields);
+  await expect(invokeWindow(1, "settings:host-result", "private SSH output")).rejects.toThrow();
+  await expect(invokeWindow(0, "settings:host-result", "added")).rejects.toThrow();
+  await invokeWindow(1, "settings:remember-section", "general");
+  await expect(result).resolves.toBe("cancelled");
+  await invokeWindow(1, "settings:host-result", "added");
+  await expect(invokeWindow(1, "settings:host-suggestion")).resolves.toBeUndefined();
+  await expect(suggest(fields)).resolves.toBe("busy");
+});

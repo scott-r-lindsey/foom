@@ -45,8 +45,8 @@ again immediately before spawning. A validation failure during discovery or
 launch reports that the provider changed and requires another scan.
 Worktrees and same-user processes remain outside an isolation guarantee. Running sessions keep their launch-bound
 hook extractors after a file change. Config sessions receive no repository control
-grant. Supported config-session launches receive a separate manual-only MCP
-attachment with fresh per-launch credentials and exactly the `manual` tool; it
+grant. Supported config-session launches receive a separate config-session MCP
+attachment with fresh per-launch credentials and only `manual`, `suggest_host` and `host_suggestion_result`; it
 has no repository, session, worktree, preview or orchestration authority and is
 revoked on exit. Config agents inherit All sessions environment settings; the
 per-agent Environment editors accept bounded valid provider IDs, including config
@@ -119,7 +119,7 @@ or integrity hashes. No Pi-specific provider module or agent-ID branch exists.
 The extension registers Foom's random launch server with Pi's session-only
 `registerMcpServer`. The adapter reads the authenticated `whoami` capability list
 at session start and before new work, intersecting it with classified Foom names.
-It hides tools by default and exposes only currently granted names (only `manual`
+It hides tools by default and exposes only currently granted names (`manual`, `suggest_host` and `host_suggestion_result`
 for config launches, only `ping` for verification probes). Calls keep Pi's normal
 tool validation and permission handlers and Foom's authoritative role checks.
 Resume supports orchestration restoration when the measured extension flag and

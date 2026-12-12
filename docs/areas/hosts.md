@@ -7,6 +7,22 @@ the host expands it; canonical absolute observations are required before checkou
 `setup:save` cannot write them. Developer spike mappings register nothing and
 confer no later fleet authority. Host-aware orchestration (#756) uses the same registration and management service.
 
+A config agent with the private config MCP attachment may call `suggest_host`
+(#962) with exactly an SSH `host` (alias or user@host, up to 253 characters)
+and optional `codeFolder` (absolute or home-relative, up to 4096 UTF-16 units,
+default `~/foom`). Main applies the enrollment field validators and opens a
+fresh Settings → Hosts form. An open or opening Settings window returns
+`busy` to preserve drafts. The suggestion starts no SSH operation and writes
+no registration or enrollment state. The human reviews the fields, clicks
+Test for a read-only inspection, then clicks Add host. Editing either field
+requires another successful Test. Add uses the ordinary enrollment checks.
+Cancellation, leaving Hosts, reload or close discards the suggestion.
+
+Only the same launch can read its last result with `host_suggestion_result`
+(no arguments). Replies carry only a code (`none`, `pending`, `busy`, `added`,
+`cancelled`, `failed` or `invalid_request`). No host records, SSH output, keys
+or configuration cross this boundary.
+
 Each registration may have a profile-only nickname (#1027). Click its title in
 Settings → Hosts to edit; expanded editable titles show a pencil, while collapsed
 titles expand the row. Renaming remains available during remote checks; Save name or Enter commits, Cancel or Escape discards,

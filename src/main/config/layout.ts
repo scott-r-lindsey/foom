@@ -425,6 +425,12 @@ Only the human can add hosts in Settings → Hosts. Registrations belong to the
 current Foom profile. For host questions, read the \`registered-hosts\` section
 with the \`manual\` tool when available. It covers the code folder, first-use
 cloning, remote agents, session recovery and troubleshooting.
+When asked to add a host, use \`suggest_host\` if available with only \`host\`
+(SSH alias or user@host) and optional \`codeFolder\` (default ~/foom). Ask the
+human to review the prefilled fields, run Test and click Add host. Check
+\`host_suggestion_result\` with no arguments after their decision. If busy, ask
+them to close Settings first. Never edit registrations or request SSH keys,
+configuration or output.
 
 ## Files
 
@@ -692,6 +698,7 @@ export const OWNED_FILES: Readonly<Record<string, string>> = {
  * is unedited and is replaced on upgrade; anything else belongs to the user.
  */
 const GUIDE_HISTORY = [
+  "fc4f9961b6073d8a7846322dbc6a096a06d3e7e09e2e928ae8fec1f96f2ca23e",
   "8b55733ac05b5bd4d0e50933a7600fe00994eb1108af5568938c0a58a15b7ab8",
   "a6a12bc8b8e75663a6b9261f3a1121bd4fe49ef5ca7cd1f1a2d9b4a3a841377c",
   "775ab2327ac7d48fbc7f83746034f0e523fcaaa9a975c0bc6af2132ad333e9e4",

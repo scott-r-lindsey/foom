@@ -234,7 +234,7 @@ exist and use `observer.transport:external`; channel and MCP conditions must imp
 the extension condition. Arguments must include exactly one whole `{extensionFile}`
 value, which is forbidden in all other template locations. Unknown APIs, source,
 module, path or digest fields are rejected. Custom copies may select the same fixed
-ABI, with the same credential and manual-only config-session limits.
+ABI, with the same credential and config-session limits.
 
 Main writes the fixed integrity-checked module and a generated nonsecret JSON
 attachment record into a private launch directory. The extension argv appears at

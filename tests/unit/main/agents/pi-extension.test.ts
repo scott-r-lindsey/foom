@@ -236,7 +236,7 @@ it("attaches private fixed bytes, both with hooks and MCP and with either capabi
                 FOOM_CONTROL_URL: "http://127.0.0.1:1234/control/v1",
                 FOOM_CONTROL_TOKEN: env.FOOM_CONTROL_TOKEN,
               },
-              toolNames: ["manual"],
+              toolNames: ["manual", "suggest_host", "host_suggestion_result"],
               dispose: vi.fn(),
             }
           : undefined,
@@ -253,7 +253,9 @@ it("attaches private fixed bytes, both with hooks and MCP and with either capabi
         expect(config).not.toContain(env.FOOM_TOKEN);
         expect(config).not.toContain(env.FOOM_CONTROL_TOKEN);
         expect(JSON.parse(config)).toMatchObject(
-          control ? { mcp: { tools: ["manual"] } } : { channel: "lifecycle" },
+          control
+            ? { mcp: { tools: ["manual", "suggest_host", "host_suggestion_result"] } }
+            : { channel: "lifecycle" },
         );
         expect(prepared.mcp).toBe(control);
         if (hooks) expect(binding?.v2?.channels.has("lifecycle")).toBe(true);

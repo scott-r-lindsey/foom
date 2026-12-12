@@ -236,7 +236,7 @@ export async function initializeWorkspace(
     }
     const probeNotices = new ProbeNotices(app.getPath("userData"));
     wiring.workspace = new Workspace({
-      listenForManual: () => ManualMcp.listen(),
+      listenForManual: () => ManualMcp.listen(wiring.suggestHost),
       evaluateProbe: evaluateRules,
       openExternal: (url) => shell.openExternal(url),
       pluginStagingRoot: app.getPath("userData"),

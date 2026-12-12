@@ -2857,3 +2857,16 @@ test("the Settings preload acknowledges the edit flush after queued work settles
   remove();
   expect(mock.removeListener).toHaveBeenCalledWith("settings:flush-edits", handler);
 });
+test("only Settings can receive a validated host suggestion and report a code", async () => {
+  const { settingsWindow } = await settingsBridge();
+  if (!settingsWindow) throw Error("Missing Settings");
+  const fields = { host: "alias", codeFolder: "~/code" };
+  mock.invoke
+    .mockResolvedValueOnce(fields)
+    .mockResolvedValueOnce({ ...fields, host: "-bad" })
+    .mockResolvedValueOnce(undefined);
+  await expect(settingsWindow.hostSuggestion()).resolves.toEqual(fields);
+  await expect(settingsWindow.hostSuggestion()).rejects.toThrow();
+  await settingsWindow.hostResult("cancelled");
+  expect(mock.invoke).toHaveBeenCalledWith("settings:host-result", "cancelled");
+});
