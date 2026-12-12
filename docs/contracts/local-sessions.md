@@ -34,3 +34,22 @@ With no app, sessions or records the host signals idle. At expiry it closes
 admission and drains native shutdown before signaling idle, retrying failed
 stops. Explicit shutdown failure with a connected app allows retry. This
 component does not implement app launch, offline orchestration or notifications.
+
+Losing the app during shutdown immediately detaches all streams, including
+pending replay. Shutdown keeps responsibility for draining processes across
+retries without starting a new absence interval. A shared timer checks absolute
+exit and absence deadlines at least once a minute while scheduled. An overdue
+connect initiates shutdown immediately, including after suspend. Reconnect,
+inventory and ID reuse also discard overdue exit records synchronously.
+
+On Unix only the local session owner requests process-group shutdown. Stop and
+expiry send SIGHUP to the PTY group and escalate to SIGKILL after the ordinary
+grace period if live members remain, even after the leader exits. The manager
+retains the group across stop failures and waits for native exit callbacks.
+An absolute-path system ps query reads PID, parent, group, state and start time
+without command lines. The initial leader must be a direct child. Each later
+observation must overlap by PID and start time, and a changed leader refuses
+escalation. Zombies have exited. Inspection failures and ambiguous ownership
+fail shutdown. These checks reduce PID reuse risk but the process snapshot and
+signal are separate system calls. Start times have second precision. Descendants
+that leave the original process group are outside this shutdown guarantee.

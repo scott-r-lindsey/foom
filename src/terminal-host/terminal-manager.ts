@@ -39,6 +39,7 @@ type Session = {
   viewBlocked: boolean;
   exited: boolean;
   exitSettled: Promise<void>;
+  stopGroup?: (graceMs: number) => Promise<void>;
   stopGraceMs: number;
   terminationRequested: boolean;
   generation: number;
@@ -50,10 +51,15 @@ export class TerminalManager {
   private shuttingDown = false;
   private readonly pendingExits = new Map<Session, Promise<void>>();
 
+  private readonly stoppingGroups = new Set<Session>();
   private readonly activity: TerminalActivityMeter;
   constructor(
     private readonly onExit: (id: string, code: number) => void,
     private readonly events: TerminalTelemetry = {},
+    private readonly ownGroup?: (
+      pid: number,
+      ownsLeader: () => boolean,
+    ) => (graceMs: number) => Promise<void>,
   ) {
     this.activity = new TerminalActivityMeter(events);
   }
@@ -133,6 +139,7 @@ export class TerminalManager {
       terminationRequested: false,
       generation: 0,
     };
+    if (this.ownGroup) session.stopGroup = this.ownGroup(pty.pid, () => !session.exited);
     const foreground = spec.shellIntegration
       ? new ForegroundProgram(
           spec.command,
@@ -526,7 +533,7 @@ export class TerminalManager {
   async stop(id: string): Promise<boolean> {
     const session = this.get(id);
     const signaled = !session.exited;
-    if (signaled) await this.stopSession(session);
+    if (signaled || this.stoppingGroups.has(session)) await this.stopSession(session);
     // A caller can dispose the session after Stop. Deliver its exit first.
     await session.exitSettled;
     return signaled;
@@ -536,6 +543,15 @@ export class TerminalManager {
     if (session.paused) {
       session.pty.resume();
       session.paused = false;
+    }
+    if (session.stopGroup) {
+      // node-pty's exit event only retires the leader. Keep the group in the
+      // shutdown barrier across that callback and failed stop attempts.
+      this.stoppingGroups.add(session);
+      session.terminationRequested = true;
+      await session.stopGroup(session.stopGraceMs);
+      this.stoppingGroups.delete(session);
+      return;
     }
     await new Promise<void>((resolve, reject) => {
       const finish = (error?: Error) => {
@@ -572,7 +588,7 @@ export class TerminalManager {
     this.shuttingDown = true;
     try {
       const results = await Promise.allSettled(
-        [...this.pendingExits.keys()].map(async (session) => {
+        [...new Set([...this.pendingExits.keys(), ...this.stoppingGroups])].map(async (session) => {
           await this.stopSession(session);
         }),
       );

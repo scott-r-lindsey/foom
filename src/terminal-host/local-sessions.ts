@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { TerminalSpec } from "../shared/desktop";
+import { localProcessGroup } from "./local-process-group";
 import { TerminalManager } from "./terminal-manager";
 
 const absenceMs = 24 * 60 * 60 * 1000;
@@ -26,14 +27,18 @@ type Client = {
 export class LocalSessions {
   readonly epoch = randomUUID();
   private readonly sessions = new Map<string, Session>();
-  private readonly exits = new Map<string, Exit & { timer: ReturnType<typeof setTimeout> }>();
-  private readonly manager = new TerminalManager((id, code) => {
-    const session = this.sessions.get(id);
-    if (!session) return;
-    session.code = code;
-    if (this.owner) this.owner.client.exit({ ...session.launch, code });
-    else if (this.deadline !== undefined) this.reap(session, code, this.deadline);
-  });
+  private readonly exits = new Map<string, Exit & { deadline: number }>();
+  private readonly manager = new TerminalManager(
+    (id, code) => {
+      const session = this.sessions.get(id);
+      if (!session) return;
+      session.code = code;
+      if (this.owner) this.owner.client.exit({ ...session.launch, code });
+      else if (this.deadline !== undefined) this.reap(session, code, this.deadline);
+    },
+    {},
+    process.platform === "win32" ? undefined : localProcessGroup,
+  );
   private owner?: { client: Client };
   private deadline?: number;
   private timer?: ReturnType<typeof setTimeout>;
@@ -46,27 +51,44 @@ export class LocalSessions {
     this.sessions.delete(launch.id);
     if (this.exits.size === maxTombstones) {
       for (const id of this.exits.keys()) {
-        this.forget(id);
+        this.exits.delete(id);
         break;
       }
     }
-    const timer = setTimeout(() => {
-      this.forget(launch.id);
-      this.checkIdle();
-    }, deadline - Date.now());
-    this.exits.set(launch.id, { ...launch, code, timer });
+    this.exits.set(launch.id, { ...launch, code, deadline });
   }
 
-  private forget(id: string) {
-    clearTimeout(this.exits.get(id)?.timer);
-    this.exits.delete(id);
+  private prune(now: number) {
+    for (const [id, exit] of this.exits) {
+      if (exit.deadline <= now) this.exits.delete(id);
+    }
+  }
+
+  // Relative timers can stop during system sleep. One bounded wakeup covers
+  // every retained exit and the current app absence, even across reconnects.
+  private schedule() {
+    clearTimeout(this.timer);
+    let next = this.deadline ?? Infinity;
+    for (const exit of this.exits.values()) next = Math.min(next, exit.deadline);
+    if (next === Infinity) return;
+    this.timer = setTimeout(
+      () => {
+        const now = Date.now();
+        this.prune(now);
+        if (this.deadline !== undefined && now >= this.deadline) this.expire();
+        else {
+          this.checkIdle();
+          if (!this.closing) this.schedule();
+        }
+      },
+      Math.min(60_000, Math.max(0, next - Date.now())),
+    );
   }
 
   private checkIdle() {
     if (!this.owner && !this.sessions.size && !this.exits.size && !this.closing) {
-      clearTimeout(this.timer);
-      this.closing = true;
-      this.onIdle();
+      // A closed terminal can still have a group drain in progress.
+      this.expire();
     }
   }
 
@@ -78,9 +100,7 @@ export class LocalSessions {
   private disconnect() {
     delete this.owner;
     this.deadline = Date.now() + absenceMs;
-    this.timer = setTimeout(() => {
-      this.expire();
-    }, absenceMs);
+    this.schedule();
     for (const session of this.sessions.values()) {
       if (session.code === undefined) this.detach(session);
       else this.reap(session, session.code, this.deadline);
@@ -102,16 +122,18 @@ export class LocalSessions {
     clearTimeout(this.timer);
     await this.manager.shutdown();
     this.sessions.clear();
-    for (const id of this.exits.keys()) this.forget(id);
+    this.exits.clear();
     delete this.owner;
     this.onIdle();
   }
 
   connect(client: Client) {
-    if (this.closing || (this.deadline !== undefined && Date.now() >= this.deadline))
-      throw new Error("Local host unavailable");
-    clearTimeout(this.timer);
+    const now = Date.now();
+    if (!this.closing && this.deadline !== undefined && now >= this.deadline) this.expire();
+    if (this.closing) throw new Error("Local host unavailable");
+    this.prune(now);
     delete this.deadline;
+    this.schedule();
     if (this.owner) for (const session of this.sessions.values()) this.detach(session);
     const owner = { client };
     this.owner = owner;
@@ -129,11 +151,16 @@ export class LocalSessions {
     return {
       disconnect: () => {
         if (this.owner !== owner) return;
-        if (this.closing) delete this.owner;
-        else this.disconnect();
+        if (!this.closing) {
+          this.disconnect();
+          return;
+        }
+        delete this.owner;
+        for (const session of this.sessions.values()) this.detach(session);
       },
       inventory: () => {
         current();
+        this.prune(Date.now());
         return [
           ...Array.from(this.sessions.values(), ({ launch, code }) => ({ ...launch, code })),
           ...Array.from(this.exits.values(), ({ epoch, id, generation, code }) => ({
@@ -146,6 +173,7 @@ export class LocalSessions {
       },
       create: (id: string, spec: TerminalSpec): Launch => {
         current();
+        this.prune(Date.now());
         if (this.sessions.has(id) || this.exits.has(id)) throw new Error("Duplicate terminal");
         if (this.sessions.size >= maxSessions) throw new Error("Local host session limit");
         const launch = { epoch: this.epoch, id, generation: randomUUID() };
@@ -176,6 +204,7 @@ export class LocalSessions {
         return this.manager.attach(
           id,
           (token, data) => {
+            if (this.owner !== owner) return;
             const view = (session.view ??= {
               token,
               pending: 0,
@@ -211,8 +240,10 @@ export class LocalSessions {
         try {
           await this.shutdown();
         } catch (error) {
-          if (this.owner) this.closing = false;
-          else this.expire();
+          if (this.owner) {
+            this.closing = false;
+            this.schedule();
+          } else this.expire();
           throw error;
         }
       },

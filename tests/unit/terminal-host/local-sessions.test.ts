@@ -185,3 +185,68 @@ test("loss during a failed explicit shutdown cannot strand a process", async () 
   expect(manager.shutdown).toHaveBeenCalledTimes(2);
   expect(idle).toHaveBeenCalledOnce();
 });
+
+test("an overdue connect starts expiry even before relative timers resume", async () => {
+  const app = host.connect(client);
+  app.create("child", spec);
+  app.disconnect();
+  vi.setSystemTime(Date.now() + day);
+  expect(() => host.connect(client)).toThrow("unavailable");
+  expect(manager.shutdown).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(idle).toHaveBeenCalledOnce();
+});
+
+test("the bounded wakeup observes suspend without an app attempting to reconnect", async () => {
+  const app = host.connect(client);
+  app.create("child", spec);
+  app.disconnect();
+  vi.setSystemTime(Date.now() + day);
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(manager.shutdown).toHaveBeenCalledOnce();
+  expect(idle).toHaveBeenCalledOnce();
+});
+
+test("wall-clock jumps retire exit records before inventory and ID reuse", () => {
+  const app = host.connect(client);
+  app.create("old", spec);
+  app.disconnect();
+  manager.exit("old", 9);
+  const back = host.connect(client);
+  expect(back.inventory()).toHaveLength(1);
+  vi.setSystemTime(Date.now() + day);
+  expect(back.inventory()).toEqual([]);
+  back.create("old", spec);
+  back.disconnect();
+  manager.exit("old", 2);
+  vi.setSystemTime(Date.now() + day - 1);
+  const next = host.connect(client);
+  vi.setSystemTime(Date.now() + 1);
+  expect(next.create("old", spec).id).toBe("old");
+});
+
+test("disconnect during shutdown revokes pending replay and live views across retry", async () => {
+  const app = host.connect(client);
+  const live = app.create("live", spec);
+  const pending = app.create("pending", spec);
+  const callbacks = new Map<string, (token: string, data: string) => void>();
+  manager.attach.mockImplementation((id: string, send: (token: string, data: string) => void) => {
+    callbacks.set(id, send);
+    if (id === "live") send("token", "initial");
+  });
+  await app.attach(live);
+  await app.attach(pending);
+  manager.shutdown.mockRejectedValueOnce(new Error("busy"));
+  const closing = app.shutdown();
+  app.disconnect();
+  expect(manager.detach).toHaveBeenCalledWith("pending");
+  expect(manager.detach).toHaveBeenCalledWith("live");
+  expect(vi.getTimerCount()).toBe(0);
+  callbacks.get("pending")?.("token", "late snapshot");
+  callbacks.get("live")?.("token", "late output");
+  await expect(closing).rejects.toThrow("busy");
+  callbacks.get("live")?.("token", "after retry");
+  expect(client.output).toHaveBeenCalledOnce();
+  expect(client.dropped).not.toHaveBeenCalled();
+  expect(idle).toHaveBeenCalledOnce();
+});

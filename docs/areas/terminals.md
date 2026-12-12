@@ -661,3 +661,7 @@ for the [local session contract](../contracts/local-sessions.md). Only fixtures
 instantiate it. Desktop startup, utility-process shutdown, renderer IPC and the
 SSH daemon remain unchanged. The local policy bounds **live** absence, unlike
 the SSH daemon. No listener or persistent credential is enabled by this slice.
+
+The local fixture alone opts into [Unix process-group shutdown](../contracts/local-sessions.md).
+A leader exit cannot cancel escalation for surviving group members. Both the
+app absence deadline and exit retention use wall-clock checks after suspend.

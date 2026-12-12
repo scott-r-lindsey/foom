@@ -78,3 +78,120 @@ test.skipIf(process.platform === "win32").each(["normal", "SIGKILL"])(
     }
   },
 );
+
+test.skipIf(process.platform === "win32")(
+  "local shutdown drains a HUP-resistant group member after its leader exits",
+  async () => {
+    const idle = vi.fn();
+    const host = new LocalSessions(idle);
+    let output = "";
+    const app = host.connect({
+      exit: vi.fn(),
+      dropped: vi.fn(),
+      output(_launch, _token, data) {
+        output += data;
+        return true;
+      },
+    });
+    let child = 0;
+    try {
+      const launch = app.create("group", {
+        command: process.execPath,
+        args: [
+          "-e",
+          `
+        const {spawn} = require("node:child_process");
+        spawn(process.execPath, ["-e", 'process.on("SIGHUP", () => {}); console.log("CHILD " + process.pid); setInterval(() => {}, 1000)'], {stdio: "inherit"});
+        process.on("SIGHUP", () => process.exit(0));
+      `,
+        ],
+        cwd: "/",
+        cols: 80,
+        rows: 24,
+        replaceEnvironment: true,
+      });
+      await app.attach(launch);
+      await vi.waitFor(() => {
+        child = Number(/CHILD (\d+)/.exec(output)?.[1]);
+        expect(child).toBeGreaterThan(1);
+      });
+      await app.shutdown();
+      expect(idle).toHaveBeenCalledOnce();
+      await vi.waitFor(() => {
+        expect(() => process.kill(child, 0)).toThrow();
+      });
+    } finally {
+      if (!idle.mock.calls.length) await app.shutdown();
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "a real parser outlives refused replay, stale ACKs and an unacknowledged burst",
+  async () => {
+    const host = new LocalSessions(vi.fn());
+    let screen = "";
+    let token = "";
+    const dropped = vi.fn();
+    const client = {
+      exit: vi.fn(),
+      dropped,
+      output(_launch: unknown, current: string, data: string) {
+        screen += data;
+        token = current;
+        return true;
+      },
+    };
+    const old = host.connect(client);
+    const launch = old.create("burst", {
+      command: process.execPath,
+      args: [
+        "-e",
+        `
+      process.stdin.once("data", () => {
+        process.stdout.write("x".repeat(300000) + "\\nMARKER_AFTER_BURST\\n");
+      });
+      console.log("READY");
+    `,
+      ],
+      cwd: "/",
+      cols: 80,
+      rows: 24,
+      replaceEnvironment: true,
+    });
+    try {
+      await old.attach(launch);
+      await vi.waitFor(() => {
+        expect(screen).toContain("READY");
+      });
+      const oldToken = token;
+      const refusing = host.connect({ ...client, output: () => false });
+      await refusing.attach(launch);
+      expect(dropped).toHaveBeenCalledWith(launch);
+      const app = host.connect(client);
+      screen = "";
+      await app.attach(launch);
+      expect(screen).toContain("READY");
+      expect(token).not.toBe(oldToken);
+      expect(() => {
+        old.acknowledge(launch, token, screen.length);
+      }).toThrow("Stale");
+      app.acknowledge(launch, oldToken, screen.length);
+      app.write(launch, "go\r");
+      await vi.waitFor(
+        () => {
+          expect(dropped).toHaveBeenCalledTimes(2);
+        },
+        { timeout: 3000 },
+      );
+      expect(screen).not.toContain("MARKER_AFTER_BURST");
+      await vi.waitFor(async () => {
+        screen = "";
+        await app.attach(launch);
+        expect(screen).toContain("MARKER_AFTER_BURST");
+      });
+    } finally {
+      await host.connect(client).shutdown();
+    }
+  },
+);
