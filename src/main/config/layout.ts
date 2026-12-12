@@ -641,8 +641,9 @@ edit their agent's global configuration. Validate the manifest with
   menus, titlebar, tile-headers, board, badges, wordmark, dialog-headers), per-area
   scrollbar colors, states (selected, hover, focus, scrollbar), and shape (radius 0–12,
   panel-radius 0–16, border 0–2 px, shadow 0–1). Colors are six-digit hex only.
-  Optional type selects family geist, geist-mono, system or system-mono, scale
-  0.85–1.25, weight 400–600 and strong-weight 500–800. Terminal fonts are independent.
+  Optional type selects family geist, geist-mono, crimson-pro, oswald, chivo-mono,
+  system or system-mono, scale 0.85–1.25, weight 400–600 and strong-weight 500–800.
+  Terminal fonts are independent.
   Optional area gradient has angle 0–359 and stops [[color, percent], ...], 2–4
   opaque hex stops with increasing percentages 0–100. It requires an explicit bg
   fallback and is allowed only on sidebar, board, titlebar and dialog-headers.
@@ -737,6 +738,7 @@ const GUIDE_HISTORY = [
   "4705a282f715ed44850021c2918dfdac472a842ffb11f45fe4bd45da0be72efb",
   "15179a992735b0a9ea89318c58d82d3b2ff5c09676ddfaf0f88476186074d0c8",
   "c9615d406c8f0f37eea27e400edd1d2e8ea4f561397313731c4caa4c348ac5d6",
+  "24358f6c0f6c35fae79e36a804a79e5910e3de73b07f56049076387672629a3c",
 ];
 
 export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
@@ -771,6 +773,7 @@ export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
     "e6180cdabc7846e5aaecd3d1d25f817a37af9dfaf9a9dd7935a888352cc6ab89",
     "9b91862947ce64648b5f15f5e071e3e8955b75e9f87f2d54c2f9c3056093dff9",
     "cd4733d1e7892906cdd76706cb09547c544a0d0fcdcb23cf62bf357741a9cc2f",
+    "a1493ae15a933783b0f3f92f54da85e6c32431781d7d50f8946e4723a3f8e7cc",
   ],
   "schemas/terminal-theme.schema.json": [
     "b2c07e88fd4e718edee697836cf3d52503d041d7ea5840bf10a3aac94db95bb8",

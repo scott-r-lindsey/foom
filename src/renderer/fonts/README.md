@@ -4,6 +4,32 @@
 
 Unmodified TrueType fonts from [Google Fonts](https://github.com/google/fonts/tree/23e54b51ddffbc7713c583748e3bd86f62b1fa4a/ofl), revision `23e54b51ddffbc7713c583748e3bd86f62b1fa4a`. Each family includes its SIL Open Font License. Archivo Black and Courier Prime are regular faces; Geist and Geist Mono are variable weight faces (100–900). All files ship locally; no network font requests are used.
 
+## Optional interface families (#1469)
+
+These upright variable faces retain their weight axes. We subset Latin, combining marks, punctuation and symbols with fontTools 4.46.0 and Brotli 1.1.0 outside the build. To reproduce each file, substitute the linked TTF and output names below.
+
+```sh
+pyftsubset "$input" --flavor=woff2 --unicodes=U+0000-024F,U+0300-036F,U+1E00-1EFF,U+2000-2BFF,U+FEFF,U+FFFD --layout-features='*' --output-file="$output"
+```
+
+### Crimson Pro 1.003
+
+- [Google Fonts source](https://raw.githubusercontent.com/google/fonts/23e54b51ddffbc7713c583748e3bd86f62b1fa4a/ofl/crimsonpro/CrimsonPro%5Bwght%5D.ttf) SHA-256 `16aa9fb7300a93637da51fac03a071b2ff08b6bbf65f99c794c25f040b58af6a`
+- `crimson-pro.woff2` SHA-256 `1eb297b9fec2e058728e4c9cc3af5bce68980178032e4b64b7483252844f44fc`
+- [SIL OFL 1.1 text and attribution](crimson-pro-OFL.txt) from [Google Fonts](https://raw.githubusercontent.com/google/fonts/23e54b51ddffbc7713c583748e3bd86f62b1fa4a/ofl/crimsonpro/OFL.txt)
+
+### Oswald 4.103;gftools[0.9.33.dev8+g029e19f]
+
+- [Google Fonts source](https://raw.githubusercontent.com/google/fonts/23e54b51ddffbc7713c583748e3bd86f62b1fa4a/ofl/oswald/Oswald%5Bwght%5D.ttf) SHA-256 `5b38c246e255a12f5712d640d56bcced0472466fc68983d2d0410ec0457c2817`
+- `oswald.woff2` SHA-256 `06bc474824bddaae6bbd35a8012d2df50df906d4779959aa1fd30e41bc33f69e`
+- [SIL OFL 1.1 text and attribution](oswald-OFL.txt) from [Google Fonts](https://raw.githubusercontent.com/google/fonts/23e54b51ddffbc7713c583748e3bd86f62b1fa4a/ofl/oswald/OFL.txt)
+
+### Chivo Mono 1.008
+
+- [Google Fonts source](https://raw.githubusercontent.com/google/fonts/23e54b51ddffbc7713c583748e3bd86f62b1fa4a/ofl/chivomono/ChivoMono%5Bwght%5D.ttf) SHA-256 `725256f30b7b1b25dd001a96ff8d4a23773197bb886cd847a97ff8eabc9c1d9d`
+- `chivo-mono.woff2` SHA-256 `edc26a78af1ade83819594c85f12069847750147de59951d767fa89fb7143374`
+- [SIL OFL 1.1 text and attribution](chivo-mono-OFL.txt) from [Google Fonts](https://raw.githubusercontent.com/google/fonts/23e54b51ddffbc7713c583748e3bd86f62b1fa4a/ofl/chivomono/OFL.txt)
+
 ## Terminal: Hack Nerd Font Mono
 
 Regular and Bold from the official [Nerd Fonts v3.5.1 release](https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.5.1), built on **Hack 3.003**. This was the current release when imported. Download: [Hack.tar.xz](https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/Hack.tar.xz). The archive SHA-256 matches GitHub's release-asset digest:

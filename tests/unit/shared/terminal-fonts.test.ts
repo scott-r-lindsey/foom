@@ -45,6 +45,14 @@ test("family names are bounded text, never CSS syntax", () => {
   }
 });
 
+test.each(["Crimson Pro", "Oswald", "Chivo Mono"])(
+  "keeps %s selectable without exposing its private interface alias",
+  (name) => {
+    expect(terminalFontStack(name)).toBe(`"${name}", ${TERMINAL_FONT_FALLBACK}`);
+    expect(isTerminalFont(`_Foom ${name}`)).toBe(false);
+  },
+);
+
 test("the unchanged default and missing custom fonts always retain bundled fallbacks", () => {
   expect(terminalFontStack(DEFAULT_TERMINAL_FONT)).toBe(TERMINAL_FONT_FALLBACK);
   expect(terminalFontStack("Missing Mono")).toBe(`"Missing Mono", ${TERMINAL_FONT_FALLBACK}`);

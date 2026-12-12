@@ -90,13 +90,16 @@ test("the terminal palette schema accepts an optional opaque selection color and
   expect(refreshable(file, previous)).toBe(true);
 });
 
-test("unedited theme schemas from before sound suggestions and artwork blending refresh", () => {
+test("unedited theme schemas from before bundled families, sound suggestions and artwork blending refresh", () => {
   const file = "schemas/theme.schema.json";
   const current = themeRecord(JSON.parse(OWNED_FILES[file] ?? ""), "$");
-  for (const removed of [["sounds"], ["sounds", "blend"]]) {
+  for (const removed of [[], ["sounds"], ["sounds", "blend"]]) {
     const previous = JSON.stringify(
       current,
-      (key, value: unknown) => (removed.includes(key) ? undefined : value),
+      (key, value: unknown) => {
+        if (key === "family") return { enum: ["geist", "geist-mono", "system", "system-mono"] };
+        return removed.includes(key) ? undefined : value;
+      },
       2,
     );
     expect(refreshable(file, Buffer.from(`${previous}\n`))).toBe(true);

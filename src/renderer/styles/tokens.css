@@ -28,6 +28,28 @@
 }
 
 @font-face {
+  font-family: "_Foom Crimson Pro";
+  src: url("./fonts/crimson-pro.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "_Foom Oswald";
+  src: url("./fonts/oswald.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 200 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "_Foom Chivo Mono";
+  src: url("./fonts/chivo-mono.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
   font-family: "Hack Nerd Font Mono";
   src: url("./fonts/HackNerdFontMono-Regular.woff2") format("woff2");
   font-style: normal;
