@@ -33,32 +33,61 @@ function signal(group: number, name: NodeJS.Signals) {
 }
 
 /** Only for the private session/group created by a Unix PTY launch. */
-export function localProcessGroup(group: number, ownsLeader: () => boolean) {
+export function localProcessGroup(group: number, grace: number) {
   let previous: Map<number, string> | undefined;
   let pending: Promise<void> | undefined;
+  let exitedAt: number | undefined;
+  let signaled = false;
+
+  // Start observing the direct child at launch. If inspection fails, a live
+  // leader can still establish ownership on Stop. Never adopt a leaderless
+  // group after a missed launch observation.
+  const launch = members(group)
+    .then((live) => {
+      if (live.has(group)) previous = live;
+    })
+    .catch(() => {
+      // Retry inspection before any effect.
+    });
+
+  function inherited(live: Map<number, string>, prior: Map<number, string>) {
+    // A worker may have forked after the launch observation. Only bridge the
+    // original leader's spontaneous exit, never a later break in continuity.
+    if (signaled || exitedAt === undefined || live.has(group)) return false;
+    const leader = prior.get(group);
+    if (!leader) return false;
+    const first = Date.parse(leader + " UTC");
+    for (const [pid, start] of live) {
+      const born = Date.parse(start + " UTC");
+      if (prior.has(pid) || !(born >= first && born <= exitedAt)) return false;
+    }
+    return true;
+  }
 
   async function remaining() {
     const live = await members(group);
     if (live.size === 0) return false;
-    if (live.has(group) && !ownsLeader()) throw new Error("Retired local process group leader");
-    // Initially require our direct child as group leader. After it exits,
-    // require continuity through a previously observed member. Never escalate
-    // on the strength of a saved numeric PGID alone, even on shutdown retry.
+    if (live.has(group) && exitedAt !== undefined)
+      throw new Error("Retired local process group leader");
+    const prior = previous;
     if (
-      previous === undefined
+      prior === undefined
         ? !live.has(group)
-        : (live.has(group) && live.get(group) !== previous.get(group)) ||
-          !Array.from(live).some(([pid, start]) => previous?.get(pid) === start)
+        : (live.has(group) && live.get(group) !== prior.get(group)) ||
+          (!Array.from(live).some(([pid, start]) => prior.get(pid) === start) &&
+            !inherited(live, prior))
     )
       throw new Error("Local process group identity changed");
     previous = live;
     return true;
   }
 
-  async function stop(grace: number) {
+  async function stop() {
     if (!Number.isSafeInteger(group) || group <= 1 || group === process.pid)
       throw new Error("Invalid local process group");
+    await launch;
     if (!(await remaining())) return;
+    signaled = true;
     signal(group, "SIGHUP");
     const forceAt = performance.now() + grace;
     let forced = false;
@@ -74,11 +103,16 @@ export function localProcessGroup(group: number, ownsLeader: () => boolean) {
     }
   }
 
-  return (grace: number) => {
-    pending ??= stop(grace).catch((error: unknown) => {
-      pending = undefined;
-      throw error;
-    });
-    return pending;
+  return {
+    leaderExited() {
+      exitedAt = Date.now();
+    },
+    stop: () => {
+      pending ??= stop().catch((error: unknown) => {
+        pending = undefined;
+        throw error;
+      });
+      return pending;
+    },
   };
 }

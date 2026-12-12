@@ -663,5 +663,8 @@ SSH daemon remain unchanged. The local policy bounds **live** absence, unlike
 the SSH daemon. No listener or persistent credential is enabled by this slice.
 
 The local fixture alone opts into [Unix process-group shutdown](../contracts/local-sessions.md).
-A leader exit cannot cancel escalation for surviving group members. Both the
+A spontaneous leader exit starts cleanup of surviving group members even
+when the app is absent. Failed cleanup blocks idle shutdown independently of
+screen lifetime. If a stop fails, the surviving PTY resumes ordinary parser
+backpressure. Both the
 app absence deadline and exit retention use wall-clock checks after suspend.

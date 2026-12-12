@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile, access } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, readFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
@@ -192,6 +192,68 @@ test.skipIf(process.platform === "win32")(
       });
     } finally {
       await host.connect(client).shutdown();
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "a spontaneous leader exit while detached drains a HUP-resistant worker with closed PTY fds",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "orphan-pty-"));
+    const idle = vi.fn();
+    const host = new LocalSessions(idle);
+    const client = { exit: vi.fn(), dropped: vi.fn(), output: () => true };
+    const app = host.connect(client);
+    try {
+      const workerScript = `
+        process.on("SIGHUP", () => {});
+        require("node:fs").writeFileSync("ready", String(process.pid));
+        setTimeout(() => process.exit(1), 15000);
+      `;
+      const launch = app.create("orphan", {
+        command: process.execPath,
+        args: [
+          "-e",
+          `
+          const fs = require("node:fs");
+          const {spawn} = require("node:child_process");
+          const worker = spawn(process.execPath, ["-e", process.argv[1]], {stdio: "ignore"});
+          worker.unref();
+          const timer = setInterval(() => {
+            if (fs.existsSync("exit")) {
+              clearInterval(timer);
+              process.exit(17);
+            }
+          }, 20);
+        `,
+          workerScript,
+        ],
+        cwd: dir,
+        cols: 80,
+        rows: 24,
+        replaceEnvironment: true,
+      });
+      await vi.waitFor(() => access(join(dir, "ready")));
+      const worker = Number(await readFile(join(dir, "ready"), "utf8"));
+      expect(worker).toBeGreaterThan(1);
+      expect(process.kill(worker, 0)).toBe(true);
+      app.disconnect();
+      await writeFile(join(dir, "exit"), "");
+      // No Stop or shutdown request. The host must initiate the drain on exit.
+      await vi.waitFor(
+        () => {
+          expect(() => process.kill(worker, 0)).toThrow();
+        },
+        { timeout: 3500 },
+      );
+      expect(idle).not.toHaveBeenCalled();
+      const back = host.connect(client);
+      expect(back.inventory()).toStrictEqual([{ ...launch, code: 17 }]);
+      await back.shutdown();
+      expect(idle).toHaveBeenCalledOnce();
+    } finally {
+      if (!idle.mock.calls.length) await host.connect(client).shutdown();
+      await rm(dir, { recursive: true, force: true });
     }
   },
 );

@@ -45,11 +45,22 @@ inventory and ID reuse also discard overdue exit records synchronously.
 On Unix only the local session owner requests process-group shutdown. Stop and
 expiry send SIGHUP to the PTY group and escalate to SIGKILL after the ordinary
 grace period if live members remain, even after the leader exits. The manager
-retains the group across stop failures and waits for native exit callbacks.
+records the group at launch and starts draining it on any leader exit, including
+a natural exit while detached. A failed drain keeps its own retry record after
+screen disposal and exit-record eviction. Shutdown must drain these groups and
+wait for native exit callbacks before the host reports idle. Failed Stop restores
+parser backpressure for a surviving PTY. Failed shutdown rechecks queued output
+before admitting more work.
+
 An absolute-path system ps query reads PID, parent, group, state and start time
-without command lines. The initial leader must be a direct child. Each later
-observation must overlap by PID and start time, and a changed leader refuses
-escalation. Zombies have exited. Inspection failures and ambiguous ownership
-fail shutdown. These checks reduce PID reuse risk but the process snapshot and
+without command lines. The initial leader must be a direct child. The host refuses
+escalation if the leader changes. A worker can join after the launch observation.
+On spontaneous exit, a leaderless group with no previously observed member
+requires an observed original leader and new worker identities whose start
+times fall within that leader's observed lifetime. Otherwise each observation
+must overlap by PID and start time. A missed launch observation requires
+re-establishing ownership through the live leader before signaling. Zombies have
+exited. Inspection failures and ambiguous ownership fail shutdown.
+These checks reduce PID reuse risk but the process snapshot and
 signal are separate system calls. Start times have second precision. Descendants
 that leave the original process group are outside this shutdown guarantee.
