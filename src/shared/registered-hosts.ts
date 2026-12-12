@@ -79,19 +79,23 @@ export function hostNickname(value: unknown): value is string {
   return validNickname(value, false);
 }
 
+function foldHostCharacter(character: string): string {
+  if (character === "ı") return character;
+  if (character === "ẞ") return "ss";
+  // Cherokee folds to uppercase for Unicode's case-folding stability.
+  if (/\p{Script=Cherokee}/u.test(character)) return character.toUpperCase();
+  return character.toUpperCase().toLowerCase();
+}
+
 function foldHostName(value: string): string {
-  // Unicode NFKC_Casefold (DerivedNormalizationProps.txt). Fold each decomposed
-  // code point independently to avoid contextual lowercasing of Greek sigma.
-  const decomposed = value.normalize("NFKD").replace(/\p{Default_Ignorable_Code_Point}/gu, "");
-  return Array.from(decomposed, (character) => {
-    if (character === "ı") return character;
-    if (character === "ẞ") return "ss";
-    // Cherokee folds to uppercase for Unicode's case-folding stability.
-    if (/\p{Script=Cherokee}/u.test(character)) return character.toUpperCase();
-    return character.toUpperCase().toLowerCase();
-  })
-    .join("")
-    .normalize("NFC");
+  // NFKC_Casefold maps each input code point before normalizing the result.
+  // Whole-string NFKD can reorder a following accent ahead of U+037A's combining iota.
+  let folded = "";
+  for (const character of value) {
+    if (/\p{Default_Ignorable_Code_Point}/u.test(character)) continue;
+    for (const part of character.normalize("NFKD")) folded += foldHostCharacter(part);
+  }
+  return folded.normalize("NFC");
 }
 
 export function hostDisplayName(entry: Pick<RegisteredHost, "host" | "nickname">): string {

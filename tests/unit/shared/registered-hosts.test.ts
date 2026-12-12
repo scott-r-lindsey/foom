@@ -534,6 +534,13 @@ test.each([
   expect(hostNicknameError(entries, "other", candidate)).toBe("Name already used");
 });
 
+test("nickname uniqueness folds Greek ypogegrammeni before a following accent", () => {
+  const first = { host: "worker", codeFolder: "~/code", nickname: "host\u037a\u0301" };
+  const second = { host: "other", codeFolder: "~/code", nickname: "host ί" };
+  expect(hostNicknameError([first], second.host, second.nickname)).toBe("Name already used");
+  expect(registeredHosts([first, second])).toBe(false);
+});
+
 test("host nicknames preserve legacy names and check new names against existing display names", () => {
   expect(hostNickname(undefined)).toBe(false);
   expect(hostDisplayName({ host: "me@dozer.local" })).toBe("dozer");
