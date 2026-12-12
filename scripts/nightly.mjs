@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { globSync, readFileSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
+import { globSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const platforms = ["darwin-arm64", "linux-x64", "win32-x64"];
@@ -96,6 +96,20 @@ export function checksums(packages) {
   return packages.map(({ name, data }) => checksumLine(name, digest(data))).join("");
 }
 
+// GitHub retains the original tested bytes after a same-commit rebuild.
+export function releasePackages(directory, info) {
+  const names = readdirSync(directory).filter((name) => name !== "SHA256SUMS");
+  const namePrefix = `Foom-nightly-${info.day}-${info.short}-`;
+  if (names.length !== 9 || names.some((name) => !name.startsWith(namePrefix)))
+    throw new Error("Unexpected nightly release assets");
+  const packages = names.map((name) => ({ name, data: readFileSync(join(directory, name)) }));
+  const expected = checksums(packages).trimEnd().split("\n").sort();
+  const recorded = readFileSync(join(directory, "SHA256SUMS"), "utf8").trimEnd().split("\n").sort();
+  if (expected.join("\n") !== recorded.join("\n"))
+    throw new Error("Nightly release asset checksum mismatch");
+  return packages;
+}
+
 const siteComplete = "\n<!-- nightly site publication complete -->";
 
 function releaseMatches(release, sha) {
@@ -164,13 +178,154 @@ async function verifiedReleaseAssets(github, repo, releaseId, info) {
   );
 }
 
+const datedTag = (info) => `nightly-${info.day}-${info.short}`;
+const retention = 14;
+
+async function history(github, repo) {
+  const releases = await github.paginate(github.rest.repos.listReleases, {
+    ...repo,
+    per_page: 100,
+  });
+  const published = releases.filter(
+    ({ tag_name, draft, prerelease }) =>
+      draft === false && prerelease === true && /^nightly-\d{8}-[a-f0-9]{7}$/.test(tag_name),
+  );
+  for (const release of published)
+    if (!Number.isFinite(Date.parse(release.published_at)))
+      throw new Error("Missing nightly publication time");
+  published.sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at) || b.id - a.id);
+  return { releases, published };
+}
+
+// Keep the rolling release as the recovery source. Signing the same commit
+// again can produce different bytes, including a different checksum file.
+export async function archiveNightly({ github, context, reuse, info = buildIdentity() }) {
+  const repo = context.repo;
+  const rolling = await publishedRelease(github, repo);
+  if (info.sha !== context.sha || !rolling || !releaseMatches(rolling, info.sha))
+    throw new Error("Rolling nightly does not match the tested commit");
+  const tag = datedTag(info);
+  const ref = `tags/${tag}`;
+  const target = async () => (await github.rest.git.getRef({ ...repo, ref })).data.object.sha;
+  // GitHub ignores target_commitish for an existing tag. Never adopt a
+  // different commit on a short-SHA collision or a manually created tag.
+  try {
+    if ((await target()) !== info.sha) throw new Error("Conflicting dated nightly tag");
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+  const { releases } = await history(github, repo);
+  const matches = releases.filter((release) => release.tag_name === tag);
+  let [release] = matches;
+  if (
+    matches.length > 1 ||
+    (release &&
+      (!release.prerelease ||
+        release.target_commitish !== info.sha ||
+        !release.body?.startsWith(`Commit: ${info.sha}\n`)))
+  )
+    throw new Error("Conflicting dated nightly");
+
+  const packages = reuse
+    ? releasePackages("nightly-release-assets", info)
+    : assets("nightly-packages", info);
+  const manifest = reuse
+    ? readFileSync("nightly-release-assets/SHA256SUMS")
+    : Buffer.from(checksums(packages));
+  const desired = [...packages, { name: "SHA256SUMS", data: manifest }];
+  const expected = new Map(desired.map(({ name, data }) => [name, digest(data)]));
+  const exact = (listed) =>
+    listed.length === desired.length &&
+    listed.every(
+      (asset) =>
+        asset.state === "uploaded" &&
+        expected.has(asset.name) &&
+        expected.get(asset.name) === asset.digest,
+    );
+  if (!exact(await listReleaseAssets(github, repo, rolling.id)))
+    throw new Error("Rolling nightly assets differ from archive inputs");
+
+  const repos = github.rest.repos;
+  if (!release) {
+    release = (
+      await repos.createRelease({
+        ...repo,
+        tag_name: tag,
+        target_commitish: info.sha,
+        name: rolling.name,
+        body: rolling.body,
+        draft: true,
+        prerelease: true,
+        make_latest: "false",
+      })
+    ).data;
+  }
+  if (release.draft) {
+    const existing = await listReleaseAssets(github, repo, release.id);
+    for (const asset of desired) {
+      const uploaded = existing.find(({ name }) => name === asset.name);
+      if (uploaded?.state === "uploaded" && uploaded.digest === expected.get(asset.name)) continue;
+      if (uploaded) throw new Error("Conflicting dated nightly draft asset");
+      await repos.uploadReleaseAsset({
+        ...repo,
+        release_id: release.id,
+        ...asset,
+        headers: { "content-type": "application/octet-stream" },
+      });
+    }
+    if (!exact(await listReleaseAssets(github, repo, release.id)))
+      throw new Error("Incomplete dated nightly draft");
+    await repos.updateRelease({
+      ...repo,
+      release_id: release.id,
+      target_commitish: info.sha,
+      draft: false,
+      prerelease: true,
+      make_latest: "false",
+    });
+  }
+  const current = (await repos.getReleaseByTag({ ...repo, tag })).data;
+  if (
+    current.id !== release.id ||
+    !releaseMatches(current, info.sha) ||
+    (await target()) !== info.sha ||
+    !exact(await listReleaseAssets(github, repo, current.id))
+  )
+    throw new Error("Dated nightly publication failed verification");
+}
+
+// Run only after both GitHub releases and any configured site upload succeeded.
+export async function pruneNightlies({ github, context, info = buildIdentity() }) {
+  const repo = context.repo;
+  const { published } = await history(github, repo);
+  if (
+    info.sha !== context.sha ||
+    !published
+      .slice(0, retention)
+      .some((release) => release.tag_name === datedTag(info) && releaseMatches(release, info.sha))
+  )
+    throw new Error("Current dated nightly missing from retained releases");
+  for (const release of published.slice(retention)) {
+    await github.rest.repos.deleteRelease({ ...repo, release_id: release.id });
+    await github.rest.git.deleteRef({ ...repo, ref: `tags/${release.tag_name}` });
+  }
+}
+
 export async function nightlyPublished({ github, context, siteEnabled, info }) {
   const release = await publishedRelease(github, context.repo);
   if (!release || !releaseMatches(release, context.sha)) return false;
-  if (siteEnabled) return release.body.endsWith(siteComplete);
+  if (siteEnabled && !release.body.endsWith(siteComplete)) return false;
   const current = info ?? buildIdentity();
   if (current.sha !== context.sha) throw new Error("Checkout does not match scheduled commit");
-  return verifiedReleaseAssets(github, context.repo, release.id, current);
+  const { published } = await history(github, context.repo);
+  if (
+    published.length > retention ||
+    !published.some(
+      (entry) => entry.tag_name === datedTag(current) && releaseMatches(entry, current.sha),
+    )
+  )
+    return false;
+  return siteEnabled || verifiedReleaseAssets(github, context.repo, release.id, current);
 }
 
 export async function markSitePublished({ github, context }) {
@@ -187,7 +342,7 @@ export async function markSitePublished({ github, context }) {
 
 // Called only by the gated, serialized contents:write job. GitHub data is text,
 // never shell source; even commit ranges are validated full hashes.
-export async function publish({ github, context, directory = "nightly-packages" }) {
+export async function publish({ github, context, siteEnabled, directory = "nightly-packages" }) {
   if (
     !nightlyRequested(
       context.eventName,
@@ -230,9 +385,11 @@ export async function publish({ github, context, directory = "nightly-packages" 
         base: previousSha,
         head: info.sha,
       });
-      if (comparison.data.status !== "ahead") return;
+      if (comparison.data.status !== "ahead") return "skip";
     }
   }
+  if (previousSha === info.sha && (await nightlyPublished({ github, context, siteEnabled, info })))
+    return "skip";
   const range = previousSha ? `${previousSha}..${info.sha}` : info.sha;
   const commits = execFileSync("git", ["log", "--first-parent", "--format=%h %s", range, "--"], {
     encoding: "utf8",

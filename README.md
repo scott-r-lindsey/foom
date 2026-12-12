@@ -7,7 +7,8 @@ xterm.js and node-pty.
 ## Try a nightly
 
 Download the latest tested build from the [rolling nightly prerelease](https://github.com/scott-r-lindsey/foom/releases/tag/nightly).
-It contains macOS arm64, Linux x64 and Windows x64 ZIPs and `SHA256SUMS`.
+The [Releases page](https://github.com/scott-r-lindsey/foom/releases) also keeps the 14 most recent nightlies under `nightly-YYYYMMDD-<shortsha>` tags.
+Each build includes macOS arm64, Linux x64 and Windows x64 installers, ZIPs and `SHA256SUMS`.
 Follow the [unsigned-build opening steps](docs/nightly-opening.md).
 
 ## Develop

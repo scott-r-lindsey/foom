@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  archiveNightly,
+  pruneNightlies,
   assets,
   buildIdentity,
   checksums,
@@ -130,7 +132,9 @@ test("the schedule retries a matching prerelease until the site upload is record
   const context = { sha, repo: { owner: "test", repo: "foom" } };
   const release = { id: 10, prerelease: true, draft: false, body: `Commit: ${sha}\nNotes\n` };
   const mock = api(release);
-  const status = { ...mock, context, siteEnabled: true };
+  const info = identity(sha, "2026-10-08T00:00:00Z", "0.1.0");
+  mock.github.paginate = async () => [dated(info)];
+  const status = { ...mock, context, siteEnabled: true, info };
   assert.equal(await nightlyPublished(status), false);
   assert.equal(await nightlyPublished({ ...status, ...api() }), false);
   await assert.rejects(
@@ -187,7 +191,7 @@ test("duplicate or stale runs leave the previous nightly untouched", async (t) =
   const { context } = fixture(t);
   for (const previous of [{ sha, status: "behind" }]) {
     const mock = api({ id: 10, ...previous });
-    await publish({ ...mock, context });
+    assert.equal(await publish({ ...mock, context }), "skip");
     assert.ok(
       mock.calls.every(([name]) =>
         ["getReleaseByTag", "getCommit", "compareCommits"].includes(name),
@@ -267,7 +271,10 @@ function publication(failAt) {
     }
   };
   const github = {
-    paginate: async () => stored.map((asset) => ({ ...asset })).reverse(),
+    paginate: async (method) =>
+      method === github.rest.repos.listReleases
+        ? [dated(info)]
+        : stored.map((asset) => ({ ...asset })).reverse(),
     rest: {
       repos: {
         async getReleaseByTag() {
@@ -442,4 +449,174 @@ test("macOS nightly bundle versions are numeric and increase across same-day com
     { version: "bad-nightly.string", foomNightlyDate: first.foomNightlyDate },
   ])
     assert.throws(() => macBundleVersion(manifest));
+});
+
+function dated(info) {
+  return {
+    id: 100,
+    tag_name: `nightly-${info.day}-${info.short}`,
+    body: `Commit: ${info.sha}\nNotes`,
+    published_at: info.date,
+    draft: false,
+    prerelease: true,
+    target_commitish: info.sha,
+  };
+}
+
+function archiveFixture(t) {
+  const { info, context } = fixture(t);
+  const current = dated(info);
+  const rolling = { ...current, id: 99, tag_name: "nightly" };
+  const packages = assets("nightly-packages", info);
+  const files = [...packages, { name: "SHA256SUMS", data: Buffer.from(checksums(packages)) }];
+  const metadata = ({ name, data }, id) => ({
+    id,
+    name,
+    size: data.length,
+    state: "uploaded",
+    digest: `sha256:${createHash("sha256").update(data).digest("hex")}`,
+  });
+  const original = files.map(metadata);
+  const archived = [];
+  const releases = [rolling];
+  const writes = [];
+  const repos = {
+    listReleases() {},
+    listReleaseAssets() {},
+    async getReleaseByTag({ tag }) {
+      return { data: releases.find((item) => item.tag_name === tag && !item.draft) };
+    },
+    async getCommit({ ref }) {
+      assert.equal(ref, "nightly");
+      return { data: { sha: info.sha } };
+    },
+    async getReleaseAsset({ asset_id }) {
+      return { data: files[asset_id].data };
+    },
+    async createRelease(args) {
+      assert.equal(args.tag_name, current.tag_name);
+      assert.equal(args.target_commitish, context.sha);
+      assert.equal(args.make_latest, "false");
+      assert.ok(args.draft && args.prerelease);
+      writes.push("draft");
+      const data = { ...args, id: current.id };
+      releases.push(data);
+      return { data };
+    },
+    async uploadReleaseAsset(args) {
+      assert.equal(args.release_id, current.id);
+      archived.push(metadata(args, archived.length));
+      writes.push(args.name);
+    },
+    async updateRelease(args) {
+      assert.equal(args.release_id, current.id);
+      assert.equal(args.make_latest, "false");
+      assert.ok(!args.draft && args.prerelease);
+      assert.equal(archived.length, 10);
+      Object.assign(releases.at(-1), args, { published_at: info.date });
+      writes.push("publish");
+    },
+    async deleteRelease({ release_id }) {
+      writes.push(release_id);
+      releases.splice(
+        releases.findIndex(({ id }) => id === release_id),
+        1,
+      );
+    },
+  };
+  const github = {
+    rest: {
+      repos,
+      git: {
+        async getRef({ ref }) {
+          assert.equal(ref, `tags/${current.tag_name}`);
+          if (!releases.some((item) => item.id === current.id && !item.draft))
+            throw Object.assign(new Error("No tag"), { status: 404 });
+          return { data: { object: { sha: info.sha } } };
+        },
+        async deleteRef({ ref }) {
+          writes.push(ref);
+        },
+      },
+    },
+    async paginate(method, { release_id }) {
+      if (method === repos.listReleases) return releases;
+      assert.equal(method, repos.listReleaseAssets);
+      return release_id === rolling.id ? original : archived;
+    },
+  };
+  return { github, context, releases, writes, original, archived, files };
+}
+
+test("dated nightly mirrors rolling bytes and a completed duplicate performs no writes", async (t) => {
+  const mock = archiveFixture(t);
+  assert.equal(await nightlyPublished(mock), false);
+  await archiveNightly(mock);
+  assert.deepEqual(mock.archived, mock.original);
+  mock.writes.length = 0;
+  await archiveNightly(mock);
+  assert.equal(await publish(mock), "skip");
+  assert.deepEqual(mock.writes, []);
+});
+
+test("only the 14 most recently published dated prereleases survive, including same-day builds", async (t) => {
+  const mock = archiveFixture(t);
+  const older = Array.from({ length: 16 }, (_, id) => ({
+    id,
+    tag_name: `nightly-20260101-${(100 - id).toString(16).padStart(7, "0")}`,
+    prerelease: true,
+    draft: false,
+    published_at: new Date(1000 * Math.floor(id / 2)).toISOString(),
+  }));
+  const protectedReleases = [
+    { ...older[0], id: 20, tag_name: "v1.2.3" },
+    { ...older[0], id: 21, tag_name: "nightly-20250101-1234567", draft: true },
+    { ...older[0], id: 22, tag_name: "nightly-20250101-abcdef0", prerelease: false },
+    { ...older[0], id: 23, tag_name: "nightly-20250101-abcdef0-extra" },
+  ];
+  mock.releases.push(...protectedReleases, ...older);
+  await assert.rejects(pruneNightlies(mock), /missing/);
+  assert.deepEqual(mock.writes, []);
+  await archiveNightly(mock);
+  mock.writes.length = 0;
+  await pruneNightlies(mock);
+  assert.deepEqual(
+    mock.writes,
+    [2, 1, 0].flatMap((id) => [id, `tags/${older[id].tag_name}`]),
+  );
+  assert.equal(mock.releases.length, 14 + protectedReleases.length + 1);
+});
+
+test("failed dated upload leaves history intact and retry uses the original signed assets", async (t) => {
+  const mock = archiveFixture(t);
+  const repos = mock.github.rest.repos;
+  const upload = repos.uploadReleaseAsset;
+  repos.uploadReleaseAsset = async (args) => {
+    if (mock.archived.length === 3) throw new Error("interrupted");
+    await upload(args);
+  };
+  await assert.rejects(archiveNightly(mock), /interrupted/);
+  assert.equal(mock.writes.length, 4);
+  assert.ok(mock.releases.at(-1).draft);
+  repos.uploadReleaseAsset = upload;
+  writeFileSync("nightly-packages/Foom.dmg", "new signature");
+  assert.equal(await publish(mock), true);
+  mkdirSync("nightly-release-assets");
+  for (const file of mock.files)
+    writeFileSync(join("nightly-release-assets", file.name), file.data);
+  await archiveNightly({ ...mock, reuse: true });
+  assert.equal(mock.writes.length, 12);
+  assert.deepEqual(
+    mock.archived.map((a) => a.digest).sort(),
+    mock.original.map((a) => a.digest).sort(),
+  );
+});
+
+test("a colliding dated tag cannot publish a release at a different commit", async (t) => {
+  const mock = archiveFixture(t);
+  mock.github.rest.git.getRef = async () => ({
+    data: { object: { sha: mock.context.sha.slice(0, 7) + "0".repeat(33) } },
+  });
+  await assert.rejects(archiveNightly(mock), /Conflicting dated nightly tag/);
+  assert.deepEqual(mock.writes, []);
 });

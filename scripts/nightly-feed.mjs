@@ -1,10 +1,17 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { assets, buildIdentity, checksums, identity, macBundleVersion } from "./nightly.mjs";
+import {
+  assets,
+  buildIdentity,
+  checksums,
+  identity,
+  macBundleVersion,
+  releasePackages,
+} from "./nightly.mjs";
 
 const prefix = "updates/nightly/";
 const digest = (data) => createHash("sha256").update(data).digest("hex");
@@ -85,20 +92,6 @@ function parseAwsJson(output) {
   } catch {
     throw new Error("Invalid AWS JSON response");
   }
-}
-
-// GitHub retains the original tested bytes after a same-commit rebuild.
-export function releasePackages(directory, info) {
-  const names = readdirSync(directory).filter((name) => name !== "SHA256SUMS");
-  const namePrefix = `Foom-nightly-${info.day}-${info.short}-`;
-  if (names.length !== 9 || names.some((name) => !name.startsWith(namePrefix)))
-    throw new Error("Unexpected nightly release assets");
-  const packages = names.map((name) => ({ name, data: readFileSync(join(directory, name)) }));
-  const expected = checksums(packages).trimEnd().split("\n").sort();
-  const recorded = readFileSync(join(directory, "SHA256SUMS"), "utf8").trimEnd().split("\n").sort();
-  if (expected.join("\n") !== recorded.join("\n"))
-    throw new Error("Nightly release asset checksum mismatch");
-  return packages;
 }
 
 /** Input is the tested packages for this commit, including the notarized macOS ZIP. */

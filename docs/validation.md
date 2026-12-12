@@ -387,7 +387,7 @@ Follow [AGENTS.md](../AGENTS.md#validation-and-delivery) for pre-push checks and
 
 Account owners should configure an Actions budget with **Stop usage when budget limit is reached** enabled in GitHub billing settings, plus usage alerts. Budget alerts alone do not stop spending. Review and delete obsolete development artifacts in Actions after preserving any needed downloads; reducing workflow retention affects new uploads, and deleting old artifacts prevents future storage accrual without reversing existing charges. Billing settings and existing artifact cleanup are account operations, not changes this workflow applies. See [GitHub budgets](https://docs.github.com/en/billing/how-tos/set-up-budgets) and [Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
 
-Local `package` output goes to `out/`; `make` installers and ZIPs go to `out/make/`. Build on each target OS. These are ad-hoc development artifacts on macOS and unsigned on Linux/Windows. Published macOS nightlies are Developer ID signed, notarized and stapled in the main-only `Release` job after the Quality gate; the publisher waits for its signed artifact. See [packaging and signing](architecture.md#packaging-and-macos-signing-601) for credentials, entitlements and the manual credential check. Windows signing remains #665; unsigned Windows installers are published only on the nightly channel. The rolling nightly is a public prerelease, never Latest; its tag points to the tested commit. Publication reuses the tested ZIPs. CI stamps the version only in its disposable checkout, leaving the committed package and lockfile versions unchanged. A serialized publisher ignores duplicate or older commits. Updates follow the [stable/nightly policy](product.md#updates-603); nightly macOS installs on quit through the [static feed](#nightly-feed-provisioning-604), while Linux/Windows remain notice-only. Versioned draft publication is described below.
+Local `package` output goes to `out/`; `make` installers and ZIPs go to `out/make/`. Build on each target OS. These are ad-hoc development artifacts on macOS and unsigned on Linux/Windows. Published macOS nightlies are Developer ID signed, notarized and stapled in the main-only `Release` job after the Quality gate; the publisher waits for its signed artifact. See [packaging and signing](architecture.md#packaging-and-macos-signing-601) for credentials, entitlements and the manual credential check. Windows signing remains #665; unsigned Windows installers are published only on the nightly channel. CI stamps the version only in its disposable checkout, leaving the committed package and lockfile versions unchanged. Updates follow the [stable/nightly policy](product.md#updates-603); nightly macOS installs on quit through the [static feed](#nightly-feed-provisioning-604), while Linux/Windows remain notice-only. Versioned draft publication is described below.
 
 The independent Real CLI MCP probe runs on every scheduled and manual dispatch
 except credential-only checks, including nights without changes to main. It is excluded from the Quality gate and
@@ -649,6 +649,34 @@ smoke compares the sealed and runtime semver and both native plist versions.
 The commit date is used for same-day notice ordering against the rolling release's
 commit date. Existing nightlies without that field can detect a later UTC day, but do not guess the
 order of two different commits from the same day. Nightly macOS installation now uses the [static feed](#nightly-feed-provisioning-604).
+
+## Nightly publication and retention (#1538)
+
+The serialized publisher ignores older or divergent commits and skips a completed
+commit on retry. It moves the existing `nightly` tag and updates its prerelease
+in place so existing release and asset links keep working. This keeps the
+publisher’s staged checksum swap and rollback for the rolling release and gives
+retries a source for the original signed bytes if a later step fails.
+
+The publisher stages a second prerelease as a draft at the tested commit.
+Its tag is `nightly-YYYYMMDD-<shortsha>`, using the same UTC commit date and
+first seven SHA characters as the packages. Both prereleases use the same
+tested installers, ZIPs and `SHA256SUMS` and neither becomes Latest. A retry
+resumes a matching draft and checks the original bytes against GitHub’s digests.
+The publisher verifies the public dated release, tag target and assets before
+uploading the configured site feed.
+
+Only after those steps succeed does it prune the paginated release list by
+publication time, newest first, breaking ties by higher release ID. It keeps
+14 published dated prereleases and deletes each older matching release and
+its tag. Drafts, stable versions and the rolling release are outside this set.
+After merge, the user verifies the first real publication with `publish_nightly`
+on `main`.
+
+GitHub retention does not affect the site’s downloads or updater. The feed
+generator writes the manifest and macOS `latest-mac.json` update URLs under
+`https://foom-term.com/updates/nightly/artifacts/<full-sha>/`. The macOS client
+checks that URL before downloading the ZIP. Pruning never deletes site objects.
 
 ## Nightly feed provisioning (#604)
 
