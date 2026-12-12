@@ -9,23 +9,15 @@ import {
   renameSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { fixtureEnvironment } from "../tests/helpers/environment.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { gitSync } from "../tests/helpers/git.js";
-import {
-  evidenceChanges,
-  evidencePlan,
-  formatEvidence,
-  fanOut,
-  changedPaths,
-  runAffected,
-  selectAffected,
-  runCI,
-} from "./electron-affected.mjs";
+import { evidenceChanges, evidencePlan, formatEvidence, fanOut } from "./electron-evidence.mjs";
+import { changedPaths, runAffected, selectAffected, runCI } from "./electron-affected.mjs";
 
 test("affected selection unions mapped areas deterministically", () => {
   const paths = [
@@ -503,4 +495,75 @@ test("only drafts emit the advisory report without providing selection outputs",
   assert.match(step, /continue-on-error: true/);
   assert.match(step, /run: node scripts\/electron-affected.mjs --report/);
   assert.doesNotMatch(step, /id:|GITHUB_OUTPUT/);
+});
+
+test("required change detection emits full ready PR outputs when advisory imports throw", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "foom-evidence-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const hook = join(root, "fail-evidence.mjs");
+  writeFileSync(
+    hook,
+    `
+    import { registerHooks } from "node:module";
+    registerHooks({
+      load(url, context, nextLoad) {
+        if (url.endsWith("/electron-evidence.mjs") || url.endsWith("/electron-coverage.mjs"))
+          throw new Error("advisory module unavailable");
+        return nextLoad(url, context);
+      },
+    });
+  `,
+  );
+  const event = join(root, "event.json");
+  const output = join(root, "outputs");
+  writeFileSync(
+    event,
+    JSON.stringify({
+      action: "ready_for_review",
+      pull_request: { draft: false, base: { sha: "a".repeat(40) }, head: { sha: "b".repeat(40) } },
+    }),
+  );
+  const run = (script, ...args) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--import",
+        pathToFileURL(hook).href,
+        fileURLToPath(new URL(script, import.meta.url)),
+        ...args,
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...fixtureEnvironment(),
+          GITHUB_EVENT_NAME: "pull_request",
+          GITHUB_EVENT_PATH: event,
+          GITHUB_OUTPUT: output,
+          GITHUB_WORKFLOW_SHA: "",
+        },
+      },
+    );
+  for (const flag of ["--report", "--fan-out"]) {
+    const advisory = run("./electron-affected.mjs", flag);
+    assert.notEqual(advisory.status, 0);
+    assert.match(advisory.stderr, /advisory module unavailable/);
+  }
+  const required = run("./ci-changes.mjs");
+  assert.equal(required.status, 0, required.stderr);
+  const outputs = Object.fromEntries(
+    readFileSync(output, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => line.split("=")),
+  );
+  assert.equal(outputs.desktop_required, "true");
+  assert.equal(outputs.electron_suites, "[]");
+  for (const [platform, count] of [
+    ["linux", 5],
+    ["windows", 6],
+    ["macos", 8],
+  ]) {
+    assert.equal(JSON.parse(outputs[`desktop_matrix_${platform}`]).length, count);
+  }
 });
