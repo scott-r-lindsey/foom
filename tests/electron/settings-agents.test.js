@@ -499,6 +499,32 @@ async function openInstallerBoards(app) {
   return { board, page, other, closeOwner };
 }
 
+async function crashInstallerOwner(app, owner, other) {
+  const survivor = await app.browserWindow(other);
+  const otherPid = await survivor.evaluate((window) => window.webContents.getOSProcessId());
+  const pid = await owner.evaluate((window) => {
+    const contents = window.webContents;
+    contents.once("render-process-gone", (_event, details) => {
+      globalThis.installerRendererLoss = details.reason;
+    });
+    return contents.getOSProcessId();
+  });
+  if (process.platform === "linux") {
+    // A renderer-directed crash can stall on Linux CI. Kill only the isolated
+    // owner renderer, without requiring it to process a crash request.
+    assert.ok(Number.isSafeInteger(pid) && pid > 1);
+    assert.ok(otherPid > 1);
+    assert.notEqual(pid, otherPid);
+    assert.notEqual(pid, app.process().pid);
+    process.kill(pid, "SIGKILL");
+  } else {
+    await owner.evaluate((window) => window.webContents.forcefullyCrashRenderer());
+  }
+  await expect
+    .poll(() => app.evaluate(() => globalThis.installerRendererLoss))
+    .toMatch(/^(crashed|killed)$/);
+}
+
 async function delayedInstallerRemoval(app, board) {
   const id = await board.evaluate(
     async () =>
@@ -545,7 +571,7 @@ async function delayedInstallerRemoval(app, board) {
     },
     { entry: path.resolve("build/main/main.js"), id },
   );
-  await owner.evaluate((window) => window.webContents.forcefullyCrashRenderer());
+  await crashInstallerOwner(app, owner, other);
   await app.evaluate(() => globalThis.hostAnswered);
   await expect
     .poll(() => app.evaluate(() => globalThis.removalCounts))
@@ -680,14 +706,8 @@ async function preflightInstaller(context, mode) {
       await expect.poll(() => app.evaluate(() => globalThis.installerCalls.stops)).toBe(1);
     }
     try {
-      await owner.evaluate(async (window) => {
-        const gone = new Promise((resolve) =>
-          window.webContents.once("render-process-gone", resolve),
-        );
-        window.webContents.forcefullyCrashRenderer();
-        await gone;
-        globalThis.releaseStop?.();
-      });
+      await crashInstallerOwner(app, owner, board);
+      if (mode === "pending-stop") await app.evaluate(() => globalThis.releaseStop());
       await expect.poll(() => app.evaluate(() => globalThis.installerRunning())).toBe(false);
       assert.equal(await owner.evaluate((window) => window.isDestroyed()), false);
       await launch.click();
