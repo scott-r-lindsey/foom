@@ -424,6 +424,10 @@ preceding phase unless noted; do not mark #846 closed through this spike PR.
 - First, require forward secrecy and verify Electron support before any
   management or terminal traffic uses the socket. Static TLS 1.2 PSK remains
   limited to fixture inventory.
+- Before production rollout on macOS, refuse enrollment when an extended ACL
+  is present on the profile or any ancestor. The native helper could use
+  `acl_get_link_np` for this check. Revisit compatibility with group-writable
+  home directories created with umask `002`, which current mode checks reject.
 - Reuse the PTY manager in a detached host with isolated profile socket,
   authenticated app channel, generations, lock/recovery and immutable resources.
 - Fixture app exits normally and by SIGKILL; the same shell PID/state and replay

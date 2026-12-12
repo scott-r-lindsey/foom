@@ -75,9 +75,19 @@ that leave the original process group are outside this shutdown guarantee.
 
 After profile selection and single-instance admission, enrollment takes a
 canonical Mac or Linux profile path. It rejects a socket path over 100 UTF-8
-bytes, foreign ownership, symlinks and writable ancestors other than trusted
-sticky directories. The profile must belong to this user and disallow group
-and other writes. Only exclusive creation of the 0700 `local-host` directory
+bytes, symlinks and profiles owned by another user. Ancestors must belong to
+this user or root. Enrollment rejects group or other write bits on the profile
+and its ancestors, except on sticky ancestors. This can reject a group-writable
+home directory created with umask `002`. Revisit that compatibility issue before
+rollout.
+
+**Known macOS limitation.** The mode-bit checks in `checkProfile` do not
+inspect extended access control lists (ACLs). An ACL on the profile or an
+ancestor can grant another user `add_subdirectory` or `delete_child` even
+when the mode bits pass. Production enrollment must refuse paths with
+extended ACLs.
+
+Only exclusive creation of the 0700 `local-host` directory
 permits generating a random 128-bit profile ID and 256-bit management key.
 Electron safeStorage encrypts the version, path, ID and key together. Main
 requires both a supported backend and available encryption. The 0600
@@ -87,9 +97,12 @@ enrollment, requires recovery. Reopening never regenerates a key. Copying
 the ciphertext to another profile fails the path check. Filesystem checks
 are separate observations and do not defend against hostile same-UID races.
 
-The Node fixture owns binding and cleanup of a 0600 Unix socket inside a
-private temporary directory. The server itself starts unbound. Both sides
-already know the host epoch. TLS 1.2 with only `PSK-AES256-GCM-SHA384`
+The Node fixture binds the server to `<profile>/local-host/h.sock` and
+cleans up the socket. During bind, the 0700 `local-host` directory restricts
+access to the socket path, subject to the ACL limitation above. The fixture
+sets the socket mode to 0600 only after the server emits `listening`.
+
+Both sides already know the host epoch. TLS 1.2 with only `PSK-AES256-GCM-SHA384`
 uses identity `foom-inventory-v1`. HKDF-SHA256 derives a 32-byte PSK from
 the management key, with the lowercase hexadecimal profile ID as UTF-8 salt
 and `foom-inventory-v1/<epoch>` as UTF-8 info. TLS authenticates both peers
