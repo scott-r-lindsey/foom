@@ -1,6 +1,6 @@
 name: CI
 
-# Drafts select affected Electron suites. Ready PRs require full validation on
+# Drafts run Electron on Linux only. Ready PRs require full validation on
 # every platform. A ready transition can reuse a verified full run.
 # Platform failures surface while the work is in progress. A newer push cancels
 # the branch's previous run. Nightly runs validate main until publication succeeds.
@@ -56,6 +56,7 @@ jobs:
       contents: read
       actions: read
     outputs:
+      draft: ${{ steps.changes.outputs.draft }}
       desktop_required: ${{ steps.changes.outputs.desktop_required }}
       reused_run_id: ${{ steps.reuse.outcome == 'success' && steps.reuse.outputs.run-id || '' }}
       desktop_matrix_linux: ${{ steps.changes.outputs.desktop_matrix_linux }}
@@ -89,7 +90,7 @@ jobs:
       - name: Record full PR inputs (${{ github.event.pull_request.base.repo.id }}, ${{ github.event.pull_request.base.ref }}, ${{ github.event.pull_request.base.sha }}, ${{ steps.changes.outputs.workflow_fingerprint }})
         if: >-
           github.event_name == 'pull_request' && steps.changes.outputs.workflow_fingerprint != '' &&
-          steps.changes.outputs.desktop_required == 'true' && steps.changes.outputs.electron_suites == '[]'
+          steps.changes.outputs.desktop_required == 'true' && steps.changes.outputs.draft == 'false'
         run: ':'
       - name: Look for reusable full PR validation
         id: reuse
@@ -297,7 +298,7 @@ jobs:
           # Permit Chromium's user-namespace sandbox on this ephemeral CI runner.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The full suite uses five Linux, six Windows and eight macOS named-test shards.
-      # Affected draft suites use one 1/1 shard per platform instead.
+      # Affected drafts use one 1/1 Linux shard.
       # See docs/electron-shards.md for measurements and the checked-in plan.
       # Per-test deadlines and the Electron worker watchdog still bound hangs.
       - name: Test Electron on Linux
@@ -328,7 +329,7 @@ jobs:
   desktop-windows:
     name: Electron (${{ matrix.os }}, ${{ matrix.shard }})
     needs: [changes, platform-windows]
-    if: needs.changes.outputs.desktop_required == 'true' && needs.changes.outputs.reused_run_id == ''
+    if: needs.changes.outputs.desktop_required == 'true' && needs.changes.outputs.reused_run_id == '' && needs.changes.outputs.draft == 'false'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -345,7 +346,7 @@ jobs:
   desktop-macos:
     name: Electron (${{ matrix.os }}, ${{ matrix.shard }})
     needs: [changes, desktop-linux, platform-macos]
-    if: needs.changes.outputs.desktop_required == 'true' && needs.changes.outputs.reused_run_id == ''
+    if: needs.changes.outputs.desktop_required == 'true' && needs.changes.outputs.reused_run_id == '' && needs.changes.outputs.draft == 'false'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 26
     strategy:
@@ -531,11 +532,13 @@ jobs:
         # the first Playwright launch deadline and the desktop test budget.
         run: node .github/scripts/prepare-electron.mjs packaging
       - name: Build shared Electron app and fixtures
+        if: runner.os == 'Linux' || needs.changes.outputs.draft == 'false'
         id: electron-build
         env:
           FOOM_CI_ELECTRON_BUILD_DIR: ${{ runner.temp }}
         run: node scripts/test-temp.mjs scripts/electron-tests.mjs --pack-ci-build
       - name: Upload shared Electron build
+        if: runner.os == 'Linux' || needs.changes.outputs.draft == 'false'
         id: upload-electron-build
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -682,7 +685,7 @@ jobs:
   platform-macos:
     name: Native checks and packaging (${{ matrix.os }})
     needs: [changes, remote-host, desktop-linux]
-    if: needs.changes.outputs.desktop_required == 'true' && needs.changes.outputs.reused_run_id == ''
+    if: needs.changes.outputs.desktop_required == 'true' && needs.changes.outputs.reused_run_id == '' && needs.changes.outputs.draft == 'false'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -692,13 +695,26 @@ jobs:
     outputs: *platform_outputs
     steps: *platform_steps
 
+  # Draft packaging can start with the host catalog, independently of Linux Electron.
+  platform-macos-draft:
+    name: Draft native checks and packaging (${{ matrix.os }})
+    needs: [changes, remote-host]
+    if: needs.changes.outputs.desktop_required == 'true' && needs.changes.outputs.reused_run_id == '' && needs.changes.outputs.draft == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
+    steps: *platform_steps
+
   quality:
     # Never create the required check on a draft, even as a skipped job.
     # Only fresh full validation or a verified reusable full run may supply desktop evidence.
     # Credential-only manual runs also keep their skipped aggregate nonrequired.
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.check_macos_credentials && 'Credential-only gate' || github.event_name == 'pull_request' && github.event.pull_request.draft == true && 'Draft quality gate' || 'Quality gate' }}
     if: always() && !(github.event_name == 'workflow_dispatch' && inputs.check_macos_credentials)
-    needs: [changes, checks, unit, desktop-linux, desktop-windows, desktop-macos, remote-host, platform, platform-windows, platform-macos]
+    needs: [changes, checks, unit, desktop-linux, desktop-windows, desktop-macos, remote-host, platform, platform-windows, platform-macos, platform-macos-draft]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -714,6 +730,8 @@ jobs:
           PLATFORM: ${{ needs.platform.result }}
           PLATFORM_WINDOWS: ${{ needs.platform-windows.result }}
           PLATFORM_MACOS: ${{ needs.platform-macos.result }}
+          PLATFORM_MACOS_DRAFT: ${{ needs.platform-macos-draft.result }}
+          DRAFT: ${{ needs.changes.outputs.draft }}
           DESKTOP_REQUIRED: ${{ needs.changes.outputs.desktop_required }}
           REUSED_RUN_ID: ${{ needs.changes.outputs.reused_run_id }}
           READY_TRANSITION: ${{ github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && github.event.pull_request.draft == false }}
@@ -732,8 +750,17 @@ jobs:
             [[ "$REUSED_RUN_ID" =~ ^[1-9][0-9]*$ ]]
             expected=skipped
           fi
-          for result in "$DESKTOP_LINUX" "$DESKTOP_WINDOWS" "$DESKTOP_MACOS" \
-            "$REMOTE_HOST" "$PLATFORM" "$PLATFORM_WINDOWS" "$PLATFORM_MACOS"; do
+          for result in "$DESKTOP_LINUX" "$REMOTE_HOST" "$PLATFORM" "$PLATFORM_WINDOWS"; do
+            test "$result" = "$expected"
+          done
+          if [ "$DRAFT" = true ]; then
+            test "$PLATFORM_MACOS_DRAFT" = "$expected"
+            expected=skipped
+          else
+            test "$DRAFT" = false
+            test "$PLATFORM_MACOS_DRAFT" = skipped
+          fi
+          for result in "$DESKTOP_WINDOWS" "$DESKTOP_MACOS" "$PLATFORM_MACOS"; do
             test "$result" = "$expected"
           done
           if [ -n "$REUSED_RUN_ID" ]; then
