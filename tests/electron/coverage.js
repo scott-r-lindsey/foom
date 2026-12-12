@@ -1,4 +1,5 @@
-const { appendFileSync, readFileSync } = require("node:fs");
+const { createHash } = require("node:crypto");
+const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
 const { Session } = require("node:inspector");
 const { basename, join, resolve } = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -7,10 +8,33 @@ function bootstrap(directory, file) {
   if (!directory) return [];
   const suite = basename(file);
   if (!/^[a-z-]+\.test\.js$/.test(suite)) throw new Error("Expected an Electron suite worker");
-  const output = resolve(directory, `${suite}.jsonl`);
+  const output = resolve(directory, suite);
   return [
     `require(${JSON.stringify(__filename)}).install(require("electron"), ${JSON.stringify(output)});`,
   ];
+}
+
+// The worker records the processes it started independently of their coverage.
+// A process that exits before writing any records must still be accounted for.
+function expectLaunch(pid, windowless = false) {
+  const prefix = resolve(process.env.FOOM_ELECTRON_COVERAGE, basename(process.argv[1]));
+  appendFileSync(prefix + ".launches", JSON.stringify({ pid, windowless }) + "\n");
+}
+
+function recorder(prefix, pid) {
+  const path = `${prefix}.${pid}.jsonl`;
+  writeFileSync(path, "", { flag: "wx" });
+  const hash = createHash("sha256");
+  return {
+    record(entry) {
+      const line = JSON.stringify(entry) + "\n";
+      appendFileSync(path, line);
+      hash.update(line);
+    },
+    complete() {
+      appendFileSync(path, JSON.stringify({ pid, sha256: hash.digest("hex") }) + "\n");
+    },
+  };
 }
 
 const windows = new Map([
@@ -27,7 +51,7 @@ const windows = new Map([
 function install({ app }, output) {
   const build = join(app.getAppPath(), "build");
   const prefix = pathToFileURL(build).href + "/";
-  const record = (entry) => appendFileSync(output, JSON.stringify(entry) + "\n");
+  const { record, complete } = recorder(output, process.pid);
   function recordRanges(file, functions, offset = 0) {
     record({
       file,
@@ -58,6 +82,7 @@ function install({ app }, output) {
           )
           .map(({ url }) => url.slice(prefix.length)),
       });
+      complete();
     });
     main.disconnect();
   });
@@ -82,6 +107,13 @@ function install({ app }, output) {
     if (contents.isOffscreen()) return;
     const client = contents.debugger;
     client.attach("1.3");
+    // Sandboxed preloads may run before the profiler starts. Keep their
+    // sourceURL when the debugger reports the already parsed script.
+    client.on("message", (_, method, params) => {
+      if (method !== "Debugger.scriptParsed") return;
+      const file = windows.get(params.url);
+      if (file?.startsWith("preload/")) record({ bundle: file });
+    });
     const start = Promise.all([
       client.sendCommand("Debugger.enable"),
       client.sendCommand("Profiler.enable"),
@@ -137,7 +169,10 @@ function install({ app }, output) {
               : path === "/search.js"
                 ? "manual/search.js"
                 : undefined;
-          if (file && functions[0]?.ranges[0].count > 0) recordRanges(file, functions);
+          // Best-effort samples can omit executed functions after collection.
+          // A script hit conservatively covers the complete first-party bundle.
+          if (file && functions.some((fn) => fn.ranges.some((range) => range.count > 0)))
+            record({ bundle: file });
         }
       } catch (error) {
         failed(contents, error);
@@ -148,4 +183,4 @@ function install({ app }, output) {
   });
 }
 
-module.exports = { bootstrap, install };
+module.exports = { bootstrap, install, expectLaunch, recorder };

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
 import { decodedMappings, TraceMap } from "@jridgewell/trace-mapping";
 import { suiteFiles } from "../tests/electron/test-suites.js";
@@ -25,17 +26,90 @@ export function inputDigest(root = ".") {
   return hash.digest("hex");
 }
 
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const auditSuite = "process-audit.test.js";
+const inventory = (root) => suiteFiles(join(root, "tests/electron")).map((path) => basename(path));
+
+function requireChannels(paths, label, prefix = "src/") {
+  for (const area of ["main", "preload", "renderer"]) {
+    if (!paths.some((file) => file.startsWith(`${prefix}${area}/`)))
+      throw new Error(`Missing ${area} coverage: ${label}`);
+  }
+}
+
+// Each worker records expected PIDs separately from the application. Even a
+// clean cut at the end of an earlier launch must fail before a seal is issued.
+function readCapture(directory, root, visit) {
+  const seals = {};
+  function read(name) {
+    const data = readFileSync(join(directory, name));
+    seals[name] = sha256(data);
+    return data.toString("utf8");
+  }
+  for (const suite of inventory(root)) {
+    if (suite === auditSuite) continue;
+    const launches = read(suite + ".launches")
+      .trimEnd()
+      .split("\n")
+      .map(JSON.parse);
+    const seen = new Set();
+    for (const { pid, windowless } of launches) {
+      if (
+        !Number.isSafeInteger(pid) ||
+        pid <= 0 ||
+        seen.has(pid) ||
+        typeof windowless !== "boolean" ||
+        (windowless && suite !== "workspace-windows.test.js")
+      )
+        throw new Error(`Invalid launch: ${suite}`);
+      seen.add(pid);
+      const file = `${suite}.${pid}.jsonl`;
+      const data = read(file);
+      const split = data.lastIndexOf("\n", data.length - 2) + 1;
+      const body = data.slice(0, split);
+      const end = JSON.parse(data.slice(split));
+      if (!data.endsWith("\n") || end.pid !== pid || end.sha256 !== sha256(body))
+        throw new Error(`Invalid launch completion: ${file}`);
+      const rows = body.trimEnd().split("\n").map(JSON.parse);
+      if (rows.some((row) => row.failed)) throw new Error(`Profiler failed: ${file}`);
+      const main = rows.at(-1)?.main;
+      const windows = rows.slice(0, -1);
+      if (
+        !Array.isArray(main) ||
+        !main.some((path) => path.startsWith("main/")) ||
+        windows.some((row) => row.main)
+      )
+        throw new Error(`Missing main coverage: ${file}`);
+      if (!windowless) {
+        requireChannels([...main, ...windows.map((row) => row.bundle ?? row.file)], file, "");
+      } else if (windows.length) throw new Error(`Unexpected window coverage: ${file}`);
+      visit?.(suite, rows, windowless);
+    }
+  }
+  const actual = readdirSync(directory).filter(
+    (name) => name.endsWith(".launches") || name.endsWith(".jsonl"),
+  );
+  if (actual.length !== Object.keys(seals).length) throw new Error("Unexpected coverage files");
+  return seals;
+}
+
 export function startCapture(directory, full, root = ".") {
   mkdirSync(directory, { recursive: true });
   if (readdirSync(directory).length) throw new Error("Use an empty coverage directory");
   const digest = inputDigest(root);
-  if (full) writeFileSync(join(directory, "inputs-at-start"), digest + "\n");
   return {
     finish(outcome) {
+      if (!full) return;
+      if (outcome.status !== 0 || outcome.signal || outcome.error) {
+        writeFileSync(join(directory, "failed-run.json"), JSON.stringify(outcome));
+        return;
+      }
       if (inputDigest(root) !== digest) throw new Error("Coverage inputs changed during run");
-      // Keep the real exit status alongside raw evidence, including assertion failures.
-      if (full && !outcome.signal && !outcome.error && outcome.status !== null)
-        writeFileSync(join(directory, "electron-runner.json"), JSON.stringify(outcome, null, 2));
+      const files = readCapture(directory, root);
+      writeFileSync(
+        join(directory, "complete.json"),
+        JSON.stringify({ digest, testExitCode: outcome.status, files }),
+      );
     },
   };
 }
@@ -81,56 +155,78 @@ export function sourceIndex(root) {
       }
       start += lines[line].length + 1;
     }
-    cache.set(file, points);
-    return points;
+    const entry = { points, sources: sources.filter(Boolean) };
+    cache.set(file, entry);
+    return entry;
   };
 }
 
+export function validateMap(map, root = ".") {
+  if (map?.testExitCode !== 0) throw new Error("Expected successful Electron run");
+  if (map.digest !== inputDigest(root)) throw new Error("Stale Electron coverage map");
+  const names = inventory(root);
+  if (
+    !map.suites ||
+    Object.keys(map.suites).length !== names.length ||
+    !names.every((name) => Object.hasOwn(map.suites, name))
+  )
+    throw new Error("Incorrect suite inventory");
+  const checked = new Set();
+  for (const [suite, paths] of Object.entries(map.suites)) {
+    if (!Array.isArray(paths) || (suite === auditSuite && paths.length))
+      throw new Error(`Invalid source list: ${suite}`);
+    for (const [index, path] of paths.entries()) {
+      if (typeof path !== "string" || (index > 0 && paths[index - 1] >= path))
+        throw new Error(`Invalid source order: ${suite}`);
+      if (checked.has(path)) continue;
+      if (
+        !/^src\/(?:[\w-]+\/)+[\w.-]+\.(?:tsx?|json)$/.test(path) ||
+        path.endsWith(".d.ts") ||
+        !lstatSync(join(root, path), { throwIfNoEntry: false })?.isFile()
+      )
+        throw new Error(`Invalid source path: ${path}`);
+      checked.add(path);
+    }
+    if (suite !== auditSuite) requireChannels(paths, suite);
+  }
+  return map;
+}
+
 export function generate(directory, root = ".") {
-  const digest = readFileSync(join(directory, "inputs-at-start"), "utf8").trim();
-  const { status: testExitCode } = JSON.parse(
-    readFileSync(join(directory, "electron-runner.json"), "utf8"),
+  const { digest, testExitCode, files } = JSON.parse(
+    readFileSync(join(directory, "complete.json"), "utf8"),
   );
-  if (![0, 1].includes(testExitCode)) throw new Error("Incomplete Electron run");
+  if (testExitCode !== 0) throw new Error("Expected successful Electron run");
   if (digest !== inputDigest(root)) throw new Error("Stale coverage inputs");
   const lookup = sourceIndex(root);
-  const suites = {};
-  for (const path of suiteFiles(join(root, "tests/electron"))) {
-    const suite = basename(path);
-    // This Windows process enumeration test never starts the application.
-    if (suite === "process-audit.test.js") {
-      suites[suite] = [];
-      continue;
-    }
-    const files = new Set();
-    const data = readFileSync(join(directory, suite + ".jsonl"), "utf8");
-    for (const line of data.trim().split("\n")) {
-      const { main, file, ranges, failed } = JSON.parse(line);
-      if (failed) throw new Error(`Profiler failed: ${suite}`);
+  const hits = new Map(inventory(root).map((name) => [name, new Set()]));
+  const actual = readCapture(directory, root, (suite, rows, windowless) => {
+    const sources = new Set();
+    for (const { main, file, ranges, bundle } of rows) {
       if (main) {
         for (const script of main) {
-          const source = lookup(script)[0]?.[1];
+          const source = lookup(script).points[0]?.[1];
           if (!source) throw new Error(`Missing main mapping: ${script}`);
-          files.add(source);
+          sources.add(source);
         }
+      } else if (bundle) {
+        for (const source of lookup(bundle).sources) sources.add(source);
       } else {
-        for (const source of executedSources(lookup(file), ranges)) files.add(source);
+        for (const source of executedSources(lookup(file).points, ranges)) sources.add(source);
       }
     }
-    for (const area of ["main", "renderer", "preload"]) {
-      if (![...files].some((file) => file.startsWith(`src/${area}/`)))
-        throw new Error(`Missing ${area} coverage: ${suite}`);
-    }
-    suites[suite] = [...files].sort();
-  }
-  return { digest, testExitCode, suites };
+    if (!windowless) requireChannels([...sources], suite);
+    for (const path of sources) hits.get(suite).add(path);
+  });
+  if (!isDeepStrictEqual(files, actual)) throw new Error("Coverage files changed after capture");
+  const suites = Object.fromEntries([...hits].map(([name, set]) => [name, [...set].sort()]));
+  return validateMap({ digest, testExitCode, suites }, root);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.length !== 3)
     throw new Error("Usage: node scripts/electron-coverage.mjs DIR | --check");
   if (process.argv[2] === "--check") {
-    if (JSON.parse(readFileSync(output, "utf8")).digest !== inputDigest())
-      throw new Error("Stale Electron coverage map");
+    validateMap(JSON.parse(readFileSync(output, "utf8")));
   } else writeFileSync(output, JSON.stringify(generate(process.argv[2]), null, 2) + "\n");
 }

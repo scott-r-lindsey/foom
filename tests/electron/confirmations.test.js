@@ -389,7 +389,20 @@ test("trusted quit dialog appears above the board on first show and after hide/s
           .map(([family]) => family);
       }),
     )
-    .toEqual(["Geist", "Geist Mono"]);
+    .toEqual(["Geist", "Geist Mono"])
+    .catch(async (error) => {
+      const status = await dialog.evaluate(() => ({
+        faces: Array.from(document.fonts, (face) => [face.family, face.status]),
+        state: document.readyState,
+        styles: document.styleSheets.length,
+        bridge: typeof window.confirmation,
+        resources: performance
+          .getEntriesByType("resource")
+          .map((entry) => new URL(entry.name).pathname),
+      }));
+      context.diagnostic(`Confirmation font readiness: ${JSON.stringify(status)}`);
+      throw error;
+    });
   const evidence = [];
   const paintErrors = [];
   for (const phase of ["first", "reused"]) {

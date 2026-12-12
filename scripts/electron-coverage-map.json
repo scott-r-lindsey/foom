@@ -1,6 +1,6 @@
 {
-  "digest": "60d74eeccfbffbbdce868fe752b8a3eacb5685bad8a7747e953e02fa14265dbd",
-  "testExitCode": 1,
+  "digest": "4efafc0e4015bc2ab1b70d42478493d724f25e30041b8bc8f3f738c8d8a27200",
+  "testExitCode": 0,
   "suites": {
     "agent-config.test.js": [
       "src/main/agents/agent-list.ts",
@@ -10992,6 +10992,7 @@
       "src/renderer/preflight/welcome-sidebar.tsx",
       "src/renderer/preflight/welcome-step.tsx",
       "src/renderer/preflight/worktrees-step.tsx",
+      "src/renderer/preview/markdown.ts",
       "src/renderer/preview/runtime.ts",
       "src/renderer/renderer.tsx",
       "src/renderer/sound/recording.ts",
@@ -12329,6 +12330,7 @@
       "src/renderer/preflight/welcome-sidebar.tsx",
       "src/renderer/preflight/welcome-step.tsx",
       "src/renderer/preflight/worktrees-step.tsx",
+      "src/renderer/preview/markdown.ts",
       "src/renderer/preview/runtime.ts",
       "src/renderer/renderer.tsx",
       "src/renderer/sound/recording.ts",
@@ -12774,6 +12776,7 @@
       "src/renderer/preflight/welcome-sidebar.tsx",
       "src/renderer/preflight/welcome-step.tsx",
       "src/renderer/preflight/worktrees-step.tsx",
+      "src/renderer/preview/markdown.ts",
       "src/renderer/preview/runtime.ts",
       "src/renderer/renderer.tsx",
       "src/renderer/sound/recording.ts",

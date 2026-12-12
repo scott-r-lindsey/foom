@@ -909,6 +909,7 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
     });
   cleanup.launches.set(app, { entry, env });
   const child = app.process();
+  if (process.env.FOOM_ELECTRON_COVERAGE) require("./coverage.js").expectLaunch(child.pid);
   const quitTrace = [];
   const recordQuit = (event) => {
     quitTrace.push({ at: Date.now(), event });
