@@ -1,3 +1,4 @@
+const { measureSettingsPushes } = require("./view-fixture.js");
 const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const { writeFile } = require("node:fs/promises");
@@ -136,33 +137,13 @@ test("data views: main write-to-push latency is measured with the real sandboxed
 }, async (context) => {
   const app = await launchApp(context, { fixture: "empty-board" });
   const page = await boardPage(app);
-  const timings = await evaluateSettings(page, async () => {
-    let observed;
-    let wake = () => {};
-    const off = window.desktop.subscribeView("settings", {}, (snapshot) => {
-      observed = snapshot;
-      wake();
-    });
-    try {
-      if (!observed)
-        await new Promise((resolve) => {
-          wake = resolve;
-        });
-      const samples = [];
-      for (const value of [true, false, true, false, true]) {
-        const start = performance.now();
-        const pushed = new Promise((resolve) => {
-          wake = resolve;
-        });
-        await window.desktop.saveSetup({ showNestedRepositoryNames: value });
-        if (observed.data.settings.showNestedRepositoryNames !== value) await pushed;
-        samples.push(performance.now() - start);
-      }
-      return samples;
-    } finally {
-      off();
-    }
-  });
+  const timings = await evaluateSettings(page, measureSettingsPushes, [
+    true,
+    false,
+    true,
+    false,
+    true,
+  ]);
   context.diagnostic(`write-to-push milliseconds: ${JSON.stringify(timings)}`);
   assert.ok(Math.max(...timings) < deadline(2000), JSON.stringify(timings));
 });
