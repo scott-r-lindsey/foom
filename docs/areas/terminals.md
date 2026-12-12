@@ -653,3 +653,18 @@ that one write can still go through. Nothing later is written after withdrawal;
 subsequent operations require a fresh eligibility check. There is no wall-clock
 bound on this synchronous window under OS scheduling. The separate documented
 provider input-state race also remains.
+
+## Local host lifecycle (#861, first phase A slice)
+
+[LocalSessions](../../src/terminal-host/local-sessions.ts) wraps TerminalManager
+for the [local session contract](../contracts/local-sessions.md). Only fixtures
+instantiate it. Desktop startup, utility-process shutdown, renderer IPC and the
+SSH daemon remain unchanged. The local policy bounds **live** absence, unlike
+the SSH daemon. No listener or persistent credential is enabled by this slice.
+
+The local fixture alone opts into [Unix process-group shutdown](../contracts/local-sessions.md).
+A spontaneous leader exit starts cleanup of surviving group members even
+when the app is absent. Failed cleanup blocks idle shutdown independently of
+screen lifetime. If a stop fails, the surviving PTY resumes ordinary parser
+backpressure. Both the
+app absence deadline and exit retention use wall-clock checks after suspend.
