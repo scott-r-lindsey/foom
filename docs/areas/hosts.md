@@ -24,8 +24,10 @@ claimed that name, Foom saves a numbered variant such as `worker (2)`. The
 registration, its observations, and other profile settings are preserved.
 
 New names must differ from every other registered host's display name after
-Unicode NFKC case folding. Profiles retain previously valid visible nicknames
-that used repeated spaces or that now collide under compatibility folding.
+Unicode NFKC case folding, both on the original strings and after canonical
+decomposition (NFD). These comparisons leave display strings unchanged.
+Profile loading and legacy import retain previously valid visible nicknames
+that used repeated spaces or that now collide under the updated folding rules.
 Legacy registrations without nicknames remain valid, including duplicate short
 names. The default is the SSH hostname's first component, without the
 account or domain; IPv4 addresses retain all components. The full SSH selector

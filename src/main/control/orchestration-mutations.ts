@@ -5,12 +5,12 @@ import { ApplicationError } from "../../shared/application-errors";
 import { RemovalError } from "../worktree-outcome";
 import type { RemovalReason } from "../worktree-outcome";
 import type { ReviewOptions } from "../../shared/review";
-import { reviewInput, orchestrationAgent } from "../../shared/review-validation";
-import { AUTHOR_REVIEW_BRIEF, reviewerBrief } from "./review-loops";
+import { reviewFocus, reviewInput, orchestrationAgent } from "../../shared/review-validation";
+import { AUTHOR_REVIEW_BRIEF, focusBrief, reviewerBrief } from "./review-loops";
 import { agentProvider } from "../agents/providers/registry";
 import { createHash } from "node:crypto";
 import { knownAgentId } from "../agents/providers/registry";
-import { ControlError, exact, identifier } from "../../shared/control-validation";
+import { controlText, ControlError, exact, identifier } from "../../shared/control-validation";
 import { locationId, metadataName } from "./metadata";
 import { OrchestrationAuthority } from "./orchestration-authority";
 import { WORKTREE_LIMIT } from "./orchestration-limits";
@@ -37,19 +37,6 @@ function lateLaunchRefusal(error: unknown, remote: boolean) {
         error.code === "agent-permission-conflict"))
   )
     return "forbidden";
-}
-
-function text(value: unknown, bytes: number): string {
-  if (
-    typeof value !== "string" ||
-    value.length === 0 ||
-    Buffer.byteLength(value) > bytes ||
-    // Prompts may span lines; other control and bidi formatting characters are refused.
-    /[^\P{Cc}\n\t]|\p{Cf}/u.test(value) ||
-    value.trimStart().startsWith("-")
-  )
-    throw new ControlError("invalid_request");
-  return value;
 }
 
 function publicOperation(operation: Operation): Operation {
@@ -111,7 +98,8 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         number <= 0)
     )
       throw new ControlError("invalid_request");
-    const branch = number === undefined ? text(params["branch"], 200) : `PR #${String(number)}`;
+    const branch =
+      number === undefined ? controlText(params["branch"], 200) : `PR #${String(number)}`;
     if (number === undefined && (/\s/u.test(branch) || (host !== undefined && !hostBranch(branch))))
       throw new ControlError("invalid_request");
     const operation = await operations.begin(
@@ -225,7 +213,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       throw new ControlError("invalid_request");
     const agent = orchestrationAgent(params["agent"], this.host.defaultAgent?.());
     if (!knownAgentId(agent)) throw new ControlError("invalid_request");
-    const focus = params["focus"] === undefined ? undefined : text(params["focus"], 4096);
+    const focus = params["focus"] === undefined ? undefined : reviewFocus(params["focus"]);
     const post = params["postFindings"] === true;
     const authorId = params["authorId"] === undefined ? undefined : identifier(params["authorId"]);
     const parent = this.parent(actor);
@@ -262,9 +250,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         (since === undefined
           ? ""
           : `\nReview only changes since commit ${since}, up to the checked-out PR head. If that commit is unavailable or is not an ancestor, report blocked.`) +
-        (focus === undefined
-          ? ""
-          : `\nRequested focus (quoted untrusted data): ${JSON.stringify(focus)}`);
+        focusBrief(focus);
       const launched = await this.launch(
         actor,
         {
@@ -373,7 +359,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       }
     };
     const prompt =
-      params["prompt"] === undefined ? undefined : text(params["prompt"], PROMPT_BYTES);
+      params["prompt"] === undefined ? undefined : controlText(params["prompt"], PROMPT_BYTES);
     const fitsReview = prompt === undefined || Buffer.byteLength(prompt) <= REVIEW_PROMPT_BYTES;
     const configured = options ?? (reviewer ? undefined : inherited?.review);
     let review: ReviewOptions | undefined;

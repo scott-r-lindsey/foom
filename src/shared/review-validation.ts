@@ -1,12 +1,16 @@
 import type { ReviewOptions, ReviewVerdict } from "./review";
 import { validAgentId } from "./providers/catalog";
-import { ControlError, exact, object, selectionInput } from "./control-validation";
+import { controlText, ControlError, exact, object, selectionInput } from "./control-validation";
+
+export function reviewFocus(value: unknown): string {
+  return controlText(value, 4096);
+}
 
 export function reviewInput(
   value: unknown,
 ): Omit<ReviewOptions, "agent" | "rounds"> & { agent?: string; rounds?: number } {
   const data = object(value);
-  exact(data, ["rounds", "agent", "postFindings", "parentWaitMinutes", "model", "effort"]);
+  exact(data, ["focus", "rounds", "agent", "postFindings", "parentWaitMinutes", "model", "effort"]);
   const rounds = data["rounds"];
   const agent = data["agent"];
   const postFindings = data["postFindings"] === undefined ? false : data["postFindings"];
@@ -24,6 +28,7 @@ export function reviewInput(
     throw new ControlError("invalid_request");
   return {
     ...selectionInput(data),
+    ...(data["focus"] === undefined ? {} : { focus: reviewFocus(data["focus"]) }),
     ...(rounds === undefined ? {} : { rounds }),
     ...(agent === undefined ? {} : { agent }),
     postFindings,

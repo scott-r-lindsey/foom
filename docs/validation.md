@@ -170,18 +170,42 @@ mkdir -p test-results
 capture=$(mktemp -d -p test-results electron-coverage-XXXXXX)
 FOOM_ELECTRON_COVERAGE="$capture" foom-slot -- xvfb-run -a pnpm run test:electron &&
   node scripts/electron-coverage.mjs "$capture" &&
+  pnpm exec biome format --write scripts/electron-coverage-map.json &&
   node scripts/electron-coverage.mjs --check
 ```
 
 Without `foom-slot`, omit `foom-slot --`. Capture forces a fresh development build
 with TypeScript and esbuild source maps and leaves no reusable build receipt.
-The opt-in fixture starts V8 coverage with the Node inspector before loading
-main and uses the Chromium profiler for BrowserWindow renderers and isolated
-preloads. It samples on load, hide and harness teardown. Preload scripts can
-run before the profiler starts. For parsed sandbox preloads and best-effort
-Markdown and manual preview samples, the generator conservatively includes
-all first-party sources in the observed bundle. It maps precise renderer ranges
-to source positions and counts main module initialization as execution.
+
+The coverage build separates static imports from startup in both processes.
+In main, an entry marker starts precise V8 profiling after the CommonJS imports
+and before the first application call. Each ESM renderer pauses at a debugger
+statement after imports. The profiler resets counters across the target, so the
+fixture records calls from previously initialized scripts as non-startup work
+before discarding the new script's import calls. Neither marker is present in
+regular builds. The fixture also samples before Playwright reloads a page, while
+the previous document is still available, and on load, hide and harness teardown.
+
+Only a positive function range counts. The anonymous wrapper spans the entire
+script. A function starting at zero can still count. Main scripts map one-to-one
+through the TypeScript maps. For each renderer call the generator checks the
+first source map segment in its UTF-16 range. It ignores explicit vendor mappings
+and the recognized esbuild live-binding getter in the unmapped preamble.
+Invalid segment indices or positions in the generated or first-party source
+fail generation.
+
+The map retains startup calls in each suite. `sharedStartup` lists files with
+startup calls in every app suite, including files also called later. Main startup
+ends at the first board or settings load. Each renderer has its own load snapshot.
+These hits show shared dependencies and do not establish feature-specific use.
+
+`conservativeBundles` lists whole-bundle inclusions by suite. Parsed sandbox
+preloads can precede profiling, and Markdown and manual previews only supply
+best-effort evidence. These include all first-party sources in the observed
+bundle. So does a parsed renderer without a usable post-import sample, a
+renderer with even one unresolved call or no first-party calls across a launch,
+or a main script mapping to multiple sources. Missing channels or unusable
+source maps still prevent publication.
 
 The test worker records each expected process ID separately from its coverage.
 Each process ends its own JSONL file with the ID and a SHA-256 digest of its
@@ -199,7 +223,23 @@ covering all three areas in each app suite. A matching digest cannot establish
 coverage of platform skips, work between snapshots in short-lived windows or
 unobserved code paths. An absent entry does not prove a suite is safe to skip.
 
-For the checked-in map on Linux under Xvfb, the Node test runner reported
+The function-level capture at base `80d253d1` passed 581 tests and skipped three
+in 3,245.66 seconds under Xvfb. It records 15,283 suite/source pairs across
+449 files. Of these, 142 have shared startup calls, 208 reach all 57 app suites,
+and 226 reach at least 50 of 58 suites. The median is 51 suites per mapped file.
+An unresolved range in `settings-agents.test.js` triggered inclusion of the
+whole board renderer in that suite, even though other calls mapped successfully.
+The previous map had 25,194 pairs, 441 of 461 files reaching at least 50 suites,
+and a median of 57.
+
+For the last ten first-parent merges changing `src/` through that base, unioning
+suites for mapped source paths gives 57 for #1545, #1549, #1547, #1541, #1540,
+#1537, #1536, #1535 and #1531. It gives 29 for #1529. Every diff also includes
+unmapped paths, including tests, so a full fallback on any unmapped change
+would select all 58 suites in all ten cases. This replay estimates selection
+only. It does not measure CI time saved.
+
+For the original import-inclusive map on Linux under Xvfb, the Node test runner reported
 2,763.08 seconds without capture and 2,921.94 seconds with capture
 (+158.86 seconds, +5.75%, excluding build time). Each run passed 578 tests
 and skipped three. This is one pair of runs on a shared host.

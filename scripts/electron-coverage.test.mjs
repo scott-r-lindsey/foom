@@ -1,9 +1,17 @@
 import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { bootstrap, recorder } from "../tests/electron/coverage.js";
+import {
+  bootstrap,
+  calls,
+  captureBeforeReload,
+  install,
+  recorder,
+} from "../tests/electron/coverage.js";
 import { fixtureEnvironment, runnerEnvironment } from "../tests/helpers/environment.js";
 import {
   executedSources,
@@ -35,7 +43,7 @@ function fixture(context, suite = "example.test.js") {
         mappings: ";AAAA",
       }),
     );
-    if (area !== "main") rows.push({ file: `${area}/app.js`, ranges: [[6, 7, true]] });
+    if (area !== "main") rows.push({ file: `${area}/app.js`, ranges: [[6, 7]] });
   }
   rows.push({ main: ["main/app.js"] });
   write("tests/electron/" + suite, "test");
@@ -69,6 +77,8 @@ test("source maps resolve UTF-16 offsets and output is independent of capture or
   assert.deepEqual(map, {
     digest: inputDigest(root),
     testExitCode: 0,
+    sharedStartup: [],
+    conservativeBundles: { "example.test.js": [], "process-audit.test.js": [] },
     suites: {
       "example.test.js": ["src/main/app.ts", "src/preload/app.ts", "src/renderer/app.ts"],
       "process-audit.test.js": [],
@@ -150,7 +160,9 @@ test("Markdown preview moves include both runtime and heading parser from a best
   const run = begin();
   launch(1, [{ bundle: "preview/markdown.js" }, ...rows]);
   run.finish({ status: 0 });
-  const files = generate(directory, root).suites["previews-move.test.js"];
+  const map = generate(directory, root);
+  assert.deepEqual(map.conservativeBundles["previews-move.test.js"], ["preview/markdown.js"]);
+  const files = map.suites["previews-move.test.js"];
   for (const path of paths) assert.ok(files.includes(path));
   assert.equal(files.length, 5);
 });
@@ -180,21 +192,216 @@ test("map checks reject failed status, wrong inventory, missing channels and inv
   );
 });
 
-test("nested zero-count functions and branches exclude unexecuted sources", () => {
-  const points = [
-    [0, "a"],
-    [1, "b"],
-    [3, "c"],
-    [4, "d"],
-    [5, "e"],
-    [7, "f"],
-  ];
-  const ranges = [
-    [3, 4, true],
-    [1, 5, false],
-    [0, 7, true],
-  ];
-  assert.deepEqual([...executedSources(points, ranges)], ["a", "c", "e"]);
+test("main inspector retains a function starting at zero and drops import calls and wrappers", (context) => {
+  const { root, write } = fixture(context);
+  const app = new EventEmitter();
+  app.getAppPath = () => root;
+  const prefix = join(root, "example.test.js");
+  const load = createRequire(join(root, "build/main/main.js"));
+  write("build/main/import.js", "const initialize = () => 42; initialize();");
+  write("build/main/late.js", "module.exports = () => 42;");
+  write("build/main/called.js", "function run() {return 43;} module.exports = run;");
+  install({ app }, prefix);
+  try {
+    load("./import.js");
+    const run = load("./called.js");
+    app.emit("coverage-entry");
+    load("./late.js");
+    run();
+  } finally {
+    app.emit("quit");
+  }
+  const [record] = readFileSync(`${prefix}.${process.pid}.jsonl`, "utf8").split("\n");
+  assert.deepEqual(JSON.parse(record).main, ["main/called.js"]);
+});
+
+test("reload retains the old document's handler while discarding the new imports", async (context) => {
+  const { root } = fixture(context);
+  const prefix = join(root, "reload.test.js");
+  const app = new EventEmitter();
+  app.getAppPath = () => root;
+  const window = new EventEmitter();
+  const contents = new EventEmitter();
+  window.webContents = contents;
+  contents.isOffscreen = () => false;
+  contents.isDestroyed = () => false;
+  contents.getURL = () => "app://bundle/index.html";
+  const client = new EventEmitter();
+  contents.debugger = client;
+  client.attach = () => {};
+  let result = [];
+  client.sendCommand = async (method) => {
+    if (method === "Debugger.resume") client.emit("resumed");
+    if (method === "Profiler.takePreciseCoverage") {
+      const snapshot = result;
+      result = [];
+      return { result: snapshot };
+    }
+  };
+  const sample = (scriptId, startOffset) => ({
+    scriptId,
+    functions: [{ ranges: [{ startOffset, endOffset: startOffset + 3, count: 1 }] }],
+  });
+  async function enter(scriptId, previous = []) {
+    client.emit("message", null, "Debugger.scriptParsed", {
+      scriptId,
+      url: "app://bundle/renderer.js",
+      length: 100,
+    });
+    result = [...previous, sample(scriptId, 10)];
+    const resumed = once(client, "resumed");
+    client.emit("message", null, "Debugger.paused", { callFrames: [{ location: { scriptId } }] });
+    await resumed;
+    result = [sample(scriptId, 20)];
+    await contents.listeners("did-finish-load")[0]();
+  }
+  install({ app }, prefix);
+  try {
+    app.emit("coverage-entry");
+    app.emit("browser-window-created", null, window);
+    await enter("first");
+    // A handler runs before reload, another while the new document loads.
+    result = [sample("first", 30)];
+    const page = { reload: () => enter("second", [sample("first", 40)]) };
+    const playwright = new EventEmitter();
+    playwright.windows = () => [page];
+    playwright.browserWindow = async () => ({
+      evaluate: (fn) => fn(window),
+      dispose: () => {},
+    });
+    captureBeforeReload(playwright);
+    await page.reload();
+  } finally {
+    app.emit("quit");
+  }
+  const records = readFileSync(`${prefix}.${process.pid}.jsonl`, "utf8")
+    .trim()
+    .split("\n")
+    .map(JSON.parse);
+  assert.deepEqual(
+    records.filter((row) => row.file).map((row) => [row.startup, row.ranges]),
+    [
+      [true, [[20, 23]]],
+      [false, [[30, 33]]],
+      [false, [[40, 43]]],
+      [true, [[20, 23]]],
+    ],
+  );
+});
+
+test("script wrappers, their positive blocks and uncalled functions are not calls", () => {
+  const wrapper = {
+    ranges: [
+      { startOffset: 0, endOffset: 100, count: 1 },
+      { startOffset: 3, endOffset: 80, count: 1 },
+    ],
+  };
+  const unused = { ranges: [{ startOffset: 12, endOffset: 50, count: 0 }] };
+  assert.deepEqual(
+    calls([wrapper, unused], () => 100),
+    [],
+  );
+  const arrow = { functionName: "", ranges: [{ startOffset: 60, endOffset: 75, count: 2 }] };
+  // A later snapshot can omit the wrapper. Do not skip its first real call.
+  for (const functions of [[wrapper, unused, arrow], [arrow]]) {
+    const ranges = calls(functions, () => 100);
+    assert.deepEqual(ranges, [[60, 75]]);
+    const points = [
+      [3, "import"],
+      [12, "unused"],
+      [61, "called"],
+      [75, "next"],
+    ];
+    const result = executedSources({ points, code: " ".repeat(100) }, ranges);
+    assert.deepEqual([...result.files], ["called"]);
+    assert.equal(result.unresolved, false);
+  }
+});
+
+test("only the calling suite gets the feature, both retain shared bootstrap", (context) => {
+  const { root, directory, write, rows, begin, launch } = fixture(context);
+  const second = "other.test.js";
+  write("tests/electron/" + second, "test");
+  write("src/renderer/feature.ts", "source");
+  write(
+    "build/renderer/app.js.map",
+    JSON.stringify({
+      version: 3,
+      sources: ["../../src/renderer/app.ts", "../../src/renderer/feature.ts"],
+      names: [],
+      mappings: ";AAAA,ECAA",
+    }),
+  );
+  rows[2].startupMain = ["main/app.js"];
+  rows[2].main = [];
+  const run = begin();
+  const feature = { ranges: [{ startOffset: 8, endOffset: 10, count: 1 }] };
+  launch(1, [{ file: "renderer/app.js", ranges: calls([feature], () => 12) }, ...rows]);
+  write("raw/" + second + ".launches", JSON.stringify({ pid: 2, windowless: false }) + "\n");
+  const log = recorder(join(directory, second), 2);
+  for (const row of rows) log.record(row);
+  log.complete();
+  run.finish({ status: 0 });
+  const map = generate(directory, root);
+  assert.deepEqual(map.sharedStartup, ["src/main/app.ts"]);
+  assert.ok(map.suites["example.test.js"].includes("src/renderer/feature.ts"));
+  assert.ok(!map.suites[second].includes("src/renderer/feature.ts"));
+  assert.throws(
+    () => validateMap({ ...map, sharedStartup: ["src/renderer/feature.ts"] }, root),
+    /shared startup/,
+  );
+});
+
+test("renderer calls with no source attribution conservatively include the bundle", (context) => {
+  const { rows, capture } = fixture(context);
+  rows[1].ranges = [[8, 10]];
+  const map = capture();
+  assert.deepEqual(map.conservativeBundles["example.test.js"], ["renderer/app.js"]);
+  assert.ok(map.suites["example.test.js"].includes("src/renderer/app.ts"));
+});
+
+test("one mapped call cannot mask an unresolved call in the same renderer", (context) => {
+  const { write, rows, capture } = fixture(context);
+  write("src/renderer/other.ts", "source");
+  write(
+    "build/renderer/app.js.map",
+    JSON.stringify({
+      version: 3,
+      sources: ["../../src/renderer/app.ts", "../../src/renderer/other.ts"],
+      names: [],
+      mappings: ";AAAA,IAAA",
+    }),
+  );
+  rows[1].ranges.push([8, 10]);
+  const map = capture();
+  assert.deepEqual(map.conservativeBundles["example.test.js"], ["renderer/app.js"]);
+  assert.ok(map.suites["example.test.js"].includes("src/renderer/other.ts"));
+});
+
+test("invalid mapping indices and generated positions fail closed", (context) => {
+  const { root, write } = fixture(context);
+  for (const mappings of ["ACAA", "AAAAA", "yBAAA", ";;AAAA", "AACA", "AAAyB"]) {
+    write(
+      "build/renderer/app.js.map",
+      JSON.stringify({
+        version: 3,
+        sources: ["../../src/renderer/app.ts"],
+        names: [],
+        mappings,
+      }),
+    );
+    assert.throws(
+      () => sourceIndex(root)("renderer/app.js"),
+      /Invalid (source map segment|generated line)/,
+    );
+  }
+});
+
+test("only the generated getter in the esbuild preamble is exempt from fallback", () => {
+  const code = "{get:()=>t[r],enumerable:true};call()";
+  const index = { code, points: [[code.indexOf("call"), "app"]] };
+  assert.equal(executedSources(index, [[5, 13]]).unresolved, false);
+  assert.equal(executedSources(index, [[6, 13]]).unresolved, true);
 });
 
 test("reject unknown build paths and sources, ignore vendor mappings", (context) => {
@@ -210,7 +417,9 @@ test("reject unknown build paths and sources, ignore vendor mappings", (context)
   }
   assert.throws(() => remap("../../other/file.ts"), /Unknown source/);
   assert.throws(() => remap("../../src/missing.ts"), /Unknown source/);
-  assert.deepEqual(remap("../../node_modules/vendor/index.js"), { points: [], sources: [] });
+  const vendor = remap("../../node_modules/vendor/index.js");
+  assert.deepEqual(vendor.sources, []);
+  assert.deepEqual(executedSources(vendor, [[0, 2]]), { files: new Set(), unresolved: false });
 });
 
 test("one complete launch cannot hide another launch's missing channel or profiler failure", (context) => {

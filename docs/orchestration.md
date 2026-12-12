@@ -120,7 +120,10 @@ See [area rules](contracts/control-previews.md#agent-previews-297).
 ## Opt-in review launch (#690)
 
 The orchestrator-only `launch` tool accepts optional
-`review: {rounds?: 0..5, agent?: PROVIDER, postFindings?: boolean, parentWaitMinutes?: 1..1440}`.
+`review: {rounds?: 0..5, agent?: PROVIDER, model?: string, effort?: string, focus?: string, postFindings?: boolean, parentWaitMinutes?: 1..1440}`.
+Use `review.focus` or `--review-focus TEXT` to specify what to check in every
+round (1–4096 UTF-8 bytes). Foom quotes the orchestrator's scope as untrusted
+data. Reviewers still cannot edit or merge.
 Use `review: {rounds: 0}` or `--review-rounds 0` to skip the loop for one launch,
 including when binding a PR or continuing a checkout with saved review options.
 

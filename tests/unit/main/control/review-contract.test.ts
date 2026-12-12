@@ -5,6 +5,7 @@ import {
   orchestrationAgent,
 } from "../../../../src/shared/review-validation";
 import { handoffRequest, storedHandoffs } from "../../../../src/shared/handoff-validation";
+import { mcpTools } from "../../../../src/shared/control-tools";
 import { handoffCommand } from "../../../../src/cli/handoff";
 
 const finding = {
@@ -22,6 +23,16 @@ const request = {
 };
 
 describe("review contracts", () => {
+  it("advertises the same bounded focus for launch and one-shot review", () => {
+    const tools = mcpTools(4, ["claude"]);
+    const schema = { type: "string", minLength: 1, maxLength: 4096 };
+    expect(tools.find((tool) => tool.name === "review")?.inputSchema).toMatchObject({
+      properties: { focus: schema },
+    });
+    expect(tools.find((tool) => tool.name === "launch")?.inputSchema).toMatchObject({
+      properties: { review: { properties: { focus: schema } } },
+    });
+  });
   it("defaults opt-in settings and validates all fields", () => {
     expect(reviewOptions({}, "claude")).toEqual({
       rounds: 3,
@@ -37,6 +48,9 @@ describe("review contracts", () => {
     for (const value of [
       null,
       [],
+      ...[null, 1, "", "é".repeat(2049), "bad\0", "bad\u202e", " -flag"].map((focus) => ({
+        focus,
+      })),
       { rounds: 0 },
       { rounds: null },
       { agent: null },
@@ -135,6 +149,11 @@ describe("review CLI launch flags", () => {
   it("passes review flags and validates booleans and round bounds", async () => {
     const { command } = await import("../../../../src/cli/commands");
     const args = ["launch", "tree", "--agent", "claude", "--idempotency-key", "launch-1"];
+    const focus = "é".repeat(2048);
+    expect(command([...args, "--review-focus", focus]).params["review"]).toEqual({
+      focus,
+      postFindings: false,
+    });
     expect(command(args).params["review"]).toBeUndefined();
     expect(command([...args, "--review-rounds", "2"]).params["review"]).toEqual({
       rounds: 2,
@@ -159,6 +178,10 @@ describe("review CLI launch flags", () => {
     }
     for (const flags of [
       ["--review-parent-wait-minutes", "0"],
+      ["--review-focus"],
+      ["--review-focus", ""],
+      ["--review-focus", "é".repeat(2049)],
+      ["--review-focus", "bad\u202e"],
       ["--review-rounds", "6"],
       ["--review-rounds", "-1"],
       ["--review-post-findings", "yes"],
