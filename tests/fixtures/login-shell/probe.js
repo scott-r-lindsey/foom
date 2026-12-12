@@ -1,8 +1,7 @@
 // Exercise production probe preparation as a foreground job, using only fixture shells/CLIs.
 const assert = require("node:assert/strict");
 const os = require("node:os");
-const { readFileSync, writeFileSync, rmSync } = require("node:fs");
-const { join } = require("node:path");
+const { rmSync } = require("node:fs");
 const userInfo = os.userInfo;
 os.userInfo = () => ({ ...userInfo(), shell: process.argv[3] });
 const { probeEnvironment, probeProvider, prepareProbe, scratchRepository } = require(
@@ -15,39 +14,28 @@ exports.readLoginShell = async () => {
   assert.equal(environment.HOME, root);
   return { stdout: "fixture-value" };
 };
-exports.complete = async () => {
+exports.complete = async (concurrentReads, trace) => {
+  trace("prepare repository");
   const request = { action: "start", agent: "copilot-fixture", manifest: "draft.json" };
   const provider = await probeProvider(request, root);
   const cwd = await scratchRepository();
   try {
-    const release = setInterval(() => {
-      try {
-        if (readFileSync(join(root, "metadata-ready"), "utf8").trim().split("\n").length >= 24) {
-          writeFileSync(join(root, "metadata-release"), "");
-          clearInterval(release);
-        }
-      } catch {
-        /* Metadata readers have not started yet. */
-      }
-    }, 10);
-    let prepared;
-    try {
-      prepared = await Promise.all(
-        Array.from({ length: 24 }, () =>
-          prepareProbe(provider, request, cwd, { ...environment, PATH: root }),
-        ),
-      );
-    } finally {
-      clearInterval(release);
-    }
+    const prepared = await concurrentReads("metadata", () =>
+      prepareProbe(provider, request, cwd, { ...environment, PATH: root }),
+    );
+    trace("launch PTY");
     const { spec } = prepared[0];
     const pty = require(process.env.FIXTURE_PTY);
     const terminal = pty.spawn(spec.command, spec.args, { cwd: spec.cwd, env: spec.env });
     try {
       await new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error("Fixture screen missing")), 3000);
+        let screen = "";
         terminal.onData((data) => {
-          if (data.includes("FIXTURE_CLI_SCREEN")) {
+          screen += data;
+          if (screen.includes("FIXTURE_CLI_SCREEN")) {
+            screen = "";
+            trace("screen received");
             clearTimeout(timer);
             console.log("FIXTURE_CLI_SCREEN");
             terminal.write("done\r");
@@ -55,6 +43,7 @@ exports.complete = async () => {
         });
         terminal.onExit(() => {
           clearTimeout(timer);
+          trace("PTY exited");
           resolve();
         });
       });
