@@ -2,6 +2,7 @@
 // Keep this allowlist explicit: new FOOM_* session variables are isolated by default.
 const runnerControls = new Set([
   "FOOM_ELECTRON_SHARD",
+  "FOOM_ELECTRON_COVERAGE",
   "FOOM_CI_ELECTRON_SUITES",
   "FOOM_CI_ELECTRON_BUILD_DIR",
   "FOOM_CI_ELECTRON_BUILD_RECEIPT",

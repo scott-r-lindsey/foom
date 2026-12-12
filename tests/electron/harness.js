@@ -811,6 +811,9 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
         `app.setPath("home", ${JSON.stringify(options.home)});`,
         `app.setPath("sessionData", ${JSON.stringify(sessionData)});`,
         `app.setAppPath(${JSON.stringify(entry)});`,
+        ...(process.env.FOOM_ELECTRON_COVERAGE
+          ? require("./coverage.js").bootstrap(process.env.FOOM_ELECTRON_COVERAGE, process.argv[1])
+          : []),
         `isolation.guardFixtureShells(${JSON.stringify(entry)}, ${JSON.stringify(isolated.SHELL)}, ${JSON.stringify(isolationLog)});`,
         ...(options.unreadReminderClock
           ? [
@@ -953,6 +956,8 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
         clearTimeout(watchdog);
         return;
       }
+      if (process.env.FOOM_ELECTRON_COVERAGE)
+        await app.evaluate(({ app }) => app.captureElectronCoverage());
       ordering = startQuitOrdering(app);
       await Promise.race([
         (async () => {

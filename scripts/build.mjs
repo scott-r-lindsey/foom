@@ -12,10 +12,20 @@ import { normalizePtyHelpers } from "./pty-build-helpers.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 await normalizePtyHelpers();
+const coverage = process.argv.includes("--electron-coverage");
 const compiler = fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url));
 await rm(new URL("../build/", import.meta.url), { recursive: true, force: true });
 for (const config of ["tsconfig.main.json", "tsconfig.renderer.json"]) {
-  execFileSync(process.execPath, [compiler, "-p", config], { cwd: root, stdio: "inherit" });
+  execFileSync(
+    process.execPath,
+    [
+      compiler,
+      "-p",
+      config,
+      ...(coverage && config === "tsconfig.main.json" ? ["--sourceMap"] : []),
+    ],
+    { cwd: root, stdio: "inherit" },
+  );
 }
 // Reviewed data migrations stay private to main inside ASAR.
 await cp(
@@ -40,6 +50,18 @@ for (const name of ["preload", "settings"])
     external: ["electron"],
     outfile: join(root, "build/preload", `${name}.js`),
   });
+
+// Electron wraps sandboxed preloads as anonymous scripts. Give V8 a stable
+// identity only in the disposable coverage build.
+if (coverage) {
+  for (const name of ["preload", "settings", "confirmation"]) {
+    await writeFile(
+      join(root, "build/preload", `${name}.js`),
+      `\n//# sourceURL=foom-coverage://preload/${name}.js\n`,
+      { flag: "a" },
+    );
+  }
+}
 
 await mkdir(new URL("../build/renderer/", import.meta.url), { recursive: true });
 for (const asset of ["index.html", "settings.html", "confirmation.html", "tokens.css"]) {

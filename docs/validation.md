@@ -154,6 +154,52 @@ both durations. These cases keep stdin open until the child exits and keep the
 three-second assertion. Supervisor wait deadlines and kill-on-close cleanup
 remain in effect.
 
+### Electron suite coverage map (#1084)
+
+The checked-in `scripts/electron-coverage-map.json` records observed execution by
+suite filename. Neither local nor CI selection reads it. The existing affected
+suite rules, full runs and unit coverage thresholds are unchanged.
+
+To regenerate on Linux, use a clean checkout with installed dependencies, an
+empty capture directory and no shard, suite or name filter. Run the generator
+before another build replaces the source maps. Use the heavy validation wrapper
+when available.
+
+```sh
+mkdir -p test-results
+capture=$(mktemp -d -p test-results electron-coverage-XXXXXX)
+FOOM_ELECTRON_COVERAGE="$capture" foom-slot -- xvfb-run -a pnpm run test:electron
+node scripts/electron-coverage.mjs "$capture"
+node scripts/electron-coverage.mjs --check
+```
+
+Without `foom-slot`, omit `foom-slot --`. Capture forces a fresh development build
+with TypeScript and esbuild source maps and leaves no reusable build receipt.
+The opt-in fixture starts V8 coverage with the Node inspector before loading
+main and uses the Chromium profiler for BrowserWindow renderers and isolated
+preloads. It samples on load, hide and harness teardown, and uses best-effort
+coverage after load for Markdown and manual preview views. Raw records contain
+build paths and execution ranges. The generator maps these to sorted, unique
+`src/` paths, including module initialization. The Windows process audit never
+launches the app and has an empty list.
+
+Only unfiltered runs with a runner summary and normal process exit produce both
+input and outcome records. Assertion failures still fail the test command and
+remain visible in the map's `testExitCode`. A nonzero value means the evidence
+is for investigation only. The generator rejects
+missing suite or process data and mismatches against the SHA-256 digest of paths
+and bytes under `src/` and `tests/`. The standalone `--check` compares that digest
+against the checkout. A matching digest cannot establish coverage of platform
+skips, work between snapshots in short-lived windows, or unobserved code paths.
+An absent entry does not prove a suite is safe to skip.
+
+For the initial map on Linux under Xvfb, the Node test runner reported
+3,137.53 seconds without capture and 2,999.40 seconds with capture across the
+same 581 registered cases (−138.13 seconds, −4.40%, excluding build time).
+Both runs failed the quit-dialog font assertion. The baseline also failed a
+terminal-link assertion. This single pair measures elapsed time under different
+host conditions and cannot isolate profiler cost.
+
 ## Test evidence and worktree cleanliness (#822)
 
 Electron and packaged tests write evidence images through

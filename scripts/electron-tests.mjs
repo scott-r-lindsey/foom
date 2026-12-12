@@ -207,6 +207,14 @@ function runBuild(script, args, env) {
   return result;
 }
 
+const coverageDirectory = process.env.FOOM_ELECTRON_COVERAGE;
+let capture;
+if (coverageDirectory) {
+  if (packaged || sharedBuild || packBuild || requireReuse || process.env.FOOM_ELECTRON_SHARD)
+    throw new Error("Coverage requires an unsharded local development build");
+  const { startCapture } = await import("./electron-coverage.mjs");
+  capture = startCapture(coverageDirectory, patterns.length === 0 && selectedSuites.length === 0);
+}
 const preparationStarted = performance.now();
 if (!packaged) {
   const revision = checkoutRevision(process.cwd());
@@ -220,7 +228,8 @@ if (!packaged) {
   if (override && requireReuse)
     throw new Error(`${override} requires a fresh build. Run without --reuse-build.`);
   const catalog = defaultCatalogFingerprint();
-  const trackBuild = !override && catalog !== undefined && !packBuild && !sharedBuild && !isCI();
+  const trackBuild =
+    !capture && !override && catalog !== undefined && !packBuild && !sharedBuild && !isCI();
   // Electron may install its binary on first require.
   if (trackBuild && !requireReuse) createRequire(import.meta.url)("electron");
   const environment = trackBuild || requireReuse ? buildEnvironment() : undefined;
@@ -251,7 +260,7 @@ if (!packaged) {
     } else {
       if (!lstatSync(receipt, { throwIfNoEntry: false })?.isDirectory())
         rmSync(receipt, { force: true });
-      const build = runBuild("scripts/build.mjs", [], env);
+      const build = runBuild("scripts/build.mjs", capture ? ["--electron-coverage"] : [], env);
       if (build.status !== 0) {
         if (staging) rmSync(staging, { recursive: true, force: true });
         process.exit(build.status ?? 1);
@@ -375,6 +384,8 @@ try {
   process.exitCode = 1;
 }
 if (result.error) throw result.error;
+if (capture && !process.exitCode && lstatSync(summaryPath, { throwIfNoEntry: false })?.isFile())
+  capture.finish(outcome);
 process.exitCode ||= result.status ?? 1;
 
 if (result.status === 0 && (patterns.length > 0 || selectedSuites.length > 0)) {
