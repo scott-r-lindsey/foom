@@ -361,19 +361,23 @@ for the assignment method and measurement history.
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`, plus scheduled and manual runs:
 
 1. Independent Linux jobs for change detection, static checks (format, documentation integrity, lint, typecheck, dependency audit and CI policy tests), and unit coverage.
-2. When desktop validation is required, host builds start after change detection. Each platform companion waits for the complete host catalog and produces one development build for its Electron shards. The same job runs native checks and Forge installer/ZIP packaging and tests the package. Each Electron shard waits for its platform's companion job to succeed. The macOS shards and companion also wait for every Linux Electron shard to succeed.
-3. **Quality gate** requires current change detection, static checks and coverage to succeed. When desktop validation is required, all Electron, host build and packaging jobs must succeed. An allowed documentation-only skip or verified reuse requires all desktop jobs in the current run to be skipped. Failed, cancelled or skipped required jobs fail the gate. Draft PRs report **Draft quality gate** with the same dependency checks.
+2. When desktop validation is required, host builds start after change detection. Each platform companion waits for the complete host catalog and produces one development build if it supplies Electron shards. The same job runs native checks and Forge installer/ZIP packaging and tests the package. Each Electron shard waits for its platform's companion job to succeed. On full runs the macOS shards and companion also wait for every Linux Electron shard to succeed.
+3. **Quality gate** requires current change detection, static checks and coverage to succeed. When desktop validation is required, all Electron, host build and packaging jobs must succeed. An allowed documentation-only skip or verified reuse requires all desktop jobs in the current run to be skipped. Failed, cancelled or skipped required jobs fail the gate. Draft PRs report **Draft quality gate** and require only Linux Electron alongside the same host builds, native checks, packaging, change detection, static checks and coverage.
 
-Draft PRs select Electron suites using the existing mapping in
-`scripts/electron-affected.mjs` against the PR merge-base diff. When every changed
-path is mapped, those suites run once on each platform using shard `1/1`.
-Unmapped paths, empty diffs or missing mapped suites retain the full nineteen-shard
-matrix. Both modes use the same Linux-to-macOS dependency. A failed or cancelled
+Draft PRs run Electron only on Linux. The mapping in
+`scripts/electron-affected.mjs` uses the PR merge-base diff. When every changed
+path is mapped, those suites run once using shard `1/1`. Unmapped paths, empty
+diffs or missing mapped suites run all five Linux shards. Windows and macOS
+companions start as soon as the host catalog is ready and skip building and
+uploading shared Electron fixtures. A failed, cancelled or skipped required Linux
+shard fails the draft gate independently of those companions.
+
+Full desktop runs retain all nineteen Electron shards. A failed or cancelled
 Linux Electron shard skips macOS Electron and macOS native checks and packaging
 and fails the gate. The Darwin build still supplies the catalog required by Linux
 and Windows packaging. Each full desktop run requests ten macOS jobs,
 including the eight Electron shards, native-check/packaging and combined Darwin
-host build.
+host build. Draft desktop runs request only the latter two.
 
 Every CI run and every invocation with `FOOM_ELECTRON_SHARD` set loads all
 files in its selected Electron suite inventory. This includes every explicitly
@@ -410,8 +414,9 @@ base branch and commit, the workflow path and the workflow file fingerprint
 recorded by the earlier run. It requires one successful job from the same run
 attempt for every Electron shard, host build and packaging platform, plus
 successful change detection, static checks, unit coverage and the aggregate gate.
-This admits a full draft run. Affected, documentation-only and incomplete runs
-lack the required evidence. Missing history, changed inputs or an unavailable
+Drafts lack Windows and macOS Electron evidence even when all five Linux
+shards pass. Documentation-only and incomplete runs also lack the required
+evidence. Missing history, changed inputs or an unavailable
 lookup run the full matrix, including on a documentation-only ready transition.
 On a reuse hit, current static checks and coverage still run. The **Quality gate**
 on the ready event links to the earlier full run in its summary and log.
@@ -419,12 +424,12 @@ The lookup uses job-scoped `actions: read` on Change detection.
 
 Every push while ready uses fresh validation. `converted_to_draft` also starts a
 new run. Draft runs always publish **Draft quality gate**, including when they
-run the full matrix. Branch protection requires **Quality gate** from GitHub
+run all five Linux shards. Branch protection requires **Quality gate** from GitHub
 Actions. Credential-only manual runs keep their own **Credential-only gate**
 name. The CI policy tests cover both gate names and verify reuse and fallback
 against mismatched, partial, failed and cancelled runs.
 
-The companion uploads a tar archive of the development app and its platform's
+Each companion supplying Electron shards uploads a tar archive of the development app and its platform's
 Electron fixtures as `electron-build-<runner OS>-attempt-<run attempt>`. It
 exports the upload's artifact ID alongside the receipt, which contains the
 archive SHA-256, build tree fingerprint, checkout revision, platform,
