@@ -25,10 +25,21 @@ export const interfaceAreas = [
 export const interfaceFontStacks = {
   geist: '"Geist", sans-serif',
   "geist-mono": '"Geist Mono", monospace',
+  "crimson-pro": '"Crimson Pro", serif',
+  oswald: '"Oswald", sans-serif',
+  "chivo-mono": '"Chivo Mono", monospace',
   system: "system-ui, sans-serif",
   "system-mono": "ui-monospace, monospace",
 } as const;
-const interfaceFamilies = ["geist", "geist-mono", "system", "system-mono"] as const;
+const interfaceFamilies = [
+  "geist",
+  "geist-mono",
+  "crimson-pro",
+  "oswald",
+  "chivo-mono",
+  "system",
+  "system-mono",
+] as const;
 const inkNames = [
   "ink",
   "muted",

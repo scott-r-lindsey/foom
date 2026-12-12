@@ -367,7 +367,15 @@ const validInterfaceTheme: Validator<InterfaceTheme> = shape({
   type: either(
     absent,
     partial({
-      family: literal("geist", "geist-mono", "system", "system-mono"),
+      family: literal(
+        "geist",
+        "geist-mono",
+        "crimson-pro",
+        "oswald",
+        "chivo-mono",
+        "system",
+        "system-mono",
+      ),
       scale: range(0.85, 1.25),
       weight: range(400, 600),
       "strong-weight": range(500, 800),

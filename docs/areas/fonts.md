@@ -2,6 +2,20 @@
 
 Decided font enumeration and terminal application rules. User choices: [settings behavior](../behavior/settings.md). Owners: [file map](../map.md).
 
+### Interface theme families (#1469)
+
+Version 2 themes select a fixed `type.family` ID for both interface and data text.
+Alongside Geist, Geist Mono and the two system stacks, Foom bundles upright variable
+Latin subsets of Crimson Pro (`crimson-pro`, 200–900), Oswald (`oswald`, 200–700)
+and Chivo Mono (`chivo-mono`, 100–900). Chromium matches the nearest available
+weight and falls back to the generic family for missing glyphs. Archivo Black,
+Courier Prime and terminal settings are independent.
+
+The [font sources and licenses](../../src/renderer/fonts/README.md) ship with
+the app as provenance records and OFL texts. The theme parser and both sandboxed
+preloads accept only fixed IDs. CSS uses local WOFF2 files on the app asset
+allowlist under `font-src 'self'`. Themes cannot supply font names or URLs.
+
 ### Terminal font selection (#363)
 
 Main enumerates installed monospace families with fixed `execFile` arguments:

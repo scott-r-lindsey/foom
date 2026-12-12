@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
-import { attachInterfaceTheme } from "../../../../src/renderer/ui/interface-theme";
+import {
+  applyInterfaceTypography,
+  attachInterfaceTheme,
+} from "../../../../src/renderer/ui/interface-theme";
 import { interfaceColorNames, interfaceThemes } from "../../../../src/shared/interface-themes";
 import type { SetupState } from "../../../../src/shared/setup";
 import { setupState } from "../../../fixtures/setup";
@@ -8,6 +11,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
   document.documentElement.removeAttribute("style");
 });
+test.each([
+  ["crimson-pro", '"Crimson Pro", serif'],
+  ["oswald", '"Oswald", sans-serif'],
+  ["chivo-mono", '"Chivo Mono", monospace'],
+] as const)("projects %s only onto interface and data text", (family, stack) => {
+  const target = document.createElement("div");
+  applyInterfaceTypography(
+    { ...interfaceThemes["eclipse-dark"], version: 2, type: { family } },
+    target,
+  );
+  expect(target.style.getPropertyValue("--font-interface")).toBe(stack);
+  expect(target.style.getPropertyValue("--font-mono")).toBe(stack);
+  expect(target.style.getPropertyValue("--font-display")).toBe("");
+  expect(target.style.getPropertyValue("--font-voice")).toBe("");
+});
+
 function media() {
   const state = {
     matches: false,

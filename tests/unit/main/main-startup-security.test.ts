@@ -88,6 +88,9 @@ test("serves allowlisted local assets and rejects other hosts, paths, and method
     "tokens.css",
     "fonts/archivo-black.ttf",
     "fonts/courier-prime.ttf",
+    "fonts/crimson-pro.woff2",
+    "fonts/oswald.woff2",
+    "fonts/chivo-mono.woff2",
     "fonts/geist.ttf",
     "fonts/geist-mono.ttf",
     "fonts/HackNerdFontMono-Regular.woff2",
@@ -110,7 +113,7 @@ test("serves allowlisted local assets and rejects other hosts, paths, and method
   expect((await handler(new Request("app://bundle/index.html", { method: "POST" }))).status).toBe(
     404,
   );
-  expect(mock.fetch).toHaveBeenCalledTimes(11);
+  expect(mock.fetch).toHaveBeenCalledTimes(14);
 });
 
 test("denies requested and checked permissions", async () => {

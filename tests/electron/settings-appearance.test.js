@@ -1747,6 +1747,25 @@ test("extended user themes apply through both bridges and reject malformed theme
       animations: "disabled",
     });
   }
+  const families = [
+    ["crimson-pro", "Crimson Pro"],
+    ["oswald", "Oswald"],
+    ["chivo-mono", "Chivo Mono"],
+  ];
+  for (const [family, face] of families) {
+    theme = { ...theme, type: { ...theme.type, family } };
+    await writeFile(file, JSON.stringify(theme));
+    await expect(page.locator("body")).toHaveCSS("font-family", new RegExp(face));
+    await expect(page.locator(".wordmark")).toHaveCSS("font-family", /Archivo Black/);
+    assert.equal(
+      await page.evaluate(async (name) => {
+        const faces = await document.fonts.load(`450 14px "${name}"`);
+        return faces.length === 1 && faces[0].status === "loaded";
+      }, face),
+      true,
+      `${face} loads from the bundle`,
+    );
+  }
   // Rejected file edits must retain the complete last-good theme through the watcher.
   const good = structuredClone(theme);
   await writeFile(file, JSON.stringify({ ...theme, type: { scale: 2 } }));
@@ -1823,6 +1842,11 @@ test("extended user themes apply through both bridges and reject malformed theme
     accept: "Continue",
     theme: good,
   };
+  const fontRequests = families.map(([family]) => ({
+    ...request,
+    id: family,
+    theme: { ...good, type: { ...good.type, family } },
+  }));
   await dialog.evaluate(() => {
     window.themeRequests = [];
     window.confirmation.render((request) => {
@@ -1837,7 +1861,7 @@ test("extended user themes apply through both bridges and reject malformed theme
       for (const request of requests) child.webContents.send("confirmation:render", request);
     },
     [
-      request,
+      ...fontRequests,
       ...malformed.map((theme) => ({ ...request, id: "invalid", theme })),
       { ...request, id: "last-valid" },
     ],
@@ -1847,7 +1871,7 @@ test("extended user themes apply through both bridges and reject malformed theme
     .toBe("last-valid");
   assert.deepEqual(
     await dialog.evaluate(() => window.themeRequests),
-    [request, { ...request, id: "last-valid" }],
+    [...fontRequests, { ...request, id: "last-valid" }],
     "Confirmation bridge copies valid extensions and drops malformed requests",
   );
   for (const theme of malformed) {

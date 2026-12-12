@@ -118,7 +118,9 @@ the native window background uses its exact `bg` token.
 | Interface | Geist, Geist Mono | App UI text; Geist Mono for rows and data |
 | Terminal | User-selected monospace family; bundled Hack Nerd Font Mono by default | Terminal output and Settings terminal preview; Geist Mono fallback |
 
-The four UI fonts are under the SIL Open Font License. Bundle them with the app. Don't load them from a CDN: the renderer CSP blocks remote fonts, and the app must work offline.
+Version 2 themes can set `type.family` to Crimson Pro (`crimson-pro`, book serif), Oswald (`oswald`, condensed sans) or Chivo Mono (`chivo-mono`, monospaced display) for interface text and data rows. Display and Voice stay fixed.
+
+All bundled UI fonts are under the SIL Open Font License. Bundle them with the app. Don't load them from a CDN: the renderer CSP blocks remote fonts, and the app must work offline.
 
 Hack Nerd Font Mono bundles only Regular and Bold from Nerd Fonts. Installed Hack Nerd Font Mono italic and bold italic faces are preferred for italic terminal output; otherwise Chromium synthesizes italics from the bundled faces. The Mono variant keeps Nerd Font icons in one cell. Nerd Font logo glyphs are not used in Foom’s own UI. Font provenance, checksums, and licenses live in `src/renderer/fonts/README.md` and the packaged third-party notices.
 

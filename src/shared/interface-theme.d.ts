@@ -76,7 +76,14 @@ export type InterfaceAreaTheme = Partial<InterfaceTheme["colors"]> & {
   gradient?: InterfaceGradient;
 };
 export interface InterfaceTypography {
-  family?: "geist" | "geist-mono" | "system" | "system-mono";
+  family?:
+    | "geist"
+    | "geist-mono"
+    | "crimson-pro"
+    | "oswald"
+    | "chivo-mono"
+    | "system"
+    | "system-mono";
   scale?: number;
   weight?: number;
   "strong-weight"?: number;
