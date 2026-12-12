@@ -6,8 +6,8 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { generateFeed, releasePackages, uploadFeed } from "./nightly-feed.mjs";
-import { checksums, identity } from "./nightly.mjs";
+import { generateFeed, uploadFeed } from "./nightly-feed.mjs";
+import { checksums, identity, releasePackages } from "./nightly.mjs";
 
 const info = identity("a".repeat(40), "2026-10-23T01:00:00Z", "0.1.0");
 const zip = Buffer.from([0x50, 0x4b, 3, 4, 1]);
@@ -242,7 +242,23 @@ test("workflow keeps feed upload inert without role variable and behind Quality/
     workflow,
     /if: vars.NIGHTLY_FEED_ROLE_ARN == ''\n.*run: echo 'Nightly feed upload skipped/,
   );
-  assert.equal((workflow.match(/if: vars.NIGHTLY_FEED_ROLE_ARN != ''\n/g) ?? []).length, 3);
+  assert.equal(
+    (
+      workflow.match(
+        /if: vars.NIGHTLY_FEED_ROLE_ARN != '' && steps.prerelease.outputs.skip != 'true'\n/g,
+      ) ?? []
+    ).length,
+    3,
+  );
+  const archive = workflow.indexOf("await archiveNightly");
+  const upload = workflow.indexOf("run: node scripts/nightly-feed.mjs");
+  const prune = workflow.indexOf("await pruneNightlies");
+  assert.ok(
+    archive > 0 &&
+      archive < upload &&
+      upload < prune &&
+      prune < workflow.indexOf("await markSitePublished"),
+  );
   assert.match(workflow, /timeout-minutes: 10/);
   assert.match(workflow, /gh release download nightly --dir nightly-release-assets/);
   assert.ok(
