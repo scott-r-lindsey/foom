@@ -9,6 +9,7 @@ import {
   executedSources,
   generate,
   inputDigest,
+  inspectMap,
   sourceIndex,
   startCapture,
   validateMap,
@@ -239,6 +240,7 @@ test("staleness covers source and test edits, additions and removals", (context)
   const { directory, root, write, capture } = fixture(context);
   const map = capture();
   const { digest } = map;
+  assert.equal(inspectMap(map, root).stale, false);
   for (const path of [
     "src/main/app.ts",
     "tests/electron/example.test.js",
@@ -247,6 +249,7 @@ test("staleness covers source and test edits, additions and removals", (context)
     write(path, "changed");
     assert.throws(() => generate(directory, root), /Stale/);
     assert.throws(() => validateMap(map, root), /Stale/);
+    assert.deepEqual(inspectMap(map, root), { stale: true, suites: map.suites });
     if (path.endsWith("new.js")) rmSync(join(root, path));
     else write(path, path.endsWith(".ts") ? "source" : "test");
     assert.equal(inputDigest(root), digest);

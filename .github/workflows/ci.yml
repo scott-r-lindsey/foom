@@ -85,6 +85,10 @@ jobs:
         env:
           NIGHTLY_ALREADY_PUBLISHED: ${{ steps.nightly-status.outputs.result }}
         run: node scripts/ci-changes.mjs
+      - name: Report draft Electron evidence (advisory only)
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
+        continue-on-error: true
+        run: node scripts/electron-affected.mjs --report
       # Preserve the original base and actual workflow bytes in the job's step records.
       - name: Record full PR inputs (${{ github.event.pull_request.base.repo.id }}, ${{ github.event.pull_request.base.ref }}, ${{ github.event.pull_request.base.sha }}, ${{ steps.changes.outputs.workflow_fingerprint }})
         if: >-

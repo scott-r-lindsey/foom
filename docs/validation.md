@@ -157,8 +157,24 @@ remain in effect.
 ### Electron suite coverage map (#1084)
 
 The checked-in `scripts/electron-coverage-map.json` records observed execution by
-suite filename. Neither local nor CI selection reads it. The existing affected
-suite rules, full runs and unit coverage thresholds are unchanged.
+suite filename. On every draft PR, the Change detection job prints a separate
+**report-only** plan in its summary and step log. Only the hand-written mappings
+control actual affected runs. The evidence step has no job outputs.
+
+The report compares the PR head with its merge base using Git change statuses.
+It shows exact source matches and their suite union even when a stale digest
+forces the full suite. Deletions, renames, unsupported statuses, dependency,
+lockfile, toolchain, build, packaging, CI and test harness changes also force
+the full suite. Every other path needs direct evidence, including preload, IPC,
+security, sandbox, CSP and shared contracts. Empty or unavailable comparisons
+and invalid maps fall back to full. Documentation-only drafts still report
+evidence even when desktop validation is skipped.
+
+Run `node scripts/electron-affected.mjs --fan-out` for every tracked file under
+`src/`, sorted by decreasing suite count and then path, including zero hits.
+The summary samples the highest count and reports the size of the tie.
+In the phase 1 map, 441 of 461 observed files appear in 57 of 58 suites.
+This measures how many suites a file would select, without estimating time saved.
 
 To regenerate on Linux, use a clean checkout with installed dependencies, an
 empty capture directory and no shard, suite or name filter. Run the generator
