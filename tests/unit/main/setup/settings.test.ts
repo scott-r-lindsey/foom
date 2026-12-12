@@ -27,6 +27,63 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
+test.each([1, 2])("startup repairs preserve sparse version %s settings", async (version) => {
+  const dir = await directory();
+  const file = path.join(dir, "settings.json");
+  const settings = { setupComplete: true, agentBypassAcknowledged: { claude: true } };
+  await writeFile(
+    file,
+    JSON.stringify({
+      version,
+      settings: { ...settings, inferenceTimeoutMs: 5000, autoRemoveMergedWorktrees: [] },
+    }),
+  );
+  const store = await SettingsStore.open(dir);
+  expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+    version,
+    remoteProfile: store.profileTag(),
+    settings: {
+      ...settings,
+      autoRemoveMergedWorktrees: false,
+      agentBypassIdentities: { claude: legacyBypassIdentities["claude"] },
+    },
+  });
+});
+
+test("assigning a profile tag preserves omitted fields and an explicit default scale", async () => {
+  const dir = await directory();
+  const file = path.join(dir, "settings.json");
+  const settings = { interfaceScale: 100 };
+  await writeFile(file, JSON.stringify({ version: 1, settings }));
+  const store = await SettingsStore.open(dir);
+  expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+    version: 1,
+    remoteProfile: store.profileTag(),
+    settings,
+  });
+  expect((await SettingsStore.open(dir)).legacyConfig()).toEqual(settings);
+});
+
+test("baseline updates leave sparse v1 settings intact until config attaches", async () => {
+  const dir = await directory();
+  const file = path.join(dir, "settings.json");
+  const original = JSON.stringify({
+    version: 1,
+    remoteProfile: "a".repeat(32),
+    settings: { hooks: false },
+  });
+  await writeFile(file, original);
+  const store = await SettingsStore.open(dir);
+  const text = '{"kind":"settings","hooks":false}';
+  await store.setConfigBaseline("b".repeat(64), text);
+  await store.setThemeDigest("themes/example", "c".repeat(64));
+  expect(await readFile(file, "utf8")).toBe(original);
+  await store.attachConfig(async () => {}, { hooks: false }, store.configDigest());
+  const reopened = await SettingsStore.open(dir);
+  expect(reopened.configText()).toBe(text);
+  expect(reopened.themeDigest("themes/example")).toBe("c".repeat(64));
+});
+
 test.each([1, 2])("profile version %s drops the retired source directory once", async (version) => {
   const root = await directory();
   const codeFolder = await directory();
@@ -228,17 +285,18 @@ test.each(["update", "attachConfig", "setConfig"] as const)(
 
     await store.update({ setupComplete: true });
     const reopened = await SettingsStore.open(root);
-    // Attached config values are restored separately by the config service.
-    expect(reopened.get().sound).toEqual(
-      method === "attachConfig" ? DEFAULT_SETTINGS.sound : expected,
-    );
+    // Only an explicit profile edit should save sound alongside setupComplete.
+    expect(reopened.get().sound).toEqual(method === "update" ? expected : DEFAULT_SETTINGS.sound);
   },
 );
 
 test("settings snapshots and legacy arguments cannot be changed through returned values", async () => {
   const root = await directory();
   let store = await SettingsStore.open(root);
-  const written = await store.update({ agentArguments: { codex: ["--oss"] } });
+  const written = await store.update({
+    sound: DEFAULT_SETTINGS.sound,
+    agentArguments: { codex: ["--oss"] },
+  });
   const expected = structuredClone(written);
   expect(Reflect.set(written.sound.choices.done, "file", "changed.ogg")).toBe(false);
   expect(Reflect.set(written.agentArguments, "codex", [])).toBe(false);
@@ -350,6 +408,7 @@ test("patches copy only known, well-formed fields", () => {
 test("a missing, corrupt or unsupported file starts from defaults", async () => {
   const dir = await directory();
   expect((await SettingsStore.open(dir)).get()).toBe(DEFAULT_SETTINGS);
+  expect((await SettingsStore.open(dir)).legacyConfig()).toEqual({});
   const file = path.join(dir, "settings.json");
   for (const contents of [
     "not json",
@@ -394,7 +453,12 @@ test("updates are private, atomic, serialized and survive a restart", async () =
   expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
     version: 1,
     remoteProfile: store.profileTag(),
-    settings: second,
+    settings: {
+      hooks: false,
+      worktreeLocation: "adjacent",
+      terminalFontSize: 32,
+      terminalFont: "Missing Mono",
+    },
   });
   expect((await SettingsStore.open(dir)).get()).toEqual(second);
 });
@@ -405,8 +469,9 @@ test("a failed write leaves settings unchanged and later writes still work", asy
   const store = await SettingsStore.open(dir);
   await rm(dir, { recursive: true, force: true });
   await writeFile(dir, "a file where the folder should be");
-  await expect(store.update({ setupComplete: true })).rejects.toThrow();
+  await expect(store.update({ setupComplete: true, interfaceScale: 100 })).rejects.toThrow();
   expect(store.get().setupComplete).toBe(false);
+  expect(store.legacyConfig()).toEqual({});
   await rm(dir);
   await expect(store.update({ setupComplete: true })).resolves.toMatchObject({
     setupComplete: true,
@@ -1284,7 +1349,17 @@ test.each([
     expect(store.get()).toMatchObject(expected);
     expect(store.get().registeredHosts).toEqual(expected.registeredHosts);
     expect(() => parseSettingsPatch({ registeredHosts })).toThrow("Invalid settings");
-    expect(await readFile(file, "utf8")).not.toContain("Build\u3164Box");
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+      version: 1,
+      remoteProfile: "a".repeat(32),
+      settings: expected,
+    });
+    await store.update({ showPullRequests: true });
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+      version: 1,
+      remoteProfile: "a".repeat(32),
+      settings: { ...expected, showPullRequests: true },
+    });
     expect((await SettingsStore.open(dir)).get()).toMatchObject(expected);
   },
 );
@@ -1407,11 +1482,11 @@ test("empty agent maps are valid and new profile writes do not add provider keys
   ).toEqual({ agents: {}, agentArguments: {}, agentBypassAcknowledged: {} });
   const root = await directory();
   const store = await SettingsStore.open(root);
+  const maps = { agents: {}, agentArguments: {}, agentBypassAcknowledged: {} };
+  await store.update(maps);
   await store.update({ setupComplete: true });
   const saved: unknown = JSON.parse(await readFile(path.join(root, "settings.json"), "utf8"));
-  expect(saved).toMatchObject({
-    settings: { agents: {}, agentArguments: {}, agentBypassAcknowledged: {} },
-  });
+  expect(saved).toMatchObject({ settings: { ...maps, setupComplete: true } });
 });
 
 test("migration preserves a private original profile for downgrade recovery without retired secrets", async () => {
