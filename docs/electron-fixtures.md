@@ -238,6 +238,21 @@ retaining real private-file writes, atomic replacement and restart persistence.
 Cleanup quits every app before removing its profile. Other platforms use the
 ordinary temporary directory.
 
+In the [failed macOS run](https://github.com/scott-r-lindsey/foom/actions/runs/48922706051/job/150479592281)
+for #1533, both reviewers had handed off and exited. The exit-triggered
+forge refresh was still inspecting checkouts when the final phase wait
+expired. The [next cap failure](https://github.com/scott-r-lindsey/foom/actions/runs/48961223789/job/150607061679)
+shows 16 serial checkout inspections in the preceding refresh, eight for
+the parent branch. The same refresh sequence precedes first reviewer startup.
+
+The review-loop fixture keeps board polling off during clean and capped
+rounds. Its fake agents leave checkout identity, branch, HEAD and origin
+fixed, so the fixture shares one successful local Git inspection across
+the fake forge commands for a single pending refresh of an owned checkout.
+The timeline counts actual inspections. Initial discovery, new refreshes,
+handoffs, worktree snapshots, forge responses and launch guards stay live.
+Scenarios that change checkout provenance must use fresh inspections.
+
 `tests/electron/preview-fixture.js` registers no tests. It shares file picking,
 bounded native-content inspection, view-state checks and native keyboard input
 across the seven preview suites. Each caller creates its own isolated app and

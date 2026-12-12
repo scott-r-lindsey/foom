@@ -156,9 +156,9 @@ async function reviewReadiness(context, mark) {
   };
 }
 
-async function installReviewTimeline(app, repository) {
+async function installReviewFixture(app, repository, reuseInspections) {
   await app.evaluate(
-    (_, { directory, repository }) => {
+    (_, { directory, repository, fixture }) => {
       const { realpathSync } = process.getBuiltinModule("node:fs");
       const canonical = realpathSync(repository);
       const load = process.getBuiltinModule("node:module").createRequire(directory + "/trace.cjs");
@@ -213,6 +213,8 @@ async function installReviewTimeline(app, repository) {
       observe(forge, "inspect", "checkout inspection", checkout, (remote) => ({
         available: Boolean(remote),
       }));
+      // Trace actual inspections, excluding the fixture's reused samples.
+      if (fixture) forge.inspect = load(fixture).reviewFixtureInspection(forge.inspect, canonical);
       const recheck = forge.recheck;
       forge.recheck = function (path) {
         const entry = this.entries.get(path);
@@ -290,7 +292,11 @@ async function installReviewTimeline(app, repository) {
         return step.apply(this, args);
       };
     },
-    { directory: path.resolve("build/main/control"), repository },
+    {
+      directory: path.resolve("build/main/control"),
+      repository,
+      fixture: reuseInspections ? require.resolve("./review-fixture.js") : undefined,
+    },
   );
 }
 
@@ -494,7 +500,11 @@ esac
       credentials,
       options: options,
     });
-    await installReviewTimeline(app, repo);
+    await installReviewFixture(
+      app,
+      repo,
+      findingsRound || ["clean", "cap", "red"].includes(scenario),
+    );
     readAppTimeline = () => snapshotReviewTimeline(app);
     const preserveAppTimeline = async () => {
       const recorded = await readAppTimeline();
@@ -594,20 +604,19 @@ esac
     // This fixture explicitly chooses its reviewer; production starts with no provider default.
     await evaluateSettings(
       page,
-      ({ oneShot, handoffDriven, binding, retainReviewers }) =>
+      ({ oneShot, controlOnly, retainReviewers }) =>
         window.desktop.saveSetup({
           defaultAgent: "claude",
           ...(retainReviewers ? { closeFinishedAgents: false } : {}),
           // Control still observes the owned author. Keep board scans of
           // unrelated checkouts out of its serial forge reads.
           // The detached review resolves its own PR before board scans start.
-          ...(oneShot || handoffDriven || binding ? { showPullRequests: false } : {}),
-          ...(handoffDriven || binding ? { githubTransports: { "github.com": "cli" } } : {}),
+          ...(oneShot || controlOnly ? { showPullRequests: false } : {}),
+          ...(controlOnly ? { githubTransports: { "github.com": "cli" } } : {}),
         }),
       {
         oneShot: scenario === "one-shot",
-        handoffDriven,
-        binding: ["binding", "skip-bound"].includes(scenario),
+        controlOnly: handoffDriven || ["binding", "skip-bound", "clean", "cap"].includes(scenario),
         retainReviewers: scenario === "restart-verdicts",
       },
     );
@@ -1435,10 +1444,8 @@ esac
         (child) => child.id !== authorId && child.review?.authorId === authorId,
       );
       assert.ok(reviewer);
-      // A repeated true setting is a no-op. Disable board observations first so
-      // re-enabling after the fake merge requests a read even when the reviewer's
-      // exit-triggered read already observed OPEN (settled polling takes 2 min).
-      await evaluateSettings(page, () => window.desktop.saveSetup({ showPullRequests: false }));
+      // Board observations are still off. Enabling them after the fake merge
+      // requests a read even if the exit-triggered read already observed OPEN.
       await writeFile(
         `${forgeState}.tmp`,
         JSON.stringify({
