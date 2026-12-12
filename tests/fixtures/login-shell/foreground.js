@@ -12,6 +12,7 @@ function trace(stage) {
 
 async function concurrentReads(stage, read) {
   trace(stage);
+  let released = false;
   const release = setInterval(() => {
     let ready;
     try {
@@ -24,11 +25,18 @@ async function concurrentReads(stage, read) {
       clearInterval(release);
       // Each reader has already opened the FIFO and consumes exactly one newline.
       writeFileSync(join(root, "release"), "\n".repeat(readers), { flag: "r+" });
+      released = true;
       trace(`${stage} released`);
     }
   }, 10);
   try {
-    return await Promise.all(Array.from({ length: readers }, () => read()));
+    const results = await Promise.all(Array.from({ length: readers }, () => read()));
+    if (!released) {
+      // Probe preparation can succeed even when version reads fail. Close its listeners.
+      await Promise.all(results.map((result) => result.dispose?.()));
+      throw new Error(`${stage} finished without releasing ${readers} readers`);
+    }
+    return results;
   } finally {
     clearInterval(release);
   }

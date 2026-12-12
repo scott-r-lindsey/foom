@@ -182,34 +182,30 @@ async function detachedFixture(mode: DetachedFixtureMode) {
   }
 }
 
-it.skipIf(process.platform === "win32").each(["login", "probe"])(
-  "%s concurrent interactive reads never stop the foreground PTY process group",
-  async (mode) => {
-    const { shell, options } = await fixture();
-    await run("mkfifo", [join(directory, "release")], { env: options.env });
-    await writeFile(join(directory, "rc"), "fixture_wait login\n");
-    const bundled = join(directory, "reader.cjs");
-    await build({
-      entryPoints: [
-        mode === "probe" ? "src/main/agents/probe-launch.ts" : "src/main/login-shell.ts",
-      ],
-      outfile: bundled,
-      bundle: true,
-      platform: "node",
-      format: "cjs",
-    });
-    if (mode === "probe") {
-      await writeFile(
-        join(directory, "draft.json"),
-        await readFile("tests/fixtures/agent-plugins-v2/copilot.json"),
-      );
-      await writeFile(
-        join(directory, "copilot"),
-        `#!/bin/bash
+async function foregroundFixture(mode: "login" | "probe", skipMetadata = false) {
+  const { shell, options } = await fixture();
+  await run("mkfifo", [join(directory, "release")], { env: options.env });
+  await writeFile(join(directory, "rc"), "fixture_wait login\n");
+  const bundled = join(directory, "reader.cjs");
+  await build({
+    entryPoints: [mode === "probe" ? "src/main/agents/probe-launch.ts" : "src/main/login-shell.ts"],
+    outfile: bundled,
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+  });
+  if (mode === "probe") {
+    await writeFile(
+      join(directory, "draft.json"),
+      await readFile("tests/fixtures/agent-plugins-v2/copilot.json"),
+    );
+    await writeFile(
+      join(directory, "copilot"),
+      `#!/bin/bash
 if [ "$1" = "--version" ] || [ "$1" = "--help" ]; then
   exec /bin/bash --noprofile --norc -ic '
     . "$HOME/guard.sh" || exit 1
-    if [ "$1" = "--version" ]; then fixture_wait metadata; fi
+    ${skipMetadata ? "" : 'if [ "$1" = "--version" ]; then fixture_wait metadata; fi'}
     echo "GitHub Copilot CLI 1.0.95. --interactive"
   ' fixture "$1"
 fi
@@ -219,9 +215,37 @@ printf 'SCREEN\\r\\n'
 echo "waiting for PTY input" >> "$HOME/progress"
 fixture_read && echo "received PTY input" >> "$HOME/progress"
 `,
-        { mode: 0o700 },
-      );
-    }
+      { mode: 0o700 },
+    );
+  }
+  const args = nodeArgs(
+    resolve("tests/fixtures/login-shell/foreground.js"),
+    bundled,
+    shell,
+    mode === "probe" ? resolve("tests/fixtures/login-shell/probe.js") : "",
+  );
+  const env = { ...options.env, TMPDIR: directory, FIXTURE_PTY: resolve("node_modules/node-pty") };
+  return { args, options: { ...options, env } };
+}
+
+it.skipIf(process.platform === "win32")(
+  "rejects a probe that completes preparation without releasing the metadata cohort",
+  async () => {
+    const { args, options } = await foregroundFixture("probe", true);
+    const result = run(process.execPath, args, options);
+    await expect(result).rejects.toHaveProperty("code", 1);
+    await expect(result).rejects.toHaveProperty(
+      "stderr",
+      expect.stringContaining("metadata finished without releasing 24 readers"),
+    );
+    await expect(result).rejects.toHaveProperty("stdout", expect.not.stringContaining("COMPLETE"));
+  },
+);
+
+it.skipIf(process.platform === "win32").each(["login", "probe"] as const)(
+  "%s concurrent interactive reads never stop the foreground PTY process group",
+  async (mode) => {
+    const { args, options } = await foregroundFixture(mode);
     const pty = await import("node-pty");
     const terminal = pty.spawn(
       "/bin/bash",
@@ -232,16 +256,11 @@ fixture_read && echo "received PTY input" >> "$HOME/progress"
         '. "$HOME/guard.sh" || exit 1; "$@"; result=$?; if [ "$result" -eq 0 ]; then exit 0; fi; fixture_read',
         "supervisor",
         process.execPath,
-        ...nodeArgs(
-          resolve("tests/fixtures/login-shell/foreground.js"),
-          bundled,
-          shell,
-          mode === "probe" ? resolve("tests/fixtures/login-shell/probe.js") : "",
-        ),
+        ...args,
       ],
       {
         cwd: directory,
-        env: { ...options.env, TMPDIR: directory, FIXTURE_PTY: resolve("node_modules/node-pty") },
+        env: options.env,
       },
     );
     let output = "";
@@ -279,28 +298,28 @@ fixture_read && echo "received PTY input" >> "$HOME/progress"
         if (stopped) break;
         await new Promise((resolvePoll) => setTimeout(resolvePoll, 10));
       }
-      expect(stopped, `stopped processes; output=${output}`).toBe("");
-      expect(output).not.toContain("Stopped");
+      const snapshot = { output, exited: state.exited };
+      expect(stopped, `stopped processes; output=${snapshot.output}`).toBe("");
+      expect(snapshot.output).not.toContain("Stopped");
       let diagnostics = "";
-      if (!state.exited || !output.includes("COMPLETE")) {
+      if (!snapshot.exited || !snapshot.output.includes("COMPLETE")) {
         const [progress, login, metadata] = await Promise.all(
           ["progress", "login", "metadata"].map((name) =>
             readFile(join(directory, name), "utf8").catch(() => ""),
           ),
         );
         diagnostics = JSON.stringify({
-          exited: state.exited,
+          ...snapshot,
           progress,
           login,
           metadata,
           live,
-          output,
         });
       }
-      expect(output, diagnostics).toContain("READY:");
-      expect(output, diagnostics).toContain("COMPLETE");
-      if (mode === "probe") expect(output).toContain("FIXTURE_CLI_SCREEN");
-      expect(state.exited, diagnostics).toBe(true);
+      expect(snapshot.output, diagnostics).toContain("READY:");
+      expect(snapshot.output, diagnostics).toContain("COMPLETE");
+      if (mode === "probe") expect(snapshot.output).toContain("FIXTURE_CLI_SCREEN");
+      expect(snapshot.exited, diagnostics).toBe(true);
     } finally {
       for (const pid of pids) {
         try {
