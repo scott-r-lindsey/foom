@@ -215,6 +215,8 @@ An orchestrator can opt a child into a Foom-run review loop when launching it.
 An unbound task without review options skips the loop. A PR binding defaults
 to one round. With an unbound task, explicit review options default to three
 rounds. The maximum is five.
+Use `review.focus` (`--review-focus TEXT`) to give every reviewer the same
+scope. Hover over the review status in the sidebar or tile to read it.
 Use `--review-rounds 0` to skip review even with a bound PR. The reviewer uses the selected provider or
 the user-chosen default agent. Review loops require resume support.
 The human New-worktree flow has no review option. Ask the orchestrator to launch

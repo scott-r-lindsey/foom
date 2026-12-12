@@ -1,6 +1,12 @@
 import { POST_KINDS, THREAD_STATES } from "./message-board-validation";
 import { CHILD_KEYS } from "./child-input";
 
+const focus = {
+  type: "string",
+  minLength: 1,
+  maxLength: 4096,
+  description: "Quoted review scope, up to 4096 UTF-8 bytes.",
+};
 const selectionToken = {
   type: "string",
   pattern: "^[A-Za-z0-9._:/][A-Za-z0-9._:/-]{0,63}$",
@@ -150,7 +156,7 @@ const orchestration = (childLimit: number, agents: readonly string[]) =>
         },
         agent: { type: "string", enum: agents },
         since: { type: "string", pattern: "^[a-f0-9]{40}([a-f0-9]{24})?$" },
-        focus: { type: "string", maxLength: 4096 },
+        focus,
         postFindings: { type: "boolean", default: false },
       },
       required: ["idempotencyKey", "pullRequest"],
@@ -179,6 +185,7 @@ const orchestration = (childLimit: number, agents: readonly string[]) =>
           type: "object",
           additionalProperties: false,
           properties: {
+            focus,
             model: selectionToken,
             effort: selectionToken,
             rounds: {

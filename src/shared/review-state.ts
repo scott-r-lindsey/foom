@@ -1,5 +1,5 @@
 import { launchRefusals } from "./launch-failure";
-import { reviewVerdict } from "./review-validation";
+import { reviewFocus, reviewVerdict } from "./review-validation";
 import { conversationId } from "./conversation";
 import { validAgentId } from "./providers/catalog";
 import type { ReviewState } from "./review";
@@ -8,12 +8,11 @@ import type { ReviewState } from "./review";
 export function isReviewState(value: unknown): value is ReviewState {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const data: Record<string, unknown> = { ...value };
-  if (data["lastVerdict"] !== undefined) {
-    try {
-      reviewVerdict(data["lastVerdict"]);
-    } catch {
-      return false;
-    }
+  try {
+    if (data["focus"] !== undefined) reviewFocus(data["focus"]);
+    if (data["lastVerdict"] !== undefined) reviewVerdict(data["lastVerdict"]);
+  } catch {
+    return false;
   }
   return (
     Object.keys(data).every((key) =>
@@ -25,6 +24,7 @@ export function isReviewState(value: unknown): value is ReviewState {
         "pullRequest",
         "round",
         "phase",
+        "focus",
         "model",
         "effort",
         "rounds",

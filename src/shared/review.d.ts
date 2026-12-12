@@ -1,5 +1,6 @@
 /** Main-owned, opt-in automation for an orchestrator's child. */
 export interface ReviewOptions {
+  focus?: string;
   model?: string;
   effort?: string;
   rounds: number;

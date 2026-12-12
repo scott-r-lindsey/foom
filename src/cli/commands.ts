@@ -2,12 +2,13 @@ import { manualFlags, sessionStateFlags } from "../shared/control-read-flags";
 import { hostAlias } from "../shared/registered-hosts";
 import { dispatcherLaunch, dispatcherRepositoryPath } from "../shared/dispatcher-validation";
 import { selectionInput } from "../node-common/launch-selection";
-import { reviewInput } from "../shared/review-validation";
+import { reviewFocus, reviewInput } from "../shared/review-validation";
 import { isChildInput } from "../shared/child-input";
 import { readHandoffRequest } from "../shared/handoff-validation";
 import { validAgentId } from "../shared/providers/catalog";
 import {
   attentionWaitFlags,
+  controlText,
   ControlError,
   identifier,
   isAttentionWaitCommand,
@@ -101,17 +102,6 @@ function integer(value: string | undefined, max: number, min = 0): number {
   return result;
 }
 
-function text(value: string | undefined, bytes: number): string {
-  if (
-    !value ||
-    Buffer.byteLength(value) > bytes ||
-    /[^\P{Cc}\n\t]|\p{Cf}/u.test(value) ||
-    value.trimStart().startsWith("-")
-  )
-    throw new ControlError("invalid_request");
-  return value;
-}
-
 function orchestration(name: string | undefined, words: string[]): Command {
   const params: Record<string, unknown> = {};
   const positional =
@@ -203,7 +193,7 @@ function orchestration(name: string | undefined, words: string[]): Command {
         break;
       }
       if (params["review"] !== undefined) throw new ControlError("invalid_request");
-      const branch = text(positional[0], 200);
+      const branch = controlText(positional[0], 200);
       if (/\s/u.test(branch)) throw new ControlError("invalid_request");
       params["branch"] = branch;
       break;
@@ -224,7 +214,7 @@ function orchestration(name: string | undefined, words: string[]): Command {
         params["since"] = since;
       }
       const focus = take("--focus");
-      if (focus !== undefined) params["focus"] = text(focus, 4096);
+      if (focus !== undefined) params["focus"] = reviewFocus(focus);
       const post = take("--post-findings");
       if (post !== undefined) {
         if (post !== "true" && post !== "false") throw new ControlError("invalid_request");
@@ -244,6 +234,7 @@ function orchestration(name: string | undefined, words: string[]): Command {
       const model = take("--model");
       const effort = take("--effort");
       Object.assign(params, selectionInput({ model, effort }));
+      const focus = take("--review-focus");
       const reviewModel = take("--review-model");
       const reviewEffort = take("--review-effort");
       const rounds = take("--review-rounds");
@@ -251,6 +242,7 @@ function orchestration(name: string | undefined, words: string[]): Command {
       const post = take("--review-post-findings");
       const parentWait = take("--review-parent-wait-minutes");
       if (
+        focus !== undefined ||
         reviewModel !== undefined ||
         reviewEffort !== undefined ||
         rounds !== undefined ||
@@ -261,6 +253,7 @@ function orchestration(name: string | undefined, words: string[]): Command {
         if (post !== undefined && post !== "true" && post !== "false")
           throw new ControlError("invalid_request");
         params["review"] = reviewInput({
+          focus,
           ...(reviewModel === undefined ? {} : { model: reviewModel }),
           ...(reviewEffort === undefined ? {} : { effort: reviewEffort }),
           ...(rounds === undefined ? {} : { rounds: integer(rounds, 5) }),
@@ -270,7 +263,7 @@ function orchestration(name: string | undefined, words: string[]): Command {
         });
       }
       const prompt = take("--prompt");
-      if (prompt !== undefined) params["prompt"] = text(prompt, 16384);
+      if (prompt !== undefined) params["prompt"] = controlText(prompt, 16384);
       break;
     }
     case "prompt": {

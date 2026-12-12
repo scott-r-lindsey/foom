@@ -179,7 +179,11 @@ export function SidebarSessionRow({
             </span>
           )}
           {row.review && (
-            <span className="session-orchestration" data-review-phase={row.review.phase}>
+            <span
+              className="session-orchestration"
+              title={row.review.focus}
+              data-review-phase={row.review.phase}
+            >
               {reviewLabel(row.review)}
             </span>
           )}

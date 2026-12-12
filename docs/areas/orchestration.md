@@ -161,7 +161,11 @@ See the [handoff contract](../contracts/control-handoffs.md#child-handoffs-514).
 
 ## Optional child build/review loop (#690)
 
-Only an orchestrator's `launch` accepts `review: {rounds?, agent?, model?, effort?, postFindings?, parentWaitMinutes?}`.
+Only an orchestrator's `launch` accepts `review: {rounds?, agent?, model?, effort?, focus?, postFindings?, parentWaitMinutes?}`.
+Validate `focus` like one-shot review scope (1–4096 UTF-8 bytes). Save it with
+the worktree options and loop state. Each round appends it once to the reviewer
+brief as JSON-quoted, untrusted scope from the orchestrator. Read-only and
+no-merge rules always apply. Restart preserves the scope without resuming a loop.
 An unbound launch without supplied or saved review options skips the loop.
 A bound PR with no saved or supplied options defaults to one round and no
 posting. An explicit review object on an unbound launch defaults to three rounds

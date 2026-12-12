@@ -112,7 +112,8 @@ export class SessionMetadata {
   private row(row: WorkspaceTerminal, actor: Principal, contents = true) {
     const handoff = this.handoff(row, actor);
     const savedReview = this.review(row);
-    const owned = contents && this.childContents(row, actor);
+    const owner = this.childContents(row, actor);
+    const owned = contents && owner;
     const exitCode = owned && row.exited ? row.exitCode : undefined;
     const review = savedReview
       ? {
@@ -123,6 +124,7 @@ export class SessionMetadata {
       : undefined;
     if (review) {
       if (review.running) review.roundsRemaining = review.rounds - review.round;
+      if (!owner) delete review.focus;
       if (!owned) {
         delete review.lastVerdict;
         delete review.lastVerdictRound;
