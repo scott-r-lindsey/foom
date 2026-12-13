@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, mkdtempSync, openSync, readSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isAgentInstall } from "../../shared/registered-host-recipes";
 import { sshFailure } from "../../node-common/ssh-askpass";
 import { createHash, randomBytes } from "node:crypto";
 import { IMAGE_TIMEOUT_MS } from "../../shared/image-paste";
@@ -579,11 +580,12 @@ export class RemoteTransport extends EventEmitter {
             controlErrorDetails = value.controlErrorDetails === 1;
             controlLaunchRefusals = value.controlLaunchRefusals === 2;
             controlLaunchRefusalReceipts = value.controlLaunchRefusalReceipts === 1;
-            // This recipe stages assets from the daemon's own executable. Protocol
-            // compatibility alone cannot bind those bytes to the desktop's approval.
+            // The daemon runs its own helper. The step digest binds argv but cannot
+            // guarantee command echo or bind staged plugin bytes to the approval.
+            const recipe = this.target.recipe;
             if (
-              this.target.recipe?.action === "install-plugin" &&
-              value.build !== artifact.sha256
+              (recipe?.action === "install-plugin" && value.build !== artifact.sha256) ||
+              (recipe && isAgentInstall(recipe) && value.agentInstallEcho !== 1)
             ) {
               this.managementFailure = "version-mismatch";
               this.launchFailure = new LaunchFailure("remote_artifact_mismatch");

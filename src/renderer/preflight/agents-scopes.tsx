@@ -7,16 +7,17 @@ import { message } from "./message";
 import { useHostsView, useConfigView, useMachineAgentsView } from "../data/view-hooks";
 import { AgentStatus } from "./agent-status";
 import { AgentReload } from "./agent-reload";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { HostTerminal } from "./host-terminal";
 import type { ComponentProps } from "react";
 import type { HostRow, HostsAction } from "../../shared/registered-hosts.d";
-import { hostDisplayName } from "../../shared/registered-hosts";
+import { hostDisplayName, recipeFailureMessage } from "../../shared/registered-hosts";
 import { builtinAgent } from "../../shared/providers/catalog";
 import { AgentBadge } from "../board/agent-badge";
 import { ActionError } from "../error-presentation";
 import { AgentsStep } from "./agents-step";
 import { AgentArguments } from "./agent-default-arguments";
+import type { SetupSource } from "./setup-source.d";
 import { agentChoices } from "./preflight";
 
 function remoteAgent(host: HostRow, id: string) {
@@ -39,6 +40,60 @@ function status(agent: ReturnType<typeof remoteAgent>) {
       ? "Ready"
       : "Ready · sign-in unknown";
 }
+function useRecipeCompletions(
+  api: SetupSource["hosts"],
+  setHosts: ReturnType<typeof useHostsView>["setData"],
+  setError: (message: string) => void,
+) {
+  const observedRef = useRef(new Set<string>());
+  const [completions, setCompletions] = useState<ReadonlyMap<string, "checking" | number>>(
+    () => new Map(),
+  );
+  const recipeFinished = useCallback(
+    (id: string) => {
+      // The terminal and the independent observer can see the same exit.
+      if (observedRef.current.has(id)) return;
+      observedRef.current.add(id);
+      const record = (revision: "checking" | number) => {
+        setCompletions((previous) => new Map(previous).set(id, revision));
+      };
+      record("checking");
+      void api?.({ action: "list" }).then(
+        (next) => {
+          setHosts(next);
+          record(next.viewRevision ?? 0);
+        },
+        () => {
+          record(0);
+          setError("Unable to load hosts");
+        },
+      );
+    },
+    [api, setHosts, setError],
+  );
+  return { completions, recipeFinished };
+}
+
+// Card visibility must not determine whether an exited recipe releases its machine.
+function RecipeObserver({
+  id,
+  terminal,
+  finished,
+}: {
+  id: string;
+  terminal: NonNullable<SetupSource["hostTerminal"]>;
+  finished: (id: string) => void;
+}) {
+  useEffect(
+    () =>
+      terminal.observe(id, (exit) => {
+        if (exit.exited) finished(id);
+      }),
+    [id, terminal, finished],
+  );
+  return null;
+}
+
 /** Scope changes read observations only; all remote work belongs to explicit actions. */
 export function AgentsScopes(
   props: ComponentProps<typeof AgentsStep> & {
@@ -74,18 +129,7 @@ export function AgentsScopes(
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState("");
   const [localRevision, setLocalRevision] = useState(0);
-  const [finishedInstall, setFinishedInstall] = useState<string>();
-  const recipeFinished = (id: string) => {
-    setFinishedInstall(id);
-    void api?.({ action: "list" }).then(
-      (next) => {
-        hostsQuery.setData(next);
-      },
-      () => {
-        setError("Unable to load hosts");
-      },
-    );
-  };
+  const { completions, recipeFinished } = useRecipeCompletions(api, hostsQuery.setData, setError);
   const configQuery = useConfigView(
     source?.config,
     () => source?.config?.status() ?? Promise.reject(new Error("Unavailable")),
@@ -126,7 +170,7 @@ export function AgentsScopes(
             return;
           }
           if (!source?.views && !next.recipeFailure) hostsQuery.setData(next);
-          if (next.recipeFailure) setError("Recipe unavailable for this host");
+          if (next.recipeFailure) setError(recipeFailureMessage(next.recipeFailure));
         }
       }
     } catch {
@@ -219,8 +263,23 @@ export function AgentsScopes(
   const selected = hosts.some((host) => `host:${host.host}` === scope)
     ? (machineQuery.data?.machine?.hosts[0] ?? hosts.find((host) => `host:${host.host}` === scope))
     : undefined;
-  const installId = selected && source?.installs?.sessions().get(selected.host);
+  const sessions = source?.installs?.sessions();
+  const installId = selected && sessions?.get(selected.host);
   const installAction = installId ? source?.installs?.hostActions?.().get(installId) : undefined;
+  const completion = installId && completions.get(installId);
+  // A live list reply acknowledges the refresh. Only the matching machine
+  // publication (or a newer one) can decide if the agent was found.
+  const agentInstall =
+    installAction?.action === "recipe" &&
+    installAction.operation === "install" &&
+    installAction.tool !== "git";
+  const checking =
+    completion === "checking" ||
+    (agentInstall &&
+      !!source?.views &&
+      typeof completion === "number" &&
+      (machineQuery.data?.machine?.viewRevision ?? 0) < completion);
+  const running = !!installId && (completion === undefined || checking);
   const inlineAction =
     installAction?.action === "recipe" &&
     (installAction.operation === "install-plugin" ||
@@ -255,6 +314,17 @@ export function AgentsScopes(
   };
   return (
     <div className="agents-page agents-scoped">
+      {hosts.map(({ host }) => {
+        const id = sessions?.get(host);
+        return id && source?.hostTerminal && !completions.has(id) ? (
+          <RecipeObserver
+            key={id}
+            id={id}
+            terminal={source.hostTerminal}
+            finished={recipeFinished}
+          />
+        ) : null;
+      })}
       <header className="agents-head">
         <h2 ref={headingRef} tabIndex={-1}>
           Agents
@@ -474,6 +544,7 @@ export function AgentsScopes(
                     .map((choice) => {
                       const agent = remoteAgent(selected, choice.id);
                       const recipe = selected.recipes?.find((recipe) => recipe.tool === choice.id);
+                      const installing = agentInstall && installAction.tool === choice.id;
                       const busy =
                         pending.has(selected.host) || pending.has(`${selected.host}:${choice.id}`);
                       return (
@@ -540,7 +611,17 @@ export function AgentsScopes(
                           ) : (
                             <div className="agent-setting agent-machine-fact">
                               <span className="agent-label">Installed</span>
-                              <AgentStatus text={status(agent)} />
+                              <AgentStatus
+                                text={
+                                  installing
+                                    ? checking
+                                      ? "Checking…"
+                                      : running
+                                        ? "Installing…"
+                                        : "Install failed"
+                                    : status(agent)
+                                }
+                              />
                             </div>
                           )}
                           {agent?.details && (
@@ -576,8 +657,7 @@ export function AgentsScopes(
                                         !hostsReady ||
                                         busy ||
                                         offline(selected) ||
-                                        (inlineAction?.operation === "install-plugin" &&
-                                          finishedInstall !== installId)
+                                        (inlineAction?.operation === "install-plugin" && running)
                                       }
                                       onClick={() => {
                                         void act(
@@ -603,7 +683,7 @@ export function AgentsScopes(
                           {agent?.state === "missing" && recipe?.install && (
                             <button
                               type="button"
-                              disabled={!hostsReady || busy || offline(selected)}
+                              disabled={!hostsReady || busy || offline(selected) || running}
                               onClick={() => {
                                 void act(
                                   {
@@ -616,7 +696,7 @@ export function AgentsScopes(
                                 );
                               }}
                             >
-                              Install
+                              Attempt install
                             </button>
                           )}
                           {agent?.state === "ready" &&
@@ -630,7 +710,7 @@ export function AgentsScopes(
                                   offline(selected) ||
                                   (inlineAction?.operation === "sign-in" &&
                                     inlineAction.tool === choice.id &&
-                                    finishedInstall !== installId)
+                                    running)
                                 }
                                 onClick={() => {
                                   void act(
@@ -658,6 +738,8 @@ export function AgentsScopes(
                   <HostTerminal
                     key={installId}
                     id={installId}
+                    agentInstall={agentInstall}
+                    reveal
                     source={source.hostTerminal}
                     finished={recipeFinished}
                   />

@@ -1,3 +1,4 @@
+import type * as Fs from "node:fs";
 import type * as VendorInstall from "../../../src/node-common/vendor-install";
 import type { VendorScript } from "../../../src/node-common/vendor-install";
 import { EventEmitter } from "node:events";
@@ -5,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   run: vi.fn<(script: VendorScript, home: string, env: NodeJS.ProcessEnv) => Promise<number>>(),
   access: vi.fn(),
+  release: vi.fn<() => string>(),
   spawn:
     vi.fn<
       (
@@ -18,7 +20,13 @@ vi.mock("../../../src/node-common/vendor-install", async (original) => ({
   ...(await original<typeof VendorInstall>()),
   runVendorScript: mocks.run,
 }));
-vi.mock("node:fs/promises", () => ({ access: mocks.access }));
+vi.mock("node:fs/promises", () => ({
+  access: mocks.access,
+}));
+vi.mock("node:fs", async (original) => ({
+  ...(await original<typeof Fs>()),
+  readFileSync: mocks.release,
+}));
 vi.mock("node:child_process", () => ({ spawn: mocks.spawn }));
 import { installLocalAgent } from "../../../src/node-common/local-agent-install";
 import { homedir, userInfo } from "node:os";
@@ -27,11 +35,13 @@ function machine(value: string) {
   Object.defineProperty(process, "platform", { value });
 }
 afterEach(() => {
+  vi.restoreAllMocks();
   machine(platform);
   vi.unstubAllEnvs();
 });
 beforeEach(() => {
   machine("linux");
+  mocks.release.mockReturnValue("ID=debian");
   vi.stubEnv("FOOM_SETTINGS_INSTALL", "1");
   mocks.run.mockReset().mockResolvedValue(0);
   mocks.access.mockReset().mockResolvedValue(undefined);
@@ -85,8 +95,11 @@ test("a helper with missing account variables reconstructs a complete installer 
 });
 test("macOS prefers an existing Homebrew recipe only on the login PATH", async () => {
   machine("darwin");
+  const echo = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   vi.stubEnv("PATH", "/fixture:/usr/local/bin");
   expect(await installLocalAgent("codex")).toBe(0);
+  expect(echo).toHaveBeenCalledExactlyOnceWith("/usr/local/bin/brew install --cask codex\n");
+  expect(echo).toHaveBeenCalledBefore(mocks.spawn);
   expect(mocks.spawn).toHaveBeenCalledWith(
     "/usr/local/bin/brew",
     ["install", "--cask", "codex"],
@@ -134,4 +147,12 @@ test("missing accidental-use marker refuses even a valid bundled selector", asyn
   expect(await installLocalAgent("claude")).toBe(2);
   expect(mocks.run).not.toHaveBeenCalled();
   expect(mocks.spawn).not.toHaveBeenCalled();
+});
+
+test("generic local Linux still uses the bundled installer when os-release is unavailable", async () => {
+  mocks.release.mockImplementationOnce(() => {
+    throw new Error("missing");
+  });
+  expect(await installLocalAgent("claude")).toBe(0);
+  expect(mocks.run.mock.lastCall?.[0]).toMatchObject({ interpreter: "bash", arguments: [] });
 });

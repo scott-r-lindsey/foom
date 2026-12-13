@@ -287,3 +287,24 @@ test("vendor recipe digest inputs include declared installer environment", () =>
     })?.steps,
   );
 });
+
+test("only declared vendor platforms are eligible and package recipes win", () => {
+  const request = { tool: "fixture", action: "install", distro: "debian" } as const;
+  const script = {
+    url: "https://vendor.test/install",
+    interpreter: "sh",
+    arguments: [],
+    commands: { debian: ["bash", "stable"] },
+  } as const;
+  expect(selectHostRecipe(request, facts, { script })?.steps).toEqual([
+    ["foom-host", "--vendor-script", script.url, "bash", "stable"],
+  ]);
+  expect(
+    selectHostRecipe(request, facts, { script: { ...script, commands: { arch: ["sh"] } } }),
+  ).toBeUndefined();
+  const debian = ["/usr/bin/sudo", "/usr/bin/apt-get", "install", "-y", "fixture"];
+  expect(selectHostRecipe(request, facts, { script, install: { debian } })?.steps).toEqual([
+    ["/usr/bin/sudo", "/usr/bin/apt-get", "update"],
+    debian,
+  ]);
+});

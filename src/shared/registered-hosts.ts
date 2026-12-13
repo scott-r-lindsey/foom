@@ -5,6 +5,7 @@ import type {
   HostManagement,
   HostResult,
   HostsAction,
+  HostsState,
   HostRequirements,
   HostCheck,
   HostObservation,
@@ -12,6 +13,12 @@ import type {
   LiveHostChecklist,
   HostCheckTarget,
 } from "./registered-hosts.d";
+
+export function recipeFailureMessage(reason: NonNullable<HostsState["recipeFailure"]>) {
+  return reason === "host-update-required"
+    ? "Update the host before installing agents."
+    : "Recipe unavailable for this host";
+}
 
 export const HOST_CLONE_TIMEOUT_MS = 5 * 60 * 1000;
 export const HOST_NETWORK_GIT_TIMEOUT_MS = 5 * 60 * 1000;

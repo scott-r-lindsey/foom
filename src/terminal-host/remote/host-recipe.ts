@@ -10,6 +10,8 @@ import { posix } from "node:path";
 import { bundledAgentData } from "../../shared/bundled-agent-data";
 import { parseAgentManifest } from "../../shared/agent-plugin-parser";
 import {
+  isAgentInstall,
+  platformScript,
   recipeDigestInput,
   recipeRequest,
   selectHostRecipe,
@@ -44,7 +46,8 @@ export async function runHostRecipe(argv: readonly string[], home = homedir()): 
   if (recipe.steps[0]?.[1] === "--vendor-script" && model?.hostSetup?.script) {
     // Accidental-use guard only: same-user processes can set this, so it is not authorization.
     if (process.env["FOOM_SETTINGS_INSTALL"] !== "1") return 2;
-    return runVendorScript(model.hostSetup.script, home, env);
+    const script = platformScript(model.hostSetup.script, request.distro);
+    return script ? runVendorScript(script, home, env) : 2;
   }
   let staged: string | undefined;
   for (const step of recipe.steps) {
@@ -111,6 +114,7 @@ export async function runHostRecipe(argv: readonly string[], home = homedir()): 
       }
       if (!expiring) argv.splice(argv.indexOf("--expiring"), 1);
     }
+    if (isAgentInstall(request)) process.stdout.write(`${[command, ...argv.slice(1)].join(" ")}\n`);
     const code = await new Promise<number>((resolve) => {
       const child = spawn(command, argv.slice(1), {
         cwd: home,

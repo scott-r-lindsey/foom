@@ -493,6 +493,7 @@ export function serveHost(
           hostRowCheck: 1,
           codexApprovalCheck: 1,
           agentSettings: 1,
+          agentInstallEcho: 1,
           humanMachines: 1,
           machineHome: home,
           originTrust: 1,

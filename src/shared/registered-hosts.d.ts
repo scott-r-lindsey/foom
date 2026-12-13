@@ -261,7 +261,7 @@ export interface HostsState {
   progress?: readonly HostCheckProgress[];
   preflight?: HostPreflight;
   preflightSaveFailed?: true;
-  recipeFailure?: "recipe-unavailable";
+  recipeFailure?: "recipe-unavailable" | "host-update-required";
   hosts: readonly HostRow[];
   locations: readonly RepositoryLocation[];
   result?: HostResult | undefined;

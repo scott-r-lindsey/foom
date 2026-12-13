@@ -25,7 +25,8 @@ export function createViewReader(owners: ViewOwners): ViewReader {
         return owners.prepareHosts?.().then(owners.hosts) ?? owners.hosts();
       case "agents": {
         if (!params.machine || params.machine === "local") return owners.agents();
-        const row = owners.hosts().hosts.find((entry) => `host:${entry.host}` === params.machine);
+        const { hosts, viewRevision } = owners.hosts();
+        const row = hosts.find((entry) => `host:${entry.host}` === params.machine);
         if (!row) throw new Error("Unknown machine");
         const observed = row.result ?? row.observation?.lastAgents?.result;
         return {
@@ -39,7 +40,11 @@ export function createViewReader(owners: ViewOwners): ViewReader {
                 reason: agent.state,
               }))
             : [],
-          machine: { hosts: [row], locations: [] },
+          machine: {
+            hosts: [row],
+            locations: [],
+            ...(viewRevision === undefined ? {} : { viewRevision }),
+          },
         };
       }
       case "repositories":

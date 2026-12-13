@@ -457,6 +457,8 @@
   "hostSetup": {
     "script": {
       "url": "https://pi.dev/install.sh",
+      "documentation": "https://pi.dev/docs/latest/quickstart",
+      "commands": { "debian": ["sh"], "rhel": ["sh"], "arch": ["sh"], "darwin": ["sh"] },
       "interpreter": "sh",
       "arguments": []
     }

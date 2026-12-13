@@ -259,8 +259,21 @@ test("the previous settings schema remains refreshable after adding close finish
   ).toBe(true);
 });
 
-function agentSchemaWithoutDispatcherTools() {
+function beforePlatformCommands() {
   const previous = structuredClone(generated);
+  Reflect.deleteProperty(previous.$defs.vendorScript.properties, "commands");
+  Reflect.deleteProperty(previous.$defs.vendorScript.properties, "documentation");
+  return previous;
+}
+
+test("the schema before platform commands refreshes without replacing edits", () => {
+  const bytes = JSON.stringify(beforePlatformCommands(), null, 2) + "\n";
+  expect(refreshable("schemas/agent.schema.json", Buffer.from(bytes))).toBe(true);
+  expect(refreshable("schemas/agent.schema.json", Buffer.from(bytes + " "))).toBe(false);
+});
+
+function agentSchemaWithoutDispatcherTools() {
+  const previous = beforePlatformCommands();
   const names = previous.$defs.tools.properties.names;
   names.items.enum = names.items.enum.filter(
     (name) => name !== "repos" && name !== "launch_orchestrator",
@@ -361,7 +374,7 @@ function removeApprovalOnly(previous: typeof generated) {
 }
 
 function agentSchemaWithoutBypassFields() {
-  const previous = structuredClone(generated);
+  const previous = beforePlatformCommands();
   Reflect.deleteProperty(previous.$defs.override.properties, "failClosedKeys");
   removeApprovalOnly(previous);
   return previous;

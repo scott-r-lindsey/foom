@@ -446,7 +446,7 @@ a terminal. A readiness-only inspection preserves saved advisory fields,
 including Codex approval settings. The remote executable verifies a main-supplied
 SHA-256 digest of the fixed argv sequence before running it, without shell
 source or typing into an existing tile. Multi-step package repository preparation
-stops on the first failure. Every Debian install starts with fixed
+stops on the first failure. Every Debian package-manager install starts with fixed
 `/usr/bin/sudo /usr/bin/apt-get update`, including manifest-provided package
 installs. gh refreshes again after enabling its repository. Arch recipes retain
 `pacman -S --noconfirm PACKAGE` and do not refresh package databases. `-Sy` alone
@@ -461,9 +461,43 @@ reserve the daemon mutation slot until exit or completed session removal;
 disconnect does not release it. Removal releases the reservation even when stop
 times out or native disposal fails and no exit callback reaches the daemon.
 
+### Attempt install (#1036)
+
+Settings → Hosts lists missing enabled agents beneath the readiness count.
+**Attempt install** appears only when the observed platform has a recipe. The
+same action is available in Agents → Machines, including This computer. One
+click selects one agent and opens the existing human-owned Settings terminal.
+The package manager wins when available. Otherwise the bundled manifest supplies
+a fixed interpreter argv for the observed platform and a vendor documentation URL.
+The runner prints the HTTPS source and echoes the actual invocation, including
+any fixed environment assignments and the private staged path, before executing
+it. The display text is never evaluated as shell source. No command, argument or
+URL comes from a checkout, renderer or host response.
+
+For Homebrew the terminal shows the resolved executable and cask arguments.
+The desktop requires `agentInstallEcho: 1` in the daemon hello before opening
+an agent install. An older compatible daemon runs its own helper, so matching
+recipe digests alone cannot guarantee echo. Settings asks the user to update
+the host if that capability is missing.
+
+Agents → Machines tracks completion by terminal session even when an agent is
+disabled and its sign-in card disappears. After an install exits, the row stays
+busy until the machine observation reaches the host revision acknowledged by
+the refresh.
+
+Prompts stay in that terminal. There is no background install, automatic retry,
+chaining to another installer, prerequisite setup or language-runtime management.
+On exit, discovery rechecks the agent. Finding it passes even after a nonzero
+exit. Otherwise the row says **Install failed** even after exit zero. The terminal
+retains its output until dismissed or replaced. The exit code describes the
+process only. Unavailable recipes retain `recipe-unavailable` and no button.
+
+This click trusts whatever the vendor's HTTPS endpoint serves, just as typing
+the command would. Foom shows the command and does not verify the script content.
+
 ### Vendor agent installers (#1071)
 
-An explicit Install click in Settings → Agents or first-run local cards can run
+An explicit install click in Settings or first-run local cards can run
 one of the six bundled manifests' `hostSetup.script` installers on Linux/macOS,
 including registered hosts. A working package-manager recipe takes priority
 (Codex's macOS Homebrew cask); otherwise the bundled vendor script is used.
@@ -891,8 +925,8 @@ inspection failures end the refresh after recording the reason.
 ## Settings agent scopes (#1070)
 
 Hosts shows an enabled-agent readiness count and Open, which selects that host in
-Settings → Agents → Machines, selecting the host in its picker. Agent controls and
-recipes live below that picker; Global contains preferences only. Reading
+Settings → Agents → Machines, selecting the host in its picker. Missing agents also offer Attempt install directly in Hosts (#1036). Other agent
+controls and recipes live below the picker. Global contains preferences only. Reading
 the saved host list or selecting a scope starts no full check. The explicit machine
 reload in Agents runs the full preflight and advances Last checked; individual
 agent reloads use the existing scoped tool/sign-in requests. The selected machine

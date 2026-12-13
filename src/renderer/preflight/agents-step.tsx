@@ -24,61 +24,77 @@ function LocalInstall({
   scan,
   disabled,
   trackedSession,
+  missing,
+  machine,
 }: {
   id: string;
   source: SetupSource;
   scan: (refresh: boolean, agent?: string) => Promise<unknown>;
   disabled: boolean;
+  missing: boolean;
+  machine: boolean;
   trackedSession: string | undefined;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [running, setRunning] = useState<boolean>();
   const [launchedSession, setLaunchedSession] = useState<string>();
   const session = launchedSession ?? trackedSession;
-  useEffect(() => {
-    if (session && source.hostTerminal)
-      return source.hostTerminal.observe(session, (exit) => {
-        setRunning(!exit.exited);
-      });
-  }, [session, source.hostTerminal]);
-  const finished = useCallback(() => {
-    // Main already started the scoped re-check on exit; read that observation.
-    void scan(false);
-  }, [scan]);
+  const [checked, setChecked] = useState<string>();
+  const finished = useCallback(
+    (terminal: string) => {
+      // Main already started the scoped re-check on exit; read that observation.
+      const complete = () => {
+        setChecked(terminal);
+      };
+      void scan(false).then(complete, complete);
+    },
+    [scan],
+  );
   return (
     <>
-      <button
-        type="button"
-        disabled={disabled || pending || (!!session && running !== false)}
-        onClick={() => {
-          setPending(true);
-          setError("");
-          void source
-            .localAgentInstall?.(id)
-            .then(
-              (result) => {
-                setRunning(!!result.recipeSession);
-                setLaunchedSession(result.recipeSession);
-              },
-              () => {
-                setError("Unable to start installer");
-              },
-            )
-            .finally(() => {
-              setPending(false);
-            });
-        }}
-      >
-        Install
-      </button>
+      {missing && (
+        <button
+          type="button"
+          disabled={disabled || pending || (!!session && checked !== session)}
+          onClick={() => {
+            setPending(true);
+            setError("");
+            void source
+              .localAgentInstall?.(id)
+              .then(
+                (result) => {
+                  setLaunchedSession(result.recipeSession);
+                },
+                () => {
+                  setError("Unable to start installer");
+                },
+              )
+              .finally(() => {
+                setPending(false);
+              });
+          }}
+        >
+          {machine ? "Attempt install" : "Install"}
+        </button>
+      )}
+      {missing && session && checked === session && (
+        <span role="status" className="preflight-error">
+          Install failed
+        </span>
+      )}
       {error && (
         <span role="status" className="preflight-error">
           {error}
         </span>
       )}
       {session && source.hostTerminal && (
-        <HostTerminal key={session} id={session} source={source.hostTerminal} finished={finished} />
+        <HostTerminal
+          agentInstall={machine}
+          key={session}
+          id={session}
+          source={source.hostTerminal}
+          finished={finished}
+        />
       )}
     </>
   );
@@ -318,6 +334,8 @@ export function AgentsStep({
                   <LocalInstall
                     id={id}
                     trackedSession={trackedSession}
+                    missing={missing}
+                    machine={machine}
                     source={source}
                     scan={scan}
                     disabled={!canInstall || actionsDisabled || scanning}

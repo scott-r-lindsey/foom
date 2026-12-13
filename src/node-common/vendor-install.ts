@@ -186,19 +186,23 @@ export async function runVendorScript(
       await file.close();
     }
     abort.signal.throwIfAborted();
+    // Quote for display only. The supervisor receives the same argv directly.
+    const quote = (value: string) =>
+      /^[a-zA-Z0-9_./-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+    const interpreter = `/bin/${script.interpreter}`;
+    const command = [
+      ...(script.environment ?? []).map(({ name, value }) => `${name}=${quote(value)}`),
+      interpreter,
+      quote(path),
+      ...script.arguments.map(quote),
+    ];
+    process.stdout.write(`${command.join(" ")}\n`);
     outcome = await new Promise<number>((resolve) => {
       const posix = process.platform !== "win32";
       child = spawn(
-        posix ? "/bin/sh" : `/bin/${script.interpreter}`,
+        posix ? "/bin/sh" : interpreter,
         posix
-          ? [
-              "-c",
-              installerSupervisor,
-              "foom-installer",
-              `/bin/${script.interpreter}`,
-              path,
-              ...script.arguments,
-            ]
+          ? ["-c", installerSupervisor, "foom-installer", interpreter, path, ...script.arguments]
           : [path, ...script.arguments],
         {
           cwd: home,

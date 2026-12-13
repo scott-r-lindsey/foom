@@ -42,6 +42,7 @@ test("only shell operations and runtime-validated responses cross the remote bou
   const base = { id: "one", request: 1 };
   const hello = { type: "hello", build: "a".repeat(64) };
   expect(remoteRequest(hello)).toBe(true);
+  expect(remoteResponse({ ...hello, agentInstallEcho: true })).toBe(false);
   expect(remoteResponse(hello)).toBe(true);
   for (const value of [
     null,

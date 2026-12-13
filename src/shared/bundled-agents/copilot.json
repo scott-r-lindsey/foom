@@ -409,6 +409,8 @@
   "hostSetup": {
     "script": {
       "url": "https://gh.io/copilot-install",
+      "documentation": "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+      "commands": { "debian": ["bash"], "rhel": ["bash"], "arch": ["bash"], "darwin": ["bash"] },
       "interpreter": "bash",
       "arguments": []
     }

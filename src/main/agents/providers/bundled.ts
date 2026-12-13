@@ -27,25 +27,25 @@ export const bundledProviders: readonly AgentProvider[] = [
   bundledProvider(
     claude,
     "claude",
-    "7fc7856156d5fe25ae010c4e7f6bbad7cfc7a363b5c2ee0f1fda8256b135bf34",
+    "a71bdf93219a2e9c1417d1a0a8790a6b98c6597a092d74352ecc239e237c216c",
   ),
   bundledProvider(
     codex,
     "codex",
-    "25a831ec8aafcb2ecb583b22fa0bd91c41fdf013e96ae6a37b63387d5885b606",
+    "e24249e8c35b7aa1b34d1bfd36282fe371ac7f8a2e1a0c6f8d7611a18428a6d8",
   ),
-  bundledProvider(agy, "agy", "f5ca8ccb1d4c1b41280cf58d231fc672ad0c857a050e0e0e906d2f132942b53d"),
+  bundledProvider(agy, "agy", "4315da29588871790382621fedbb6faf6b7e8ecc23cfd4641f0c68b7e649669f"),
   bundledProvider(
     copilot,
     "copilot",
-    "ffdaa3e576ad802c97c5cb06bbfee07b64df7b7d934843202ea27968020d3841",
+    "0b5375a1aff86cca1c1ec53e23516b92a8dfd6cde1b2675254e4d7f30c1f37e0",
   ),
   bundledProvider(
     opencode,
     "opencode",
-    "9ced5d88e626bbe000a9d6e4d78cf630aec4872fb0de14f576a5a9850a8e98c3",
+    "2d5afb24d6bba7d891a0fbfe43611ee77d9e780f6fbfa1e39454d49a02dd8627",
   ),
-  bundledProvider(pi, "pi", "ae24e1b71a95436084cee548fda9c3babb5d873217e5bd9d6223a44a0d00ad80"),
+  bundledProvider(pi, "pi", "a56cf834e5c10075d04ea89662f4ecea8bb70a39fc7931b0089a945ac8ee1596"),
 ];
 
 /** Build-owned migrations: retain old config rows, but require an explicit bundled resume. */

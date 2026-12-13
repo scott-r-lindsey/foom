@@ -1,3 +1,4 @@
+import { LaunchFailure } from "../../../../src/shared/launch-failure";
 import { EventEmitter } from "node:events";
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import type { WindowIpc } from "../../../../src/main/window/window-ipc";
@@ -2796,6 +2797,25 @@ test("Git install refuses a duplicate before inspection completes and until its 
     await fixture.hosts.action({ action: "list" });
     await expect(fixture.hosts.action(input, undefined, launch)).resolves.toMatchObject({
       recipeSession: "git-install",
+    });
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test("an incompatible agent installer requests a host update and releases the recipe slot", async () => {
+  const fixture = await restartedBrewHost();
+  try {
+    const input = { action: "recipe", host: "mac-fixture", tool: "codex", operation: "install" };
+    const launch = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(new LaunchFailure("remote_artifact_mismatch"))
+      .mockResolvedValueOnce("agent-install");
+    await expect(fixture.hosts.action(input, undefined, launch)).resolves.toMatchObject({
+      recipeFailure: "host-update-required",
+    });
+    await expect(fixture.hosts.action(input, undefined, launch)).resolves.toMatchObject({
+      recipeSession: "agent-install",
     });
   } finally {
     await fixture.dispose();

@@ -75,7 +75,7 @@ async function captureHosts(
       await selectTheme(page, mode);
       await area.screenshot({
         path: evidencePath(
-          `${/^(?:1059|1061|1062|1067|1074|1131|1259|1260|1261|1262|1263|1264|1378)\//u.test(name) ? name : `1074/${name}`}-${mode}.png`,
+          `${/^(?:1036|1059|1061|1062|1067|1074|1131|1259|1260|1261|1262|1263|1264|1378)\//u.test(name) ? name : `1074/${name}`}-${mode}.png`,
         ),
       });
     }
@@ -280,13 +280,14 @@ process.stdin.on('data', bytes => {
       terminalOutput='ED25519 key fingerprint is SHA256:fixture-fingerprint.\\r\\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ';
       send({type:'open-result',id:message.id,request:message.request,state:'live'});continue;
     }
-    const setup=message.recipe.tool==='codex'?{signIn:{debian:['codex','login','--device-auth']}}:undefined;
+    const setup=message.recipe.tool==='codex'?require(${JSON.stringify(path.resolve("build/shared/bundled-agents/codex.json"))}).hostSetup:undefined;
     const recipe=selectHostRecipe(message.recipe,{distro:'debian',libc:'supported',packageManager:'apt'},setup);
     assert.equal(message.recipe.digest,require('node:crypto').createHash('sha256').update(recipeDigestInput(recipe)).digest('hex'));
     assert.ok(recipe);
     for (const step of recipe.steps) {
       const child=spawnSync(${JSON.stringify(process.execPath)},[${JSON.stringify(recipeFixture)},...step],{env:{},encoding:'utf8'});
       assert.equal(child.status,0); terminalOutput=child.stdout;
+      if(step[1]==='--vendor-script') terminalOutput='\\x1bcDownload https://chatgpt.com/codex/install.sh\\r\\nCODEX_NON_INTERACTIVE=1 /bin/sh /fixture/install.sh\\r\\nFixture installer\\r\\n';
       if(message.recipe.action==='install-plugin') terminalOutput='foom-host --stage-plugin agy\\r\\nagy plugin install /fixture/staged-plugin\\r\\n';
     }
     const immediate=JSON.parse(require('node:fs').readFileSync(${JSON.stringify(scenario)},'utf8'));
@@ -359,7 +360,7 @@ process.stdin.on('data', bytes => {
   }
   assert.equal('id' in message,false); appendFileSync(${JSON.stringify(calls)},JSON.stringify({host,message})+'\\n');
   if(message.type==='hello' && current.transportFailure) { if(current.transportFailure==='protocol') process.stdout.write(Buffer.from([0,0,0,1,255])); else process.exit(1); continue; }
-  if(message.type==='hello') { const settings=JSON.parse(require('node:fs').readFileSync(${JSON.stringify(scenario)},'utf8')); send({type:'hello',hostCheckConnection:settings.oldCheckConnection?undefined:1,agentSettings:1,codexApprovalCheck:1,...(settings.compatibleBuild?{build:'b'.repeat(64),compatible:2,startupTheme:1,hostFacts:1,hostPreflight:1,hostRowCheck:1}:{build:host==='version-cloud'?'b'.repeat(64):${JSON.stringify(manifest.sha256)}})}); continue; }
+  if(message.type==='hello') { const settings=JSON.parse(require('node:fs').readFileSync(${JSON.stringify(scenario)},'utf8')); send({type:'hello',hostCheckConnection:settings.oldCheckConnection?undefined:1,agentSettings:1,agentInstallEcho:settings.oldInstaller?undefined:1,codexApprovalCheck:1,...(settings.compatibleBuild?{build:'b'.repeat(64),compatible:2,startupTheme:1,hostFacts:1,hostPreflight:1,hostRowCheck:1}:{build:host==='version-cloud'?'b'.repeat(64):${JSON.stringify(manifest.sha256)}})}); continue; }
   if(message.type==='inventory') {send({type:'inventory-result',own:[],foreign:[]}); continue;}
   assert.equal(message.type,'manage');
   const scenario=require('node:fs').readFileSync(${JSON.stringify(scenario)},'utf8'); const settings=JSON.parse(scenario);
@@ -504,8 +505,15 @@ process.stdin.on('data', bytes => {
     };
   }
   await expect(card.getByText("Pass · Host key trusted", { exact: true })).toBeVisible();
-  await expect(card.getByText("Not found", { exact: true })).toHaveCount(1);
-  await expect(card.getByRole("button", { name: "Install codex", exact: true })).toHaveCount(0);
+  await expect(
+    card
+      .locator(".host-check-row")
+      .filter({ hasText: /^git/u })
+      .getByText("Not found", { exact: true }),
+  ).toHaveCount(1);
+  await expect(
+    card.getByRole("button", { name: "Attempt install codex", exact: true }),
+  ).toBeVisible();
   await expect(
     card.locator(".host-check-row").getByText("SSH · Not checked", { exact: true }),
   ).toHaveCount(1);
@@ -2591,6 +2599,76 @@ test("Hosts merges recipe rows with two Hosts windows already open", {
       { kind: "sign-in", tool: "gh" },
       { kind: "tool", tool: "git" },
     ],
+  );
+});
+
+test("Hosts Attempt install requires an update for a compatible daemon without command echo", {
+  skip: process.platform === "win32",
+  timeout: deadline(60000),
+}, async (context) => {
+  const { page, card, recipeCalls, updateScenario } = await hostsFixture(context);
+  await updateScenario({ oldInstaller: true, compatibleBuild: true });
+  await card.getByRole("button", { name: "Attempt install codex", exact: true }).click();
+  await expect(
+    page.getByText("Update the host before installing agents.", { exact: true }),
+  ).toBeVisible();
+  await expect(card.getByRole("region", { name: "Install terminal" })).toHaveCount(0);
+  assert.equal(await readFile(recipeCalls, "utf8"), "");
+});
+
+test("Hosts Attempt install follows agent discovery across failed and successful fixture installs", {
+  skip: process.platform === "win32",
+  timeout: deadline(60000),
+}, async (context) => {
+  const { app, page, card, recipeCalls, updateScenario } = await hostsFixture(context);
+  const attempt = card.getByRole("button", { name: "Attempt install codex", exact: true });
+  const row = card
+    .locator(".host-check-row")
+    .filter({ has: page.getByRole("button", { name: "Reload Codex", exact: true }) });
+  const panel = card.getByRole("region", { name: "Install terminal" });
+  await expect(row).toContainText("Not found");
+  assert.equal(await readFile(recipeCalls, "utf8"), "");
+  await captureHosts(app, page, "1036/not-found", card);
+  await attempt.click();
+  await expect(row).toContainText("Installing…");
+  await expect(attempt).toBeDisabled();
+  await expect(panel.locator(".xterm-screen")).toContainText(
+    "CODEX_NON_INTERACTIVE=1 /bin/sh /fixture/install.sh",
+  );
+  await captureHosts(app, page, "1036/running", card);
+  await updateScenario({ recipeExit: 0 });
+  await expect(row).toContainText("Install failed");
+  await expect(panel.locator(".xterm-screen")).toContainText("Fixture installer");
+  await captureHosts(app, page, "1036/failed", card);
+  await updateScenario({});
+  await attempt.click();
+  await expect(row).toContainText("Installing…");
+  await expect(panel.getByRole("status")).toHaveText("Installing…");
+  await updateScenario({
+    recipeExit: 7,
+    facts: {
+      agents: [
+        { id: "claude", state: "ready" },
+        { id: "codex", state: "ready" },
+      ],
+    },
+  });
+  await expect(row).toContainText("Pass · Installed");
+  await expect(attempt).toHaveCount(0);
+  await captureHosts(app, page, "1036/pass", card);
+  const step = [
+    "foom-host",
+    "--vendor-script",
+    "https://chatgpt.com/codex/install.sh",
+    "sh",
+    JSON.stringify([{ name: "CODEX_NON_INTERACTIVE", value: "1" }]),
+  ];
+  assert.deepEqual(
+    (await readFile(recipeCalls, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line)),
+    [step, step],
   );
 });
 

@@ -40,6 +40,10 @@ const gh = {
   arch: [sudo("/usr/bin/pacman", "-S", "--noconfirm", "github-cli")],
   darwin: [["brew", "install", "gh"]],
 };
+export function isAgentInstall(recipe: HostRecipeRequest): boolean {
+  return recipe.action === "install" && recipe.tool !== "git" && recipe.tool !== "gh";
+}
+
 export function recipeRequest(value: unknown): value is HostRecipeRequest {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   return (
@@ -57,18 +61,33 @@ export function recipeRequest(value: unknown): value is HostRecipeRequest {
     ["debian", "rhel", "arch", "darwin"].includes(value.distro)
   );
 }
+interface ScriptRecipe {
+  url: string;
+  interpreter: "sh" | "bash";
+  arguments: readonly string[];
+  environment?: readonly { name: string; value: string }[] | undefined;
+  commands?:
+    | Partial<Record<HostRecipeRequest["distro"], readonly string[] | undefined>>
+    | undefined;
+}
+
+/** Resolve the same checked-in command for the digest and for execution. */
+export function platformScript(
+  script: ScriptRecipe,
+  distro: HostRecipeRequest["distro"],
+): ScriptRecipe | undefined {
+  if (!script.commands) return script;
+  const argv = script.commands[distro];
+  const interpreter = argv?.[0];
+  if (!argv || (interpreter !== "sh" && interpreter !== "bash")) return undefined;
+  return { ...script, interpreter, arguments: argv.slice(1) };
+}
+
 export function selectHostRecipe(
   request: HostRecipeRequest,
   facts: HostRequirements,
   setup?: {
-    script?:
-      | {
-          url: string;
-          interpreter: "sh" | "bash";
-          arguments: readonly string[];
-          environment?: readonly { name: string; value: string }[] | undefined;
-        }
-      | undefined;
+    script?: ScriptRecipe | undefined;
     install?:
       | Partial<Record<"debian" | "rhel" | "arch" | "darwin", readonly string[] | undefined>>
       | undefined;
@@ -130,17 +149,18 @@ export function selectHostRecipe(
   const manager = { debian: "apt", rhel: "dnf", arch: "pacman", darwin: "brew" };
   const packageManagerAvailable = facts.packageManager === manager[distro];
   const argv = packageManagerAvailable ? setup?.install?.[distro] : undefined;
-  if (!argv && setup?.script && request.tool !== "git" && request.tool !== "gh")
+  const script = setup?.script && platformScript(setup.script, distro);
+  if (!argv && script && request.tool !== "git" && request.tool !== "gh")
     return {
       ...request,
       steps: [
         [
           "foom-host",
           "--vendor-script",
-          setup.script.url,
-          setup.script.interpreter,
-          ...setup.script.arguments,
-          ...(setup.script.environment ? [JSON.stringify(setup.script.environment)] : []),
+          script.url,
+          script.interpreter,
+          ...script.arguments,
+          ...(script.environment ? [JSON.stringify(script.environment)] : []),
         ],
       ],
     };
