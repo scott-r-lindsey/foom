@@ -2697,6 +2697,7 @@ test("local host inventory negotiates ephemeral PSK from Electron main", {
         await process.getBuiltinModule("node:events").once(client, "secureConnect");
         const group = client.getEphemeralKeyInfo()?.name;
         const cipher = client.getCipher().name;
+        client.write(Buffer.from([1]));
         let body = "";
         for await (const chunk of client) body += chunk.toString();
         return { group, cipher, body };
@@ -2714,7 +2715,7 @@ test("local host inventory negotiates ephemeral PSK from Electron main", {
   }
 });
 
-test("local host rejects macOS extended ACLs before enrollment", {
+test("local host accepts deny-only macOS ACLs and rejects grants before enrollment", {
   skip: process.platform !== "darwin",
   timeout: deadline(45_000),
 }, async (context) => {
@@ -2754,6 +2755,12 @@ test("local host rejects macOS extended ACLs before enrollment", {
     assert.equal(await enroll(), "Local host enrollment unavailable");
     assert.deepEqual(await readdir(profile), []);
     execFileSync("/bin/chmod", ["-N", target]);
+  }
+  execFileSync("/bin/chmod", ["+a", "everyone deny delete", root]);
+  try {
+    assert.equal(await enroll(), true);
+  } finally {
+    execFileSync("/bin/chmod", ["-N", root]);
   }
   assert.equal(await enroll(), true);
 });

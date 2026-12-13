@@ -89,9 +89,14 @@ On macOS the bundled helper checks the profile and every ancestor through
 `/` before creation, then checks the private directory and identity file
 before use. It requests `ATTR_CMN_EXTENDED_SECURITY` with Darwin
 [`getattrlist`](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/vfs/vfs_attrlist.c),
-without following the final link. Only a successful, fixed-size response
-with zero ACL data passes. Any extended ACL (including deny-only entries),
-inspection failure or unavailable helper prevents enrollment.
+without following the final link. It reads the reported size first and then
+the complete [`kauth_filesec`](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/kauth.h)
+when present. Both reads request the full size. The helper checks the
+attribute offset and lengths, magic, entry count (at most 128) and each
+entry kind. Missing ACLs and deny-only ACLs pass. For example, the standard
+`everyone deny delete` entry on a home directory only removes access.
+Any permit or unknown kind, malformed or truncated data, size change,
+oversized result or inspection failure prevents enrollment.
 
 Only exclusive creation of the 0700 `local-host` directory
 permits generating a random 128-bit profile ID and 256-bit management key.
@@ -120,11 +125,14 @@ the common TLS 1.2 AEAD suite with ephemeral key exchange for
 [forward secrecy](https://www.rfc-editor.org/rfc/rfc9325.html#section-4).
 Static PSK has no fallback path, even with a valid key.
 
-A successful handshake requests one UTF-8 JSON object with `epoch` and
-`sessions` followed by EOF. Each row contains only epoch, ID, generation and
-optional exit code. The server accepts no application commands. It caps
-connections at eight, handshake time at three seconds, total connection time
-at five seconds, and output at 96 rows and 64 KiB. An empty response means
-failure. Probes cannot replace an app or renew absence. Closing or overdue
-hosts refuse inventory. Production socket ownership, discovery, bootstrap,
+After the handshake the client sends one byte (`0x01`) to request inventory.
+The server waits for this byte before reading session state. An immediate
+renegotiation attempt fails before that read. The response is one UTF-8 JSON
+object with `epoch` and `sessions` followed by EOF. Each row contains only
+epoch, ID, generation and optional exit code. The server accepts no other
+requests. It caps connections at eight, handshake time at three seconds,
+total connection time at five seconds, and output at 96 rows and 64 KiB.
+An empty response means failure. Probes cannot replace an app or renew
+absence. Closing or overdue hosts refuse inventory. Production socket
+ownership, discovery, bootstrap,
 advisory locking, recovery and a validated desktop client remain open.

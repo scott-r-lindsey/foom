@@ -3,8 +3,7 @@ import { constants, hkdfSync } from "node:crypto";
 import { createServer } from "node:tls";
 import { isLocalSessionId, type LocalSessions } from "./local-sessions";
 
-// One mutually authenticated TLS connection requests one inventory. No
-// application bytes are interpreted and no session lease is acquired.
+// One authenticated request per connection. No session lease is acquired.
 export function localInventoryServer(
   host: Pick<LocalSessions, "inventory" | "epoch">,
   profileId: string,
@@ -30,24 +29,32 @@ export function localInventoryServer(
       socket.on("error", () => {
         socket.destroy();
       });
-      try {
-        const rows = host.inventory();
-        if (rows.length > 96 || rows.some((row) => !isLocalSessionId(row.id))) {
+      // Wait for the authenticated client to request inventory. A handshake
+      // alone (including a peer attempting renegotiation) cannot read state.
+      socket.once("data", (request: Buffer) => {
+        if (request.length !== 1 || request[0] !== 1) {
           socket.end();
           return;
         }
-        const sessions = rows.map(({ epoch, id, generation, code }) => ({
-          epoch,
-          id,
-          generation,
-          code,
-        }));
-        const body = Buffer.from(JSON.stringify({ epoch: host.epoch, sessions }));
-        if (body.length > 65536) socket.end();
-        else socket.end(body);
-      } catch {
-        socket.end();
-      }
+        try {
+          const rows = host.inventory();
+          if (rows.length > 96 || rows.some((row) => !isLocalSessionId(row.id))) {
+            socket.end();
+            return;
+          }
+          const sessions = rows.map(({ epoch, id, generation, code }) => ({
+            epoch,
+            id,
+            generation,
+            code,
+          }));
+          const body = Buffer.from(JSON.stringify({ epoch: host.epoch, sessions }));
+          if (body.length > 65536) socket.end();
+          else socket.end(body);
+        } catch {
+          socket.end();
+        }
+      });
     },
   );
   server.maxConnections = 8;

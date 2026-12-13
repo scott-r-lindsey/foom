@@ -421,6 +421,10 @@ preceding phase unless noted; do not mark #846 closed through this spike PR.
 
 ### A. Local transport, host identity and lifecycle behind an opt-in flag
 
+The [local session contract](../contracts/local-sessions.md#fixture-enrollment-and-inventory)
+supersedes the proposals below for static PSK, `acl_get_link_np` and
+group-writable homes created with umask `002`.
+
 - First, require forward secrecy and verify Electron support before any
   management or terminal traffic uses the socket. Static TLS 1.2 PSK remains
   limited to fixture inventory.

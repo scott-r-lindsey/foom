@@ -63,14 +63,21 @@ describe.skipIf(process.platform === "win32")("local inventory over a fixture Un
     scope = profile,
     instance: string = epoch,
     identity = "foom-inventory-v1",
-    ciphers = "ECDHE-PSK-CHACHA20-POLY1305",
+    options: {
+      version?: "TLSv1.2" | "TLSv1.3";
+      ciphers?: string;
+      curve?: string;
+      renegotiate?: () => void;
+      requestByte?: number;
+    } = {},
   ) {
     const psk = Buffer.from(hkdfSync("sha256", key, scope, "foom-inventory-v1/" + instance, 32));
     const socket = connect({
       path,
-      ciphers,
-      minVersion: "TLSv1.2",
-      maxVersion: "TLSv1.2",
+      ciphers: options.ciphers ?? "ECDHE-PSK-CHACHA20-POLY1305",
+      minVersion: options.version ?? "TLSv1.2",
+      maxVersion: options.version ?? "TLSv1.2",
+      ecdhCurve: options.curve ?? "auto",
       // PSK-only cipher. There is no X.509 peer certificate.
       rejectUnauthorized: false,
       pskCallback: () => ({ identity, psk }),
@@ -78,6 +85,13 @@ describe.skipIf(process.platform === "win32")("local inventory over a fixture Un
     let group: unknown;
     socket.on("secureConnect", () => {
       group = socket.getEphemeralKeyInfo();
+      if (options.renegotiate) {
+        options.renegotiate();
+        socket.renegotiate({}, (error) => {
+          if (error) socket.destroy(error);
+          else socket.write(Buffer.from([1]));
+        });
+      } else socket.write(Buffer.from([options.requestByte ?? 1]));
     });
     let body = "";
     socket.on("data", (bytes: Buffer) => {
@@ -97,11 +111,25 @@ describe.skipIf(process.platform === "win32")("local inventory over a fixture Un
     return body;
   }
 
-  test("a valid key cannot downgrade inventory to static PSK", async () => {
+  test.each([
+    ["TLS 1.3", { version: "TLSv1.3", ciphers: "TLS_AES_128_GCM_SHA256" }, /protocol version/iu],
+    ["static AES", { ciphers: "PSK-AES256-GCM-SHA384" }, /handshake failure/iu],
+    ["static ChaCha20", { ciphers: "PSK-CHACHA20-POLY1305" }, /handshake failure/iu],
+    ["finite-field DHE", { ciphers: "DHE-PSK-CHACHA20-POLY1305" }, /handshake failure/iu],
+    ["P-256 only", { curve: "P-256" }, /handshake failure/iu],
+    ["renegotiation", { renegotiate: vi.fn() }, /no renegotiation/iu],
+  ] as const)("a valid key cannot access inventory via %s", async (_, options, error) => {
     const inventory = vi.spyOn(host, "inventory");
-    await expect(
-      request(secret, profile, epoch, "foom-inventory-v1", "PSK-AES256-GCM-SHA384"),
-    ).rejects.toThrow(/handshake failure/iu);
+    await expect(request(secret, profile, epoch, "foom-inventory-v1", options)).rejects.toThrow(
+      error,
+    );
+    if ("renegotiate" in options) expect(options.renegotiate).toHaveBeenCalledOnce();
+    expect(inventory).not.toHaveBeenCalled();
+  });
+
+  test("an invalid request after authentication cannot read inventory", async () => {
+    const inventory = vi.spyOn(host, "inventory");
+    expect(await request(secret, profile, epoch, "foom-inventory-v1", { requestByte: 0 })).toBe("");
     expect(inventory).not.toHaveBeenCalled();
   });
 

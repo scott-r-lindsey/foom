@@ -18,7 +18,7 @@ async function checkACL(paths: string[]) {
     "/app.asar/",
     "/app.asar.unpacked/",
   );
-  await promisify(execFile)(helper, ["--check-no-acl", ...paths], {
+  await promisify(execFile)(helper, ["--check-acl", ...paths], {
     env: {},
     timeout: 3000,
     maxBuffer: 1024,
