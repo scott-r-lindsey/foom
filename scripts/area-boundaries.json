@@ -7,33 +7,13 @@
       }
     },
     "agents": {
-      "publicModules": [
-        "agent-list.ts",
-        "agents.ts",
-        "agy-plugin.ts",
-        "conversation.ts",
-        "default-arguments.ts",
-        "execution.ts",
-        "hook-receiver.ts",
-        "plugin-setup.ts",
-        "plugin-staging.ts",
-        "probe-http.ts",
-        "probe-notices.ts",
-        "probes.ts",
-        "providers/bundled.ts",
-        "providers/hook-launch.ts",
-        "providers/installed-observers.ts",
-        "providers/registry.ts",
-        "providers/v2-health.ts",
-        "providers/v2.ts",
-        "setup-offers.ts"
-      ],
+      "publicModules": ["agents.ts"],
       "imports": {
         "terminals": "value"
       }
     },
     "config": {
-      "publicModules": ["approval.ts", "ipc.ts", "service.ts"],
+      "publicModules": ["service.ts"],
       "imports": {
         "agents": "value",
         "control": "value",
@@ -41,31 +21,11 @@
       }
     },
     "confirmations": {
-      "publicModules": ["approvals.ts", "arming.ts", "removal-review.ts", "trusted-dialog.ts"],
+      "publicModules": ["trusted-dialog.ts"],
       "imports": {}
     },
     "control": {
-      "publicModules": [
-        "forge-manifests.ts",
-        "forge-mapping.ts",
-        "forge-process.ts",
-        "forge-runtime.ts",
-        "forge-tracking.ts",
-        "forge.d.ts",
-        "forge.ts",
-        "manual-mcp.ts",
-        "message-board.ts",
-        "metadata.ts",
-        "orchestration-limits.ts",
-        "orchestration.d.ts",
-        "orchestration.ts",
-        "orchestrator-wake.ts",
-        "previews.ts",
-        "review-loops.d.ts",
-        "runtime.ts",
-        "store.ts",
-        "types.d.ts"
-      ],
+      "publicModules": ["runtime.ts"],
       "imports": {
         "agents": "value",
         "evaluator": "value",
@@ -73,15 +33,7 @@
       }
     },
     "data": {
-      "publicModules": [
-        "host-observations.ts",
-        "settings-changes.ts",
-        "sqlite/database.ts",
-        "sqlite/schema.ts",
-        "view-changes.ts",
-        "view-ipc.ts",
-        "view-readers.ts"
-      ],
+      "publicModules": ["view-changes.ts"],
       "imports": {
         "window": "type"
       }
@@ -100,7 +52,7 @@
       }
     },
     "evaluator": {
-      "publicModules": ["agent-rules.ts", "evaluator.ts", "terminal-tail.ts", "verdict-log.ts"],
+      "publicModules": ["evaluator.ts"],
       "imports": {
         "agents": "value"
       }
@@ -112,31 +64,13 @@
       }
     },
     "previews": {
-      "publicModules": [
-        "contained-files.ts",
-        "control-backend.ts",
-        "host.ts",
-        "ipc.ts",
-        "pick.ts",
-        "placement.ts",
-        "registry.ts"
-      ],
+      "publicModules": ["host.ts"],
       "imports": {
         "window": "type"
       }
     },
     "setup": {
-      "publicModules": [
-        "environment-ipc.ts",
-        "environment.ts",
-        "github-sign-in.ts",
-        "hosts.ts",
-        "local-host.ts",
-        "readiness.ts",
-        "settings.ts",
-        "setup-ipc.ts",
-        "setup.ts"
-      ],
+      "publicModules": ["setup.ts"],
       "imports": {
         "agents": "value",
         "control": "value",
@@ -147,38 +81,24 @@
       }
     },
     "sounds": {
-      "publicModules": ["ipc.ts", "library.ts"],
+      "publicModules": ["library.ts"],
       "imports": {
         "data": "value",
         "window": "type"
       }
     },
     "terminals": {
-      "publicModules": ["remote-bootstrap.ts", "remote-transport.ts", "terminal-ipc.ts"],
+      "publicModules": ["terminal-ipc.ts"],
       "imports": {}
     },
     "themes": {
-      "publicModules": ["ipc.ts", "library.ts"],
+      "publicModules": ["library.ts"],
       "imports": {
         "window": "type"
       }
     },
     "window": {
-      "publicModules": [
-        "app-icon.ts",
-        "app-menu.ts",
-        "appearance.ts",
-        "attention-badge.ts",
-        "commands.ts",
-        "terminal-views.ts",
-        "window-audio.ts",
-        "window-ipc.ts",
-        "window-moves.ts",
-        "window-placement.ts",
-        "window-scale.ts",
-        "window-state.ts",
-        "window-views-ipc.ts"
-      ],
+      "publicModules": ["window-ipc.ts"],
       "imports": {}
     },
     "wiring": {
@@ -202,14 +122,7 @@
       }
     },
     "workspace": {
-      "publicModules": [
-        "inventory-watch.ts",
-        "review-worktrees.ts",
-        "session-store.ts",
-        "workspace-ipc.ts",
-        "workspace.ts",
-        "worktrees.ts"
-      ],
+      "publicModules": ["workspace.ts"],
       "imports": {
         "agents": "value",
         "confirmations": "value",
@@ -234,7 +147,7 @@
       }
     },
     "about": {
-      "publicModules": ["about-dialog.tsx", "legal-dialog.tsx"],
+      "publicModules": ["about-dialog.tsx"],
       "imports": {
         "preflight": "value",
         "ui": "value"
@@ -245,24 +158,7 @@
       "imports": {}
     },
     "board": {
-      "publicModules": [
-        "agent-badge.tsx",
-        "board-source.d.ts",
-        "board-view.tsx",
-        "board.d.ts",
-        "direction-pad.tsx",
-        "live-board-source.ts",
-        "panel-glyphs.tsx",
-        "preview-composition.ts",
-        "row-menu.tsx",
-        "sample-board-source.ts",
-        "sidebar-model.ts",
-        "sidebar-repository-section.tsx",
-        "sidebar-session-row.tsx",
-        "sidebar-worktree-section.tsx",
-        "terminal-tile.tsx",
-        "tiles.d.ts"
-      ],
+      "publicModules": ["board-view.tsx"],
       "imports": {
         "sound": "value",
         "terminal": "value",
@@ -278,13 +174,7 @@
       "imports": {}
     },
     "preflight": {
-      "publicModules": [
-        "custom-theme-hint.tsx",
-        "launch-sequence.tsx",
-        "preflight-view.tsx",
-        "setup-source.ts",
-        "use-settings-exit.tsx"
-      ],
+      "publicModules": ["preflight-view.tsx"],
       "imports": {
         "board": "value",
         "data": "value",
@@ -298,7 +188,7 @@
       "imports": {}
     },
     "sound": {
-      "publicModules": ["sound-controls.tsx", "volume-control.tsx", "web-audio.ts"],
+      "publicModules": ["web-audio.ts"],
       "imports": {
         "data": "value"
       }
@@ -308,21 +198,11 @@
       "imports": {}
     },
     "terminal": {
-      "publicModules": [
-        "middle-click.ts",
-        "shell-controller.ts",
-        "terminal-view-source.d.ts",
-        "terminal-view-source.ts"
-      ],
+      "publicModules": ["terminal-view-source.ts"],
       "imports": {}
     },
     "ui": {
-      "publicModules": [
-        "copy-value.tsx",
-        "flight-canvas.tsx",
-        "interface-theme.ts",
-        "wordmark.tsx"
-      ],
+      "publicModules": ["interface-theme.ts"],
       "imports": {}
     }
   }

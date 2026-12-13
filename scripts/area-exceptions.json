@@ -1,0 +1,344 @@
+{
+  "main/agents/agents.ts": ["value main/terminals/remote-bootstrap.ts"],
+  "main/agents/remote-launch.ts": ["type main/terminals/remote-bootstrap.ts"],
+  "main/config/catalog.ts": [
+    "type main/agents/providers/registry.ts",
+    "value main/agents/providers/v2.ts"
+  ],
+  "main/config/service.ts": [
+    "value main/agents/default-arguments.ts",
+    "type main/agents/providers/registry.ts",
+    "value main/control/forge-manifests.ts"
+  ],
+  "main/control/mcp.ts": ["value main/agents/providers/registry.ts"],
+  "main/control/metadata.ts": ["value main/evaluator/terminal-tail.ts"],
+  "main/control/orchestration-authority.ts": ["value main/evaluator/terminal-tail.ts"],
+  "main/control/orchestration-mutations.ts": [
+    "value main/agents/providers/registry.ts",
+    "value main/agents/providers/registry.ts"
+  ],
+  "main/control/previews.ts": ["value main/previews/contained-files.ts"],
+  "main/control/store.ts": ["value main/evaluator/terminal-tail.ts"],
+  "main/data-import/board.ts": [
+    "value main/control/message-board.ts",
+    "value main/control/metadata.ts",
+    "type main/data/sqlite/database.ts",
+    "value main/data/sqlite/schema.ts"
+  ],
+  "main/data-import/commands.ts": [
+    "value main/control/forge.ts",
+    "type main/data/sqlite/database.ts",
+    "value main/data/sqlite/schema.ts",
+    "type main/workspace/review-worktrees.ts",
+    "value main/workspace/session-store.ts"
+  ],
+  "main/data-import/control.ts": [
+    "value main/control/forge-tracking.ts",
+    "value main/control/forge.ts",
+    "value main/control/store.ts",
+    "type main/data/sqlite/database.ts",
+    "value main/data/sqlite/schema.ts",
+    "value main/evaluator/terminal-tail.ts"
+  ],
+  "main/data-import/environment.ts": [
+    "type main/data/sqlite/database.ts",
+    "value main/data/sqlite/schema.ts",
+    "value main/setup/environment.ts"
+  ],
+  "main/data-import/importer.ts": [
+    "type main/data/sqlite/database.ts",
+    "value main/data/sqlite/schema.ts",
+    "value main/setup/environment.ts",
+    "value main/workspace/session-store.ts"
+  ],
+  "main/data-import/legacy-batch.ts": ["value main/data/sqlite/schema.ts"],
+  "main/data-import/settings.ts": [
+    "value main/agents/providers/bundled.ts",
+    "type main/data/sqlite/database.ts",
+    "value main/data/sqlite/schema.ts",
+    "value main/setup/settings.ts"
+  ],
+  "main/data-import/windows.ts": [
+    "type main/data/sqlite/database.ts",
+    "value main/data/sqlite/schema.ts",
+    "value main/previews/registry.ts",
+    "value main/window/window-placement.ts"
+  ],
+  "main/evaluator/agent-rules.ts": ["value main/agents/providers/registry.ts"],
+  "main/evaluator/evaluator.ts": ["value main/agents/providers/registry.ts"],
+  "main/setup/forge-token-ipc.ts": ["type main/control/forge-runtime.ts"],
+  "main/setup/hosts.ts": [
+    "value main/agents/providers/registry.ts",
+    "value main/agents/providers/registry.ts",
+    "value main/control/forge-process.ts",
+    "type main/control/forge.d.ts",
+    "value main/control/metadata.ts",
+    "value main/data/host-observations.ts",
+    "value main/terminals/remote-bootstrap.ts",
+    "value main/terminals/remote-transport.ts"
+  ],
+  "main/setup/readiness.ts": [
+    "value main/control/forge-mapping.ts",
+    "value main/control/forge-process.ts"
+  ],
+  "main/setup/settings.ts": [
+    "value main/agents/default-arguments.ts",
+    "value main/agents/providers/bundled.ts",
+    "value main/data/settings-changes.ts"
+  ],
+  "main/setup/setup-ipc.ts": ["type main/window/appearance.ts", "value main/window/appearance.ts"],
+  "main/setup/setup.ts": [
+    "value main/agents/default-arguments.ts",
+    "value main/agents/providers/registry.ts"
+  ],
+  "main/setup/ssh-host-key.ts": ["value main/terminals/remote-bootstrap.ts"],
+  "main/wiring/application.ts": [
+    "value main/agents/default-arguments.ts",
+    "value main/agents/providers/registry.ts",
+    "value main/config/approval.ts",
+    "value main/confirmations/approvals.ts",
+    "value main/confirmations/removal-review.ts",
+    "value main/control/forge-runtime.ts",
+    "type main/control/previews.ts",
+    "value main/evaluator/terminal-tail.ts",
+    "value main/previews/contained-files.ts",
+    "type main/previews/placement.ts",
+    "value main/setup/environment.ts",
+    "value main/setup/settings.ts",
+    "type main/window/app-menu.ts",
+    "type main/window/appearance.ts",
+    "value main/window/attention-badge.ts",
+    "type main/window/commands.ts",
+    "value main/window/terminal-views.ts",
+    "value main/window/window-audio.ts",
+    "value main/window/window-moves.ts",
+    "type main/window/window-placement.ts",
+    "value main/window/window-placement.ts",
+    "value main/window/window-state.ts",
+    "type main/workspace/workspace-ipc.ts",
+    "value main/workspace/worktrees.ts"
+  ],
+  "main/wiring/settings-window.ts": [
+    "value main/config/ipc.ts",
+    "value main/sounds/ipc.ts",
+    "value main/themes/ipc.ts",
+    "value main/window/app-icon.ts",
+    "value main/window/app-menu.ts",
+    "type main/window/appearance.ts",
+    "value main/window/appearance.ts",
+    "value main/window/window-placement.ts",
+    "value main/window/window-scale.ts",
+    "value main/workspace/workspace-ipc.ts"
+  ],
+  "main/wiring/window-setup.ts": [
+    "value main/data/view-ipc.ts",
+    "value main/data/view-readers.ts",
+    "value main/evaluator/terminal-tail.ts",
+    "value main/setup/environment-ipc.ts",
+    "value main/setup/github-sign-in.ts",
+    "value main/setup/hosts.ts",
+    "value main/setup/readiness.ts",
+    "value main/setup/setup-ipc.ts",
+    "type main/window/window-scale.ts"
+  ],
+  "main/wiring/window.ts": [
+    "value main/config/ipc.ts",
+    "value main/previews/ipc.ts",
+    "value main/previews/pick.ts",
+    "value main/previews/placement.ts",
+    "value main/previews/registry.ts",
+    "value main/sounds/ipc.ts",
+    "value main/window/app-icon.ts",
+    "value main/window/app-menu.ts",
+    "type main/window/appearance.ts",
+    "value main/window/appearance.ts",
+    "type main/window/window-placement.ts",
+    "value main/window/window-placement.ts",
+    "value main/window/window-scale.ts",
+    "value main/window/window-views-ipc.ts",
+    "value main/workspace/workspace-ipc.ts"
+  ],
+  "main/wiring/workspace.ts": [
+    "value main/agents/hook-receiver.ts",
+    "value main/agents/probe-notices.ts",
+    "value main/agents/setup-offers.ts",
+    "value main/control/forge-tracking.ts",
+    "value main/control/manual-mcp.ts",
+    "value main/control/metadata.ts",
+    "value main/evaluator/verdict-log.ts",
+    "value main/previews/control-backend.ts",
+    "value main/setup/hosts.ts",
+    "value main/workspace/inventory-watch.ts",
+    "value main/workspace/session-store.ts"
+  ],
+  "main/workspace/cleanup-owner.ts": ["value main/agents/conversation.ts"],
+  "main/workspace/execution-owner.ts": [
+    "value main/agents/execution.ts",
+    "value main/agents/providers/registry.ts",
+    "value main/evaluator/agent-rules.ts"
+  ],
+  "main/workspace/orchestration-commands.ts": [
+    "value main/agents/agent-list.ts",
+    "value main/agents/conversation.ts",
+    "type main/control/review-loops.d.ts",
+    "value main/setup/local-host.ts",
+    "value main/terminals/remote-bootstrap.ts"
+  ],
+  "main/workspace/remote-session-restore.ts": [
+    "value main/control/metadata.ts",
+    "type main/setup/hosts.ts"
+  ],
+  "main/workspace/review-snapshot.ts": ["type main/control/review-loops.d.ts"],
+  "main/workspace/session-owner.ts": [
+    "type main/control/orchestration.d.ts",
+    "type main/control/orchestration.ts"
+  ],
+  "main/workspace/session-store.ts": [
+    "value main/agents/conversation.ts",
+    "value main/agents/providers/bundled.ts",
+    "value main/agents/providers/registry.ts",
+    "value main/control/orchestration-limits.ts"
+  ],
+  "main/workspace/sidebar-commands.ts": [
+    "value main/agents/conversation.ts",
+    "value main/agents/default-arguments.ts",
+    "value main/agents/probe-http.ts",
+    "value main/agents/probes.ts",
+    "value main/agents/providers/registry.ts",
+    "value main/control/metadata.ts"
+  ],
+  "main/workspace/source-repositories.ts": ["type main/control/types.d.ts"],
+  "main/workspace/workspace-capabilities.d.ts": [
+    "type main/agents/agy-plugin.ts",
+    "type main/agents/probe-http.ts",
+    "type main/agents/probes.ts",
+    "type main/control/orchestration.d.ts",
+    "type main/control/orchestration.ts"
+  ],
+  "main/workspace/workspace-context.ts": [
+    "value main/agents/agy-plugin.ts",
+    "value main/agents/default-arguments.ts",
+    "type main/agents/probe-http.ts",
+    "type main/agents/probes.ts",
+    "value main/agents/providers/hook-launch.ts",
+    "value main/agents/providers/registry.ts",
+    "value main/agents/providers/v2-health.ts",
+    "value main/control/metadata.ts",
+    "type main/control/orchestration.d.ts",
+    "value main/control/orchestration.ts",
+    "value main/terminals/remote-bootstrap.ts"
+  ],
+  "main/workspace/workspace-ipc.ts": [
+    "value main/agents/providers/registry.ts",
+    "value main/confirmations/arming.ts"
+  ],
+  "main/workspace/workspace-orchestration-host.ts": [
+    "value main/agents/default-arguments.ts",
+    "value main/agents/providers/registry.ts",
+    "value main/control/metadata.ts",
+    "type main/control/orchestration.d.ts",
+    "value main/control/orchestrator-wake.ts",
+    "value main/evaluator/terminal-tail.ts",
+    "value main/setup/local-host.ts",
+    "value main/terminals/remote-bootstrap.ts"
+  ],
+  "main/workspace/workspace-types.d.ts": [
+    "type main/agents/probes.ts",
+    "type main/agents/providers/hook-launch.ts",
+    "type main/control/forge-tracking.ts",
+    "type main/control/orchestration.d.ts",
+    "type main/control/orchestration.ts",
+    "type main/control/review-loops.d.ts",
+    "type main/setup/hosts.ts"
+  ],
+  "main/workspace/workspace.ts": ["type main/control/orchestration.ts"],
+  "main/workspace/worktree-features.d.ts": ["type main/control/forge.d.ts"],
+  "main/workspace/worktree-launch.ts": [
+    "value main/agents/conversation.ts",
+    "value main/agents/default-arguments.ts",
+    "value main/agents/plugin-setup.ts",
+    "value main/agents/plugin-staging.ts",
+    "value main/agents/providers/installed-observers.ts",
+    "value main/agents/providers/registry.ts",
+    "value main/control/metadata.ts",
+    "type main/control/orchestration.d.ts",
+    "value main/terminals/remote-bootstrap.ts"
+  ],
+  "main/workspace/worktree-merge-policy.ts": ["value main/control/forge.ts"],
+  "main/workspace/worktree-operations.ts": [
+    "type main/control/forge.d.ts",
+    "value main/control/forge.ts"
+  ],
+  "main/workspace/worktree-store.ts": ["value main/control/forge.ts"],
+  "main/workspace/worktrees.ts": ["type main/control/forge.d.ts", "value main/control/forge.ts"],
+  "renderer/about/about-dialog.tsx": [
+    "value renderer/ui/flight-canvas.tsx",
+    "value renderer/ui/wordmark.tsx"
+  ],
+  "renderer/about/launch-replay.tsx": ["value renderer/preflight/launch-sequence.tsx"],
+  "renderer/app.tsx": [
+    "value renderer/about/legal-dialog.tsx",
+    "type renderer/board/board-source.d.ts",
+    "value renderer/board/live-board-source.ts",
+    "value renderer/board/preview-composition.ts",
+    "value renderer/board/sample-board-source.ts",
+    "value renderer/preflight/custom-theme-hint.tsx",
+    "value renderer/preflight/setup-source.ts",
+    "value renderer/preflight/use-settings-exit.tsx",
+    "value renderer/terminal/middle-click.ts"
+  ],
+  "renderer/board/board-source.d.ts": ["type renderer/terminal/terminal-view-source.d.ts"],
+  "renderer/board/board-view.tsx": ["type renderer/terminal/terminal-view-source.d.ts"],
+  "renderer/board/live-board-source.ts": ["type renderer/terminal/shell-controller.ts"],
+  "renderer/board/panel-facts.tsx": ["value renderer/ui/copy-value.tsx"],
+  "renderer/board/sidebar-controls.tsx": ["value renderer/sound/volume-control.tsx"],
+  "renderer/board/terminal-tile.tsx": [
+    "type renderer/terminal/terminal-view-source.d.ts",
+    "type renderer/terminal/terminal-view-source.d.ts"
+  ],
+  "renderer/board/tile-area.tsx": ["type renderer/terminal/terminal-view-source.d.ts"],
+  "renderer/board/tile-menu.tsx": [
+    "type renderer/terminal/terminal-view-source.d.ts",
+    "value renderer/ui/copy-value.tsx"
+  ],
+  "renderer/confirmation.tsx": [
+    "value renderer/board/panel-glyphs.tsx",
+    "value renderer/ui/copy-value.tsx"
+  ],
+  "renderer/error-presentation.tsx": ["value renderer/ui/copy-value.tsx"],
+  "renderer/focus-restore.ts": ["type renderer/terminal/terminal-view-source.d.ts"],
+  "renderer/preflight/agents-scopes.tsx": ["value renderer/board/agent-badge.tsx"],
+  "renderer/preflight/agents-step.tsx": ["value renderer/board/agent-badge.tsx"],
+  "renderer/preflight/appearance-controls.tsx": ["value renderer/board/panel-glyphs.tsx"],
+  "renderer/preflight/environment-settings.tsx": ["value renderer/board/agent-badge.tsx"],
+  "renderer/preflight/forges-settings.tsx": ["value renderer/board/agent-badge.tsx"],
+  "renderer/preflight/host-terminal.tsx": ["type renderer/terminal/terminal-view-source.d.ts"],
+  "renderer/preflight/hosts-settings.tsx": ["value renderer/ui/copy-value.tsx"],
+  "renderer/preflight/launch-sequence.tsx": [
+    "value renderer/ui/flight-canvas.tsx",
+    "value renderer/ui/flight-canvas.tsx",
+    "value renderer/ui/wordmark.tsx"
+  ],
+  "renderer/preflight/preflight-sections.tsx": ["value renderer/sound/sound-controls.tsx"],
+  "renderer/preflight/preflight-view.tsx": ["value renderer/ui/wordmark.tsx"],
+  "renderer/preflight/setup-source.d.ts": ["type renderer/terminal/terminal-view-source.d.ts"],
+  "renderer/preflight/welcome-noise.tsx": [
+    "value renderer/board/agent-badge.tsx",
+    "value renderer/board/sidebar-model.ts",
+    "value renderer/board/terminal-tile.tsx"
+  ],
+  "renderer/preflight/welcome-sidebar.tsx": [
+    "type renderer/board/board.d.ts",
+    "value renderer/board/sidebar-model.ts",
+    "value renderer/board/sidebar-repository-section.tsx",
+    "value renderer/board/sidebar-session-row.tsx",
+    "value renderer/board/sidebar-worktree-section.tsx"
+  ],
+  "renderer/preflight/welcome-step.tsx": ["value renderer/ui/wordmark.tsx"],
+  "renderer/terminal-menu.tsx": [
+    "value renderer/board/direction-pad.tsx",
+    "value renderer/board/row-menu.tsx",
+    "type renderer/board/tiles.d.ts",
+    "type renderer/terminal/terminal-view-source.d.ts"
+  ]
+}

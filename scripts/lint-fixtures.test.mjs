@@ -57,6 +57,7 @@ test("production lint enables the process and area boundaries for main and rende
   for (const file of ["src/main/workspace/workspace.ts", "src/renderer/board/board-view.tsx"]) {
     assert.equal(effective(file)["foom/process-boundaries"], "error");
     assert.equal(effective(file)["foom/area-boundaries"], "error");
+    assert.equal(effective(file)["import/no-cycle"], "error");
   }
 });
 

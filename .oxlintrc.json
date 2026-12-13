@@ -2,7 +2,7 @@
   "categories": {
     "correctness": "off"
   },
-  "plugins": ["typescript"],
+  "plugins": ["typescript", "import"],
   "jsPlugins": [
     {
       "name": "retained-react",
@@ -487,6 +487,7 @@
     {
       "files": ["src/**/*.{ts,tsx,cts,mts,js,cjs,mjs}"],
       "rules": {
+        "import/no-cycle": "error",
         "foom/process-boundaries": "error",
         "foom/area-boundaries": "error"
       }
