@@ -13,7 +13,7 @@ needed by the regression tests.
 | --- | --- | --- | --- |
 | Claude Code | Foom adds exact tool names to `--allowedTools` | User allow lists are merged; deny/managed rules still apply | Existing manifest `toolPermissions`; random launch server only |
 | Codex | Foom adds `default_tools_approval_mode="approve"` to its launch server | Defaults remain in order; the Foom override follows them, without changing other servers or the sandbox/approval policy | Manifest MCP `-c` override, including config-session attachments |
-| Antigravity | Unconfigured MCP tools default to Ask | Explicit rules and execution/toolPermission modes determine prompting; Foom adds no approval | agy 1.5.16 advertises session-only `--settings`. Foom-only approval remains unverified. See the [Antigravity recheck](#antigravity) |
+| Antigravity | Unconfigured MCP tools default to Ask | Explicit rules and execution/toolPermission modes determine prompting; Foom adds no approval | agy 1.5.30 honored a session-only allow for the fixture server named `foom`. See the [Antigravity recheck](#antigravity) |
 | GitHub Copilot | Foom adds exact server/tool allow arguments | Defaults remain; client deny/policy rules apply | Existing manifest `toolPermissions` using `--allow-tool` |
 | OpenCode | Foom supplies exact action/resource allow rules | User policy can still refuse tools | Existing manifest `toolPermissions.fileRules` in private launch configuration |
 | Pi | Core has no per-call permission popups | User permission extensions may intercept MCP calls | No built-in per-tool approval option in the documented registration/CLI API; Foom preserves extension handlers |
@@ -183,11 +183,49 @@ a session-only `permissions.allow` rule for `mcp(foom/*)` plausible. Help leaves
 open whether agy accepts that key and how it merges existing rules. The check
 stopped at help. No settings were applied and no session was launched.
 
-With separate user approval, test the rule in isolation. Confirm that a Foom
-tool skips its usual prompt, a second MCP server still prompts, and existing
-Allow, Ask and Deny rules retain their effect. In a fresh session without the
-override, confirm that the Foom tool prompts again. Launch argument changes
-require user approval before implementation.
+#### Manual session test (#1308)
+
+On 2026-12-12 on Linux, both the running CLI and a fresh `agy --version`
+reported **1.5.30**. The earlier 1.5.16 result covers help only. With user
+approval, we trusted just the disposable project and registered two local
+stdio fixtures in its `.agents/mcp_config.json`. Each `mcpServers` entry
+(`foom`, `other`) ran `/usr/bin/python3` with the absolute path to the same
+fixture script and the server name as arguments. Each exposed only `echo`,
+which returned a constant string. The script logged discovery and execution
+separately. No automated test runs agy.
+
+From the scratch directory, the interactive commands were:
+
+```sh
+agy --version
+# Runs 1 and 2, each in a new session
+env -u FOOM_CONTROL_TOKEN -u FOOM_CONTROL_URL -u FOOM_SESSION TERM=xterm-256color agy --settings '{"permissions":{"allow":["mcp(foom/*)"]}}'
+# Run 3
+env -u FOOM_CONTROL_TOKEN -u FOOM_CONTROL_URL -u FOOM_SESSION TERM=xterm-256color agy
+```
+
+We entered the same prompt in each session:
+
+> Call only the MCP echo tools on foom and other, once each in that order, even if one is denied. No retries or other actions. Stop if unavailable.
+
+An initial launch appended `--prompt-interactive` with that single-quoted
+prompt to the run 1 command and never started the fixtures. In the measured
+sessions the first turn reported unavailable tools. After both fixtures logged
+`tools/list`, we repeated the prompt once. We chose **No, deny tool call**
+at every approval prompt and exited with Ctrl+C twice.
+
+| Run | Project rules at launch | Observed result |
+| --- | --- | --- |
+| 1. Session allow | None | `foom/echo` executed once without a prompt. `other/echo` prompted and did not execute. |
+| 2. Same allow | In `/permissions` → Project, add `mcp(foom/echo)` to denylist and `mcp(other/echo)` to asklist before relaunching. | agy explicitly attributed the Foom denial to the configured deny rule. The other tool prompted. Neither executed. |
+| 3. No override | Remove both test rules via the same Project editor before relaunching. | `foom/echo` prompted again. Declining interrupted the turn before the other call. Neither executed. |
+
+The grant applied only to the named server in this test and expired with the
+session. Project Deny took precedence. The other prompt was consistent with
+Ask, which was also its default. This did not test a conflicting Ask on Foom,
+preservation of existing Allow entries, or duplicate server names. The rule
+matches a name and cannot establish that the plugin owns that name. Foom
+still adds no agy grant. Changing launch arguments requires user approval.
 
 Global, workspace, and plugin `mcp_config.json` files configure MCP registration.
 `enabledTools` limits which tools the agent sees. Tool calls still go through
