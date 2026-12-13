@@ -38,9 +38,10 @@ uses of private modules. Each occurrence is scoped to its importer, resolved
 target (both relative to `src/`) and `type` or `value` kind. This baseline can
 only shrink. A new consumer, extra occurrence or change of kind fails lint.
 When removing a deep import, delete its stale occurrence and any empty importer
-key. Lint also rejects deleted importers. After verifying the diff contains
-only removals, update `exceptionDigest` in `scripts/lint-boundaries.mjs` with
-the digest reported by lint. Never add an exception to propose an edge.
+key. Lint rejects missing importers and checks each remaining occurrence
+against the version in `origin/main`. Fetch origin before linting. Removing
+one occurrence grants no credit toward a different dependency or a duplicate.
+Pruning requires no change to the rule. Never add an exception to propose an edge.
 Instead, change the map in a policy PR and explain why the public entry is
 needed and why an existing contract cannot serve the caller.
 

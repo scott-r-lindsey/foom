@@ -7,6 +7,7 @@ import {
   areaBoundaries,
   areaPolicy,
   processBoundaries,
+  validateAreaExceptions,
   validateAreaPolicy,
 } from "../../../scripts/lint-boundaries.mjs";
 
@@ -233,6 +234,37 @@ new RuleTester().run("area-boundaries", areaBoundaries, {
         errors: [{ messageId }],
       })),
     ),
+});
+
+describe("deep import exceptions can only be retired", () => {
+  const file = "main/agents/consumer.ts";
+  const other = "main/agents/other.ts";
+  const dependency = "type main/terminals/remote-bootstrap.ts";
+  const base = {
+    [file]: [dependency, "value main/terminals/remote-transport.ts"],
+    [other]: [dependency, dependency],
+  };
+
+  test("retire an importer and one of two identical occurrences", () => {
+    const pruned = { [other]: [dependency] };
+    expect(validateAreaExceptions(base, pruned)).toEqual([]);
+    expect(validateAreaExceptions(pruned, base)).toHaveLength(3);
+  });
+
+  test.each([
+    ["new target", file, "type main/terminals/private.ts"],
+    ["new importer", "main/agents/new.ts", dependency],
+    ["duplicate", file, dependency],
+    ["kind change", file, "value main/terminals/remote-bootstrap.ts"],
+  ] as const)("pruning cannot hide a %s", (change, importer, added) => {
+    const proposed: Record<string, string[]> = {
+      [file]: change === "kind change" ? [] : [dependency],
+    };
+    proposed[importer] = [...(proposed[importer] ?? []), added];
+    expect(validateAreaExceptions(base, proposed)).toEqual([
+      `new deep import exception: ${importer} -> ${added}`,
+    ]);
+  });
 });
 
 test("area policy accepts removals and narrowing without changing the historical ceiling", () => {
