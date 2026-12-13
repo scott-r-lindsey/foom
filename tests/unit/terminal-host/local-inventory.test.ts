@@ -2,11 +2,12 @@ import "../main/terminals/local-acl-fixture";
 import { hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmod, mkdtemp, realpath, rm } from "node:fs/promises";
-import { createConnection } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, type TLSSocket } from "node:tls";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { readLocalInventory } from "../../../src/main/terminals/local-inventory-client";
 import { localEnrollment } from "../../../src/main/terminals/local-enrollment";
 import { LocalSessions } from "../../../src/terminal-host/local-sessions";
 import { localInventoryServer } from "../../../src/terminal-host/local-inventory";
@@ -19,7 +20,7 @@ vi.mock("../../../src/terminal-host/local-process-group", () => ({
 
 describe.skipIf(process.platform === "win32")("local inventory over a fixture Unix socket", () => {
   let profile: string;
-  let secret: Buffer;
+  let secret: Buffer<ArrayBuffer>;
   let host: LocalSessions;
   let epoch: string;
   let root: string;
@@ -144,6 +145,90 @@ describe.skipIf(process.platform === "win32")("local inventory over a fixture Un
     expect(inventory).toHaveBeenCalledOnce();
   });
 
+  test.each(["request", "response"])(
+    "a recorded inventory %s fails on fresh TLS connections even within an epoch",
+    async (direction) => {
+      // Both endpoints and keys belong to this fixture. Substitute only the
+      // application record, after a real, successful handshake on each attempt.
+      const socket = join(root, "test.sock");
+      let recorded: Buffer | undefined;
+      let substitutions = 0;
+      const fixture = createServer((client) => {
+        const peer = createConnection(path);
+        client.on("close", () => {
+          peer.destroy();
+        });
+        const [source, destination] = direction === "request" ? [client, peer] : [peer, client];
+        for (const side of [client, peer]) {
+          side.on("error", () => {
+            side.destroy();
+          });
+        }
+        destination.on("data", (chunk: Buffer) => {
+          source.write(chunk);
+        });
+        destination.on("end", () => {
+          source.end();
+        });
+        source.on("end", () => {
+          destination.end();
+        });
+        let pending: Buffer = Buffer.alloc(0);
+        source.on("data", (chunk: Buffer) => {
+          pending = Buffer.concat([pending, chunk]);
+          // TLS 1.2 records have a five-byte header. The one-byte request
+          // and empty snapshot each fit in a single application record.
+          while (pending.length >= 5) {
+            const length = 5 + pending.readUInt16BE(3);
+            if (pending.length < length) return;
+            const current = pending.subarray(0, length);
+            pending = pending.subarray(length);
+            if (current[0] !== 23) destination.write(current);
+            else if (!recorded) {
+              recorded = Buffer.from(current);
+              destination.write(current);
+            } else {
+              substitutions++;
+              destination.write(recorded);
+            }
+          }
+        });
+      });
+      fixture.listen(socket);
+      try {
+        await once(fixture, "listening");
+        const read = () => readLocalInventory({ socket, profileId: profile, secret }, host.epoch);
+        expect(await read()).toEqual({ epoch, sessions: [] });
+        expect(recorded).toBeDefined();
+        for (const changeEpoch of [false, true]) {
+          if (changeEpoch) {
+            await new Promise<void>((resolve) =>
+              server.close(() => {
+                resolve();
+              }),
+            );
+            host = new LocalSessions(vi.fn());
+            expect(host.epoch).not.toBe(epoch);
+            server = localInventoryServer(host, profile, secret);
+            server.listen(path);
+            await once(server, "listening");
+            await chmod(path, 0o600);
+          }
+          const inventory = vi.spyOn(host, "inventory");
+          await expect(read()).rejects.toThrow("Local inventory unavailable");
+          expect(inventory).toHaveBeenCalledTimes(direction === "request" ? 0 : 1);
+        }
+        expect(substitutions).toBe(2);
+      } finally {
+        await new Promise<void>((resolve) =>
+          fixture.close(() => {
+            resolve();
+          }),
+        );
+      }
+    },
+  );
+
   test("admitted IDs survive inventory and exit while invalid IDs never spawn", async () => {
     const exits = new Map<string, () => void>();
     const client = { exit: vi.fn(), output: vi.fn(() => true), dropped: vi.fn() };
@@ -189,6 +274,9 @@ describe.skipIf(process.platform === "win32")("local inventory over a fixture Un
       expect(sessions).toEqual(expect.arrayContaining(retained));
       expect(sessions).toHaveLength(ids.length);
       expect(await request()).toBe(JSON.stringify({ epoch, sessions }));
+      expect(await readLocalInventory({ socket: path, profileId: profile, secret }, epoch)).toEqual(
+        { epoch, sessions },
+      );
     } finally {
       for (const exit of exits.values()) exit();
       await host.connect(client).shutdown();

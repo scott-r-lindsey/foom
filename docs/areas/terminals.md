@@ -667,8 +667,10 @@ or bind the [inventory server](../../src/terminal-host/local-inventory.ts) to a
 private Unix socket. Enrollment requires the main-owned safeStorage cipher.
 On macOS the bundled `foom-slot --check-acl` helper allows absent or
 deny-only ACLs on the profile, ancestors and private enrollment paths.
-Node and Electron main fixtures negotiate ECDHE-PSK with the Node server
+Node and Electron fixtures invoke the [main inventory client](../../src/main/terminals/local-inventory-client.ts).
+It negotiates ECDHE-PSK with the Node server
 before sending a one-byte inventory request scoped to the profile and epoch.
+Main validates the bounded response and every launch against the supplied epoch.
 Inventory cannot acquire the app lease, start a terminal or renew retention.
 No listener or persistent credential is enabled at app startup.
 

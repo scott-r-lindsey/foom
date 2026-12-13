@@ -118,8 +118,10 @@ uses identity `foom-inventory-v1`. HKDF-SHA256 derives a 32-byte PSK from
 the management key, with the lowercase hexadecimal profile ID as UTF-8 salt
 and `foom-inventory-v1/<epoch>` as UTF-8 info. TLS authenticates both peers
 with fresh handshake randoms and provides directional record keys. Tickets
-and renegotiation are disabled. The server pins X25519. Node and Electron main
-verify the negotiated ephemeral group in fixtures. Electron 44.9.3 did not
+and renegotiation are disabled. Both peers pin X25519. The main client
+checks the negotiated version, cipher and ephemeral group and refuses resumed
+sessions before writing the request. Fixtures exercise this client in Node
+and Electron main. Electron 44.9.3 did not
 invoke the external PSK callback for TLS 1.3 on Linux, so the fixture pins
 the common TLS 1.2 AEAD suite with ephemeral key exchange for
 [forward secrecy](https://www.rfc-editor.org/rfc/rfc9325.html#section-4).
@@ -133,6 +135,22 @@ epoch, ID, generation and optional exit code. The server accepts no other
 requests. It caps connections at eight, handshake time at three seconds,
 total connection time at five seconds, and output at 96 rows and 64 KiB.
 An empty response means failure. Probes cannot replace an app or renew
-absence. Closing or overdue hosts refuse inventory. Production socket
-ownership, discovery, bootstrap,
-advisory locking, recovery and a validated desktop client remain open.
+absence. Closing or overdue hosts refuse inventory.
+
+The [main client](../../src/main/terminals/local-inventory-client.ts) uses
+the enrolled socket and an independently supplied epoch. It applies the
+same three-second handshake and five-second total budgets from connection
+start. It closes the socket and clears both timers on success or failure.
+It buffers at most 64 KiB, waits for EOF and accepts only the compact UTF-8
+JSON emitted by the v1 server (no duplicate keys or extra fields). The
+envelope and every row must match the expected epoch. Epochs and launch
+generations are lowercase UUIDv4 strings. Both IDs and generations must
+be unique in the snapshot. Optional Unix exit codes are integers from 0
+through 255. Any error rejects the entire inventory without exposing raw
+data or transport diagnostics.
+
+Fixture tests substitute a previously accepted TLS application record in
+each direction after a fresh handshake, both within an epoch and after an
+epoch change. Replayed requests cannot read state and replayed responses
+cannot supply inventory. Production socket ownership, discovery, bootstrap,
+advisory locking and recovery remain open.
