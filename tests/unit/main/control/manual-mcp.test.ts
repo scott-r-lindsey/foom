@@ -343,3 +343,57 @@ it("answers agy 1.5.3 discovery before initialize without granting a session", a
   expect((await send(discover)).status).toBe(200);
   expect((await send({ jsonrpc: "2.0", id: 2, method: "tools/list" })).status).toBe(200);
 });
+
+it("accepts only bounded host suggestions and returns only fixed launch-local codes", async () => {
+  mcp.close();
+  let finish: (code: "added") => void = () => {
+    throw Error("No pending request");
+  };
+  const suggest = vi.fn(
+    () =>
+      new Promise<"added">((resolve) => {
+        finish = resolve;
+      }),
+  );
+  mcp = await ManualMcp.listen(suggest);
+  await init();
+  expect(mcp.toolNames).toEqual(["manual", "suggest_host", "host_suggestion_result"]);
+  const status = async (name: string, args: unknown, code: string) => {
+    expect(await (await call(name, args)).json()).toEqual({
+      jsonrpc: "2.0",
+      id: 3,
+      result: {
+        content: [{ type: "text", text: code }],
+        structuredContent: { code },
+        isError: ["invalid_request", "busy", "failed"].includes(code),
+      },
+    });
+  };
+  await status("host_suggestion_result", {}, "none");
+  await status("host_suggestion_result", { host: "worker" }, "invalid_request");
+  for (const input of [
+    null,
+    [],
+    {},
+    { host: 42 },
+    { host: "-oProxyCommand" },
+    { host: "x\ny" },
+    { host: "x".repeat(254) },
+    { host: "x", codeFolder: null },
+    { host: "x", codeFolder: "/../bad" },
+    { host: "x", codeFolder: "/" + "x".repeat(4096) },
+    { host: "x", action: "add" },
+    { host: "x", registeredHosts: [] },
+  ])
+    await status("suggest_host", input, "invalid_request");
+  expect(suggest).not.toHaveBeenCalled();
+  await status("suggest_host", { host: "me@worker" }, "pending");
+  expect(suggest).toHaveBeenCalledWith({ host: "me@worker", codeFolder: "~/foom" });
+  await status("suggest_host", { host: "other" }, "busy");
+  await status("host_suggestion_result", {}, "pending");
+  finish("added");
+  await status("host_suggestion_result", {}, "added");
+  suggest.mockRejectedValueOnce(Error("private SSH output"));
+  await status("suggest_host", { host: "worker", codeFolder: "/work" }, "pending");
+  await status("host_suggestion_result", {}, "failed");
+});

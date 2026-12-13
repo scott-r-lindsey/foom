@@ -64,6 +64,18 @@ if (process.argv.includes('--help')) { console.log('-c --no-alt-screen'); proces
     page = result.structuredContent.nextPage;
   }
   const refused = [];
+  let suggestion;
+  if (${configSession}) {
+    const propose = (args) => request({id:501,method:'tools/call',params:{name:'suggest_host',arguments:args},expectError:true});
+    const bad = await propose({host:"worker",action:"add"});
+    if (bad.result?.structuredContent?.code !== "invalid_request") throw Error("Invalid proposal accepted");
+    const submitted = await propose({host:"user@worker",codeFolder:"~/work"});
+    if (submitted.result?.structuredContent?.code !== "pending") throw Error("Suggestion missing");
+    do {
+      suggestion = await request({id:502,method:'tools/call',params:{name:'host_suggestion_result',arguments:{}}});
+      if(suggestion.structuredContent.code === "pending") await new Promise(resolve=>setTimeout(resolve,100));
+    } while (suggestion.structuredContent.code === "pending");
+  }
   if (${configSession}) {
     for (const name of ${JSON.stringify(toolsToRefuse)}) {
       const result = await request({ id: 500, method: 'tools/call', params: { name }, expectError: true });
@@ -71,7 +83,7 @@ if (process.argv.includes('--help')) { console.log('-c --no-alt-screen'); proces
       refused.push(name);
     }
   }
-  publish(${JSON.stringify(report)}, JSON.stringify({ url, token: process.env.FOOM_CONTROL_TOKEN, session, refused, instructions: initialized.instructions, tools: tools.tools.map(t => t.name), sections: list.structuredContent.sections, text }));
+  publish(${JSON.stringify(report)}, JSON.stringify({ url, token: process.env.FOOM_CONTROL_TOKEN, session, refused, suggestion, instructions: initialized.instructions, tools: tools.tools.map(t => t.name), sections: list.structuredContent.sections, text }));
 })().catch(error => publish(${JSON.stringify(report)}, JSON.stringify({ error: String(error) })));
 `,
   );

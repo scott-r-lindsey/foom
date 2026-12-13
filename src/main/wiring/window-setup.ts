@@ -17,7 +17,7 @@ import { checkReadiness } from "../setup/readiness";
 import { builtinAgent } from "../../shared/providers/catalog";
 import { addTailSecrets } from "../evaluator/terminal-tail";
 import { attachEnvironment } from "../setup/environment-ipc";
-import { Setup, repositoryRequirementsForProfile } from "../setup/setup";
+import { Setup, type SetupDependencies, repositoryRequirementsForProfile } from "../setup/setup";
 import { attachGitLabTokens, attachSetup } from "../setup/setup-ipc";
 import type { SoundLibrary } from "../sounds/library";
 import type { ApplicationWiring } from "./application-wiring";
@@ -44,6 +44,7 @@ export function attachWindowSetup(
   placeHostSetupAgent: (id: string, background?: boolean) => void,
   setupCompleted: () => void = () => undefined,
   acceptsActions: (channel?: string) => boolean = () => true,
+  trackHostAdd?: SetupDependencies["trackHostAdd"],
 ) {
   const preflight = () => !wiring.settings.get().setupComplete;
   const allowSetup = (channel: string, args: unknown[]) => {
@@ -219,6 +220,7 @@ export function attachWindowSetup(
     return launch;
   };
   const setup = new Setup({
+    ...(trackHostAdd ? { trackHostAdd } : {}),
     completePreflight: async (save) => {
       const active = localHostMutations.get(wiring.settings);
       if (typeof active === "object") throw new ApplicationError("preflight-installer-running");

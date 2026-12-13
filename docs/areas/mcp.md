@@ -51,7 +51,7 @@ without MCP retain their default arguments unchanged. See the
 [per-launch disclosure](../contracts/mcp-attachment.md#claude-code).
 Codex also receives a separate invocation-only `-c` override setting
 `mcp_servers.<random-launch-name>.default_tools_approval_mode="approve"` (#1202).
-It applies only to Foom's server, including a manual-only launch, and survives
+It applies only to Foom's server, including a config-session launch, and survives
 remote stdio conversion. Other servers, global configuration and sandbox settings
 are untouched. See [per-agent approval evidence](../contracts/mcp-attachment.md#tool-approval-by-bundled-agent-1202)
 for client policy limits and the documented absence of scoped Antigravity/Pi grants.
@@ -79,11 +79,11 @@ Tool names, arguments and every control-service payload retain strict validation
 protocol extensions cannot supply roles or authority.
 
 An authenticated `server/discover` request may precede initialization (#1124).
-Because Foom supports the legacy handshake versions, control and manual-only
+Because Foom supports the legacy handshake versions, control and config-session
 adapters answer this newer stdio compatibility probe with JSON-RPC `-32601`
 (Method not found), without allocating or replacing a session. This permits
 client fallback to initialize. Metadata is ignored; other pre-initialize calls
-retain their session requirements. The manual-only adapter also ignores unused
+retain their session requirements. The config-session adapter also ignores unused
 client notifications after session validation, including roots-list changes,
 without marking a session ready or invoking a tool.
 
@@ -139,8 +139,8 @@ about Foom, not instructions for the current task. Server instructions say
 “For questions about using Foom, call manual.” Manual content is fetched only
 on demand, never included in startup instructions.
 
-Config sessions receive a separate manual-only attachment (#704) when their
-provider supports per-launch MCP. It registers exactly `manual`; every other
+Config sessions receive a separate attachment (#704) when their
+provider supports per-launch MCP. It registers `manual`, `suggest_host` and `host_suggestion_result`; every other
 tool name receives a JSON-RPC `-32602` protocol error (unknown tool), rather than
 a tool execution result. Its dedicated loopback listener and random
 credential are independent of control grants, pairing and orchestration. It
@@ -152,8 +152,8 @@ The reader requires no repository/session authority; this attachment carries non
 
 Main supplies a launch UUID and the packaged CLI directory for stdio plugin
 launchers, including with hooks disabled. These fields do not create a control
-grant: Antigravity's bridge reaches the same dedicated manual-only listener,
-whose tools list contains only `manual` and rejects `whoami` and other tools.
+grant: Antigravity's bridge reaches the same dedicated config-session listener,
+whose tools list contains `manual`, `suggest_host` and `host_suggestion_result` and rejects `whoami` and other tools.
 
 ## Remote per-launch stdio (#755)
 

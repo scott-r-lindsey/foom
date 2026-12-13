@@ -827,6 +827,7 @@ export function HostsSettings({
   openLocalAgents?: (scope: "local" | "global") => void;
   source: Pick<
     SetupSource,
+    | "suggestion"
     | "hosts"
     | "copyHost"
     | "views"
@@ -871,6 +872,34 @@ export function HostsSettings({
   const [adding, setAdding] = useState(false);
   const [host, setHost] = useState("");
   const [folder, setFolder] = useState("~/foom");
+  const [suggested, setSuggested] = useState(false);
+  const [tested, setTested] = useState(false);
+  const [loadingSuggestion, setLoadingSuggestion] = useState(!!source.suggestion);
+  useEffect(() => {
+    const bridge = source.suggestion;
+    if (!bridge) return;
+    let active = true;
+    void bridge.hostSuggestion().then(
+      (fields) => {
+        if (!active) return;
+        if (fields) {
+          setHost(fields.host);
+          setFolder(fields.codeFolder);
+          setSuggested(true);
+          setAdding(true);
+        }
+        setLoadingSuggestion(false);
+      },
+      () => {
+        if (!active) return;
+        void bridge.hostResult("failed").catch(() => undefined);
+        setLoadingSuggestion(false);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [source.suggestion]);
   const [nickname, setNickname] = useState("");
   const nicknameError = hostNicknameError(state.hosts, host.trim(), nickname);
   const renamedRef = useRef(new Map<string, { nickname: string }>());
@@ -1193,6 +1222,35 @@ export function HostsSettings({
     [api],
   );
 
+  const finishSuggestion = (code?: "cancelled" | "failed") => {
+    if (!suggested) return;
+    setSuggested(false);
+    setTested(false);
+    setAdding(false);
+    setHost("");
+    setFolder("~/foom");
+    setNickname("");
+    if (code) void source.suggestion?.hostResult(code).catch(() => undefined);
+  };
+  const testSuggestion = async () => {
+    setAddBusy(true);
+    setAddError(undefined);
+    try {
+      const next = await api?.({ action: "test", host: host.trim(), codeFolder: folder });
+      if (next?.result?.ok) {
+        setTested(true);
+        return;
+      }
+      setError(
+        next?.result && !next.result.ok ? reasons[next.result.reason] : "Unable to test host",
+      );
+    } catch {
+      setError("Unable to test host");
+    } finally {
+      setAddBusy(false);
+    }
+    finishSuggestion("failed");
+  };
   const act = async (action: HostsAction) => {
     changedRef.current = true;
     if ("host" in action && action.action !== "remove") {
@@ -1217,6 +1275,11 @@ export function HostsSettings({
       if (enrolling) {
         setAddBusy(false);
         enrolling = false;
+      }
+      if (action.action === "add" && suggested) {
+        const added = next?.hosts.some((entry) => entry.host === action.host);
+        finishSuggestion();
+        if (!added) setError("Unable to add host");
       }
       if (!next) return;
       if (action.action === "remove") {
@@ -1320,7 +1383,10 @@ export function HostsSettings({
       if (next?.preflightSaveFailed && !source.views) setError("Unable to update hosts");
     } catch {
       if (install) reportInstallFailure(install.host, install.tool, "Unable to update hosts");
-      else if (enrolling) setAddError("Unable to add host");
+      else if (enrolling && suggested) {
+        finishSuggestion("failed");
+        setError("Unable to add host");
+      } else if (enrolling) setAddError("Unable to add host");
       else setError("Unable to update hosts");
     } finally {
       setBusy((previous) => {
@@ -1378,7 +1444,7 @@ export function HostsSettings({
         <h2 ref={headingRef} tabIndex={-1}>
           Hosts
         </h2>
-        {!adding && (
+        {!adding && !loadingSuggestion && (
           <button
             type="button"
             disabled={addBusy}
@@ -1402,7 +1468,7 @@ export function HostsSettings({
           className="host-card host-add"
           onSubmit={(event) => {
             event.preventDefault();
-            if (nicknameError || addBusy) return;
+            if (suggested || nicknameError || addBusy) return;
             void act({
               action: "add",
               host: host.trim(),
@@ -1412,6 +1478,11 @@ export function HostsSettings({
           }}
         >
           <h3>Add host</h3>
+          {suggested && (
+            <p>
+              Suggested by your config agent. Review the SSH host and code folder before testing.
+            </p>
+          )}
           <fieldset disabled={addBusy} className="host-add-fields">
             <label>
               SSH host
@@ -1420,6 +1491,7 @@ export function HostsSettings({
                 value={host}
                 onChange={(event) => {
                   setAddError(undefined);
+                  setTested(false);
                   setHost(event.target.value);
                 }}
               />
@@ -1441,13 +1513,40 @@ export function HostsSettings({
                 value={folder}
                 onChange={(event) => {
                   setAddError(undefined);
+                  setTested(false);
                   setFolder(event.target.value);
                 }}
               />
             </label>
-            <button type="submit" disabled={!host.trim() || !!nicknameError}>
-              Add host
-            </button>
+            {suggested ? (
+              <>
+                <button
+                  type="button"
+                  disabled={!host.trim() || !folder || tested}
+                  onClick={() => void testSuggestion()}
+                >
+                  {tested ? "Test passed" : "Test"}
+                </button>
+                <button
+                  type="button"
+                  disabled={!tested || !!nicknameError}
+                  onClick={() =>
+                    void act({
+                      action: "add",
+                      host: host.trim(),
+                      codeFolder: folder,
+                      ...(nickname ? { nickname } : {}),
+                    })
+                  }
+                >
+                  Add host
+                </button>
+              </>
+            ) : (
+              <button type="submit" disabled={!host.trim() || !!nicknameError}>
+                Add host
+              </button>
+            )}
             {nicknameError && (
               <span role="alert" className="hosts-failure host-notice">
                 {nicknameError}
@@ -1471,6 +1570,7 @@ export function HostsSettings({
             type="button"
             disabled={addBusy}
             onClick={() => {
+              finishSuggestion("cancelled");
               setAdding(false);
             }}
           >

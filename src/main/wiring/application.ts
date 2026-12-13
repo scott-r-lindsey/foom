@@ -1,3 +1,5 @@
+import type { HostSuggestion, HostSuggestionResult } from "../../shared/registered-hosts.d";
+import type { PendingHostSuggestion } from "./settings-window";
 import { buildSettingsWindow } from "./settings-window";
 import { SETTINGS_URL } from "../../shared/settings-window";
 import type { SettingsSection } from "../../shared/settings-window";
@@ -248,14 +250,25 @@ export function runApplication() {
   }
   const drainSettings = () => Promise.allSettled([...settingsWrites]);
   const canOpenSettings = () => initialized && !quitting && !quitPending && !quitCommitted;
-  async function openSettings(opener?: BrowserWindow, route?: SettingsSection): Promise<void> {
+  async function suggestHost(fields: HostSuggestion): Promise<HostSuggestionResult> {
+    // Never replace an active form or steal focus from a Settings decision.
+    if (settingsEntry || openingSettings) return "busy";
+    return new Promise<HostSuggestionResult>((finish, reject) => {
+      void openSettings(undefined, "hosts", { fields, finish }).catch(reject);
+    });
+  }
+  async function openSettings(
+    opener?: BrowserWindow,
+    route?: SettingsSection,
+    suggestion?: PendingHostSuggestion,
+  ): Promise<void> {
     if (!canOpenSettings()) throw new Error("Unable to open Settings");
     openingSettings ??= (async () => {
       // A quit prompt can defer cleanup of a crashed Settings owner.
       await settingsEntry?.closeCrashedWindow();
       if (!canOpenSettings()) throw new Error("Unable to open Settings");
       if (settingsEntry) return settingsEntry;
-      const entry = await buildSettingsWindow(wiring, opener, route ?? "general");
+      const entry = await buildSettingsWindow(wiring, opener, route ?? "general", suggestion);
       if (!entry.window.isDestroyed()) {
         settingsEntry = entry;
         entry.window.once("closed", () => {
@@ -747,6 +760,7 @@ export function runApplication() {
     configStatusChanged,
     createWindow,
     openSettings,
+    suggestHost,
     windowEntries,
     serializeSettings,
     drainSettings,

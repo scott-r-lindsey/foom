@@ -2085,6 +2085,12 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
         configLauncherListeners.delete(callback);
       };
     },
+    hostSuggestion: () =>
+      reply(
+        "settings:host-suggestion",
+        either(absent, shape({ host: hostAlias, codeFolder: hostRequestedFolder })),
+      ),
+    hostResult: (code) => invokeVoid("settings:host-result", code),
     section: () => reply("settings:route", validSettingsSection),
     rememberSection: (section) => invokeVoid("settings:remember-section", section),
     onSection(callback) {
@@ -3028,6 +3034,9 @@ if (settingsPreload) {
       onEditsFlush: (callback: () => void | Promise<void>) =>
         desktop.settingsWindow.onEditsFlush(callback),
       openConfigLaunchers: () => desktop.settingsWindow.openConfigLaunchers(),
+      hostSuggestion: () => desktop.settingsWindow.hostSuggestion(),
+      hostResult: (code: Parameters<typeof desktop.settingsWindow.hostResult>[0]) =>
+        desktop.settingsWindow.hostResult(code),
       section: () => desktop.settingsWindow.section(),
       rememberSection: (section: SettingsSection) =>
         desktop.settingsWindow.rememberSection(section),

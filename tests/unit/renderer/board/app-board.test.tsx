@@ -489,6 +489,8 @@ function settingsBridge() {
     onClose: () => off,
     onEditsFlush: () => off,
     section: route,
+    hostSuggestion: () => Promise.resolve(undefined),
+    hostResult: () => Promise.resolve(),
     close,
     rememberSection,
     openConfigLaunchers,

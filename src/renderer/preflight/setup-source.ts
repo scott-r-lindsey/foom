@@ -70,6 +70,9 @@ export function createSetupSource(
   };
   return {
     views,
+    ...(role === "settings" && desktop.settingsWindow
+      ? { suggestion: desktop.settingsWindow }
+      : {}),
     editAgent: (id, enabled) => desktop.editAgent(id, enabled),
     editArguments: (id, expected, args) => desktop.editArguments(id, expected, args),
     editSound: (edit) => desktop.editSound(edit),

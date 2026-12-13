@@ -1,3 +1,4 @@
+import type { DesktopApi } from "../../shared/desktop";
 import type { GitLabTokenApi } from "../../shared/forge-gitlab";
 import type { SettingsSource } from "../settings-source.d";
 import type { RepositoryRequirementsApi } from "../../shared/repository-requirements";
@@ -49,6 +50,7 @@ export interface SetupSource extends SettingsSource {
   githubSignInSessions?: () => ReadonlyMap<string, boolean>;
   githubSignIn?: HostsApi["githubSignIn"];
   copyHost?: HostsApi["copyHost"];
+  suggestion?: Pick<NonNullable<DesktopApi["settingsWindow"]>, "hostSuggestion" | "hostResult">;
   hosts?: HostsApi["hosts"];
   repositoryRequirements?: RepositoryRequirementsApi["repositoryRequirements"];
   localAgentInstall?: (id?: string) => Promise<LocalAgentInstallState>;

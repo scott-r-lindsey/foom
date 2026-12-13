@@ -1,3 +1,4 @@
+import type { HostSuggestion, HostSuggestionResult } from "../../shared/registered-hosts.d";
 import { app, BrowserWindow, nativeTheme, screen, session } from "electron";
 import type { BrowserWindowConstructorOptions } from "electron";
 import { join } from "node:path";
@@ -65,10 +66,16 @@ async function geometry(
   };
 }
 
+export interface PendingHostSuggestion {
+  fields: HostSuggestion;
+  finish: (result: HostSuggestionResult) => void;
+}
+
 export async function buildSettingsWindow(
   wiring: ApplicationWiring,
   opener: BrowserWindow | undefined,
   initial: SettingsSection,
+  suggestion?: PendingHostSuggestion,
 ) {
   const profile = app.getPath("userData");
   const scale = wiring.settings.get().interfaceScale;
@@ -233,6 +240,21 @@ export async function buildSettingsWindow(
     placeHostSetupAgent,
     undefined,
     acceptsActions,
+    (host, outcome) => {
+      // Once Add starts, only its main-process outcome can settle this suggestion.
+      // Section changes and document teardown can still discard an unsubmitted draft.
+      const pending = suggestion;
+      if (!pending) return;
+      suggestion = undefined;
+      void outcome.then(
+        ({ hosts }) => {
+          pending.finish(hosts.some((row) => row.host === host) ? "added" : "failed");
+        },
+        () => {
+          pending.finish("failed");
+        },
+      );
+    },
   );
   const owns = (id: string) => wiring.views.ownsSettings(id, window.id);
   wiring.terminals.addWindow(window, owns, SETTINGS_URL, true);
@@ -240,6 +262,8 @@ export async function buildSettingsWindow(
     confirmations.request(content, signal),
   );
   const channels = [
+    "settings:host-suggestion",
+    "settings:host-result",
     "settings:route",
     "settings:edits-flushed",
     "settings:close",
@@ -248,6 +272,20 @@ export async function buildSettingsWindow(
     "settings:config-launchers",
   ] as const;
   let section = initial;
+  const finishSuggestion = (code: HostSuggestionResult) => {
+    suggestion?.finish(code);
+    suggestion = undefined;
+  };
+  ipc.handle("settings:host-suggestion", (_event, ...args) => {
+    if (args.length) throw new Error("Invalid suggestion request");
+    return suggestion?.fields;
+  });
+  ipc.handle("settings:host-result", (_event, ...args) => {
+    const [code] = args;
+    if (args.length !== 1 || (code !== "cancelled" && code !== "failed"))
+      throw new Error("Invalid suggestion result");
+    finishSuggestion(code);
+  });
   ipc.handle("settings:route", (_event, ...args) => {
     if (args.length) throw new Error("Invalid Settings route request");
     editsRendererReady = true;
@@ -261,6 +299,7 @@ export async function buildSettingsWindow(
   ipc.handle("settings:remember-section", (_event, ...args) => {
     if (args.length !== 1 || !settingsSection(args[0])) throw new Error("Invalid Settings section");
     section = args[0];
+    if (section !== "hosts") finishSuggestion("cancelled");
   });
   ipc.handle("settings:close", (_event, ...args) => {
     if (args.length) throw new Error("Invalid Settings close request");
@@ -318,6 +357,7 @@ export async function buildSettingsWindow(
   window.on("unmaximize", saveAfterMove);
   const closed = new AbortController();
   window.once("closed", () => {
+    finishSuggestion("cancelled");
     closed.abort();
     clearTimeout(placementTimer);
   });
@@ -466,7 +506,10 @@ export async function buildSettingsWindow(
         true,
       );
   });
+  let navigated = false;
   contents.on("did-navigate", () => {
+    if (navigated) finishSuggestion("cancelled");
+    navigated = true;
     configDocument.abort();
     if (!transition) configDocument = new AbortController();
     editsRendererReady = false;
@@ -555,6 +598,7 @@ export async function buildSettingsWindow(
         if (previous >= 0) openers.splice(previous, 1);
         openers.unshift(from);
       }
+      if (target && target !== "hosts") finishSuggestion("cancelled");
       if (target) section = target;
       await loaded;
       // A decision can have started while Settings was loading, or while waiting

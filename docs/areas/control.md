@@ -93,8 +93,8 @@ authority or replays actions. Mutation handlers retain trusted dialog wiring, ac
 ## Config-session manual boundary (#704)
 
 Config agents receive no `ControlService` grant or principal. A separate per-launch
-`ManualMcp` loopback listener registers only `manual` and directly calls the
-same authority-independent bundled reader. Every other tool name is unknown,
+`ManualMcp` loopback listener registers `manual` for the same authority-independent bundled reader
+and the [host suggestion](hosts.md) tools `suggest_host` and `host_suggestion_result`. Every other tool name is unknown,
 including explicitly named control, preview, handoff and orchestration tools.
 The listener has no workspace, repository or session dependencies and cannot
 serve `/control/v1`. The existing provider ABI uses `FOOM_CONTROL_URL` and

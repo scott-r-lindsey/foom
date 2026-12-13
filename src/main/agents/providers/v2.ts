@@ -342,11 +342,7 @@ export function v2Provider(
             const path = join(root, asset.name);
             const names = verification
               ? ["ping"]
-              : mcpTools(1, [])
-                  .map((tool) => tool.name)
-                  .filter(
-                    (name) => control?.toolNames === undefined || control.toolNames.includes(name),
-                  );
+              : (control?.toolNames ?? mcpTools(1, []).map((tool) => tool.name));
             await writeOwnedFile(path, asset.source);
             await writeOwnedFile(
               join(root, "launch.json"),
