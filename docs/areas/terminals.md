@@ -665,9 +665,12 @@ the SSH daemon.
 Only fixtures call [main enrollment](../../src/main/terminals/local-enrollment.ts)
 or bind the [inventory server](../../src/terminal-host/local-inventory.ts) to a
 private Unix socket. Enrollment requires the main-owned safeStorage cipher.
-The Node test client and server exercise a read-only profile and epoch scoped
-request. Inventory cannot acquire the app lease, start a terminal or renew
-retention. No listener or persistent credential is enabled at app startup.
+On macOS the bundled `foom-slot --check-no-acl` helper checks for extended
+ACLs on the profile, ancestors and private enrollment paths. Node and Electron
+main fixtures negotiate ECDHE-PSK with the Node server for one read-only
+request scoped to the profile and epoch. Inventory cannot acquire the app
+lease, start a terminal or renew retention. No listener or persistent
+credential is enabled at app startup.
 
 The local fixture alone opts into [Unix process-group shutdown](../contracts/local-sessions.md).
 A spontaneous leader exit starts cleanup of surviving group members even

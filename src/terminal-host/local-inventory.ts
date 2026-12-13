@@ -18,7 +18,10 @@ export function localInventoryServer(
     {
       minVersion: "TLSv1.2",
       maxVersion: "TLSv1.2",
-      ciphers: "PSK-AES256-GCM-SHA384",
+      // Electron and Node both support this ephemeral PSK suite. Pin the
+      // group and exclude static PSK and certificate-only negotiation.
+      ciphers: "ECDHE-PSK-CHACHA20-POLY1305",
+      ecdhCurve: "X25519",
       secureOptions: constants.SSL_OP_NO_TICKET | constants.SSL_OP_NO_RENEGOTIATION,
       pskCallback: (_socket, name) => (name === identity ? key : null),
       handshakeTimeout: 3000,

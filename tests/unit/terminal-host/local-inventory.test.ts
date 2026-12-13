@@ -1,3 +1,4 @@
+import "../main/terminals/local-acl-fixture";
 import { hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmod, mkdtemp, realpath, rm } from "node:fs/promises";
@@ -62,16 +63,21 @@ describe.skipIf(process.platform === "win32")("local inventory over a fixture Un
     scope = profile,
     instance: string = epoch,
     identity = "foom-inventory-v1",
+    ciphers = "ECDHE-PSK-CHACHA20-POLY1305",
   ) {
     const psk = Buffer.from(hkdfSync("sha256", key, scope, "foom-inventory-v1/" + instance, 32));
     const socket = connect({
       path,
-      ciphers: "PSK-AES256-GCM-SHA384",
+      ciphers,
       minVersion: "TLSv1.2",
       maxVersion: "TLSv1.2",
       // PSK-only cipher. There is no X.509 peer certificate.
       rejectUnauthorized: false,
       pskCallback: () => ({ identity, psk }),
+    });
+    let group: unknown;
+    socket.on("secureConnect", () => {
+      group = socket.getEphemeralKeyInfo();
     });
     let body = "";
     socket.on("data", (bytes: Buffer) => {
@@ -87,8 +93,17 @@ describe.skipIf(process.platform === "win32")("local inventory over a fixture Un
       }),
     );
     if (failure) throw failure;
+    expect(group).toMatchObject({ name: "X25519" });
     return body;
   }
+
+  test("a valid key cannot downgrade inventory to static PSK", async () => {
+    const inventory = vi.spyOn(host, "inventory");
+    await expect(
+      request(secret, profile, epoch, "foom-inventory-v1", "PSK-AES256-GCM-SHA384"),
+    ).rejects.toThrow(/handshake failure/iu);
+    expect(inventory).not.toHaveBeenCalled();
+  });
 
   test("only the enrolled key for this profile, epoch and protocol can read inventory", async () => {
     const inventory = vi.spyOn(host, "inventory");

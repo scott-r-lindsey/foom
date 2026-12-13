@@ -14,3 +14,8 @@ TEXT ioctlTrampoline<>(SB), NOSPLIT, $0-0
 	JMP libc_ioctl(SB)
 GLOBL ·ioctlAddress(SB), RODATA, $8
 DATA ·ioctlAddress(SB)/8, $ioctlTrampoline<>(SB)
+
+TEXT getattrlistTrampoline<>(SB), NOSPLIT, $0-0
+	JMP libc_getattrlist(SB)
+GLOBL ·getattrlistAddress(SB), RODATA, $8
+DATA ·getattrlistAddress(SB)/8, $getattrlistTrampoline<>(SB)
