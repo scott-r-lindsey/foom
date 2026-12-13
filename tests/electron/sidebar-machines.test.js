@@ -2,7 +2,7 @@ const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const { gzipSync } = require("node:zlib");
-const { mkdir, mkdtemp, readFile, writeFile, rename, rm } = require("node:fs/promises");
+const { mkdir, mkdtemp, readFile, realpath, writeFile, rename, rm } = require("node:fs/promises");
 const path = require("node:path");
 const { tmpdir } = require("node:os");
 const { gitSync } = require("../helpers/git.js");
@@ -184,7 +184,8 @@ wait();`,
     gitSync(["remote", "add", "origin", origin], { cwd: repo });
     await writeFile(
       path.join(profile, "worktrees.json"),
-      JSON.stringify({ version: 1, repositories: [repo], managed: [] }),
+      // Registration persists the canonical path even when macOS TMPDIR uses /var.
+      JSON.stringify({ version: 1, repositories: [await realpath(repo)], managed: [] }),
     );
     await writeFile(
       path.join(profile, "settings.json"),
