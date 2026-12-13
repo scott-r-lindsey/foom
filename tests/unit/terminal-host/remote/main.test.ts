@@ -426,24 +426,31 @@ test("SEA entry refuses startup with a fixed diagnostic on initialization failur
 test("a detached inventory fixture has independent startup and orphan deadlines", async () => {
   vi.stubGlobal("LOCAL_FIXTURE", true);
   const stop = vi.fn();
-  const daemon = vi.fn().mockResolvedValue(stop);
+  const drain = Promise.withResolvers<undefined>();
+  const terminate = vi.fn();
+  const daemon = vi.fn().mockResolvedValue({ close: stop, terminate, idle: drain.promise });
   vi.doMock("../../../../src/terminal-host/local-daemon", () => ({ localDaemon: daemon }));
   const exit = vi.spyOn(process, "exit").mockImplementation(() => {
     throw new Error("exit");
   });
   try {
-    await runHost(["node", "host", "--local-fixture"]);
-    expect(daemon).toHaveBeenCalledWith(process.execPath, expect.anything(), 4);
+    const running = runHost(["node", "host", "--local-fixture"]);
+    await vi.dynamicImportSettled();
     vi.advanceTimersByTime(5000);
+    expect(daemon).toHaveBeenCalledWith(process.execPath, expect.anything(), 4);
     expect(exit).not.toHaveBeenCalled();
-    expect(() => vi.advanceTimersByTime(55000)).toThrow("exit");
+    vi.advanceTimersByTime(55000);
+    expect(terminate).toHaveBeenCalledOnce();
+    expect(stop).not.toHaveBeenCalled();
+    expect(process.listeners("SIGTERM")).toContain(terminate);
+    drain.resolve(undefined);
+    await expect(running).rejects.toThrow("exit");
     expect(stop).toHaveBeenCalledOnce();
     expect(exit).toHaveBeenCalledWith(0);
     stop.mockImplementation(() => {
       throw new Error("replaced socket");
     });
-    const terminate = process.listeners("SIGTERM").find((fn) => !signals["SIGTERM"]?.has(fn));
-    expect(() => terminate?.("SIGTERM")).toThrow("exit");
+    await expect(runHost(["node", "host", "--local-fixture"])).rejects.toThrow("exit");
     expect(exit).toHaveBeenLastCalledWith(1);
     daemon.mockRejectedValueOnce(new Error("readiness failed"));
     await expect(runHost(["node", "host", "--local-fixture"])).rejects.toThrow("exit");

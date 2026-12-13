@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type TLSSocket } from "node:tls";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { readLocalInventory } from "../../../../src/main/terminals/local-inventory-client";
+import {
+  readLocalInventory,
+  manageLocalSessions,
+} from "../../../../src/main/terminals/local-inventory-client";
 
 describe.skipIf(process.platform === "win32")("main local inventory client", () => {
   const epoch = randomUUID();
@@ -90,6 +93,57 @@ describe.skipIf(process.platform === "win32")("main local inventory client", () 
       }) + "\n";
     expect(await request()).toEqual({ epoch, sessions: [] });
     expect(reads).toBe(1);
+  });
+
+  test("management requires capability and acknowledgement, then validates each bounded reply", async () => {
+    const psk = Buffer.from(hkdfSync("sha256", secret, profileId, "foom-local-v2/" + epoch, 32));
+    const capabilities = ["inventory"];
+    let ack = 1;
+    let reply = "";
+    let requests = 0;
+    server = createServer(
+      {
+        minVersion: "TLSv1.2",
+        maxVersion: "TLSv1.2",
+        ciphers: "ECDHE-PSK-CHACHA20-POLY1305",
+        pskCallback: () => psk,
+      },
+      (peer) => {
+        peer.on("error", () => peer.destroy());
+        peer.write(
+          JSON.stringify({ major: 2, minor: 1, build: "a".repeat(64), capabilities }) + "\n",
+        );
+        peer.once("data", (bytes: Buffer) => {
+          requests++;
+          expect(bytes).toEqual(Buffer.from([2]));
+          peer.write(Buffer.from([ack]));
+          peer.once("data", () => {
+            peer.write(reply.slice(0, 1));
+            peer.end(reply.slice(1));
+          });
+        });
+      },
+    );
+    server.listen(socket);
+    await once(server, "listening");
+    const open = () => manageLocalSessions({ socket, profileId, secret }, epoch, new Set());
+    await expect(open()).rejects.toThrow("update");
+    expect(requests).toBe(0);
+    capabilities.push("management");
+    await expect(open()).rejects.toThrow(failure);
+    ack = 2;
+    for (reply of ["[2,[]]\n", "[1,[],1]\n", "[1,[]]\n[2,[]]\n", "x".repeat(65537), "[1,[{}]]\n"]) {
+      const app = await open();
+      await expect(app.list()).rejects.toThrow("Local management unavailable");
+    }
+    reply = "[1,0]\n";
+    await expect((await open()).stop(row)).rejects.toThrow("Local management unavailable");
+    await expect((await open()).create("one", 80, 24)).rejects.toThrow(
+      "Local management unavailable",
+    );
+    await expect((await open()).close(row)).rejects.toThrow("Local management unavailable");
+    reply = "[1,[]]\n";
+    expect(await (await open()).list()).toEqual([]);
   });
 
   test("detached clients never fall back to the inventory fixture", async () => {

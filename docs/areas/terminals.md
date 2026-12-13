@@ -688,3 +688,9 @@ advisory lock with the host until startup finishes. Discovery contains only
 endpoint and ownership facts. The client checks the authenticated v2 hello
 before requesting inventory. Only a verified stale socket can be removed
 during recovery. The ordinary v1 fixture remains available independently.
+
+The detached fixture also exposes [bounded management](../contracts/local-sessions.md#detached-management-fixture)
+on a separate authenticated lease. Only the current client can create a fixed
+fixture shell, list sessions, resize, stop or close an exited terminal. Main
+validates every reply. The SEA drains owned processes before releasing its
+lock on fixture shutdown. No view or input traffic crosses this channel yet.

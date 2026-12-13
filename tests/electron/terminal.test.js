@@ -2848,6 +2848,46 @@ test("local host detached SEA holds ownership and recovers only after crash", {
       .toBe(true);
     host = await start();
     assert.notEqual(host.epoch, old.epoch);
+    const launch = await app.evaluate(
+      async (_, { modulePath, socket, profileId, key, epoch }) => {
+        const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+        const client = await load(modulePath).manageLocalSessions(
+          { socket, profileId, secret: Buffer.from(key, "hex") },
+          epoch,
+          new Set(),
+        );
+        try {
+          const session = await client.create("fixture", 80, 24);
+          await client.resize(session, 100, 40);
+          return session;
+        } finally {
+          client.disconnect();
+        }
+      },
+      {
+        modulePath: path.resolve("build/main/terminals/local-inventory-client.js"),
+        socket,
+        profileId: enrollment.profileId,
+        key: enrollment.secret.toString("hex"),
+        epoch: host.epoch,
+      },
+    );
+    assert.deepEqual((await start()).sessions, [launch]);
+    const { manageLocalSessions } = require("../../build/main/terminals/local-inventory-client.js");
+    const client = await manageLocalSessions(enrollment, host.epoch, new Set());
+    try {
+      assert.deepEqual(await client.list(), [launch]);
+      assert.equal(await client.stop(launch), true);
+      assert.equal(await client.stop(launch), false);
+      await client.close(launch);
+      assert.deepEqual(await client.list(), []);
+      const replacement = await client.create(launch.id, 80, 24);
+      assert.notEqual(replacement.generation, launch.generation);
+      await assert.rejects(client.stop(launch), /unavailable/);
+      assert.deepEqual(await client.list(), [replacement]);
+    } finally {
+      client.disconnect();
+    }
   } finally {
     if (host) {
       process.kill(host.pid, "SIGCONT");

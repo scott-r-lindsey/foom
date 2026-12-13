@@ -1,6 +1,9 @@
 import { constants, hkdfSync } from "node:crypto";
-import { connect } from "node:tls";
+import { connect, type TLSSocket } from "node:tls";
 import {
+  managementBytes,
+  managementTimeout,
+  localFrame,
   inventoryIdentity,
   detachedIdentity,
   detachedMajor,
@@ -24,7 +27,7 @@ function refuse(): never {
 export class IncompatibleHost extends Error {}
 export class RefusedSocket extends Error {}
 
-function checkHello(bytes: Buffer, blocked: ReadonlySet<string>) {
+function checkHello(bytes: Buffer, blocked: ReadonlySet<string>, manage: boolean) {
   const body = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   const value: unknown = JSON.parse(body);
   if (!record(value) || Object.keys(value).length > 8 || JSON.stringify(value) !== body) refuse();
@@ -54,7 +57,11 @@ function checkHello(bytes: Buffer, blocked: ReadonlySet<string>) {
         ? "Local host is older. Restart it."
         : "Local host is newer. Restart it.",
     );
-  if (blocked.has(build) || !capabilities.includes("inventory"))
+  if (
+    blocked.has(build) ||
+    !capabilities.includes("inventory") ||
+    (manage && !capabilities.includes("management"))
+  )
     throw new IncompatibleHost("Local host requires an update. Restart it.");
 }
 
@@ -66,11 +73,15 @@ function decode(bytes: Buffer, epoch: string) {
   const body = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   const value: unknown = JSON.parse(body);
   if (!record(value) || value["epoch"] !== epoch || Object.keys(value).length !== 2) refuse();
-  const rows: unknown = value["sessions"];
+  if (JSON.stringify(value) !== body) refuse();
+  return { epoch, sessions: validateRows(value["sessions"], epoch) };
+}
+
+function validateRows(rows: unknown, epoch: string) {
   if (!Array.isArray(rows) || rows.length > inventoryRows) refuse();
   const ids = new Set<string>();
   const generations = new Set<string>();
-  const sessions = rows.map((row: unknown): Row => {
+  return rows.map((row: unknown): Row => {
     if (!record(row) || row["epoch"] !== epoch) refuse();
     const { id, generation, code } = row;
     if (!isLocalSessionId(id) || ids.has(id) || !uuid(generation) || generations.has(generation))
@@ -82,17 +93,23 @@ function decode(bytes: Buffer, epoch: string) {
     if (typeof code !== "number" || !Number.isInteger(code) || code < 0 || code > 255) refuse();
     return { epoch, id, generation, code };
   });
-  // The v1 server emits compact JSON. Reject duplicate keys and lossy numeric spellings.
-  if (JSON.stringify(value) !== body) refuse();
-  return { epoch, sessions };
 }
 
-/** Main only. The fixture supplies the expected epoch independently of the response. */
-export async function readLocalInventory(
-  enrollment: Awaited<ReturnType<typeof localEnrollment>>,
+type Enrollment = Awaited<ReturnType<typeof localEnrollment>>;
+type Detached = { blocked: ReadonlySet<string> };
+
+function open(
+  enrollment: Enrollment,
   epoch: string,
-  detached?: { blocked: ReadonlySet<string> },
-) {
+  detached: Detached,
+  manage: true,
+): Promise<TLSSocket>;
+function open(
+  enrollment: Enrollment,
+  epoch: string,
+  detached?: Detached,
+): Promise<ReturnType<typeof decode>>;
+async function open(enrollment: Enrollment, epoch: string, detached?: Detached, manage = false) {
   const identity = detached ? detachedIdentity : inventoryIdentity;
   const { socket: path, profileId, secret } = enrollment;
   if (
@@ -120,6 +137,7 @@ export async function readLocalInventory(
     };
     const handshake = setTimeout(abort, inventoryHandshakeMs);
     const total = setTimeout(abort, inventoryTotalMs);
+    let retained = false;
     try {
       const bytes = Buffer.alloc(inventoryBytes);
       let size = 0;
@@ -153,7 +171,7 @@ export async function readLocalInventory(
             return;
           }
           let pending = detached;
-          socket.on("data", (chunk: Buffer) => {
+          const receive = (chunk: Buffer) => {
             if (pending) {
               if (size + chunk.length > helloLimit) {
                 reject(new Error("Oversized hello"));
@@ -163,13 +181,19 @@ export async function readLocalInventory(
               if (!chunk.includes(10)) return;
               try {
                 if (chunk.indexOf(10) !== chunk.length - 1) refuse();
-                checkHello(bytes.subarray(0, size - 1), pending.blocked);
+                checkHello(bytes.subarray(0, size - 1), pending.blocked, manage);
                 size = 0;
                 pending = undefined;
-                socket.write(Buffer.from([1]));
+                socket.write(Buffer.from([manage ? 2 : 1]));
               } catch (error) {
                 reject(error instanceof IncompatibleHost ? error : new Error("Invalid hello"));
               }
+              return;
+            }
+            if (manage) {
+              socket.off("data", receive);
+              if (chunk.length !== 1 || chunk[0] !== 2) reject(new Error("Invalid lease"));
+              else resolve();
               return;
             }
             if (size + chunk.length > inventoryBytes) {
@@ -177,23 +201,125 @@ export async function readLocalInventory(
               return;
             }
             size += chunk.copy(bytes, size);
-          });
+          };
+          socket.on("data", receive);
           socket.once("end", () => {
-            if (pending) reject(new Error("Missing hello"));
+            if (pending || manage) reject(new Error("Missing hello"));
             else resolve();
           });
           if (!pending) socket.write(Buffer.from([1]));
         });
       });
-      return decode(bytes.subarray(0, size), epoch);
+      if (!manage) return decode(bytes.subarray(0, size), epoch);
+      retained = true;
+      return socket;
     } finally {
       clearTimeout(handshake);
       clearTimeout(total);
-      socket.destroy();
+      if (!retained) socket.destroy();
     }
   } catch (error) {
     if (error instanceof IncompatibleHost || error instanceof RefusedSocket) throw error;
     // Never propagate socket paths, raw JSON or TLS diagnostics.
     return refuse();
   }
+}
+
+export function readLocalInventory(enrollment: Enrollment, epoch: string, detached?: Detached) {
+  return open(enrollment, epoch, detached);
+}
+
+type Launch = Omit<Row, "code">;
+
+export async function manageLocalSessions(
+  enrollment: Enrollment,
+  epoch: string,
+  blocked: ReadonlySet<string>,
+) {
+  const socket = await open(enrollment, epoch, { blocked }, true);
+  return client(socket, epoch);
+}
+
+function client(socket: TLSSocket, epoch: string) {
+  function unavailable(): never {
+    throw new Error("Local management unavailable");
+  }
+  let sequence = 0;
+  let pending: ((chunk: Buffer) => void) | undefined;
+  const abort = () => {
+    socket.destroy();
+  };
+  socket.on("data", (chunk: Buffer) => {
+    if (pending) pending(chunk);
+    else abort();
+  });
+
+  async function request<T>(args: unknown[], validate: (value: unknown) => T) {
+    if (socket.destroyed || pending) unavailable();
+    const body = Buffer.from(JSON.stringify([sequence + 1, ...args]) + "\n");
+    if (body.length > managementBytes) unavailable();
+    sequence++;
+    const timer = setTimeout(abort, managementTimeout);
+    try {
+      const value = await new Promise<unknown>((resolve, reject) => {
+        const closed = () => {
+          reject(new Error("Closed"));
+        };
+        socket.once("close", closed);
+        const bytes = Buffer.alloc(inventoryBytes);
+        let used = 0;
+        pending = (chunk) => {
+          if (used + chunk.length > bytes.length) {
+            abort();
+            return;
+          }
+          used += chunk.copy(bytes, used);
+          const end = chunk.indexOf(10);
+          if (end < 0) return;
+          try {
+            if (end !== chunk.length - 1) unavailable();
+            const frame = localFrame(bytes.subarray(0, used - 1), sequence);
+            if (frame.length !== 2) unavailable();
+            socket.off("close", closed);
+            resolve(frame[1]);
+          } catch {
+            abort();
+          }
+        };
+        socket.write(body);
+      });
+      if (value !== null) return validate(value);
+    } catch {
+      abort();
+    } finally {
+      pending = undefined;
+      clearTimeout(timer);
+    }
+    return unavailable();
+  }
+
+  const target = ({ epoch: owner, id, generation }: Launch) => {
+    if (owner !== epoch) unavailable();
+    return [id, generation];
+  };
+  const success = (value: unknown) => {
+    if (value !== true) unavailable();
+  };
+  return {
+    disconnect: abort,
+    list: () => request(["list"], (value) => validateRows(value, epoch)),
+    create: (id: string, cols: number, rows: number) =>
+      request(["create", id, null, cols, rows], (generation): Launch => {
+        if (!uuid(generation) || !isLocalSessionId(id)) unavailable();
+        return { epoch, id, generation };
+      }),
+    resize: async (launch: Launch, cols: number, rows: number) =>
+      request(["resize", ...target(launch), cols, rows], success),
+    stop: async (launch: Launch) =>
+      request(["stop", ...target(launch)], (value) => {
+        if (typeof value !== "boolean") unavailable();
+        return value;
+      }),
+    close: async (launch: Launch) => request(["close", ...target(launch)], success),
+  };
 }

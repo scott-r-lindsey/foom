@@ -1,8 +1,8 @@
 # Local session lifecycle (#861)
 
-This internal host API assumes a trusted caller. Only the fixture inventory
-transport described below may expose a read-only snapshot. All lease and
-terminal operations remain in process. There is no renderer capability. Only the detached fixture publishes discovery.
+This internal host API assumes a trusted caller. The v1 fixture exposes
+only a read-only snapshot. The detached v2 fixture also supports authenticated
+management. View and input operations remain in process. There is no renderer capability. Only the detached fixture publishes discovery.
 Terminal IDs, launch generations and host epochs identify launches. None
 authenticates an app. Private Unix modes alone allow other same-UID processes
 to connect. Even with app authentication, hostile same-UID processes that can
@@ -200,7 +200,9 @@ Both ends bound startup to five seconds from
 launch or host entry. Credentials never enter arguments, environment or
 discovery. The fixture uses umask 077 and sets the listening socket to 0600
 inside the private directory. SIGTERM, SIGINT and a 60-second orphan limit
-close this inventory-only fixture. Teardown checks both inodes before closing
+start the same retrying native drain as expiry. The fixture exits only
+after the drain reaches idle. This test limit applies even to a connected
+app and takes precedence over the ordinary 24-hour absence policy. Teardown checks both inodes before closing
 the listener and removing discovery while still holding the lock.
 
 ### Discovery and recovery
@@ -239,7 +241,7 @@ fields within the byte limit and a maximum of eight top-level keys in total.
 The following four fields remain mandatory and strictly validated.
 
 - `major` is an integer from 1 through 65535. This fixture speaks 2.
-- `minor` is an integer from 0 through 65535. The host sends 0.
+- `minor` is an integer from 0 through 65535. The host sends 1.
 - `build` is the lowercase 64-digit hexadecimal SHA-256 verified at bootstrap.
 - `capabilities` contains up to 32 unique names matching `[a-z][a-z0-9-]{0,31}`.
 
@@ -248,7 +250,48 @@ other minor versions and extra valid capability names within major 2.
 It requires `inventory` and refuses builds on the caller's security denylist.
 Older and newer majors produce distinct restart errors. Missing capability
 or disallowed builds require an update. Malformed or oversized hellos and
-transport failures give no inventory. On success the client sends the same
-one-byte request and validates the same bounded snapshot as v1. Management,
-view traffic, opt-in desktop integration and disposable-profile shutdown
-remain separate work.
+transport failures give no inventory. Read-only probes use the
+same one-byte request and bounded snapshot as v1.
+
+### Detached management fixture
+
+The [main client](../../src/main/terminals/local-inventory-client.ts) additionally
+requires the authenticated `management` capability. Instead of the inventory
+selector, it sends one byte (`0x02`) and waits for the same byte in reply.
+Only this selector takes the app lease. It retires the preceding socket.
+The authenticated channel fixes the epoch for all requests. V1 has no lease
+selector. The detached server refuses connections until bootstrap succeeds.
+
+Each subsequent frame is one compact UTF-8 JSON array followed by LF.
+Both peers require lossless parse and reserialization. Requests start with
+a consecutive integer starting at one, followed by the operation name and
+the exact positional arguments below. The response is the same integer
+and one result. A null result refuses the operation without diagnostics.
+
+| Operation | Arguments after the name | Success result |
+| --- | --- | --- |
+| `list` | none | Inventory rows under the same validation as probes |
+| `create` | ID, null, columns, rows | New UUIDv4 generation |
+| `resize` | ID, generation, columns, rows | true |
+| `stop` | ID, generation | Whether Stop signaled a running PTY |
+| `close` | ID, generation | true after releasing an exited screen |
+
+Creation uses only the fixture shell `/bin/sh -i` in `/` with a replacement
+environment, empty PATH and HOME set to `/`. Columns range from 2 through
+500 and rows from 2 through 300, integers only. Stop uses the existing
+owned-group policy. The wire accepts no PID, signal choice or executable.
+List reports exits. Inventory probes never take over the socket.
+
+The eight-connection cap and absolute five-second startup budget still
+apply. Only a successful lease extends the connection. Detached selectors
+and management requests share 64 admissions per host per fixed one-second
+window. Reconnect does not reset the counter. Only one operation can be
+in flight across leases. Requests are limited to 1,024 bytes and replies
+to 65,536 bytes including LF. Neither side queues a second request.
+Main allows ten seconds for a response. The host allows ten seconds from
+the first frame byte through execution and refuses to enqueue behind pending
+output. Framing, sequencing and budget failures close the channel. Lost
+operations have unknown outcomes and main never retries them automatically.
+
+Streaming, input, replay across main exit, opt-in desktop integration and
+disposable-profile shutdown remain separate work.

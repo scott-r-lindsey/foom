@@ -41,7 +41,7 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
   let root: string;
   let socket: string;
   let discovery: string;
-  let close: (() => void) | undefined;
+  let daemon: Awaited<ReturnType<typeof localDaemon>> | undefined;
   const bytes = randomBytes(80);
   const artifact = {
     platform: process.platform,
@@ -71,8 +71,8 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
           expect(opts).toMatchObject({ env: {}, cwd: "/", detached: true });
           const [main, host] = duplexPair({ allowHalfOpen: true });
           void localDaemon(path, host, opts.stdio[4]).then(
-            (stop) => {
-              close = stop;
+            (started) => {
+              daemon = started;
             },
             () => main.destroy(),
           );
@@ -84,9 +84,25 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
       );
   });
   afterEach(async () => {
-    close?.();
-    close = undefined;
+    daemon?.close();
+    daemon = undefined;
     await rm(root, { recursive: true, force: true });
+  });
+
+  test("termination closes admission before releasing the endpoint after idle", async () => {
+    const { epoch } = await start();
+    if (!daemon) throw new Error("Missing daemon");
+    daemon.terminate();
+    daemon.terminate();
+    await daemon.idle;
+    await expect(client.manageLocalSessions({ ...key, socket }, epoch, new Set())).rejects.toThrow(
+      "unavailable",
+    );
+    expect((await lstat(socket)).isSocket()).toBe(true);
+    daemon.close();
+    daemon = undefined;
+    await expect(lstat(socket)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(lstat(discovery)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   test("reattaches without the bundle, refuses foreign credentials and incompatible builds", async () => {
@@ -121,8 +137,8 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
     expect(await start()).toEqual(result);
     expect(mocks.lock).toHaveBeenCalledTimes(1);
     expect(mocks.spawn).toHaveBeenCalledTimes(1);
-    close?.();
-    close = undefined;
+    daemon?.close();
+    daemon = undefined;
     await expect(lstat(socket)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(lstat(discovery)).rejects.toMatchObject({ code: "ENOENT" });
   });
@@ -134,8 +150,8 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
     const record = join(root, "record");
     await link(socket, saved);
     await link(discovery, record);
-    close?.();
-    close = undefined;
+    daemon?.close();
+    daemon = undefined;
     await rename(saved, socket);
     await rename(record, discovery);
     mocks.lock.mockReturnValueOnce({ status: 1 });
@@ -235,7 +251,7 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
       await rename(path, path + ".old");
       await writeFile(path, bytes);
       try {
-        expect(() => close?.()).toThrow("Ownership changed");
+        expect(() => daemon?.close()).toThrow("Ownership changed");
         expect(await readFile(path)).toEqual(bytes);
       } finally {
         await rename(path + ".old", path);
@@ -263,8 +279,8 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
     const first = await start();
     const saved = join(root, "saved");
     await link(discovery, saved);
-    close?.();
-    close = undefined;
+    daemon?.close();
+    daemon = undefined;
     await rename(saved, discovery);
     const data = await readFile(discovery, "utf8");
     for (const bad of [
