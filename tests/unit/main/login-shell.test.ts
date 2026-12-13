@@ -182,7 +182,7 @@ async function detachedFixture(mode: DetachedFixtureMode) {
   }
 }
 
-async function foregroundFixture(mode: "login" | "probe", skipMetadata = false) {
+async function foregroundFixture(mode: "login" | "probe") {
   const { shell, options } = await fixture();
   await run("mkfifo", [join(directory, "release")], { env: options.env });
   await writeFile(join(directory, "rc"), "fixture_wait login\n");
@@ -205,7 +205,7 @@ async function foregroundFixture(mode: "login" | "probe", skipMetadata = false) 
 if [ "$1" = "--version" ] || [ "$1" = "--help" ]; then
   exec /bin/bash --noprofile --norc -ic '
     . "$HOME/guard.sh" || exit 1
-    ${skipMetadata ? "" : 'if [ "$1" = "--version" ]; then fixture_wait metadata; fi'}
+    if [ "$1" = "--version" ]; then fixture_wait metadata; fi
     echo "GitHub Copilot CLI 1.0.95. --interactive"
   ' fixture "$1"
 fi
@@ -231,7 +231,35 @@ fixture_read && echo "received PTY input" >> "$HOME/progress"
 it.skipIf(process.platform === "win32")(
   "rejects a probe that completes preparation without releasing the metadata cohort",
   async () => {
-    const { args, options } = await foregroundFixture("probe", true);
+    // Test foreground.js's barrier independently of the full PTY probe below.
+    // Share one FIFO read across the login cohort, then finish every metadata
+    // preparation without announcing a single metadata reader.
+    const { options } = await fixture();
+    await run("mkfifo", [join(directory, "release")], { env: options.env });
+    const probe = join(directory, "unreleased.cjs");
+    await writeFile(
+      probe,
+      String.raw`const { appendFileSync } = require("node:fs");
+const { open } = require("node:fs/promises");
+const fifo = open("release", "r+");
+const released = fifo.then(async (file) => {
+  try {
+    await file.read(Buffer.alloc(1));
+    return { stdout: "fixture-value" };
+  } finally {
+    await file.close();
+  }
+});
+exports.readLoginShell = async () => {
+  await fifo;
+  appendFileSync("login", process.pid + "\n");
+  return released;
+};
+exports.complete = (concurrentReads, trace) =>
+  concurrentReads("metadata", async () => ({ dispose: () => trace("disposed") }));
+`,
+    );
+    const args = nodeArgs(resolve("tests/fixtures/login-shell/foreground.js"), probe);
     const result = run(process.execPath, args, options);
     await expect(result).rejects.toHaveProperty("code", 1);
     await expect(result).rejects.toHaveProperty(
@@ -239,6 +267,9 @@ it.skipIf(process.platform === "win32")(
       expect.stringContaining("metadata finished without releasing 24 readers"),
     );
     await expect(result).rejects.toHaveProperty("stdout", expect.not.stringContaining("COMPLETE"));
+    expect(await readFile(join(directory, "progress"), "utf8")).toBe(
+      "login\nlogin released\nmetadata\n" + "disposed\n".repeat(24),
+    );
   },
 );
 
