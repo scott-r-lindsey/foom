@@ -54,7 +54,8 @@ Codex also receives a separate invocation-only `-c` override setting
 It applies only to Foom's server, including a config-session launch, and survives
 remote stdio conversion. Other servers, global configuration and sandbox settings
 are untouched. See [per-agent approval evidence](../contracts/mcp-attachment.md#tool-approval-by-bundled-agent-1202)
-for client policy limits and the documented absence of scoped Antigravity/Pi grants.
+for client policy limits and the Antigravity session test. Foom adds no approval
+arguments for Antigravity or Pi.
 Tokens never enter argv or files. Exit, early exit,
 spawn/attachment failure and shutdown dispose attachments and revoke credentials.
 Managed policy may refuse attachment in the client; no settings are weakened. The control
