@@ -40,6 +40,10 @@ const gh = {
   arch: [sudo("/usr/bin/pacman", "-S", "--noconfirm", "github-cli")],
   darwin: [["brew", "install", "gh"]],
 };
+export function isAgentInstall(recipe: HostRecipeRequest): boolean {
+  return recipe.action === "install" && recipe.tool !== "git" && recipe.tool !== "gh";
+}
+
 export function recipeRequest(value: unknown): value is HostRecipeRequest {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   return (

@@ -836,7 +836,7 @@ const validHostsState: Validator<HostInventoryState> = shape({
   preflight: either(absent, validLiveHostPreflight),
   preflightSaveFailed: either(absent, literal(true)),
   recipeSession: either(absent, (value): value is string => nonempty(value) && value.length <= 200),
-  recipeFailure: either(absent, literal("recipe-unavailable")),
+  recipeFailure: either(absent, literal("recipe-unavailable", "host-update-required")),
   hosts: array(
     shape({
       registrationId: (value): value is string =>

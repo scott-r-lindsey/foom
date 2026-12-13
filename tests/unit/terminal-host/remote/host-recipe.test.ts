@@ -90,7 +90,10 @@ async function runHostRecipe(args: readonly string[], home: string) {
     home,
   );
 }
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 beforeEach(() => {
   mock.version
     .mockReset()
@@ -190,7 +193,10 @@ test("Homebrew requires a fixed installation on login PATH, never arbitrary path
     libc: "supported",
     packageManager: "brew",
   });
+  const echo = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   expect(await runHostRecipe(["codex", "install", "darwin"], "/fixture/home")).toBe(0);
+  expect(echo).toHaveBeenCalledExactlyOnceWith("/usr/local/bin/brew install --cask codex\n");
+  expect(echo).toHaveBeenCalledBefore(mock.spawn);
   expect(mock.spawn).toHaveBeenLastCalledWith(
     "/usr/local/bin/brew",
     ["install", "--cask", "codex"],

@@ -160,6 +160,7 @@ export type RemoteResponse =
       hostRowCheck?: 1;
       codexApprovalCheck?: 1;
       agentSettings?: 1;
+      agentInstallEcho?: 1;
       humanMachines?: 1;
       /** Home cwd semantics for new machine launches; absent on older daemons. */
       machineHome?: string;

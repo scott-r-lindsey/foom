@@ -50,7 +50,7 @@ export async function installLocalAgent(id: string | undefined): Promise<number>
       } catch {
         continue;
       }
-      process.stdout.write(`${argv.join(" ")}\n`);
+      process.stdout.write(`${[command, ...argv.slice(1)].join(" ")}\n`);
       return new Promise<number>((resolve) => {
         const child = spawn(command, argv.slice(1), {
           cwd: homedir(),

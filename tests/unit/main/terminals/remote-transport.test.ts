@@ -2401,6 +2401,40 @@ test.each(
   }
 });
 
+test.each([true, false])(
+  "agent installs require command echo on compatible daemons (supported %s)",
+  async (supported) => {
+    transport.kill();
+    const recipe = {
+      tool: "codex",
+      action: "install",
+      distro: "darwin",
+      digest: "c".repeat(64),
+    } as const;
+    transport = new RemoteTransport(
+      { host: "fixture", artifact: "/artifact", human: true, recipe },
+      "0.1.0",
+    );
+    transport.postMessage(create);
+    await Promise.resolve();
+    child.header();
+    child.message({
+      type: "hello",
+      build: "b".repeat(64),
+      compatible: 2,
+      startupTheme: 1,
+      ...(supported ? { agentInstallEcho: 1 as const } : {}),
+    });
+    if (supported) {
+      expect(child.messages).toContainEqual(expect.objectContaining({ type: "open", recipe }));
+    } else {
+      expect(child.messages).not.toContainEqual(expect.objectContaining({ type: "open" }));
+      expect(transport.launchFailure).toMatchObject({ reason: "remote_artifact_mismatch" });
+      expect(child.kill).toHaveBeenCalled();
+    }
+  },
+);
+
 function bootstrapLogPath(): string {
   const argv: unknown = mock.spawn.mock.calls.at(-1)?.[1];
   if (!Array.isArray(argv)) throw new Error("Missing SSH arguments");

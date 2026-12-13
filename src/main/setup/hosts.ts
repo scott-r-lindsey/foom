@@ -1650,6 +1650,18 @@ export class Hosts {
     )
       return Promise.reject(new Error("Invalid host action"));
     return this.performAction(input, confirm, launchRecipe, trustSignal, confirmHostKey)
+      .catch((error: unknown) => {
+        if (
+          input.action === "recipe" &&
+          input.operation === "install" &&
+          input.tool !== "git" &&
+          input.tool !== "gh" &&
+          error instanceof LaunchFailure &&
+          error.reason === "remote_artifact_mismatch"
+        )
+          return { ...this.state(), recipeFailure: "host-update-required" as const };
+        throw error;
+      })
       .finally(() => {
         if (!["progress", "cancel-trust"].includes(input.action))
           viewChanges.publish("hosts", "agents");

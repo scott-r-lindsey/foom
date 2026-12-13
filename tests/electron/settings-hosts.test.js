@@ -360,7 +360,7 @@ process.stdin.on('data', bytes => {
   }
   assert.equal('id' in message,false); appendFileSync(${JSON.stringify(calls)},JSON.stringify({host,message})+'\\n');
   if(message.type==='hello' && current.transportFailure) { if(current.transportFailure==='protocol') process.stdout.write(Buffer.from([0,0,0,1,255])); else process.exit(1); continue; }
-  if(message.type==='hello') { const settings=JSON.parse(require('node:fs').readFileSync(${JSON.stringify(scenario)},'utf8')); send({type:'hello',hostCheckConnection:settings.oldCheckConnection?undefined:1,agentSettings:1,codexApprovalCheck:1,...(settings.compatibleBuild?{build:'b'.repeat(64),compatible:2,startupTheme:1,hostFacts:1,hostPreflight:1,hostRowCheck:1}:{build:host==='version-cloud'?'b'.repeat(64):${JSON.stringify(manifest.sha256)}})}); continue; }
+  if(message.type==='hello') { const settings=JSON.parse(require('node:fs').readFileSync(${JSON.stringify(scenario)},'utf8')); send({type:'hello',hostCheckConnection:settings.oldCheckConnection?undefined:1,agentSettings:1,agentInstallEcho:settings.oldInstaller?undefined:1,codexApprovalCheck:1,...(settings.compatibleBuild?{build:'b'.repeat(64),compatible:2,startupTheme:1,hostFacts:1,hostPreflight:1,hostRowCheck:1}:{build:host==='version-cloud'?'b'.repeat(64):${JSON.stringify(manifest.sha256)}})}); continue; }
   if(message.type==='inventory') {send({type:'inventory-result',own:[],foreign:[]}); continue;}
   assert.equal(message.type,'manage');
   const scenario=require('node:fs').readFileSync(${JSON.stringify(scenario)},'utf8'); const settings=JSON.parse(scenario);
@@ -2600,6 +2600,20 @@ test("Hosts merges recipe rows with two Hosts windows already open", {
       { kind: "tool", tool: "git" },
     ],
   );
+});
+
+test("Hosts Attempt install requires an update for a compatible daemon without command echo", {
+  skip: process.platform === "win32",
+  timeout: deadline(60000),
+}, async (context) => {
+  const { page, card, recipeCalls, updateScenario } = await hostsFixture(context);
+  await updateScenario({ oldInstaller: true, compatibleBuild: true });
+  await card.getByRole("button", { name: "Attempt install codex", exact: true }).click();
+  await expect(
+    page.getByText("Update the host before installing agents.", { exact: true }),
+  ).toBeVisible();
+  await expect(card.getByRole("region", { name: "Install terminal" })).toHaveCount(0);
+  assert.equal(await readFile(recipeCalls, "utf8"), "");
 });
 
 test("Hosts Attempt install follows agent discovery across failed and successful fixture installs", {

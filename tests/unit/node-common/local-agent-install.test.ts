@@ -35,6 +35,7 @@ function machine(value: string) {
   Object.defineProperty(process, "platform", { value });
 }
 afterEach(() => {
+  vi.restoreAllMocks();
   machine(platform);
   vi.unstubAllEnvs();
 });
@@ -94,8 +95,11 @@ test("a helper with missing account variables reconstructs a complete installer 
 });
 test("macOS prefers an existing Homebrew recipe only on the login PATH", async () => {
   machine("darwin");
+  const echo = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   vi.stubEnv("PATH", "/fixture:/usr/local/bin");
   expect(await installLocalAgent("codex")).toBe(0);
+  expect(echo).toHaveBeenCalledExactlyOnceWith("/usr/local/bin/brew install --cask codex\n");
+  expect(echo).toHaveBeenCalledBefore(mocks.spawn);
   expect(mocks.spawn).toHaveBeenCalledWith(
     "/usr/local/bin/brew",
     ["install", "--cask", "codex"],

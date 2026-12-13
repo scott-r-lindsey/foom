@@ -5,6 +5,7 @@ import { HostTerminal } from "./host-terminal";
 import { HostSetupDialog } from "./host-setup-dialog";
 import {
   hostDisplayName,
+  recipeFailureMessage,
   completedHostCheck,
   hostKeyUntrusted,
   hostNicknameError,
@@ -1360,9 +1361,9 @@ export function HostsSettings({
         );
       }
       if (next.recipeFailure) {
-        if (install)
-          reportInstallFailure(install.host, install.tool, "Recipe unavailable for this host");
-        else setError("Recipe unavailable for this host");
+        const message = recipeFailureMessage(next.recipeFailure);
+        if (install) reportInstallFailure(install.host, install.tool, message);
+        else setError(message);
       } else if (install && !next.recipeSession && source.views) {
         // A stale Install can succeed without a terminal. Wait for its saved row as well.
         const saved = await api?.({ action: "list" });

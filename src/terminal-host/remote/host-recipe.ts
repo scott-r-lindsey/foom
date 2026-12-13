@@ -10,6 +10,7 @@ import { posix } from "node:path";
 import { bundledAgentData } from "../../shared/bundled-agent-data";
 import { parseAgentManifest } from "../../shared/agent-plugin-parser";
 import {
+  isAgentInstall,
   platformScript,
   recipeDigestInput,
   recipeRequest,
@@ -113,6 +114,7 @@ export async function runHostRecipe(argv: readonly string[], home = homedir()): 
       }
       if (!expiring) argv.splice(argv.indexOf("--expiring"), 1);
     }
+    if (isAgentInstall(request)) process.stdout.write(`${[command, ...argv.slice(1)].join(" ")}\n`);
     const code = await new Promise<number>((resolve) => {
       const child = spawn(command, argv.slice(1), {
         cwd: home,

@@ -5,6 +5,7 @@ import type { DataViews, DataViewApi } from "../../../../src/shared/data-views";
 import { useState } from "react";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { viewStream } from "../../../fixtures/view-stream";
 import { renderWithErrors as render } from "../../../fixtures/render-with-errors";
 import { AgentsScopes } from "../../../../src/renderer/preflight/agents-scopes";
 import type { HostRow, HostsAction, HostsState } from "../../../../src/shared/registered-hosts.d";
@@ -366,6 +367,10 @@ test("reports failed reads and actions without discarding cached cards; pending 
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
   await screen.findByText("Recipe unavailable for this host");
   expect(screen.getByRole("region", { name: "Codex" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  f.api.mockResolvedValueOnce({ hosts: [], locations: [], recipeFailure: "host-update-required" });
+  fireEvent.click(screen.getByRole("button", { name: "Attempt install" }));
+  await screen.findByText("Update the host before installing agents.");
 });
 test("removed scope and list/config failures remain reviewable", async () => {
   const f = fixture("host:removed");
@@ -595,6 +600,111 @@ test.each([false, true])(
     await screen.findByRole("button", { name: "Finish install install-one" });
   },
 );
+
+function trackedRecipe(f: ReturnType<typeof fixture>, recipe: HostTerminalAction) {
+  f.source.installs = {
+    sessions: () => new Map([["worker", "tracked"]]),
+    hostActions: () => new Map([["tracked", recipe]]),
+    hasSessions: () => true,
+    running: () => Promise.resolve(true),
+    close: () => Promise.resolve(),
+    dispose: () => {},
+  };
+  let notify: (exit: { exited: boolean; code?: number }) => void = () => {};
+  f.source.hostTerminal = {
+    createView: () => {
+      throw new Error("Mocked terminal");
+    },
+    observe: (id, listener) => {
+      expect(id).toBe("tracked");
+      notify = listener;
+      return () => {
+        notify = () => {};
+      };
+    },
+  };
+  return () => {
+    notify({ exited: true, code: 0 });
+  };
+}
+
+test("disabling the agent during sign-in still releases its machine on exit", async () => {
+  const f = fixture("host:worker");
+  const exit = trackedRecipe(f, {
+    action: "recipe",
+    host: "worker",
+    tool: "codex",
+    operation: "sign-in",
+  });
+  render(<f.View />);
+  await screen.findByText("Finish install tracked");
+  fireEvent.click(screen.getByRole("tab", { name: "Global" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Enable Codex" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Machines" }));
+  expect(screen.queryByText("Finish install tracked")).toBeNull();
+  const attempt = await screen.findByRole("button", { name: "Attempt install" });
+  expect(attempt).toHaveProperty("disabled", true);
+  act(exit);
+  await waitFor(() => {
+    expect(attempt).toHaveProperty("disabled", false);
+  });
+});
+
+test("a successful install waits for the matching machine publication after acknowledgement", async () => {
+  const f = fixture("host:worker");
+  const live = viewStream();
+  f.source.views = live.api;
+  live.data.hosts = { hosts: f.rows, locations: [], viewRevision: 1 };
+  live.data.agents = { ...report(), machine: live.data.hosts };
+  const row = f.rows[0];
+  if (!row?.result?.ok) throw new Error("Missing host fixture");
+  const installed = {
+    ...row,
+    result: {
+      ...row.result,
+      facts: {
+        ...row.result.facts,
+        agents: row.result.facts.agents.map((a) =>
+          a.id === "pi" ? { ...a, state: "ready" as const } : a,
+        ),
+      },
+    },
+  };
+  const updated = { hosts: [installed], locations: [], viewRevision: 3 };
+  f.api.mockResolvedValue(updated);
+  const exit = trackedRecipe(f, {
+    action: "recipe",
+    host: "worker",
+    tool: "pi",
+    operation: "install",
+  });
+  render(<f.View />);
+  const button = await screen.findByRole("button", { name: "Attempt install" });
+  await screen.findByText("Installing…");
+  const finish = screen.getByText("Finish install tracked");
+  act(() => {
+    exit();
+    fireEvent.click(finish);
+  });
+  await screen.findByText("Checking…");
+  expect(f.api).toHaveBeenCalledExactlyOnceWith({ action: "list" });
+  live.data.hosts = updated;
+  live.data.agents = { ...report(), machine: { hosts: f.rows, locations: [], viewRevision: 2 } };
+  act(() => {
+    live.push("hosts");
+    live.push("agents");
+  });
+  expect(button).toHaveProperty("disabled", true);
+  expect(screen.queryByText("Install failed")).toBeNull();
+  live.data.agents = { ...report(), machine: updated };
+  act(() => {
+    live.push("agents");
+  });
+  await waitFor(() => {
+    expect(screen.queryByText("Attempt install")).toBeNull();
+  });
+  expect(screen.queryByText("Install failed")).toBeNull();
+});
 
 test("permission labels use the same element and class as machine card labels", async () => {
   const f = fixture();

@@ -474,6 +474,17 @@ any fixed environment assignments and the private staged path, before executing
 it. The display text is never evaluated as shell source. No command, argument or
 URL comes from a checkout, renderer or host response.
 
+For Homebrew the terminal shows the resolved executable and cask arguments.
+The desktop requires `agentInstallEcho: 1` in the daemon hello before opening
+an agent install. An older compatible daemon runs its own helper, so matching
+recipe digests alone cannot guarantee echo. Settings asks the user to update
+the host if that capability is missing.
+
+Agents → Machines tracks completion by terminal session even when an agent is
+disabled and its sign-in card disappears. After an install exits, the row stays
+busy until the machine observation reaches the host revision acknowledged by
+the refresh.
+
 Prompts stay in that terminal. There is no background install, automatic retry,
 chaining to another installer, prerequisite setup or language-runtime management.
 On exit, discovery rechecks the agent. Finding it passes even after a nonzero

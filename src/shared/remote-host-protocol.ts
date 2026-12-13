@@ -49,6 +49,7 @@ function hello(value: object): boolean {
     (!("terminalCursor" in value) || value.terminalCursor === 1) &&
     (!("validationSlots" in value) || value.validationSlots === 1) &&
     (!("originTrust" in value) || value.originTrust === 1) &&
+    (!("agentInstallEcho" in value) || value.agentInstallEcho === 1) &&
     (!("agentSettings" in value) || value.agentSettings === 1) &&
     (!("codexApprovalCheck" in value) || value.codexApprovalCheck === 1) &&
     (!("hostRowCheck" in value) || value.hostRowCheck === 1) &&
