@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath } from "node:fs/promises";
@@ -10,10 +12,24 @@ function refuse(): never {
   throw new Error("Local host enrollment unavailable");
 }
 
+async function checkACL(paths: string[]) {
+  if (process.platform !== "darwin") return;
+  const helper = join(__dirname, "../../console/foom-slot").replace(
+    "/app.asar/",
+    "/app.asar.unpacked/",
+  );
+  await promisify(execFile)(helper, ["--check-acl", ...paths], {
+    env: {},
+    timeout: 3000,
+    maxBuffer: 1024,
+  });
+}
+
 // Require the selected canonical profile. Only root and the current user may
 // control ancestors, except for sticky temporary roots owned by either.
 async function checkProfile(profile: string) {
   if ((await realpath(profile)) !== profile) refuse();
+  const paths = [];
   for (let path = profile; ; path = dirname(path)) {
     const info = await lstat(path);
     if (
@@ -22,8 +38,10 @@ async function checkProfile(profile: string) {
     )
       refuse();
     if (info.mode & 0o022 && (path === profile || !(info.mode & 0o1000))) refuse();
-    if (dirname(path) === path) return;
+    paths.push(path);
+    if (dirname(path) === path) break;
   }
+  await checkACL(paths);
 }
 
 async function load(path: string) {
@@ -68,6 +86,7 @@ async function enroll(profile: string, cipher: SecretCipher, directory: string) 
   const info = await lstat(directory);
   if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o7777) !== 0o700)
     refuse();
+  await checkACL([directory]);
   const prefix = JSON.stringify(["foom-local-v1", profile]);
   if (created) {
     const plaintext = prefix + randomBytes(16).toString("hex") + randomBytes(32).toString("hex");
@@ -87,6 +106,7 @@ async function enroll(profile: string, cipher: SecretCipher, directory: string) 
       await file.close();
     }
   }
+  await checkACL([path]);
   const value = cipher.decrypt(await load(path));
   const identity = value.slice(prefix.length);
   if (!value.startsWith(prefix) || !/^[a-f0-9]{96}$/u.test(identity)) refuse();

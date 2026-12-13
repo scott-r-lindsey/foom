@@ -2646,3 +2646,132 @@ test("local host enrollment uses native safeStorage or refuses persistence", {
   );
   assert.equal(result, true);
 });
+
+test("local host inventory negotiates ephemeral PSK from Electron main", {
+  skip: process.platform === "win32",
+  timeout: deadline(45_000),
+}, async (context) => {
+  const { randomBytes, randomUUID } = require("node:crypto");
+  const { once } = require("node:events");
+  const { chmod } = require("node:fs/promises");
+  const { localInventoryServer } = require("../../build/terminal-host/local-inventory.js");
+  const root = await mkdtemp(path.join(tmpdir(), "i"));
+  removeAfterApps(context, root);
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const socket = path.join(root, "h.sock");
+  const epoch = randomUUID();
+  const profile = randomBytes(16).toString("hex");
+  const secret = randomBytes(32);
+  let reads = 0;
+  const server = localInventoryServer(
+    {
+      epoch,
+      inventory() {
+        reads++;
+        return [];
+      },
+    },
+    profile,
+    secret,
+  );
+  server.listen(socket);
+  try {
+    await once(server, "listening");
+    await chmod(socket, 0o600);
+    const result = await app.evaluate(
+      async (_, { socket, epoch, profile, key }) => {
+        const { connect } = process.getBuiltinModule("node:tls");
+        const { hkdfSync } = process.getBuiltinModule("node:crypto");
+        const identity = "foom-inventory-v1";
+        const psk = Buffer.from(
+          hkdfSync("sha256", Buffer.from(key, "hex"), profile, identity + "/" + epoch, 32),
+        );
+        const client = connect({
+          path: socket,
+          minVersion: "TLSv1.2",
+          maxVersion: "TLSv1.2",
+          ciphers: "ECDHE-PSK-CHACHA20-POLY1305",
+          rejectUnauthorized: false,
+          pskCallback: () => ({ identity, psk }),
+        });
+        await process.getBuiltinModule("node:events").once(client, "secureConnect");
+        const group = client.getEphemeralKeyInfo()?.name;
+        const cipher = client.getCipher().name;
+        client.write(Buffer.from([1]));
+        let body = "";
+        for await (const chunk of client) body += chunk.toString();
+        return { group, cipher, body };
+      },
+      { socket, epoch, profile, key: secret.toString("hex") },
+    );
+    assert.deepEqual(result, {
+      group: "X25519",
+      cipher: "ECDHE-PSK-CHACHA20-POLY1305",
+      body: JSON.stringify({ epoch, sessions: [] }),
+    });
+    assert.equal(reads, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("local host accepts deny-only macOS ACLs and rejects grants before enrollment", {
+  skip: process.platform !== "darwin",
+  timeout: deadline(45_000),
+}, async (context) => {
+  const { execFileSync } = require("node:child_process");
+  const { mkdir, readdir, realpath } = require("node:fs/promises");
+  // The runner's TMPDIR under /var/folders can exceed the socket budget.
+  const root = await mkdtemp("/private/tmp/foom-acl-");
+  removeAfterApps(context, root);
+  await mkdir(path.join(root, "p"), { mode: 0o700 });
+  const profile = await realpath(path.join(root, "p"));
+  const socketBytes = Buffer.byteLength(path.join(profile, "local-host", "h.sock"));
+  assert.ok(socketBytes <= 100, `ACL fixture socket needs ${socketBytes} bytes`);
+
+  const app = await launchApp(context, { fixture: "empty-board" });
+  // Keep the fake vault in main across enrollment and reopen.
+  const handle = await app.evaluateHandle(
+    (_, { modulePath, profile }) => {
+      const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+      const { localEnrollment } = load(modulePath);
+      let value;
+      const cipher = {
+        supported: () => true,
+        available: () => true,
+        encrypt(text) {
+          value = text;
+          return Buffer.from("fixture");
+        },
+        decrypt: () => value,
+      };
+      return async () => {
+        try {
+          await localEnrollment(profile, cipher);
+          return true;
+        } catch (error) {
+          return error.message;
+        }
+      };
+    },
+    { modulePath: path.resolve("build/main/terminals/local-enrollment.js"), profile },
+  );
+  const enroll = () => handle.evaluate((run) => run());
+  for (const target of [profile, root]) {
+    execFileSync("/bin/chmod", ["+a", "everyone allow list", target]);
+    try {
+      assert.equal(await enroll(), "Local host enrollment unavailable");
+      assert.deepEqual(await readdir(profile), []);
+    } finally {
+      execFileSync("/bin/chmod", ["-N", target]);
+    }
+  }
+  execFileSync("/bin/chmod", ["+a", "everyone deny delete", root]);
+  try {
+    assert.equal(await enroll(), true);
+  } finally {
+    execFileSync("/bin/chmod", ["-N", root]);
+  }
+  assert.equal(await enroll(), true);
+  await handle.dispose();
+});

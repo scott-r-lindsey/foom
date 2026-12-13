@@ -77,15 +77,26 @@ After profile selection and single-instance admission, enrollment takes a
 canonical Mac or Linux profile path. It rejects a socket path over 100 UTF-8
 bytes, symlinks and profiles owned by another user. Ancestors must belong to
 this user or root. Enrollment rejects group or other write bits on the profile
-and its ancestors, except on sticky ancestors. This can reject a group-writable
-home directory created with umask `002`. Revisit that compatibility issue before
-rollout.
+and its ancestors, except on sticky ancestors. A non-sticky group-writable
+home (for example, mode 0775 with umask `002`) remains ineligible. Group
+membership can change and matching the user's primary GID does not prove
+exclusive control. Another member could replace a child directory. On a
+sticky ancestor only its owner, the child owner or root can replace that
+entry, and the ownership checks restrict those owners to this user and root.
+The profile itself never gets this exception.
 
-**Known macOS limitation.** The mode-bit checks in `checkProfile` do not
-inspect extended access control lists (ACLs). An ACL on the profile or an
-ancestor can grant another user `add_subdirectory` or `delete_child` even
-when the mode bits pass. Production enrollment must refuse paths with
-extended ACLs.
+On macOS the bundled helper checks the profile and every ancestor through
+`/` before creation, then checks the private directory and identity file
+before use. It requests `ATTR_CMN_EXTENDED_SECURITY` with Darwin
+[`getattrlist`](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/vfs/vfs_attrlist.c),
+without following the final link. It reads the reported size first and then
+the complete [`kauth_filesec`](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/kauth.h)
+when present. Both reads request the full size. The helper checks the
+attribute offset and lengths, magic, entry count (at most 128) and each
+entry kind. Missing ACLs and deny-only ACLs pass. For example, the standard
+`everyone deny delete` entry on a home directory only removes access.
+Any permit or unknown kind, malformed or truncated data, size change,
+oversized result or inspection failure prevents enrollment.
 
 Only exclusive creation of the 0700 `local-host` directory
 permits generating a random 128-bit profile ID and 256-bit management key.
@@ -99,24 +110,29 @@ are separate observations and do not defend against hostile same-UID races.
 
 The Node fixture binds the server to `<profile>/local-host/h.sock` and
 cleans up the socket. During bind, the 0700 `local-host` directory restricts
-access to the socket path, subject to the ACL limitation above. The fixture
-sets the socket mode to 0600 only after the server emits `listening`.
+access to the socket path. The fixture sets the socket mode to 0600 only
+after the server emits `listening`.
 
-Both sides already know the host epoch. TLS 1.2 with only `PSK-AES256-GCM-SHA384`
+Both sides already know the host epoch. TLS 1.2 with only `ECDHE-PSK-CHACHA20-POLY1305`
 uses identity `foom-inventory-v1`. HKDF-SHA256 derives a 32-byte PSK from
 the management key, with the lowercase hexadecimal profile ID as UTF-8 salt
 and `foom-inventory-v1/<epoch>` as UTF-8 info. TLS authenticates both peers
 with fresh handshake randoms and provides directional record keys. Tickets
-and renegotiation are disabled. This static PSK suite lacks forward secrecy and
-is limited to fixture inventory. Before any management or terminal traffic
-uses the socket, [phase A](../spikes/846-local-foom-host.md#socket-authentication-and-same-uid-boundary-question-6)
-requires forward secrecy and verified Electron client support.
+and renegotiation are disabled. The server pins X25519. Node and Electron main
+verify the negotiated ephemeral group in fixtures. Electron 44.9.3 did not
+invoke the external PSK callback for TLS 1.3 on Linux, so the fixture pins
+the common TLS 1.2 AEAD suite with ephemeral key exchange for
+[forward secrecy](https://www.rfc-editor.org/rfc/rfc9325.html#section-4).
+Static PSK has no fallback path, even with a valid key.
 
-A successful handshake requests one UTF-8 JSON object with `epoch` and
-`sessions` followed by EOF. Each row contains only epoch, ID, generation and
-optional exit code. The server accepts no application commands. It caps
-connections at eight, handshake time at three seconds, total connection time
-at five seconds, and output at 96 rows and 64 KiB. An empty response means
-failure. Probes cannot replace an app or renew absence. Closing or overdue
-hosts refuse inventory. Production socket ownership, discovery, bootstrap,
+After the handshake the client sends one byte (`0x01`) to request inventory.
+The server waits for this byte before reading session state. An immediate
+renegotiation attempt fails before that read. The response is one UTF-8 JSON
+object with `epoch` and `sessions` followed by EOF. Each row contains only
+epoch, ID, generation and optional exit code. The server accepts no other
+requests. It caps connections at eight, handshake time at three seconds,
+total connection time at five seconds, and output at 96 rows and 64 KiB.
+An empty response means failure. Probes cannot replace an app or renew
+absence. Closing or overdue hosts refuse inventory. Production socket
+ownership, discovery, bootstrap,
 advisory locking, recovery and a validated desktop client remain open.

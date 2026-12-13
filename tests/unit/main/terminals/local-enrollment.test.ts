@@ -1,3 +1,4 @@
+import { acl } from "./local-acl-fixture";
 import { randomBytes } from "node:crypto";
 import {
   chmod,
@@ -13,7 +14,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { localEnrollment } from "../../../../src/main/terminals/local-enrollment";
 import { safeStorageCipher } from "../../../../src/main/setup/environment";
@@ -47,6 +48,7 @@ describe.skipIf(process.platform === "win32")("local profile enrollment", () => 
   });
   afterEach(async () => {
     vi.restoreAllMocks();
+    acl.denied.clear();
     vault.clear();
     for (const path of roots.splice(0)) await rm(path, { recursive: true, force: true });
   });
@@ -126,6 +128,41 @@ describe.skipIf(process.platform === "win32")("local profile enrollment", () => 
     vi.spyOn(process, "getuid").mockReturnValue(-1);
     await expect(localEnrollment(profile, cipher)).rejects.toThrow("unavailable");
     expect(vault.size).toBe(0);
+  });
+
+  test("macOS checks the entire profile chain before creation and private files on reopen", async () => {
+    const platform = process.platform;
+    try {
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      for (let path = profile; ; path = dirname(path)) {
+        acl.denied.add(path);
+        await expect(localEnrollment(profile, cipher)).rejects.toThrow(
+          /^Local host enrollment unavailable$/u,
+        );
+        await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+        acl.denied.clear();
+        if (dirname(path) === path) break;
+      }
+      const first = await localEnrollment(profile, cipher);
+      for (const path of [directory, file]) {
+        acl.denied.add(path);
+        await expect(localEnrollment(profile, cipher)).rejects.toThrow("unavailable");
+        acl.denied.clear();
+      }
+      expect(await localEnrollment(profile, cipher)).toEqual(first);
+    } finally {
+      Object.defineProperty(process, "platform", { value: platform });
+    }
+  });
+
+  test("group write requires a sticky ancestor and is never allowed on the profile", async () => {
+    const child = join(profile, "p");
+    await mkdir(child, { mode: 0o700 });
+    await chmod(profile, 0o775);
+    await expect(localEnrollment(child, cipher)).rejects.toThrow("unavailable");
+    await chmod(profile, 0o1775);
+    await expect(localEnrollment(profile, cipher)).rejects.toThrow("unavailable");
+    await expect(localEnrollment(child, cipher)).resolves.toHaveProperty("profileId");
   });
 
   test("refuses linked, public or incomplete host directories", async () => {
