@@ -1754,6 +1754,30 @@ test("host bridge validates every nested fact and strips undeclared host data", 
   }
 });
 
+test("restart, config launch and pasted resume project bounded terminal IDs", async () => {
+  const api = await bridge();
+  const resume = {
+    kind: "resume-id",
+    checkout: { repository: "/repo", worktree: "/repo" },
+    agent: "claude",
+    id: "external",
+  } as const;
+  for (const command of [
+    { kind: "restart", id: "old" },
+    { kind: "config-launch", run: "shell" },
+    resume,
+  ] as const) {
+    mock.invoke.mockResolvedValue({ terminalId: "created", extra: "private" });
+    await expect(api.sidebarCommand(command)).resolves.toEqual({ terminalId: "created" });
+    mock.invoke.mockResolvedValue({ terminalId: "" });
+    await expect(api.sidebarCommand(command)).rejects.toThrow(
+      "Invalid workspace:sidebar-command response",
+    );
+  }
+  mock.invoke.mockResolvedValue(undefined);
+  await expect(api.sidebarCommand(resume)).resolves.toBeUndefined();
+});
+
 test("home-shell returns only its validated request-specific terminal ID", async () => {
   const api = await bridge();
   mock.invoke.mockResolvedValue({ terminalId: "home-one", extra: "private" });

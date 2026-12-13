@@ -10,7 +10,9 @@ test("config sessions run in the config folder with the bundled CLI", async () =
   const workspace = new Workspace(deps);
   workspace.configure({ hooks: true, agents: ENABLED_AGENTS });
   const no = () => Promise.resolve(false);
-  await workspace.sidebarCommand({ kind: "config-launch", run: "shell" }, no);
+  await expect(
+    workspace.sidebarCommand({ kind: "config-launch", run: "shell" }, no),
+  ).resolves.toEqual({ terminalId: "t1" });
   expect(create).toHaveBeenCalledWith(
     expect.objectContaining({
       cwd: "/home/.foom/config",
@@ -29,7 +31,10 @@ test("config sessions run in the config folder with the bundled CLI", async () =
     worktree: "/home/.foom/config",
   });
   await workspace.exited("t1", 0);
-  await workspace.sidebarCommand({ kind: "restart", id: "t1" }, no);
+  create.mockResolvedValueOnce("t2");
+  await expect(workspace.sidebarCommand({ kind: "restart", id: "t1" }, no)).resolves.toEqual({
+    terminalId: "t2",
+  });
   expect(create).toHaveBeenCalledTimes(2);
   await workspace.dispose();
 });

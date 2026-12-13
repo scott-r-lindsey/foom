@@ -250,7 +250,7 @@ test("concurrent pasted resumes focus one live conversation, including from anot
   deps.reveal = vi.fn();
   const workspace = new Workspace(deps);
   workspace.configure({ hooks: true, agents: ENABLED_AGENTS });
-  await Promise.all([
+  const results = await Promise.all([
     workspace.sidebarCommand(pastedResume, () => Promise.resolve(true)),
     workspace.sidebarCommand(
       { ...pastedResume, checkout: { repository: repo.path, worktree: "/other" } },
@@ -258,6 +258,7 @@ test("concurrent pasted resumes focus one live conversation, including from anot
     ),
   ]);
   expect(agents.launch).toHaveBeenCalledOnce();
+  expect(results).toEqual([{ terminalId: "t1" }, { terminalId: "t1" }]);
   expect(deps.reveal).toHaveBeenCalledWith("t1");
   await workspace.dispose();
 });

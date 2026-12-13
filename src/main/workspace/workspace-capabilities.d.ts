@@ -53,7 +53,7 @@ export interface WorktreeLaunchContext {
   readonly queues: Map<string, Promise<void>>;
   readonly refresh: () => void;
   readonly replacementVersion: WorkspaceMethods["replacementVersion"];
-  readonly resumeStarts: Map<string, Promise<void>>;
+  readonly resumeStarts: Map<string, Promise<string | undefined>>;
   readonly scanAgents: WorkspaceMethods["scanAgents"];
   readonly sessions: Pick<SessionOwner, "rememberRemote">;
   readonly shellEnvironment: WorkspaceMethods["shellEnvironment"];

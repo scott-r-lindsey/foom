@@ -710,7 +710,6 @@ function BoardContents({
         .finally(presented);
       return presentation;
     }
-    const before = new Set(source.getSnapshot().map((row) => row.id));
     const original =
       value.kind === "restart"
         ? leaves(layoutRef.current.tree).find((tile) => sessionId(tile) === value.id)
@@ -721,7 +720,7 @@ function BoardContents({
         ? { tile: original.id, session: sessionId(original) ?? "" }
         : undefined;
     return (source.sidebarCommand?.(value) ?? Promise.resolve())
-      .then(() => {
+      .then((result) => {
         if (value.kind === "resume" || value.kind === "new-conversation") {
           const resumed = source.getSnapshot().find((row) => row.id === value.id && !row.exited);
           if (resumed) open(resumed, true);
@@ -731,9 +730,8 @@ function BoardContents({
           value.kind === "restart" ||
           value.kind === "config-launch"
         ) {
-          const created = source
-            .getSnapshot()
-            .find((row) => !before.has(row.id) && (value.kind !== "config-launch" || row.config));
+          const created =
+            result && source.getSnapshot().find((row) => row.id === result.terminalId);
           if (created) {
             open(created, false, destination);
             const name = value.kind === "restart" ? preferences.names[value.id] : undefined;

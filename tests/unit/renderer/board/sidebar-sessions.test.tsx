@@ -303,7 +303,7 @@ test("restarting a renamed shell preserves its name and presents the replacement
   fireEvent.keyDown(view.getByLabelText("Session name"), { key: "Enter" });
   view.command.mockImplementationOnce(() => {
     view.base.update("a", { id: "replacement", exited: false, state: "working" });
-    return Promise.resolve();
+    return Promise.resolve({ terminalId: "replacement" });
   });
   fireEvent.click(view.getByRole("button", { name: "Actions for Tests in feature" }));
   await act(async () => {
@@ -839,7 +839,7 @@ test.each([false, true])(
     fireEvent.keyDown(view.getByLabelText("Session name"), { key: "Enter" });
     if (initiallyCollapsed)
       fireEvent.click(view.getByRole("button", { name: "Collapse Main checkout" }));
-    const pending = Promise.withResolvers<undefined>();
+    const pending = Promise.withResolvers<{ terminalId: string }>();
     view.command.mockImplementationOnce(() => pending.promise);
     fireEvent.click(view.getByRole("button", { name: "Actions for Tests in feature" }));
     fireEvent.click(view.getByRole("menuitem", { name: "Restart shell" }));
@@ -855,7 +855,7 @@ test.each([false, true])(
     expect(saved()?.["home"]).toBe(false);
     await act(async () => {
       view.base.update("a", { id: "replacement", exited: false, state: "working" });
-      pending.resolve(undefined);
+      pending.resolve({ terminalId: "replacement" });
       await pending.promise;
     });
     expect(saved()?.["worktree:/foom"]).toBe(initiallyCollapsed);

@@ -116,7 +116,7 @@ export class WorkspaceContext {
   codeFolder: string | null = null;
   private dispatcher: ControlRuntime["dispatcher"];
   defaultArguments = EMPTY_AGENT_ARGUMENTS;
-  readonly resumeStarts = new Map<string, Promise<void>>();
+  readonly resumeStarts = new Map<string, Promise<string | undefined>>();
   private localOnlyChange = false;
   readonly busySessions = new Set<string>();
   readonly busyWorktrees = new Set<string>();

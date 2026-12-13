@@ -223,6 +223,7 @@ test("launch, close and worktree actions refresh their inventories", async () =>
   expect(await source.worktrees?.remove("a")).toBe(false);
   expect(await source.worktrees?.remove("a")).toBe(true);
   mock.workspace.mockResolvedValue({ repositories: [], terminals: [agent("a")] });
+  mock.sidebarCommand.mockResolvedValueOnce({ terminalId: "a" });
   await source.sidebarCommand?.({ kind: "launch", repository: "/r", worktree: "/r", run: "shell" });
   expect(source.getSnapshot()).toHaveLength(1);
   mock.workspace.mockResolvedValue({ repositories: [], terminals: [] });
@@ -577,6 +578,41 @@ test("local startup lists agents and checkouts without superseding full inventor
   }
 });
 
+test("removing a registration invalidates a pending local listing while fleet inventory stalls", async () => {
+  mock.setupState.mockResolvedValue(
+    setupState({ registeredHosts: [{ host: "slow", codeFolder: "/code" }] }),
+  );
+  const full = Promise.withResolvers<SidebarInventory>();
+  const local = Promise.withResolvers<SidebarInventory>();
+  mock.sidebarInventory
+    .mockReturnValueOnce(full.promise)
+    .mockReturnValueOnce(local.promise)
+    .mockReturnValueOnce(full.promise);
+  const source = createAppSource();
+  const off = source.connect?.();
+  try {
+    await source.worktrees?.load();
+    expect(source.getSidebar?.()).toHaveLength(1);
+    mock.workspace.mockResolvedValue({ repositories: [], terminals: [] });
+    mock.changed?.();
+    await settle();
+    expect(source.getSidebar?.()).toEqual([]);
+    const stale = {
+      repositories: [{ path: "/code/app", name: "app", worktrees: [] }],
+      shell: "stale",
+    };
+    local.resolve(stale);
+    await settle();
+    expect(source.shellName?.()).not.toBe("stale");
+    expect(source.getSidebar?.()).toEqual([]);
+    full.resolve(stale);
+    await settle();
+    expect(source.getSidebar?.()).toEqual([]);
+  } finally {
+    off?.();
+  }
+});
+
 test("a local agent launch publishes its terminal despite a stalled inventory", async () => {
   const inventory = Promise.withResolvers<SidebarInventory>();
   mock.sidebarInventory.mockReturnValue(inventory.promise);
@@ -595,6 +631,18 @@ test("a local agent launch publishes its terminal despite a stalled inventory", 
     await settle();
     expect(source.getSnapshot().map((row) => row.id)).toEqual(["created"]);
     await expect(launched).resolves.toEqual({ terminalId: "created" });
+    const command = {
+      kind: "launch",
+      repository: "/repo",
+      worktree: "/repo",
+      run: "claude",
+    } as const;
+    const declined = source.sidebarCommand?.(command);
+    const resumed = source.sidebarCommand?.({ kind: "resume", id: "created" });
+    await settle();
+    expect(mock.sidebarInventory).toHaveBeenCalledOnce();
+    await expect(declined).resolves.toBeUndefined();
+    await expect(resumed).resolves.toBeUndefined();
   } finally {
     inventory.resolve({ repositories: [], shell: "bash" });
     await settle();
@@ -612,11 +660,28 @@ test("new registrations stay visible through a failed refresh and gain checkout 
   try {
     await settle();
     mock.workspace.mockResolvedValue({ repositories: [existing, added], terminals: [] });
-    mock.sidebarInventory.mockRejectedValueOnce(new Error("inventory offline"));
+    const pending = Promise.withResolvers<SidebarInventory>();
+    mock.sidebarInventory.mockReturnValueOnce(pending.promise);
     mock.changed?.();
     await settle();
     expect(source.getSidebar?.()).toEqual([existing, { ...added, worktrees: [] }]);
 
+    mock.sidebarCommand.mockResolvedValueOnce({ terminalId: "new" });
+    mock.workspace.mockResolvedValue({
+      repositories: [existing, added],
+      terminals: [{ ...agent("new"), repository: added.path, worktree: added.path }],
+    });
+    await source.sidebarCommand?.({
+      kind: "repository-launch",
+      repository: added.path,
+      host: null,
+      run: "claude",
+    });
+    expect(source.getSnapshot()[0]?.worktreeRemoved).toBe(false);
+    pending.reject(new Error("inventory offline"));
+    await settle();
+    expect(source.getSnapshot()[0]?.worktreeRemoved).toBe(false);
+    expect(source.getSidebar?.()).toEqual([existing, { ...added, worktrees: [] }]);
     const detailed = {
       ...added,
       worktrees: [
@@ -635,6 +700,14 @@ test("new registrations stay visible through a failed refresh and gain checkout 
     mock.changed?.();
     await settle();
     expect(source.getSidebar?.()).toEqual([existing, detailed]);
+    expect(source.getSnapshot()[0]?.worktreeRemoved).toBe(false);
+    mock.sidebarInventory.mockResolvedValue({
+      repositories: [existing, { ...added, worktrees: [] }],
+      shell: "bash",
+    });
+    mock.changed?.();
+    await settle();
+    expect(source.getSnapshot()[0]?.worktreeRemoved).toBe(true);
   } finally {
     off?.();
   }

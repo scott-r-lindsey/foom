@@ -63,7 +63,9 @@ export function setup(mainCheckout = false) {
       exited: false,
     },
   ]);
-  const command = vi.fn(() => Promise.resolve());
+  const command = vi.fn<() => Promise<undefined | { terminalId: string }>>(() =>
+    Promise.resolve(undefined),
+  );
   const add = vi.fn(() => Promise.resolve(null));
   let listed: SidebarRepository[] = [repository];
   const branches = vi.fn((_repository: string) =>

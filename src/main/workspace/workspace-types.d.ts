@@ -131,7 +131,7 @@ export interface WorkspaceMethods {
   resumeId(
     command: Extract<SidebarCommand, { kind: "resume-id" }>,
     confirm: ConfirmWorkspace,
-  ): Promise<void>;
+  ): Promise<string | undefined>;
   startExisting(
     repository: string,
     worktree: string,

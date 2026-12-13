@@ -324,8 +324,8 @@ export async function sidebarCommand(
     return;
   }
   if (command.kind === "resume-id") {
-    await this.resumeId(command, confirm);
-    return;
+    const terminalId = await this.resumeId(command, confirm);
+    return terminalId ? { terminalId } : undefined;
   }
   if (command.kind === "repository-launch") {
     const repository = this.deps.worktrees
@@ -385,8 +385,7 @@ export async function sidebarCommand(
       terminalId: await this.startHomeShell(undefined, undefined, validateClose, closeSignal),
     };
   if (command.kind === "config-launch") {
-    await this.startConfig(command.run);
-    return;
+    return { terminalId: await this.startConfig(command.run) };
   }
   if (command.kind === "copy-config-path") {
     if (!this.deps.config) throw new Error("Foom config is unavailable");
@@ -791,8 +790,11 @@ export async function sidebarCommand(
       this.busySessions.add(entry.id);
       let started = false;
       try {
-        started = (await launch()) !== undefined;
-        if (started) await cleanup();
+        const terminalId = await launch();
+        if (terminalId === undefined) return;
+        started = true;
+        await cleanup();
+        return { terminalId };
       } finally {
         this.busySessions.delete(entry.id);
         settle(started);

@@ -14,6 +14,7 @@ const {
   boardPage,
   launchApp,
   removeAfterApps,
+  restartShellFromSidebar,
   assertAccessible,
 } = require("./harness.js");
 
@@ -1256,3 +1257,47 @@ test(
   },
   (context) => sidebarMachines(context, true, "pending-inventory"),
 );
+
+test("Home restart names and opens its own shell during a concurrent launch with held inventory", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const page = await boardPage(app);
+  await page.getByRole("button", { name: "Actions for Home shell", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New shell", exact: true }).click();
+  const row = page.locator(".board-row");
+  await expect(row).toHaveCount(1);
+  await row.press("F2");
+  const name = page.getByRole("textbox", { name: "Session name" });
+  await name.fill("Home helper");
+  await name.press("Enter");
+  await expect(row).toContainText("Home helper");
+  await page.evaluate(async () => {
+    const [shell] = (await window.desktop.workspace()).terminals;
+    window.desktop.input(shell.id, "exit\r");
+  });
+  const release = await holdSidebarInventory(app);
+  try {
+    await app.evaluate(({ ipcMain }) => {
+      const channel = "workspace:sidebar-command";
+      const invoke = ipcMain._invokeHandlers.get(channel);
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, async (event, command, ...args) => {
+        if (command.kind === "restart") {
+          await invoke(event, { kind: "home-shell" });
+          const result = await invoke(event, command);
+          global.restartedShell = result.terminalId;
+          return result;
+        }
+        return invoke(event, command, ...args);
+      });
+    });
+    await restartShellFromSidebar(page);
+    await expect(row).toHaveCount(2);
+    await expect(page.locator(".terminal-tile")).toContainText("Home helper");
+    const id = await app.evaluate(() => global.restartedShell);
+    assert.ok(id);
+    await page.evaluate((id) => window.desktop.input(id, "echo RESTART_TARGET\r"), id);
+    await expect(page.locator(".terminal-tile .xterm")).toContainText("RESTART_TARGET");
+  } finally {
+    await release();
+  }
+});

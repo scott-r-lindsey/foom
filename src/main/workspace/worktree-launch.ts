@@ -773,7 +773,7 @@ export async function resumeId(
   this: WorktreeLaunchContext,
   command: Extract<SidebarCommand, { kind: "resume-id" }>,
   confirm: ConfirmWorkspace,
-): Promise<void> {
+): Promise<string | undefined> {
   const { checkout, agent, id } = command;
   resumeArguments(agent, id);
   const key = `${agent}\0${id}`;
@@ -800,9 +800,9 @@ export async function resumeId(
     );
     if (running) {
       this.deps.reveal?.(running.id);
-      return;
+      return running.id;
     }
-    await this.startExisting(
+    return this.startExisting(
       checkout.repository,
       checkout.worktree,
       agent,
@@ -816,7 +816,7 @@ export async function resumeId(
   })();
   this.resumeStarts.set(key, pending);
   try {
-    await pending;
+    return await pending;
   } finally {
     if (this.resumeStarts.get(key) === pending) this.resumeStarts.delete(key);
   }
