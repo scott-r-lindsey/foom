@@ -13,7 +13,7 @@ needed by the regression tests.
 | --- | --- | --- | --- |
 | Claude Code | Foom adds exact tool names to `--allowedTools` | User allow lists are merged; deny/managed rules still apply | Existing manifest `toolPermissions`; random launch server only |
 | Codex | Foom adds `default_tools_approval_mode="approve"` to its launch server | Defaults remain in order; the Foom override follows them, without changing other servers or the sandbox/approval policy | Manifest MCP `-c` override, including config-session attachments |
-| Antigravity | Unconfigured MCP tools default to Ask | Explicit rules and execution/toolPermission modes determine prompting; Foom adds no approval | No scoped startup grant documented for agy 1.5.28. See the [Antigravity recheck](#antigravity) |
+| Antigravity | Unconfigured MCP tools default to Ask | Explicit rules and execution/toolPermission modes determine prompting; Foom adds no approval | agy 1.5.16 advertises session-only `--settings`. Foom-only approval remains unverified. See the [Antigravity recheck](#antigravity) |
 | GitHub Copilot | Foom adds exact server/tool allow arguments | Defaults remain; client deny/policy rules apply | Existing manifest `toolPermissions` using `--allow-tool` |
 | OpenCode | Foom supplies exact action/resource allow rules | User policy can still refuse tools | Existing manifest `toolPermissions.fileRules` in private launch configuration |
 | Pi | Core has no per-call permission popups | User permission extensions may intercept MCP calls | No built-in per-tool approval option in the documented registration/CLI API; Foom preserves extension handlers |
@@ -143,7 +143,7 @@ MCP tools while preserving the prompt policy for other tools. Google's indexed
 localized Hindi changelog marks agy 1.5.28 as the latest release, dated 2026-12-10.
 The English changelog still listed 1.5.16 when checked. The 1.5.28 notes describe fixes
 to shared rule persistence and prompts triggered by explicit Ask rules, with no
-Foom-scoped startup approval mechanism. The installed binary remains unverified.
+Foom-scoped startup approval mechanism.
 [Antigravity CLI 1.5.28 release notes (localized Hindi page)](https://antigravity.google/docs/changelog/?hl=hi#rel-cli-1.5.28),
 [English changelog](https://antigravity.google/docs/changelog/?tab=cli).
 
@@ -167,13 +167,27 @@ launch-only `permissions.allow` rule while preserving other permission rules.
 [CLI settings](https://antigravity.google/docs/settings/?tab=cli#object-settings),
 [Antigravity CLI 1.5.8 release notes](https://antigravity.google/docs/changelog/#rel-cli-1.5.8).
 
-With user authorization, run `agy --version` to record the installed version and
-inspect both stdout and stderr from `agy --help` for a startup option scoped to
-an MCP server or tool. Check `--settings` first because the docs leave its
-permission overlay behavior unspecified. Test any candidate in an isolated
-launch and verify that a Foom tool skips the prompt while a tool on a second MCP
-server still prompts. In a fresh launch without the candidate, confirm that the
-Foom tool prompts again. Launch arguments need user approval before implementation.
+On 2026-12-12, `agy --version` reported `1.5.16` on Linux. The manual #1308
+recheck covered both output streams of `agy --help` and the help for `agy mcp`
+and `agy mcp add`. Relevant lines from `agy --help`:
+
+```text
+  --dangerously-skip-permissions  Auto-approve all tool permission requests without prompting
+  --mode                          Set the agent execution mode for this session (accept-edits, auto, plan)
+  --project                       Project ID or project name for the current CLI session
+  --settings                      Settings for this session only, never saved: a JSON object of settings.json keys, inline or as a file path
+```
+
+No help entry directly grants approval to one MCP server. `--settings` makes
+a session-only `permissions.allow` rule for `mcp(foom/*)` plausible. Help leaves
+open whether agy accepts that key and how it merges existing rules. The check
+stopped at help. No settings were applied and no session was launched.
+
+With separate user approval, test the rule in isolation. Confirm that a Foom
+tool skips its usual prompt, a second MCP server still prompts, and existing
+Allow, Ask and Deny rules retain their effect. In a fresh session without the
+override, confirm that the Foom tool prompts again. Launch argument changes
+require user approval before implementation.
 
 Global, workspace, and plugin `mcp_config.json` files configure MCP registration.
 `enabledTools` limits which tools the agent sees. Tool calls still go through
