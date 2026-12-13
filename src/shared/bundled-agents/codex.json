@@ -709,6 +709,8 @@
     },
     "script": {
       "url": "https://chatgpt.com/codex/install.sh",
+      "documentation": "https://learn.chatgpt.com/docs/cli",
+      "commands": { "debian": ["sh"], "rhel": ["sh"], "arch": ["sh"], "darwin": ["sh"] },
       "interpreter": "sh",
       "arguments": [],
       "environment": [{ "name": "CODEX_NON_INTERACTIVE", "value": "1" }]

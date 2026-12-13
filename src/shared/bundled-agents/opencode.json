@@ -412,6 +412,8 @@
   "hostSetup": {
     "script": {
       "url": "https://opencode.ai/v2/install",
+      "documentation": "https://opencode.ai/docs/",
+      "commands": { "debian": ["bash"], "rhel": ["bash"], "arch": ["bash"], "darwin": ["bash"] },
       "interpreter": "bash",
       "arguments": []
     }

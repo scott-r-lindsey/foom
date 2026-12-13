@@ -377,6 +377,8 @@
   "hostSetup": {
     "script": {
       "url": "https://claude.ai/install.sh",
+      "documentation": "https://code.claude.com/docs/en/setup",
+      "commands": { "debian": ["bash"], "rhel": ["bash"], "arch": ["bash"], "darwin": ["bash"] },
       "interpreter": "bash",
       "arguments": []
     }

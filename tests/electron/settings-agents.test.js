@@ -766,10 +766,12 @@ async function preflightInstaller(context, mode) {
 
   const settings = await openSettingsScreen(board, "agents");
   await settings.getByRole("tab", { name: "Machines", exact: true }).click();
-  await start(settings).click();
+  await install(settings).getByRole("button", { name: "Attempt install", exact: true }).click();
   await expect(install(settings).locator(".xterm-screen")).toContainText("Fixture installer ready");
   await finish(settings);
-  await expect(install(settings).getByText("Done", { exact: true })).toBeVisible();
+  await expect(
+    install(settings).getByText("Installer exited · code 0", { exact: true }),
+  ).toBeVisible();
 }
 
 for (const [mode, name] of [
@@ -862,9 +864,9 @@ test("one-click local agent installers stay in Settings and refuse untrusted sel
     .click();
   await page.getByRole("tab", { name: "Machines", exact: true }).click();
   const card = page.getByRole("region", { name: "Claude Code", exact: true });
-  await expect(card.getByRole("button", { name: "Install", exact: true })).toBeEnabled();
+  await expect(card.getByRole("button", { name: "Attempt install", exact: true })).toBeEnabled();
   assert.equal((await page.evaluate(() => window.desktop.workspace())).terminals.length, 0);
-  await card.getByRole("button", { name: "Install", exact: true }).click();
+  await card.getByRole("button", { name: "Attempt install", exact: true }).click();
   await expect(card.getByRole("region", { name: "Install terminal" })).toBeVisible();
   await expect(card.locator(".xterm-screen")).toContainText("Fixture installer");
   const rows = (await page.evaluate(() => window.desktop.workspace())).terminals;
@@ -887,7 +889,8 @@ test("one-click local agent installers stay in Settings and refuse untrusted sel
   const stop = await confirmationPage(app, "Stop the install?");
   await stop.getByRole("button", { name: "Keep open", exact: true }).click();
   await page.evaluate((id) => window.desktop.input(id, "finish\r"), rows[0].id);
-  await expect(card.getByText("Failed · exit code 7", { exact: true })).toBeVisible();
+  await expect(card.getByText("Installer exited · code 7", { exact: true })).toBeVisible();
+  await expect(card.getByText("Install failed", { exact: true })).toBeVisible();
   await assertAccessible(page);
   await page.keyboard.press("Escape");
   await expect.poll(() => page.isClosed()).toBe(true);
@@ -1064,7 +1067,7 @@ async function clickSlowVendorInstaller(opener) {
   );
   await page.getByRole("tab", { name: "Machines", exact: true }).click();
   const card = page.getByRole("region", { name: "Claude Code", exact: true });
-  await card.getByRole("button", { name: "Install", exact: true }).click();
+  await card.getByRole("button", { name: "Attempt install", exact: true }).click();
   return card;
 }
 
@@ -1438,7 +1441,17 @@ globalThis.fetch=async()=>new Response(${JSON.stringify(body)});
         { bootstrap, mode, agent, root, shell, startup },
       );
       assert.equal(result.code, 0, `${agent}:${mode}: ${result.output}`);
-      assert.match(result.output, /FIXTURE_ENV_READY/u);
+      const { script } = require(`../../src/shared/bundled-agents/${agent}.json`).hostSetup;
+      const lines = result.output.trim().split(/\r?\n/u);
+      const download = lines.indexOf(`Download ${script.url}`);
+      assert.ok(download >= 0, result.output);
+      const prefix = agent === "codex" ? "CODEX_NON_INTERACTIVE=1 " : "";
+      assert.ok(
+        lines[download + 1].startsWith(`${prefix}/bin/${script.interpreter} `),
+        result.output,
+      );
+      assert.match(lines[download + 1], /foom-installer-[^/]+\/install\.sh'?$/u);
+      assert.equal(lines[download + 2], "FIXTURE_ENV_READY");
     }
   });
 

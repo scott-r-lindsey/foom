@@ -1291,7 +1291,7 @@ test("usable hosts keep optional missing agents, sign-in and checkouts neutral",
   expect(screen.getAllByText("Not found").every((item) => item.closest(".host-neutral"))).toBe(
     true,
   );
-  expect(screen.getByRole("button", { name: "Install pi" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Attempt install pi" })).toBeTruthy();
 });
 test("host-key repair selects the repository and its checked endpoint", async () => {
   const state: HostsState = {
@@ -2216,6 +2216,83 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
+function recipeView(): TerminalViewSource {
+  return {
+    mount: () => () => {},
+    open: async () => {},
+    hide: async () => {},
+    focus: () => {},
+    subscribe: () => () => {},
+    getSnapshot: () => ({
+      status: "",
+      state: "quiet_ok",
+      visible: true,
+      attaching: false,
+      toggleLabel: "",
+      toggleDisabled: false,
+      restartDisabled: false,
+    }),
+  };
+}
+
+test.each(["ready", "missing", "unable"] as const)(
+  "agent install follows the recheck when %s",
+  async (state) => {
+    const result = {
+      ok: true as const,
+      facts: { ...facts, agents: [{ id: "codex", state: "missing" as const }] },
+    };
+    const entry = { ...host, result, recipes: [{ tool: "codex", install: true, signIn: false }] };
+    const initialState = saved({ ...initial, hosts: [entry], preflight: { ...preflight, result } });
+    const api = vi
+      .fn<(action: HostsAction) => Promise<HostsState>>()
+      .mockResolvedValue(initialState);
+    const observation =
+      Promise.withResolvers<(state: { exited: boolean; code?: number }) => void>();
+    render(
+      <HostsSettings
+        agents={{ codex: true }}
+        openAgents={() => {}}
+        source={{
+          hosts: api,
+          hostTerminal: {
+            createView: recipeView,
+            observe: (_id, listener) => {
+              listener({ exited: false });
+              observation.resolve(listener);
+              return () => {};
+            },
+          },
+        }}
+        headingRef={createRef()}
+      />,
+    );
+    const attempt = await screen.findByRole("button", { name: "Attempt install codex" });
+    api.mockResolvedValueOnce({ ...initialState, recipeSession: "fixture" });
+    fireEvent.click(attempt);
+    const exit = await observation.promise;
+    expect(attempt).toHaveProperty("disabled", true);
+    const refreshed = { ...result, facts: { ...facts, agents: [{ id: "codex", state }] } };
+    api.mockResolvedValue(
+      saved({
+        ...initial,
+        hosts: [{ ...entry, result: refreshed }],
+        preflight: { ...preflight, result: refreshed },
+      }),
+    );
+    act(() => {
+      exit({ exited: true, code: state === "ready" ? 7 : 0 });
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Reload Codex" }).closest(".host-check-row")
+          ?.textContent,
+      ).toContain(state === "ready" ? "Pass · Installed" : "Install failed");
+    });
+    expect(screen.getByRole("region", { name: "Install terminal" })).toBeTruthy();
+    expect(api.mock.calls.filter(([request]) => request.action === "recipe")).toHaveLength(1);
+  },
+);
 const recipeExitOutcomes = [
   "refreshed",
   "read failed",
@@ -2231,22 +2308,7 @@ test.each(recipeExitOutcomes)(
   async (outcome) => {
     const observingExit =
       Promise.withResolvers<(state: { exited: boolean; code?: number }) => void>();
-    const view: TerminalViewSource = {
-      mount: () => () => {},
-      open: async () => {},
-      hide: async () => {},
-      focus: () => {},
-      subscribe: () => () => {},
-      getSnapshot: () => ({
-        status: "",
-        state: "quiet_ok",
-        visible: true,
-        attaching: false,
-        toggleLabel: "",
-        toggleDisabled: false,
-        restartDisabled: false,
-      }),
-    };
+    const view = recipeView();
     const missing: HostsState = {
       ...initial,
       preflight: {

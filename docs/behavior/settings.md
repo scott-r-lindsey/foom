@@ -90,10 +90,11 @@ change, a removed selection immediately falls back to This computer. Machine
 actions remain disabled until the corresponding host list refresh succeeds;
 removed hosts cannot be restored by a stale list reply.
 
-On Linux/macOS, **Install** on a missing bundled agent uses an available fixed
+On Linux/macOS, **Attempt install** on a missing bundled agent uses an available fixed
 package-manager recipe first, otherwise its vendor installer. The embedded terminal
-prints the fixed HTTPS address and accepts the user's input directly. It retains
-Done or Failed with the exit code, then only that agent is checked again. Leaving
+prints the fixed HTTPS address and command and accepts the user's input directly.
+The terminal retains the process result. Discovery checks that agent again and
+the row shows **Install failed** if it is still unavailable. Leaving
 Settings while it runs keeps the existing Stop/Keep open decision. Vendor code
 may change shell startup files; custom manifests cannot declare installer addresses.
 Installers omit Foom-added Environment layers, including stored secrets.
@@ -387,6 +388,7 @@ Git access shows one row per forge hostname with only the protocols used by
 registered origins. The protocol text shows check progress and results.
 Reduced motion keeps the throbber still while the step text continues to update.
 Check capabilities retries without creating directories.
+Missing agents offer **Attempt install** directly below the readiness count.
 Missing folders offer Create, and Change folder selects a replacement. Install
 and Sign in appear only for available recipes. Installs and gh Sign in stay in
 the host card. Agent sign-in and Antigravity plugin installation open below

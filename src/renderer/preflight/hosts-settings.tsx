@@ -104,6 +104,8 @@ const ReloadContext = createContext<
       needsFullCheck: boolean;
       snapshotFailed: boolean;
       installRunning: boolean;
+      installTool: string | undefined;
+      installFinished: boolean;
       installFailed: ReadonlySet<string>;
     }
   | undefined
@@ -241,6 +243,7 @@ const agentNames = new Map<string, string>([
   ["codex", "Codex"],
   ["agy", "Antigravity"],
   ["pi", "Pi"],
+  ["copilot", "GitHub Copilot"],
   ["opencode", "OpenCode"],
 ]);
 function gitProtocolStatus(
@@ -464,6 +467,11 @@ function Checklist({
         ? `${folderStatus.text} · Protected folder`
         : "Warning · Protected folder";
   }
+  const recipeLabel = (id: string, operation: "install" | "sign-in") => {
+    if (operation === "sign-in") return "Sign in";
+    if (id === "gh") return "Install & sign in";
+    return id === "git" ? "Install" : "Attempt install";
+  };
   const recipe = (id: string, operation: "install" | "sign-in") => (
     <button
       type="button"
@@ -478,7 +486,7 @@ function Checklist({
         (id === "gh" && ghRunning) ||
         (signInTerminal?.tool === id && signInTerminal.running)
       }
-      aria-label={`${operation === "install" ? (id === "gh" ? "Install & sign in" : "Install") : "Sign in"} ${id}`}
+      aria-label={`${recipeLabel(id, operation)} ${id}`}
       onClick={() => {
         act({
           action: "recipe",
@@ -488,7 +496,7 @@ function Checklist({
         });
       }}
     >
-      {operation === "install" ? (id === "gh" ? "Install & sign in" : "Install") : "Sign in"}
+      {recipeLabel(id, operation)}
     </button>
   );
   const tools = (
@@ -500,6 +508,9 @@ function Checklist({
   ) =>
     agents.map((agent) => {
       const available = entry.recipes?.find((item) => item.tool === agent.id);
+      const installing =
+        agent.id !== "git" && agent.id !== "gh" && reload?.installTool === agent.id;
+      const installFailed = installing && reload.installFinished && agent.state !== "ready";
       const needsCLT = agent.id === "git" && mac && !mac.commandLineTools;
       return (
         <Fragment key={agent.id}>
@@ -507,20 +518,28 @@ function Checklist({
             target={{ kind: "tool", tool: agent.id }}
             name={agent.id === "gh" ? "GitHub CLI" : (agentNames.get(agent.id) ?? agent.id)}
             tone={
-              needsCLT || (agent.id === "git" && agent.state === "missing")
-                ? "need"
-                : agent.state === "ready"
-                  ? "pass"
-                  : "neutral"
+              installFailed
+                ? "fail"
+                : installing && reload.installRunning
+                  ? "work"
+                  : needsCLT || (agent.id === "git" && agent.state === "missing")
+                    ? "need"
+                    : agent.state === "ready"
+                      ? "pass"
+                      : "neutral"
             }
             text={
-              needsCLT
-                ? "Needs Command Line Tools"
-                : agent.state === "ready"
-                  ? "Pass · Installed"
-                  : agent.state === "missing"
-                    ? "Not found"
-                    : "Unable to check"
+              installFailed
+                ? "Install failed"
+                : installing && reload.installRunning
+                  ? "Installing…"
+                  : needsCLT
+                    ? "Needs Command Line Tools"
+                    : agent.state === "ready"
+                      ? "Pass · Installed"
+                      : agent.state === "missing"
+                        ? "Not found"
+                        : "Unable to check"
             }
             action={
               !needsCLT && agent.state === "missing" && available?.install
@@ -529,30 +548,33 @@ function Checklist({
             }
           />
           {agent.id === "gh" && agent.state === "missing" && ghPanel}
-          {agent.id !== "git" && agent.state === "ready" && !(agent.id === "gh" && ghPanel) && (
-            <Row
-              target={{ kind: "sign-in", tool: agent.id }}
-              name={
-                <>
-                  {agent.id === "gh" ? "GitHub CLI" : (agentNames.get(agent.id) ?? agent.id)}{" "}
-                  sign-in {agent.id === "gh" && <span className="host-tag">PRs</span>}
-                </>
-              }
-              tone={agent.signIn === "signed-in" ? "pass" : "neutral"}
-              text={
-                agent.signIn === "signed-in"
-                  ? "Pass · Signed in"
-                  : agent.signIn === "signed-out"
-                    ? "Signed out"
-                    : "Sign-in unknown"
-              }
-              action={
-                agent.signIn !== "signed-in" && available?.signIn
-                  ? recipe(agent.id, "sign-in")
-                  : undefined
-              }
-            />
-          )}
+          {(!openAgents || agent.id === "gh") &&
+            agent.id !== "git" &&
+            agent.state === "ready" &&
+            !(agent.id === "gh" && ghPanel) && (
+              <Row
+                target={{ kind: "sign-in", tool: agent.id }}
+                name={
+                  <>
+                    {agent.id === "gh" ? "GitHub CLI" : (agentNames.get(agent.id) ?? agent.id)}{" "}
+                    sign-in {agent.id === "gh" && <span className="host-tag">PRs</span>}
+                  </>
+                }
+                tone={agent.signIn === "signed-in" ? "pass" : "neutral"}
+                text={
+                  agent.signIn === "signed-in"
+                    ? "Pass · Signed in"
+                    : agent.signIn === "signed-out"
+                      ? "Signed out"
+                      : "Sign-in unknown"
+                }
+                action={
+                  agent.signIn !== "signed-in" && available?.signIn
+                    ? recipe(agent.id, "sign-in")
+                    : undefined
+                }
+              />
+            )}
           {agent.id === "gh" && agent.state === "ready" && ghPanel}
           {signInTerminal?.tool === agent.id && signInTerminal.panel}
           {agent.id === "gh" && agent.signIn !== "signed-in" && (
@@ -653,21 +675,30 @@ function Checklist({
             )}
             <Group>Agents</Group>
             {openAgents && agents ? (
-              <Row
-                name="Agents"
-                tone="neutral"
-                text={`${String(agents.filter((agent) => enabledAgents?.[agent.id] === true && agent.state === "ready" && agent.signIn !== "signed-out").length)} of ${String(Object.values(enabledAgents ?? {}).filter((enabled) => enabled).length)} ready`}
-                action={
-                  <button
-                    type="button"
-                    onClick={() => {
-                      openAgents(entry.host);
-                    }}
-                  >
-                    Open
-                  </button>
-                }
-              />
+              <>
+                <Row
+                  name="Agents"
+                  tone="neutral"
+                  text={`${String(agents.filter((agent) => enabledAgents?.[agent.id] === true && agent.state === "ready" && agent.signIn !== "signed-out").length)} of ${String(Object.values(enabledAgents ?? {}).filter((enabled) => enabled).length)} ready`}
+                  action={
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openAgents(entry.host);
+                      }}
+                    >
+                      Open
+                    </button>
+                  }
+                />
+                {tools(
+                  agents.filter(
+                    (agent) =>
+                      enabledAgents?.[agent.id] === true &&
+                      (agent.state === "missing" || reload?.installTool === agent.id),
+                  ),
+                )}
+              </>
             ) : agents ? (
               tools(agents)
             ) : (
@@ -1611,6 +1642,8 @@ export function HostsSettings({
               id={recipe.id}
               source={source.hostTerminal}
               finished={recipeFinished}
+              agentInstall={!!recipe.installTool && recipe.installTool !== "git"}
+              reveal={!!recipe.installTool && recipe.installTool !== "git"}
               {...(recipeAction?.action === "recipe" && recipeAction.operation === "sign-in"
                 ? {
                     label: "Agent sign-in terminal",
@@ -1798,6 +1831,8 @@ export function HostsSettings({
                   needsFullCheck:
                     (preflight?.result ?? entry.result)?.ok !== true || summary === "Not checked",
                   snapshotFailed,
+                  installTool: recipe?.installTool,
+                  installFinished: recipe?.phase === "finished",
                   installRunning: !!recipe?.installTool && recipe.phase !== "finished",
                   installFailed: new Set(
                     [...installFailures.values()]

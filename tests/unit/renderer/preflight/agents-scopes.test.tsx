@@ -298,7 +298,7 @@ test("host cards show facts, reload only explicit targets and dispatch recipes",
       operation: "sign-in",
     });
   });
-  fireEvent.click(screen.getByRole("button", { name: "Install" }));
+  fireEvent.click(screen.getByRole("button", { name: "Attempt install" }));
   await waitFor(() => {
     expect(f.api).toHaveBeenCalledWith({
       action: "recipe",
@@ -562,6 +562,10 @@ test.each([false, true])(
     const f = fixture("host:worker");
     f.source.installs = {
       sessions: () => new Map([["worker", "install-one"]]),
+      hostActions: () =>
+        new Map([
+          ["install-one", { action: "recipe", operation: "install", host: "worker", tool: "pi" }],
+        ]),
       hasSessions: () => true,
       running: () => Promise.resolve(true),
       close: () => Promise.resolve(),
@@ -575,12 +579,15 @@ test.each([false, true])(
     };
     render(<f.View />);
     const finish = await screen.findByRole("button", { name: "Finish install install-one" });
+    await screen.findByText("Installing…");
+    expect(screen.getByText("Attempt install")).toHaveProperty("disabled", true);
     f.api.mockClear();
     if (failed) f.api.mockRejectedValueOnce(new Error("fixture refresh failed"));
     fireEvent.click(finish);
     await waitFor(() => {
       expect(f.api).toHaveBeenCalledExactlyOnceWith({ action: "list" });
     });
+    await screen.findByText("Install failed");
     if (failed) await screen.findByText("Unable to load hosts");
     fireEvent.click(screen.getByRole("tab", { name: "Global" }));
     expect(screen.queryByRole("button", { name: "Finish install install-one" })).toBeNull();

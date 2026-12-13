@@ -9,9 +9,8 @@ import { GithubSignIn } from "../setup/github-sign-in";
 import { createViewReader } from "../data/view-readers";
 import { listTerminalFonts } from "../fonts/terminal-fonts";
 import { attachViews } from "../data/view-ipc";
-import { parseAgentManifest } from "../../shared/agent-plugin-parser";
+import { localInstallers } from "../../node-common/local-agent-install";
 import type { RemoteTarget } from "../../shared/remote-host";
-import { bundledAgentData } from "../../shared/bundled-agent-data";
 import { hostsForStore } from "../setup/hosts";
 import { checkReadiness } from "../setup/readiness";
 import { builtinAgent } from "../../shared/providers/catalog";
@@ -237,15 +236,9 @@ export function attachWindowSetup(
       wiring.workspace.refresh();
     },
     localAgentInstall: async (id) => {
-      const available =
-        process.platform === "linux" || process.platform === "darwin"
-          ? bundledAgentData
-              .map((data) => parseAgentManifest(JSON.stringify(data), "bundled").model)
-              .filter(
-                (data) => data.hostSetup?.script && wiring.settings.get().agents[data.id] === true,
-              )
-              .map((data) => data.id)
-          : [];
+      const available = localInstallers()
+        .filter(({ id }) => wiring.settings.get().agents[id] === true)
+        .map(({ id }) => id);
       if (id === undefined) {
         const installer = role === "board" ? localInstaller : undefined;
         if (installer) {

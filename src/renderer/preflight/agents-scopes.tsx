@@ -76,12 +76,13 @@ export function AgentsScopes(
   const [localRevision, setLocalRevision] = useState(0);
   const [finishedInstall, setFinishedInstall] = useState<string>();
   const recipeFinished = (id: string) => {
-    setFinishedInstall(id);
     void api?.({ action: "list" }).then(
       (next) => {
         hostsQuery.setData(next);
+        setFinishedInstall(id);
       },
       () => {
+        setFinishedInstall(id);
         setError("Unable to load hosts");
       },
     );
@@ -474,6 +475,10 @@ export function AgentsScopes(
                     .map((choice) => {
                       const agent = remoteAgent(selected, choice.id);
                       const recipe = selected.recipes?.find((recipe) => recipe.tool === choice.id);
+                      const installing =
+                        installAction?.action === "recipe" &&
+                        installAction.operation === "install" &&
+                        installAction.tool === choice.id;
                       const busy =
                         pending.has(selected.host) || pending.has(`${selected.host}:${choice.id}`);
                       return (
@@ -540,7 +545,15 @@ export function AgentsScopes(
                           ) : (
                             <div className="agent-setting agent-machine-fact">
                               <span className="agent-label">Installed</span>
-                              <AgentStatus text={status(agent)} />
+                              <AgentStatus
+                                text={
+                                  installing
+                                    ? finishedInstall === installId
+                                      ? "Install failed"
+                                      : "Installing…"
+                                    : status(agent)
+                                }
+                              />
                             </div>
                           )}
                           {agent?.details && (
@@ -603,7 +616,12 @@ export function AgentsScopes(
                           {agent?.state === "missing" && recipe?.install && (
                             <button
                               type="button"
-                              disabled={!hostsReady || busy || offline(selected)}
+                              disabled={
+                                !hostsReady ||
+                                busy ||
+                                offline(selected) ||
+                                (!!installId && finishedInstall !== installId)
+                              }
                               onClick={() => {
                                 void act(
                                   {
@@ -616,7 +634,7 @@ export function AgentsScopes(
                                 );
                               }}
                             >
-                              Install
+                              Attempt install
                             </button>
                           )}
                           {agent?.state === "ready" &&
@@ -658,6 +676,12 @@ export function AgentsScopes(
                   <HostTerminal
                     key={installId}
                     id={installId}
+                    agentInstall={
+                      installAction?.action === "recipe" &&
+                      installAction.operation === "install" &&
+                      installAction.tool !== "git"
+                    }
+                    reveal
                     source={source.hostTerminal}
                     finished={recipeFinished}
                   />

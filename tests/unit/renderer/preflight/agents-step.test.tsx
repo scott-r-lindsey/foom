@@ -476,7 +476,7 @@ test("local Install requires a click, retains its terminal, and reloads only its
   const view = render(
     <AgentsStep {...f.props} machine report={report({ ...installation("claude"), path: null })} />,
   );
-  const button = await screen.findByRole("button", { name: "Install" });
+  const button = await screen.findByRole("button", { name: "Attempt install" });
   expect(install).toHaveBeenCalledExactlyOnceWith();
   fireEvent.click(button);
   await screen.findByRole("region", { name: "Install terminal" });
@@ -486,8 +486,13 @@ test("local Install requires a click, retains its terminal, and reloads only its
     terminalExit = { exited: true, code: 7 };
     for (const receive of listeners) receive(terminalExit);
   });
-  expect(await screen.findByText("Failed · exit code 7")).toBeTruthy();
+  expect(await screen.findByText("Installer exited · code 7")).toBeTruthy();
   expect(f.scan).toHaveBeenLastCalledWith(false);
+  await screen.findByText("Install failed");
+  expect(install).toHaveBeenCalledTimes(2);
+  view.rerender(<AgentsStep {...f.props} machine report={report(installation("claude"))} />);
+  expect(screen.queryByText("Install failed")).toBeNull();
+  expect(screen.queryByText("Attempt install")).toBeNull();
   view.unmount();
   expect(listeners.size).toBe(0);
 });
@@ -500,7 +505,7 @@ test("a failed local installer launch reports a fixed failure and can be retried
   render(
     <AgentsStep {...f.props} machine report={report({ ...installation("claude"), path: null })} />,
   );
-  const button = await screen.findByRole("button", { name: "Install" });
+  const button = await screen.findByRole("button", { name: "Attempt install" });
   fireEvent.click(button);
   await screen.findByText("Unable to start installer");
   expect(button).toHaveProperty("disabled", false);

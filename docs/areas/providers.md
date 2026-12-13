@@ -213,6 +213,7 @@ sign-in remains unknown and does not claim credential or hook trust.
 
 Optional `hostSetup.script` carries a fixed HTTPS URL, `sh`/`bash` interpreter and
 fixed argument list, plus an optional bounded literal `environment` list (#1166).
+A platform-specific `commands` map requires the vendor's `documentation` URL (#1036).
 The [manifest contract](../agent-plugins.md#remote-host-setup-data-971) defines its
 name/value limits and reserved names. Installer entries reuse the launch manifest's
 reserved-name policy for runtime injection, shell controls, proxies and credentials;

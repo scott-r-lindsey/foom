@@ -211,3 +211,32 @@ for (const [family, names] of Object.entries(refusedInstallerNames))
         "$.hostSetup.script.environment[0].name: reserved-environment",
       );
   });
+
+test("bundled platform commands require vendor docs and nonempty fixed interpreter argv", () => {
+  const parse = (commands: unknown, documentation = "https://vendor.test/docs") =>
+    parseAgentManifest(
+      JSON.stringify({
+        ...codex,
+        hostSetup: { script: { ...codex.hostSetup.script, commands, documentation } },
+      }),
+      "bundled",
+    );
+  expect(parse({ arch: ["bash", "stable"] }).model.hostSetup?.script?.commands?.arch).toEqual([
+    "bash",
+    "stable",
+  ]);
+  for (const commands of [
+    null,
+    {},
+    [],
+    "sh",
+    { linux: ["sh"] },
+    { debian: [] },
+    { rhel: "bash" },
+    { arch: [""] },
+    { darwin: ["cmd"] },
+    { arch: ["sh", ...Array<string>(9).fill("long")] },
+  ])
+    expect(() => parse(commands)).toThrow();
+  expect(() => parse({ arch: ["sh"] }, "http://vendor.test")).toThrow("https-only");
+});

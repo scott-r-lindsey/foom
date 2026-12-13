@@ -12,12 +12,14 @@ export function HostTerminal({
   activeLabel = "Installing…",
   collapseOnExit = false,
   showExitStatus = true,
+  agentInstall = false,
   reveal = false,
 }: {
   label?: string;
   activeLabel?: string;
   collapseOnExit?: boolean;
   showExitStatus?: boolean;
+  agentInstall?: boolean;
   reveal?: boolean;
   id: string;
   source: NonNullable<SetupSource["hostTerminal"]>;
@@ -77,12 +79,14 @@ export function HostTerminal({
       <header>
         <span
           role="status"
-          className={exit.exited && exit.code !== 0 ? "hosts-failure" : undefined}
+          className={exit.exited && !agentInstall && exit.code !== 0 ? "hosts-failure" : undefined}
         >
           {exit.exited
-            ? exit.code === 0
-              ? "Done"
-              : `Failed · exit code ${String(exit.code ?? "unknown")}`
+            ? agentInstall
+              ? `Installer exited · code ${String(exit.code ?? "unknown")}`
+              : exit.code === 0
+                ? "Done"
+                : `Failed · exit code ${String(exit.code ?? "unknown")}`
             : activeLabel}
         </span>
         {!exit.exited && source.stop && (

@@ -36,14 +36,24 @@ export function parseAgentManifest(
     throw new AgentManifestError("$.id", "reserved-id");
   if (model.hostSetup?.script) {
     if (origin !== "bundled") throw new AgentManifestError("$.hostSetup.script", "bundled-only");
-    let url: URL;
-    try {
-      url = new URL(model.hostSetup.script.url);
-    } catch {
-      throw new AgentManifestError("$.hostSetup.script.url", "https-only");
+    const { url, documentation, commands } = model.hostSetup.script;
+    for (const [field, address] of Object.entries({ url, documentation })) {
+      if (address === undefined) continue;
+      const parsed = URL.parse(address);
+      if (parsed?.protocol !== "https:" || parsed.username || parsed.password || parsed.hash)
+        throw new AgentManifestError(`$.hostSetup.script.${field}`, "https-only");
     }
-    if (url.protocol !== "https:" || url.username || url.password || url.hash)
-      throw new AgentManifestError("$.hostSetup.script.url", "https-only");
+    if (commands) {
+      if (!documentation || !Object.values(commands).some(Boolean))
+        throw new AgentManifestError("$.hostSetup.script.commands", "missing-command-or-docs");
+      for (const [platform, argv] of Object.entries(commands)) {
+        if (argv && (argv.length > 9 || (argv[0] !== "sh" && argv[0] !== "bash")))
+          throw new AgentManifestError(
+            `$.hostSetup.script.commands.${platform}`,
+            "invalid-command",
+          );
+      }
+    }
   }
   validateV2(model);
   return { version: 2, model, templateDialect: "v2", helpMatching: "option-boundary" };

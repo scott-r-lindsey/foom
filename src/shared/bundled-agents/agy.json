@@ -679,6 +679,8 @@
   "hostSetup": {
     "script": {
       "url": "https://antigravity.google/cli/install.sh",
+      "documentation": "https://antigravity.google/docs/cli-getting-started",
+      "commands": { "debian": ["bash"], "rhel": ["bash"], "arch": ["bash"], "darwin": ["bash"] },
       "interpreter": "bash",
       "arguments": []
     }

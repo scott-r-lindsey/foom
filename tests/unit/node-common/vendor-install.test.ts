@@ -91,12 +91,18 @@ test.each([0, 7, null, "error"])(
   async (code) => {
     vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(new Response("fixture script")));
     let path: string | undefined;
+    const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
     let inspecting: Promise<void> | undefined;
     mocks.spawn.mockImplementation((command: string, args: readonly string[], options: unknown) => {
       path = args[process.platform === "win32" ? 0 : 4];
       const child = fixtureChild();
       inspecting = (async () => {
         if (!path) throw new Error("Missing fixture script");
+        expect(output).toHaveBeenNthCalledWith(1, `Download ${script.url}\n`);
+        expect(output).toHaveBeenNthCalledWith(
+          2,
+          `/bin/bash ${platform === "win32" || /[^a-zA-Z0-9_./-]/u.test(path) ? "'" + path.replaceAll("'", "'\\''") + "'" : path} stable\n`,
+        );
         expect(command).toBe(platform === "win32" ? "/bin/bash" : "/bin/sh");
         expect(platform === "win32" ? args : args.slice(2)).toEqual(
           platform === "win32" ? [path, "stable"] : ["foom-installer", "/bin/bash", path, "stable"],

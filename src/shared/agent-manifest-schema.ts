@@ -765,9 +765,16 @@ function installerVariable(v: unknown, p: string) {
   };
 }
 function vendorScript(v: unknown, p: string) {
-  const d = object(v, p, ["url", "interpreter", "arguments"], ["environment"]);
+  const d = object(
+    v,
+    p,
+    ["url", "interpreter", "arguments"],
+    ["environment", "commands", "documentation"],
+  );
   return {
     url: shortText(d["url"], `${p}.url`),
+    documentation: optional(comment)(d["documentation"], `${p}.documentation`),
+    commands: optional(hostRecipeMap)(d["commands"], `${p}.commands`),
     interpreter: enumeration("sh", "bash")(d["interpreter"], `${p}.interpreter`),
     arguments: array(shortText, 8)(d["arguments"], `${p}.arguments`),
     environment: optional(array(installerVariable, 8))(d["environment"], `${p}.environment`),

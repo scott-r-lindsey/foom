@@ -484,7 +484,14 @@ Missing recipes are unavailable, never inferred from discovery or another distro
 
 Bundled origin only: `hostSetup.script` is `{ "url": "https://vendor.example/install",
 "interpreter": "bash", "arguments": [] }`, with interpreter `sh` or `bash` and at
-most eight fixed arguments. Optional `environment` is an array of at most eight
+most eight fixed arguments. Optional `commands` maps one or more of `darwin`,
+`debian`, `rhel` and `arch` to nonempty argv such as `["bash", "stable"]`.
+Each starts with `sh` or `bash` and has at most eight literal script arguments.
+The runner inserts its private download path immediately after the interpreter.
+A map requires an HTTPS `documentation` URL and excludes unlisted platforms.
+The original interpreter and arguments remain the default for scripts without
+a map and for local Linux outside the recognized distro families. Registered
+hosts require a recognized distro. Optional `environment` is an array of at most eight
 `{ "name": "CODEX_NON_INTERACTIVE", "value": "1" }` pairs. Names are identifiers
 (`[A-Za-z_][A-Za-z0-9_]*`, at most 64 characters); values are literal nonempty
 strings of at most 128 characters, without control characters, `$`, `%`, backticks
