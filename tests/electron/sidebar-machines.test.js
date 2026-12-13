@@ -1266,6 +1266,11 @@ test("Home restart names and opens its own shell during a concurrent launch with
   await page.getByRole("menuitem", { name: "New shell", exact: true }).click();
   const row = page.locator(".board-row");
   await expect(row).toHaveCount(1);
+  // The row can publish before attachment focuses the new shell. Let that
+  // focus transfer finish before F2 opens the editor, which commits on blur.
+  const input = page.locator(".terminal-tile .xterm-helper-textarea");
+  await expect(input).toBeFocused();
+  await expect(input).toBeEditable();
   await row.press("F2");
   const name = page.getByRole("textbox", { name: "Session name" });
   await name.fill("Home helper");
