@@ -8,3 +8,18 @@ export const inventoryTotalMs = 5000;
 export function isLocalSessionId(value: unknown): value is string {
   return typeof value === "string" && /^[a-zA-Z0-9_.-]{1,200}$/u.test(value);
 }
+
+export const detachedIdentity = "foom-local-v2";
+export const helloLimit = 1024;
+export const detachedMajor = 2;
+
+export function localEpoch(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(value)
+  );
+}
+
+export function fileIdentity(info: { dev: bigint; ino: bigint }) {
+  return String(info.dev) + "/" + String(info.ino);
+}

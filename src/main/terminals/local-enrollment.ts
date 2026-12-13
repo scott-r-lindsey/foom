@@ -12,7 +12,7 @@ function refuse(): never {
   throw new Error("Local host enrollment unavailable");
 }
 
-async function checkACL(paths: string[]) {
+export async function checkACL(paths: string[]) {
   if (process.platform !== "darwin") return;
   const helper = join(__dirname, "../../console/foom-slot").replace(
     "/app.asar/",
@@ -27,7 +27,7 @@ async function checkACL(paths: string[]) {
 
 // Require the selected canonical profile. Only root and the current user may
 // control ancestors, except for sticky temporary roots owned by either.
-async function checkProfile(profile: string) {
+export async function checkProfile(profile: string) {
   if ((await realpath(profile)) !== profile) refuse();
   const paths = [];
   for (let path = profile; ; path = dirname(path)) {
@@ -44,7 +44,7 @@ async function checkProfile(profile: string) {
   await checkACL(paths);
 }
 
-async function load(path: string) {
+export async function loadPrivate(path: string) {
   const expected = await lstat(path);
   if (!expected.isFile()) refuse();
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -107,7 +107,7 @@ async function enroll(profile: string, cipher: SecretCipher, directory: string) 
     }
   }
   await checkACL([path]);
-  const value = cipher.decrypt(await load(path));
+  const value = cipher.decrypt(await loadPrivate(path));
   const identity = value.slice(prefix.length);
   if (!value.startsWith(prefix) || !/^[a-f0-9]{96}$/u.test(identity)) refuse();
   return { profileId: identity.slice(0, 32), secret: Buffer.from(identity.slice(32), "hex") };

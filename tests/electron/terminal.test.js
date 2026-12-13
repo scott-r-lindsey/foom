@@ -2759,3 +2759,107 @@ test("local host accepts deny-only macOS ACLs and rejects grants before enrollme
   assert.equal(await enroll(), true);
   await handle.dispose();
 });
+
+test("local host detached SEA holds ownership and recovers only after crash", {
+  skip: process.platform === "win32",
+  timeout: deadline(45_000),
+}, async (context) => {
+  const { randomBytes } = require("node:crypto");
+  const { lstat, realpath } = require("node:fs/promises");
+  const { localEnrollment } = require("../../build/main/terminals/local-enrollment.js");
+  const { localHost } = require("../../build/main/terminals/local-host.js");
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "d")));
+  removeAfterApps(context, root);
+  const app = await launchApp(context, { fixture: "empty-board" });
+  let plaintext;
+  const enrollment = await localEnrollment(root, {
+    supported: () => true,
+    available: () => true,
+    encrypt: (value) => {
+      plaintext = value;
+      return randomBytes(32);
+    },
+    decrypt: () => plaintext,
+  });
+  const artifact = {
+    ...JSON.parse(await readFile("build/remote-host/manifest.json", "utf8")),
+    path: path.resolve("build/remote-host/foom-host"),
+  };
+  const start = () => localHost(enrollment, artifact);
+  const socket = enrollment.socket;
+  let host;
+  try {
+    const launches = await Promise.allSettled([start(), start()]);
+    host = launches.find((item) => item.status === "fulfilled")?.value;
+    if (!host) throw launches[0].reason;
+    for (const result of launches)
+      if (result.status === "fulfilled") assert.equal(result.value.epoch, host.epoch);
+    assert.deepEqual(host.sessions, []);
+    const before = await lstat(socket);
+    assert.equal(before.mode & 0o777, 0o600);
+    const reattached = await app.evaluate(
+      async (_, { modulePath, socket, profileId, key }) => {
+        const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+        return load(modulePath).localHost(
+          { socket, profileId, secret: Buffer.from(key, "hex") },
+          {},
+        );
+      },
+      {
+        modulePath: path.resolve("build/main/terminals/local-host.js"),
+        socket,
+        profileId: enrollment.profileId,
+        key: enrollment.secret.toString("hex"),
+      },
+    );
+    assert.deepEqual(reattached, host);
+    const identity = await require("node:fs/promises").open(
+      path.join(root, "local-host", "identity"),
+      "r",
+    );
+    try {
+      const contender = require("node:child_process").spawnSync(
+        path.resolve("build/console/foom-slot"),
+        ["--lock-local"],
+        {
+          stdio: ["ignore", "ignore", "ignore", identity.fd],
+          env: {},
+        },
+      );
+      assert.equal(contender.status, 1);
+    } finally {
+      await identity.close();
+    }
+    process.kill(host.pid, "SIGSTOP");
+    await assert.rejects(start(), /Local host unavailable/);
+    assert.equal((await lstat(socket)).ino, before.ino);
+    const old = host;
+    process.kill(old.pid, "SIGKILL");
+    host = undefined;
+    await expect
+      .poll(() => {
+        try {
+          process.kill(old.pid, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      })
+      .toBe(true);
+    host = await start();
+    assert.notEqual(host.epoch, old.epoch);
+  } finally {
+    if (host) {
+      process.kill(host.pid, "SIGCONT");
+      process.kill(host.pid, "SIGTERM");
+      await expect
+        .poll(async () =>
+          lstat(socket).then(
+            () => false,
+            (error) => error.code === "ENOENT",
+          ),
+        )
+        .toBe(true);
+    }
+  }
+});

@@ -2,8 +2,7 @@
 
 This internal host API assumes a trusted caller. Only the fixture inventory
 transport described below may expose a read-only snapshot. All lease and
-terminal operations remain in process. There is no renderer capability or
-discovery file.
+terminal operations remain in process. There is no renderer capability. Only the detached fixture publishes discovery.
 Terminal IDs, launch generations and host epochs identify launches. None
 authenticates an app. Private Unix modes alone allow other same-UID processes
 to connect. Even with app authentication, hostile same-UID processes that can
@@ -108,12 +107,12 @@ enrollment, requires recovery. Reopening never regenerates a key. Copying
 the ciphertext to another profile fails the path check. Filesystem checks
 are separate observations and do not defend against hostile same-UID races.
 
-The Node fixture binds the server to `<profile>/local-host/h.sock` and
+The v1 Node fixture binds the server to `<profile>/local-host/h.sock` and
 cleans up the socket. During bind, the 0700 `local-host` directory restricts
 access to the socket path. The fixture sets the socket mode to 0600 only
 after the server emits `listening`.
 
-Both sides already know the host epoch. TLS 1.2 with only `ECDHE-PSK-CHACHA20-POLY1305`
+In v1 both sides already know the host epoch. TLS 1.2 with only `ECDHE-PSK-CHACHA20-POLY1305`
 uses identity `foom-inventory-v1`. HKDF-SHA256 derives a 32-byte PSK from
 the management key, with the lowercase hexadecimal profile ID as UTF-8 salt
 and `foom-inventory-v1/<epoch>` as UTF-8 info. TLS authenticates both peers
@@ -152,5 +151,90 @@ data or transport diagnostics.
 Fixture tests substitute a previously accepted TLS application record in
 each direction after a fresh handshake, both within an epoch and after an
 epoch change. Replayed requests cannot read state and replayed responses
-cannot supply inventory. Production socket ownership, discovery, bootstrap,
-advisory locking and recovery remain open.
+cannot supply inventory. The detached fixture below uses a separate protocol identity.
+
+## Detached inventory fixture
+
+Only the Unix fixture SEA built with `--fixture-resources` accepts
+`--local-fixture`. The [main launcher](../../src/main/terminals/local-host.ts)
+takes fresh enrollment and a trusted native artifact descriptor from the
+fixture. No startup or quit path calls it. The SSH protocol is unchanged.
+
+### Ownership and bootstrap
+
+Main checks the canonical private directory and opens its existing identity
+without following links. The singly linked 0600 identity file doubles as the
+stable lock inode. Enrollment never replaces it. Main tries a discovered
+endpoint before staging anything. Only absence of both entries or a refused
+Unix connection allows an attempt to take ownership.
+
+The bundled Unix helper runs `--lock-local` on descriptor 3. It verifies an
+owner-only regular file and takes an exclusive nonblocking flock. The helper,
+main and then the SEA share the same open file description. The helper exits
+without unlocking. The SEA inherits the lock on descriptor 4 and checks it
+against the profile identity inode. Main closes its copy after startup. The
+last close, including process death, releases ownership. A losing launcher
+fails without changing either endpoint entry.
+
+Under this lock main verifies platform, architecture and SHA-256, stages
+a complete 0500 SEA in a private temporary directory and publishes it by
+rename to `local-host/<sha256>/foom-host`. It checks permissions, ownership,
+link count and content before every launch. It refuses a damaged build and
+retains older builds. The relocated SEA hashes itself and uses the embedded
+native PTY assets and their existing verified extraction beside the executable.
+It needs no original bundle at runtime. Fixture teardown removes the enclosing
+test profile after the host exits. Production resource collection and release
+signing qualification remain open.
+
+Main detaches the process with an empty environment, working directory `/`,
+ignored standard streams and no referenced child handle. Descriptor 3 carries
+exactly 16 binary profile ID bytes and 32 key bytes followed by EOF. A short
+or oversized bootstrap fails. The reverse direction carries one readiness
+byte (1) after publication. Both ends bound startup to five seconds from
+launch or host entry. Credentials never enter arguments, environment or
+discovery. The fixture uses umask 077 and sets the listening socket to 0600
+inside the private directory. SIGTERM, SIGINT and a 60-second orphan limit
+close this inventory-only fixture. Teardown checks both inodes before closing
+the listener and removing discovery while still holding the lock.
+
+### Discovery and recovery
+
+The 0600 singly linked `discovery` file is bounded to 4096 bytes and contains
+only compact JSON in this order. The `socket` must equal the enrolled path,
+`epoch` is a UUIDv4, `pid` is a positive integer and `uid` is the owner.
+The `lock` and `inode` fields identify the identity file and socket as
+decimal device/inode pairs separated by a slash. Main verifies these against
+the filesystem. The PID is diagnostic only. Discovery cannot select a build,
+supply capabilities or authorize a signal.
+
+After ECONNREFUSED, main takes the same lifetime lock, checks the complete
+record and filesystem identities again and retries the connection. Only a
+second refusal with unchanged inodes permits unlinking stale entries. A new
+host generates a new epoch. Partial publication, changed ownership, malformed
+records, timeouts, handshake failures and incompatible hosts fail closed.
+A crash between filesystem operations can leave an ambiguous pair requiring
+manual recovery. Hostile same-UID races and root remain outside the guarantee.
+
+### Authenticated hello
+
+Detached peers use the same pinned TLS settings and deadlines as v1 with
+PSK identity `foom-local-v2` and HKDF info `foom-local-v2/<epoch>`. There is
+no v1 fallback. After authentication the host sends a compact UTF-8 JSON
+object terminated by LF, at most 1024 bytes including LF. Before writing
+any application byte, main requires exactly these four fields with unique
+keys and lossless compact JSON encoding.
+
+- `major` is an integer from 1 through 65535. This fixture speaks 2.
+- `minor` is an integer from 0 through 65535. The host sends 0.
+- `build` is the lowercase 64-digit hexadecimal SHA-256 of the running SEA.
+- `capabilities` contains up to 32 unique names matching `[a-z][a-z0-9-]{0,31}`.
+
+Only this authenticated hello supplies compatibility facts. Main accepts
+other minor versions and extra valid capability names within major 2.
+It requires `inventory` and refuses builds on the caller's security denylist.
+Older and newer majors produce distinct restart errors. Missing capability
+or disallowed builds require an update. Malformed or oversized hellos and
+transport failures give no inventory. On success the client sends the same
+one-byte request and validates the same bounded snapshot as v1. Management,
+view traffic, opt-in desktop integration and disposable-profile shutdown
+remain separate work.
