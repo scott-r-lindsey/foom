@@ -119,11 +119,11 @@ downloader/executor shared by human-clicked installers (#1071); it imports only
 Node built-ins and grants no control authority. Other Node-common imports remain
 refused from terminal-host; the console cannot import main, Electron or terminal-host policy. Renderer and shared modules cannot import Node, Electron, node-pty or headless xterm. The sandboxed preload may import Electron at runtime and shared declarations as types. Its sole shared runtime dependency, `shared/board-commands.ts`, is pure browser-safe data and validation bundled inline by esbuild; the sandbox loader still requires only Electron. The boundary lint rule permits only this specific shared module.
 
-Within main and renderer, `foom/area-boundaries` also freezes cross-area edges and
-finite public-module lists. See the [incremental area import freeze](../map.md#area-import-freeze-1127)
-for the policy files, historical reciprocal-pair baseline and amendment process.
-Main and renderer have no reciprocal area pairs left. Giving each area a
-[single public entry](../map.md#area-boundary-follow-ups) remains a follow-up.
+Within main and renderer, `foom/area-boundaries` checks cross-area edges and
+limits each target to one public entry. Existing deep imports have a shrinking
+per-file baseline. See the [area import freeze](../map.md#area-import-freeze-1127)
+for policy amendments and how to prune stale exceptions. Main and renderer
+have no reciprocal area pairs left.
 
 Import implementations and their types directly from their owning modules; do not
 add migration-only `export *` forwarding files. Provider launch preparation lives

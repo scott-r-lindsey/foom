@@ -8,7 +8,7 @@ surface. These are decided rules; changing a decision needs its own PR and docs.
 ## Area import freeze (#1127)
 
 [`scripts/area-boundaries.json`](../scripts/area-boundaries.json) declares each
-main and renderer area's finite public-module list and allowed imports (`type`
+main and renderer area's public entry and allowed imports (`type`
 or `value`). `foom/area-boundaries` enforces it in `pnpm run lint`, including
 re-exports, literal dynamic imports, `require`, import-equals and import types,
 across `.ts`, `.tsx`, `.cts`, `.mts`, `.js`, `.cjs` and `.mjs` source files.
@@ -18,7 +18,8 @@ current dynamic-specifier exceptions. Package-local `#` aliases resolve through
 the nearest `package.json` imports map, including wildcard and conditional local
 targets; every conditional target must satisfy the policy. Missing, invalid or
 unsupported alias targets fail closed.
-A permitted edge does not permit importing other modules inside the target area.
+Each `publicModules` list contains one entry, or none for private or asset-only
+areas and process roots. An allowed edge grants access only to that entry.
 Types count as dependencies; type-only edges cannot become runtime imports.
 
 The initial freeze captured existing imports and kept orchestration's leaf
@@ -31,6 +32,18 @@ Do not regenerate it from new imports to make lint pass. An intentional amendmen
 needs a separate, explicitly justified boundary-policy PR updating the snapshot
 and its digest as well as the active map. Ordinary refactors should shrink the
 active policy when the last consumer disappears.
+
+[Deep import exceptions](../scripts/area-exceptions.json) record the remaining
+uses of private modules. Each occurrence is scoped to its importer, resolved
+target (both relative to `src/`) and `type` or `value` kind. This baseline can
+only shrink. A new consumer, extra occurrence or change of kind fails lint.
+When removing a deep import, delete its stale occurrence and any empty importer
+key. Lint rejects missing importers and checks each remaining occurrence
+against the version in `origin/main`. Fetch origin before linting. Removing
+one occurrence grants no credit toward a different dependency or a duplicate.
+Pruning requires no change to the rule. Never add an exception to propose an edge.
+Instead, change the map in a policy PR and explain why the public entry is
+needed and why an existing contract cannot serve the caller.
 
 Preflight consumes the board, sound, terminal and UI APIs. The board consumes
 the sound and terminal APIs. Shared renderer modules at the root provide the
@@ -47,8 +60,8 @@ amendment rather than silently creating a new unrestricted folder.
 
 The explicit #1247 amendment isolates the phase-C legacy JSON importer and its
 prepared adapters in temporary `main/data-import`. It permits only the required
-feature-parser edges and public modules, plus data's database/schema API and
-setup's `github-sign-in.ts` entry for wiring (#1178). Wiring may compose the
+feature-parser edges. Existing imports of data's database/schema modules and
+setup's `github-sign-in.ts` (#1178) are now private-module exceptions. Wiring may compose the
 importer; data cannot import it back and retains only its `window: type` edge.
 The historical snapshot and pinned digest include this justified amendment;
 no reciprocal pairs were added. Delete `main/data-import` and its policy entries
@@ -68,12 +81,11 @@ attachments, private session records and checkout outcomes live at the main root
 
 ### Area boundary follow-ups
 
-The active main and renderer policies have no reciprocal pairs. Single public
-entry points are a follow-up.
-File-level `import/no-cycle` remains disabled here: the exploratory full-repo run
-found existing cycles in the legacy forge test helpers and macOS signing scripts.
-Those cycles and further cycle-rule rollout are separate follow-ups, without
-suppressions or unrelated runtime refactors in this change.
+The active main and renderer policies have no reciprocal pairs. Migrate
+remaining deep imports to public entries or shared contracts as areas change.
+Oxlint enforces `import/no-cycle` across `src/`. Extending it to the entire
+repository requires removing the cycles between the legacy forge test helpers
+and between `macos-sign.mjs` and `remote-host-darwin.mjs`.
 
 ## Selection rules
 

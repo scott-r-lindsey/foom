@@ -7,6 +7,7 @@ import {
   areaBoundaries,
   areaPolicy,
   processBoundaries,
+  validateAreaExceptions,
   validateAreaPolicy,
 } from "../../../scripts/lint-boundaries.mjs";
 
@@ -70,7 +71,7 @@ writeFileSync(
   resolve(aliasDirectory, "package.json"),
   JSON.stringify({
     imports: {
-      "#window": "./window/appearance.ts",
+      "#window": "./window/window-ipc.ts",
       "#internal": "./agents/providers/provider.d.ts",
       "#missing-file": "./agents/does-not-exist.ts",
       "#blocked": null,
@@ -78,7 +79,7 @@ writeFileSync(
       "#patterns/*": "./window/*.ts",
       "#agents*agents": "./agents/agents.ts",
       "#two*stars*": "./agents/agents.ts",
-      "#conditional": { import: "./agents/agents.ts", require: "./window/appearance.ts" },
+      "#conditional": { import: "./agents/agents.ts", require: "./window/window-ipc.ts" },
     },
   }),
   { flag: "wx" },
@@ -89,24 +90,21 @@ afterAll(() => {
 const aliasFile = resolve(aliasDirectory, "config/example.ts");
 
 const areaValid: [string, string][] = [
-  ["main/data-import/example.ts", 'import { ProfileDatabase } from "../data/sqlite/database";'],
-  ["main/data-import/example.ts", 'import { parseMessageBoard } from "../control/message-board";'],
-  [
-    "main/data-import/example.ts",
-    'import type { ReviewCheckout } from "../workspace/review-worktrees";',
-  ],
+  ["main/data-import/example.ts", 'import "../data/view-changes";'],
+  ["main/data-import/example.ts", 'import "../control/runtime";'],
+  ["main/data-import/example.ts", 'import type { Workspace } from "../workspace/workspace";'],
   ["main/wiring/example.ts", 'import { importLegacy } from "../data-import/importer";'],
-  ["main/wiring/example.ts", 'import "../setup/github-sign-in";'],
+  ["main/wiring/example.ts", 'import "../setup/setup";'],
   ["main/workspace/example.ts", 'import { AgentService } from "../agents/agents";'],
   ["main/workspace/example.ts", 'import { helper } from "./internal";'],
   ["main/workspace/example.ts", "import(`./internal`);"],
   ["main/workspace/example.ts", "require(`./internal`);"],
   ["main/workspace/example.ts", 'import type { Shell } from "../../shared/workspace";'],
-  ["main/config/example.ts", 'import type { Size } from "../window/appearance";'],
-  ["main/config/example.ts", 'import { type Size } from "../window/appearance.js";'],
-  ["main/config/example.ts", 'export type { Size } from "../window/appearance";'],
-  ["main/config/example.ts", 'export { type Size } from "../window/appearance";'],
-  ["main/config/example.ts", 'type WindowSize = import("../window/appearance").Size;'],
+  ["main/config/example.ts", 'import type { Size } from "../window/window-ipc";'],
+  ["main/config/example.ts", 'import { type Size } from "../window/window-ipc.js";'],
+  ["main/config/example.ts", 'export type { Size } from "../window/window-ipc";'],
+  ["main/config/example.ts", 'export { type Size } from "../window/window-ipc";'],
+  ["main/config/example.ts", 'type WindowSize = import("../window/window-ipc").Size;'],
   ["main/wiring/example.ts", 'import { Workspace } from "../workspace/workspace";'],
   ["main/wiring/example.ts", 'import { ThemeLibrary } from "../themes/library";'],
   ["main/main.ts", 'import { runApplication } from "./wiring/application";'],
@@ -119,16 +117,34 @@ const areaValid: [string, string][] = [
   ["renderer/board/example.tsx", 'const view = require("../terminal/terminal-view-source");'],
   ["renderer/board/example.tsx", 'import view = require("../terminal/terminal-view-source");'],
   ["renderer/board/example.tsx", 'import { useState } from "react";'],
-  ...["terminal-view-source", "terminal-view-source.d", "terminal-view-source.d.ts"].map<
-    [string, string]
-  >((specifier) => [
+  [
     "renderer/board/example.tsx",
-    `import type { TerminalViewSource } from "../terminal/${specifier}";`,
-  ]),
-  ["renderer/app.tsx", 'import { Board } from "./board/board-view";'],
+    'import type { TerminalViewSource } from "../terminal/terminal-view-source";',
+  ],
+  ["main/agents/agents.ts", 'import "../terminals/remote-bootstrap";'],
+  [
+    "main/agents/remote-launch.ts",
+    'import type { Bootstrap } from "../terminals/remote-bootstrap";',
+  ],
+  ["renderer/example.tsx", 'import { Board } from "./board/board-view";'],
   ["main/workspace/example.ts", 'import { profile } from "../profile";'],
 ];
 const areaInvalid: [string, string, string][] = [
+  ["main/agents/example.ts", 'import "../terminals/remote-bootstrap";', "entry"],
+  ["main/agents/agents.ts", 'import "../terminals/terminal-ipc";', "stale"],
+  [
+    "main/agents/agents.ts",
+    'import "../terminals/remote-bootstrap"; import "../terminals/remote-bootstrap";',
+    "entry",
+  ],
+  ["main/wiring/example.ts", 'import "../setup/github-sign-in";', "entry"],
+  ...["terminal-view-source.d", "terminal-view-source.d.ts"].map<[string, string, string]>(
+    (specifier) => [
+      "renderer/board/example.tsx",
+      `import type { TerminalViewSource } from "../terminal/${specifier}";`,
+      "entry",
+    ],
+  ),
   ["main/data/example.ts", 'import "../data-import/importer";', "edge"],
   ["main/data/example.ts", 'import type { SecretCipher } from "../setup/environment";', "edge"],
   ["main/data/example.ts", 'import "../window/window-placement";', "types"],
@@ -137,13 +153,13 @@ const areaInvalid: [string, string, string][] = [
   ["main/data-import/example.ts", 'import "../data/view-registry";', "entry"],
   ["main/data-import/example.ts", 'import "../terminals/terminal-ipc";', "edge"],
   ["main/wiring/example.ts", 'import "../data-import/legacy-batch";', "entry"],
-  ["main/config/example.ts", "import(`../window/appearance`);", "types"],
-  ["main/config/example.ts", "require(`../window/appearance`);", "types"],
+  ["main/config/example.ts", "import(`../window/window-ipc`);", "types"],
+  ["main/config/example.ts", "require(`../window/window-ipc`);", "types"],
   ["main/config/example.ts", "import(`../window/${name}`);", "unresolved"],
   ["main/config/example.ts", "require(`../window/${name}`);", "unresolved"],
   ["main/config/example.ts", "import(path);", "unresolved"],
   ...["cts", "mts", "js", "cjs", "mjs"].flatMap<[string, string, string]>((extension) => [
-    [`main/config/new-file.${extension}`, 'import("../window/appearance");', "types"],
+    [`main/config/new-file.${extension}`, 'import("../window/window-ipc");', "types"],
     [`renderer/new-area/new-file.${extension}`, "const local = 1; void local;", "unknown"],
   ]),
   ["main/terminals/example.ts", 'import type { Workspace } from "../workspace/workspace";', "edge"],
@@ -152,13 +168,13 @@ const areaInvalid: [string, string, string][] = [
     'import type { WorktreeService } from "../workspace/worktrees";',
     "edge",
   ],
-  ["main/config/example.ts", 'import { Size } from "../window/appearance";', "types"],
-  ["main/config/example.ts", 'import { type Size, runtime } from "../window/appearance";', "types"],
-  ["main/config/example.ts", 'import "../window/appearance";', "types"],
-  ["main/config/example.ts", 'export * from "../window/appearance";', "types"],
-  ["main/config/example.ts", 'import("../window/appearance");', "types"],
-  ["main/config/example.ts", 'require("../window/appearance");', "types"],
-  ["main/config/example.ts", 'import service = require("../window/appearance");', "types"],
+  ["main/config/example.ts", 'import { Size } from "../window/window-ipc";', "types"],
+  ["main/config/example.ts", 'import { type Size, runtime } from "../window/window-ipc";', "types"],
+  ["main/config/example.ts", 'import "../window/window-ipc";', "types"],
+  ["main/config/example.ts", 'export * from "../window/window-ipc";', "types"],
+  ["main/config/example.ts", 'import("../window/window-ipc");', "types"],
+  ["main/config/example.ts", 'require("../window/window-ipc");', "types"],
+  ["main/config/example.ts", 'import service = require("../window/window-ipc");', "types"],
   ["main/workspace/example.ts", 'import { helper } from "../agents/command-path";', "entry"],
   ["main/wiring/example.ts", 'import { helper } from "../workspace/internal";', "entry"],
   [
@@ -176,7 +192,7 @@ const areaInvalid: [string, string, string][] = [
   ["renderer/board/example.tsx", 'type Menu = import("../terminal/internal").Menu;', "entry"],
   ["renderer/board/example.tsx", 'import "../new-area/internal";', "unknown"],
   ["renderer/new-area/example.tsx", "export {};", "unknown"],
-  ["renderer/app.tsx", 'import "./board/private";', "entry"],
+  ["renderer/example.tsx", 'import "./board/private";', "entry"],
 ];
 
 const aliasInvalid: [string, string][] = [
@@ -205,12 +221,50 @@ new RuleTester().run("area-boundaries", areaBoundaries, {
       errors: [{ messageId }],
     }))
     .concat(
+      [
+        {
+          filename: resolve("src/main/agents/remote-launch.ts"),
+          code: 'import "../terminals/remote-bootstrap";',
+          errors: [{ messageId: "entry" }, { messageId: "stale" }],
+        },
+      ],
       aliasInvalid.map(([code, messageId]) => ({
         filename: aliasFile,
         code,
         errors: [{ messageId }],
       })),
     ),
+});
+
+describe("deep import exceptions can only be retired", () => {
+  const file = "main/agents/consumer.ts";
+  const other = "main/agents/other.ts";
+  const dependency = "type main/terminals/remote-bootstrap.ts";
+  const base = {
+    [file]: [dependency, "value main/terminals/remote-transport.ts"],
+    [other]: [dependency, dependency],
+  };
+
+  test("retire an importer and one of two identical occurrences", () => {
+    const pruned = { [other]: [dependency] };
+    expect(validateAreaExceptions(base, pruned)).toEqual([]);
+    expect(validateAreaExceptions(pruned, base)).toHaveLength(3);
+  });
+
+  test.each([
+    ["new target", file, "type main/terminals/private.ts"],
+    ["new importer", "main/agents/new.ts", dependency],
+    ["duplicate", file, dependency],
+    ["kind change", file, "value main/terminals/remote-bootstrap.ts"],
+  ] as const)("pruning cannot hide a %s", (change, importer, added) => {
+    const proposed: Record<string, string[]> = {
+      [file]: change === "kind change" ? [] : [dependency],
+    };
+    proposed[importer] = [...(proposed[importer] ?? []), added];
+    expect(validateAreaExceptions(base, proposed)).toEqual([
+      `new deep import exception: ${importer} -> ${added}`,
+    ]);
+  });
 });
 
 test("area policy accepts removals and narrowing without changing the historical ceiling", () => {
@@ -235,6 +289,14 @@ test.each(["main", "renderer"])("%s area imports have no reciprocal pairs", (pro
       expect(Object.hasOwn(dependency.imports, name), `${name} ↔ ${target}`).toBe(false);
     }
   }
+});
+
+test("an area cannot keep two historical entries public", () => {
+  expect(
+    validateAreaPolicy({
+      main: { agents: { publicModules: ["agents.ts", "agent-list.ts"], imports: {} } },
+    }),
+  ).toEqual(["multiple public entries for main/agents"]);
 });
 
 test("area policy rejects a new public module, area and process", () => {

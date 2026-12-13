@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import areaSnapshot from "./area-boundaries-baseline.json" with { type: "json" };
+import exceptions from "./area-exceptions.json" with { type: "json" };
 import configuredAreas from "./area-boundaries.json" with { type: "json" };
 import { builtinModules } from "node:module";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gitSync } from "../tests/helpers/git.js";
 
 const sourceRoot = fileURLToPath(new URL("../src/", import.meta.url));
 const processes = new Set([
@@ -150,6 +152,8 @@ export function validateAreaPolicy(policy) {
         continue;
       }
       const original = snapshot[name];
+      if (area.publicModules.length > 1)
+        errors.push(`multiple public entries for ${process}/${name}`);
       for (const module of area.publicModules) {
         if (!original.publicModules.includes(module))
           errors.push(`new public module ${process}/${name}/${module}`);
@@ -169,7 +173,52 @@ export function validateAreaPolicy(policy) {
   }
   return errors;
 }
-const policyErrors = validateAreaPolicy(areaPolicy);
+
+/**
+ * Each occurrence on main grants exactly one match in the same importer.
+ * @param {Record<string, string[]>} base
+ * @param {Record<string, string[]>} proposed
+ */
+export function validateAreaExceptions(base, proposed) {
+  const errors = [];
+  for (const [file, dependencies] of Object.entries(proposed)) {
+    const remaining = [...(base[file] ?? [])];
+    for (const dependency of dependencies) {
+      const index = remaining.indexOf(dependency);
+      if (index === -1) errors.push(`new deep import exception: ${file} -> ${dependency}`);
+      else remaining.splice(index, 1);
+    }
+  }
+  return errors;
+}
+
+function checkAreaExceptions() {
+  const options = { cwd: dirname(sourceRoot), encoding: "utf8" };
+  const path = "scripts/area-exceptions.json";
+  const ref = "refs/remotes/origin/main";
+  try {
+    const blob = gitSync(["ls-tree", "--format=%(objectname)", ref, "--", path], options).trim();
+    if (blob) {
+      const base = JSON.parse(gitSync(["cat-file", "blob", blob], options));
+      return validateAreaExceptions(base, exceptions);
+    }
+    // Bootstrap #1127 only. Once main contains the file, even an original
+    // occurrence is forbidden if it has since been retired.
+    const initial = "2807b8ea24f6306928a433c8d8efe768a6dd9cc869752b79692e9969896a3969";
+    return createHash("sha256").update(JSON.stringify(exceptions)).digest("hex") === initial
+      ? []
+      : ["initial deep import baseline changed before landing on main"];
+  } catch {
+    return ["cannot read the deep import baseline from origin/main; fetch origin before linting"];
+  }
+}
+
+const policyErrors = [...validateAreaPolicy(areaPolicy), ...checkAreaExceptions()];
+// Deleted importers never get a rule visitor.
+for (const file of Object.keys(exceptions)) {
+  if (!existsSync(resolve(sourceRoot, file)))
+    policyErrors.push(`stale deep import baseline for missing ${file}`);
+}
 
 function areaOwner(filename) {
   const [process, area, ...rest] = relative(sourceRoot, filename).split(sep);
@@ -258,8 +307,9 @@ export const areaBoundaries = {
     schema: [],
     messages: {
       edge: "{{from}} cannot import {{to}} in {{file}}; the edge is outside the frozen area policy.",
-      entry:
-        "{{from}} cannot deep-import {{to}} in {{file}}; target one of its declared public modules.",
+      entry: "{{from}} cannot deep-import {{to}} in {{file}}; use its public entry.",
+      stale:
+        "Remove stale deep import from scripts/area-exceptions.json: {{file}} -> {{dependency}}.",
       types: "{{from}} may import only types from {{to}} in {{file}}.",
       wiring: "{{from}} cannot import composition root {{to}} in {{file}}.",
       unknown: "{{from}} uses undeclared area {{to}} in {{file}}.",
@@ -273,6 +323,10 @@ export const areaBoundaries = {
     const from = areaOwner(filename);
     if (!from) return {};
     const areas = areaPolicy[from.process];
+    const file = relative(sourceRoot, filename).split(sep).join("/");
+    // A multiset per visitor keeps duplicate imports bounded and works across
+    // Oxlint workers without sharing mutable state between files.
+    const unused = [...(exceptions[file] ?? [])];
     if (policyErrors.length)
       return {
         Program(node) {
@@ -342,17 +396,22 @@ export const areaBoundaries = {
         context.report({ node, messageId: "edge", data });
         return;
       }
-      if (
-        !areas[to.area].publicModules.some(
-          (module) => target === resolve(sourceRoot, from.process, to.area, module),
-        )
-      ) {
-        context.report({ node, messageId: "entry", data });
+      if (edge === "type" && !typeOnly) {
+        context.report({ node, messageId: "types", data });
         return;
       }
-      if (edge === "type" && !typeOnly) context.report({ node, messageId: "types", data });
+      const [entry] = areas[to.area].publicModules;
+      if (entry && target === resolve(sourceRoot, from.process, to.area, entry)) return;
+      const dependency = `${typeOnly ? "type" : "value"} ${data.file}`;
+      const index = unused.indexOf(dependency);
+      if (index === -1) context.report({ node, messageId: "entry", data });
+      else unused.splice(index, 1);
     }
     return {
+      "Program:exit"(node) {
+        for (const dependency of unused)
+          context.report({ node, messageId: "stale", data: { file, dependency } });
+      },
       ImportDeclaration(node) {
         check(
           node,
