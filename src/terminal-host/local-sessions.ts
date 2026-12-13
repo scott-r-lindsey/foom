@@ -1,3 +1,4 @@
+import { isLocalSessionId } from "../shared/terminal-host-local";
 import { randomUUID } from "node:crypto";
 import type { TerminalSpec } from "../shared/desktop";
 import { localProcessGroup } from "./local-process-group";
@@ -22,10 +23,6 @@ type Client = {
   output: (launch: Launch, token: string, data: string) => boolean;
   dropped: (launch: Launch) => void;
 };
-
-export function isLocalSessionId(value: unknown): value is string {
-  return typeof value === "string" && /^[a-zA-Z0-9_.-]{1,200}$/u.test(value);
-}
 
 /** Host-internal operations behind a single authenticated app connection. */
 export class LocalSessions {

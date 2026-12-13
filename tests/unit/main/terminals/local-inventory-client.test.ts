@@ -1,0 +1,166 @@
+import { hkdfSync, randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer as rawServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer, type TLSSocket } from "node:tls";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { readLocalInventory } from "../../../../src/main/terminals/local-inventory-client";
+
+describe.skipIf(process.platform === "win32")("main local inventory client", () => {
+  const epoch = randomUUID();
+  const profileId = randomBytes(16).toString("hex");
+  const secret = randomBytes(32);
+  const row = { epoch, id: "one", generation: randomUUID() };
+  const body = (sessions: unknown) => JSON.stringify({ epoch, sessions });
+  const failure = "Local inventory unavailable";
+  let root: string;
+  let socket: string;
+  let server: Server | undefined;
+  const read = () => readLocalInventory({ socket, profileId, secret }, epoch);
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "i"));
+    socket = join(root, "h.sock");
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    const listener = server;
+    if (listener?.listening)
+      await new Promise<void>((resolve) =>
+        listener.close(() => {
+          resolve();
+        }),
+      );
+    await rm(root, { recursive: true, force: true });
+  });
+
+  async function listen(reply: (peer: TLSSocket) => void, ciphers = "ECDHE-PSK-CHACHA20-POLY1305") {
+    const psk = Buffer.from(
+      hkdfSync("sha256", secret, profileId, "foom-inventory-v1/" + epoch, 32),
+    );
+    server = createServer(
+      {
+        minVersion: "TLSv1.2",
+        maxVersion: "TLSv1.2",
+        ciphers,
+        pskCallback: (_, name) => (name === "foom-inventory-v1" ? psk : null),
+      },
+      (peer) => {
+        peer.on("error", () => {
+          peer.destroy();
+        });
+        peer.once("data", (bytes: Buffer) => {
+          expect(bytes).toEqual(Buffer.from([1]));
+          reply(peer);
+        });
+      },
+    );
+    server.listen(socket);
+    await once(server, "listening");
+  }
+
+  test("accepts a split maximum inventory with unique launches and Unix exit codes", async () => {
+    const sessions = Array.from({ length: 96 }, (_, i) => ({
+      epoch,
+      id: String(i).padEnd(200, "."),
+      generation: randomUUID(),
+      code: i === 0 ? 0 : 255,
+    }));
+    const data = body(sessions);
+    await listen((peer) => {
+      peer.write(data.slice(0, 25));
+      peer.end(data.slice(25));
+    });
+    expect(await read()).toEqual({ epoch, sessions });
+  });
+
+  test("rejects the whole authenticated snapshot on malformed framing, ambiguous keys or invalid fields", async () => {
+    const invalid = [
+      "",
+      "null",
+      "[]",
+      "{",
+      body([]) + body([]),
+      Buffer.concat([Buffer.from(body([])), Buffer.from([255])]),
+      '{"epoch":"other",' + body([]).slice(1),
+      JSON.stringify({ epoch: randomUUID(), sessions: [] }),
+      JSON.stringify({ epoch, sessions: [], other: true }),
+      body({}),
+      body([null]),
+      body([[]]),
+      body([row, { ...row, epoch: randomUUID(), id: "two", generation: randomUUID() }]),
+      body([{ ...row, extra: true }]),
+      body([{ ...row, id: "bad id" }]),
+      body([{ ...row, generation: "bad" }]),
+      body([row, { ...row, id: "two" }]),
+      body([row, { ...row, generation: randomUUID() }]),
+      ...[null, false, -1, 256, "1", 1.1].map((code) => body([{ ...row, code }])),
+      body(
+        Array.from({ length: 97 }, (_, i) => ({ ...row, id: String(i), generation: randomUUID() })),
+      ),
+    ];
+    let data: string | Buffer = "";
+    await listen((peer) => {
+      peer.end(data);
+    });
+    for (data of invalid) await expect(read()).rejects.toThrow(failure);
+  });
+
+  test("refuses a missing socket, invalid enrollment or epoch, and static PSK", async () => {
+    await expect(read()).rejects.toThrow(failure);
+    await listen(() => {
+      throw new Error("Unexpected request");
+    }, "PSK-CHACHA20-POLY1305");
+    await expect(read()).rejects.toThrow(failure);
+    const enrollment = { socket, profileId, secret };
+    await expect(readLocalInventory(enrollment, "bad")).rejects.toThrow(failure);
+    for (const invalid of [
+      { profileId: "bad" },
+      { secret: Buffer.alloc(0) },
+      { socket: "x".repeat(101) },
+    ]) {
+      await expect(readLocalInventory({ ...enrollment, ...invalid }, epoch)).rejects.toThrow(
+        failure,
+      );
+    }
+  });
+
+  test.each(["handshake", "response", "overflow"])(
+    "closes the socket and clears both timers on %s failure",
+    async (stage) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const { promise: connected, resolve: ready } = Promise.withResolvers<Socket>();
+      if (stage === "handshake") {
+        server = rawServer((peer) => {
+          peer.once("data", () => {
+            ready(peer);
+          });
+        });
+        server.listen(socket);
+        await once(server, "listening");
+      } else {
+        await listen((peer) => {
+          ready(peer);
+        });
+      }
+      const rejected = expect(read()).rejects.toThrow(failure);
+      const peer = await connected;
+      const closed = new Promise<void>((resolve) =>
+        peer.once("close", () => {
+          resolve();
+        }),
+      );
+      if (stage === "handshake") vi.advanceTimersByTime(3000);
+      else if (stage === "overflow") peer.write(Buffer.alloc(65537));
+      else {
+        vi.advanceTimersByTime(4900);
+        peer.write(body([]));
+        vi.advanceTimersByTime(100);
+      }
+      await rejected;
+      await closed;
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+});

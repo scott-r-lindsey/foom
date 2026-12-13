@@ -2679,36 +2679,20 @@ test("local host inventory negotiates ephemeral PSK from Electron main", {
     await once(server, "listening");
     await chmod(socket, 0o600);
     const result = await app.evaluate(
-      async (_, { socket, epoch, profile, key }) => {
-        const { connect } = process.getBuiltinModule("node:tls");
-        const { hkdfSync } = process.getBuiltinModule("node:crypto");
-        const identity = "foom-inventory-v1";
-        const psk = Buffer.from(
-          hkdfSync("sha256", Buffer.from(key, "hex"), profile, identity + "/" + epoch, 32),
-        );
-        const client = connect({
-          path: socket,
-          minVersion: "TLSv1.2",
-          maxVersion: "TLSv1.2",
-          ciphers: "ECDHE-PSK-CHACHA20-POLY1305",
-          rejectUnauthorized: false,
-          pskCallback: () => ({ identity, psk }),
-        });
-        await process.getBuiltinModule("node:events").once(client, "secureConnect");
-        const group = client.getEphemeralKeyInfo()?.name;
-        const cipher = client.getCipher().name;
-        client.write(Buffer.from([1]));
-        let body = "";
-        for await (const chunk of client) body += chunk.toString();
-        return { group, cipher, body };
+      async (_, { modulePath, socket, epoch, profileId, key }) => {
+        const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+        const { readLocalInventory } = load(modulePath);
+        return readLocalInventory({ socket, profileId, secret: Buffer.from(key, "hex") }, epoch);
       },
-      { socket, epoch, profile, key: secret.toString("hex") },
+      {
+        modulePath: path.resolve("build/main/terminals/local-inventory-client.js"),
+        socket,
+        epoch,
+        profileId: profile,
+        key: secret.toString("hex"),
+      },
     );
-    assert.deepEqual(result, {
-      group: "X25519",
-      cipher: "ECDHE-PSK-CHACHA20-POLY1305",
-      body: JSON.stringify({ epoch, sessions: [] }),
-    });
+    assert.deepEqual(result, { epoch, sessions: [] });
     assert.equal(reads, 1);
   } finally {
     await new Promise((resolve) => server.close(resolve));

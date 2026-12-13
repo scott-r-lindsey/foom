@@ -1,7 +1,16 @@
 import type { Socket } from "node:net";
 import { constants, hkdfSync } from "node:crypto";
 import { createServer } from "node:tls";
-import { isLocalSessionId, type LocalSessions } from "./local-sessions";
+import {
+  isLocalSessionId,
+  inventoryIdentity as identity,
+  inventoryBytes,
+  inventoryRows,
+  inventoryHandshakeMs,
+  inventoryTotalMs,
+  inventoryCipher,
+} from "../shared/terminal-host-local";
+import type { LocalSessions } from "./local-sessions";
 
 // One authenticated request per connection. No session lease is acquired.
 export function localInventoryServer(
@@ -11,7 +20,6 @@ export function localInventoryServer(
 ) {
   if (!/^[a-f0-9]{32}$/u.test(profileId) || secret.length !== 32)
     throw new Error("Invalid local host identity");
-  const identity = "foom-inventory-v1";
   const key = Buffer.from(hkdfSync("sha256", secret, profileId, identity + "/" + host.epoch, 32));
   const server = createServer(
     {
@@ -19,11 +27,11 @@ export function localInventoryServer(
       maxVersion: "TLSv1.2",
       // Electron and Node both support this ephemeral PSK suite. Pin the
       // group and exclude static PSK and certificate-only negotiation.
-      ciphers: "ECDHE-PSK-CHACHA20-POLY1305",
+      ciphers: inventoryCipher,
       ecdhCurve: "X25519",
       secureOptions: constants.SSL_OP_NO_TICKET | constants.SSL_OP_NO_RENEGOTIATION,
       pskCallback: (_socket, name) => (name === identity ? key : null),
-      handshakeTimeout: 3000,
+      handshakeTimeout: inventoryHandshakeMs,
     },
     (socket) => {
       socket.on("error", () => {
@@ -38,7 +46,7 @@ export function localInventoryServer(
         }
         try {
           const rows = host.inventory();
-          if (rows.length > 96 || rows.some((row) => !isLocalSessionId(row.id))) {
+          if (rows.length > inventoryRows || rows.some((row) => !isLocalSessionId(row.id))) {
             socket.end();
             return;
           }
@@ -49,7 +57,7 @@ export function localInventoryServer(
             code,
           }));
           const body = Buffer.from(JSON.stringify({ epoch: host.epoch, sessions }));
-          if (body.length > 65536) socket.end();
+          if (body.length > inventoryBytes) socket.end();
           else socket.end(body);
         } catch {
           socket.end();
@@ -62,7 +70,7 @@ export function localInventoryServer(
     // Total budget, including peers that trickle handshake bytes or never read.
     const deadline = setTimeout(() => {
       socket.destroy();
-    }, 5000);
+    }, inventoryTotalMs);
     socket.once("close", () => {
       clearTimeout(deadline);
     });

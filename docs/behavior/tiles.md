@@ -337,5 +337,7 @@ Hiding a terminal keeps it running while Foom is open. Confirmed quit still
 stops local processes. The [local host lifecycle](../areas/terminals.md#local-host-lifecycle-861)
 and authenticated inventory run only in fixtures. A failed directory check
 or a handshake without forward secrecy prevents access to inventory.
+The fixture discards the entire inventory if a response is late, malformed,
+replayed or from a different host epoch.
 Opening a board does not enroll the profile or reconnect to a background
 host. There is no Keep running option in the app yet.
