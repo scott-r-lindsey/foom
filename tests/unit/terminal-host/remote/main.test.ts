@@ -445,6 +445,9 @@ test("a detached inventory fixture has independent startup and orphan deadlines"
     const terminate = process.listeners("SIGTERM").find((fn) => !signals["SIGTERM"]?.has(fn));
     expect(() => terminate?.("SIGTERM")).toThrow("exit");
     expect(exit).toHaveBeenLastCalledWith(1);
+    daemon.mockRejectedValueOnce(new Error("readiness failed"));
+    await expect(runHost(["node", "host", "--local-fixture"])).rejects.toThrow("exit");
+    expect(exit).toHaveBeenLastCalledWith(1);
     daemon.mockReturnValue(new Promise(() => {}));
     void runHost(["node", "host", "--local-fixture"]);
     expect(() => vi.advanceTimersByTime(5000)).toThrow("exit");

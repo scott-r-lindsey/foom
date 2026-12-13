@@ -60,7 +60,8 @@ describe.skipIf(process.platform === "win32")("main local inventory client", () 
         { minor: -1 },
         { minor: 1.1 },
         { build: "x" },
-        { extra: true },
+        { a: 1, b: 2, c: 3, d: 4, e: 5 },
+        { build: undefined, extra: true },
         { capabilities: "inventory" },
         { capabilities: ["inventory", "inventory"] },
         { capabilities: ["?"] },
@@ -77,7 +78,16 @@ describe.skipIf(process.platform === "win32")("main local inventory client", () 
     data = valid;
     await expect(request(new Set([build]))).rejects.toThrow("update");
     expect(reads).toBe(0);
-    data = JSON.stringify({ ...hello, minor: 10, capabilities: ["inventory", "extra"] }) + "\n";
+    data =
+      JSON.stringify({
+        ...hello,
+        minor: 10,
+        capabilities: ["inventory", "extra"],
+        extension: { future: true },
+        a: 0,
+        b: null,
+        c: [],
+      }) + "\n";
     expect(await request()).toEqual({ epoch, sessions: [] });
     expect(reads).toBe(1);
   });

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, fstatSync, lstatSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { finished } from "node:stream/promises";
 import type { Duplex } from "node:stream";
 import { dirname, join } from "node:path";
 import { fileIdentity } from "../shared/terminal-host-local";
@@ -8,14 +9,19 @@ import { localInventoryServer } from "./local-inventory";
 import { LocalSessions } from "./local-sessions";
 
 export async function bootstrapKey(pipe: Duplex) {
-  const key = Buffer.alloc(48);
+  const key = Buffer.alloc(80);
   let used = 0;
   for await (const chunk of pipe) {
-    if (!Buffer.isBuffer(chunk) || used + chunk.length > 48) throw new Error("Invalid bootstrap");
+    if (!Buffer.isBuffer(chunk) || used + chunk.length > key.length)
+      throw new Error("Invalid bootstrap");
     used += chunk.copy(key, used);
   }
-  if (used !== 48) throw new Error("Incomplete bootstrap");
-  return { profileId: key.toString("hex", 0, 16), secret: key.subarray(16) };
+  if (used !== key.length) throw new Error("Incomplete bootstrap");
+  return {
+    profileId: key.toString("hex", 0, 16),
+    secret: key.subarray(16, 48),
+    digest: key.toString("hex", 48),
+  };
 }
 
 export async function localDaemon(executable: string, pipe: Duplex, lockFd: number) {
@@ -31,7 +37,8 @@ export async function localDaemon(executable: string, pipe: Duplex, lockFd: numb
     fileIdentity(lstatSync(join(root, "identity"), { bigint: true })) !== lock
   )
     throw new Error("Invalid local launch");
-  const { profileId, secret } = await bootstrapKey(pipe);
+  const { profileId, secret, digest } = await bootstrapKey(pipe);
+  if (build !== digest) throw new Error("Local host digest mismatch");
   const sessions = new LocalSessions(close);
   const server = localInventoryServer(sessions, profileId, secret, build);
   secret.fill(0);
@@ -49,7 +56,15 @@ export async function localDaemon(executable: string, pipe: Duplex, lockFd: numb
   };
   writeFileSync(discovery, JSON.stringify(owner), { flag: "wx", mode: 0o600 });
   const record = fileIdentity(lstatSync(discovery, { bigint: true }));
-  pipe.end(Buffer.from([1]));
+  // Listen for errors before writing. Main may have already closed its end.
+  try {
+    const ready = finished(pipe);
+    pipe.end(Buffer.from([1]));
+    await ready;
+  } catch {
+    close();
+    throw new Error("Local host readiness failed");
+  }
   return close;
   function close() {
     // Node unlinks the pathname on close. Never close over a replacement.

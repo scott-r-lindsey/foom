@@ -165,8 +165,8 @@ fixture. No startup or quit path calls it. The SSH protocol is unchanged.
 Main checks the canonical private directory and opens its existing identity
 without following links. The singly linked 0600 identity file doubles as the
 stable lock inode. Enrollment never replaces it. Main tries a discovered
-endpoint before staging anything. Only absence of both entries or a refused
-Unix connection allows an attempt to take ownership.
+endpoint before staging anything. Main may attempt ownership if both entries are absent,
+a verified discovery record remains alone or the Unix connection is refused.
 
 The bundled Unix helper runs `--lock-local` on descriptor 3. It verifies an
 owner-only regular file and takes an exclusive nonblocking flock. The helper,
@@ -180,17 +180,23 @@ Under this lock main verifies platform, architecture and SHA-256, stages
 a complete 0500 SEA in a private temporary directory and publishes it by
 rename to `local-host/<sha256>/foom-host`. It checks permissions, ownership,
 link count and content before every launch. It refuses a damaged build and
-retains older builds. The relocated SEA hashes itself and uses the embedded
-native PTY assets and their existing verified extraction beside the executable.
+retains older builds. Main supplies the verified digest during bootstrap.
+Before binding, the relocated SEA re-reads `process.execPath` and compares
+its SHA-256 with that digest and the directory name. This path check cannot
+attest to the loaded executable image. Same-UID swaps between verification,
+launch and the re-read remain outside the guarantee. The SEA uses embedded
+native PTY assets and their verified extraction beside the executable.
 It needs no original bundle at runtime. Fixture teardown removes the enclosing
 test profile after the host exits. Production resource collection and release
 signing qualification remain open.
 
 Main detaches the process with an empty environment, working directory `/`,
 ignored standard streams and no referenced child handle. Descriptor 3 carries
-exactly 16 binary profile ID bytes and 32 key bytes followed by EOF. A short
-or oversized bootstrap fails. The reverse direction carries one readiness
-byte (1) after publication. Both ends bound startup to five seconds from
+exactly 16 binary profile ID bytes, 32 key bytes and 32 SHA-256 bytes
+followed by EOF. A short or oversized bootstrap fails. The reverse direction
+carries one readiness byte (1) after publication. If that write fails, the
+host attempts ownership-checked teardown and exits with failure.
+Both ends bound startup to five seconds from
 launch or host entry. Credentials never enter arguments, environment or
 discovery. The fixture uses umask 077 and sets the listening socket to 0600
 inside the private directory. SIGTERM, SIGINT and a 60-second orphan limit
@@ -209,11 +215,17 @@ supply capabilities or authorize a signal.
 
 After ECONNREFUSED, main takes the same lifetime lock, checks the complete
 record and filesystem identities again and retries the connection. Only a
-second refusal with unchanged inodes permits unlinking stale entries. A new
-host generates a new epoch. Partial publication, changed ownership, malformed
-records, timeouts, handshake failures and incompatible hosts fail closed.
-A crash between filesystem operations can leave an ambiguous pair requiring
-manual recovery. Hostile same-UID races and root remain outside the guarantee.
+second refusal with unchanged inodes permits unlinking a stale socket.
+
+A crash after socket removal can leave discovery alone. Main must acquire the
+same lock and verify the same record contents, private file ownership,
+discovery inode, lock identity and enrolled socket path before removing it.
+The recorded socket identity must name a distinct inode on the same device.
+Main rechecks that the socket path is still absent immediately before removal.
+A new host generates a new epoch. A socket without discovery or a malformed
+record still requires manual recovery. Changed ownership, timeouts, handshake
+failures and incompatible hosts fail closed. Hostile same-UID races and root
+remain outside the guarantee.
 
 ### Authenticated hello
 
@@ -221,12 +233,14 @@ Detached peers use the same pinned TLS settings and deadlines as v1 with
 PSK identity `foom-local-v2` and HKDF info `foom-local-v2/<epoch>`. There is
 no v1 fallback. After authentication the host sends a compact UTF-8 JSON
 object terminated by LF, at most 1024 bytes including LF. Before writing
-any application byte, main requires exactly these four fields with unique
-keys and lossless compact JSON encoding.
+any application byte, main requires unique keys and lossless compact JSON
+encoding. Minor versions may add optional fields. Main ignores unknown
+fields within the byte limit and a maximum of eight top-level keys in total.
+The following four fields remain mandatory and strictly validated.
 
 - `major` is an integer from 1 through 65535. This fixture speaks 2.
 - `minor` is an integer from 0 through 65535. The host sends 0.
-- `build` is the lowercase 64-digit hexadecimal SHA-256 of the running SEA.
+- `build` is the lowercase 64-digit hexadecimal SHA-256 verified at bootstrap.
 - `capabilities` contains up to 32 unique names matching `[a-z][a-z0-9-]{0,31}`.
 
 Only this authenticated hello supplies compatibility facts. Main accepts

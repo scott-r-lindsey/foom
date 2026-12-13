@@ -41,7 +41,7 @@ export async function runHost(argv: readonly string[] = process.argv): Promise<v
       process.execPath,
       new Socket({ fd: 3, allowHalfOpen: true }),
       4,
-    );
+    ).catch(() => process.exit(1));
     clearTimeout(startup);
     const stop = () => {
       try {

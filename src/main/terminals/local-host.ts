@@ -19,14 +19,15 @@ async function discover(socket: string, lock: string) {
   const record = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (!info && !record) return;
   if (
-    !info?.isSocket() ||
-    info.uid !== BigInt(process.getuid?.() ?? -1) ||
-    info.nlink !== 1n ||
-    (info.mode & 0o7777n) !== 0o600n ||
-    !record
+    !record ||
+    (info &&
+      (!info.isSocket() ||
+        info.uid !== BigInt(process.getuid?.() ?? -1) ||
+        info.nlink !== 1n ||
+        (info.mode & 0o7777n) !== 0o600n))
   )
     refuse();
-  await checkACL([socket, path]);
+  await checkACL(info ? [socket, path] : [path]);
   const bytes = await loadPrivate(path);
   const value: unknown = JSON.parse(bytes.toString());
   if (
@@ -37,16 +38,34 @@ async function discover(socket: string, lock: string) {
     !("pid" in value) ||
     typeof value.pid !== "number" ||
     !Number.isSafeInteger(value.pid) ||
-    value.pid <= 0
+    value.pid <= 0 ||
+    !("inode" in value) ||
+    typeof value.inode !== "string" ||
+    !/^(0|[1-9][0-9]{0,19})\/[1-9][0-9]{0,19}$/u.test(value.inode) ||
+    !value.inode.startsWith(String(record.dev) + "/") ||
+    value.inode === lock ||
+    value.inode === fileIdentity(record)
   )
     refuse();
   const { epoch, pid } = value;
-  const owner = { socket, epoch, pid, uid: Number(info.uid), lock, inode: fileIdentity(info) };
+  const owner = {
+    socket,
+    epoch,
+    pid,
+    uid: Number(record.uid),
+    lock,
+    inode: info ? fileIdentity(info) : value.inode,
+  };
   if (!bytes.equals(Buffer.from(JSON.stringify(owner)))) refuse();
-  return { epoch, pid, record: fileIdentity(record), inode: owner.inode };
+  return { epoch, pid, record: fileIdentity(record), inode: owner.inode, hasSocket: !!info };
 }
 
-async function bootstrap(executable: string, fd: number, { profileId, secret }: Enrollment) {
+async function bootstrap(
+  executable: string,
+  digest: string,
+  fd: number,
+  { profileId, secret }: Enrollment,
+) {
   const child = spawn(executable, ["--local-fixture"], {
     cwd: "/",
     env: {},
@@ -74,7 +93,7 @@ async function bootstrap(executable: string, fd: number, { profileId, secret }: 
         pipe.destroy(new Error("Invalid readiness"));
       else ready = true;
     });
-    pipe.end(Buffer.concat([Buffer.from(profileId, "hex"), secret]));
+    pipe.end(Buffer.concat([Buffer.from(profileId, "hex"), secret, Buffer.from(digest, "hex")]));
   });
 }
 
@@ -118,7 +137,7 @@ export async function localHost(
         ...(await readLocalInventory(enrollment, host.epoch, { blocked })),
         pid: host.pid,
       });
-      if (previous) {
+      if (previous?.hasSocket) {
         try {
           return await read(previous);
         } catch (error) {
@@ -137,34 +156,42 @@ export async function localHost(
         }).status !== 0
       )
         refuse();
-      if (blocked.has(artifact.sha256))
-        throw new IncompatibleHost("Local host requires an update.");
-      const executable = await stageLocalHost(root, artifact);
+      const build = { ...artifact };
+      if (blocked.has(build.sha256)) throw new IncompatibleHost("Local host requires an update.");
+      const executable = await stageLocalHost(root, build);
       const current = await discover(socket, id);
       if (
         JSON.stringify(previous) !== JSON.stringify(current) ||
         fileIdentity(lstatSync(identity, { bigint: true })) !== id
       )
         refuse();
-      if (current) {
+      if (current?.hasSocket) {
         // Re-probe under the lock, even if the previous attempt was refused.
         try {
           return await read(current);
         } catch (error) {
           if (!(error instanceof RefusedSocket)) throw error;
         }
-        const path = join(root, "discovery");
         if (
-          fileIdentity(lstatSync(path, { bigint: true })) !== current.record ||
+          fileIdentity(lstatSync(join(root, "discovery"), { bigint: true })) !== current.record ||
           fileIdentity(lstatSync(socket, { bigint: true })) !== current.inode
         )
           refuse();
         await unlink(socket);
+      }
+      if (current) {
+        // A crash after socket removal can leave only the private record.
+        const path = join(root, "discovery");
+        if (
+          lstatSync(socket, { throwIfNoEntry: false }) ||
+          fileIdentity(lstatSync(path, { bigint: true })) !== current.record
+        )
+          refuse();
         await unlink(path);
       }
-      await bootstrap(executable, lock.fd, enrollment);
+      await bootstrap(executable, build.sha256, lock.fd, enrollment);
       const ready = await discover(socket, id);
-      if (!ready) refuse();
+      if (!ready?.hasSocket) refuse();
       return await read(ready);
     } finally {
       await lock.close();

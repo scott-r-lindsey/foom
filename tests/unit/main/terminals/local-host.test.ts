@@ -9,6 +9,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   realpath,
   rename,
@@ -19,7 +20,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { duplexPair } from "node:stream";
+import { Duplex, duplexPair } from "node:stream";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { localHost } from "../../../../src/main/terminals/local-host";
 import { stageLocalHost } from "../../../../src/main/terminals/local-resources";
@@ -258,8 +259,82 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
       await expect(start()).rejects.toThrow("unavailable");
     }
   });
+  test("recovers a lone record only with a free lock and stable ownership", async () => {
+    const first = await start();
+    const saved = join(root, "saved");
+    await link(discovery, saved);
+    close?.();
+    close = undefined;
+    await rename(saved, discovery);
+    const data = await readFile(discovery, "utf8");
+    for (const bad of [
+      data.replace(socket, socket + ".foreign"),
+      data.replace("lock", "other"),
+      data.replace('"inode":"', '"inode":"bad'),
+      data.replace('"uid":', '"uid":9'),
+    ]) {
+      await writeFile(discovery, bad);
+      await expect(start()).rejects.toThrow("unavailable");
+      expect(await readFile(discovery, "utf8")).toBe(bad);
+    }
+    await writeFile(discovery, data);
+    await chmod(discovery, 0o644);
+    await expect(start()).rejects.toThrow("unavailable");
+    await chmod(discovery, 0o600);
+    expect(mocks.lock).toHaveBeenCalledTimes(1);
+    mocks.lock.mockReturnValueOnce({ status: 1 });
+    await expect(start()).rejects.toThrow("unavailable");
+    expect(await readFile(discovery, "utf8")).toBe(data);
+    mocks.lock.mockImplementationOnce(() => {
+      renameSync(discovery, saved);
+      copyFileSync(saved, discovery);
+      return { status: 0 };
+    });
+    await expect(start()).rejects.toThrow("unavailable");
+    expect(await readFile(discovery, "utf8")).toBe(data);
+    expect(mocks.spawn).toHaveBeenCalledTimes(1);
+    // Restore the original record. A copy can reuse the removed socket inode.
+    await rename(saved, discovery);
+    expect((await start()).epoch).not.toBe(first.epoch);
+  });
+
+  test.each(["digest mismatch", "readiness failed"])(
+    "cleans up a failed launch on %s",
+    async (reason) => {
+      const executable = await stageLocalHost(root, artifact);
+      const lock = await open(join(root, "identity"), "r");
+      const write = vi.fn(
+        (_chunk: Buffer, _encoding: BufferEncoding, done: (err: Error) => void) => {
+          done(Object.assign(new Error("broken pipe"), { code: "EPIPE" }));
+        },
+      );
+      const pipe = new Duplex({
+        allowHalfOpen: true,
+        write,
+        read() {
+          this.push(
+            Buffer.concat([
+              Buffer.from(key.profileId, "hex"),
+              key.secret,
+              reason === "digest mismatch" ? Buffer.alloc(32) : Buffer.from(artifact.sha256, "hex"),
+            ]),
+          );
+          this.push(null);
+        },
+      });
+      try {
+        await expect(localDaemon(executable, pipe, lock.fd)).rejects.toThrow(reason);
+        expect(write).toHaveBeenCalledTimes(reason === "digest mismatch" ? 0 : 1);
+        await expect(lstat(socket)).rejects.toMatchObject({ code: "ENOENT" });
+        await expect(lstat(discovery)).rejects.toMatchObject({ code: "ENOENT" });
+      } finally {
+        pipe.destroy();
+        await lock.close();
+      }
+    },
+  );
   test("rejects short, oversized and repeated bootstrap messages", async () => {
-    for (const size of [0, 47, 49, 96]) {
+    for (const size of [0, 48, 79, 81, 160]) {
       const [main, host] = duplexPair();
       main.end(Buffer.alloc(size));
       await expect(bootstrapKey(host)).rejects.toThrow();

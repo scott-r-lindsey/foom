@@ -27,7 +27,7 @@ export class RefusedSocket extends Error {}
 function checkHello(bytes: Buffer, blocked: ReadonlySet<string>) {
   const body = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   const value: unknown = JSON.parse(body);
-  if (!record(value) || Object.keys(value).length !== 4 || JSON.stringify(value) !== body) refuse();
+  if (!record(value) || Object.keys(value).length > 8 || JSON.stringify(value) !== body) refuse();
   const { major, minor, build, capabilities } = value;
   if (
     typeof major !== "number" ||
