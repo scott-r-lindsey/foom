@@ -157,8 +157,24 @@ remain in effect.
 ### Electron suite coverage map (#1084)
 
 The checked-in `scripts/electron-coverage-map.json` records observed execution by
-suite filename. Neither local nor CI selection reads it. The existing affected
-suite rules, full runs and unit coverage thresholds are unchanged.
+suite filename. On every draft PR, the Change detection job prints a separate
+**report-only** plan for Linux Electron suites in its summary and step log.
+The evidence step has no job outputs and cannot change the CI matrix.
+
+The report compares the PR head with its merge base using Git change statuses.
+It shows exact source matches and their suite union even when a stale digest
+makes the plan recommend the full suite. The same fallback applies to deletions,
+renames, unsupported statuses and changes to dependencies, lockfiles, toolchains,
+builds, packaging, CI or the test harness. Every other path needs direct evidence, including preload, IPC,
+security, sandbox, CSP and shared contracts. Empty or unavailable comparisons
+and invalid maps fall back to full. Documentation-only drafts still report
+evidence even when desktop validation is skipped.
+
+Run `node scripts/electron-affected.mjs --fan-out` for every tracked file under
+`src/`, sorted by decreasing suite count and then path, including zero hits.
+The summary samples the highest count and reports the size of the tie.
+In the checked-in map, 208 of 449 observed files appear in 57 of 58 suites.
+This measures how many suites a file would select, without estimating time saved.
 
 To regenerate on Linux, use a clean checkout with installed dependencies, an
 empty capture directory and no shard, suite or name filter. Run the generator
@@ -364,8 +380,8 @@ for the assignment method and measurement history.
 2. When desktop validation is required, host builds start after change detection. Each platform companion waits for the complete host catalog and produces one development build if it supplies Electron shards. The same job runs native checks and Forge installer/ZIP packaging and tests the package. Each Electron shard waits for its platform's companion job to succeed. On full runs the macOS shards and companion also wait for every Linux Electron shard to succeed.
 3. **Quality gate** requires current change detection, static checks and coverage to succeed. When desktop validation is required, all Electron, host build and packaging jobs must succeed. An allowed documentation-only skip or verified reuse requires all desktop jobs in the current run to be skipped. Failed, cancelled or skipped required jobs fail the gate. Draft PRs report **Draft quality gate** and require only Linux Electron alongside the same host builds, native checks, packaging, change detection, static checks and coverage.
 
-Draft PRs run Electron only on Linux. The mapping in
-`scripts/electron-affected.mjs` uses the PR merge-base diff. When every changed
+The hand-written mapping in `scripts/electron-affected.mjs` uses the PR
+merge-base diff. When every changed
 path is mapped, those suites run once using shard `1/1`. Unmapped paths, empty
 diffs or missing mapped suites run all five Linux shards. Windows and macOS
 companions start as soon as the host catalog is ready and skip building and

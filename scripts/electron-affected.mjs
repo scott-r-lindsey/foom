@@ -150,5 +150,11 @@ export function runCI({ env = process.env, run = spawnSync } = {}) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.length > 3) throw new Error("Usage: pnpm run test:electron:affected [base]");
-  process.exitCode = process.argv[2] === "--ci" ? runCI() : runAffected({ base: process.argv[2] });
+  if (process.argv[2] === "--report" || process.argv[2] === "--fan-out") {
+    // Required change detection imports this module even on non-draft runs.
+    const { reportEvidence } = await import("./electron-evidence.mjs");
+    reportEvidence(process.argv[2] === "--fan-out");
+  } else
+    process.exitCode =
+      process.argv[2] === "--ci" ? runCI() : runAffected({ base: process.argv[2] });
 }
