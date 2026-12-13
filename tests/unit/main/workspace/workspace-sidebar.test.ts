@@ -11,6 +11,35 @@ import { git } from "../../../helpers/git.js";
 import { nativeDeadline } from "../../../helpers/native-test-policy";
 import { agents, configDep, deps, launched, repo, scan, start, tree } from "./workspace-fixture";
 
+test("local sidebar listings and checkout launches do not consult remote hosts", async () => {
+  const fleet = vi.fn();
+  const worktrees = vi.fn();
+  const workspace = new Workspace({
+    ...deps,
+    hosts: {
+      fleet,
+      worktrees,
+      registered: vi.fn(),
+      requireAgent: vi.fn(),
+      worktree: vi.fn(),
+    },
+  });
+  workspace.configure({ hooks: true, agents: ENABLED_AGENTS });
+  expect((await workspace.sidebarInventory("local")).repositories).toEqual([
+    { ...repo, worktrees: [tree] },
+  ]);
+  await workspace.sidebarCommand(
+    { kind: "launch", repository: repo.path, worktree: tree.path, run: "shell" },
+    () => Promise.resolve(true),
+  );
+  vi.mocked(deps.worktrees.listWorktrees).mockRejectedValueOnce(new Error("offline"));
+  expect((await workspace.sidebarInventory("local")).repositories).toEqual([
+    { ...repo, unavailable: true, worktrees: [] },
+  ]);
+  expect(fleet).not.toHaveBeenCalled();
+  expect(worktrees).not.toHaveBeenCalled();
+});
+
 test("sidebar inventory includes empty trees and the actual shell; launches use registered location identities", async () => {
   const workspace = new Workspace(deps);
   workspace.configure({ hooks: true, agents: ENABLED_AGENTS });

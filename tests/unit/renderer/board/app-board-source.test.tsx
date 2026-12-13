@@ -1,5 +1,6 @@
 import { act, fireEvent, render } from "@testing-library/react";
 import { Board } from "../../../../src/renderer/board/board-view";
+import { setupState } from "../../../fixtures/setup";
 import { agent, mock, settle, verdict } from "./app-board-fixture";
 // @vitest-environment jsdom
 import { expect, test, vi } from "vitest";
@@ -537,6 +538,108 @@ test("home-shell source refreshes rows and preserves its request-specific result
   expect(source.getSnapshot().some((row) => row.id === "home-created")).toBe(true);
 });
 
+test("local startup lists agents and checkouts without superseding full inventory", async () => {
+  mock.setupState.mockResolvedValue(
+    setupState({ registeredHosts: [{ host: "slow", codeFolder: "/code" }] }),
+  );
+  const full = Promise.withResolvers<SidebarInventory>();
+  const late = Promise.withResolvers<SidebarInventory>();
+  const local = {
+    shell: "bash",
+    repositories: [{ name: "app", path: "/code/app", worktrees: [] }],
+  };
+  mock.sidebarInventory
+    .mockReturnValueOnce(full.promise)
+    .mockRejectedValueOnce(new Error("local read failed"))
+    .mockResolvedValueOnce(local)
+    .mockReturnValueOnce(late.promise);
+  const source = createAppSource();
+  const off = source.connect?.();
+  try {
+    await source.worktrees?.load();
+    await settle();
+    expect(mock.sidebarInventory).toHaveBeenCalledWith("local");
+    expect(source.getSidebar?.()).toEqual(local.repositories);
+    await source.worktrees?.load();
+    await settle();
+    expect(source.getMachines?.()[0]?.agents).toContainEqual({ id: "codex", name: "Codex" });
+    expect(source.shellName?.()).toBe("bash");
+    expect(source.isSidebarReady?.()).toBe(false);
+    await source.worktrees?.load();
+    full.resolve({ ...local, shell: "zsh" });
+    await settle();
+    late.resolve(local);
+    await settle();
+    expect(source.isSidebarReady?.()).toBe(true);
+    expect(source.shellName?.()).toBe("zsh");
+  } finally {
+    off?.();
+  }
+});
+
+test("a local agent launch publishes its terminal despite a stalled inventory", async () => {
+  const inventory = Promise.withResolvers<SidebarInventory>();
+  mock.sidebarInventory.mockReturnValue(inventory.promise);
+  mock.workspace.mockResolvedValue({ repositories: [], terminals: [] });
+  const source = createAppSource();
+  const off = source.connect?.();
+  try {
+    await settle();
+    mock.sidebarCommand.mockResolvedValueOnce({ terminalId: "created" });
+    mock.workspace.mockResolvedValue({ repositories: [], terminals: [agent("created")] });
+    const launched = source.sidebarCommand?.({
+      kind: "machine-launch",
+      host: null,
+      run: "claude",
+    });
+    await settle();
+    expect(source.getSnapshot().map((row) => row.id)).toEqual(["created"]);
+    await expect(launched).resolves.toEqual({ terminalId: "created" });
+  } finally {
+    inventory.resolve({ repositories: [], shell: "bash" });
+    await settle();
+    off?.();
+  }
+});
+
+test("new registrations stay visible through a failed refresh and gain checkout details on recovery", async () => {
+  const existing = { path: "/one/app", name: "app", worktrees: [] };
+  const added = { path: "/two/app", name: "app" };
+  mock.workspace.mockResolvedValue({ repositories: [existing], terminals: [] });
+  mock.sidebarInventory.mockResolvedValue({ repositories: [existing], shell: "bash" });
+  const source = createAppSource();
+  const off = source.connect?.();
+  try {
+    await settle();
+    mock.workspace.mockResolvedValue({ repositories: [existing, added], terminals: [] });
+    mock.sidebarInventory.mockRejectedValueOnce(new Error("inventory offline"));
+    mock.changed?.();
+    await settle();
+    expect(source.getSidebar?.()).toEqual([existing, { ...added, worktrees: [] }]);
+
+    const detailed = {
+      ...added,
+      worktrees: [
+        {
+          path: added.path,
+          branch: "main",
+          head: null,
+          bare: false,
+          locked: false,
+          prunable: false,
+          managed: false,
+        },
+      ],
+    };
+    mock.sidebarInventory.mockResolvedValue({ repositories: [existing, detailed], shell: "bash" });
+    mock.changed?.();
+    await settle();
+    expect(source.getSidebar?.()).toEqual([existing, detailed]);
+  } finally {
+    off?.();
+  }
+});
+
 test.each([false, true])(
   "saved expansion waits for successful sidebar inventory after workspace loads (initial failure: %s)",
   async (fails) => {
@@ -567,6 +670,7 @@ test.each([false, true])(
     try {
       await settle();
       expect(source.isReady?.()).toBe(true);
+      expect(view.getByRole("button", { name: "Actions for Repo" })).toBeTruthy();
       expect(source.isSidebarReady?.()).toBe(false);
       expect(saved()).toEqual(expanded);
       let inventory = initial;
@@ -741,7 +845,7 @@ test("machine inventory changes preserve the focused terminal DOM and never reop
   }
 });
 
-test("launch presentation follows only its operation and releases its listener after inventory refresh", async () => {
+test("launch presentation follows only its operation and releases its listener after the reply", async () => {
   const source = createAppSource();
   let notify: (id: string) => void = () => {};
   const off = vi.fn();

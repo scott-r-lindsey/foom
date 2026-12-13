@@ -480,7 +480,9 @@ export function attachWorkspace(
     ],
     [
       "workspace:sidebar",
-      async () => {
+      async (...args) => {
+        if (args.length === 1 && args[0] === "local") return workspace.sidebarInventory("local");
+        if (args.length) throw new Error("Invalid sidebar scope");
         const inventory = await workspace.sidebarInventory();
         const records = previews();
         const open = new Set(records.map((record) => record.id));

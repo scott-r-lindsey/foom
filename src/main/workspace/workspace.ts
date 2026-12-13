@@ -248,8 +248,8 @@ export class Workspace {
   panelFacts(repository: string, worktree: string) {
     return this.owner.panelFacts(repository, worktree);
   }
-  async sidebarInventory(): Promise<SidebarInventory> {
-    return this.owner.sidebarInventory();
+  async sidebarInventory(scope?: "local"): Promise<SidebarInventory> {
+    return this.owner.sidebarInventory(scope);
   }
   async cancelStartup(id: string): Promise<void> {
     return this.owner.cancelStartup(id);

@@ -182,7 +182,7 @@ export interface WorkspaceApi {
   clearActionLog(): Promise<void>;
   confirmations: ConfirmationClient;
   panelFacts(repository: string, worktree: string): Promise<GitPanelFacts>;
-  sidebarInventory(): Promise<SidebarInventory>;
+  sidebarInventory(scope?: "local"): Promise<SidebarInventory>;
   sidebarCommand(command: SidebarCommand, launch?: string): Promise<SidebarCommandResult>;
   cancelSidebarLaunch(id: string): Promise<void>;
   onSidebarLaunchStarted(callback: (id: string) => void): () => void;

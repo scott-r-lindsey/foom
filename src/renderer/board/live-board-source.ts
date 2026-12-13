@@ -7,7 +7,7 @@ import type { ExecutionSnapshot } from "../../shared/execution";
 import { createTerminalView } from "../terminal/terminal-view-source";
 import type { SidebarRepository } from "./sidebar.d";
 import type { createShell } from "../terminal/shell-controller";
-import { repositoryKey } from "./sidebar-model";
+import { agentNames, repositoryKey } from "./sidebar-model";
 import type { BackgroundErrorReporter, BoardSource } from "./board-source.d";
 import type { BoardRow } from "./board.d";
 import type { TerminalActivity } from "../../shared/desktop";
@@ -138,6 +138,7 @@ export function createAppSource(): BoardSource {
   let shellName = "Shell";
   let home: HomeShellFacts | undefined;
   let machines: readonly SidebarMachine[] = [];
+  let localRevision = 0;
   let shellId = pendingShell;
   const listeners = new Set<() => void>();
   const activityListeners = new Set<(batch: readonly TerminalActivity[]) => void>();
@@ -634,6 +635,7 @@ export function createAppSource(): BoardSource {
     void refresh();
     return () => {
       disposed = true;
+      localRevision++;
       for (const operation of inventoryFailures) errors?.clear(operation);
       errors?.clear("workspace-refresh");
       errors?.clear("sidebar-refresh");
@@ -743,7 +745,14 @@ export function createAppSource(): BoardSource {
     confirmations: window.desktop.confirmations,
     isReady: () => loaded,
     isSidebarReady: () => inventoryLoaded,
-    getSidebar: () => sidebar,
+    getSidebar: () => {
+      // Registration is available even while Git or host inventory is pending or failed.
+      const listed = new Set(sidebar.map((repo) => repo.path));
+      const missing = workspaceSnapshot?.repositories.filter((repo) => !listed.has(repo.path));
+      return missing?.length
+        ? [...sidebar, ...missing.map((repo) => ({ ...repo, worktrees: [] }))]
+        : sidebar;
+    },
     getMachines: () => machines,
     shellName: () => shellName,
     homeShell: () => home,
@@ -822,7 +831,9 @@ export function createAppSource(): BoardSource {
         rows = rows.filter((row) => row.id !== command.id);
         if (command.id === shellId) shellId = pendingShell;
       }
-      if (command.kind !== "forget") await refreshInventory();
+      // Main broadcasts inventory changes on launch. Attach the returned terminal
+      // from the workspace snapshot without waiting for unrelated host scans.
+      if (!result && command.kind !== "forget") await refreshInventory();
       snapshot(await window.desktop.workspace());
       return result;
     },
@@ -830,11 +841,44 @@ export function createAppSource(): BoardSource {
       subscribe: (listener) => window.desktop.onSetupChange(listener),
       confirmations: window.desktop.confirmations,
       load: async () => {
+        const revision = ++localRevision;
         const [workspace, scan, setup] = await Promise.all([
           window.desktop.workspace(),
           window.desktop.scanAgents(false),
           window.desktop.setupState(),
         ]);
+        if (
+          !inventoryLoaded &&
+          revision === localRevision &&
+          setup.settings.registeredHosts?.length
+        ) {
+          // Local launchers and Git listings are usable before SSH discovery finishes.
+          machines = [
+            {
+              host: null,
+              name: "localhost",
+              available: true,
+              agents: scan.agents
+                .filter((agent) => agent.path && setup.settings.agents[agent.id])
+                .map((agent) => ({
+                  id: agent.id,
+                  name: agent.name ?? agentNames.get(agent.id) ?? agent.id,
+                })),
+            },
+          ];
+          void window.desktop.sidebarInventory("local").then(
+            (inventory) => {
+              if (inventoryLoaded || revision !== localRevision) return;
+              sidebar = inventory.repositories;
+              shellName = inventory.shell;
+              rows = [...rows];
+              publish();
+            },
+            () => {
+              // Workspace registrations remain visible until the full read recovers.
+            },
+          );
+        }
         return {
           repositories: workspace.repositories,
           agents: scan.agents,

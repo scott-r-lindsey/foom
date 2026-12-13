@@ -418,6 +418,8 @@ test("worktree launch and removal have dedicated channels", async () => {
   await api.startWorktree(request);
   await api.removeWorktree("t1");
   await api.sidebarInventory();
+  await api.sidebarInventory("local");
+  expect(mock.invoke).toHaveBeenCalledWith("workspace:sidebar", "local");
   await api.sidebarCommand({ kind: "stop", id: "t1" });
   expect(mock.invoke).toHaveBeenCalledWith("workspace:start", request);
   expect(mock.invoke).toHaveBeenCalledWith("workspace:remove", "t1");

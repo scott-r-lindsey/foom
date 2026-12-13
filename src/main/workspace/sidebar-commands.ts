@@ -262,7 +262,7 @@ export async function sidebarCommand(
             else if (this.orchestration.worktreeHost(worktree) !== undefined)
               key = `${command.repository}\0:remote:${worktree}`;
             else {
-              const tree = (await this.worktrees(command.repository)).find(
+              const tree = (await this.deps.worktrees.listWorktrees(command.repository)).find(
                 (entry) => entry.path === worktree,
               );
               if (!tree) throw new Error("Worktree was removed. Choose another checkout.");

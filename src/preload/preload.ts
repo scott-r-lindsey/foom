@@ -2673,7 +2673,10 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
       ipcRenderer.removeListener("workspace:focus-worktree", listener);
     };
   },
-  sidebarInventory: () => reply("workspace:sidebar", validSidebarInventory),
+  sidebarInventory: (scope) =>
+    scope === undefined
+      ? reply("workspace:sidebar", validSidebarInventory)
+      : reply("workspace:sidebar", validSidebarInventory, scope),
   cancelSidebarLaunch: (id) => invokeVoid("workspace:cancel-launch", id),
   onSidebarLaunchStarted: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, value: unknown) => {

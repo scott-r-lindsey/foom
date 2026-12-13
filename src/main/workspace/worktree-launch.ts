@@ -883,7 +883,12 @@ export async function startExisting(
             : undefined;
         const registeredRemote = await this.orchestration.remoteCheckout(worktree, run);
         const isRemote = registeredRemote !== undefined || mappedRemote;
-        const tree = (await this.worktrees(repository)).find((item) => item.path === worktree);
+        // Local launch authorization needs a fresh local listing, never a fleet scan.
+        const trees =
+          registeredRemote || registeredHost !== undefined
+            ? await this.worktrees(repository)
+            : await this.deps.worktrees.listWorktrees(repository);
+        const tree = trees.find((item) => item.path === worktree);
         if (!tree) throw new Error("Worktree was removed. Choose another checkout.");
         if (tree.bare || tree.prunable || tree.locked) throw new Error("Worktree is unavailable");
         if (reservation === undefined) {
