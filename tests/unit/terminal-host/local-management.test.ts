@@ -17,7 +17,8 @@ const manager = vi.hoisted(() => ({
   resize: vi.fn(),
   write: vi.fn(),
   acknowledge: vi.fn(),
-  attach: vi.fn<(id: string, send: (token: string, data: string) => void) => void>(),
+  attach:
+    vi.fn<(id: string, send: (token: string, data: string) => void) => void | Promise<void>>(),
   stop: vi.fn(),
   kill: vi.fn(),
   detach: vi.fn(),
@@ -210,6 +211,38 @@ describe.skipIf(process.platform === "win32")("detached management", () => {
     app.disconnect();
   });
 
+  test("disconnect cancels a paced request before dispatch", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(1_000_000);
+    const app = await open();
+    const launch = await app.create("live", 80, 24);
+    const input = app.input(launch, "late");
+    app.disconnect();
+    await expect(input).rejects.toThrow("unavailable");
+    expect(manager.write).not.toHaveBeenCalled();
+  });
+
+  test("a sustained read and ACK loop drains more than one admission window", async () => {
+    const app = await open();
+    const launch = await app.create("live", 80, 24);
+    const snapshot = "x".repeat(8192 * 40);
+    manager.attach.mockImplementationOnce((_id, send) => {
+      const token = randomUUID();
+      send(token, snapshot);
+      send(token, "tail");
+    });
+    const token = await app.attach(launch);
+    let data = "";
+    for (let i = 0; i < 41; i++) {
+      const chunk = await app.read(launch, token);
+      data += chunk;
+      await app.acknowledge(launch, token, chunk.length);
+    }
+    expect(data).toBe(snapshot + "tail");
+    expect(await app.read(launch, token)).toBe("");
+    expect(await app.list()).toEqual([launch]);
+    app.disconnect();
+  });
+
   test("overrun drops only the slow view and replacement leases require fresh replay", async () => {
     const app = await open();
     const launch = await app.create("live", 80, 24);
@@ -237,7 +270,7 @@ describe.skipIf(process.platform === "win32")("detached management", () => {
     back.disconnect();
   });
 
-  test("bounds UTF-8 input across leases and refuses stale and exited launches", async () => {
+  test("shares UTF-8 input credit across leases and replenishes it at the next window", async () => {
     const app = await open();
     const launch = await app.create("one", 80, 24);
     for (const data of ["", "é".repeat(257), "\ud800"]) {
@@ -247,15 +280,16 @@ describe.skipIf(process.platform === "win32")("detached management", () => {
       "unavailable",
     );
     expect(manager.write).not.toHaveBeenCalled();
-    const time = vi.spyOn(performance, "now");
-    let now = performance.now();
-    for (let i = 0; i < 512; i++) {
-      if (i % 50 === 0) time.mockReturnValue((now += 1001));
-      await app.input(launch, "é".repeat(256));
-    }
-    expect(manager.write).toHaveBeenCalledTimes(512);
+    const time = vi.spyOn(performance, "now").mockReturnValue(1_000_000);
+    for (let i = 0; i < 32; i++) await app.input(launch, "é".repeat(256));
+    expect(manager.write).toHaveBeenCalledTimes(32);
     const back = await open();
+    time.mockReturnValue(1_000_999);
     await expect(back.input(launch, "x")).rejects.toThrow("unavailable");
+    expect(manager.write).toHaveBeenCalledTimes(32);
+    time.mockReturnValue(1_001_000);
+    await back.input(launch, "recovered");
+    expect(manager.write).toHaveBeenLastCalledWith("one", "recovered");
     back.disconnect();
   });
 
@@ -308,6 +342,32 @@ describe.skipIf(process.platform === "win32")("detached management", () => {
     peer.destroy();
   });
 
+  test("takeover can attach immediately while a retired replay is pending", async () => {
+    const app = await open();
+    const launch = await app.create("live", 80, 24);
+    const started = Promise.withResolvers<boolean>();
+    const retired = Promise.withResolvers<boolean>();
+    manager.attach
+      .mockImplementationOnce(async (_id, send) => {
+        started.resolve(true);
+        await retired.promise;
+        send(randomUUID(), "stale");
+      })
+      .mockImplementationOnce((_id, send) => {
+        send(randomUUID(), "fresh");
+      });
+    const pending = expect(app.attach(launch)).rejects.toThrow("unavailable");
+    await started.promise;
+    const replacement = await open();
+    const token = await replacement.attach(launch);
+    await pending;
+    retired.resolve(true);
+    expect(await replacement.read(launch, token)).toBe("fresh");
+    await replacement.acknowledge(launch, token, 5);
+    expect(await replacement.read(launch, token)).toBe("");
+    replacement.disconnect();
+  });
+
   test("a pending native stop cannot be queued again through a replacement", async () => {
     const app = await open();
     const launch = await app.create("live", 80, 24);
@@ -319,9 +379,12 @@ describe.skipIf(process.platform === "win32")("detached management", () => {
     });
     const replacement = await open();
     await pending;
+    expect(await replacement.list()).toEqual([launch]);
     await expect(replacement.stop(launch)).rejects.toThrow("unavailable");
     expect(manager.stop).toHaveBeenCalledOnce();
     stop.resolve(true);
+    expect(await replacement.list()).toEqual([launch]);
+    replacement.disconnect();
   });
 
   test("a partial frame expires without dispatch and shutdown refuses a new lease", async () => {

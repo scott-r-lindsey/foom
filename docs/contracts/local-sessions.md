@@ -285,19 +285,27 @@ List reports exits. Inventory probes never take over the socket.
 The eight-connection cap and absolute five-second startup budget still
 apply. Only a successful lease extends the connection. Detached selectors
 and management requests share 64 admissions per host per fixed one-second
-window. Reconnect does not reset the counter. Only one operation can be
-in flight across leases. Requests are limited to 1,024 bytes and replies
+window. Reconnect does not reset the counter. Each socket allows one request
+in flight. A new lease can act immediately while a retired operation settles.
+The host discards retired replies and bounds pending attaches and native
+stops across leases to eight each, with at most one Stop per generation.
+Requests are limited to 1,024 bytes and replies
 to 65,536 bytes including LF. Neither side queues a second request.
 Main allows ten seconds for a response. The host allows ten seconds from
 the first frame byte through execution and refuses to enqueue behind pending
-output. Framing, sequencing and budget failures close the channel. Lost
+output. Framing, sequencing and admission failures close the channel. Lost
 operations have unknown outcomes and main never retries them automatically.
 
 ### Detached view fixture
 
 Views use the same sequenced request channel, deadlines, frame limits and
-shared 64 admissions per second. Main pulls the stream so a paused consumer
-cannot enqueue unsolicited socket writes. Every operation below starts with
+shared 64 admissions per second. Each read and ACK costs one admission.
+After every reply, including a refusal, main waits until 20 ms have elapsed
+before sending another request on that lease. A caller can continuously
+alternate read and ACK without adding its own delay. This leaves room for
+probes but does not reserve capacity against other clients or rapid reconnects.
+Main pulls the stream so a paused consumer cannot enqueue unsolicited socket
+writes. Every operation below starts with
 the terminal ID and generation after the operation name.
 
 | Operation | Additional arguments | Success result |
@@ -309,9 +317,10 @@ the terminal ID and generation after the operation name.
 | `detach` | View token | true |
 
 Input rejects unpaired surrogates. It is limited to 512 UTF-8 bytes per
-request and 256 KiB over the fixture host lifetime, even across reconnects.
-The total bounds submission even if the native PTY never drains. JSON escaping
-can reduce the effective per-request limit.
+request and 16 KiB per host per one-second admission window, even across
+reconnects. Excess input returns null without closing the lease. Credit
+replenishes at the next window. JSON escaping can reduce the effective
+per-request limit.
 
 One lease can hold four views, one per launch. Attach replaces that launch's
 prior view. The parser barrier puts reset and replay ahead of live output.

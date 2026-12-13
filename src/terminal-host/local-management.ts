@@ -16,7 +16,10 @@ function dimension(value: unknown, max: number): value is number {
 
 type View = { id: string; token: string; chunks: string[]; outstanding: number };
 
-function transport(host: Pick<LocalSessions, "connect" | "epoch">, budget: { input: number }) {
+const inputBytesPerWindow = 16 * 1024;
+type Budget = { input: number; attaching: number; stopping: Set<string> };
+
+function transport(host: Pick<LocalSessions, "connect" | "epoch">, budget: Budget) {
   const views = new Map<string, View>();
   const app = host.connect({
     exit: () => {}, // Exit status remains available through list.
@@ -96,12 +99,25 @@ function transport(host: Pick<LocalSessions, "connect" | "epoch">, budget: { inp
       }
       if (frame.length !== 4) return null;
       if (op === "attach" && (view || views.size < 4)) {
-        if (view && view.id !== id) return null;
+        if ((view && view.id !== id) || budget.attaching >= 8) return null;
         views.delete(generation);
-        await app.attach(launch);
-        return views.get(generation)?.token ?? null;
+        budget.attaching++;
+        try {
+          await app.attach(launch);
+          return views.get(generation)?.token ?? null;
+        } finally {
+          budget.attaching--;
+        }
       }
-      if (op === "stop") return app.stop(launch);
+      if (op === "stop") {
+        if (budget.stopping.has(generation) || budget.stopping.size >= 8) return null;
+        budget.stopping.add(generation);
+        try {
+          return await app.stop(launch);
+        } finally {
+          budget.stopping.delete(generation);
+        }
+      }
       if (op === "close") {
         app.close(launch);
         views.delete(generation);
@@ -111,15 +127,20 @@ function transport(host: Pick<LocalSessions, "connect" | "epoch">, budget: { inp
     return null;
   }
 
-  return { execute, disconnect: app.disconnect };
+  return {
+    execute,
+    disconnect: () => {
+      views.clear();
+      app.disconnect();
+    },
+  };
 }
 
-// One lease, one outstanding operation. Replacing a client cannot replenish
-// the host's budget or pile up pending native stops.
+// Replacing a lease must not wait for the old socket's response or
+// replenish host-wide admission, input or native operation budgets.
 export function management(host: Pick<LocalSessions, "connect" | "epoch">) {
-  const budget = { input: 262144 };
+  const budget: Budget = { input: inputBytesPerWindow, attaching: 0, stopping: new Set() };
   let current: TLSSocket | undefined;
-  let busy = false;
   let start = performance.now();
   let count = 0;
   function admit() {
@@ -127,6 +148,7 @@ export function management(host: Pick<LocalSessions, "connect" | "epoch">) {
     if (now - start >= 1000) {
       start = now;
       count = 0;
+      budget.input = inputBytesPerWindow;
     }
     return ++count <= 64;
   }
@@ -137,6 +159,7 @@ export function management(host: Pick<LocalSessions, "connect" | "epoch">) {
     const buffer = Buffer.alloc(managementBytes);
     let used = 0;
     let sequence = 0;
+    let busy = false;
     let deadline: NodeJS.Timeout | undefined;
     const abort = () => {
       socket.destroy();
