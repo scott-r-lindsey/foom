@@ -2720,41 +2720,51 @@ test("local host accepts deny-only macOS ACLs and rejects grants before enrollme
   timeout: deadline(45_000),
 }, async (context) => {
   const { execFileSync } = require("node:child_process");
-  const { mkdir, readdir } = require("node:fs/promises");
-  const root = await mkdtemp(path.join(tmpdir(), "p"));
+  const { mkdir, readdir, realpath } = require("node:fs/promises");
+  // The runner's TMPDIR under /var/folders can exceed the socket budget.
+  const root = await mkdtemp("/private/tmp/foom-acl-");
   removeAfterApps(context, root);
-  const profile = path.join(root, "p");
-  await mkdir(profile, { mode: 0o700 });
+  await mkdir(path.join(root, "p"), { mode: 0o700 });
+  const profile = await realpath(path.join(root, "p"));
+  const socketBytes = Buffer.byteLength(path.join(profile, "local-host", "h.sock"));
+  assert.ok(socketBytes <= 100, `ACL fixture socket needs ${socketBytes} bytes`);
+
   const app = await launchApp(context, { fixture: "empty-board" });
-  const enroll = () =>
-    app.evaluate(
-      async (_, { modulePath, profile }) => {
-        const load = process.getBuiltinModule("node:module").createRequire(modulePath);
-        const { localEnrollment } = load(modulePath);
-        const canonical = await load("node:fs/promises").realpath(profile);
-        let value;
+  // Keep the fake vault in main across enrollment and reopen.
+  const handle = await app.evaluateHandle(
+    (_, { modulePath, profile }) => {
+      const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+      const { localEnrollment } = load(modulePath);
+      let value;
+      const cipher = {
+        supported: () => true,
+        available: () => true,
+        encrypt(text) {
+          value = text;
+          return Buffer.from("fixture");
+        },
+        decrypt: () => value,
+      };
+      return async () => {
         try {
-          await localEnrollment(canonical, {
-            supported: () => true,
-            available: () => true,
-            encrypt(text) {
-              value = text;
-              return Buffer.from("fixture");
-            },
-            decrypt: () => value,
-          });
+          await localEnrollment(profile, cipher);
           return true;
         } catch (error) {
           return error.message;
         }
-      },
-      { modulePath: path.resolve("build/main/terminals/local-enrollment.js"), profile },
-    );
+      };
+    },
+    { modulePath: path.resolve("build/main/terminals/local-enrollment.js"), profile },
+  );
+  const enroll = () => handle.evaluate((run) => run());
   for (const target of [profile, root]) {
     execFileSync("/bin/chmod", ["+a", "everyone allow list", target]);
-    assert.equal(await enroll(), "Local host enrollment unavailable");
-    assert.deepEqual(await readdir(profile), []);
-    execFileSync("/bin/chmod", ["-N", target]);
+    try {
+      assert.equal(await enroll(), "Local host enrollment unavailable");
+      assert.deepEqual(await readdir(profile), []);
+    } finally {
+      execFileSync("/bin/chmod", ["-N", target]);
+    }
   }
   execFileSync("/bin/chmod", ["+a", "everyone deny delete", root]);
   try {
@@ -2763,4 +2773,5 @@ test("local host accepts deny-only macOS ACLs and rejects grants before enrollme
     execFileSync("/bin/chmod", ["-N", root]);
   }
   assert.equal(await enroll(), true);
+  await handle.dispose();
 });
