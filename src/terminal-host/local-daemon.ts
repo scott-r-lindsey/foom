@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { chmodSync, fstatSync, lstatSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { finished } from "node:stream/promises";
 import type { Duplex } from "node:stream";
@@ -39,8 +39,13 @@ export async function localDaemon(executable: string, pipe: Duplex, lockFd: numb
     throw new Error("Invalid local launch");
   const { profileId, secret, digest } = await bootstrapKey(pipe);
   if (build !== digest) throw new Error("Local host digest mismatch");
-  const sessions = new LocalSessions(close);
-  const server = localInventoryServer(sessions, profileId, secret, build);
+  const events = new EventEmitter();
+  const idle = once(events, "idle");
+  const sessions = new LocalSessions(() => {
+    events.emit("idle");
+  });
+  let published = false;
+  const server = localInventoryServer(sessions, profileId, secret, build, () => published);
   secret.fill(0);
   server.listen(socket);
   await once(server, "listening");
@@ -61,11 +66,18 @@ export async function localDaemon(executable: string, pipe: Duplex, lockFd: numb
     const ready = finished(pipe);
     pipe.end(Buffer.from([1]));
     await ready;
+    published = true;
   } catch {
     close();
     throw new Error("Local host readiness failed");
   }
-  return close;
+  return {
+    terminate: () => {
+      sessions.terminate();
+    },
+    idle,
+    close,
+  };
   function close() {
     // Node unlinks the pathname on close. Never close over a replacement.
     if (

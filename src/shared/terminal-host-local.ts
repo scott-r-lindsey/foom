@@ -23,3 +23,14 @@ export function localEpoch(value: unknown): value is string {
 export function fileIdentity(info: { dev: bigint; ino: bigint }) {
   return String(info.dev) + "/" + String(info.ino);
 }
+
+export const managementBytes = 1024;
+export const managementTimeout = 10_000;
+
+export function localFrame(bytes: Uint8Array, sequence: number): unknown[] {
+  const body = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  const frame: unknown = JSON.parse(body);
+  if (!Array.isArray(frame) || frame[0] !== sequence || JSON.stringify(frame) !== body)
+    throw new Error("Invalid management frame");
+  return frame;
+}

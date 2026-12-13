@@ -109,6 +109,11 @@ export class LocalSessions {
     this.checkIdle();
   }
 
+  /** Fixture signals and its lifetime limit use the same retrying native drain. */
+  terminate() {
+    if (!this.closing) this.expire();
+  }
+
   private expire() {
     // Keep ownership and retry native stop failures without reopening admission.
     void this.shutdown().catch(() => {
