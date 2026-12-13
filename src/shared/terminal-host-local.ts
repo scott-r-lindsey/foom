@@ -24,6 +24,7 @@ export function fileIdentity(info: { dev: bigint; ino: bigint }) {
   return String(info.dev) + "/" + String(info.ino);
 }
 
+export const localChunkUnits = 8192;
 export const managementBytes = 1024;
 export const managementTimeout = 10_000;
 

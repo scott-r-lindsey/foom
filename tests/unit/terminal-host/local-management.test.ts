@@ -15,6 +15,9 @@ import { localInventoryServer } from "../../../src/terminal-host/local-inventory
 const manager = vi.hoisted(() => ({
   create: vi.fn(),
   resize: vi.fn(),
+  write: vi.fn(),
+  acknowledge: vi.fn(),
+  attach: vi.fn<(id: string, send: (token: string, data: string) => void) => void>(),
   stop: vi.fn(),
   kill: vi.fn(),
   detach: vi.fn(),
@@ -170,6 +173,98 @@ describe.skipIf(process.platform === "win32")("detached management", () => {
     const first = app.list();
     await expect(app.list()).rejects.toThrow("unavailable");
     expect(await first).toEqual([]);
+    app.disconnect();
+  });
+
+  test("streams replay before live output and accepts only the outstanding view ACK", async () => {
+    const app = await open();
+    const launch = await app.create("live", 80, 24);
+    const snapshot = "\x1bc" + "\x00".repeat(8192);
+    manager.attach.mockImplementation((_id, send) => {
+      const token = randomUUID();
+      send(token, snapshot);
+      send(token, "");
+      send(token, "live");
+    });
+    const token = await app.attach(launch);
+    const first = await app.read(launch, token);
+    expect(first).toBe(snapshot.slice(0, 8192));
+    for (const count of [0, 8191, 8193, 1.1]) {
+      await expect(app.acknowledge(launch, token, count)).rejects.toThrow("unavailable");
+    }
+    await expect(app.read(launch, token)).rejects.toThrow("unavailable");
+    await app.acknowledge(launch, token, first.length);
+    await expect(app.acknowledge(launch, token, first.length)).rejects.toThrow("unavailable");
+    expect(first + (await app.read(launch, token))).toBe(snapshot);
+    await app.acknowledge(launch, token, 2);
+    expect(await app.read(launch, token)).toBe("live");
+    await app.acknowledge(launch, token, 4);
+    expect(await app.read(launch, token)).toBe("");
+    const next = await app.attach(launch);
+    expect(await app.read(launch, next)).toBe(first);
+    await expect(app.acknowledge(launch, token, 8192)).rejects.toThrow("unavailable");
+    await expect(app.detach(launch, token)).rejects.toThrow("unavailable");
+    await expect(app.read(launch, next)).rejects.toThrow("unavailable");
+    await app.detach(launch, next);
+    await expect(app.read(launch, next)).rejects.toThrow("unavailable");
+    app.disconnect();
+  });
+
+  test("overrun drops only the slow view and replacement leases require fresh replay", async () => {
+    const app = await open();
+    const launch = await app.create("live", 80, 24);
+    manager.attach.mockImplementation((_id, send) => {
+      send(randomUUID(), "reset");
+    });
+    const token = await app.attach(launch);
+    const send = manager.attach.mock.calls[0]?.[1];
+    if (!send) throw new Error("Missing stream");
+    for (let i = 0; i < 1024; i++) send(token, "x");
+    await expect(app.read(launch, token)).rejects.toThrow("unavailable");
+    await app.input(launch, "ok");
+    const fresh = await app.attach(launch);
+    expect(await app.read(launch, fresh)).toBe("reset");
+    const back = await open();
+    const current = await back.attach(launch);
+    expect(await back.read(launch, current)).toBe("reset");
+    await expect(app.acknowledge(launch, current, 5)).rejects.toThrow("unavailable");
+    await expect(back.acknowledge(launch, fresh, 5)).rejects.toThrow("unavailable");
+    await expect(back.read(launch, current)).rejects.toThrow("unavailable");
+    await back.acknowledge(launch, current, 5);
+    await expect(back.attach({ ...launch, id: "other" })).rejects.toThrow("unavailable");
+    for (let i = 0; i < 3; i++) await back.attach(await back.create("other" + String(i), 80, 24));
+    await expect(back.attach(await back.create("fifth", 80, 24))).rejects.toThrow("unavailable");
+    back.disconnect();
+  });
+
+  test("bounds UTF-8 input across leases and refuses stale and exited launches", async () => {
+    const app = await open();
+    const launch = await app.create("one", 80, 24);
+    for (const data of ["", "é".repeat(257), "\ud800"]) {
+      await expect(app.input(launch, data)).rejects.toThrow("unavailable");
+    }
+    await expect(app.input({ ...launch, generation: randomUUID() }, "x")).rejects.toThrow(
+      "unavailable",
+    );
+    expect(manager.write).not.toHaveBeenCalled();
+    const time = vi.spyOn(performance, "now");
+    let now = performance.now();
+    for (let i = 0; i < 512; i++) {
+      if (i % 50 === 0) time.mockReturnValue((now += 1001));
+      await app.input(launch, "é".repeat(256));
+    }
+    expect(manager.write).toHaveBeenCalledTimes(512);
+    const back = await open();
+    await expect(back.input(launch, "x")).rejects.toThrow("unavailable");
+    back.disconnect();
+  });
+
+  test("refuses input after native exit", async () => {
+    const app = await open();
+    const launch = await app.create("one", 80, 24);
+    manager.exit("one", 0);
+    await expect(app.input(launch, "x")).rejects.toThrow("unavailable");
+    expect(manager.write).not.toHaveBeenCalled();
     app.disconnect();
   });
 

@@ -1,6 +1,7 @@
 import { constants, hkdfSync } from "node:crypto";
 import { connect, type TLSSocket } from "node:tls";
 import {
+  localChunkUnits,
   managementBytes,
   managementTimeout,
   localFrame,
@@ -60,7 +61,7 @@ function checkHello(bytes: Buffer, blocked: ReadonlySet<string>, manage: boolean
   if (
     blocked.has(build) ||
     !capabilities.includes("inventory") ||
-    (manage && !capabilities.includes("management"))
+    (manage && (!capabilities.includes("management") || !capabilities.includes("views")))
   )
     throw new IncompatibleHost("Local host requires an update. Restart it.");
 }
@@ -313,6 +314,22 @@ function client(socket: TLSSocket, epoch: string) {
         if (!uuid(generation) || !isLocalSessionId(id)) unavailable();
         return { epoch, id, generation };
       }),
+    input: async (launch: Launch, data: string) =>
+      request(["input", ...target(launch), data], success),
+    attach: async (launch: Launch) =>
+      request(["attach", ...target(launch)], (value) => {
+        if (!uuid(value)) unavailable();
+        return value;
+      }),
+    read: async (launch: Launch, token: string) =>
+      request(["read", ...target(launch), token], (value) => {
+        if (typeof value !== "string" || value.length > localChunkUnits) unavailable();
+        return value;
+      }),
+    acknowledge: async (launch: Launch, token: string, count: number) =>
+      request(["ack", ...target(launch), token, count], success),
+    detach: async (launch: Launch, token: string) =>
+      request(["detach", ...target(launch), token], success),
     resize: async (launch: Launch, cols: number, rows: number) =>
       request(["resize", ...target(launch), cols, rows], success),
     stop: async (launch: Launch) =>

@@ -130,6 +130,9 @@ describe.skipIf(process.platform === "win32")("main local inventory client", () 
     await expect(open()).rejects.toThrow("update");
     expect(requests).toBe(0);
     capabilities.push("management");
+    await expect(open()).rejects.toThrow("update");
+    expect(requests).toBe(0);
+    capabilities.push("views");
     await expect(open()).rejects.toThrow(failure);
     ack = 2;
     for (reply of ["[2,[]]\n", "[1,[],1]\n", "[1,[]]\n[2,[]]\n", "x".repeat(65537), "[1,[{}]]\n"]) {
@@ -142,6 +145,10 @@ describe.skipIf(process.platform === "win32")("main local inventory client", () 
       "Local management unavailable",
     );
     await expect((await open()).close(row)).rejects.toThrow("Local management unavailable");
+    await expect((await open()).attach(row)).rejects.toThrow("unavailable");
+    await expect((await open()).read(row, randomUUID())).rejects.toThrow("unavailable");
+    reply = JSON.stringify([1, "x".repeat(8193)]) + "\n";
+    await expect((await open()).read(row, randomUUID())).rejects.toThrow("unavailable");
     reply = "[1,[]]\n";
     expect(await (await open()).list()).toEqual([]);
   });

@@ -61,9 +61,9 @@ export function localInventoryServer(
           socket.write(
             JSON.stringify({
               major: detachedMajor,
-              minor: 1,
+              minor: 2,
               build,
-              capabilities: ["inventory", "management"],
+              capabilities: ["inventory", "management", "views"],
             }) + "\n",
           );
         // Wait for the authenticated client to request inventory. A handshake

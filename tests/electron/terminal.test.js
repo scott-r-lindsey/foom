@@ -2903,3 +2903,108 @@ test("local host detached SEA holds ownership and recovers only after crash", {
     }
   }
 });
+
+test("local host replays the same shell after normal Electron exit and main SIGKILL", {
+  skip: process.platform === "win32",
+  timeout: deadline(45_000),
+}, async (context) => {
+  const { killFixtureMain } = require("./harness.js");
+  const { lstat, realpath } = require("node:fs/promises");
+  const { localEnrollment } = require("../../build/main/terminals/local-enrollment.js");
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "v")));
+  removeAfterApps(context, root);
+  let plaintext;
+  const enrollment = await localEnrollment(root, {
+    supported: () => true,
+    available: () => true,
+    encrypt: (value) => {
+      plaintext = value;
+      return require("node:crypto").randomBytes(32);
+    },
+    decrypt: () => plaintext,
+  });
+  const artifact = {
+    ...JSON.parse(await readFile("build/remote-host/manifest.json", "utf8")),
+    path: path.resolve("build/remote-host/foom-host"),
+  };
+  const args = {
+    modulePath: path.resolve("build/main/terminals/local-host.js"),
+    socket: enrollment.socket,
+    profileId: enrollment.profileId,
+    key: enrollment.secret.toString("hex"),
+  };
+  // The fixture runner owns SEA bootstrap. Only Electron mains hold app leases.
+  const { localHost } = require("../../build/main/terminals/local-host.js");
+  const host = await localHost(enrollment, artifact);
+  let previous;
+  let pid;
+  try {
+    for (const step of [1, 2, 3]) {
+      const app = await launchApp(context, { fixture: "empty-board" });
+      const found = await app.evaluate(async (_, { modulePath, socket, profileId, key }) => {
+        const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+        const enrollment = { socket, profileId, secret: Buffer.from(key, "hex") };
+        const host = await load(modulePath).localHost(enrollment, {});
+        globalThis.fixtureClient = await load("./local-inventory-client.js").manageLocalSessions(
+          enrollment,
+          host.epoch,
+          new Set(),
+        );
+        return host;
+      }, args);
+      assert.equal(found.epoch, host.epoch);
+      assert.equal(found.pid, host.pid);
+      assert.deepEqual(found.sessions, previous ? [previous.launch] : []);
+      const current = await app.evaluate(async (_, step) => {
+        const client = globalThis.fixtureClient;
+        const launch = step === 1 ? await client.create("view", 80, 24) : (await client.list())[0];
+        const token = await client.attach(launch);
+        const replay = await client.read(launch, token);
+        await client.acknowledge(launch, token, replay.length);
+        const init = step === 1 ? "state=retained; " : "";
+        await client.input(launch, init + 'echo "step' + step + ':$$:$state"\n');
+        return { launch, token, replay };
+      }, step);
+      assert.ok(current.replay.startsWith("\x1bc"));
+      if (previous) {
+        assert.notEqual(current.token, previous.token);
+        assert.ok(current.replay.includes(`step${step - 1}:${pid}:retained`));
+      }
+      let output = "";
+      await expect
+        .poll(async () => {
+          output += await app.evaluate(async (_, { launch, token }) => {
+            const client = globalThis.fixtureClient;
+            const data = await client.read(launch, token);
+            if (data) await client.acknowledge(launch, token, data.length);
+            return data;
+          }, current);
+          return output;
+        })
+        .toMatch(/step\d+:\d+:retained/u);
+      pid ??= /step1:(\d+):retained/u.exec(output)[1];
+      assert.ok(output.includes(`step${step}:${pid}:retained`));
+      if (step === 3) assert.ok(current.replay.includes(`hidden:${pid}:retained`));
+      previous = current;
+      if (step === 1) await quitAndWait(app, () => app.evaluate(({ app }) => app.quit()));
+      if (step === 2) {
+        await app.evaluate(async (_, { launch, token }) => {
+          const client = globalThis.fixtureClient;
+          await client.detach(launch, token);
+          await client.input(launch, 'echo "hidden:$$:$state"\n');
+        }, current);
+        await killFixtureMain(app);
+      }
+    }
+  } finally {
+    process.kill(host.pid, "SIGTERM");
+    await expect
+      .poll(() =>
+        lstat(enrollment.socket).then(
+          () => false,
+          (error) => error.code === "ENOENT",
+        ),
+      )
+      .toBe(true);
+  }
+});

@@ -542,6 +542,17 @@ async function quitAndWait(app, requestQuit, phase = () => {}) {
 // A test timeout does not cancel Playwright promises or dispose native processes.
 // One teardown owns ordering: all apps/PTY hosts quit before any fixture removal.
 const fixtureCleanups = new WeakMap();
+const killedMains = new WeakSet();
+
+async function killFixtureMain(app) {
+  if (process.env.FOOM_ELECTRON_COVERAGE)
+    await app.evaluate(({ app }) => app.captureElectronCoverage());
+  const child = app.process();
+  const exited = require("node:events").once(child, "exit");
+  assert.ok(child.kill("SIGKILL"));
+  assert.deepEqual(await exited, [null, "SIGKILL"]);
+  killedMains.add(child);
+}
 
 function fixtureCleanup(context) {
   let cleanup = fixtureCleanups.get(context);
@@ -957,7 +968,8 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
     let ordering;
     try {
       if (child.exitCode !== null || child.signalCode !== null) {
-        assert.equal(child.exitCode, 0, "Electron must exit normally");
+        if (killedMains.has(child)) assert.equal(child.signalCode, "SIGKILL");
+        else assert.equal(child.exitCode, 0, "Electron must exit normally");
         clearTimeout(watchdog);
         return;
       }
@@ -1315,6 +1327,7 @@ async function evaluateSettings(board, callback, argument) {
 module.exports = {
   installQuitAcknowledgement,
   launchApp,
+  killFixtureMain,
   boardPage,
   removeAfterApps,
   createMemoryFixture,

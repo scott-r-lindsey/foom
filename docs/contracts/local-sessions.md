@@ -2,7 +2,7 @@
 
 This internal host API assumes a trusted caller. The v1 fixture exposes
 only a read-only snapshot. The detached v2 fixture also supports authenticated
-management. View and input operations remain in process. There is no renderer capability. Only the detached fixture publishes discovery.
+management, input and view streams. There is no renderer capability. Only the detached fixture publishes discovery.
 Terminal IDs, launch generations and host epochs identify launches. None
 authenticates an app. Private Unix modes alone allow other same-UID processes
 to connect. Even with app authentication, hostile same-UID processes that can
@@ -241,7 +241,7 @@ fields within the byte limit and a maximum of eight top-level keys in total.
 The following four fields remain mandatory and strictly validated.
 
 - `major` is an integer from 1 through 65535. This fixture speaks 2.
-- `minor` is an integer from 0 through 65535. The host sends 1.
+- `minor` is an integer from 0 through 65535. The host sends 2.
 - `build` is the lowercase 64-digit hexadecimal SHA-256 verified at bootstrap.
 - `capabilities` contains up to 32 unique names matching `[a-z][a-z0-9-]{0,31}`.
 
@@ -256,7 +256,7 @@ same one-byte request and bounded snapshot as v1.
 ### Detached management fixture
 
 The [main client](../../src/main/terminals/local-inventory-client.ts) additionally
-requires the authenticated `management` capability. Instead of the inventory
+requires the authenticated `management` and `views` capabilities. Instead of the inventory
 selector, it sends one byte (`0x02`) and waits for the same byte in reply.
 Only this selector takes the app lease. It retires the preceding socket.
 The authenticated channel fixes the epoch for all requests. V1 has no lease
@@ -293,5 +293,39 @@ the first frame byte through execution and refuses to enqueue behind pending
 output. Framing, sequencing and budget failures close the channel. Lost
 operations have unknown outcomes and main never retries them automatically.
 
-Streaming, input, replay across main exit, opt-in desktop integration and
-disposable-profile shutdown remain separate work.
+### Detached view fixture
+
+Views use the same sequenced request channel, deadlines, frame limits and
+shared 64 admissions per second. Main pulls the stream so a paused consumer
+cannot enqueue unsolicited socket writes. Every operation below starts with
+the terminal ID and generation after the operation name.
+
+| Operation | Additional arguments | Success result |
+| --- | --- | --- |
+| `input` | Nonempty Unicode string | true after submitting to the live PTY |
+| `attach` | none | Fresh UUIDv4 view token |
+| `read` | View token | Next string, empty if no output is pending |
+| `ack` | View token, exact nonempty chunk length in UTF-16 units | true |
+| `detach` | View token | true |
+
+Input rejects unpaired surrogates. It is limited to 512 UTF-8 bytes per
+request and 256 KiB over the fixture host lifetime, even across reconnects.
+The total bounds submission even if the native PTY never drains. JSON escaping
+can reduce the effective per-request limit.
+
+One lease can hold four views, one per launch. Attach replaces that launch's
+prior view. The parser barrier puts reset and replay ahead of live output.
+Each view queues at most 1,024 nonempty parser deliveries within the snapshot
+and live limits above. Reads return at most 8,192 UTF-16 units, fitting even
+fully escaped in one reply. Concatenate in order. Only one nonempty chunk
+can await ACK per view. An empty read requires no ACK. A wrong token, wrong
+count, premature read or dropped view returns the same null refusal.
+After overrun, attach again for a fresh snapshot. Disconnect discards the
+queues. A new main can find the surviving launch through authenticated
+inventory and attach after normal exit or SIGKILL of the previous main.
+
+The Node fixture runner launches the SEA. Electron mains hold the leases.
+Before opt-in desktop integration, isolate inherited descriptors at launch.
+On Linux a direct launch from Electron retained open Chromium files and
+sockets after main exited, delaying Playwright teardown until the SEA exited.
+Disposable-profile shutdown and rollout also remain separate work.
