@@ -486,7 +486,7 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
     (attentionCase) =>
       window.desktop.saveSetup({
         closeFinishedAgents: false,
-        ...(attentionCase ? { showNewChildren: false } : {}),
+        ...(attentionCase ? { showNewChildren: "never" } : {}),
       }),
     attentionCase,
   );

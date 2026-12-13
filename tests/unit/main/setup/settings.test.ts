@@ -1202,24 +1202,28 @@ test.each([1, 2])(
   },
 );
 
-test("new child placement defaults on and round-trips a boolean", async () => {
-  expect(DEFAULT_SETTINGS.showNewChildren).toBe(true);
-  for (const showNewChildren of [false, true])
+test("child placement migrates booleans and round-trips all modes", async () => {
+  expect(DEFAULT_SETTINGS.showNewChildren).toBe("always");
+  for (const value of [false, true])
+    expect(parseSettingsPatch({ showNewChildren: value })).toEqual({
+      showNewChildren: value ? "always" : "never",
+    });
+  for (const showNewChildren of ["always", "never", "orchestrator"])
     expect(parseSettingsPatch({ showNewChildren })).toEqual({ showNewChildren });
   for (const value of [null, 0, 1, "false", {}, []])
     expect(() => parseSettingsPatch({ showNewChildren: value })).toThrow();
   const dir = await directory();
   const store = await SettingsStore.open(dir);
-  await store.update({ showNewChildren: false });
-  expect((await SettingsStore.open(dir)).get().showNewChildren).toBe(false);
+  await store.update({ showNewChildren: "never" });
+  expect((await SettingsStore.open(dir)).get().showNewChildren).toBe("never");
   const writer = vi.fn();
-  await store.attachConfig(writer, { showNewChildren: false }, null);
-  await store.update({ showNewChildren: true });
-  expect(writer).toHaveBeenCalledWith({ showNewChildren: true });
-  store.setConfig({ showNewChildren: false });
-  expect(store.get().showNewChildren).toBe(false);
+  await store.attachConfig(writer, { showNewChildren: "never" }, null);
+  await store.update({ showNewChildren: "always" });
+  expect(writer).toHaveBeenCalledWith({ showNewChildren: "always" });
+  store.setConfig({ showNewChildren: "never" });
+  expect(store.get().showNewChildren).toBe("never");
   store.setConfig({});
-  expect(store.get().showNewChildren).toBe(true);
+  expect(store.get().showNewChildren).toBe("always");
 });
 
 test("nested repository names default off, validate booleans and persist in the profile", async () => {

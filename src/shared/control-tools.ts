@@ -180,11 +180,23 @@ const orchestration = (childLimit: number, agents: readonly string[]) =>
         agent: { type: "string", enum: agents },
         model: selectionToken,
         effort: selectionToken,
+        show: {
+          type: "boolean",
+          default: true,
+          description:
+            "Request board placement (false for sidebar only). Applies only when General lets the orchestrator choose. The result reports boardPlacement.",
+        },
         prompt: { type: "string", maxLength: 16384 },
         review: {
           type: "object",
           additionalProperties: false,
           properties: {
+            show: {
+              type: "boolean",
+              default: true,
+              description:
+                "Choose board placement for all reviewers in this launch, subject to General. This alone never opts into review or changes saved options.",
+            },
             focus,
             model: selectionToken,
             effort: selectionToken,

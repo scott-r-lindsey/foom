@@ -365,15 +365,24 @@ export function PreflightSections({
           token in memory during the session. Other forge reads use the selected CLI. Foom makes
           read-only requests and sends no terminal content.
         </p>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={state.settings.showNewChildren}
+        <label className="concurrent-children">
+          Show new children on the board
+          <select
+            value={state.settings.showNewChildren}
             onChange={(event) => {
-              save({ showNewChildren: event.target.checked });
+              const showNewChildren = event.target.value;
+              if (
+                showNewChildren === "always" ||
+                showNewChildren === "never" ||
+                showNewChildren === "orchestrator"
+              )
+                save({ showNewChildren });
             }}
-          />
-          <span>Show new children on the board</span>
+          >
+            <option value="always">Always show</option>
+            <option value="never">Never show</option>
+            <option value="orchestrator">Let orchestrator choose</option>
+          </select>
         </label>
         <label className="check">
           <input

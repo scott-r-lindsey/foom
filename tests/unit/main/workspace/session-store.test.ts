@@ -23,6 +23,12 @@ async function setup() {
   directories.push(directory);
   return { directory, store: new SessionStore(directory) };
 }
+test("retains only validated sidebar placement provenance", async () => {
+  const { store } = await setup();
+  await store.save(readSessions([{ ...record, hiddenByOrchestrator: true }]));
+  expect((await store.load())[0]?.hiddenByOrchestrator).toBe(true);
+  expect(() => readSessions([{ ...record, hiddenByOrchestrator: "yes" }])).toThrow();
+});
 test.each(["claude", "codex", "agy"])(
   "persists %s metadata, restores exited sessions and serializes Close",
   async (agent) => {

@@ -695,16 +695,14 @@ test("Settings shares setup controls, saves immediately and exposes planned sect
   await waitFor(() => {
     expect(source.save).toHaveBeenCalledWith({ defaultAgent: null });
   });
-  const children = screen.getByRole("checkbox", { name: "Show new children on the board" });
-  expect(children).toHaveProperty("checked", true);
-  fireEvent.click(children);
-  await waitFor(() => {
-    expect(source.save).toHaveBeenCalledWith({ showNewChildren: false });
-  });
-  fireEvent.click(children);
-  await waitFor(() => {
-    expect(source.save).toHaveBeenCalledWith({ showNewChildren: true });
-  });
+  const children = screen.getByRole("combobox", { name: "Show new children on the board" });
+  expect(children).toHaveProperty("value", "always");
+  for (const showNewChildren of ["never", "orchestrator", "always"]) {
+    fireEvent.change(children, { target: { value: showNewChildren } });
+    await waitFor(() => {
+      expect(source.save).toHaveBeenCalledWith({ showNewChildren });
+    });
+  }
   const finished = screen.getByRole("checkbox", { name: "Close finished agents" });
   expect(finished).toHaveProperty("checked", true);
   fireEvent.click(finished);

@@ -95,15 +95,47 @@ it.each([
   },
 );
 
-it.each([true, false])(
-  "launches children with defaults and no confirmation (board placement: %s)",
-  async (showNewChildren) => {
+it("rejects non-boolean child and reviewer placement even in Always show", async () => {
+  const workspace = createWorkspace(deps);
+  await orchestrate(workspace);
+  const operations = new Operations(
+    () => Promise.resolve(),
+    () => undefined,
+  );
+  const actor = principal();
+  for (const invalid of [null, 0, 1, "true", "false", {}, []]) {
+    for (const params of [{ show: invalid }, { review: { show: invalid } }]) {
+      await expect(
+        workspace.orchestration.call(
+          actor,
+          "launch",
+          { worktreeId: "tree", agent: "claude", idempotencyKey: "b", ...params },
+          operations,
+        ),
+      ).rejects.toThrow("invalid_request");
+    }
+  }
+});
+
+it.each([
+  ["always", undefined, true],
+  ["always", true, true],
+  ["always", false, true],
+  ["never", undefined, false],
+  ["never", true, false],
+  ["never", false, false],
+  ["orchestrator", undefined, true],
+  ["orchestrator", true, true],
+  ["orchestrator", false, false],
+] as const)(
+  "launches children without confirmation (mode %s, show %s, placed %s)",
+  async (mode, show, placed) => {
     const workspace = createWorkspace(deps);
     workspace.configure({
       hooks: false,
       agents: { claude: true, codex: true, agy: true },
       agentArguments: { claude: ["--model", "opus"], codex: [], agy: [] },
-      showNewChildren,
+      showNewChildren: mode,
     });
     await orchestrate(workspace);
     expect(launch.mock.calls[0]?.[0].defaultArguments).toEqual(["--model", "opus"]);
@@ -124,20 +156,28 @@ it.each([true, false])(
     });
     launch.mockResolvedValueOnce({ id: "child", attention: "evaluator" });
     confirm.mockClear();
-    const started = (await workspace.orchestration.call(
-      actor,
-      "launch",
-      {
-        idempotencyKey: "b",
-        worktreeId: tree.resultId,
-        agent: "claude",
-        prompt: "Write tests",
-        ...(showNewChildren ? { model: "child-model", effort: "low" } : {}),
-      },
-      operations,
-    )) as Operation;
-    expect(started).toMatchObject({ status: "succeeded", resultId: "child" });
-    if (showNewChildren) expect(deps.placeChild).toHaveBeenCalledWith("child", "parent");
+    const request = {
+      idempotencyKey: "b",
+      worktreeId: tree.resultId,
+      agent: "claude",
+      prompt: "Write tests",
+      ...(show === undefined ? {} : { show }),
+      ...(placed ? { model: "child-model", effort: "low" } : {}),
+    };
+    const started = await workspace.orchestration.call(actor, "launch", request, operations);
+    expect(started).toMatchObject({
+      status: "succeeded",
+      resultId: "child",
+      boardPlacement: placed ? "board" : "sidebar",
+    });
+    expect(operations.lookup(actor, { idempotencyKey: "b" })).toEqual(started);
+    expect(await workspace.orchestration.call(actor, "launch", request, operations)).toEqual(
+      started,
+    );
+    await expect(
+      workspace.orchestration.call(actor, "launch", { ...request, show: !show }, operations),
+    ).rejects.toThrow("conflict");
+    if (placed) expect(deps.placeChild).toHaveBeenCalledWith("child", "parent");
     else expect(deps.placeChild).not.toHaveBeenCalled();
     expect(confirm).not.toHaveBeenCalled();
     expect(launch).toHaveBeenLastCalledWith(
@@ -150,13 +190,16 @@ it.each([true, false])(
         prompt: "Write tests",
       }),
     );
-    if (showNewChildren)
+    if (placed)
       expect(launch.mock.calls.at(-1)?.[0].selection).toEqual({
         model: "child-model",
         effort: "low",
       });
     const row = workspace.snapshot().terminals.find((entry) => entry.id === "child");
-    if (showNewChildren) expect(row?.selection).toEqual({ model: "child-model", effort: "low" });
+    expect(row?.hiddenByOrchestrator).toBe(
+      mode === "orchestrator" && show === false ? true : undefined,
+    );
+    if (placed) expect(row?.selection).toEqual({ model: "child-model", effort: "low" });
     expect(row).toMatchObject({
       launchFlags: ["--model", "opus"],
       bypass: false,

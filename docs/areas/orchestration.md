@@ -81,7 +81,11 @@ removal or revocation of the parent ends its authority, aborts pending removal
 dialogs and frees the slot; children keep running. Snapshots carry a main-computed `orchestration`
 view (role, children, last 20 actions); validated session metadata retains bounded history across restart. `take-over` is a sidebar
 command that removes the orchestrator's stop, close, tail and wait access to that child.
-With `showNewChildren` enabled (the default), new child launches send a background placement event to the parent's board (or the
+Main resolves `showNewChildren` at launch. The default `always` shows children,
+`never` skips placement, and `orchestrator` skips it only for explicit `show: false`.
+Only the last case saves `hiddenByOrchestrator` on the session for the sidebar
+glyph and label. Attention and authority are independent of this display preference.
+Shown children send a background placement event to the parent's board (or the
 current board when hidden). The renderer queues it until inventory arrives, uses
 sidebar placement without replacing the current tile, and preserves focus. Restore
 sends no placement event. `close` accepts only owned, exited children and delegates
@@ -161,7 +165,13 @@ See the [handoff contract](../contracts/control-handoffs.md#child-handoffs-514).
 
 ## Optional child build/review loop (#690)
 
-Only an orchestrator's `launch` accepts `review: {rounds?, agent?, model?, effort?, focus?, postFindings?, parentWaitMinutes?}`.
+Only an orchestrator's `launch` accepts `review: {show?: boolean, rounds?, agent?, model?, effort?, focus?, postFindings?, parentWaitMinutes?}`.
+Under **Let orchestrator choose**, `review.show` controls placement for every
+reviewer in this launch only. It defaults to true and is never inherited.
+Supplying only `show` inside `review` keeps the same loop selection as omitting
+`review`. Saved options still apply, a PR can use implicit review, and unbound
+work without saved options skips review. An explicit `review: {}` still opts in.
+
 Validate `focus` like one-shot review scope (1–4096 UTF-8 bytes). Save it with
 the worktree options and loop state. Each round appends it once to the reviewer
 brief as JSON-quoted, untrusted scope from the orchestrator. Read-only and
@@ -240,8 +250,9 @@ and raises a readable event for the parent. Clean still requires the orchestrato
 final verification and merge decision. Foom never merges or makes forge writes.
 
 Reviewers are ordinary owned children and consume the existing per-parent budget.
-New reviewer placement follows the same General → Show new children on the board
-preference as initial children, without taking focus; author resumes retain their tile.
+Main resolves `review.show` independently under the same setting when the author
+launches. It retains that decision for every round of this loop only. Reviewers
+never take focus and author resumes retain their tile.
 Each transition reserves a slot before asynchronous work, waits when full, and
 rechecks ownership and cancellation immediately before spawning. Handoffs remain
 readable under each participant's ID. State is exposed in session metadata and

@@ -10,7 +10,13 @@ import { AUTHOR_REVIEW_BRIEF, focusBrief, reviewerBrief } from "./review-loops";
 import { agentProvider } from "../agents/providers/registry";
 import { createHash } from "node:crypto";
 import { knownAgentId } from "../agents/providers/registry";
-import { controlText, ControlError, exact, identifier } from "../../shared/control-validation";
+import {
+  controlText,
+  ControlError,
+  exact,
+  identifier,
+  object,
+} from "../../shared/control-validation";
 import { locationId, metadataName } from "./metadata";
 import { OrchestrationAuthority } from "./orchestration-authority";
 import { WORKTREE_LIMIT } from "./orchestration-limits";
@@ -51,6 +57,7 @@ function publicOperation(operation: Operation): Operation {
     reason,
     detail,
     placement,
+    boardPlacement,
     pressure,
     legacyLaunchReason,
   } = operation;
@@ -64,6 +71,7 @@ function publicOperation(operation: Operation): Operation {
     updatedAt,
     reason,
     ...(detail ? { detail } : {}),
+    ...(boardPlacement ? { boardPlacement } : {}),
     ...(placement ? { placement } : {}),
     ...(pressure ? { pressure } : {}),
     ...(legacyLaunchReason ? { legacyLaunchReason } : {}),
@@ -323,7 +331,10 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       "effort",
       "host",
       "pullRequest",
+      "show",
     ]);
+    const show = params["show"];
+    if (show !== undefined && typeof show !== "boolean") throw new ControlError("invalid_request");
     const key = identifier(params["idempotencyKey"]);
     const worktreeId = identifier(params["worktreeId"]);
     const host = params["host"];
@@ -342,7 +353,15 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     )
       throw new ControlError("invalid_request");
     const reviewRequest = params["review"];
-    const options = reviewRequest === undefined ? undefined : reviewInput(reviewRequest);
+    const { show: reviewerShow, ...loop } =
+      reviewRequest === undefined ? {} : object(reviewRequest);
+    if (reviewerShow !== undefined && typeof reviewerShow !== "boolean")
+      throw new ControlError("invalid_request");
+    // A placement hint alone leaves review selection unchanged. Explicit {} opts in.
+    const options =
+      reviewRequest === undefined || (reviewerShow !== undefined && Object.keys(loop).length === 0)
+        ? undefined
+        : reviewInput(loop);
     const reviewerDefault = this.host.defaultAgent?.();
     const reviewerAvailable = (candidate: string) =>
       knownAgentId(candidate) &&
@@ -393,6 +412,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         host ?? null,
         params["pullRequest"] ?? null,
         authorId ?? null,
+        ...(show === undefined ? [] : [show]),
       ]),
       worktreeId,
     );
@@ -537,6 +557,8 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       if (authorId !== undefined && snapshot?.clean !== true)
         throw new ControlError("review_worktree_changed");
       if (review && options) tree.review = review;
+      const board = this.host.childPlacement?.(show) ?? "board";
+      const reviewerBoard = this.host.childPlacement?.(reviewerShow) ?? "board";
       const id = await this.host.launch(
         actor.terminalId,
         parent.repository,
@@ -549,6 +571,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
             pressure = value;
           },
           selection,
+          ...(board === "orchestrator-sidebar" ? { hiddenByOrchestrator: true } : {}),
           ...(review ? { loop: review } : {}),
           ...(authorId === undefined ? {} : { authorId }),
           ...(reviewer ? { reviewer: true } : {}),
@@ -611,9 +634,10 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         { prompt: prompt ?? "", automatic: standalone },
         `launch-${operation.operationId}`,
       );
-      if (review) this.startReview(id, review, actor, operations, configured === undefined);
+      if (review)
+        this.startReview(id, review, actor, operations, configured === undefined, reviewerBoard);
       this.changed();
-      this.host.place?.(id, actor.terminalId);
+      if (board === "board") this.host.place?.(id, actor.terminalId);
       const placement = this.host.terminals().find((row) => row.id === id)?.placement ?? {
         kind: "local" as const,
       };
@@ -625,6 +649,8 @@ export class OrchestrationMutations extends OrchestrationAuthority {
         id,
         placement,
         pressure,
+        undefined,
+        board === "board" ? "board" : "sidebar",
       );
       this.note(parent, this.entry(record, label));
       return record;

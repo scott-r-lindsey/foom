@@ -2,7 +2,13 @@
 
 ### Child board placement and close (#377)
 
-A newly orchestrator-launched child fills the board's landing spot, then an empty
+`launch` accepts optional booleans `show` for the child and `review.show` for all
+reviewers in this loop. Both default to true. Only **Let orchestrator choose**
+honors them. **Always show** and **Never show** override both. The successful
+operation reports `boardPlacement` as `"board"` or `"sidebar"` for the child,
+independently of host placement. Sidebar-only children retain normal attention.
+
+A child shown on launch fills the board's landing spot, then an empty
 space, otherwise follows sidebar placement (add a column or replace the least
 recently focused non-attention tile). Placement targets the parent's board window,
 or the current board if the parent is hidden, without focusing the window, tile

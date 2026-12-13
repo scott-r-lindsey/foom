@@ -189,6 +189,7 @@ it.each(runs)(
       hooks: false,
       agents: { claude: true, codex: true, agy: true },
       defaultAgent: "claude",
+      showNewChildren: "orchestrator",
     });
     let next = 0;
     launch.mockImplementation((request) => {
@@ -218,7 +219,7 @@ it.each(runs)(
       worktreeId: tree.resultId,
       agent: "claude",
       prompt: "Build",
-      review: {},
+      review: { rounds: 3, show: remote },
       idempotencyKey: "launch",
     });
     const report = (
@@ -358,11 +359,17 @@ it.each(runs)(
       await expect(snapshotService.launchIdentity(repo.path, child.path)).resolves.toBe("identity");
       expect(deps.worktrees.launchIdentity).toHaveBeenLastCalledWith(repo.path, child.path);
     }
-    expect(deps.placeChild).toHaveBeenLastCalledWith("child-2", "parent");
+    if (remote) expect(deps.placeChild).toHaveBeenLastCalledWith("child-2", "parent");
+    else {
+      expect(deps.placeChild).toHaveBeenLastCalledWith("child-1", "parent");
+      expect(
+        workspace.snapshot().terminals.find((row) => row.id === "child-2")?.hiddenByOrchestrator,
+      ).toBe(true);
+    }
     workspace.configure({
       hooks: false,
       agents: { claude: true, codex: true, agy: true },
-      showNewChildren: false,
+      showNewChildren: remote ? "never" : "always",
     });
     vi.mocked(deps.placeChild)?.mockClear();
     if (resumeFails) launch.mockRejectedValueOnce(new Error("Resume failed"));
@@ -404,7 +411,13 @@ it.each(runs)(
         waiting: false,
       });
     });
-    expect(deps.placeChild).not.toHaveBeenCalled();
+    if (remote) expect(deps.placeChild).toHaveBeenCalledExactlyOnceWith("child-3", "parent");
+    else {
+      expect(deps.placeChild).not.toHaveBeenCalled();
+      expect(
+        workspace.snapshot().terminals.find((row) => row.id === "child-3")?.hiddenByOrchestrator,
+      ).toBe(true);
+    }
     report("child-3", 1, { verdict: "clean" });
     await workspace.exited("child-3", 0);
     await vi.waitFor(() => {

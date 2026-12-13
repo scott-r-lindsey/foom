@@ -52,7 +52,7 @@ Orchestrator commands (all support `--json`):
 foom create-worktree BRANCH [--host HOST] --idempotency-key KEY
 foom create-worktree --pull-request N [--review] [--host HOST] --idempotency-key KEY
 foom review --pull-request N [--author CHILD_ID] [--agent PROVIDER] [--since SHA] [--focus TEXT] [--post-findings true|false] --idempotency-key KEY
-foom launch WORKTREE_ID [--pull-request N] [--agent PROVIDER] [--host HOST] [--model MODEL] [--effort EFFORT] [--prompt TEXT] [--review-model MODEL] [--review-effort EFFORT] [--review-focus TEXT] --idempotency-key KEY
+foom launch WORKTREE_ID [--pull-request N] [--agent PROVIDER] [--host HOST] [--model MODEL] [--effort EFFORT] [--prompt TEXT] [--show true|false] [--review-show true|false] [--review-model MODEL] [--review-effort EFFORT] [--review-focus TEXT] --idempotency-key KEY
 foom stop ID --idempotency-key KEY
 foom close ID --idempotency-key KEY
 foom remove-worktree WORKTREE_ID --idempotency-key KEY
@@ -180,6 +180,9 @@ for channel selection, exit codes and extension ownership.
 `foom launch --review-rounds 0` skips review for that launch, including with
 `--pull-request N`. A PR binding alone defaults to one round. Unbound launches
 without supplied or saved review options skip review.
+`--review-show true|false` sets placement for all reviewers in this launch under
+**Let orchestrator choose**. It defaults to true and is never inherited. By itself
+it leaves implicit review, saved loop options and unbound work unchanged.
 The console also accepts `--review-agent`,
 `--review-post-findings` and `--review-parent-wait-minutes` flags.
 `--review-model`, `--review-effort` or `--review-focus TEXT` alone opts into review

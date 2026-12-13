@@ -6,7 +6,7 @@ import { command } from "../../../../src/cli/commands";
 import { ControlError, exact, object } from "../../../../src/shared/control-validation";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ControlHttp } from "../../../../src/main/control/http";
 import { ControlService } from "../../../../src/main/control/service";
 import { Operations } from "../../../../src/main/control/operations";
@@ -26,6 +26,11 @@ beforeEach(async () => {
   childLimit = 4;
   const host = {
     terminals: () => rows,
+    forge: {
+      track: vi.fn(),
+      read: () => undefined,
+      bindPullRequest: () => Promise.resolve(),
+    },
     createWorktree: (_repository: string, branch: string) =>
       Promise.resolve({ path: join(repo, branch), branch, identity: branch }),
     launch: (_parent: string, _repository: string, worktree: string) => {
@@ -75,6 +80,7 @@ beforeEach(async () => {
   };
 });
 afterEach(async () => {
+  orchestration.disposeUnreadChildren();
   await http.close();
 });
 
@@ -119,6 +125,73 @@ function client(token: string) {
     },
   };
 }
+
+describe.each(["CLI", "MCP"])("%s reviewer placement", (transport) => {
+  it.each(["unbound", "implicit", "inherited"])(
+    "preserves %s review behavior without a default agent",
+    async (mode) => {
+      const parent = client(tokens.orchestrator);
+      await parent.init();
+      const tree = await parent.tool("create_worktree", {
+        branch: "feature",
+        idempotencyKey: "tree",
+      });
+      const worktreeId = tree.structuredContent?.["resultId"];
+      if (typeof worktreeId !== "string") throw new Error("Missing worktree");
+      const saved = { agent: "codex", rounds: 2, focus: "Check fit", postFindings: true };
+      if (mode === "inherited") {
+        const first = await parent.tool("launch", {
+          worktreeId,
+          agent: "claude",
+          review: saved,
+          idempotencyKey: "first",
+        });
+        expect(first.structuredContent).toMatchObject({ status: "succeeded" });
+        orchestration.exited("child");
+        orchestration.removed("child");
+        rows.length = 0;
+      }
+      const result =
+        transport === "CLI"
+          ? await consoleCall(
+              {
+                endpoint: http.endpoint,
+                instanceId: service.instanceId,
+                token: tokens.orchestrator,
+              },
+              command([
+                "launch",
+                worktreeId,
+                "--agent",
+                "claude",
+                "--review-show",
+                "false",
+                ...(mode === "implicit" ? ["--pull-request", "7"] : []),
+                "--idempotency-key",
+                "placed",
+              ]),
+            )
+          : (
+              await parent.tool("launch", {
+                worktreeId,
+                agent: "claude",
+                review: { show: false },
+                ...(mode === "implicit" ? { pullRequest: 7 } : {}),
+                idempotencyKey: "placed",
+              })
+            ).structuredContent;
+      expect(result).toMatchObject({ status: "succeeded", resultId: "child" });
+      const loop = orchestration.reviews.view("child");
+      if (mode === "unbound") expect(loop).toBeUndefined();
+      else if (mode === "implicit")
+        expect(loop).toMatchObject({ implicit: true, agent: "claude", rounds: 1, pullRequest: 7 });
+      else expect(loop).toMatchObject(saved);
+      expect(orchestration.savedWorktrees("parent")[0]?.review).toEqual(
+        mode === "inherited" ? saved : undefined,
+      );
+    },
+  );
+});
 
 it("lists orchestration tools to agents but runs them only for the orchestrator", async () => {
   const orchestrator = client(tokens.orchestrator);

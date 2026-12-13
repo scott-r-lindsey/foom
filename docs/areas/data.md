@@ -289,6 +289,9 @@ inventing local repository/worktree parents. Home/config sessions and unmanaged
 Git checkouts likewise do not fabricate owned worktree records. Saved metadata
 remains a claim requiring all existing live Git/identity/authority checks.
 
+The child placement migration converts stored `showNewChildren` booleans to
+`"always"` or `"never"` and accepts `"orchestrator"` as the third mode.
+
 Schema source is `schema.ts`. Generate with `pnpm exec drizzle-kit generate
 --config drizzle.config.ts`; review the SQL, adding STRICT, explicit NOT NULL
 text primary keys and all three change triggers before accepting a migration.

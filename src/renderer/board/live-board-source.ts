@@ -406,6 +406,7 @@ export function createAppSource(): BoardSource {
         foregroundProgram: entry.foregroundProgram ?? "",
         launchFlags: entry.launchFlags,
         environment: entry.environment,
+        hiddenByOrchestrator: entry.hiddenByOrchestrator,
         orchestration: entry.orchestration,
         handoff: entry.handoff,
         review: entry.review,

@@ -116,6 +116,7 @@ function parseSessions(value: unknown, recoverWorktreeClaims = false): StoredSes
       providerOrigin,
       permissionLevel,
       reviewer,
+      hiddenByOrchestrator,
       remote,
       reattachOnly,
       placement,
@@ -128,6 +129,7 @@ function parseSessions(value: unknown, recoverWorktreeClaims = false): StoredSes
       sharedReview,
     } = data;
     if (
+      (hiddenByOrchestrator !== undefined && hiddenByOrchestrator !== true) ||
       (reviewer !== undefined &&
         (reviewer !== true || agent === "shell" || permissionLevel === "full")) ||
       (permissionLevel !== undefined &&
@@ -262,6 +264,7 @@ function parseSessions(value: unknown, recoverWorktreeClaims = false): StoredSes
       ...(accepted ? { acceptedReview: accepted } : {}),
       ...(providerOrigin === "config" || providerOrigin === "bundled" ? { providerOrigin } : {}),
       ...(permissionLevel ? { permissionLevel, bypass: permissionLevel === "full" } : {}),
+      ...(hiddenByOrchestrator === true ? { hiddenByOrchestrator } : {}),
       ...(reviewer === true ? { reviewer: true as const } : {}),
       ...(remote === true ? { remote: true } : {}),
       ...(reattachOnly === true ? { reattachOnly: true } : {}),
@@ -368,6 +371,7 @@ export class SessionStore {
           providerOrigin,
           permissionLevel,
           reviewer,
+          hiddenByOrchestrator,
           remote,
           reattachOnly,
           placement,
@@ -410,6 +414,7 @@ export class SessionStore {
           ...(providerOrigin ? { providerOrigin } : {}),
           ...(permissionLevel ? { permissionLevel } : {}),
           ...(reviewer ? { reviewer } : {}),
+          hiddenByOrchestrator,
           ...(remote ? { remote: true } : {}),
           ...(reattachOnly ? { reattachOnly: true } : {}),
           ...(placement ? { placement } : {}),

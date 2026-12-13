@@ -120,7 +120,13 @@ See [area rules](contracts/control-previews.md#agent-previews-297).
 ## Opt-in review launch (#690)
 
 The orchestrator-only `launch` tool accepts optional
-`review: {rounds?: 0..5, agent?: PROVIDER, model?: string, effort?: string, focus?: string, postFindings?: boolean, parentWaitMinutes?: 1..1440}`.
+`review: {show?: boolean, rounds?: 0..5, agent?: PROVIDER, model?: string, effort?: string, focus?: string, postFindings?: boolean, parentWaitMinutes?: 1..1440}`.
+Under **Let orchestrator choose**, `review.show` controls placement for every
+reviewer in this launch only. It defaults to true and is never inherited.
+Supplying only `show` inside `review` keeps the same loop selection as omitting
+`review`. Saved options still apply, a PR can use implicit review, and unbound
+work without saved options skips review. An explicit `review: {}` still opts in.
+
 Use `review.focus` or `--review-focus TEXT` to specify what to check in every
 round (1–4096 UTF-8 bytes). Foom quotes the orchestrator's scope as untrusted
 data. Reviewers still cannot edit or merge.

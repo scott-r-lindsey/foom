@@ -640,7 +640,7 @@ test("first run goes from no agents to go, launches by keyboard, and can be repl
     setupComplete: true,
     hooks: true,
     restoreSessions: true,
-    showNewChildren: true,
+    showNewChildren: "always",
     closeFinishedAgents: true,
     concurrentChildren: 4,
     defaultAgent: null,

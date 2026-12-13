@@ -82,6 +82,8 @@ export interface WorkspaceTerminal {
   permissionLevel?: AgentPermissionLevel;
   /** Main-owned reviewer launch provenance retained on resume. */
   reviewer?: true;
+  /** Display-only launch provenance, independent of current tile visibility. */
+  hiddenByOrchestrator?: true;
   home?: boolean;
   machine?: boolean;
   /** Local agent session started in the profile's source directory. */

@@ -311,14 +311,17 @@ test("config plugin arguments and disabling require review, including removal of
 });
 
 test("child placement is a display preference in either direction", () => {
-  const off = effective(base, { showNewChildren: false });
+  const off = effective(base, { showNewChildren: "never" });
   expect(weakenings(base, off)).toEqual([]);
   expect(weakenings(off, base)).toEqual([]);
-  expect(describe(base, off)).toBe("Show new children on the board off");
+  expect(describe(base, off)).toBe("Show new children on the board never");
   const schema = JSON.parse(OWNED_FILES["schemas/settings.schema.json"] ?? "{}") as {
     properties: Record<string, unknown>;
   };
-  expect(schema.properties["showNewChildren"]).toEqual({ type: "boolean", default: true });
+  expect(schema.properties["showNewChildren"]).toEqual({
+    enum: ["always", "never", "orchestrator", true, false],
+    default: "always",
+  });
 });
 
 test("closing finished agents applies in either direction", () => {

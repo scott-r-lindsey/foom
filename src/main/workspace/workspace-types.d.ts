@@ -89,7 +89,7 @@ export interface WorkspaceMethods {
       | "remoteCheckout"
       | "remoteOrchestrator"
       | "terminalId"
-    >,
+    > & { hiddenByOrchestrator?: true },
     parentHold?: CheckoutHold,
   ): Promise<{ id: string; attention: "hooks" | "evaluator" }>;
   startWorktree(request: StartWorktreeRequest, confirm?: ConfirmWorkspace): Promise<string | null>;
@@ -187,6 +187,7 @@ export interface WorkspaceMethods {
     prompt: string | undefined,
     step?: {
       pressure?: AgentLaunch["pressure"];
+      hiddenByOrchestrator?: true;
       selection?: AgentLaunch["selection"];
       resume?: { id: string; conversationId: string };
       loop?: AgentLaunch["loop"];

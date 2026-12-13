@@ -155,7 +155,7 @@ Sound catalogs still refresh when Settings → Sound opens.
 **Approval.** A change is held instead of applied when, compared with the effective
 settings in force, it turns alerts off, sets alert or master volume from positive
 to 0, turns master mute on, turns hooks or an agent off, enables restoreSessions,
-or changes any agentArguments list. See the [user-visible hold rules](../behavior/settings.md#foom-config). A missing key means the default. Sizes and turning things on apply without approval. `showNewChildren` is a display preference and applies without approval in either direction: it changes placement only, leaving attention and permissions intact. Theme changes follow the
+or changes any agentArguments list. See the [user-visible hold rules](../behavior/settings.md#foom-config). A missing key means the default. Sizes and turning things on apply without approval. `showNewChildren` is a display preference and applies without approval in all three modes. It changes placement only, leaving attention and permissions intact. Theme changes follow the
 [attention-distinctness hold](themes.md#user-interface-themes-version-2-246).
 Theme approvals are recorded by an explicit Theme menu selection or Allow for
 a held theme change. Settings → Foom config

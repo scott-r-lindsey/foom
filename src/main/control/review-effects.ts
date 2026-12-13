@@ -3,14 +3,17 @@ import { randomUUID } from "node:crypto";
 import { ControlError } from "../../shared/control-validation";
 import type { Operations } from "./operations";
 import type { Operation, Principal } from "./types";
-import type { OrchestrationHost } from "./orchestration.d";
+import type { ChildPlacement, OrchestrationHost } from "./orchestration.d";
 import type { AuthorizedChild, ReviewAuthority } from "./orchestration-automation.d";
 import type { ReviewLoops } from "./review-loops";
 import type { ReviewSnapshot } from "./review-loops.d";
 
 /** Durable review effects; ReviewLoops alone owns phases and evidence decisions. */
 export class ReviewEffects {
-  private readonly runs = new Map<string, { actor: Principal; operations: Operations }>();
+  private readonly runs = new Map<
+    string,
+    { actor: Principal; operations: Operations; placement: ChildPlacement }
+  >();
 
   constructor(
     private readonly authority: ReviewAuthority,
@@ -32,8 +35,13 @@ export class ReviewEffects {
     ) => Promise<void> = async () => {},
   ) {}
 
-  bind(id: string, actor: Principal, operations: Operations): void {
-    this.runs.set(id, { actor, operations });
+  bind(
+    id: string,
+    actor: Principal,
+    operations: Operations,
+    placement: ChildPlacement = "board",
+  ): void {
+    this.runs.set(id, { actor, operations, placement });
   }
 
   removed(id: string): void {
@@ -172,6 +180,9 @@ export class ReviewEffects {
           {
             ...(resume ? { resume } : {}),
             ...(reviewer ? { reviewer: true } : {}),
+            ...(reviewer && run.placement === "orchestrator-sidebar"
+              ? { hiddenByOrchestrator: true }
+              : {}),
             selection: reviewer
               ? {
                   ...(state.model === undefined ? {} : { model: state.model }),
@@ -192,7 +203,8 @@ export class ReviewEffects {
         !owned.active() || current?.phase !== state.phase || current.round !== state.round;
       if (cancelled) await this.host.stop(id);
       this.authority.changed();
-      if (reviewer && !cancelled) this.host.place?.(id, actor.terminalId);
+      if (reviewer && !cancelled && run.placement === "board")
+        this.host.place?.(id, actor.terminalId);
       await this.finish(owned, actor, operations, operation, "succeeded", id);
       return id;
     } catch (error) {

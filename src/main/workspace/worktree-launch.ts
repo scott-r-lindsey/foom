@@ -107,7 +107,7 @@ export async function launchAgent(
     | "remoteCheckout"
     | "remoteOrchestrator"
     | "terminalId"
-  > = {},
+  > & { hiddenByOrchestrator?: true } = {},
   parentHold?: CheckoutHold,
 ): Promise<{ id: string; attention: "hooks" | "evaluator" }> {
   return this.withRepository(request.repository, async () => {
@@ -162,9 +162,10 @@ export async function launchAgent(
             ));
       if ((child || reviewer) && hasBypassArgument(request.agent, defaultArguments))
         throw new ControlError("bypass_default", undefined, undefined, request.agent);
+      const { hiddenByOrchestrator, ...launchOptions } = extra;
       const result = await this.agents.launch({
         ...request,
-        ...extra,
+        ...launchOptions,
         ...(reviewer ? { reviewer: true } : {}),
         beforeSpawn: () => {
           checkClosing();
@@ -207,6 +208,10 @@ export async function launchAgent(
         ...(result.providerOrigin ? { providerOrigin: result.providerOrigin } : {}),
         startedAt: this.now(),
         launchFlags: [...(result.launchFlags ?? defaultArguments)],
+        ...(hiddenByOrchestrator ||
+        (replacement && this.launched.get(replacement.id)?.hiddenByOrchestrator)
+          ? { hiddenByOrchestrator: true }
+          : {}),
         ...(extra.selection ? { selection: extra.selection } : {}),
         ...(result.environment?.length ? { environment: [...result.environment] } : {}),
         kind: "agent",

@@ -30,7 +30,10 @@ describe("review contracts", () => {
       properties: { focus: schema },
     });
     expect(tools.find((tool) => tool.name === "launch")?.inputSchema).toMatchObject({
-      properties: { review: { properties: { focus: schema } } },
+      properties: {
+        show: { type: "boolean", default: true },
+        review: { properties: { focus: schema, show: { type: "boolean", default: true } } },
+      },
     });
   });
   it("defaults opt-in settings and validates all fields", () => {
@@ -155,6 +158,17 @@ describe("review CLI launch flags", () => {
       postFindings: false,
     });
     expect(command(args).params["review"]).toBeUndefined();
+    expect(command([...args, "--review-show", "false"]).params["review"]).toEqual({ show: false });
+    expect(
+      command([...args, "--review-show", "true", "--review-rounds", "2"]).params["review"],
+    ).toEqual({ show: true, rounds: 2, postFindings: false });
+    for (const show of [true, false]) {
+      expect(
+        command([...args, "--show", String(show), "--review-show", String(!show)]).params,
+      ).toMatchObject({ show, review: { show: !show } });
+    }
+    for (const flag of ["--show", "--review-show"])
+      expect(() => command([...args, flag, "no"])).toThrow("invalid_request");
     expect(command([...args, "--review-rounds", "2"]).params["review"]).toEqual({
       rounds: 2,
       postFindings: false,

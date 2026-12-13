@@ -188,6 +188,8 @@ test("the settings schema and runtime parser agree on user theme IDs", () => {
     }
   }
   const encode = () => Buffer.from(`${JSON.stringify(schema, null, 2)}\n`);
+  properties["showNewChildren"] = { type: "boolean", default: true };
+  expect(refreshable(file, encode())).toBe(true);
   const sound = themeRecord(themeRecord(properties["sound"], "$")["properties"], "$");
   const kinds = themeRecord(themeRecord(sound["choices"], "$")["properties"], "$");
   for (const kind of Object.values(kinds))

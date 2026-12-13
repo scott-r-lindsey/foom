@@ -1014,6 +1014,7 @@ test("cursor settings migration upgrades a prepared profile and imports both JSO
         .run(index + 1, createHash("sha256").update(script).digest("hex"));
     }
     raw.exec(`PRAGMA user_version=${String(scripts.length)}`);
+    raw.exec("INSERT INTO profile_settings VALUES ('showNewChildren','false')");
     raw.exec("INSERT INTO profile_settings VALUES ('terminalClipboardWrites','true')");
     expect(() => {
       raw.exec("INSERT INTO profile_settings VALUES ('terminalCursorBlink','false')");
@@ -1035,6 +1036,7 @@ test("cursor settings migration upgrades a prepared profile and imports both JSO
   expect(await readFile(join(profile, "settings.json"), "utf8")).toBe(original);
   inspect(file, (raw) => {
     expect(raw.prepare("SELECT * FROM profile_settings ORDER BY key").all()).toEqual([
+      { key: "showNewChildren", value: '"never"' },
       { key: "terminalClipboardWrites", value: "true" },
       { key: "terminalCursorBlink", value: "false" },
       { key: "terminalCursorStyle", value: '"underline"' },
@@ -1049,7 +1051,10 @@ test("cursor settings migration upgrades a prepared profile and imports both JSO
       raw
         .prepare("SELECT COUNT(*) AS count FROM _changes WHERE table_name='profile_settings'")
         .get()?.["count"],
-    ).toBe(3);
+    ).toBe(4);
+    expect(() => {
+      raw.exec("UPDATE profile_settings SET value='true' WHERE key='showNewChildren'");
+    }).toThrow(/CHECK/u);
   });
 });
 
