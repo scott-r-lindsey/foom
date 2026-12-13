@@ -185,14 +185,19 @@ checkout. Take over is shown on the child’s panel.
 
 ### Child board placement and close (#377)
 
-Settings → General offers **Show new children on the board**, on by default
-(`showNewChildren` in the Foom config folder). When off, new child launches send no
-placement event: children appear only under their checkout in the sidebar, with
-the child glyph, attention halo and reason, and remain included in attention counts.
-Opening a child from the sidebar places it like any human open. Changing the
-setting leaves existing tiles and restored children alone.
+Settings → General → **Show new children on the board** has three choices.
 
-With the setting on, a newly orchestrator-launched child fills the board's landing spot, then an empty
+- **Always show** (default) places every new child and reviewer on the board.
+- **Never show** starts them in the sidebar only.
+- **Let orchestrator choose** lets the orchestrator request sidebar-only placement
+  for a child or for every reviewer in a loop. Omitted choices mean show.
+
+A child hidden by request has a sidebar glyph and the label **Hidden by orchestrator**.
+All sidebar-only children retain the Needs you halo, reason and attention counts.
+Opening one places it normally and clears the label while visible. Changing the
+setting leaves existing tiles alone.
+
+A child shown on launch fills the board's landing spot, then an empty
 space, otherwise follows sidebar placement (add a column or replace the least
 recently focused non-attention tile). Placement targets the parent's board window,
 or the current board if the parent is hidden, without focusing the window, tile
@@ -228,7 +233,7 @@ checkout. After a valid verdict Foom stops the reviewer and resumes the author's
 conversation with quoted findings when fixes are needed. Only one step runs in a
 checkout at a time.
 Reviewers consume the orchestrator's existing child slots and wait if full.
-New reviewer placement follows Show new children on the board; author resumes
+Foom decides reviewer placement once at launch for all rounds. Author resumes
 keep their existing tile. Neither step takes keyboard focus.
 The sidebar and tile show Building, Reviewing 2/3, Fixing 2/3, Review clean, or
 Escalated with a fixed reason. Loop reviewers use a receiving robot with a lens,

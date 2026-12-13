@@ -8,6 +8,7 @@ import { OrchestrationAutomation } from "./orchestration-automation";
 import type { AuthorizedChild } from "./orchestration-automation.d";
 import { reviewLabel } from "../../shared/review-state";
 import { ReviewLoops } from "./review-loops";
+import type { ChildPlacement } from "./orchestration.d";
 import type { ReviewOptions } from "../../shared/review";
 import { UnreadChildEvents } from "./unread-child-events";
 import { AttentionEvents } from "./attention-events";
@@ -970,8 +971,9 @@ export class OrchestrationAuthority {
     actor: Principal,
     operations: Operations,
     implicit: boolean,
+    placement: ChildPlacement,
   ): void {
-    this.reviewEffects.bind(id, actor, operations);
+    this.reviewEffects.bind(id, actor, operations, placement);
     const parent = this.parent(actor);
     const child = this.own(parent, id);
     this.reviews.start(

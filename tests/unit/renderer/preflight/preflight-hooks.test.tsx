@@ -428,7 +428,7 @@ test("live Sound edits remain local drafts across stale pushes and command repli
   expect(view.result.current.state.settings.sound.workingVolume).toBe(0.8);
   expect(view.result.current.state.settings.interfaceScale).toBe(150);
   await act(async () => {
-    view.result.current.save({ showNewChildren: false });
+    view.result.current.save({ showNewChildren: "never" });
     await Promise.resolve();
   });
   expect(view.result.current.state.settings.sound.workingVolume).toBe(0.8);

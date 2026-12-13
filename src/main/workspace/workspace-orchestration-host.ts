@@ -478,9 +478,13 @@ export function workspaceOrchestrationHost(caps: OrchestrationHostContext): Orch
       );
       return !caps.snapshot().terminals.some((row) => row.id === id);
     },
-    place: (id, parentId) => {
-      if (caps.showNewChildren) caps.deps.placeChild?.(id, parentId);
+    childPlacement: (show) => {
+      if (caps.showNewChildren === "never") return "sidebar";
+      return caps.showNewChildren === "orchestrator" && show === false
+        ? "orchestrator-sidebar"
+        : "board";
     },
+    place: (id, parentId) => caps.deps.placeChild?.(id, parentId),
     starting: (id) => caps.sessions.isRestoring(id),
     reply: async (id, data) => {
       const row = caps.snapshot().terminals.find((row) => row.id === id);

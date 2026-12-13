@@ -323,6 +323,7 @@ export async function launchChild(
   prompt: string | undefined,
   step?: {
     pressure?: AgentLaunch["pressure"];
+    hiddenByOrchestrator?: true;
     selection?: AgentLaunch["selection"];
     resume?: { id: string; conversationId: string };
     loop?: AgentLaunch["loop"];
@@ -401,6 +402,7 @@ export async function launchChild(
             identity,
             replacement,
             {
+              ...(step?.hiddenByOrchestrator ? { hiddenByOrchestrator: true } : {}),
               ...(step?.selection ? { selection: step.selection } : {}),
               ...(step?.reviewer ? { reviewer: true } : {}),
               ...(step?.validateSnapshot ? { prepareSpawn: step.validateSnapshot } : {}),

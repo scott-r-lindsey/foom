@@ -44,8 +44,14 @@ export function parseConfigSettings(value: unknown): ConfigSettings {
     else if (key === "sound") result.sound = parseSoundSettings(entry);
     else if (key === "closeFinishedAgents" && typeof entry === "boolean")
       result.closeFinishedAgents = entry;
-    else if (key === "showNewChildren" && typeof entry === "boolean")
-      result.showNewChildren = entry;
+    else if (
+      key === "showNewChildren" &&
+      (typeof entry === "boolean" ||
+        entry === "always" ||
+        entry === "never" ||
+        entry === "orchestrator")
+    )
+      result.showNewChildren = typeof entry === "boolean" ? (entry ? "always" : "never") : entry;
     else if (key === "restoreSessions" && typeof entry === "boolean")
       result.restoreSessions = entry;
     else if (

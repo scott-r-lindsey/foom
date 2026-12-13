@@ -21,7 +21,7 @@ const allowed = {
   sound: DEFAULT_SOUND,
   agents: { claude: false, codex: true, agy: false },
   hooks: false,
-  showNewChildren: false,
+  showNewChildren: "never",
   agentArguments: { claude: [], codex: ["--ask-for-approval", "never"], agy: [] },
 };
 test("settings is an optional allowlisted patch with exactly main's value rules", () => {
@@ -220,7 +220,7 @@ test("config validation retains actionable hook placeholder diagnostics", async 
   }
 });
 
-test.each([null, 0, 1, "false", {}, []])("child placement rejects non-booleans: %j", (value) => {
+test.each([null, 0, 1, "false", {}, []])("child placement rejects invalid modes: %j", (value) => {
   expect(() =>
     parseSettingsFile(JSON.stringify({ kind: "settings", showNewChildren: value })),
   ).toThrow();

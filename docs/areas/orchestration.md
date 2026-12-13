@@ -81,7 +81,11 @@ removal or revocation of the parent ends its authority, aborts pending removal
 dialogs and frees the slot; children keep running. Snapshots carry a main-computed `orchestration`
 view (role, children, last 20 actions); validated session metadata retains bounded history across restart. `take-over` is a sidebar
 command that removes the orchestrator's stop, close, tail and wait access to that child.
-With `showNewChildren` enabled (the default), new child launches send a background placement event to the parent's board (or the
+Main resolves `showNewChildren` at launch. The default `always` shows children,
+`never` skips placement, and `orchestrator` skips it only for explicit `show: false`.
+Only the last case saves `hiddenByOrchestrator` on the session for the sidebar
+glyph and label. Attention and authority are independent of this display preference.
+Shown children send a background placement event to the parent's board (or the
 current board when hidden). The renderer queues it until inventory arrives, uses
 sidebar placement without replacing the current tile, and preserves focus. Restore
 sends no placement event. `close` accepts only owned, exited children and delegates
@@ -240,8 +244,9 @@ and raises a readable event for the parent. Clean still requires the orchestrato
 final verification and merge decision. Foom never merges or makes forge writes.
 
 Reviewers are ordinary owned children and consume the existing per-parent budget.
-New reviewer placement follows the same General → Show new children on the board
-preference as initial children, without taking focus; author resumes retain their tile.
+Main resolves `review.show` independently under the same setting when the author
+launches. It retains that decision for every round of this loop only. Reviewers
+never take focus and author resumes retain their tile.
 Each transition reserves a slot before asynchronous work, waits when full, and
 rechecks ownership and cancellation immediately before spawning. Handoffs remain
 readable under each participant's ID. State is exposed in session metadata and

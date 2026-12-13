@@ -158,6 +158,7 @@ export class Operations {
     placement?: Operation["placement"],
     pressure?: Operation["pressure"],
     legacyLaunchReason?: Operation["legacyLaunchReason"],
+    boardPlacement?: Operation["boardPlacement"],
   ): Promise<Operation> {
     this.check(actor);
     if (resultId !== null) identifier(resultId);
@@ -192,6 +193,7 @@ export class Operations {
         status,
         reason,
         ...failureDetail(reason),
+        ...(boardPlacement ? { boardPlacement } : {}),
         ...(placement ? { placement } : {}),
         ...(pressure ? { pressure } : {}),
         ...(legacyLaunchReason ? { legacyLaunchReason } : {}),

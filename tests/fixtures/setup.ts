@@ -14,7 +14,7 @@ export function setupState(
       checkForUpdates: true,
       hooks: true,
       restoreSessions: true,
-      showNewChildren: true,
+      showNewChildren: "always",
       closeFinishedAgents: true,
       wakeOrchestrator: false,
       wakeIntervalMinutes: 3,

@@ -60,6 +60,8 @@ export function SidebarSessionRow({
   onHover,
   onFocusSession,
 }: SidebarSessionRowProps) {
+  const placementLabel =
+    row.hiddenByOrchestrator && !tile && !otherView ? "Hidden by orchestrator" : undefined;
   const mark =
     row.orchestration?.role === "orchestrator"
       ? "tx"
@@ -111,7 +113,7 @@ export function SidebarSessionRow({
         data-state={lightState(row)}
         data-exited={Boolean(row.exited)}
         tabIndex={docked || row.id === selected ? 0 : -1}
-        aria-label={`${compact ? `${row.home ? "~" : row.config ? "Foom config" : row.repository} · ` : ""}${row.branch} · ${name}${name === identity ? "" : ` · ${identity}`} · ${light(row).label}${row.orchestration?.role === "child" ? ` · Child of ${parentName ?? row.orchestration.parentId}` : ""}${row.foregroundProgram ? ` · ${row.foregroundProgram}` : ""}${row.kind === "shell" && !row.closeFailed ? "" : ` · ${row.reason}`}${row.handoff ? ` · Handoff ${row.handoff.status}` : ""}${row.review ? ` · ${reviewLabel(row.review)}` : ""}${row.bypass ? " · Bypass" : ""}${row.worktreeRemoved ? " · Worktree removed" : ""}${row.unavailable ? " · Unavailable" : ""}${decisionCount ? ` · ${decisionLabel(decisionCount)}` : ""}`}
+        aria-label={`${compact ? `${row.home ? "~" : row.config ? "Foom config" : row.repository} · ` : ""}${row.branch} · ${name}${name === identity ? "" : ` · ${identity}`} · ${light(row).label}${row.orchestration?.role === "child" ? ` · Child of ${parentName ?? row.orchestration.parentId}` : ""}${placementLabel ? ` · ${placementLabel}` : ""}${row.foregroundProgram ? ` · ${row.foregroundProgram}` : ""}${row.kind === "shell" && !row.closeFailed ? "" : ` · ${row.reason}`}${row.handoff ? ` · Handoff ${row.handoff.status}` : ""}${row.review ? ` · ${reviewLabel(row.review)}` : ""}${row.bypass ? " · Bypass" : ""}${row.worktreeRemoved ? " · Worktree removed" : ""}${row.unavailable ? " · Unavailable" : ""}${decisionCount ? ` · ${decisionLabel(decisionCount)}` : ""}`}
         ref={(element) => {
           register(row.id, element);
         }}
@@ -143,6 +145,22 @@ export function SidebarSessionRow({
         />
         <span className="session-lines">
           <span className="visually-hidden board-branch">{row.branch}</span>
+          {placementLabel && (
+            <span className="session-orchestration">
+              <svg
+                aria-hidden="true"
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+              >
+                <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+                <path d="M6 3v10M3 5h1.5M3 8h1.5" />
+              </svg>{" "}
+              {placementLabel}
+            </span>
+          )}
           {row.dispatcher && (
             <>
               <span className="session-orchestration">

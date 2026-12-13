@@ -38,7 +38,7 @@ it("reflects changed settings and shares scan cache writes with the coordinator"
       hooks: false,
       agents: { claude: false, codex: true, agy: true },
       worktreeLocation: "adjacent",
-      showNewChildren: false,
+      showNewChildren: "never",
       agentArguments: { claude: ["--verbose"], codex: [], agy: [] },
     });
     expect(features.agentSetup.scanned).toBeUndefined();
@@ -47,7 +47,7 @@ it("reflects changed settings and shares scan cache writes with the coordinator"
     expect(features.worktreeLaunch.defaultArguments["claude"]).toEqual(["--verbose"]);
     expect(features.worktreeLaunch.location).toBe("adjacent");
     expect(features.orchestrationHost.location).toBe("adjacent");
-    expect(features.orchestrationHost.showNewChildren).toBe(false);
+    expect(features.orchestrationHost.showNewChildren).toBe("never");
     features.agentSetup.scanned = pending;
     expect(owner.scanned).toBe(pending);
   } finally {

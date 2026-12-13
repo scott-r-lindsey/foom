@@ -22,7 +22,11 @@ test("session presentation reports focus and intent independently of opening, an
   const row = boardRows(0)[0];
   if (!row) throw Error("fixture");
   const props: SidebarSessionRowProps = {
-    row: { ...row, orchestration: { role: "child", parentId: "parent", takenOver: false } },
+    row: {
+      ...row,
+      hiddenByOrchestrator: true,
+      orchestration: { role: "child", parentId: "parent", takenOver: false },
+    },
     name: "Helper",
     identity: "Claude Code",
     parentName: "Planner",
@@ -45,6 +49,10 @@ test("session presentation reports focus and intent independently of opening, an
   };
   const view = render(<SidebarSessionRow {...props} />);
   const item = view.getByRole("treeitem", { name: /Helper.*Child of Planner/ });
+  expect(item.getAttribute("aria-label")).toContain("Hidden by orchestrator");
+  expect(view.getByText("Hidden by orchestrator").querySelector("svg")).toBeTruthy();
+  view.rerender(<SidebarSessionRow {...props} tile={{ number: 1, focused: true }} />);
+  expect(view.queryByText("Hidden by orchestrator")).toBeNull();
   expect(item.getAttribute("aria-selected")).toBe("true");
   expect(view.container.querySelector("mark")?.textContent).toBe("Help");
   fireEvent.focus(item);

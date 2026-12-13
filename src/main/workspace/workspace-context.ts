@@ -110,7 +110,7 @@ export class WorkspaceContext {
   hooksEnabled = true;
   agentHooks: Readonly<Record<string, boolean>> = {};
   concurrentChildren = 4;
-  showNewChildren = true;
+  showNewChildren: Settings["showNewChildren"] = "always";
   defaultAgent: string | null = null;
   codeFolder: string | null = null;
   private dispatcher: ControlRuntime["dispatcher"];
@@ -637,7 +637,7 @@ export class WorkspaceContext {
     this.deps.forge?.setEnabled(settings.showPullRequests === true);
     this.sessions.configure(settings.restoreSessions ?? true);
     this.concurrentChildren = settings.concurrentChildren ?? 4;
-    this.showNewChildren = settings.showNewChildren ?? true;
+    this.showNewChildren = settings.showNewChildren ?? "always";
     this.defaultAgent = settings.defaultAgent ?? null;
     this.codeFolder = settings.codeFolder ?? null;
     this.orchestration.configureWake(

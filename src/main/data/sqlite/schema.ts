@@ -140,7 +140,11 @@ export const profileSettings = sqliteTable(
     check("profile_settings_json", sql`json_valid(${t.value})`),
     check(
       "profile_settings_boolean",
-      sql`${t.key} NOT IN ('setupComplete','checkForUpdates','agyPluginOfferAnswered','hooks','restoreSessions','showNewChildren','closeFinishedAgents','wakeOrchestrator','autoRemoveMergedWorktrees','showPullRequests','showNestedRepositoryNames','middleClickPaste','copyOnSelect','terminalClipboardWrites','terminalCursorBlink') OR json_type(${t.value}) IN ('true','false')`,
+      sql`${t.key} NOT IN ('setupComplete','checkForUpdates','agyPluginOfferAnswered','hooks','restoreSessions','closeFinishedAgents','wakeOrchestrator','autoRemoveMergedWorktrees','showPullRequests','showNestedRepositoryNames','middleClickPaste','copyOnSelect','terminalClipboardWrites','terminalCursorBlink') OR json_type(${t.value}) IN ('true','false')`,
+    ),
+    check(
+      "profile_settings_child_placement",
+      sql`${t.key} != 'showNewChildren' OR COALESCE(json_extract(${t.value}, '$') IN ('always','never','orchestrator'), 0)`,
     ),
     check(
       "profile_settings_location",

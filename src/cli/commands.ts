@@ -223,6 +223,12 @@ function orchestration(name: string | undefined, words: string[]): Command {
       break;
     }
     case "launch": {
+      const show = take("--show");
+      const reviewShow = take("--review-show");
+      for (const value of [show, reviewShow])
+        if (value !== undefined && value !== "true" && value !== "false")
+          throw new ControlError("invalid_request");
+      if (show !== undefined) params["show"] = show === "true";
       const number = take("--pull-request");
       if (number !== undefined) params["pullRequest"] = integer(number, Number.MAX_SAFE_INTEGER, 1);
       params["worktreeId"] = identifier(positional[0]);
@@ -243,6 +249,7 @@ function orchestration(name: string | undefined, words: string[]): Command {
       const parentWait = take("--review-parent-wait-minutes");
       if (
         focus !== undefined ||
+        reviewShow !== undefined ||
         reviewModel !== undefined ||
         reviewEffort !== undefined ||
         rounds !== undefined ||
@@ -253,6 +260,7 @@ function orchestration(name: string | undefined, words: string[]): Command {
         if (post !== undefined && post !== "true" && post !== "false")
           throw new ControlError("invalid_request");
         params["review"] = reviewInput({
+          ...(reviewShow === undefined ? {} : { show: reviewShow === "true" }),
           focus,
           ...(reviewModel === undefined ? {} : { model: reviewModel }),
           ...(reviewEffort === undefined ? {} : { effort: reviewEffort }),

@@ -121,7 +121,7 @@ export const DEFAULT_SETTINGS: Settings = freezeSettings({
   agyPluginOfferAnswered: false,
   hooks: true,
   restoreSessions: true,
-  showNewChildren: true,
+  showNewChildren: "always",
   closeFinishedAgents: true,
   wakeOrchestrator: false,
   wakeIntervalMinutes: 3,

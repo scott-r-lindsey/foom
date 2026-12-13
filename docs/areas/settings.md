@@ -95,7 +95,7 @@ in the profile. Validation alone grants no approval.
 | `agentArguments` | Literal argument lists keyed by valid provider IDs, at most 100 entries; every key is optional; missing means no extra arguments; validated by `parseAgentDefaults`; every file change requires Allow |
 | `hooks` | Boolean |
 | `closeFinishedAgents` | Boolean, default `true`; close eligible finished children; no Allow required |
-| `showNewChildren` | Boolean, default `true`; display-only, no Allow required |
+| `showNewChildren` | `"always"` (default), `"never"` or `"orchestrator"`. Legacy `true` and `false` load as `"always"` and `"never"`. Display-only, no Allow required |
 | `restoreSessions` | Boolean, default `true`; enabling through the file requires Allow |
 | `concurrentChildren` | Integer 1–16, default 4 |
 | `recentRepositoryDays` | Integer 1–365, default 30 |

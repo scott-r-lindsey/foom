@@ -55,6 +55,7 @@ export interface BoardRow {
   permissionLevel?: AgentPermissionLevel;
   /** Main's orchestrator role and action history, or a child's parent and takeover. */
   mcpConnection?: McpConnection | undefined;
+  hiddenByOrchestrator?: true | undefined;
   orchestration?: OrchestrationView | undefined;
   handoff?: Handoff | undefined;
   review?: ReviewState | undefined;

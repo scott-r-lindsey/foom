@@ -9,6 +9,8 @@ import type { ChildInput } from "../../shared/child-input";
 import type { Handoff } from "../../shared/handoff";
 import type { Principal } from "./types";
 
+export type ChildPlacement = "board" | "sidebar" | "orchestrator-sidebar";
+
 /** Main-owned effects. Every path is chosen by main; the API only names IDs. */
 export interface OrchestrationHost {
   recheckWakes?(): void;
@@ -65,6 +67,7 @@ export interface OrchestrationHost {
     prompt: string | undefined,
     step?: {
       pressure?: AgentLaunch["pressure"];
+      hiddenByOrchestrator?: true;
       selection?: AgentLaunch["selection"];
       resume?: { id: string; conversationId: string };
       loop?: AgentLaunch["loop"];
@@ -93,6 +96,7 @@ export interface OrchestrationHost {
     signal?: AbortSignal,
     onReview?: (pending: boolean) => Promise<void>,
   ): Promise<boolean>;
+  childPlacement?(show?: boolean): ChildPlacement;
   place?(id: string, parentId: string): void;
   /** Starting restored sessions do not yet have a stoppable PTY. */
   starting?(id: string): boolean;

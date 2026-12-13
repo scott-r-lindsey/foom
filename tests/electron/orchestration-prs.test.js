@@ -195,7 +195,7 @@ const fixture = JSON.parse`,
       page,
       (showNewChildren) =>
         window.desktop.saveSetup({
-          showNewChildren,
+          showNewChildren: showNewChildren ? "always" : "orchestrator",
           // Child tracking continues while board polling is off. Enable it once
           // after publishing the merge so a second toggle cannot invalidate Close.
           ...(showNewChildren ? { showPullRequests: false } : {}),
@@ -244,15 +244,18 @@ const fixture = JSON.parse`,
     const child = await tool("launch", {
       worktreeId: tree.resultId,
       agent: "claude",
+      show: false,
       idempotencyKey: "adopt-child",
     });
     assert.equal(child.status, "succeeded");
+    assert.equal(child.boardPlacement, showNewChildren ? "board" : "sidebar");
     const childSidebar = page.locator(`[data-drag-session="${child.resultId}"]`);
     await expect(childSidebar).toBeVisible();
     await expect(page.locator('.terminal-tile[data-empty="false"]')).toHaveCount(
       showNewChildren ? 2 : 1,
     );
     if (!showNewChildren) {
+      await expect(childSidebar.getByText("Hidden by orchestrator")).toBeVisible();
       await expect(childSidebar).toHaveAttribute("data-state", "needs_input");
       await expect(childSidebar.locator(".board-light")).toBeVisible();
       await expect(childSidebar.locator(".board-reason")).toContainText("Agent asks a question");
@@ -260,6 +263,7 @@ const fixture = JSON.parse`,
       await expect(page.locator('.terminal-tile[data-empty="false"]')).toHaveCount(1);
       await expect(childSidebar).toHaveAttribute("title", /^Child of /);
       await childSidebar.click();
+      await expect(childSidebar.getByText("Hidden by orchestrator")).toHaveCount(0);
       await expect
         .poll(
           async () => (await page.evaluate(() => window.desktop.windows.audio.state())).focusedId,

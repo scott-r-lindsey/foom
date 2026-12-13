@@ -17,7 +17,7 @@ for actionable refusals and retry guidance.
 | Tool | Parameters | Result |
 |---|---|---|
 | `create_worktree` | Exactly one of `branch` or `pullRequest`; optional `review` boolean with `pullRequest`, optional registered `host` | New local branch, or continue an open same-repository PR; `resultId` is the opaque worktree ID |
-| `launch` | `worktreeId`, optional `agent` (a loaded provider ID; omission uses the configured default), optional matching `host`, `model`, `effort`, `prompt` ≤16 KiB (including the fixed author brief when `review` is enabled) and `review` | `resultId` is the child session ID |
+| `launch` | `worktreeId`, optional `agent` (a loaded provider ID; omission uses the configured default), optional boolean `show`, optional matching `host`, `model`, `effort`, `prompt` ≤16 KiB (including the fixed author brief when `review` is enabled) and `review` | `resultId` is the child session ID. See [boardPlacement and review.show](control-placement.md#child-board-placement-and-close-377) |
 | `review` | `pullRequest`, optional `agent` (loaded provider ID; omission uses the configured default), `since`, `focus`, `postFindings` | Detached PR-head reviewer; `resultId` is its session ID |
 | `prompt` | `id`, `text` ≤16 KiB | Text plus submit, honoring bracketed paste, without review |
 | `send_keys` | `id`, `keys` (1–64) | Validated logical keys, without review |

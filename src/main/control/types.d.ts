@@ -62,6 +62,7 @@ export interface Operation {
   readonly updatedAt: string;
   readonly reason: Reason;
   readonly pressure?: HostPressure;
+  readonly boardPlacement?: "board" | "sidebar";
   readonly placement?: WorkspaceTerminal["placement"];
   /** Previous public reason for a launch whose underlying refusal is now recorded. */
   readonly legacyLaunchReason?: LaunchReason | "refused";
