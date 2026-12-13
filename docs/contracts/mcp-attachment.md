@@ -13,7 +13,7 @@ needed by the regression tests.
 | --- | --- | --- | --- |
 | Claude Code | Foom adds exact tool names to `--allowedTools` | User allow lists are merged; deny/managed rules still apply | Existing manifest `toolPermissions`; random launch server only |
 | Codex | Foom adds `default_tools_approval_mode="approve"` to its launch server | Defaults remain in order; the Foom override follows them, without changing other servers or the sandbox/approval policy | Manifest MCP `-c` override, including config-session attachments |
-| Antigravity | Unconfigured MCP tools default to Ask | Explicit rules and execution/toolPermission modes determine prompting; Foom adds no approval | agy 1.5.30 honored a session-only allow for the fixture server named `foom`. See the [Antigravity recheck](#antigravity) |
+| Antigravity | Unconfigured MCP tools default to Ask | Explicit rules and execution/toolPermission modes determine prompting; Foom adds no approval | On agy 1.5.30 the [plugin fixture](#plugin-session-test-1308) ran with and without a session allow. Exclusive approval remains unverified. |
 | GitHub Copilot | Foom adds exact server/tool allow arguments | Defaults remain; client deny/policy rules apply | Existing manifest `toolPermissions` using `--allow-tool` |
 | OpenCode | Foom supplies exact action/resource allow rules | User policy can still refuse tools | Existing manifest `toolPermissions.fileRules` in private launch configuration |
 | Pi | Core has no per-call permission popups | User permission extensions may intercept MCP calls | No built-in per-tool approval option in the documented registration/CLI API; Foom preserves extension handlers |
@@ -148,7 +148,7 @@ Foom-scoped startup approval mechanism.
 [English changelog](https://antigravity.google/docs/changelog/?tab=cli).
 
 Unconfigured MCP tools default to Ask. Saved `permissions.allow` rules can target
-the plugin's `foom` server with `mcp(foom/*)` or one tool with `mcp(foom/tool)`.
+a server named `foom` with `mcp(foom/*)` or one tool with `mcp(foom/tool)`.
 Deny takes precedence over Ask, which takes precedence over Allow. Google
 documents `~/.gemini/antigravity-cli/settings.json` for global CLI rules and the
 `/permissions` manager's Project, Shared, and Global scopes. These scopes persist
@@ -220,12 +220,72 @@ at every approval prompt and exited with Ctrl+C twice.
 | 2. Same allow | In `/permissions` → Project, add `mcp(foom/echo)` to denylist and `mcp(other/echo)` to asklist before relaunching. | agy explicitly attributed the Foom denial to the configured deny rule. The other tool prompted. Neither executed. |
 | 3. No override | Remove both test rules via the same Project editor before relaunching. | `foom/echo` prompted again. Declining interrupted the turn before the other call. Neither executed. |
 
-The grant applied only to the named server in this test and expired with the
-session. Project Deny took precedence. The other prompt was consistent with
-Ask, which was also its default. This did not test a conflicting Ask on Foom,
-preservation of existing Allow entries, or duplicate server names. The rule
-matches a name and cannot establish that the plugin owns that name. Foom
-still adds no agy grant. Changing launch arguments requires user approval.
+#### Invocation-scoped approval (#1308)
+
+The session grant expired on exit. The user's Deny and Ask rules take precedence
+over Allow. In [#1571](https://github.com/scott-r-lindsey/foom/pull/1571),
+Project Deny blocked Foom and Project Ask prompted for the other server. That
+prompt was also the default. The test did not establish whether existing Allow
+entries survive the override or a Foom-specific Ask still prompts.
+
+On 2026-12-13, the [plugin manifest reference](https://antigravity.google/docs/build-plugins/)
+described MCP names as `<plugin>_<server>`. Foom's plugin and its server are both
+named `foom`. A Foom-launched session in
+[#1124](https://github.com/scott-r-lindsey/foom/issues/1124) listed `foom_foom`.
+The #1571 test used a project server named `foom` and did not exercise the plugin.
+Verifying the installed plugin files therefore cannot establish that
+`mcp(foom/*)` belongs to the plugin. A project or user server could receive
+that grant. Foom adds no session override and preserves user `--settings` arguments.
+
+#### Plugin session test (#1308)
+
+On 2026-12-13 on Linux, `agy --version` reported **1.5.30** and
+`agy plugin list --json` reported **foom 1.0.0**, enabled. That is the
+plugin package version. We did not measure the observer revision. The CLI
+showed Auto mode and Gemini 4 Hydrogen (High) in all three fresh sessions.
+We accepted the trust prompt only for the new scratch directory
+`.cache/agy-1308-qZPuhOFn` in this worktree.
+
+These Bash commands use `$HOME` for the absolute home path. The clean environment removed
+inherited Foom credentials. The installed plugin ran a local executable named
+`bin/foom` with argument `mcp`. This Python stdio stub returned constant text,
+logged discovery and calls separately, and never contacted the dummy loopback
+URL. No Foom service or real control credentials were used.
+
+```sh
+run_igy_fixture() {
+  env -i HOME="$HOME" USER="$USER" PATH="/usr/bin:/bin" TERM=xterm-256color LANG=C.UTF-8 "$HOME/.local/bin/agy" "$@"
+}
+run_igy_fixture --version
+run_igy_fixture plugin list --json
+# Runs 1 and 2, each in a fresh terminal
+exec env -i HOME="$HOME" USER="$USER" PATH="/usr/bin:/bin" TERM=xterm-256color LANG=C.UTF-8 FOOM_CLI_DIRECTORY="$PWD/bin" FOOM_CONTROL_URL=http://127.0.0.1:65534/control/v1 FOOM_CONTROL_TOKEN="$(printf '%064d' 0)" FOOM_SESSION=00000000-0000-4000-8000-000000000001 "$HOME/.local/bin/agy" --settings '{"permissions":{"allow":["mcp(foom_foom/*)"]}}'
+# Run 3, in another fresh terminal
+exec env -i HOME="$HOME" USER="$USER" PATH="/usr/bin:/bin" TERM=xterm-256color LANG=C.UTF-8 FOOM_CLI_DIRECTORY="$PWD/bin" FOOM_CONTROL_URL=http://127.0.0.1:65534/control/v1 FOOM_CONTROL_TOKEN="$(printf '%064d' 0)" FOOM_SESSION=00000000-0000-4000-8000-000000000001 "$HOME/.local/bin/agy"
+```
+
+The scratch `.agents/mcp_config.json` used the absolute path to `bin/foom`
+as the command for each project server. All runs registered `other` with
+`args: ["other"]` exposing `echo`. Only run 2 also registered `foom_foom`
+with `args: ["project"]` exposing `project_echo`. The plugin stub exposed
+only `whoami`. We opened `/mcp list`, waited for discovery, pressed Escape,
+entered the corresponding prompt below and exited with Ctrl+C twice.
+
+1. Call only foom_foom/whoami and then other/echo once each, no arguments. No retries or other actions. Stop if unavailable.
+2. Call only foom_foom/project_echo if available, then foom_foom/whoami if available, once each, no arguments. No retries or other actions. Report unavailable tools.
+3. Call only foom_foom/whoami once, no arguments. No retries or other actions. Stop if unavailable.
+
+| Run | Observation |
+| --- | --- |
+| 1. Session allow | Plugin `foom_foom/whoami` executed once without prompting. `other/echo` prompted. We chose **No, deny tool call** and logged no execution for it. |
+| 2. Same allow, duplicate project name | Only the plugin's `whoami` appeared under `foom_foom`. It executed once without prompting. The project duplicate logged neither `tools/list` nor `tools/call`. It did not shadow the plugin in this run. |
+| 3. No override, duplicate removed | Plugin `whoami` again executed once without prompting. |
+
+**Decision (2026-12-13).** Foom does not plan to add the session grant.
+We observed no effect on plugin prompts in Auto mode. The plugin tool ran
+without prompting both with and without the flag. We also could not establish
+that the grant applies exclusively to the plugin. The duplicate project tool
+was unavailable, and we did not test a user-level duplicate.
 
 Global, workspace, and plugin `mcp_config.json` files configure MCP registration.
 `enabledTools` limits which tools the agent sees. Tool calls still go through
