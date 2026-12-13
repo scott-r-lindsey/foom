@@ -3,7 +3,9 @@ import { constants, hkdfSync } from "node:crypto";
 import { createServer } from "node:tls";
 import {
   isLocalSessionId,
-  inventoryIdentity as identity,
+  inventoryIdentity,
+  detachedIdentity,
+  detachedMajor,
   inventoryBytes,
   inventoryRows,
   inventoryHandshakeMs,
@@ -17,9 +19,12 @@ export function localInventoryServer(
   host: Pick<LocalSessions, "inventory" | "epoch">,
   profileId: string,
   secret: Buffer,
+  build?: string,
 ) {
   if (!/^[a-f0-9]{32}$/u.test(profileId) || secret.length !== 32)
     throw new Error("Invalid local host identity");
+  const identity = build === undefined ? inventoryIdentity : detachedIdentity;
+  if (build !== undefined && !/^[a-f0-9]{64}$/u.test(build)) throw new Error("Invalid build");
   const key = Buffer.from(hkdfSync("sha256", secret, profileId, identity + "/" + host.epoch, 32));
   const server = createServer(
     {
@@ -37,6 +42,11 @@ export function localInventoryServer(
       socket.on("error", () => {
         socket.destroy();
       });
+      if (build !== undefined)
+        socket.write(
+          JSON.stringify({ major: detachedMajor, minor: 0, build, capabilities: ["inventory"] }) +
+            "\n",
+        );
       // Wait for the authenticated client to request inventory. A handshake
       // alone (including a peer attempting renegotiation) cannot read state.
       socket.once("data", (request: Buffer) => {

@@ -19,6 +19,87 @@ describe.skipIf(process.platform === "win32")("main local inventory client", () 
   let socket: string;
   let server: Server | undefined;
   const read = () => readLocalInventory({ socket, profileId, secret }, epoch);
+  test("requires a bounded authenticated detached hello before sending any request", async () => {
+    const build = "a".repeat(64);
+    const hello = { major: 2, minor: 0, build, capabilities: ["inventory"] };
+    let data = "";
+    let reads = 0;
+    const psk = Buffer.from(hkdfSync("sha256", secret, profileId, "foom-local-v2/" + epoch, 32));
+    server = createServer(
+      {
+        minVersion: "TLSv1.2",
+        maxVersion: "TLSv1.2",
+        ciphers: "ECDHE-PSK-CHACHA20-POLY1305",
+        pskCallback: (_, name) => (name === "foom-local-v2" ? psk : null),
+      },
+      (peer) => {
+        peer.on("error", () => peer.destroy());
+        peer.once("data", () => {
+          reads++;
+          peer.end(body([]));
+        });
+        peer.write(data.slice(0, 5));
+        if (data.endsWith("\n")) peer.write(data.slice(5));
+        else peer.end(data.slice(5));
+      },
+    );
+    server.listen(socket);
+    await once(server, "listening");
+    const request = (blocked = new Set<string>()) =>
+      readLocalInventory({ socket, profileId, secret }, epoch, { blocked });
+    const valid = JSON.stringify(hello) + "\n";
+    for (data of [
+      "",
+      body([]),
+      valid + valid,
+      "x".repeat(1025) + "\n",
+      '{"major":2,' + valid.slice(1),
+      ...[
+        { major: 0 },
+        { major: 65536 },
+        { minor: -1 },
+        { minor: 1.1 },
+        { build: "x" },
+        { a: 1, b: 2, c: 3, d: 4, e: 5 },
+        { build: undefined, extra: true },
+        { capabilities: "inventory" },
+        { capabilities: ["inventory", "inventory"] },
+        { capabilities: ["?"] },
+      ].map((patch) => JSON.stringify({ ...hello, ...patch }) + "\n"),
+    ]) {
+      await expect(request()).rejects.toThrow(failure);
+    }
+    for (const major of [1, 3]) {
+      data = JSON.stringify({ ...hello, major }) + "\n";
+      await expect(request()).rejects.toThrow(major === 1 ? "older" : "newer");
+    }
+    data = JSON.stringify({ ...hello, capabilities: [] }) + "\n";
+    await expect(request()).rejects.toThrow("update");
+    data = valid;
+    await expect(request(new Set([build]))).rejects.toThrow("update");
+    expect(reads).toBe(0);
+    data =
+      JSON.stringify({
+        ...hello,
+        minor: 10,
+        capabilities: ["inventory", "extra"],
+        extension: { future: true },
+        a: 0,
+        b: null,
+        c: [],
+      }) + "\n";
+    expect(await request()).toEqual({ epoch, sessions: [] });
+    expect(reads).toBe(1);
+  });
+
+  test("detached clients never fall back to the inventory fixture", async () => {
+    await listen(() => {
+      throw new Error("unexpected downgrade");
+    });
+    await expect(
+      readLocalInventory({ socket, profileId, secret }, epoch, { blocked: new Set() }),
+    ).rejects.toThrow(failure);
+  });
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), "i"));
     socket = join(root, "h.sock");

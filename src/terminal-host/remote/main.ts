@@ -25,7 +25,38 @@ guardStandardOutput(process.stdout, process.stderr, () => {
   setExitCode(Number(process.exitCode ?? 0));
 });
 
+declare const LOCAL_FIXTURE: boolean;
 export async function runHost(argv: readonly string[] = process.argv): Promise<void> {
+  if (
+    typeof LOCAL_FIXTURE !== "undefined" &&
+    LOCAL_FIXTURE &&
+    argv.length === 3 &&
+    argv[2] === "--local-fixture"
+  ) {
+    process.umask(0o077);
+    const startup = setTimeout(() => process.exit(1), 5000);
+    const { Socket } = await import("node:net");
+    const { localDaemon } = await import("../local-daemon.js");
+    const close = await localDaemon(
+      process.execPath,
+      new Socket({ fd: 3, allowHalfOpen: true }),
+      4,
+    ).catch(() => process.exit(1));
+    clearTimeout(startup);
+    const stop = () => {
+      try {
+        close();
+      } catch {
+        process.exit(1);
+      }
+      process.exit(0);
+    };
+    process.once("SIGTERM", stop);
+    process.once("SIGINT", stop);
+    // No app lease yet. Bound even an orphaned inventory fixture.
+    setTimeout(stop, 60_000);
+    return;
+  }
   if (argv[2] === "--recipe" || argv[2] === "--trust-origin") {
     const { runHostRecipe, runOriginTrust } = await import("./host-recipe.js");
     void (

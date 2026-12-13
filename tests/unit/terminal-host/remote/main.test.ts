@@ -34,7 +34,7 @@ vi.mock("../../../../src/terminal-host/remote/host-recipe", () => ({
 }));
 vi.mock("node:sea", () => ({ isSea: () => false }));
 vi.mock("node:fs", () => ({ readFileSync: mock.read }));
-vi.mock("node:net", () => ({ createConnection: mock.socket }));
+vi.mock("node:net", () => ({ createConnection: mock.socket, Socket: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn: mock.spawn }));
 vi.mock("node:os", () => ({ homedir: () => "/fixture" }));
 vi.mock("../../../../src/terminal-host/remote/daemon", () => ({
@@ -420,5 +420,40 @@ test("SEA entry refuses startup with a fixed diagnostic on initialization failur
     process.argv = argv;
     vi.doMock("node:sea", () => ({ isSea: () => false }));
     vi.resetModules();
+  }
+});
+
+test("a detached inventory fixture has independent startup and orphan deadlines", async () => {
+  vi.stubGlobal("LOCAL_FIXTURE", true);
+  const stop = vi.fn();
+  const daemon = vi.fn().mockResolvedValue(stop);
+  vi.doMock("../../../../src/terminal-host/local-daemon", () => ({ localDaemon: daemon }));
+  const exit = vi.spyOn(process, "exit").mockImplementation(() => {
+    throw new Error("exit");
+  });
+  try {
+    await runHost(["node", "host", "--local-fixture"]);
+    expect(daemon).toHaveBeenCalledWith(process.execPath, expect.anything(), 4);
+    vi.advanceTimersByTime(5000);
+    expect(exit).not.toHaveBeenCalled();
+    expect(() => vi.advanceTimersByTime(55000)).toThrow("exit");
+    expect(stop).toHaveBeenCalledOnce();
+    expect(exit).toHaveBeenCalledWith(0);
+    stop.mockImplementation(() => {
+      throw new Error("replaced socket");
+    });
+    const terminate = process.listeners("SIGTERM").find((fn) => !signals["SIGTERM"]?.has(fn));
+    expect(() => terminate?.("SIGTERM")).toThrow("exit");
+    expect(exit).toHaveBeenLastCalledWith(1);
+    daemon.mockRejectedValueOnce(new Error("readiness failed"));
+    await expect(runHost(["node", "host", "--local-fixture"])).rejects.toThrow("exit");
+    expect(exit).toHaveBeenLastCalledWith(1);
+    daemon.mockReturnValue(new Promise(() => {}));
+    void runHost(["node", "host", "--local-fixture"]);
+    expect(() => vi.advanceTimersByTime(5000)).toThrow("exit");
+    expect(exit).toHaveBeenLastCalledWith(1);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.doUnmock("../../../../src/terminal-host/local-daemon");
   }
 });

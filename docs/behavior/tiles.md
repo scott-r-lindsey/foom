@@ -338,6 +338,9 @@ stops local processes. The [local host lifecycle](../areas/terminals.md#local-ho
 and authenticated inventory run only in fixtures. A failed directory check
 or a handshake without forward secrecy prevents access to inventory.
 The fixture discards the entire inventory if a response is late, malformed,
-replayed or from a different host epoch.
+replayed or from a different host epoch. The detached fixture distinguishes
+an older or newer host protocol from a connection failure. Neither failure
+stops the running host. A crashed fixture can restart with a fresh epoch
+after the app verifies that its endpoint is stale.
 Opening a board does not enroll the profile or reconnect to a background
 host. There is no Keep running option in the app yet.

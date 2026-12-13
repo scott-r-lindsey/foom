@@ -23,6 +23,7 @@ const bundle = join(temporary, "host.cjs");
 await bundleBuild({
   entryPoints: [join(root, "src/terminal-host/remote/main.ts")],
   bundle: true,
+  define: { LOCAL_FIXTURE: JSON.stringify(fixtureResources) },
   platform: "node",
   target: "node24",
   format: "cjs",

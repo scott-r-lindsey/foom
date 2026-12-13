@@ -680,3 +680,11 @@ when the app is absent. Failed cleanup blocks idle shutdown independently of
 screen lifetime. If a stop fails, the surviving PTY resumes ordinary parser
 backpressure. Both the
 app absence deadline and exit retention use wall-clock checks after suspend.
+
+The [detached inventory fixture](../contracts/local-sessions.md#detached-inventory-fixture)
+relocates a verified Unix SEA to a digest-specific private directory. Main
+passes the profile credential once over an inherited pipe and shares a native
+advisory lock with the host until startup finishes. Discovery contains only
+endpoint and ownership facts. The client checks the authenticated v2 hello
+before requesting inventory. Only a verified stale socket can be removed
+during recovery. The ordinary v1 fixture remains available independently.
