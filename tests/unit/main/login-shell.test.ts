@@ -195,6 +195,19 @@ async function foregroundFixture(mode: "login" | "probe") {
     format: "cjs",
   });
   if (mode === "probe") {
+    // Keep the real scratchRepository spawn and wait for its exit, without
+    // putting the macOS system Git launcher on the PTY test's critical path.
+    // probe-launch.test.ts verifies repository creation with real Git.
+    await writeFile(
+      join(directory, "git"),
+      `#!/bin/sh
+[ "$3" = init ] || exit 1
+# A detached probe must have no controlling terminal.
+if ( : </dev/tty ) 2>/dev/null; then exit 1; fi
+echo "git init detached" >> "$HOME/progress"
+`,
+      { mode: 0o700 },
+    );
     await writeFile(
       join(directory, "draft.json"),
       await readFile("tests/fixtures/agent-plugins-v2/copilot.json"),
@@ -224,7 +237,12 @@ fixture_read && echo "received PTY input" >> "$HOME/progress"
     shell,
     mode === "probe" ? resolve("tests/fixtures/login-shell/probe.js") : "",
   );
-  const env = { ...options.env, TMPDIR: directory, FIXTURE_PTY: resolve("node_modules/node-pty") };
+  const env = {
+    ...options.env,
+    PATH: mode === "probe" ? `${directory}:${options.env.PATH}` : options.env.PATH,
+    TMPDIR: directory,
+    FIXTURE_PTY: resolve("node_modules/node-pty"),
+  };
   return { args, options: { ...options, env } };
 }
 
@@ -349,7 +367,12 @@ it.skipIf(process.platform === "win32").each(["login", "probe"] as const)(
       }
       expect(snapshot.output, diagnostics).toContain("READY:");
       expect(snapshot.output, diagnostics).toContain("COMPLETE");
-      if (mode === "probe") expect(snapshot.output).toContain("FIXTURE_CLI_SCREEN");
+      if (mode === "probe") {
+        expect(snapshot.output).toContain("FIXTURE_CLI_SCREEN");
+        expect(await readFile(join(directory, "progress"), "utf8")).toContain(
+          "prepare repository\ngit init detached\nmetadata\n",
+        );
+      }
       expect(snapshot.exited, diagnostics).toBe(true);
     } finally {
       for (const pid of pids) {
