@@ -8,20 +8,9 @@ export function reviewFocus(value: unknown): string {
 
 export function reviewInput(
   value: unknown,
-): Omit<ReviewOptions, "agent" | "rounds"> & { agent?: string; rounds?: number; show?: boolean } {
+): Omit<ReviewOptions, "agent" | "rounds"> & { agent?: string; rounds?: number } {
   const data = object(value);
-  exact(data, [
-    "show",
-    "focus",
-    "rounds",
-    "agent",
-    "postFindings",
-    "parentWaitMinutes",
-    "model",
-    "effort",
-  ]);
-  const show = data["show"];
-  if (show !== undefined && typeof show !== "boolean") throw new ControlError("invalid_request");
+  exact(data, ["focus", "rounds", "agent", "postFindings", "parentWaitMinutes", "model", "effort"]);
   const rounds = data["rounds"];
   const agent = data["agent"];
   const postFindings = data["postFindings"] === undefined ? false : data["postFindings"];
@@ -39,7 +28,6 @@ export function reviewInput(
     throw new ControlError("invalid_request");
   return {
     ...selectionInput(data),
-    ...(show === undefined ? {} : { show }),
     ...(data["focus"] === undefined ? {} : { focus: reviewFocus(data["focus"]) }),
     ...(rounds === undefined ? {} : { rounds }),
     ...(agent === undefined ? {} : { agent }),
@@ -65,7 +53,7 @@ export function orchestrationAgent(
 
 export function reviewOptions(value: unknown, fallback?: string | null): ReviewOptions {
   const input = reviewInput(value);
-  if (input.show !== undefined || input.rounds === 0) throw new ControlError("invalid_request");
+  if (input.rounds === 0) throw new ControlError("invalid_request");
   return {
     ...input,
     rounds: input.rounds ?? 3,

@@ -195,7 +195,7 @@ const orchestration = (childLimit: number, agents: readonly string[]) =>
               type: "boolean",
               default: true,
               description:
-                "Choose board placement once for all reviewers in this loop, subject to General.",
+                "Choose board placement for all reviewers in this launch, subject to General. This alone never opts into review or changes saved options.",
             },
             focus,
             model: selectionToken,

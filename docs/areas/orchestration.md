@@ -165,7 +165,13 @@ See the [handoff contract](../contracts/control-handoffs.md#child-handoffs-514).
 
 ## Optional child build/review loop (#690)
 
-Only an orchestrator's `launch` accepts `review: {rounds?, agent?, model?, effort?, focus?, postFindings?, parentWaitMinutes?}`.
+Only an orchestrator's `launch` accepts `review: {show?: boolean, rounds?, agent?, model?, effort?, focus?, postFindings?, parentWaitMinutes?}`.
+Under **Let orchestrator choose**, `review.show` controls placement for every
+reviewer in this launch only. It defaults to true and is never inherited.
+Supplying only `show` inside `review` keeps the same loop selection as omitting
+`review`. Saved options still apply, a PR can use implicit review, and unbound
+work without saved options skips review. An explicit `review: {}` still opts in.
+
 Validate `focus` like one-shot review scope (1–4096 UTF-8 bytes). Save it with
 the worktree options and loop state. Each round appends it once to the reviewer
 brief as JSON-quoted, untrusted scope from the orchestrator. Read-only and

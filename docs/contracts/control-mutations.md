@@ -139,7 +139,13 @@ As of #217, Foom never emits `checking` in control API or MCP session states. An
 
 ### Opt-in child review loop (#690)
 
-`launch` additionally accepts optional `review: {rounds?, agent?, model?, effort?, focus?, postFindings?, parentWaitMinutes?}`.
+`launch` additionally accepts optional `review: {show?: boolean, rounds?, agent?, model?, effort?, focus?, postFindings?, parentWaitMinutes?}`.
+Under **Let orchestrator choose**, `review.show` controls placement for every
+reviewer in this launch only. It defaults to true and is never inherited.
+Supplying only `show` inside `review` keeps the same loop selection as omitting
+`review`. Saved options still apply, a PR can use implicit review, and unbound
+work without saved options skips review. An explicit `review: {}` still opts in.
+
 `focus` follows the one-shot review rules (nonempty text, at most 4096 UTF-8
 bytes). Each reviewer receives it once as JSON-quoted, untrusted scope from the
 orchestrator. It grants no permission to edit or merge. The worktree retains
@@ -185,7 +191,7 @@ filesystem enforcement. Deliberate edits and pushes remain possible.
 ### Per-child selections (#853)
 
 MCP `launch` accepts `model?: string`, `effort?: string` and
-`review: {rounds?, agent?, model?, effort?, focus?, postFindings?, parentWaitMinutes?}`.
+`review: {show?: boolean, rounds?, agent?, model?, effort?, focus?, postFindings?, parentWaitMinutes?}`.
 Both selections are validated before launch reservation. Tokens match
 `^[A-Za-z0-9._:/][A-Za-z0-9._:/-]{0,63}$`; absent manifest support returns
 `unsupported`, malformed tokens or values outside a declared enum return

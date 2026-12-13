@@ -180,6 +180,9 @@ for channel selection, exit codes and extension ownership.
 `foom launch --review-rounds 0` skips review for that launch, including with
 `--pull-request N`. A PR binding alone defaults to one round. Unbound launches
 without supplied or saved review options skip review.
+`--review-show true|false` sets placement for all reviewers in this launch under
+**Let orchestrator choose**. It defaults to true and is never inherited. By itself
+it leaves implicit review, saved loop options and unbound work unchanged.
 The console also accepts `--review-agent`,
 `--review-post-findings` and `--review-parent-wait-minutes` flags.
 `--review-model`, `--review-effort` or `--review-focus TEXT` alone opts into review

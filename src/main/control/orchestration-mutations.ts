@@ -10,7 +10,13 @@ import { AUTHOR_REVIEW_BRIEF, focusBrief, reviewerBrief } from "./review-loops";
 import { agentProvider } from "../agents/providers/registry";
 import { createHash } from "node:crypto";
 import { knownAgentId } from "../agents/providers/registry";
-import { controlText, ControlError, exact, identifier } from "../../shared/control-validation";
+import {
+  controlText,
+  ControlError,
+  exact,
+  identifier,
+  object,
+} from "../../shared/control-validation";
 import { locationId, metadataName } from "./metadata";
 import { OrchestrationAuthority } from "./orchestration-authority";
 import { WORKTREE_LIMIT } from "./orchestration-limits";
@@ -347,10 +353,15 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     )
       throw new ControlError("invalid_request");
     const reviewRequest = params["review"];
-    const options = reviewRequest === undefined ? undefined : reviewInput(reviewRequest);
-    const reviewerShow = options?.show;
-    // Only review configuration is inherited on a later launch in this checkout.
-    if (options) delete options.show;
+    const { show: reviewerShow, ...loop } =
+      reviewRequest === undefined ? {} : object(reviewRequest);
+    if (reviewerShow !== undefined && typeof reviewerShow !== "boolean")
+      throw new ControlError("invalid_request");
+    // A placement hint alone leaves review selection unchanged. Explicit {} opts in.
+    const options =
+      reviewRequest === undefined || (reviewerShow !== undefined && Object.keys(loop).length === 0)
+        ? undefined
+        : reviewInput(loop);
     const reviewerDefault = this.host.defaultAgent?.();
     const reviewerAvailable = (candidate: string) =>
       knownAgentId(candidate) &&

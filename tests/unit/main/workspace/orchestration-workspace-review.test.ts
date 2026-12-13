@@ -219,7 +219,7 @@ it.each(runs)(
       worktreeId: tree.resultId,
       agent: "claude",
       prompt: "Build",
-      review: { show: remote },
+      review: { rounds: 3, show: remote },
       idempotencyKey: "launch",
     });
     const report = (

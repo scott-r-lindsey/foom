@@ -247,29 +247,23 @@ function orchestration(name: string | undefined, words: string[]): Command {
       const reviewer = take("--review-agent");
       const post = take("--review-post-findings");
       const parentWait = take("--review-parent-wait-minutes");
-      if (
-        focus !== undefined ||
-        reviewShow !== undefined ||
-        reviewModel !== undefined ||
-        reviewEffort !== undefined ||
-        rounds !== undefined ||
-        reviewer !== undefined ||
-        post !== undefined ||
-        parentWait !== undefined
-      ) {
-        if (post !== undefined && post !== "true" && post !== "false")
-          throw new ControlError("invalid_request");
-        params["review"] = reviewInput({
+      if (post !== undefined && post !== "true" && post !== "false")
+        throw new ControlError("invalid_request");
+      const loop = {
+        ...(focus === undefined ? {} : { focus }),
+        ...(reviewModel === undefined ? {} : { model: reviewModel }),
+        ...(reviewEffort === undefined ? {} : { effort: reviewEffort }),
+        ...(rounds === undefined ? {} : { rounds: integer(rounds, 5) }),
+        ...(reviewer === undefined ? {} : { agent: reviewer }),
+        ...(post === undefined ? {} : { postFindings: post === "true" }),
+        ...(parentWait === undefined ? {} : { parentWaitMinutes: integer(parentWait, 1440, 1) }),
+      };
+      const options = Object.keys(loop).length ? reviewInput(loop) : undefined;
+      if (options || reviewShow !== undefined)
+        params["review"] = {
+          ...options,
           ...(reviewShow === undefined ? {} : { show: reviewShow === "true" }),
-          focus,
-          ...(reviewModel === undefined ? {} : { model: reviewModel }),
-          ...(reviewEffort === undefined ? {} : { effort: reviewEffort }),
-          ...(rounds === undefined ? {} : { rounds: integer(rounds, 5) }),
-          ...(reviewer === undefined ? {} : { agent: reviewer }),
-          ...(post === undefined ? {} : { postFindings: post === "true" }),
-          ...(parentWait === undefined ? {} : { parentWaitMinutes: integer(parentWait, 1440, 1) }),
-        });
-      }
+        };
       const prompt = take("--prompt");
       if (prompt !== undefined) params["prompt"] = controlText(prompt, 16384);
       break;
