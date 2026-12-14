@@ -3451,12 +3451,31 @@ test("local host desktop opt-in retains plain shells across main loss and toggle
   );
   await restored.evaluate((id) => window.desktop.input(id, 'echo "after:$$:$state"\r'), hosted);
   await expect.poll(() => tail(restored, hosted)).toContain("after:" + pid + ":retained");
-  await restored.evaluate((id) => {
-    const padding = (": " + "x".repeat(500) + "\r").repeat(40);
-    window.desktop.input(id, padding + "pasted=complete\r");
-    window.desktop.input(id, 'echo "paste:$$:$pasted"\r');
-  }, hosted);
+  // Measure delivery at the slave PTY, independent of Darwin's canonical
+  // input queue and readline switching modes between pasted commands.
+  const paste = require("node:crypto").randomBytes(10_000).toString("hex");
+  await restored.evaluate(
+    ({ id, length }) =>
+      window.desktop.input(
+        id,
+        "saved=$(/bin/stty -g) && /bin/stty raw -echo && echo READY_$$_END && " +
+          "/bin/dd bs=1 count=" +
+          length +
+          ' of="$HOME/paste" 2>/dev/null && pasted=complete; ' +
+          '/bin/stty "$saved"; echo "paste:$$:$pasted"\r',
+      ),
+    { id: hosted, length: paste.length },
+  );
+  await expect.poll(() => tail(restored, hosted)).toContain("READY_" + pid + "_END");
+  await restored.evaluate(
+    ({ id, paste }) => {
+      window.desktop.input(id, paste.slice(0, 18_000));
+      window.desktop.input(id, paste.slice(18_000));
+    },
+    { id: hosted, paste },
+  );
   await expect.poll(() => tail(restored, hosted)).toContain("paste:" + pid + ":complete");
+  assert.equal(await readFile(path.join(options.home, "paste"), "utf8"), paste);
   await quitAndWait(next, async () => {
     await next.evaluate(({ app }) => app.quit());
     await (await confirmationPage(next)).getByRole("button", { name: "Stop all and quit" }).click();
