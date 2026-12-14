@@ -28,6 +28,13 @@ test("local sidebar listings and checkout launches do not consult remote hosts",
   expect((await workspace.sidebarInventory("local")).repositories).toEqual([
     { ...repo, worktrees: [tree] },
   ]);
+  const decline = vi.fn(() => Promise.resolve(false));
+  await workspace.sidebarCommand(
+    { kind: "remove-worktree", repository: repo.path, worktree: tree.path },
+    decline,
+  );
+  expect(decline).toHaveBeenCalledWith({ kind: "remove" });
+  expect(deps.worktrees.removeWorktree).not.toHaveBeenCalled();
   await workspace.sidebarCommand(
     { kind: "launch", repository: repo.path, worktree: tree.path, run: "shell" },
     () => Promise.resolve(true),

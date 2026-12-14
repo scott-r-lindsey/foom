@@ -10,6 +10,8 @@ import { createPortal } from "react-dom";
 import type { CSSProperties, ReactNode, RefCallback, RefObject } from "react";
 export interface RowAction {
   label: string;
+  checkingLabel?: string;
+  onAccepted?: () => void;
   disabled?: boolean;
   /** Launches without a sharing warning dismiss before dispatching work. */
   dismissBeforeRun?: boolean;
@@ -729,13 +731,18 @@ export function RowMenu({
                     return;
                   }
                   setSelected(index);
-                  void confirmation.run(action.run, dismiss);
+                  void confirmation.run(action.run, dismiss, action.onAccepted);
                 }}
               >
                 {panel && !action.badge && <CommandGlyph name={action.glyph} />}
                 {action.badge && <AgentBadge mark={action.badge} />}
                 <span className="menu-label">
-                  {selected === index && confirmation.arm ? confirmation.arm.label : action.label}
+                  {selected === index
+                    ? (confirmation.arm?.label ??
+                      (confirmation.checking && action.checkingLabel
+                        ? action.checkingLabel
+                        : action.label))
+                    : action.label}
                   {action.reason && <small className="command-reason">{action.reason}</small>}
                 </span>
                 {action.hint && <span className="menu-hint">{action.hint}</span>}

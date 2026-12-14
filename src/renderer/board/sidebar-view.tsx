@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ThemeArt } from "./theme-art";
 import { ActionError, BackgroundErrorMark } from "../error-presentation";
 import { AgentBadge } from "./agent-badge";
@@ -23,6 +24,8 @@ import type { SidebarProps } from "./sidebar-view.d";
 import { useSidebar } from "./use-sidebar";
 export { launcherActions } from "./use-sidebar";
 export function Sidebar(props: SidebarProps) {
+  // Keep accepted removals visible even when the panel closes.
+  const [removing, setRemoving] = useState<readonly string[]>([]);
   const {
     source,
     width,
@@ -561,6 +564,7 @@ export function Sidebar(props: SidebarProps) {
                             previews: worktreePreviews,
                           } = section;
                           const wid = worktreeKey(worktree.path);
+                          const inProgress = removing.includes(wid);
                           const cleanupItem = cleanup?.items.find(
                             (item) =>
                               item.path === worktree.path &&
@@ -591,6 +595,7 @@ export function Sidebar(props: SidebarProps) {
                               main={main}
                               expanded={expanded}
                               rollup={rollup}
+                              removing={inProgress}
                               cleanupItem={cleanupItem}
                               cleanupDismissed={dismissedCleanup.has(cleanupKey)}
                               arriving={arrival === worktree.path}
@@ -663,18 +668,31 @@ export function Sidebar(props: SidebarProps) {
                                           ? [
                                               null,
                                               {
-                                                label: "Delete worktree…",
-                                                disabled: rows.some(
-                                                  (session) =>
-                                                    rowRepository(session) === target.repository &&
-                                                    rowWorktree(session) === target.worktree &&
-                                                    !session.exited,
-                                                ),
+                                                label: inProgress
+                                                  ? "Removing…"
+                                                  : "Delete worktree…",
+                                                checkingLabel: "Checking worktree…",
+                                                onAccepted: () => {
+                                                  setRemoving((current) => [...current, wid]);
+                                                },
+                                                disabled:
+                                                  inProgress ||
+                                                  rows.some(
+                                                    (session) =>
+                                                      rowRepository(session) ===
+                                                        target.repository &&
+                                                      rowWorktree(session) === target.worktree &&
+                                                      !session.exited,
+                                                  ),
                                                 glyph: "trash" as const,
                                                 run: () => {
                                                   return command({
                                                     kind: "remove-worktree",
                                                     ...target,
+                                                  }).finally(() => {
+                                                    setRemoving((current) =>
+                                                      current.filter((id) => id !== wid),
+                                                    );
                                                   });
                                                 },
                                               },

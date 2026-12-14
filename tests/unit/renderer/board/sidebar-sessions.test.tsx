@@ -889,3 +889,49 @@ test.each([true, false])(
     expect(view.command).toHaveBeenCalledWith({ kind: "forget", id: "a" });
   },
 );
+
+test("worktree removal waits for main, survives panel dismissal and reports failure", async () => {
+  const view = setup();
+  const operation = Promise.withResolvers<undefined>();
+  view.command.mockReturnValueOnce(operation.promise);
+  let publish: Parameters<NonNullable<BoardSource["confirmations"]>["subscribe"]>[0] = () =>
+    undefined;
+  const confirm = vi.fn(() => Promise.resolve());
+  view.source.confirmations = {
+    subscribe(listener) {
+      publish = listener;
+      return () => undefined;
+    },
+    confirm,
+    cancel: () => Promise.resolve(),
+  };
+  view.rerender(<Board source={view.source} />);
+  act(() => {
+    view.base.update("a", { exited: true });
+  });
+  fireEvent.click(view.getByRole("button", { name: "Actions for feature" }));
+  fireEvent.click(view.getByRole("menuitem", { name: "Delete worktree…" }));
+  fireEvent.click(view.getByRole("menuitem", { name: "Checking worktree…" }));
+  expect(view.command).toHaveBeenCalledOnce();
+  expect(confirm).not.toHaveBeenCalled();
+  const arm = { nonce: "nonce", target: "tree", label: "Click again to remove" };
+  act(() => {
+    publish(arm);
+  });
+  const armed = view.getByRole("menuitem", { name: arm.label });
+  fireEvent.click(armed);
+  expect(confirm).toHaveBeenCalledWith(arm);
+  expect(view.queryByText("Removing…")).toBeNull();
+  act(() => {
+    publish(null, true);
+  });
+  expect(view.getByRole("menuitem", { name: "Removing…" }).hasAttribute("disabled")).toBe(true);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(view.getByText("Removing…").getAttribute("role")).toBe("status");
+  await act(async () => {
+    operation.reject(new Error("failure"));
+    await Promise.resolve();
+  });
+  expect(view.queryByText("Removing…")).toBeNull();
+  expect(view.getByText(/Unable to remove worktree/u)).toBeTruthy();
+});

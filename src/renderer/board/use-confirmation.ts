@@ -5,6 +5,8 @@ const owners = new WeakMap<ConfirmationClient, object>();
 export function useConfirmation(client: ConfirmationClient | undefined) {
   const [arm, setArm] = useState<ArmedConfirmation | null>(null);
   const [pending, setPending] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const onAccepted = useRef<(() => void) | undefined>(undefined);
   const active = useRef(false);
   const cancelled = useRef(false);
   const hasArm = useRef(false);
@@ -18,6 +20,8 @@ export function useConfirmation(client: ConfirmationClient | undefined) {
       }
       if (active.current) {
         if (next === null && !hasArm.current) return;
+        setChecking(false);
+        if (next === null && accepted === true) onAccepted.current?.();
         hasArm.current = next !== null;
         if (next === null && accepted !== true) cancelled.current = true;
         setArm(next);
@@ -40,7 +44,11 @@ export function useConfirmation(client: ConfirmationClient | undefined) {
   };
   const isCancelled = () =>
     cancelled.current || (client !== undefined && owners.get(client) !== active);
-  const run = async (action: () => void | Promise<void>, done?: () => void) => {
+  const run = async (
+    action: () => void | Promise<void>,
+    done?: () => void,
+    accepted?: () => void,
+  ) => {
     if (arm) {
       await client?.confirm(arm);
       return;
@@ -50,6 +58,8 @@ export function useConfirmation(client: ConfirmationClient | undefined) {
     if (client) owners.set(client, active);
     hasArm.current = false;
     cancelled.current = false;
+    onAccepted.current = accepted;
+    setChecking(true);
     setPending(true);
     try {
       const result = action();
@@ -58,9 +68,11 @@ export function useConfirmation(client: ConfirmationClient | undefined) {
     } finally {
       if (client && owners.get(client) === active) owners.delete(client);
       active.current = false;
+      onAccepted.current = undefined;
+      setChecking(false);
       setPending(false);
       setArm(null);
     }
   };
-  return { arm, pending, run, cancel };
+  return { arm, checking, pending, run, cancel };
 }

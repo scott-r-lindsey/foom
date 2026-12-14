@@ -136,6 +136,10 @@ branch, path, changes, upstream counts and last commit; linked worktrees also
 show merged state and creation origin. Detached rows show a short hash with a
 detached glyph, and panels say “Detached at <hash>”. **Delete worktree…** names
 the existing folder-removal action and is unavailable while a session runs there.
+The item immediately reads **Checking worktree…** until main requests a decision.
+For a clean checkout, only main can arm **Click again to remove**. After main
+accepts that click, the row shows **Removing…** even if the panel closes.
+Errors use the board notice. Dirty checkouts retain the trusted review dialog.
 
 The sidebar footer holds a compact −/value/+ zoom stepper, an always-visible
 master volume slider with a speaker mute button, and the **Foom config** gear
