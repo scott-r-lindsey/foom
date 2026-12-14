@@ -68,3 +68,13 @@ func ttyGroup(fd int, request uint, group *int32) error {
 // Orphaned children on macOS are reaped by launchd.
 func prepareGroupWait() error       { return nil }
 func childWaitSelector(pid int) int { return pid }
+
+const descriptorDirectory = "/dev/fd"
+
+//go:cgo_import_dynamic libc_fcntl fcntl "/usr/lib/libSystem.B.dylib"
+var fcntlAddress uintptr
+
+func closeOnExec(fd uintptr) syscall.Errno {
+	_, _, errno := libcCall3(fcntlAddress, fd, syscall.F_SETFD, syscall.FD_CLOEXEC)
+	return errno
+}

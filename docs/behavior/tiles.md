@@ -338,7 +338,9 @@ stops local processes. The [local host lifecycle](../areas/terminals.md#local-ho
 and authenticated management run only in fixtures. A replacement fixture
 main can reattach after normal exit or SIGKILL, replay the screen and continue
 typing into the same running shell. A new connection can resume while an old
-request finishes. Input throttling clears at the next one-second window.
+request finishes. The input rate limit resets each second. A shell that
+stops reading can still refuse input until its own queue drains.
+Disposable fixtures stop the host and its shells before profile deletion.
 Slow readers must replay after overrun. Old connections
 and stale launch generations cannot stop a replacement shell. A failed directory check
 or a handshake without forward secrecy prevents access to inventory.

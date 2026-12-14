@@ -696,5 +696,9 @@ validates every reply. The SEA drains owned processes before releasing its
 lock on fixture shutdown. The same lease carries
 [bounded input and view streams](../contracts/local-sessions.md#detached-view-fixture).
 Main paces all lease requests, including replay and live reads and their
-per-view ACKs. Input credit renews with the host admission window.
+per-view ACKs. Input rate credit renews with the host admission window.
+Each local PTY also bounds pending writes until node-pty drains them.
+The Unix launcher isolates inherited descriptors before executing the SEA.
+Only a fresh disposable fixture keeps the child handle and lock through
+app exit, native shutdown and removal of its staged resources.
 A stalled view can lose its queue while the headless parser continues.

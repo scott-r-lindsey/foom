@@ -1,3 +1,4 @@
+const { captureDescriptors, parseDescriptors, descriptorKeys } = require("./local-descriptors.js");
 const { fixturePrompt } = require("./agent-isolation.js");
 const { sizeTileBoard } = require("./tile-fixture.js");
 const { evidencePath } = require("../helpers/evidence.js");
@@ -2963,12 +2964,8 @@ test("local host detached SEA holds ownership and recovers only after crash", {
   }
 });
 
-test("local host replays the same shell after normal Electron exit and main SIGKILL", {
-  skip: process.platform === "win32",
-  timeout: deadline(45_000),
-}, async (context) => {
-  const { killFixtureMain } = require("./harness.js");
-  const { lstat, realpath } = require("node:fs/promises");
+async function localFixture(context) {
+  const { realpath } = require("node:fs/promises");
   const { localEnrollment } = require("../../build/main/terminals/local-enrollment.js");
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "v")));
   removeAfterApps(context, root);
@@ -2986,31 +2983,126 @@ test("local host replays the same shell after normal Electron exit and main SIGK
     ...JSON.parse(await readFile("build/remote-host/manifest.json", "utf8")),
     path: path.resolve("build/remote-host/foom-host"),
   };
+  return { root, enrollment, artifact };
+}
+
+test("local host parser distinguishes numbered directory opens in a macOS lsof capture", {
+  skip: process.platform !== "darwin",
+}, async () => {
+  const root = await require("node:fs/promises").open("/", "r");
+  try {
+    const records = parseDescriptors(captureDescriptors(process.pid));
+    const directory = records.find(({ fd }) => fd === root.fd);
+    assert.equal(directory?.type, "DIR");
+    assert.equal(directory.name, "/");
+    assert.equal(directory.shared, false);
+    assert.deepEqual(descriptorKeys([directory]), []);
+
+    // Keep the same open file description alive in both processes during lsof.
+    const { once } = require("node:events");
+    const child = require("node:child_process").spawn(
+      process.execPath,
+      ["-e", "process.stdin.resume()"],
+      {
+        env: { PATH: "" },
+        stdio: ["pipe", "ignore", "ignore", root.fd],
+      },
+    );
+    await once(child, "spawn");
+    const closed = once(child, "close");
+    try {
+      const inherited = parseDescriptors(captureDescriptors(child.pid)).find(({ fd }) => fd === 3);
+      assert.equal(inherited?.type, "DIR");
+      assert.equal(inherited.name, "/");
+      assert.equal(inherited.shared, true);
+      assert.deepEqual(descriptorKeys([inherited]), ["/"]);
+    } finally {
+      child.stdin.end();
+      await closed;
+    }
+  } finally {
+    await root.close();
+  }
+});
+
+function assertLocalDescriptors(context, main, host, identity) {
+  function descriptors(pid) {
+    if (process.platform === "linux") {
+      const { readdirSync, readlinkSync } = require("node:fs");
+      const directory = "/proc/" + pid + "/fd";
+      return readdirSync(directory).flatMap((fd) => {
+        try {
+          return [readlinkSync(path.join(directory, fd))];
+        } catch (error) {
+          if (error.code === "ENOENT") return [];
+          throw error;
+        }
+      });
+    }
+    const records = parseDescriptors(captureDescriptors(pid));
+    // Include just the disputed records in CI diagnostics, never the full file list.
+    for (const { fd, type, name, shared } of records) {
+      if (name === "/")
+        context.diagnostic(
+          "Local fixture root descriptor " + JSON.stringify({ pid, fd, type, shared }),
+        );
+    }
+    return descriptorKeys(records);
+  }
+  const inherited = new Set(descriptors(main));
+  const files = descriptors(host);
+  assert.ok(files.includes(identity));
+  // The disposable wrapper retains the shared identity lock until cleanup.
+  inherited.delete(identity);
+  assert.ok(inherited.size > 3);
+  for (const file of files) {
+    if (file === "/dev/null" || file.startsWith("anon_inode:") || file === "") continue;
+    assert.ok(!inherited.has(file), "shared Electron descriptor: " + file);
+  }
+}
+
+test("local host replays the same shell after normal Electron exit and main SIGKILL", {
+  skip: process.platform === "win32",
+  timeout: deadline(45_000),
+}, async (context) => {
+  const { killFixtureMain } = require("./harness.js");
+  const { lstat } = require("node:fs/promises");
+  const { root, enrollment, artifact } = await localFixture(context);
   const args = {
     modulePath: path.resolve("build/main/terminals/local-host.js"),
     socket: enrollment.socket,
     profileId: enrollment.profileId,
     key: enrollment.secret.toString("hex"),
   };
-  // The fixture runner owns SEA bootstrap. Only Electron mains hold app leases.
-  const { localHost } = require("../../build/main/terminals/local-host.js");
-  const host = await localHost(enrollment, artifact);
+  let host;
   let previous;
   let pid;
   try {
     for (const step of [1, 2, 3]) {
       const app = await launchApp(context, { fixture: "empty-board" });
-      const found = await app.evaluate(async (_, { modulePath, socket, profileId, key }) => {
-        const load = process.getBuiltinModule("node:module").createRequire(modulePath);
-        const enrollment = { socket, profileId, secret: Buffer.from(key, "hex") };
-        const host = await load(modulePath).localHost(enrollment, {});
-        globalThis.fixtureClient = await load("./local-inventory-client.js").manageLocalSessions(
-          enrollment,
-          host.epoch,
-          new Set(),
+      const found = await app.evaluate(
+        async (_, { modulePath, socket, profileId, key, artifact }) => {
+          const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+          const enrollment = { socket, profileId, secret: Buffer.from(key, "hex") };
+          const host = await load(modulePath).localHost(enrollment, artifact);
+          globalThis.fixtureClient = await load("./local-inventory-client.js").manageLocalSessions(
+            enrollment,
+            host.epoch,
+            new Set(),
+          );
+          return host;
+        },
+        { ...args, artifact: step === 1 ? artifact : {} },
+      );
+      if (step === 1) {
+        host = found;
+        assertLocalDescriptors(
+          context,
+          app.process().pid,
+          host.pid,
+          path.join(root, "local-host", "identity"),
         );
-        return host;
-      }, args);
+      }
       assert.equal(found.epoch, host.epoch);
       assert.equal(found.pid, host.pid);
       assert.deepEqual(found.sessions, previous ? [previous.launch] : []);
@@ -3056,14 +3148,73 @@ test("local host replays the same shell after normal Electron exit and main SIGK
       }
     }
   } finally {
-    process.kill(host.pid, "SIGTERM");
-    await expect
-      .poll(() =>
-        lstat(enrollment.socket).then(
-          () => false,
-          (error) => error.code === "ENOENT",
-        ),
-      )
-      .toBe(true);
+    if (host) {
+      process.kill(host.pid, "SIGTERM");
+      await expect
+        .poll(() =>
+          lstat(enrollment.socket).then(
+            () => false,
+            (error) => error.code === "ENOENT",
+          ),
+        )
+        .toBe(true);
+    }
   }
+});
+
+test("local host disposable wrapper drains a blocked PTY and removes resources on app exit", {
+  skip: process.platform === "win32",
+  timeout: deadline(45_000),
+}, async (context) => {
+  const { root, enrollment, artifact } = await localFixture(context);
+  const { withDisposableLocalHost } = require("../../build/main/terminals/local-host.js");
+  const { manageLocalSessions } = require("../../build/main/terminals/local-inventory-client.js");
+  const app = await launchApp(context, { fixture: "empty-board" });
+  let pid, shell;
+  await withDisposableLocalHost(enrollment, artifact, async (host) => {
+    pid = host.pid;
+    assertLocalDescriptors(context, process.pid, pid, path.join(root, "local-host", "identity"));
+    const client = await manageLocalSessions(enrollment, host.epoch, new Set());
+    try {
+      const launch = await client.create("blocked", 80, 24);
+      const token = await client.attach(launch);
+      await client.input(
+        launch,
+        "/bin/stty raw -echo && echo BLOCKED_$$_END && exec /bin/sleep 40\n",
+      );
+      let output = "";
+      await expect
+        .poll(async () => {
+          const chunk = await client.read(launch, token);
+          if (chunk) await client.acknowledge(launch, token, chunk.length);
+          output += chunk;
+          shell = /BLOCKED_(\d+)_END/u.exec(output)?.[1];
+          return shell;
+        })
+        .toBeDefined();
+      // 256 bytes every >=20ms stays below the rate limit. Only the
+      // undrained launch can refuse these writes across successive windows.
+      let accepted = 0;
+      while (accepted < 256) {
+        try {
+          await client.input(launch, "x".repeat(256));
+        } catch (error) {
+          assert.match(error.message, /unavailable/u);
+          break;
+        }
+        accepted++;
+      }
+      assert.ok(accepted >= 64 && accepted < 256);
+      await assert.rejects(client.input(launch, "x".repeat(256)), /unavailable/u);
+      assert.deepEqual(await client.list(), [launch]);
+      await quitAndWait(app, () => app.evaluate(({ app }) => app.quit()));
+    } finally {
+      client.disconnect();
+    }
+  });
+  for (const id of [pid, Number(shell)])
+    assert.throws(() => process.kill(id, 0), { code: "ESRCH" });
+  assert.deepEqual(await require("node:fs/promises").readdir(path.join(root, "local-host")), [
+    "identity",
+  ]);
 });

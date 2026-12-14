@@ -58,6 +58,7 @@ export class TerminalManager {
     private readonly onExit: (id: string, code: number) => void,
     private readonly events: TerminalTelemetry = {},
     private readonly ownGroup?: (pid: number, graceMs: number) => OwnedGroup,
+    private readonly inputFits?: (pty: IPty, data: string) => boolean,
   ) {
     this.activity = new TerminalActivityMeter(events);
   }
@@ -111,7 +112,7 @@ export class TerminalManager {
     const serialize = new SerializeAddon();
     screen.loadAddon(serialize);
     const colors = new TerminalColors(screen.parser, dark, (data) => {
-      if (this.nativeAvailable(session)) pty.write(data);
+      if (this.nativeAvailable(session) && this.acceptsInput(session, data)) pty.write(data);
     });
     let settleExit: () => void;
     const exitSettled = new Promise<void>((resolve) => {
@@ -179,7 +180,7 @@ export class TerminalManager {
       screen.parser.registerOscHandler(52, () => true),
       // The host is the response owner, whether or not a renderer is attached.
       screen.onData((data) => {
-        if (this.nativeAvailable(session)) pty.write(data);
+        if (this.nativeAvailable(session) && this.acceptsInput(session, data)) pty.write(data);
       }),
       pty.onData((data) => {
         if (data && !session.exited) {
@@ -268,6 +269,10 @@ export class TerminalManager {
     session.view.send(session.view.token, data);
   }
 
+  private acceptsInput(session: Session, data: string) {
+    return !this.inputFits || this.inputFits(session.pty, data);
+  }
+
   private nativeAvailable(session: Session): boolean {
     // ConPTY kill closes the native handle before its asynchronous exit callback.
     return !session.exited && !(process.platform === "win32" && session.terminationRequested);
@@ -332,7 +337,7 @@ export class TerminalManager {
         // One synchronous host tick for each cancel/submit: no yield after this final check.
         // Main can still revoke concurrently within this check-to-write window; that one
         // write may escape revocation. Every later operation needs a fresh check.
-        if (!eligible()) {
+        if (!eligible() || !this.acceptsInput(session, data)) {
           resolve(false);
           return;
         }
@@ -344,7 +349,9 @@ export class TerminalManager {
 
   write(id: string, data: string): void {
     const session = this.get(id);
-    if (this.nativeAvailable(session)) session.pty.write(data);
+    if (!this.nativeAvailable(session)) return;
+    if (!this.acceptsInput(session, data)) throw new Error("Terminal unavailable");
+    session.pty.write(data);
   }
 
   setCursor(id: string, cursor: TerminalCursor): void {

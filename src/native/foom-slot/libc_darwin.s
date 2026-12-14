@@ -19,3 +19,8 @@ TEXT getattrlistTrampoline<>(SB), NOSPLIT, $0-0
 	JMP libc_getattrlist(SB)
 GLOBL ·getattrlistAddress(SB), RODATA, $8
 DATA ·getattrlistAddress(SB)/8, $getattrlistTrampoline<>(SB)
+
+TEXT fcntlTrampoline<>(SB), NOSPLIT, $0-0
+	JMP libc_fcntl(SB)
+GLOBL ·fcntlAddress(SB), RODATA, $8
+DATA ·fcntlAddress(SB)/8, $fcntlTrampoline<>(SB)

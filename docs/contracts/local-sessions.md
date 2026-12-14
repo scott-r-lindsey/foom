@@ -187,11 +187,27 @@ attest to the loaded executable image. Same-UID swaps between verification,
 launch and the re-read remain outside the guarantee. The SEA uses embedded
 native PTY assets and their verified extraction beside the executable.
 It needs no original bundle at runtime. Fixture teardown removes the enclosing
-test profile after the host exits. Production resource collection and release
+test profile after the host exits. A disposable fixture wrapper scopes the
+host to the app lifetime with `withDisposableLocalHost`. It requires a fresh
+enrollment directory containing only the identity. It retains the shared
+lock and the child handle while the app runs. On return or failure it sends
+SIGTERM through that handle if still running and waits up to 30 seconds
+for process closure. On timeout it sends SIGKILL only through the still-live
+child handle and refuses cleanup without deleting any files. If both the
+caller and cleanup fail, an AggregateError retains both failures in that order.
+Only a clean exit with both endpoint entries absent permits removal of the
+staged digest directory, including extracted assets. The wrapper can then
+delete the profile and identity. It never adopts a pre-existing daemon.
+Production resource collection and release
 signing qualification remain open.
 
 Main detaches the process with an empty environment, working directory `/`,
-ignored standard streams and no referenced child handle. Descriptor 3 carries
+ignored standard streams and, for persistent fixtures, no referenced child
+handle. The bundled Unix helper runs `--exec-local` in that child. Before
+replacing itself with the SEA it marks every open descriptor above 4
+close-on-exec. It enumerates `/proc/self/fd` on Linux and `/dev/fd` on
+macOS, refusing launch on inspection or flag-setting failure. This keeps
+Electron files, pipes and sockets out of the SEA. Descriptor 3 carries
 exactly 16 binary profile ID bytes, 32 key bytes and 32 SHA-256 bytes
 followed by EOF. A short or oversized bootstrap fails. The reverse direction
 carries one readiness byte (1) after publication. If that write fails, the
@@ -319,7 +335,14 @@ the terminal ID and generation after the operation name.
 Input rejects unpaired surrogates. It is limited to 512 UTF-8 bytes per
 request and 16 KiB per host per one-second admission window, even across
 reconnects. Excess input returns null without closing the lease. Credit
-replenishes at the next window. JSON escaping can reduce the effective
+for the rate limit replenishes at the next window. A separate per-launch
+limit allows at most 16 KiB and 1,024 tasks in the pinned Unix node-pty
+write queue. A partially written buffer counts in full until removed.
+The host checks that queue synchronously before writing, including parser
+replies. An unknown queue layout or insufficient space refuses input with
+null and drops automatic replies. Neither reconnect nor time restores
+queue capacity while the PTY remains blocked.
+JSON escaping can reduce the effective
 per-request limit.
 
 One lease can hold four views, one per launch. Attach replaces that launch's
@@ -333,8 +356,7 @@ After overrun, attach again for a fresh snapshot. Disconnect discards the
 queues. A new main can find the surviving launch through authenticated
 inventory and attach after normal exit or SIGKILL of the previous main.
 
-The Node fixture runner launches the SEA. Electron mains hold the leases.
-Before opt-in desktop integration, isolate inherited descriptors at launch.
-On Linux a direct launch from Electron retained open Chromium files and
-sockets after main exited, delaying Playwright teardown until the SEA exited.
-Disposable-profile shutdown and rollout also remain separate work.
+The persistent fixture launches directly from Electron main and checks the
+open descriptors before exercising normal quit and SIGKILL. Disposable
+fixtures stop before profile deletion. Desktop opt-in and rollout remain
+separate work.
