@@ -45,6 +45,12 @@ Pruning requires no change to the rule. Never add an exception to propose an edg
 Instead, change the map in a policy PR and explain why the public entry is
 needed and why an existing contract cannot serve the caller.
 
+The #1163 amendment allows the renderer root and board to import
+`data/view-hooks.ts` for startup, launcher and sidebar subscriptions. Both
+need the shared cache directly. Routing those reads through Preflight would
+couple board lifetime to setup and introduce a reciprocal dependency.
+Data still imports no renderer areas and exposes no private modules.
+
 Preflight consumes the board, sound, terminal and UI APIs. The board consumes
 the sound and terminal APIs. Shared renderer modules at the root provide the
 settings source contract, config decision, error presentation, focus restoration

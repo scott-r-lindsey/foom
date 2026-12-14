@@ -90,6 +90,8 @@ afterAll(() => {
 const aliasFile = resolve(aliasDirectory, "config/example.ts");
 
 const areaValid: [string, string][] = [
+  ["renderer/example.tsx", 'import { useSettingsView } from "./data/view-hooks";'],
+  ["renderer/board/example.tsx", 'import { useAgentsView } from "../data/view-hooks";'],
   ["main/data-import/example.ts", 'import "../data/view-changes";'],
   ["main/data-import/example.ts", 'import "../control/runtime";'],
   ["main/data-import/example.ts", 'import type { Workspace } from "../workspace/workspace";'],
@@ -184,7 +186,9 @@ const areaInvalid: [string, string, string][] = [
   ],
   ["main/profile.ts", 'import "./wiring/application";', "wiring"],
   ["main/main.ts", 'import "./wiring/workspace";', "entry"],
-  ["renderer/board/example.tsx", 'import { secret } from "../data/queries";', "edge"],
+  ["renderer/board/example.tsx", 'import { secret } from "../data/queries";', "entry"],
+  ["renderer/example.tsx", 'import "./data/queries";', "entry"],
+  ["renderer/data/example.ts", 'import "../board/board-view";', "edge"],
   ["renderer/board/example.tsx", 'export * from "../terminal/internal";', "entry"],
   ["renderer/board/example.tsx", 'import("../terminal/internal");', "entry"],
   ["renderer/board/example.tsx", 'require("../terminal/internal");', "entry"],
