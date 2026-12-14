@@ -174,6 +174,30 @@ beforeEach(() => {
         notices: () => Promise.resolve(""),
       },
       setupState: mock.setupState,
+      subscribeView: (view: string, params: object, receive: (value: unknown) => void) => {
+        const read = async () => {
+          switch (view) {
+            case "settings":
+              return mock.setupState();
+            case "agents":
+              return window.desktop.scanAgents(false);
+            case "repositories":
+              return (await mock.workspace()).repositories;
+            default:
+              throw new Error("Unexpected board view");
+          }
+        };
+        const base = { view, params, id: "board", generation: 1, revision: 1 };
+        void read().then(
+          (data) => {
+            receive({ ...base, data });
+          },
+          () => {
+            receive({ ...base, error: "unavailable" });
+          },
+        );
+        return () => {};
+      },
       settingsWindow: {
         open: mock.openSettings,
         onClose: (listener: () => void) => {

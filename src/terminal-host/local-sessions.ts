@@ -1,3 +1,4 @@
+import type { HostResponse, HostRequest } from "../shared/terminal-host";
 import { isLocalSessionId } from "../shared/terminal-host-local";
 import { randomUUID } from "node:crypto";
 import type { TerminalSpec } from "../shared/desktop";
@@ -14,10 +15,12 @@ type Launch = { epoch: string; id: string; generation: string };
 type Exit = Launch & { code: number };
 type Session = {
   launch: Launch;
+  cwd: string;
   code?: number;
   view?: { token: string; pending: number; limit: number };
 };
 type Client = {
+  event?: (event: HostResponse) => void;
   exit: (exit: Exit) => void;
   // Synchronously enqueue into a bounded transport. Refusal invalidates the view.
   output: (launch: Launch, token: string, data: string) => boolean;
@@ -61,7 +64,13 @@ export class LocalSessions {
       if (this.owner) this.owner.client.exit({ ...session.launch, code });
       else if (this.deadline !== undefined) this.reap(session, code, this.deadline);
     },
-    {},
+    {
+      onActivity: (entries) => this.owner?.client.event?.({ type: "activity", entries }),
+      onOutput: (id) => this.owner?.client.event?.({ type: "output", id }),
+      onQuiet: (id) => this.owner?.client.event?.({ type: "quiet", id }),
+      onShellState: (id, state) => this.owner?.client.event?.({ type: "shell-state", id, state }),
+      onForeground: (id, name) => this.owner?.client.event?.({ type: "foreground", id, name }),
+    },
     process.platform === "win32" ? undefined : localProcessGroup,
     localInputFits,
   );
@@ -69,6 +78,7 @@ export class LocalSessions {
   private deadline?: number;
   private timer?: ReturnType<typeof setTimeout>;
   private closing = false;
+  private drained = false;
 
   constructor(private readonly onIdle: () => void) {}
 
@@ -148,12 +158,17 @@ export class LocalSessions {
     });
   }
 
-  private async shutdown() {
+  private async shutdown(replyBeforeExit = false) {
     this.closing = true;
     clearTimeout(this.timer);
     await this.manager.shutdown();
     this.sessions.clear();
     this.exits.clear();
+    // Keep admission closed while the desktop writes its shutdown acknowledgement.
+    if (replyBeforeExit && this.owner) {
+      this.drained = true;
+      return;
+    }
     delete this.owner;
     this.onIdle();
   }
@@ -204,22 +219,36 @@ export class LocalSessions {
           return;
         }
         delete this.owner;
+        if (this.drained) this.onIdle();
         for (const session of this.sessions.values()) this.detach(session);
       },
       inventory: () => {
         current();
         return this.inventory();
       },
-      create: (id: string, spec: TerminalSpec): Launch => {
+      create: (
+        id: string,
+        spec: TerminalSpec,
+        options?: Extract<HostRequest, { type: "create" }>,
+      ): Launch => {
         current();
         if (!isLocalSessionId(id)) throw new Error("Invalid local session ID");
         this.prune(Date.now());
         if (this.sessions.has(id) || this.exits.has(id)) throw new Error("Duplicate terminal");
         if (this.sessions.size >= maxSessions) throw new Error("Local host session limit");
         const launch = { epoch: this.epoch, id, generation: randomUUID() };
-        this.manager.create(spec, id);
-        this.sessions.set(id, { launch });
+        if (options) this.manager.create(spec, id, options.theme ?? options.dark, options.cursor);
+        else this.manager.create(spec, id);
+        this.sessions.set(id, { launch, cwd: spec.cwd });
         return { ...launch };
+      },
+      directory: (launch: Launch) => get(launch).cwd,
+      screen: (launch: Launch) => this.manager.screen(get(launch).launch.id),
+      tail: (launch: Launch, lines: number) => this.manager.tail(get(launch).launch.id, lines),
+      style: (launch: Launch, message: Extract<HostRequest, { type: "theme" | "cursor" }>) => {
+        const { id } = get(launch).launch;
+        if (message.type === "cursor") this.manager.setCursor(id, message.cursor);
+        else this.manager.setTheme(id, message.theme ?? message.dark);
       },
       write: (launch: Launch, data: string) => {
         const session = get(launch);
@@ -231,6 +260,13 @@ export class LocalSessions {
         this.manager.resize(get(launch).launch.id, cols, rows);
       },
       close: (launch: Launch) => {
+        current();
+        const exit = this.exits.get(launch.id);
+        if (exit && launch.epoch === exit.epoch && launch.generation === exit.generation) {
+          this.exits.delete(launch.id);
+          this.schedule();
+          return;
+        }
         const session = get(launch);
         if (session.code === undefined) throw new Error("Terminal is still running");
         this.manager.kill(session.launch.id);
@@ -277,10 +313,10 @@ export class LocalSessions {
           view.limit = Math.max(maxLiveBacklog, view.limit - count);
         }
       },
-      shutdown: async () => {
+      shutdown: async (replyBeforeExit = false) => {
         current();
         try {
-          await this.shutdown();
+          await this.shutdown(replyBeforeExit);
         } catch (error) {
           if (this.owner) {
             this.closing = false;

@@ -1,3 +1,5 @@
+import { gunzip } from "node:zlib";
+import { promisify } from "node:util";
 import { lstatSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, rename, rm, writeFile } from "node:fs/promises";
@@ -5,7 +7,11 @@ import { join } from "node:path";
 import { boundedFile, MAX_ARTIFACT_SIZE } from "./remote-artifact-worker";
 import { checkACL } from "./local-enrollment";
 
-export type LocalArtifact = { path: string; sha256: string; platform: string; arch: string };
+export type LocalArtifact = ({ path: string } | { compressed: Buffer }) & {
+  sha256: string;
+  platform: string;
+  arch: string;
+};
 
 function refuse(): never {
   throw new Error("Invalid local host resources");
@@ -18,17 +24,21 @@ async function verified(path: string, expected: string) {
   return bytes;
 }
 
-// Called only with the lifetime lock held and a trusted native fixture digest.
+// Called only with the lifetime lock held and a trusted native digest.
 // Publish a complete copy once. Never repair or overwrite an existing build.
 export async function stageLocalHost(root: string, artifact: LocalArtifact) {
-  const { path, sha256, platform, arch } = artifact;
+  const { sha256, platform, arch } = artifact;
   if (platform !== process.platform || arch !== process.arch || !/^[a-f0-9]{64}$/u.test(sha256))
     refuse();
   const directory = join(root, sha256);
   const executable = join(directory, "foom-host");
   const existing = lstatSync(directory, { throwIfNoEntry: false });
   if (!existing) {
-    const bytes = await verified(path, sha256);
+    let bytes: Buffer;
+    if ("compressed" in artifact) {
+      bytes = await promisify(gunzip)(artifact.compressed, { maxOutputLength: MAX_ARTIFACT_SIZE });
+      if (createHash("sha256").update(bytes).digest("hex") !== sha256) refuse();
+    } else bytes = await verified(artifact.path, sha256);
     const temporary = join(root, randomUUID());
     await mkdir(temporary, { mode: 0o700 });
     try {

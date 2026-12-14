@@ -2903,6 +2903,10 @@ test("local host detached SEA holds ownership and recovers only after crash", {
     await expect.poll(() => exited(old.pid)).toBe(true);
     stopped = undefined;
     assert.equal((await lstat(socket)).ino, before.ino);
+    const { probeLocalHost } = require("../../build/main/terminals/local-host.js");
+    assert.equal(await probeLocalHost(socket), undefined);
+    await assert.rejects(lstat(socket), { code: "ENOENT" });
+    await assert.rejects(lstat(path.join(root, "local-host", "discovery")), { code: "ENOENT" });
     host = await start();
     assert.notEqual(host.epoch, old.epoch);
     const launch = await app.evaluate(
@@ -3217,4 +3221,271 @@ test("local host disposable wrapper drains a blocked PTY and removes resources o
   assert.deepEqual(await require("node:fs/promises").readdir(path.join(root, "local-host")), [
     "identity",
   ]);
+});
+
+test("local host General shows unavailable for unsupported profiles", async (context) => {
+  const app = await launchApp(context, {
+    fixture: "empty-board",
+    args: process.platform === "win32" ? [] : ["--foom-disposable"],
+  });
+  const settings = await openSettingsScreen(await boardPage(app), "general");
+  await expect(
+    settings.getByRole("checkbox", { name: /persistent local host.*Unavailable/ }),
+  ).toBeDisabled();
+});
+
+async function desktopHostFixture(context) {
+  const { realpath, lstat, mkdir } = require("node:fs/promises");
+  const root = await realpath(
+    await mkdtemp(path.join(process.platform === "darwin" ? "/private/tmp" : tmpdir(), "d")),
+  );
+  removeAfterApps(context, root);
+  const profile = path.join(root, "Foom Dev");
+  await mkdir(profile, { mode: 0o700 });
+  await mkdir(path.join(root, "other"), { mode: 0o700 });
+  const socket = path.join(profile, "local-host", "h.sock");
+  fixtureCleanup(context).apps.push(async () => {
+    if (!(await lstat(socket).catch(() => false))) return;
+    const { localEnrollment } = require("../../build/main/terminals/local-enrollment.js");
+    const { manageLocalSessions } = require("../../build/main/terminals/local-inventory-client.js");
+    const enrollment = await localEnrollment(profile, {
+      supported: () => true,
+      available: () => true,
+      decrypt: (bytes) => Buffer.from(bytes).reverse().toString(),
+    });
+    const { epoch } = JSON.parse(
+      await readFile(path.join(profile, "local-host", "discovery"), "utf8"),
+    );
+    const lease = await manageLocalSessions(enrollment, epoch, new Set(), true);
+    try {
+      await lease.drain();
+    } finally {
+      lease.disconnect();
+    }
+  });
+  const capture =
+    process.env.FOOM_SCREENSHOTS === "1" || process.env.FOOM_CONFIRMATION_SCREENSHOTS === "1";
+  const options = {
+    shellCipher: true,
+    devProfile: true,
+    home: path.join(root, "home"),
+    args: [`--user-data-dir=${profile}`, ...(capture ? ["--force-device-scale-factor=2"] : [])],
+  };
+  return { root, profile, socket, options, capture };
+}
+
+test("local host failed drain requires trusted Quit anyway and preserves the shell", {
+  skip: process.platform === "win32",
+}, async (context) => {
+  const {
+    killFixtureMain,
+    captureConfirmationDesktop,
+    assertConfirmationFocus,
+  } = require("./harness.js");
+  const { options, capture } = await desktopHostFixture(context);
+  const first = await launchApp(context, { ...options, fixture: "empty-board" });
+  const page = await boardPage(first);
+  await evaluateSettings(page, () =>
+    window.desktop.saveSetup({ persistentShells: true, restoreSessions: false }),
+  );
+  const { terminalId } = await page.evaluate(() =>
+    window.desktop.sidebarCommand({ kind: "home-shell" }),
+  );
+  const tail = (board) =>
+    board.evaluate(async (id) => (await window.desktop.tail(id, 10)).join("\n"), terminalId);
+  await expect.poll(() => tail(page)).toContain("f>");
+  await page.evaluate(
+    (id) => window.desktop.input(id, 'state=alive; echo "before:$$:$state"\r'),
+    terminalId,
+  );
+  await expect.poll(() => tail(page)).toMatch(/before:\d+:alive/);
+  const pid = /before:(\d+):alive/.exec(await tail(page))[1];
+  await killFixtureMain(first);
+
+  // The original process still runs, but this main cannot unlock its profile.
+  const locked = await launchApp(context, {
+    ...options,
+    fixture: "restored",
+    shellCipher: "locked",
+  });
+  const board = await boardPage(locked);
+  if (capture)
+    await (await locked.browserWindow(board)).evaluate((window) =>
+      window.setBounds({ x: 0, y: 0, width: 1600, height: 1000 }),
+    );
+  for (const theme of ["light", "dark"]) {
+    await evaluateSettings(
+      board,
+      (theme) => window.desktop.saveSetup({ interfaceTheme: "eclipse-" + theme }),
+      theme,
+    );
+    await locked.evaluate(({ app }) => app.quit());
+    const dialog = await confirmationPage(locked, "Couldn’t stop hosted shells");
+    await expect(
+      dialog.getByText("If you quit now, hosted shells will keep running."),
+    ).toBeVisible();
+    await assertConfirmationFocus(locked, dialog, dialog.getByRole("button", { name: "Cancel" }));
+    await expect(board.locator(".board-confirmation-scrim")).toBeVisible();
+    captureConfirmationDesktop("861-quit-" + theme);
+    if (theme === "light") {
+      await dialog.keyboard.press("Enter");
+      await expect(board.locator(".board-confirmation-scrim")).toBeHidden();
+    } else {
+      await quitAndWait(locked, () => dialog.getByRole("button", { name: "Quit anyway" }).click());
+    }
+  }
+
+  const next = await launchApp(context, { ...options, fixture: "restored" });
+  const restored = await boardPage(next);
+  await restored.evaluate((id) => window.desktop.input(id, 'echo "after:$$:$state"\r'), terminalId);
+  await expect.poll(() => tail(restored)).toContain("after:" + pid + ":alive");
+  await quitAndWait(next, async () => {
+    await next.evaluate(({ app }) => app.quit());
+    const prompt = await confirmationPage(next, "Quit with 1 terminal running?");
+    await prompt.getByRole("button", { name: "Stop all and quit" }).click();
+  });
+});
+
+test("local host desktop opt-in retains plain shells across main loss and toggles only new launches", {
+  skip: process.platform === "win32",
+  timeout: deadline(60_000),
+}, async (context) => {
+  const { killFixtureMain } = require("./harness.js");
+  const { lstat } = require("node:fs/promises");
+  const { root, profile, socket, options, capture } = await desktopHostFixture(context);
+  const launch = async (page) => {
+    const { terminalId } = await page.evaluate(() =>
+      window.desktop.sidebarCommand({ kind: "home-shell" }),
+    );
+    assert.ok(terminalId);
+    return terminalId;
+  };
+  const toggle = async (app, page, on) => {
+    const settings = await openSettingsScreen(page, "general");
+    const control = settings.getByRole("checkbox", { name: /persistent local host/ });
+    await expect(control).toBeEnabled();
+    await expect(control).toBeChecked({ checked: !on });
+    await control.click();
+    await expect
+      .poll(() =>
+        page.evaluate(async () => (await window.desktop.setupState()).settings.persistentShells),
+      )
+      .toBe(on);
+    if (capture) {
+      await (await app.browserWindow(settings)).evaluate((window) =>
+        window.setContentSize(1600, 1000),
+      );
+      await settings.evaluate(() => document.fonts.ready);
+      await settings.screenshot({
+        path: evidencePath("861-" + (on ? "enabled" : "disabled") + ".png"),
+      });
+    }
+    await closeSettingsScreen(settings);
+  };
+  const tail = (page, id) =>
+    page.evaluate(async (id) => (await window.desktop.tail(id, 40)).join("\n"), id);
+  const first = await launchApp(context, { ...options, fixture: "empty-board" });
+  const page = await boardPage(first);
+  assert.equal(await first.evaluate(({ app }) => app.getPath("userData")), profile);
+  const original = await launch(page);
+  await assert.rejects(lstat(socket), { code: "ENOENT" });
+  await toggle(first, page, true);
+  const hosted = await launch(page);
+  await expect.poll(() => tail(page, hosted)).toContain("f>");
+  await page.evaluate(
+    (id) => window.desktop.input(id, 'state=retained; echo "before:$$:$state"\r'),
+    hosted,
+  );
+  await expect.poll(() => tail(page, hosted)).toMatch(/before:\d+:retained/);
+  const pid = /before:(\d+):retained/.exec(await tail(page, hosted))[1];
+  await expect.poll(() => tail(page, original)).toContain("f>");
+  await evaluateSettings(page, () => window.desktop.saveSetup({ restoreSessions: false }));
+  // A clean main exit outside the confirmed Quit barrier must release only its lease.
+  const exited = require("node:events").once(first.process(), "exit");
+  await first.evaluate(({ app }) => {
+    setImmediate(() => app.exit(0));
+  });
+  assert.deepEqual(await exited, [0, null]);
+  const second = await launchApp(context, { ...options, fixture: "restored" });
+  const secondBoard = await boardPage(second);
+  await expect.poll(() => tail(secondBoard, hosted)).toContain("before:" + pid + ":retained");
+  await killFixtureMain(second);
+  const third = await launchApp(context, { ...options, fixture: "restored" });
+  const thirdBoard = await boardPage(third);
+  await expect.poll(() => tail(thirdBoard, hosted)).toContain("before:" + pid + ":retained");
+  await toggle(third, thirdBoard, false);
+  const last = await launch(thirdBoard);
+  await expect.poll(() => tail(thirdBoard, last)).toContain("f>");
+  await killFixtureMain(third);
+  const other = await launchApp(context, {
+    fixture: "empty-board",
+    shellCipher: true,
+    args: [`--user-data-dir=${path.join(root, "other")}`],
+  });
+  const board = await boardPage(other);
+  assert.equal(
+    await board.evaluate(
+      async () => (await window.desktop.setupState()).settings.localHostAvailable,
+    ),
+    true,
+  );
+  assert.deepEqual(
+    await board.evaluate(async () => (await window.desktop.workspace()).terminals),
+    [],
+  );
+  await quitAndWait(other, () => other.evaluate(({ app }) => app.quit()));
+  const next = await launchApp(context, { ...options, fixture: "restored" });
+  const restored = await boardPage(next);
+  await expect
+    .poll(() =>
+      restored.evaluate(async () =>
+        (await window.desktop.workspace()).terminals
+          .filter((row) => !row.exited)
+          .map((row) => row.id),
+      ),
+    )
+    .toEqual([hosted]);
+  await restored.locator(`[data-drag-session="${hosted}"]`).first().click();
+  await expect(restored.locator(".tile-terminal .xterm-rows")).toContainText(
+    "before:" + pid + ":retained",
+  );
+  await restored.evaluate((id) => window.desktop.input(id, 'echo "after:$$:$state"\r'), hosted);
+  await expect.poll(() => tail(restored, hosted)).toContain("after:" + pid + ":retained");
+  // Measure delivery at the slave PTY, independent of Darwin's canonical
+  // input queue and readline switching modes between pasted commands.
+  const paste = require("node:crypto").randomBytes(10_000).toString("hex");
+  await restored.evaluate(
+    ({ id, length }) =>
+      window.desktop.input(
+        id,
+        "saved=$(/bin/stty -g) && /bin/stty raw -echo && echo READY_$$_END && " +
+          "/bin/dd bs=1 count=" +
+          length +
+          ' of="$HOME/paste" 2>/dev/null && pasted=complete; ' +
+          '/bin/stty "$saved"; echo "paste:$$:$pasted"\r',
+      ),
+    { id: hosted, length: paste.length },
+  );
+  await expect.poll(() => tail(restored, hosted)).toContain("READY_" + pid + "_END");
+  await restored.evaluate(
+    ({ id, paste }) => {
+      window.desktop.input(id, paste.slice(0, 18_000));
+      window.desktop.input(id, paste.slice(18_000));
+    },
+    { id: hosted, paste },
+  );
+  await expect.poll(() => tail(restored, hosted)).toContain("paste:" + pid + ":complete");
+  assert.equal(await readFile(path.join(options.home, "paste"), "utf8"), paste);
+  await quitAndWait(next, async () => {
+    await next.evaluate(({ app }) => app.quit());
+    await (await confirmationPage(next)).getByRole("button", { name: "Stop all and quit" }).click();
+  });
+  await expect
+    .poll(() =>
+      lstat(socket).then(
+        () => true,
+        () => false,
+      ),
+    )
+    .toBe(false);
 });

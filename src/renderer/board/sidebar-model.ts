@@ -1,3 +1,4 @@
+import type { LaunchOptions } from "./board-source.d";
 import type { SidebarMachine, PreviewSummary } from "../../shared/workspace";
 import type { BoardRow, BoardState } from "./board.d";
 import type { SidebarPreferences, SidebarRepository, SidebarTree } from "./sidebar.d";
@@ -27,6 +28,12 @@ const ranks: Record<BoardState, number> = {
   quiet_ok: 1,
   waiting: 1,
 };
+export function localMachineAgents(options: LaunchOptions | undefined): SidebarMachine["agents"] {
+  if (!options) return [];
+  return options.agents
+    .filter((agent) => agent.path && options.enabled[agent.id] === true)
+    .map((agent) => ({ id: agent.id, name: agent.name ?? agentNames.get(agent.id) ?? agent.id }));
+}
 export const agentNames: ReadonlyMap<string, string> = new Map([
   ["claude", "Claude Code"],
   ["codex", "Codex"],

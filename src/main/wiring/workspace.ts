@@ -408,7 +408,21 @@ export async function initializeWorkspace(
         wiring.attention();
       },
     });
+    if (!app.commandLine.hasSwitch("foom-disposable")) {
+      const settings = wiring.settings;
+      await wiring.terminals.initializeShells({
+        profile: app.getPath("userData"),
+        version: app.getVersion(),
+        cipher: wiring.localCipher(),
+        enabled: () =>
+          settings.get().persistentShells === true && settings.get().localHostAvailable === true,
+        available: (value) => {
+          settings.setLocalHostAvailable(value);
+        },
+      });
+    }
     await wiring.workspace.restore();
+    wiring.terminals.resumeShells();
     wiring.initialized = true;
   }
 }

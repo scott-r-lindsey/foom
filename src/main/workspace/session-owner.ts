@@ -168,7 +168,7 @@ export class SessionOwner {
     await this.deps.store?.flush();
   }
 
-  async restore(): Promise<void> {
+  async restore(shells?: ReadonlyMap<string, string | number> | null): Promise<void> {
     // Network discovery must not delay creating the board windows.
     this.discovery = this.deps.discover?.().catch(() => []);
     const loaded = (await this.deps.store?.load()) ?? [];
@@ -176,6 +176,11 @@ export class SessionOwner {
     // Repair stale profiles before importing rows or granting saved authority.
     if (retained.length !== loaded.length) await this.deps.store?.save(retained);
     this.importEntries(retained);
+    // Never auto-spawn over an authenticated shell or an unresolved endpoint.
+    if (shells === null) {
+      for (const entry of retained)
+        if (entry.kind === "shell" && !entry.remote) this.claim(entry.id);
+    } else for (const id of shells?.keys() ?? []) this.claim(id);
   }
 
   private forgotten(entry: WorkspaceTerminal): boolean {

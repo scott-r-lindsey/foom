@@ -59,6 +59,7 @@ syncBuiltinESMExports();
         resolve(".") + sep,
         expect.stringContaining(`--user-data-dir=${join(temporary, "foom-fresh-")}`),
         "--foom-isolated-state",
+        "--foom-disposable",
       ],
       runAsNode: null,
     });

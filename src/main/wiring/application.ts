@@ -48,7 +48,7 @@ import { clearParentHooks, selectProfile, stateRoot } from "../profile";
 import { EnvironmentStore, safeStorageCipher } from "../setup/environment";
 import { DEFAULT_SETTINGS, SettingsStore } from "../setup/settings";
 import type { Setup } from "../setup/setup";
-import type { attachTerminal } from "../terminals/terminal-ipc";
+import { LocalDrainError, type attachTerminal } from "../terminals/terminal-ipc";
 import { normalizeThemeBitmap } from "../image-decoder";
 import {
   ThemeBitmaps,
@@ -208,7 +208,7 @@ export function runApplication() {
   let quitting = false;
   let quitPending = false;
   let quitCommitted = false;
-  let terminalsStoppedForQuit = false;
+  let terminalQuit: "stopped" | "drain-failed" | undefined;
   let savingWindows = Promise.resolve();
   const windows = new Map<
     number,
@@ -575,7 +575,7 @@ export function runApplication() {
         return;
       }
       quitPending = true;
-      if (!terminalsStoppedForQuit) {
+      if (!terminalQuit) {
         const count = terminals.runningCount;
         if (count > 0 || workspace.hasPendingRestores) {
           const entry = quitOwner(owner) ?? (await createQuitOwner());
@@ -652,19 +652,46 @@ export function runApplication() {
           // A native close may already be stopping and disposing its own recipes.
           await Promise.allSettled(settingsStops);
           await terminals.shutdown();
-          terminalsStoppedForQuit = true;
-          restoresPaused = false;
+          terminalQuit = "stopped";
+        } catch (error) {
+          // Only the persistent host drains last, after the other owners stop.
+          if (!(error instanceof LocalDrainError)) throw error;
           terminals.setLaunchBlocked(true);
+          launchBlocked = true;
+          detail =
+            "Hosted shells may still be running. Unlock the keychain or use a compatible version of Foom, then try again.";
+          const entry = quitOwner(owner) ?? (await createQuitOwner());
+          if (!entry) throw error;
+          owner = entry.window;
+          quitConfirmation = entry.confirmations.requestOutcome(
+            {
+              title: "Couldn’t stop hosted shells",
+              subject: "Persistent local host",
+              detail: "If you quit now, hosted shells will keep running.",
+              glyph: "power",
+              accept: "Quit anyway",
+            },
+            undefined,
+            { activate: true },
+          );
+          const outcome = await quitConfirmation;
+          if (outcome === "declined" || outcome === "cancelled") return;
+          if (outcome !== "accepted") throw error;
+          terminalQuit = "drain-failed";
         } finally {
           for (const finish of finishProgress) finish();
         }
+        restoresPaused = false;
+        terminals.setLaunchBlocked(true);
       }
       const retry =
-        "Terminals have stopped and new terminals cannot start. Please try quitting again.";
+        terminalQuit === "drain-failed"
+          ? "Hosted shells may still be running. New terminals cannot start. Please try quitting again."
+          : "Terminals have stopped and new terminals cannot start. Please try quitting again.";
       detail = `Could not finish shutting down previews. ${retry}`;
       await shutdownPreviewsForQuit();
       detail = `Could not finish shutdown. ${retry}`;
-      // Terminals have stopped: revoke every hook credential and stop listening.
+      // Agents have stopped. Revoke every hook credential and stop listening.
       await forgeRuntime.close();
       await workspace.dispose();
       await terminals.dispose();
@@ -694,14 +721,14 @@ export function runApplication() {
       }
     } catch (error) {
       quitting = false;
-      if (launchBlocked && !terminalsStoppedForQuit) terminals.setLaunchBlocked(false);
-      if (restoresPaused) workspace.cancelQuit();
       console.error("Unable to quit the application:", error);
       return { owner, detail };
     } finally {
       quitConfirmation = undefined;
       quitPending = false;
-      quitCommitted = terminalsStoppedForQuit;
+      quitCommitted = !!terminalQuit;
+      if (launchBlocked && !terminalQuit) terminals.setLaunchBlocked(false);
+      if (restoresPaused) workspace.cancelQuit();
     }
   }
 
@@ -731,6 +758,7 @@ export function runApplication() {
 
   // Mutable bindings stay live across feature callbacks and later window launches.
   const wiring = {
+    localCipher: () => safeStorageCipher(safeStorage),
     APP_URL,
     updates,
     get agentPreviews() {

@@ -11,7 +11,7 @@ import { attachPreviewComposition } from "./board/preview-composition";
 import type { ActiveThemeBitmaps } from "../shared/theme-bitmap";
 import { attachInterfaceTheme } from "./ui/interface-theme";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { SetupState } from "../shared/setup";
+import { useView, useSettingsView } from "./data/view-hooks";
 import { Board } from "./board/board-view";
 import { createSampleSource } from "./board/sample-board-source";
 import { createAppSource } from "./board/live-board-source";
@@ -95,8 +95,16 @@ function AppContents({ source }: { source: BoardSource }) {
   const [art, setArt] = useState<ActiveThemeBitmaps>();
   useEffect(() => attachInterfaceTheme(setup, undefined, undefined, setArt), [setup]);
   useEffect(() => attachTerminalSelectionBuffer(setup), [setup]);
-  const [state, setState] = useState<SetupState>();
-  const [preflight, setPreflight] = useState(false);
+
+  const [route, setRoute] = useState<"preflight" | "board">();
+  const { data: state, error } = useView(
+    setup,
+    "settings",
+    () => setup.state(),
+    undefined,
+    {},
+    route !== "board",
+  );
   const settingsOpenerRef = useRef<Element | null>(null);
   useEffect(
     () =>
@@ -106,21 +114,12 @@ function AppContents({ source }: { source: BoardSource }) {
       }),
     [],
   );
-  const [board, setBoard] = useState(false);
+  // Choose once. A setup publication can precede the end of the launch animation.
+  if (!route && (state || error))
+    setRoute(state && !state.settings.setupComplete ? "preflight" : "board");
   useEffect(() => {
-    setup.state().then(
-      (initial) => {
-        setState(initial);
-        if (initial.settings.setupComplete) setBoard(true);
-        else setPreflight(true);
-      },
-      (error: unknown) => {
-        // Settings are unreadable: the board still works with defaults.
-        console.error("Unable to load setup:", error);
-        setBoard(true);
-      },
-    );
-  }, [setup]);
+    if (error && !state) console.error("Unable to load setup:", error);
+  }, [state, error]);
   return (
     <>
       {about && (
@@ -149,25 +148,22 @@ function AppContents({ source }: { source: BoardSource }) {
           }}
         />
       )}
-      {preflight && state && (
+      {route === "preflight" && state && (
         <Preflight
           source={setup}
           initial={state}
-          onLaunched={(next) => {
-            setState(next);
-            setPreflight(false);
-            setBoard(true);
+          onLaunched={() => {
+            setRoute("board");
           }}
         />
       )}
-      {board && (
+      {route === "board" && (
         <Board
           art={art}
           source={source}
           soundSetup={setup}
           onConfigLaunchers={window.desktop.settingsWindow?.onConfigLaunchers}
           updateSource={setup}
-          inactive={preflight}
           onSettings={(name) => {
             settingsOpenerRef.current = document.activeElement;
             void window.desktop.settingsWindow?.open(name).catch(() => {
@@ -194,7 +190,7 @@ export function SettingsApp() {
     const terminals = createAppSource();
     return createSetupSource(terminals.createHostView, terminals.closeHostSession);
   });
-  const [state, setState] = useState<SetupState>();
+  const { data: state, error, setData } = useSettingsView(setup, () => setup.state());
   const [section, setSection] = useState<{ name: SettingsSection; sequence: number }>();
   const [scrim, setScrim] = useState(false);
   const [failure, setFailure] = useState<string>();
@@ -202,15 +198,17 @@ export function SettingsApp() {
   useEffect(() => attachInterfaceTheme(setup), [setup]);
   useEffect(() => attachTerminalSelectionBuffer(setup), [setup]);
   useEffect(() => window.desktop.confirmations.onScrim?.(setScrim), []);
+  const [dismissed, setDismissed] = useState(false);
+  const message =
+    failure ?? (error && !state && !dismissed ? "Unable to open Settings." : undefined);
   useEffect(() => {
     const api = window.desktop.settingsWindow;
     if (!api) return;
     const off = api.onSection((name) => {
       setSection((current) => ({ name, sequence: (current?.sequence ?? 0) + 1 }));
     });
-    void Promise.all([setup.state(), api.section()]).then(
-      ([initial, route]) => {
-        setState(initial);
+    void api.section().then(
+      (route) => {
         setSection((current) => current ?? { name: route, sequence: 0 });
       },
       () => {
@@ -218,7 +216,7 @@ export function SettingsApp() {
       },
     );
     return off;
-  }, [setup]);
+  }, []);
   return (
     <>
       {state && section && (
@@ -239,7 +237,7 @@ export function SettingsApp() {
             rememberSection={(name) => {
               void window.desktop.settingsWindow?.rememberSection(name).catch(() => undefined);
             }}
-            onLaunched={setState}
+            onLaunched={setData}
             onClose={() => {
               void window.desktop.settingsWindow?.close().catch(() => {
                 setFailure("Unable to close Settings.");
@@ -248,11 +246,12 @@ export function SettingsApp() {
           />
         </ConfigThemeLauncherContext>
       )}
-      {failure && (
+      {message && (
         <ActionError
-          message={failure}
+          message={message}
           close={() => {
             setFailure(undefined);
+            setDismissed(true);
           }}
         />
       )}

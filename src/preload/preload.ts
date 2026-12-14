@@ -948,6 +948,8 @@ const validSettings: Validator<Settings> = shape({
   hooks: boolean,
   agentHooks: either(absent, dictionary(boolean)),
   restoreSessions: boolean,
+  persistentShells: either(absent, boolean),
+  localHostAvailable: either(absent, boolean),
   showNewChildren: literal("always", "never", "orchestrator"),
   closeFinishedAgents: boolean,
   wakeOrchestrator: boolean,

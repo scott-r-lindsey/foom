@@ -305,6 +305,8 @@ export interface WorkspaceDependencies {
     | "panelFacts"
   >;
   terminals: {
+    /** Live shell initial directories or detached exit codes. Null means recovery is unresolved. */
+    recoveredShells?(): ReadonlyMap<string, string | number> | null;
     create(spec: TerminalSpec & { launchVersion?: number }): Promise<string>;
     kill(id: string, remoteHost?: string): Promise<void>;
     setClosing?(id: string, closing: boolean): void;

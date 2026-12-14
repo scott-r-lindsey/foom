@@ -349,7 +349,8 @@ import type * as setupIpcModule from "../../../src/main/setup/setup-ipc";
 
 import { beforeEach, expect, vi } from "vitest";
 
-vi.mock("../../../src/main/terminals/terminal-ipc", () => ({
+vi.mock("../../../src/main/terminals/terminal-ipc", async () => ({
+  LocalDrainError: (await import("../../../src/main/terminals/local-shells")).LocalDrainError,
   attachTerminal: (
     _window: unknown,
     events: TerminalEvents,
@@ -701,6 +702,14 @@ const mock = vi.hoisted(() => {
         { id: "t2", command: "bash", cwd: "/tree2" },
         { id: "t3", command: "bash", cwd: "/home" },
       ],
+      initializeShells:
+        vi.fn<
+          (options: {
+            enabled: () => boolean;
+            available: (value: boolean) => void;
+          }) => Promise<void>
+        >(),
+      resumeShells: vi.fn(),
       setTheme: vi.fn(),
       setCursor: vi.fn(),
       runningCount: 0,
@@ -757,6 +766,7 @@ const mock = vi.hoisted(() => {
     managesPath: vi.fn(() => Promise.resolve(false)),
     settingsStore: {
       profileTag: () => "a".repeat(32),
+      setLocalHostAvailable: vi.fn(),
       legacyConfig: vi.fn<() => ConfigSettings | undefined>(() => ({ terminalFontSize: 16 })),
       configDigest: vi.fn(() => null),
       attachConfig: vi.fn(() => Promise.resolve()),

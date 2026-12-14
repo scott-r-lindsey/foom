@@ -1704,3 +1704,20 @@ test("new explicit theme approvals evict the oldest at the profile limit", async
   expect(reopened.themeDigest("themes/old-100")).toEqual(original);
   expect(reopened.themeDigest("themes/new")).toEqual(approved);
 });
+
+test("only a main-eligible profile can opt into the persistent shell host", async () => {
+  const dir = await directory();
+  const store = await SettingsStore.open(dir);
+  expect(store.get().persistentShells).toBeFalsy();
+  expect(() => parseSettingsPatch({ persistentShells: "true" })).toThrow();
+  expect(() => parseSettingsPatch({ localHostAvailable: true })).toThrow();
+  await expect(store.update({ persistentShells: true })).rejects.toThrow("unavailable");
+  store.setLocalHostAvailable(true);
+  await store.update(parseSettingsPatch({ persistentShells: true }));
+  expect(store.get()).toMatchObject({ persistentShells: true, localHostAvailable: true });
+  const reopened = await SettingsStore.open(dir);
+  expect(reopened.get().persistentShells).toBe(true);
+  expect(reopened.get().localHostAvailable).toBeUndefined();
+  await reopened.update({ persistentShells: false });
+  expect((await SettingsStore.open(dir)).get().persistentShells).toBe(false);
+});

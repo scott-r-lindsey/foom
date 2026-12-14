@@ -242,6 +242,7 @@
         "imports": {
           "about": "value",
           "board": "value",
+          "data": "value",
           "preflight": "value",
           "terminal": "value",
           "ui": "value"
@@ -281,6 +282,7 @@
           "tiles.d.ts"
         ],
         "imports": {
+          "data": "value",
           "preflight": "value",
           "sound": "value",
           "terminal": "value",

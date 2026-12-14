@@ -1,3 +1,6 @@
+import type { HostRequest, HostResponse } from "../../shared/terminal-host";
+import { hostResponse } from "../../shared/terminal-host-protocol";
+import { desktopBytes, desktopReplyBytes } from "../../shared/terminal-host-local";
 import { constants, hkdfSync } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { connect, type TLSSocket } from "node:tls";
@@ -29,7 +32,7 @@ function refuse(): never {
 export class IncompatibleHost extends Error {}
 export class RefusedSocket extends Error {}
 
-function checkHello(bytes: Buffer, blocked: ReadonlySet<string>, manage: boolean) {
+function checkHello(bytes: Buffer, blocked: ReadonlySet<string>, manage: boolean, desktop = false) {
   const body = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   const value: unknown = JSON.parse(body);
   if (!record(value) || Object.keys(value).length > 8 || JSON.stringify(value) !== body) refuse();
@@ -60,6 +63,7 @@ function checkHello(bytes: Buffer, blocked: ReadonlySet<string>, manage: boolean
         : "Local host is newer. Restart it.",
     );
   if (
+    (desktop && (!capabilities.includes("shells") || !capabilities.includes("batch"))) ||
     blocked.has(build) ||
     !capabilities.includes("inventory") ||
     (manage && (!capabilities.includes("management") || !capabilities.includes("views")))
@@ -98,7 +102,7 @@ function validateRows(rows: unknown, epoch: string) {
 }
 
 type Enrollment = Awaited<ReturnType<typeof localEnrollment>>;
-type Detached = { blocked: ReadonlySet<string> };
+type Detached = { blocked: ReadonlySet<string>; desktop?: boolean };
 
 function open(
   enrollment: Enrollment,
@@ -183,7 +187,7 @@ async function open(enrollment: Enrollment, epoch: string, detached?: Detached, 
               if (!chunk.includes(10)) return;
               try {
                 if (chunk.indexOf(10) !== chunk.length - 1) refuse();
-                checkHello(bytes.subarray(0, size - 1), pending.blocked, manage);
+                checkHello(bytes.subarray(0, size - 1), pending.blocked, manage, pending.desktop);
                 size = 0;
                 pending = undefined;
                 socket.write(Buffer.from([manage ? 2 : 1]));
@@ -237,15 +241,17 @@ export async function manageLocalSessions(
   enrollment: Enrollment,
   epoch: string,
   blocked: ReadonlySet<string>,
+  desktop = false,
 ) {
-  const socket = await open(enrollment, epoch, { blocked }, true);
-  return client(socket, epoch);
+  const socket = await open(enrollment, epoch, { blocked, desktop }, true);
+  return client(socket, epoch, desktop);
 }
 
-function client(socket: TLSSocket, epoch: string) {
+function client(socket: TLSSocket, epoch: string, desktop: boolean) {
   function unavailable(): never {
     throw new Error("Local management unavailable");
   }
+  const reply = Buffer.alloc(desktop ? desktopReplyBytes : inventoryBytes);
   let sequence = 0;
   let nextRequest = 0;
   let pending: ((chunk: Buffer) => void) | undefined;
@@ -260,7 +266,7 @@ function client(socket: TLSSocket, epoch: string) {
   async function request<T>(args: unknown[], validate: (value: unknown) => T) {
     if (socket.destroyed || pending) unavailable();
     const body = Buffer.from(JSON.stringify([sequence + 1, ...args]) + "\n");
-    if (body.length > managementBytes) unavailable();
+    if (body.length > (desktop ? desktopBytes : managementBytes)) unavailable();
     sequence++;
     const timer = setTimeout(abort, managementTimeout);
     try {
@@ -277,7 +283,7 @@ function client(socket: TLSSocket, epoch: string) {
           reject(new Error("Closed"));
         };
         socket.once("close", closed);
-        const bytes = Buffer.alloc(inventoryBytes);
+        const bytes = reply;
         let used = 0;
         pending = (chunk) => {
           if (used + chunk.length > bytes.length) {
@@ -317,8 +323,97 @@ function client(socket: TLSSocket, epoch: string) {
   const success = (value: unknown) => {
     if (value !== true) unavailable();
   };
+  const events = (value: unknown): HostResponse[] => {
+    if (
+      !Array.isArray(value) ||
+      value.length > 200 ||
+      !value.every(hostResponse) ||
+      value.some(
+        (event) =>
+          !["exit", "activity", "output", "quiet", "foreground", "shell-state"].includes(
+            event.type,
+          ),
+      )
+    )
+      unavailable();
+    return value;
+  };
   return {
+    epoch,
+    closed: () => socket.destroyed,
     disconnect: abort,
+    drain: () => request(["drain"], success),
+    directory: (launch: Launch) =>
+      request(["directory", ...target(launch)], (value) => {
+        if (
+          typeof value !== "string" ||
+          !value.startsWith("/") ||
+          value.length > 4096 ||
+          value.includes("\0")
+        )
+          unavailable();
+        return value;
+      }),
+    poll: (views: { launch: Launch; token: string; credit: number }[]) =>
+      request(
+        ["poll", views.map(({ launch, token, credit }) => [...target(launch), token, credit])],
+        (value) => {
+          if (!Array.isArray(value) || value.length !== 2) unavailable();
+          const chunks: unknown = value[1];
+          if (!Array.isArray(chunks) || chunks.length !== views.length) unavailable();
+          return {
+            events: events(value[0]),
+            chunks: chunks.map((chunk: unknown) => {
+              if (chunk !== null && (typeof chunk !== "string" || chunk.length > localChunkUnits))
+                unavailable();
+              return chunk;
+            }),
+          };
+        },
+      ),
+    paste: (launch: Launch, text: string) =>
+      request(["paste", ...target(launch), text], (value) => {
+        if (!Array.isArray(value) || value.length !== 2) unavailable();
+        const parts: unknown[] = value;
+        const [units, wait] = parts;
+        if (
+          typeof units !== "number" ||
+          !Number.isInteger(units) ||
+          units < 0 ||
+          units > text.length ||
+          /[\ud800-\udfff]/u.test(text.slice(0, units)) ||
+          typeof wait !== "number" ||
+          !Number.isInteger(wait) ||
+          wait > 1000 ||
+          (units === text.length ? wait !== 0 : wait < 1)
+        )
+          unavailable();
+        return { units, wait };
+      }),
+    shell: (message: Extract<HostRequest, { type: "create" }>) =>
+      request(["shell", message.id, null, message], (generation): Launch => {
+        if (!uuid(generation)) unavailable();
+        return { epoch, id: message.id, generation };
+      }),
+    control: (launch: Launch, message: HostRequest) =>
+      request(["control", ...target(launch), message], (value) => {
+        if (message.type === "theme" || message.type === "cursor") {
+          success(value);
+          return { lines: [] };
+        }
+        const screen = message.type === "screen";
+        const data = screen ? value : { lines: value };
+        if (!record(data)) unavailable();
+        const result = { ...data, type: "result", id: launch.id, request: message.request };
+        if (
+          !hostResponse(result) ||
+          result.type !== "result" ||
+          (screen &&
+            (result.cols === undefined || result.rows === undefined || result.title === undefined))
+        )
+          unavailable();
+        return result;
+      }),
     list: () => request(["list"], (value) => validateRows(value, epoch)),
     create: (id: string, cols: number, rows: number) =>
       request(["create", id, null, cols, rows], (generation): Launch => {
