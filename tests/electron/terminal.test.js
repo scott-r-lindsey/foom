@@ -2997,6 +2997,29 @@ test("local host parser distinguishes numbered directory opens in a macOS lsof c
     assert.equal(directory.name, "/");
     assert.equal(directory.shared, false);
     assert.deepEqual(descriptorKeys([directory]), []);
+
+    // Keep the same open file description alive in both processes during lsof.
+    const { once } = require("node:events");
+    const child = require("node:child_process").spawn(
+      process.execPath,
+      ["-e", "process.stdin.resume()"],
+      {
+        env: { PATH: "" },
+        stdio: ["pipe", "ignore", "ignore", root.fd],
+      },
+    );
+    await once(child, "spawn");
+    const closed = once(child, "close");
+    try {
+      const inherited = parseDescriptors(captureDescriptors(child.pid)).find(({ fd }) => fd === 3);
+      assert.equal(inherited?.type, "DIR");
+      assert.equal(inherited.name, "/");
+      assert.equal(inherited.shared, true);
+      assert.deepEqual(descriptorKeys([inherited]), ["/"]);
+    } finally {
+      child.stdin.end();
+      await closed;
+    }
   } finally {
     await root.close();
   }
