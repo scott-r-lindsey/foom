@@ -147,8 +147,26 @@ export function createShell(
     view.status = hostFailed ? terminalStatus : prefix;
     publish();
   };
+  let pasteTimer: number | undefined;
+  const resetPasteNotice = () => {
+    window.clearTimeout(pasteTimer);
+    pasteTimer = undefined;
+    view.pasteResult = undefined;
+  };
+  const dismissPasteNotice = () => {
+    if (!view.pasteResult) return;
+    resetPasteNotice();
+    publish();
+  };
+  const showPasteNotice = (message: string) => {
+    resetPasteNotice();
+    view.pasteResult = { message, dismiss: dismissPasteNotice };
+    pasteTimer = window.setTimeout(dismissPasteNotice, 4000);
+    publish();
+  };
   const paste = async () => {
     if (!activeId || !attached || busy || exited) return;
+    dismissPasteNotice();
     const id = activeId;
     const generation = request;
     const live = () =>
@@ -157,22 +175,19 @@ export function createShell(
       await inputOrder.paste(
         window.desktop.pasteTerminal(id),
         (result) => {
-          view.pasteResult =
-            result.kind === "unsupported"
-              ? "Image paste is not supported for this session."
-              : result.kind === "failed" || result.kind === "cancelled"
-                ? "Unable to paste clipboard contents."
-                : undefined;
-          if (result.kind === "text") terminal.paste(result.text);
-          publish();
+          if (result.kind === "unsupported")
+            showPasteNotice("Image paste is not supported for this session.");
+          else if (result.kind === "failed" || result.kind === "cancelled")
+            showPasteNotice("Unable to paste clipboard contents.");
+          else {
+            dismissPasteNotice();
+            if (result.kind === "text") terminal.paste(result.text);
+          }
         },
         live,
       );
     } catch {
-      if (live()) {
-        view.pasteResult = "Unable to paste clipboard contents.";
-        publish();
-      }
+      if (live()) showPasteNotice("Unable to paste clipboard contents.");
     }
   };
   terminal.attachCustomKeyEventHandler((event) => {
@@ -194,6 +209,7 @@ export function createShell(
   };
   const pasteKey = () => {
     primarySelection = false;
+    dismissPasteNotice();
   };
   const clipboardPaste = (event: ClipboardEvent) => {
     // Linux primary selection remains owned by xterm/middle-click.ts.
@@ -223,10 +239,8 @@ export function createShell(
       attachmentToken = undefined;
       parsedFrame = false;
       view.attaching = false;
-    }
-    if (!visible) {
       inputOrder.cancel();
-      view.pasteResult = undefined;
+      resetPasteNotice();
     }
     attached = visible;
     container.hidden = !visible;
@@ -336,6 +350,7 @@ export function createShell(
     const id = activeId;
     const generation = request;
     if (!id) return;
+    dismissPasteNotice();
     inputOrder.input(
       data.length,
       () => {
@@ -570,6 +585,7 @@ export function createShell(
   };
   const dispose = () => {
     disposed = true;
+    resetPasteNotice();
     visibleRequested = false;
     colors.removeEventListener("change", interfaceChanged);
     observer.disconnect();

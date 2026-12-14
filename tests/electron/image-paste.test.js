@@ -6,6 +6,7 @@ const { agentFixture } = require("./agent-fixture.js");
 const { boardPage, launchApp, stopSession } = require("./harness.js");
 const { deadline, expect } = require("./test-policy.js");
 const { evidencePath } = require("../helpers/evidence.js");
+const { sizeTileBoard } = require("./tile-fixture.js");
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeklEQVR4nO3RwQkAMAwDsey/dDpEH6L0wAPo8OzO0/OCArSgAC0oQAsK0IICtKAALShACwrQggK0oAAtKEALCtCCArSgAC0oQAtuAzzh+wu4oAAtKEALCtCCArSgAC0oQAsK0IICtKAALShACwrQggK0oAAtKEALPg84Qafh0lRgkoQAAAAASUVORK5CYII=";
 async function imageClipboard(app, text) {
@@ -23,8 +24,13 @@ const pasteKey = process.platform === "darwin" ? "Meta+V" : "Control+V";
 test("image paste refuses shells with a fixed visible result and shares context menu Paste", {
   timeout: deadline(30_000),
 }, async (context) => {
-  const app = await launchApp(context, { fixture: "running-shell" });
+  const capture = process.env.FOOM_SCREENSHOTS === "1";
+  const app = await launchApp(context, {
+    fixture: "running-shell",
+    args: capture ? ["--force-device-scale-factor=2"] : [],
+  });
   const page = await boardPage(app);
+  if (capture) await sizeTileBoard(app, page, 1600, 1000);
   const terminal = page.locator(".xterm-helper-textarea");
   await terminal.focus();
   await imageClipboard(app);
@@ -32,10 +38,31 @@ test("image paste refuses shells with a fixed visible result and shares context 
   await expect(
     page.getByText("Image paste is not supported for this session.", { exact: true }),
   ).toBeVisible();
+  await expect(terminal).toBeFocused();
+  const notice = page.locator(".tile-paste-result");
+  await expect
+    .poll(async () => {
+      const screen = await page.locator(".xterm-screen").boundingBox();
+      const footer = await notice.boundingBox();
+      return Boolean(screen && footer && screen.y + screen.height <= footer.y);
+    })
+    .toBe(true);
   await page.screenshot({
     path: evidencePath("screenshots-937/unsupported-shell.png"),
     animations: "disabled",
   });
+  await page.keyboard.type("echo ready");
+  await expect(notice).toHaveCount(0);
+  await expect(page.locator(".xterm-rows")).toContainText("echo ready");
+  if (capture)
+    await page.screenshot({
+      path: evidencePath("screenshots-1584/typing.png"),
+      animations: "disabled",
+    });
+  await page.keyboard.press(pasteKey);
+  await page.getByRole("button", { name: "Dismiss paste notice" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(terminal).toBeFocused();
   await page.locator(".xterm-screen").click({ button: "right", position: { x: 60, y: 30 } });
   const menu = page.getByRole("menu", { name: "Terminal menu", exact: true });
   await expect(menu.getByRole("menuitem", { name: "Paste", exact: true })).toBeEnabled();
