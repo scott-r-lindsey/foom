@@ -1,3 +1,4 @@
+import { desktopViews } from "../data/view-hooks";
 import type { SidebarMachine, SidebarChange } from "../../shared/workspace";
 import type { PreviewOpenAction } from "../../shared/previews";
 import type { SidebarCommandResult } from "../../shared/workspace";
@@ -7,7 +8,7 @@ import type { ExecutionSnapshot } from "../../shared/execution";
 import { createTerminalView } from "../terminal/terminal-view-source";
 import type { SidebarRepository } from "./sidebar.d";
 import type { createShell } from "../terminal/shell-controller";
-import { agentNames, repositoryKey } from "./sidebar-model";
+import { localMachineAgents, repositoryKey } from "./sidebar-model";
 import type { BackgroundErrorReporter, BoardSource } from "./board-source.d";
 import type { BoardRow } from "./board.d";
 import type { TerminalActivity } from "../../shared/desktop";
@@ -525,10 +526,22 @@ export function createAppSource(): BoardSource {
       starting = false;
     }
   };
+  let previousEnabled: Set<string> | undefined;
+  let refreshFleet: (() => Promise<boolean>) | undefined;
   const connect: NonNullable<BoardSource["connect"]> = (reporter) => {
     errors = reporter;
     let disposed = false;
     let revision = 0;
+    const readFleet = async () => {
+      if (!(await refreshInventory({ active: () => !disposed, reportFailure: true }))) return false;
+      if (workspaceSnapshot) snapshot(workspaceSnapshot);
+      else {
+        rows = [...rows];
+        publish();
+      }
+      return true;
+    };
+    refreshFleet = readFleet;
     const refresh = async (localOnly = false) => {
       const current = ++revision;
       const active = () => !disposed && current === revision;
@@ -544,16 +557,7 @@ export function createAppSource(): BoardSource {
             return true;
           }
         })(),
-        (async () => {
-          if (localOnly) return;
-          if (!(await refreshInventory({ active: () => !disposed, reportFailure: true }))) return;
-          if (workspaceSnapshot) snapshot(workspaceSnapshot);
-          else {
-            rows = [...rows];
-            publish();
-          }
-          return true;
-        })(),
+        localOnly ? false : readFleet(),
       ]);
       // A fresh fleet listing can still supply registrations if the matching
       // workspace read failed. Preserve the last known terminals.
@@ -652,6 +656,8 @@ export function createAppSource(): BoardSource {
     void refresh();
     return () => {
       disposed = true;
+      previousEnabled = undefined;
+      refreshFleet = undefined;
       localRevision++;
       for (const operation of inventoryFailures) errors?.clear(operation);
       errors?.clear("workspace-refresh");
@@ -866,56 +872,50 @@ export function createAppSource(): BoardSource {
       return result;
     },
     worktrees: {
-      subscribe: (listener) => window.desktop.onSetupChange(listener),
+      views: desktopViews,
       confirmations: window.desktop.confirmations,
-      load: async () => {
+      primeLocal: (options) => {
         const revision = ++localRevision;
-        const [workspace, scan, setup] = await Promise.all([
-          window.desktop.workspace(),
-          window.desktop.scanAgents(false),
-          window.desktop.setupState(),
-        ]);
-        if (
-          !inventoryLoaded &&
-          revision === localRevision &&
-          setup.settings.registeredHosts?.length
-        ) {
-          // Local launchers and Git listings are usable before SSH discovery finishes.
-          machines = [
-            {
-              host: null,
-              name: "localhost",
-              available: true,
-              agents: scan.agents
-                .filter((agent) => agent.path && setup.settings.agents[agent.id])
-                .map((agent) => ({
-                  id: agent.id,
-                  name: agent.name ?? agentNames.get(agent.id) ?? agent.id,
-                })),
-            },
-          ];
-          void window.desktop.sidebarInventory("local").then(
-            (inventory) => {
-              if (inventoryLoaded || revision !== localRevision) return;
-              sidebar = inventory.repositories;
-              shellName = inventory.shell;
-              rows = [...rows];
-              publish();
-            },
-            () => {
-              // Workspace registrations remain visible until the full read recovers.
-            },
-          );
+        const previous = previousEnabled;
+        const enabled = Object.keys(options.enabled).filter((id) => options.enabled[id]);
+        previousEnabled = new Set(enabled);
+        // Main omits disabled providers from remote inventory. A Settings
+        // change alone need not publish a workspace event to restore them.
+        if (previous && options.registeredHosts?.length && enabled.some((id) => !previous.has(id)))
+          void refreshFleet?.();
+        if (inventoryLoaded) return;
+        if (!options.registeredHosts?.length) {
+          if (machines.length) {
+            machines = [];
+            rows = [...rows];
+            publish();
+          }
+          return;
         }
-        return {
-          repositories: workspace.repositories,
-          agents: scan.agents,
-          enabled: setup.settings.agents,
-          hooks: setup.settings.hooks,
-          registeredHosts: setup.settings.registeredHosts ?? [],
-          codeFolder: setup.settings.codeFolder,
-          showNestedRepositoryNames: setup.settings.showNestedRepositoryNames,
-        };
+        // Local launchers and Git listings are usable before SSH discovery finishes.
+        machines = [
+          {
+            host: null,
+            name: "localhost",
+            available: true,
+            agents: localMachineAgents(options),
+          },
+        ];
+        // Publish the local machine even if the Git listing stalls or fails.
+        rows = [...rows];
+        publish();
+        void window.desktop.sidebarInventory("local").then(
+          (inventory) => {
+            if (inventoryLoaded || revision !== localRevision) return;
+            sidebar = inventory.repositories;
+            shellName = inventory.shell;
+            rows = [...rows];
+            publish();
+          },
+          () => {
+            // Workspace registrations remain visible until the full read recovers.
+          },
+        );
       },
       addRepository: () => window.desktop.addRepository(),
       branches: (repository) => window.desktop.branches(repository),
