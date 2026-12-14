@@ -243,6 +243,9 @@ test("menu previews preserve names and typeahead, with only active custom artwor
   }
   const miniature = (name: string) => row(name).querySelector("svg.theme-thumbnail");
   expect(miniature("Greenbar")).toBeNull();
+  for (const name of ["Default", "Graphite", "Other"]) {
+    expect(miniature(name)?.getAttribute("viewBox")).toBe("0 0 48 24");
+  }
   expect(miniature("Graphite")?.querySelector("circle")?.getAttribute("fill")).toBe(
     interfaceThemes.graphite.colors.accent,
   );

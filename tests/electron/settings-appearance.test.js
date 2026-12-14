@@ -72,16 +72,17 @@ test("Theme menu paints bundled empty artwork before selection and preserves key
   const menu = page.getByRole("menu", { name: "Theme" });
   await expect(menu).toBeVisible();
   const rows = menu.getByRole("menuitemradio");
-  const thumbnails = rows.locator(".theme-thumbnail");
-  await expect(thumbnails).toHaveCount(await rows.count());
-  const squares = await thumbnails.evaluateAll((nodes) =>
-    nodes.map((node) => {
-      const { x, width, height } = node.getBoundingClientRect();
-      return { x, width, height };
-    }),
+  const previews = await rows.evaluateAll((options) =>
+    options.map((row) =>
+      Array.from(row.querySelectorAll(".theme-thumbnail"), (node) => {
+        const { x, width, height } = node.getBoundingClientRect();
+        return { x, width, height };
+      }),
+    ),
   );
-  for (const square of squares) {
-    assert.deepEqual(square, { x: squares[0].x, width: 24, height: 24 });
+  const x = previews[0][0].x;
+  for (const preview of previews) {
+    assert.deepEqual(preview, [{ x, width: 48, height: 24 }]);
   }
   const { builtinThemePackages } = require("../../build/shared/builtin-theme-packages.js");
   const sharp = require("sharp");

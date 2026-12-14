@@ -526,7 +526,7 @@
 }
 .theme-menu-preview .theme-thumbnail {
   flex: none;
-  width: 24px;
+  width: 48px;
   height: 24px;
   border-radius: 2px;
   background-position: center;
