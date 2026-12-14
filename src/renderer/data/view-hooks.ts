@@ -1,6 +1,7 @@
+import type { ActionLogApi, ActionLogQuery } from "../../shared/action-log";
 import type { Repository } from "../../shared/worktrees";
 import { QueryClient, useQuery, notifyManager, skipToken } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { DataView, DataViewApi, DataViews, ViewParams } from "../../shared/data-views";
 
@@ -243,6 +244,39 @@ export function useView<K extends DataView>(
   );
   return { ...query, setData, refetch, getData };
 }
+/** Audit notifications invalidate all active filters for this board's private log. */
+export function useActionLogView(
+  api: ActionLogApi,
+  subscribe: (listener: () => void) => () => void,
+  params: ActionLogQuery,
+) {
+  const prefix = useMemo(() => [ownerKey(api), "action-log"], [api]);
+  const refresh = useCallback(() => {
+    // Invalidation alone would reuse an in-flight first read, missing the change.
+    void viewClient.cancelQueries({ queryKey: prefix });
+    void viewClient.invalidateQueries({ queryKey: prefix });
+  }, [prefix]);
+  useLayoutEffect(() => subscribe(refresh), [subscribe, refresh]);
+  const query = useQuery(
+    {
+      queryKey: [...prefix, params],
+      staleTime: 0,
+      queryFn: async ({ signal }) => {
+        const page = await api.read(params);
+        signal.throwIfAborted();
+        return page;
+      },
+    },
+    viewClient,
+  );
+  const clear = async () => {
+    await api.clear();
+    // A failed reload must not leave cleared history visible.
+    void viewClient.resetQueries({ queryKey: prefix });
+  };
+  return { query, refresh, clear };
+}
+
 export const useSettingsView = (
   source: ViewSource | undefined,
   read?: () => Promise<DataViews["settings"]>,
