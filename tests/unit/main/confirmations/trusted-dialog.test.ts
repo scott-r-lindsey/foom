@@ -1544,6 +1544,21 @@ test("cancellation clears a pending presentation and a native sizing error fails
   dialog.dispose();
 });
 
+test("a first measurement at 911 ms withdraws the hidden quit request before it can settle", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  mock.autoSize = false;
+  const dialog = setup();
+  const pending = dialog.requestOutcome({ ...content, accept: "Stop all and quit" });
+  await vi.advanceTimersByTimeAsync(911);
+  resize({ width: 540, height: 226 });
+  await vi.advanceTimersByTimeAsync(89);
+  await expect(pending).resolves.toBe("unavailable");
+  expect(window().webContents.send).toHaveBeenLastCalledWith("confirmation:render", null);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(window().show).not.toHaveBeenCalled();
+  dialog.dispose();
+});
+
 test("unsettled consent is declined and layout churn cannot extend the one-second deadline", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   mock.autoSize = false;

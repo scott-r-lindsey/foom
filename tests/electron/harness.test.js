@@ -10,6 +10,7 @@ const { captureTimers } = require("./main-timer-fixture.js");
 const {
   FAKE_ORCHESTRATED_CLAUDE,
   installQuitAcknowledgement,
+  acceptFixtureQuit,
   quitAndWait,
   launchApp,
   boardPage,
@@ -619,6 +620,90 @@ test("quit ordering diagnostics bound records and redact locator actionability",
     "intercepts pointer events",
   );
   assert.equal(actionabilityEvent("secret session title"), undefined);
+});
+
+test("fixture quit replaces an unsettled confirmation before sending trusted input", async (context) => {
+  const { startQuitOrdering } = require("./quit-diagnostics.js");
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const child = app.process();
+  const page = await confirmationPage(app);
+  // Keep the first card waiting on fonts through the real layout guard.
+  // The replacement uses the original font set and normal measurement.
+  await page.evaluate(() => {
+    Object.defineProperty(document.fonts, "ready", {
+      configurable: true,
+      get() {
+        delete document.fonts.ready;
+        return new Promise(() => {});
+      },
+    });
+  });
+  const ordering = startQuitOrdering(app);
+  try {
+    await ordering.install();
+    await quitAndWait(app, () => acceptFixtureQuit(app, ordering, () => {}));
+    const events = ordering.snapshot().events;
+    const renders = events.filter((item) => item.event === "renderer:render");
+    const hidden = renders.findIndex((item) => item.pending && !item.presented);
+    const withdrawn = renders.findIndex((item, index) => index > hidden && !item.pending);
+    assert.ok(hidden >= 0 && withdrawn > hidden);
+    assert.ok(renders.findIndex((item) => item.presented) > withdrawn);
+    assert.ok(events.some((item) => item.event === "harness:quit-confirmation-unavailable"));
+    const clicks = events.filter((item) => item.event === "renderer:click");
+    assert.equal(clicks.length, 1);
+    assert.ok(clicks[0].trusted && clicks[0].button === "accept");
+    const answers = events.filter((item) => item.event === "native:answer");
+    assert.equal(answers.length, 1);
+    assert.ok(answers[0].matchingRequest && answers[0].presented && answers[0].accepted);
+    assert.equal(child.exitCode, 0);
+  } finally {
+    ordering.stop();
+    context.diagnostic(`Quit ordering: ${JSON.stringify(ordering.snapshot())}`);
+  }
+});
+
+test("fixture quit replaces a dialog destroyed between discovery and native focus", async (context) => {
+  const { startQuitOrdering } = require("./quit-diagnostics.js");
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const child = app.process();
+  const original = await confirmationPage(app);
+  const ordering = startQuitOrdering(app);
+  const fixture = {
+    evaluate: app.evaluate.bind(app),
+    windows: () => app.windows(),
+    async browserWindow(page) {
+      const native = await app.browserWindow(page);
+      if (page === original) await native.evaluate((window) => window.destroy());
+      return native;
+    },
+  };
+  try {
+    await ordering.install();
+    await quitAndWait(app, () => acceptFixtureQuit(fixture, ordering, () => {}));
+    const events = ordering.snapshot().events;
+    assert.ok(original.isClosed());
+    const closed = events.find((event) => event.event === "native:closed");
+    const willQuit = events.find((event) => event.event === "native:will-quit");
+    assert.ok(closed && willQuit);
+    // One fresh request after loss, followed by Foom's own committed quit.
+    const requests = events.filter(
+      (event) =>
+        event.event === "native:before-quit" &&
+        event.prevented &&
+        event.sequence > closed.sequence &&
+        event.sequence < willQuit.sequence,
+    );
+    assert.equal(requests.length, 1);
+    assert.equal(
+      events.filter((event) => event.event === "harness:quit-confirmation-unavailable").length,
+      1,
+    );
+    assert.equal(events.filter((event) => event.event === "harness:click-start").length, 1);
+    assert.equal(child.exitCode, 0);
+  } finally {
+    ordering.stop();
+    context.diagnostic(`Quit ordering: ${JSON.stringify(ordering.snapshot())}`);
+  }
 });
 
 test("quit ordering diagnostics observe native presentation, input and answer before quit", async (context) => {

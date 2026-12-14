@@ -1149,6 +1149,26 @@ A cached closed page, or a page that closes during recorder attachment, emits
 evaluation error in a live page still fails; the recorder never hides a live
 renderer failure or reopens a disposed dialog.
 
+### Withdrawn quit confirmation (#1134)
+
+In [run 49043613679](https://github.com/scott-r-lindsey/foom/actions/runs/49043613679/job/150869523932),
+JUnit artifact 16648194910 records the hidden child resizing 911 ms after the
+initial native render. The one-second guard can then run before the 100 ms
+settling interval completes. The renderer reported no pending request before
+the harness finished its native wait. Playwright waited for a missing button.
+On rerun (16648788942) the resize took 32 ms and presentation succeeded.
+
+A missing alert ends the general focus wait so other actions can continue.
+Teardown selects an enabled quit button and checks native focus. It rechecks
+consent and the current quit error after focus, before clicking. Losing the
+target during lookup returns to polling. Loss alone never authorizes another
+quit request, and errors from live targets still fail teardown.
+If Foom reports that it could not show the quit confirmation before input,
+teardown records `harness:quit-confirmation-unavailable` and requests quit
+once more within the original shutdown deadline. Foom dismisses its own error
+and requires fresh consent. A second failure fails teardown. No click, answer,
+shutdown barrier or process audit is retried.
+
 ### macOS process exit after native quit
 
 The group and merged cleanup cases on macOS 6/8 in
