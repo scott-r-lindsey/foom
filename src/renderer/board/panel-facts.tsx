@@ -1,8 +1,10 @@
+import { useBoardStructure } from "./board-structure";
+import { useBoardRead } from "../data/view-hooks";
 import { CopyValue as Copy } from "../ui/copy-value";
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback } from "react";
 import type { ReactNode, RefCallback } from "react";
 import type { OrchestrationEntry, OrchestrationView, SidebarCommand } from "../../shared/workspace";
-import type { GitPanelFacts, HomeShellFacts } from "../../shared/panel";
+import type { HomeShellFacts } from "../../shared/panel";
 import type { ConfigStatus } from "../../shared/foom-config";
 import type { BoardSource, LaunchOptions } from "./board-source.d";
 import type { BoardRow } from "./board.d";
@@ -80,8 +82,9 @@ function OrchestrationFacts({
   source: BoardSource;
   id: string;
 }) {
+  const { rows } = useBoardStructure(source);
   if (view.role === "child") {
-    const parent = source.getSnapshot().find((row) => row.id === view.parentId);
+    const parent = rows.find((row) => row.id === view.parentId);
     return (
       <Fact label="Orchestrator">
         {parent ? `${parent.repository} › ${parent.branch}` : "Closed"}{" "}
@@ -163,6 +166,7 @@ export function PanelFacts({
   command: (command: SidebarCommand) => Promise<void>;
   actionRef?: RefCallback<HTMLButtonElement>;
 }) {
+  const { history, shell, home } = useBoardStructure(source);
   const [now] = useState(Date.now);
   const [handoffError, setHandoffError] = useState("");
   const copy = async (command: SidebarCommand) => {
@@ -187,26 +191,15 @@ export function PanelFacts({
     repository && worktree
       ? copy({ kind, repository, worktree })
       : Promise.reject(new Error("Unknown checkout"));
-  const [loaded, setLoaded] = useState<{
-    repository: string;
-    worktree: string;
-    facts: GitPanelFacts;
-  }>();
-  useEffect(() => {
-    if (!repository || !worktree || !source.panelFacts) return;
-    let active = true;
-    void source.panelFacts(repository, worktree).then(
-      (facts) => {
-        if (active) setLoaded({ repository, worktree, facts });
-      },
-      () => {},
-    );
-    return () => {
-      active = false;
-    };
-  }, [repository, worktree, source, mergedScanGeneration]);
-  const facts =
-    loaded?.repository === repository && loaded?.worktree === worktree ? loaded?.facts : undefined;
+  const panelFacts = source.panelFacts;
+  const {
+    query: { data: facts },
+  } = useBoardRead(
+    source,
+    "panel",
+    { repository, worktree, mergedScanGeneration },
+    repository && worktree && panelFacts ? () => panelFacts(repository, worktree) : undefined,
+  );
   const unknown = "Unknown";
   return (
     <dl className="panel-facts">
@@ -500,10 +493,10 @@ export function PanelFacts({
             <Sub>{subject.row.worktree}</Sub>
           </Fact>
           <Fact label="Agent">
-            {sessionIdentity(subject.row, source.shellName?.())}{" "}
+            {sessionIdentity(subject.row, shell)}{" "}
             <Sub>
               {options?.agents.find((agent) => agent.id === subject.row.agent)?.version ??
-                (subject.row.kind === "shell" ? source.homeShell?.()?.version : undefined) ??
+                (subject.row.kind === "shell" ? home?.version : undefined) ??
                 "Version unknown"}
             </Sub>
           </Fact>
@@ -598,11 +591,10 @@ export function PanelFacts({
               id={subject.row.id}
             />
           )}
-          {source.previews?.getHistory?.().some((entry) => entry.terminalId === subject.row.id) && (
+          {history.some((entry) => entry.terminalId === subject.row.id) && (
             <Fact label="Recent">
               <ul className="panel-actions">
-                {source.previews
-                  .getHistory()
+                {history
                   .filter((entry) => entry.terminalId === subject.row.id)
                   .slice(-6)
                   .reverse()

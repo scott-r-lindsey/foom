@@ -98,9 +98,10 @@ export interface BoardSource {
   homeShell?: () => HomeShellFacts | undefined;
   shellName?: () => string;
   config?: {
-    status(): Promise<ConfigStatus>;
+    views?: DataViewApi;
+    status?(): Promise<ConfigStatus>;
     decide?: (decision: "allow" | "keep", id: string) => Promise<ConfigStatus>;
-    subscribe(listener: (status: ConfigStatus) => void): () => void;
+    subscribe?(listener: (status: ConfigStatus) => void): () => void;
     openFolder(): Promise<void>;
   };
 

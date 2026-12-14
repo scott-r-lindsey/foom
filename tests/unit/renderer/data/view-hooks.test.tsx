@@ -3,6 +3,9 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   useSettingsView,
+  useBoardSettings,
+  useBoardSnapshot,
+  usePushedView,
   useHostsView,
   useAgentsView,
   useRepositoriesView,
@@ -433,4 +436,86 @@ test("initial and later repository page errors stay visible until a complete joi
   });
   expect(hook.result.current.isSuccess).toBe(true);
   expect(hook.result.current.data).toEqual([row]);
+});
+
+test("board catch-up includes an inventory publication during mount without replacing unchanged rows", () => {
+  let ready = false;
+  let publish = () => {};
+  const off = vi.fn();
+  const source = {
+    subscribe(listener: () => void) {
+      ready = true;
+      publish = listener;
+      return off;
+    },
+  };
+  let name = "Local";
+  const read = () => ({
+    ready,
+    rows: [{ id: "session" }],
+    machines: [{ name }],
+    repositories: Array.from({ length: 3001 }, (_, index) => ({ path: String(index) })),
+  });
+  const board = renderHook(() => useBoardSnapshot(source, read));
+  const first = board.result.current;
+  expect(first.ready).toBe(true);
+  expect(first.repositories.at(-1)?.path).toBe("3000");
+  name = "Builder";
+  act(publish);
+  expect(board.result.current.machines[0]?.name).toBe("Builder");
+  expect(board.result.current.rows).toBe(first.rows);
+  expect(board.result.current.repositories).toBe(first.repositories);
+  board.unmount();
+  expect(off).toHaveBeenCalledOnce();
+});
+
+test("a window ownership push supersedes the bootstrap read and late notifications after disposal", async () => {
+  const initial = Promise.withResolvers<{ id: string; window: number }[]>();
+  const source = {};
+  let push = (_entries: { id: string; window: number }[]) => {};
+  const off = vi.fn();
+  const subscribe = (receive: typeof push) => {
+    push = receive;
+    return off;
+  };
+  const hook = renderHook(() =>
+    usePushedView(source, "window-views", () => initial.promise, subscribe),
+  );
+  act(() => {
+    push([{ id: "one", window: 2 }]);
+  });
+  await act(async () => {
+    initial.resolve([]);
+    await initial.promise;
+  });
+  expect(hook.result.current).toEqual([{ id: "one", window: 2 }]);
+  hook.unmount();
+  expect(off).toHaveBeenCalledOnce();
+  push([{ id: "obsolete", window: 1 }]);
+  const next = renderHook(() => usePushedView(source, "window-views", undefined, subscribe));
+  expect(next.result.current).toBeUndefined();
+});
+
+test("settings consumers share the desktop subscription and ignore stale command replies", () => {
+  const f = fixture();
+  const source = {
+    ...f.source,
+    state: vi.fn(() => Promise.resolve(f.data.settings)),
+    subscribe: vi.fn(() => () => {}),
+  };
+  const board = renderHook(() => useBoardSettings(source));
+  const launcher = renderHook(() => useSettingsView(f.source));
+  expect(f.subscribe).toHaveBeenCalledOnce();
+  expect(source.state).not.toHaveBeenCalled();
+  expect(source.subscribe).not.toHaveBeenCalled();
+  act(() => f.emit.get("settings")?.());
+  act(() => {
+    board.result.current.setData({ ...f.data.settings, worktreeRoot: "/stale" });
+  });
+  expect(board.result.current.data).toBe(launcher.result.current.data);
+  expect(board.result.current.data?.worktreeRoot).toBe("/root");
+  board.unmount();
+  expect(f.off).not.toHaveBeenCalled();
+  launcher.unmount();
+  expect(f.off).toHaveBeenCalledOnce();
 });

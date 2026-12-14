@@ -15,6 +15,15 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+test("a name-only repository remains expandable without checkout inventory", () => {
+  const source = createSampleSource([]);
+  delete source.getSidebar;
+  source.getRepositories = () => ["Empty repo"];
+  const view = render(<Board source={source} />);
+  fireEvent.click(view.getByRole("button", { name: "Collapse Empty repo" }));
+  expect(view.getByRole("button", { name: "Expand Empty repo" })).toBeTruthy();
+});
+
 test("a preview opened from another checkout appears only in its document checkout", () => {
   const row = boardRows(0)[0];
   if (!row) throw new Error("Missing session fixture");

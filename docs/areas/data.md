@@ -227,8 +227,8 @@ pages automatically, publishing the combined list only when all required pages
 share `viewRevision` (the last invalidation of that view). Unrelated global
 publications therefore cannot produce torn or indefinitely waiting page joins.
 Exhausting the board's subscription cap surfaces an error, never a silently
-truncated registration list. Other list hooks expose their bounded page; full
-board/sidebar conversion remains deferred below.
+truncated registration list. Other list hooks expose their bounded page.
+The board uses the combined structural publication described below.
 
 Readiness views across all windows share one lazy profile-owned probe result.
 The cache depends on readiness and repository revisions; repository commits also
@@ -268,13 +268,34 @@ main omits disabled agents. The provisional local Git listing still yields to
 full inventory. Only in-memory sample adapters
 load launcher options directly.
 
-Board/sidebar structural sources remain on their existing adapters: their
-launch reservations, staged inventory/error ordering, cross-window ownership and
-imperative terminal lifecycle make a partial replacement unsafe. Terminal output,
-activity and DOM lights retain their existing transports. This is an explicit
-phase-B deferral, not authorization to enable the phase-D preload-read lint guard.
-The `sessions` and `worktrees` query hooks/channel are available for the later
-consumer migration.
+## Board and dialogs (#1163)
+
+One TanStack Query entry per connected board holds the structural publication.
+It includes session rows, repository and checkout membership, machines, preview
+metadata and readiness. The adapter still orders workspace reads, provisional
+local listings, full fleet results, forge changes and launch events. The query
+subscribes before catching up with the latest snapshot. A sidebar-only change
+can update an open menu while unchanged terminal rows retain their identity.
+An empty preview inventory becomes authoritative only after its first successful
+read. Paginated session and worktree lists alone cannot describe these facts.
+The structural query uses the existing board event stream, so adding a repository
+does not consume another registry subscription.
+
+The config dock subscribes to the config view. The launcher, footer, tile font
+measurements and update notices share the settings view. The footer overlays
+pending edits locally. Window ownership, audio focus, preview navigation and
+approval counts use pushed queries. A notification supersedes an unfinished
+initial read. The isolated confirmation page receives requests only from its
+trusted render channel and keeps local gesture and layout state.
+
+Panel facts, branch completions, menu commands, shortcuts, Action Log pages,
+Message Board threads, decisions and previews use source-scoped queries. A
+refresh cancels superseded reads, including unfinished cursor walks. A decision
+session fixes the question order on opening and watches those addresses while
+the human edits a draft. Closing the last observer releases private query data.
+Terminal attachment, launch reservations, focus and local layout remain outside
+these queries. Terminal output, activity lights and wait clocks keep their
+imperative transports.
 
 ## Phase C preparation: first related group (#1162)
 

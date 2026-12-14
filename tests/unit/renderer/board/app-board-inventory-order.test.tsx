@@ -530,7 +530,11 @@ function liveLaunchers() {
 test("launcher failures are independent, recover in place and never require registration pages", async () => {
   const { view, push, settings, deliveries } = liveLaunchers();
   await settle();
-  expect([...deliveries.keys()].sort()).toEqual(["agents", "settings"]);
+  expect([...deliveries.keys()].sort()).toEqual(["agents", "config", "settings"]);
+  push("config");
+  expect(view.getByText("Unable to load Foom config.")).toBeTruthy();
+  push("config", await mock.configStatus());
+  expect(view.queryByRole("button", { name: "Show failure" })).toBeNull();
   push("agents");
   push("settings", settings(true));
   expect(view.getByText("Unable to load local agents.")).toBeTruthy();

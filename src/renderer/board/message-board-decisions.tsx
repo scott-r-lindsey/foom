@@ -1,3 +1,4 @@
+import { useBoardRead } from "../data/view-hooks";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type {
   BoardDecision,
@@ -50,30 +51,14 @@ export function useDecisionCounts(
   query: MessageBoardApi["decisions"],
   subscribe: (listener: () => void) => () => void,
 ): BoardDecisions {
-  const [snapshot, setSnapshot] = useState(emptyDecisions);
-  useEffect(() => {
-    if (!query) return;
-    let active = true;
-    let revision = 0;
-    const refresh = () => {
-      const current = ++revision;
-      void query({ watch: [] })
-        .then((next) => {
-          if (!active || current !== revision) return;
-          setSnapshot((previous) =>
-            JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
-          );
-        })
-        .catch(() => {});
-    };
-    const unsubscribe = subscribe(refresh);
-    refresh();
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [query, subscribe]);
-  return snapshot;
+  const { query: counts } = useBoardRead(
+    query,
+    "counts",
+    {},
+    query ? () => query({ watch: [] }) : undefined,
+    subscribe,
+  );
+  return counts.data ?? emptyDecisions;
 }
 
 function DecisionPreview({
@@ -87,7 +72,6 @@ function DecisionPreview({
   openPreview: MessageBoardApi["openPreview"];
   restoreFocus: () => void;
 }) {
-  const [image, setImage] = useState<string | null>();
   const [openFailed, setOpenFailed] = useState(false);
   const openingRef = useRef(false);
   const fullPreviewRef = useRef<HTMLDialogElement>(null);
@@ -106,20 +90,10 @@ function DecisionPreview({
     [restoreFocus],
   );
   const { post, index } = row;
-  useEffect(() => {
-    let active = true;
-    void preview({ post, index }).then(
-      (result) => {
-        if (active) setImage(result);
-      },
-      () => {
-        if (active) setImage(null);
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [post, index, preview]);
+  const { query } = useBoardRead(preview, "decision-preview", { post, index }, () =>
+    preview({ post, index }),
+  );
+  const image = query.isError ? null : query.data;
   const path = row.question.preview?.path ?? "document";
   return (
     <figure className="decision-preview">
@@ -349,7 +323,7 @@ export function DecisionsDialog({
   const hideRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useCallback(() => hideRef.current?.focus(), []);
   const headingId = useId();
-  const [rows, setRows] = useState(session.questions);
+
   const [step, setStep] = useState(() =>
     session.draft?.position === null
       ? session.questions.length
@@ -369,35 +343,24 @@ export function DecisionsDialog({
     dialog?.showModal();
     return () => dialog?.close();
   }, []);
-  useEffect(() => {
-    if (!api.decisions) return;
-    const query = api.decisions;
-    let revision = 0;
-    const watch = session.questions.map(({ post, index }) => ({ post, index }));
-    const refresh = () => {
-      const current = ++revision;
-      void query({ watch })
-        .then(({ questions }) => {
-          if (current !== revision) return;
-          setRows(
-            session.questions.map(
-              (seed) =>
-                questions.find((row) => decisionKey(row) === decisionKey(seed)) ?? {
-                  ...seed,
-                  status: "withdrawn",
-                },
-            ),
-          );
-        })
-        .catch(() => {});
-    };
-    const unsubscribe = subscribe(refresh);
-    refresh();
-    return () => {
-      revision++;
-      unsubscribe();
-    };
-  }, [api, session, subscribe]);
+  const decisions = api.decisions;
+  const watch = session.questions.map(({ post, index }) => ({ post, index }));
+  const { query: watched } = useBoardRead(
+    decisions,
+    "questions",
+    { watch },
+    decisions ? () => decisions({ watch }) : undefined,
+    subscribe,
+  );
+  const rows = watched.data
+    ? session.questions.map(
+        (seed): BoardDecision =>
+          watched.data.questions.find((item) => decisionKey(item) === decisionKey(seed)) ?? {
+            ...seed,
+            status: "withdrawn",
+          },
+      )
+    : session.questions;
   const row = rows[step];
   const key = row && decisionKey(row);
   const choice = key === undefined ? undefined : choices[key];
