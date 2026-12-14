@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { constants, lstatSync } from "node:fs";
-import { open, unlink } from "node:fs/promises";
+import { open, readdir, rm, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Duplex } from "node:stream";
 import { fileIdentity, localEpoch } from "../../shared/terminal-host-local";
@@ -60,21 +60,22 @@ async function discover(socket: string, lock: string) {
   return { epoch, pid, record: fileIdentity(record), inode: owner.inode, hasSocket: !!info };
 }
 
-async function bootstrap(
+function bootstrap(
+  helper: string,
   executable: string,
   digest: string,
   fd: number,
   { profileId, secret }: Enrollment,
 ) {
-  const child = spawn(executable, ["--local-fixture"], {
+  const child = spawn(helper, ["--exec-local", executable], {
     cwd: "/",
     env: {},
     detached: true,
     stdio: ["ignore", "ignore", "ignore", "pipe", fd],
   });
-  child.unref();
+  const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
   const pipe = child.stdio[3];
-  await new Promise<void>((resolve, reject) => {
+  const ready = new Promise<void>((resolve, reject) => {
     child.once("error", reject);
     if (!(pipe instanceof Duplex)) {
       reject(new Error("Missing bootstrap pipe"));
@@ -95,6 +96,28 @@ async function bootstrap(
     });
     pipe.end(Buffer.concat([Buffer.from(profileId, "hex"), secret, Buffer.from(digest, "hex")]));
   });
+  return { child, ready, closed };
+}
+
+type Host = Awaited<ReturnType<typeof readLocalInventory>> & { pid: number };
+
+// A fresh-profile wrapper awaits this scope before deleting the profile.
+// Never take over a discovered process or signal a PID supplied by discovery.
+export async function withDisposableLocalHost(
+  enrollment: Enrollment,
+  artifact: LocalArtifact,
+  run: (host: Host) => Promise<void>,
+) {
+  // Keep caller failures separate from sanitized launch/cleanup diagnostics.
+  let failure: { error: unknown } | undefined;
+  await launch(enrollment, artifact, new Set(), async (host) => {
+    try {
+      await run(host);
+    } catch (error) {
+      failure = { error };
+    }
+  });
+  if (failure) throw failure.error;
 }
 
 // Fixture only. The caller supplies fresh main enrollment and a trusted build.
@@ -103,6 +126,15 @@ export async function localHost(
   enrollment: Enrollment,
   artifact: LocalArtifact,
   blocked: ReadonlySet<string> = new Set(),
+) {
+  return launch(enrollment, artifact, blocked);
+}
+
+async function launch(
+  enrollment: Enrollment,
+  artifact: LocalArtifact,
+  blocked: ReadonlySet<string>,
+  disposable?: (host: Host) => Promise<void>,
 ) {
   try {
     const { socket } = enrollment;
@@ -133,6 +165,7 @@ export async function localHost(
         refuse();
       const id = fileIdentity(info);
       const previous = await discover(socket, id);
+      if (disposable && previous) refuse();
       const read = async (host: NonNullable<typeof previous>) => ({
         ...(await readLocalInventory(enrollment, host.epoch, { blocked })),
         pid: host.pid,
@@ -156,6 +189,7 @@ export async function localHost(
         }).status !== 0
       )
         refuse();
+      if (disposable && (await readdir(root)).some((name) => name !== "identity")) refuse();
       const build = { ...artifact };
       if (blocked.has(build.sha256)) throw new IncompatibleHost("Local host requires an update.");
       const executable = await stageLocalHost(root, build);
@@ -189,10 +223,32 @@ export async function localHost(
           refuse();
         await unlink(path);
       }
-      await bootstrap(executable, build.sha256, lock.fd, enrollment);
-      const ready = await discover(socket, id);
-      if (!ready?.hasSocket) refuse();
-      return await read(ready);
+      const resources = dirname(executable);
+      const staged = disposable && fileIdentity(lstatSync(resources, { bigint: true }));
+      const host = bootstrap(helper, executable, build.sha256, lock.fd, enrollment);
+      if (!disposable) host.child.unref();
+      try {
+        await host.ready;
+        const ready = await discover(socket, id);
+        if (!ready?.hasSocket) refuse();
+        const result = await read(ready);
+        await disposable?.(result);
+        return result;
+      } finally {
+        if (disposable) {
+          // Keep our shared lock until the native drain and resource removal finish.
+          if (host.child.exitCode === null && host.child.signalCode === null)
+            host.child.kill("SIGTERM");
+          if (
+            (await host.closed) !== 0 ||
+            (await discover(socket, id)) ||
+            fileIdentity(lstatSync(identity, { bigint: true })) !== id ||
+            fileIdentity(lstatSync(resources, { bigint: true })) !== staged
+          )
+            refuse();
+          await rm(resources, { recursive: true });
+        }
+      }
     } finally {
       await lock.close();
     }

@@ -42,3 +42,10 @@ func prepareGroupWait() error {
 }
 
 func childWaitSelector(int) int { return -1 }
+
+const descriptorDirectory = "/proc/self/fd"
+
+func closeOnExec(fd uintptr) syscall.Errno {
+	_, _, errno := syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_SETFD, syscall.FD_CLOEXEC)
+	return errno
+}

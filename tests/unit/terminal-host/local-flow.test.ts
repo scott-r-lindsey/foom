@@ -1,16 +1,21 @@
 import { expect, test, vi } from "vitest";
+import { localInputFits } from "../../../src/terminal-host/local-sessions";
 import { TerminalManager } from "../../../src/terminal-host/terminal-manager";
 
 const spawn = vi.hoisted(() => vi.fn());
 vi.mock("node-pty", () => ({ spawn }));
 
-function fixture() {
+function fixture(queue: unknown[] = []) {
   const data = vi.fn<(chunk: string) => void>();
   const exit = vi.fn<(event: { exitCode: number }) => void>();
   const pause = vi.fn();
   const resume = vi.fn();
   spawn.mockReturnValueOnce({
     pid: 123,
+    _writeStream: { _writeQueue: queue },
+    write(data: string) {
+      queue.push({ buffer: Buffer.from(data) });
+    },
     pause,
     resume,
     onData(handler: (chunk: string) => void) {
@@ -24,7 +29,7 @@ function fixture() {
   });
   const group = { leaderExited: vi.fn(), stop: vi.fn<() => Promise<void>>() };
   const exited = vi.fn();
-  const manager = new TerminalManager(exited, {}, () => group);
+  const manager = new TerminalManager(exited, {}, () => group, localInputFits);
   const id = manager.create({ command: "fixture", args: [], cwd: "/", cols: 80, rows: 24 });
   return { manager, id, data, exit, pause, resume, group, exited };
 }
@@ -78,4 +83,34 @@ test("unconfirmed group cleanup outlives screen disposal and blocks shutdown unt
   group.stop.mockResolvedValue();
   await manager.shutdown();
   expect(manager.hasPendingExits).toBe(false);
+});
+
+test("pending PTY writes share a per-launch bound with parser replies until drained", async () => {
+  const queue: unknown[] = [{ buffer: Buffer.alloc(16380), offset: 1000 }];
+  const { manager, id, data, exit } = fixture(queue);
+  manager.write(id, "😀");
+  expect(() => {
+    manager.write(id, "x");
+  }).toThrow("unavailable");
+  data("\x1b[5n\x1b]10;?\x07");
+  await manager.screen(id);
+  expect(queue).toHaveLength(2);
+  queue.shift();
+  manager.write(id, "ok");
+  data("\x1b[5n");
+  await manager.screen(id);
+  expect(queue).toHaveLength(3);
+  exit({ exitCode: 0 });
+  await manager.shutdown();
+});
+
+test("unknown queue layouts and excessive task counts refuse input", () => {
+  expect(localInputFits({}, "x")).toBe(false);
+  for (const queue of [
+    null,
+    [{}],
+    Array.from({ length: 1024 }, () => ({ buffer: Buffer.from("x") })),
+  ]) {
+    expect(localInputFits({ _writeStream: { _writeQueue: queue } }, "x")).toBe(false);
+  }
 });

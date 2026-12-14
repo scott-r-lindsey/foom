@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Duplex, duplexPair } from "node:stream";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { localHost } from "../../../../src/main/terminals/local-host";
+import { localHost, withDisposableLocalHost } from "../../../../src/main/terminals/local-host";
 import { stageLocalHost } from "../../../../src/main/terminals/local-resources";
 import { bootstrapKey, localDaemon } from "../../../../src/terminal-host/local-daemon";
 
@@ -67,16 +67,32 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
           args: string[],
           opts: { stdio: [string, string, string, string, number] },
         ) => {
-          expect(args).toEqual(["--local-fixture"]);
+          expect(path).toMatch(/console\/foom-slot$/u);
+          const executable = join(root, artifact.sha256, "foom-host");
+          expect(args).toEqual(["--exec-local", executable]);
           expect(opts).toMatchObject({ env: {}, cwd: "/", detached: true });
           const [main, host] = duplexPair({ allowHalfOpen: true });
-          void localDaemon(path, host, opts.stdio[4]).then(
+          void localDaemon(executable, host, opts.stdio[4]).then(
             (started) => {
               daemon = started;
             },
             () => main.destroy(),
           );
-          return Object.assign(new EventEmitter(), {
+          const child = new EventEmitter();
+          return Object.assign(child, {
+            exitCode: null,
+            signalCode: null,
+            kill(signal: string) {
+              expect(signal).toBe("SIGTERM");
+              const current = daemon;
+              if (!current) throw new Error("No daemon");
+              current.terminate();
+              void current.idle.then(() => {
+                current.close();
+                daemon = undefined;
+                child.emit("close", 0);
+              });
+            },
             stdio: [null, null, null, main],
             unref: vi.fn(),
           });
@@ -87,6 +103,40 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
     daemon?.close();
     daemon = undefined;
     await rm(root, { recursive: true, force: true });
+  });
+
+  test("disposable scopes drain before cleanup even on failure and refuse existing resources", async () => {
+    const run = vi.fn(async () => {
+      expect((await lstat(socket)).isSocket()).toBe(true);
+      throw new Error("fixture failure");
+    });
+    const scope = () => withDisposableLocalHost({ ...key, socket }, artifact, run);
+    await expect(scope()).rejects.toThrow("unavailable");
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    const bundle = await mkdtemp(join(tmpdir(), "bundle"));
+    try {
+      const external = join(bundle, "fixture");
+      await rename(artifact.path, external);
+      artifact.path = external;
+      await expect(scope()).rejects.toThrow("fixture failure");
+      expect(run).toHaveBeenCalledOnce();
+      const resources = join(root, artifact.sha256);
+      for (const path of [socket, discovery, resources])
+        await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
+      await withDisposableLocalHost({ ...key, socket }, artifact, async () => {
+        expect((await lstat(resources)).isDirectory()).toBe(true);
+      });
+      await expect(lstat(resources)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(
+        withDisposableLocalHost({ ...key, socket }, artifact, async () => {
+          await rename(resources, resources + ".old");
+          await mkdir(resources);
+        }),
+      ).rejects.toThrow("unavailable");
+      expect((await lstat(resources)).isDirectory()).toBe(true);
+    } finally {
+      await rm(bundle, { recursive: true, force: true });
+    }
   });
 
   test("termination closes admission before releasing the endpoint after idle", async () => {

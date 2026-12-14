@@ -24,6 +24,30 @@ type Client = {
   dropped: (launch: Launch) => void;
 };
 
+// Pinned Unix node-pty CustomWriteStream keeps the in-flight task at
+// the head until fs.write completes. Charge the full retained buffer even
+// after a partial write. Unknown queue layouts must fail closed.
+export function localInputFits(pty: object, data: string): boolean {
+  const stream = "_writeStream" in pty && pty._writeStream;
+  if (
+    !stream ||
+    typeof stream !== "object" ||
+    !("_writeQueue" in stream) ||
+    !Array.isArray(stream._writeQueue)
+  )
+    return false;
+  const queue: unknown[] = stream._writeQueue;
+  let remaining = 16 * 1024 - Buffer.byteLength(data);
+  if (queue.length >= 1024) return false;
+  for (const task of queue) {
+    if (!task || typeof task !== "object" || !("buffer" in task) || !Buffer.isBuffer(task.buffer))
+      return false;
+    remaining -= task.buffer.length;
+    if (remaining < 0) return false;
+  }
+  return remaining >= 0;
+}
+
 /** Host-internal operations behind a single authenticated app connection. */
 export class LocalSessions {
   readonly epoch = randomUUID();
@@ -39,6 +63,7 @@ export class LocalSessions {
     },
     {},
     process.platform === "win32" ? undefined : localProcessGroup,
+    localInputFits,
   );
   private owner?: { client: Client };
   private deadline?: number;

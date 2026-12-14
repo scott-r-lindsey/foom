@@ -4,6 +4,8 @@ package main
 
 import (
 	"os"
+	"path/filepath"
+	"strconv"
 	"syscall"
 )
 
@@ -22,7 +24,41 @@ func localLock(file *os.File) bool {
 	return err == nil && locked
 }
 
+// Enumerate in the single-purpose child, never in multithreaded Electron.
+// Include sparse descriptors above the current soft limit. Leave Go runtime
+// descriptors usable until exec, and keep the enumeration fd open throughout.
+func execLocal(path string) error {
+	if !filepath.IsAbs(path) || filepath.Base(path) != "foom-host" {
+		return syscall.EINVAL
+	}
+	directory, err := os.Open(descriptorDirectory)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	names, err := directory.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		fd, err := strconv.Atoi(name)
+		if err != nil {
+			return err
+		}
+		if fd >= 5 {
+			if errno := closeOnExec(uintptr(fd)); errno != 0 {
+				return errno
+			}
+		}
+	}
+	return syscall.Exec(path, []string{path, "--local-fixture"}, []string{})
+}
+
 func init() {
+	if len(os.Args) == 3 && os.Args[1] == "--exec-local" {
+		_ = execLocal(os.Args[2])
+		os.Exit(1)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--lock-local" {
 		if !localLock(os.NewFile(3, "identity")) {
 			os.Exit(1)
