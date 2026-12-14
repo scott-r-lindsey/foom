@@ -447,6 +447,17 @@ test("the tile and Board footer share decisions and Hide retains the draft", asy
     "Board ◇ 1",
   );
   expect(screen.getByText(/1 need you ·/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Open message board, 1 decision" }));
+  await settle();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof decide>>>();
+  decide.mockReturnValueOnce(pending.promise);
+  const queue = screen.getByRole("button", { name: /app · 1 decision/ });
+  fireEvent.click(queue);
+  expect(decide).toHaveBeenLastCalledWith({ repository: "repo-id", watch: [] });
+  fireEvent.keyDown(queue, { key: "Escape" });
+  pending.resolve({ counts: { "repo-id": 1 }, questions: [row] });
+  await settle();
+  expect(screen.queryByRole("dialog", { name: / · decisions/ })).toBeNull();
   decide.mockRejectedValueOnce(new Error("Board unavailable"));
   fireEvent.click(pill());
   await settle();

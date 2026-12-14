@@ -1,7 +1,7 @@
 import type { ActionLogApi, ActionLogQuery } from "../../shared/action-log";
 import type { Repository } from "../../shared/worktrees";
 import { hashKey, QueryClient, useQuery, notifyManager, skipToken } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { DataView, DataViewApi, DataViews, ViewParams } from "../../shared/data-views";
 
@@ -404,8 +404,29 @@ export function useBoardSettings(
         subscribe(listener: (value: DataViews["settings"]) => void): () => void;
       })
     | undefined,
+  onPublication?: (settings: DataViews["settings"]["settings"]) => void,
 ) {
   const query = useSettingsView(source, source?.state.bind(source));
+  const published = useEffectEvent(() => {
+    const current = query.getData();
+    if (current) onPublication?.(current.settings);
+  });
+  const api = source?.views;
+  const observe = !!onPublication;
+  useEffect(() => {
+    if (!api || !observe) return;
+    // A successful recovery can publish identical data. Structural sharing
+    // deliberately hides that event from effects keyed by data identity.
+    const key = hashKey([ownerKey(api), "settings", {}]);
+    return viewClient.getQueryCache().subscribe((event) => {
+      if (
+        event.type === "updated" &&
+        event.query.queryHash === key &&
+        event.action.type === "success"
+      )
+        published();
+    });
+  }, [api, observe]);
   const { setData } = query;
   useEffect(
     () => (source && !source.views ? source.subscribe(setData) : undefined),

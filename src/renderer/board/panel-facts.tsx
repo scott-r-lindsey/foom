@@ -1,7 +1,7 @@
 import { useBoardStructure } from "./board-structure";
 import { useBoardRead } from "../data/view-hooks";
 import { CopyValue as Copy } from "../ui/copy-value";
-import { useState, useRef, useCallback } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import type { ReactNode, RefCallback } from "react";
 import type { OrchestrationEntry, OrchestrationView, SidebarCommand } from "../../shared/workspace";
 import type { HomeShellFacts } from "../../shared/panel";
@@ -110,8 +110,7 @@ function OrchestrationFacts({
           · {view.children} {view.children === 1 ? "child" : "children"} running
         </Sub>
       </Fact>
-      {source
-        .getSnapshot()
+      {rows
         .filter((row) => row.orchestration?.role === "child" && row.orchestration.parentId === id)
         .map((child) => (
           <Fact key={child.id} label="Child">
@@ -193,16 +192,36 @@ export function PanelFacts({
       : Promise.reject(new Error("Unknown checkout"));
   const panelFacts = source.panelFacts;
   const {
-    query: { data: facts },
+    query: { data: facts, isError },
+    refresh,
   } = useBoardRead(
     source,
     "panel",
-    { repository, worktree, mergedScanGeneration },
+    { repository, worktree },
     repository && worktree && panelFacts ? () => panelFacts(repository, worktree) : undefined,
   );
+  // Scan generations invalidate facts for this checkout without discarding the
+  // last successful read. A different checkout already starts its own query.
+  const previousRef = useRef({ source, repository, worktree, mergedScanGeneration });
+  useEffect(() => {
+    const last = previousRef.current;
+    previousRef.current = { source, repository, worktree, mergedScanGeneration };
+    if (
+      last.source === source &&
+      last.repository === repository &&
+      last.worktree === worktree &&
+      last.mergedScanGeneration !== mergedScanGeneration
+    )
+      refresh();
+  }, [source, repository, worktree, mergedScanGeneration, refresh]);
   const unknown = "Unknown";
   return (
     <dl className="panel-facts">
+      {isError && (
+        <Fact label="Git">
+          <span role="alert">Unable to load checkout facts.</span>
+        </Fact>
+      )}
       {subject.kind === "source-directory" && <Fact label="Folder">{subject.directory}</Fact>}
       {subject.kind === "home" && (
         <>
@@ -292,13 +311,17 @@ export function PanelFacts({
             ) : (
               unknown
             )}{" "}
-            {facts?.fetchFailed ? (
-              <Chip tone="failed">Fetch failed</Chip>
-            ) : (
-              <Sub>
-                · {facts?.lastFetch ? `fetched ${ago(now, facts.lastFetch)}` : "never fetched"}
-              </Sub>
-            )}
+            {facts &&
+              (facts.fetchFailed ? (
+                <Chip tone="failed">Fetch failed</Chip>
+              ) : (
+                <Sub>
+                  ·{" "}
+                  {facts.lastFetch !== null
+                    ? `fetched ${ago(now, facts.lastFetch)}`
+                    : "never fetched"}
+                </Sub>
+              ))}
           </Fact>
           <Fact label="Worktrees">
             {

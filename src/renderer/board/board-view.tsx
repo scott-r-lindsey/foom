@@ -165,12 +165,16 @@ function BoardContents({
   }, []);
   const [logOpen, setLogOpen] = useState(false);
   const [boardOpen, setBoardOpen] = useState(false);
-  const [decisionRequest, setDecisionRequest] = useState<Omit<DecisionSession, "questions">>();
+  const boardShown = boardOpen && !logOpen;
+  const [decisionRequest, setDecisionRequest] = useState<
+    Omit<DecisionSession, "questions"> & { opener: "panel" | "tile" }
+  >();
+  if (!boardShown && decisionRequest?.opener === "panel") setDecisionRequest(undefined);
   const decisions = source.messageBoard?.decisions;
   const { query: seed, refresh: refreshDecisions } = useBoardRead(
     decisions,
     "decision-session",
-    { repository: decisionRequest?.repository },
+    { repository: decisionRequest?.repository, opener: decisionRequest?.opener },
     decisionRequest && decisions
       ? () => decisions({ repository: decisionRequest.repository, watch: [] })
       : undefined,
@@ -191,12 +195,13 @@ function BoardContents({
   );
   const decisionTotal = Object.values(counts).reduce((total, count) => total + count, 0);
   const countFor = (session: string) => counts[orchestrators?.[session] ?? ""] ?? 0;
-  const openDecisions = (repository: string, name: string) => {
+  const openDecisions = (repository: string, name: string, opener: "panel" | "tile") => {
     const origin = document.activeElement;
     decisionOriginRef.current = origin instanceof HTMLElement ? origin : null;
     const draft = decisionDraftsRef.current.get(repository);
-    if (decisionRequest?.repository === repository) refreshDecisions();
-    setDecisionRequest({ repository, name, ...(draft ? { draft } : {}) });
+    if (decisionRequest?.repository === repository && decisionRequest.opener === opener)
+      refreshDecisions();
+    setDecisionRequest({ repository, name, opener, ...(draft ? { draft } : {}) });
   };
   const closeDecisions = (draft?: DecisionDraft) => {
     if (decisionSession) {
@@ -211,7 +216,6 @@ function BoardContents({
         document.querySelector<HTMLElement>(".message-board-toggle")?.focus();
     });
   };
-  const boardShown = boardOpen && !logOpen;
   const overlayOpen = logOpen || boardShown;
   const paneInactive = inactive || overlayOpen;
   useEffect(() => {
@@ -1030,7 +1034,9 @@ function BoardContents({
             api={source.messageBoard}
             subscribe={source.subscribe}
             decisions={counts}
-            openDecisions={openDecisions}
+            openDecisions={(repository, name) => {
+              openDecisions(repository, name, "panel");
+            }}
             close={() => {
               setBoardOpen(false);
             }}
@@ -1104,7 +1110,7 @@ function BoardContents({
             decisionCount={countFor}
             openDecisions={(row) => {
               const repository = orchestrators?.[row.id];
-              if (repository) openDecisions(repository, row.repository);
+              if (repository) openDecisions(repository, row.repository, "tile");
             }}
             startupReady={(id) => {
               const operation = startupOperationsRef.current.get(id)?.operation;

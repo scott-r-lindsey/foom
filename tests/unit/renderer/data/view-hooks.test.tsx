@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   useSettingsView,
@@ -20,7 +20,16 @@ import {
   useViewState,
 } from "../../../../src/renderer/data/view-hooks";
 import type { DataView, DataViewApi, DataViews } from "../../../../src/shared/data-views";
+import { SidebarControls } from "../../../../src/renderer/board/sidebar-controls";
 import { DEFAULT_SETTINGS } from "../../../../src/main/setup/settings";
+vi.mock("../../../../src/renderer/sound/web-audio", () => ({
+  createAudioSink: () => ({
+    configure: vi.fn(),
+    silenceAlerts: vi.fn(),
+    dispose: vi.fn(),
+    alert: vi.fn(),
+  }),
+}));
 afterEach(cleanup);
 function fixture() {
   const data: DataViews = {
@@ -518,4 +527,61 @@ test("settings consumers share the desktop subscription and ignore stale command
   expect(f.off).not.toHaveBeenCalled();
   launcher.unmount();
   expect(f.off).toHaveBeenCalledOnce();
+});
+
+test("live footer waits for ordered settings and retains failed recovery edits without losing newer zooms", async () => {
+  const f = fixture();
+  const save = vi.fn(() => Promise.resolve(f.data.settings));
+  const source = { ...f.source, save, state: vi.fn(), subscribe: vi.fn() };
+  const view = render(<SidebarControls source={source} />);
+  let revision = 0;
+  const push = (interfaceScale: number, failed = false, sound = DEFAULT_SETTINGS.sound) => {
+    f.data.settings = {
+      ...f.data.settings,
+      settings: { ...DEFAULT_SETTINGS, interfaceScale, sound },
+    };
+    f.revision(++revision);
+    f.fail(failed);
+    act(() => f.emit.get("settings")?.());
+  };
+  const zoom = async () => {
+    await act(async () => {
+      await Promise.resolve();
+      fireEvent.click(view.getByRole("button", { name: "Zoom in" }));
+    });
+  };
+  push(100);
+  await zoom();
+  expect(view.getByText("110%")).toBeTruthy();
+  await zoom();
+  push(110);
+  expect(view.getByText("120%")).toBeTruthy();
+  push(120);
+  push(100);
+  expect(view.getByText("100%")).toBeTruthy();
+  save.mockRejectedValueOnce(Error("disk"));
+  await zoom();
+  expect(f.subscribe).toHaveBeenCalledTimes(2);
+  push(100, true);
+  expect(view.getByText("110%")).toBeTruthy();
+  push(100);
+  expect(view.getByText("100%")).toBeTruthy();
+  save.mockRejectedValueOnce(Error("disk"));
+  await zoom();
+  await zoom();
+  push(100);
+  expect(view.getByText("120%")).toBeTruthy();
+  push(120);
+  await act(async () => {
+    await Promise.resolve();
+    fireEvent.click(view.getByRole("button", { name: "Mute" }));
+    fireEvent.change(view.getByRole("slider"), { target: { value: "40" } });
+  });
+  push(120, false, { ...DEFAULT_SETTINGS.sound, muted: true });
+  expect(view.getByRole("slider")).toHaveProperty("value", "40");
+  expect(view.getByRole("button", { name: "Mute" })).toBeTruthy();
+  push(120, false, { ...DEFAULT_SETTINGS.sound, volume: 0.4 });
+  push(120, false, { ...DEFAULT_SETTINGS.sound, volume: 0.8, muted: true });
+  expect(view.getByRole("slider")).toHaveProperty("value", "80");
+  expect(view.getByRole("button", { name: "Unmute" })).toBeTruthy();
 });

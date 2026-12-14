@@ -12,12 +12,39 @@ import { VolumeControl } from "../sound/volume-control";
 import { useWheelNotch } from "../wheel-notch";
 import { createAudioSink } from "../sound/web-audio";
 
+type PendingControl<T> = { value: T; recovering: boolean };
 type FooterSource = SettingsReader & Partial<Pick<SettingsSource, "save" | "editSound">>;
 export function SidebarControls({ source }: { source: FooterSource | undefined }) {
   const { report, clear } = useBackgroundErrors();
-  const { data, setData, getData, refetch } = useBoardSettings(source);
+  // An acknowledgement can precede the ordered push. Keep each edited control
+  // overlaid independently, including across a failed recovery subscription.
+  const [waiting, setWaiting] = useState<{
+    interfaceScale?: PendingControl<number>;
+    volume?: PendingControl<number>;
+    muted?: PendingControl<boolean>;
+  }>({});
+  const { data, setData, getData, refetch } = useBoardSettings(source, (current) => {
+    setWaiting((previous) => {
+      const next = { ...previous };
+      if (next.interfaceScale?.recovering || next.interfaceScale?.value === current.interfaceScale)
+        delete next.interfaceScale;
+      if (next.volume?.recovering || next.volume?.value === current.sound.volume)
+        delete next.volume;
+      if (next.muted?.recovering || next.muted?.value === current.sound.muted) delete next.muted;
+      return next;
+    });
+  });
   const [draft, setDraft] = useState<SettingsPatch>({});
-  const settings = { interfaceScale: 100, sound: DEFAULT_SOUND, ...data?.settings, ...draft };
+  const audio = data?.settings.sound ?? DEFAULT_SOUND;
+  const settings = {
+    interfaceScale:
+      draft.interfaceScale ?? waiting.interfaceScale?.value ?? data?.settings.interfaceScale ?? 100,
+    sound: draft.sound ?? {
+      ...audio,
+      volume: waiting.volume?.value ?? audio.volume,
+      muted: waiting.muted?.value ?? audio.muted,
+    },
+  };
   const soundEditsRef = useRef<SoundEdit>({});
   const pendingRef = useRef<SettingsPatch>(undefined);
   const inFlightRef = useRef<SettingsPatch>(undefined);
@@ -47,7 +74,10 @@ export function SidebarControls({ source }: { source: FooterSource | undefined }
     if (patch.sound)
       soundEditsRef.current = {
         ...soundEditsRef.current,
-        ...changedSound(settings.sound, patch.sound),
+        ...changedSound(
+          pendingRef.current?.sound ?? inFlightRef.current?.sound ?? settings.sound,
+          patch.sound,
+        ),
       };
     pendingRef.current = { ...pendingRef.current, ...patch };
     showSettings();
@@ -65,6 +95,20 @@ export function SidebarControls({ source }: { source: FooterSource | undefined }
         const result = await write();
         if (before === getData()) setData(result);
       };
+      const track = (recovering: boolean) => {
+        if (!source.views) return;
+        const { interfaceScale } = next;
+        const { volume, muted } = sound;
+        setWaiting((previous) => ({
+          ...previous,
+          ...(interfaceScale === undefined
+            ? {}
+            : { interfaceScale: { value: interfaceScale, recovering } }),
+          ...(volume === undefined ? {} : { volume: { value: volume, recovering } }),
+          ...(muted === undefined ? {} : { muted: { value: muted, recovering } }),
+        }));
+      };
+      track(false);
       let failed = false;
       try {
         const { editSound, save: write } = source;
@@ -77,6 +121,7 @@ export function SidebarControls({ source }: { source: FooterSource | undefined }
       } catch {
         report("footer-preferences", "Unable to save preferences.");
         // Keep the last visible value if the authoritative refresh also fails.
+        track(true);
         const result = await refetch();
         failed = result?.isError === true;
       }

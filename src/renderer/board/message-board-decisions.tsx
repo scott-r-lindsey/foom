@@ -1,3 +1,4 @@
+import { useBackgroundErrors } from "../error-presentation";
 import { useBoardRead } from "../data/view-hooks";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type {
@@ -58,6 +59,11 @@ export function useDecisionCounts(
     query ? () => query({ watch: [] }) : undefined,
     subscribe,
   );
+  const { report, clear } = useBackgroundErrors();
+  useEffect(() => {
+    if (counts.isError) report("decision-counts", "Unable to load decision counts.");
+    else if (counts.isSuccess) clear("decision-counts");
+  }, [counts.isError, counts.isSuccess, report, clear]);
   return counts.data ?? emptyDecisions;
 }
 
@@ -345,13 +351,14 @@ export function DecisionsDialog({
   }, []);
   const decisions = api.decisions;
   const watch = session.questions.map(({ post, index }) => ({ post, index }));
-  const { query: watched } = useBoardRead(
+  const { query: watched, refresh } = useBoardRead(
     decisions,
     "questions",
     { watch },
     decisions ? () => decisions({ watch }) : undefined,
     subscribe,
   );
+  const stale = watched.isError || watched.isFetching;
   const rows = watched.data
     ? session.questions.map(
         (seed): BoardDecision =>
@@ -377,7 +384,7 @@ export function DecisionsDialog({
     setStep(next);
   };
   const submit = async () => {
-    if (!api.answer || busy || !answers.length || oversized) return;
+    if (!api.answer || busy || stale || !answers.length || oversized) return;
     const fingerprint = JSON.stringify(answers);
     const key =
       pendingRef.current?.fingerprint === fingerprint
@@ -492,6 +499,14 @@ export function DecisionsDialog({
               )}
             </>
           )}
+          {watched.isError && (
+            <p role="alert">
+              Decisions may be out of date. Refresh before submitting.{" "}
+              <button type="button" disabled={watched.isFetching} onClick={refresh}>
+                Retry
+              </button>
+            </p>
+          )}
           {error && <p role="alert">{error}</p>}
         </div>
         <footer>
@@ -533,7 +548,7 @@ export function DecisionsDialog({
             <button
               type="button"
               className="decision-primary"
-              disabled={busy || !answers.length || oversized}
+              disabled={busy || stale || !answers.length || oversized}
               onClick={() => {
                 void submit();
               }}
