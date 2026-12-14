@@ -1868,7 +1868,7 @@ test("releasing an exited session discards evidence before an unselected host re
 
 test("shared paste capability inserts once and ignores responses after the view switches", async () => {
   const container = document.createElement("div");
-  const update = vi.fn();
+  const update = vi.fn<(view: ShellView) => void>();
   const controller = createShell(container, update, false, undefined, false);
   await controller.open("one");
   mock.pasteTerminal.mockResolvedValue({ kind: "text", text: "[pasted image '/tmp/image.png'] " });
@@ -1882,8 +1882,8 @@ test("shared paste capability inserts once and ignores responses after the view 
   expect(mock.paste).not.toHaveBeenCalled();
   mock.pasteTerminal.mockRejectedValueOnce(new Error("private"));
   await controller.paste();
-  expect(update).toHaveBeenLastCalledWith(
-    expect.objectContaining({ pasteResult: "Unable to paste clipboard contents." }),
+  expect(update.mock.lastCall?.[0].pasteResult?.message).toBe(
+    "Unable to paste clipboard contents.",
   );
   const delayed = Promise.withResolvers<unknown>();
   mock.pasteTerminal.mockReturnValueOnce(delayed.promise);
@@ -2102,4 +2102,52 @@ test("OSC 52 renderer bounds and validates writes, ignores queries and revokes o
   controller.dispose();
   handle?.("c;aGk=");
   expect(write).toHaveBeenCalledTimes(2);
+});
+
+test("paste notices expire from the latest result and clear on input, dismissal or detach", async () => {
+  const container = document.createElement("div");
+  const update = vi.fn<(view: ShellView) => void>();
+  const notice = () => update.mock.lastCall?.[0].pasteResult;
+  const controller = createShell(container, update, false, undefined, false);
+  await controller.open("one");
+  vi.useFakeTimers();
+  try {
+    mock.pasteTerminal.mockResolvedValue({ kind: "unsupported" });
+    await controller.paste();
+    expect(notice()?.message).toBe("Image paste is not supported for this session.");
+    vi.advanceTimersByTime(3000);
+    mock.pasteTerminal.mockResolvedValueOnce({ kind: "failed" });
+    await controller.paste();
+    vi.advanceTimersByTime(3999);
+    expect(notice()?.message).toBe("Unable to paste clipboard contents.");
+    vi.advanceTimersByTime(1);
+    expect(notice()).toBeUndefined();
+
+    mock.pasteTerminal.mockResolvedValueOnce({ kind: "cancelled" });
+    await controller.paste();
+    expect(notice()?.message).toBe("Unable to paste clipboard contents.");
+    notice()?.dismiss();
+    expect(notice()).toBeUndefined();
+
+    await controller.paste();
+    expect(notice()).toBeDefined();
+    container.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift" }));
+    expect(notice()).toBeUndefined();
+    await controller.paste();
+    expect(notice()).toBeDefined();
+    mock.onInput.mock.calls[0]?.[0]("a");
+    expect(notice()).toBeUndefined();
+    expect(mock.input).toHaveBeenCalledWith("one", "a");
+
+    await controller.paste();
+    mock.pasteTerminal.mockResolvedValueOnce({ kind: "text", text: "ok" });
+    await controller.paste();
+    expect(notice()).toBeUndefined();
+    await controller.paste();
+    await controller.hide();
+    expect(notice()).toBeUndefined();
+  } finally {
+    controller.dispose();
+    vi.useRealTimers();
+  }
 });

@@ -771,7 +771,20 @@
   border: 1px solid var(--line);
   border-radius: 4px;
 }
-.tile-paste-result {
+.tile-shell > .tile-paste-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 4px 12px;
+  overflow-wrap: anywhere;
+}
+.tile-paste-result button {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.board-terminal > .tile-paste-result {
   position: absolute;
   bottom: 12px;
   left: 12px;

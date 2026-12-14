@@ -1,6 +1,6 @@
 export interface ShellView {
   status: string;
-  pasteResult?: string | undefined;
+  pasteResult?: { message: string; dismiss: () => void } | undefined;
   cols?: number;
   rows?: number;
   state: "quiet_ok" | "done" | "failed";

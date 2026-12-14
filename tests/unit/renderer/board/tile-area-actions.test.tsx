@@ -831,3 +831,19 @@ test("unavailable exited tile menus label local metadata removal as Forget", () 
   fireEvent.click(view.getByRole("menuitem", { name: "Forget…" }));
   expect(action).toHaveBeenCalledWith("close");
 });
+
+test("paste status offers dismissal without taking terminal focus", async () => {
+  const dismiss = vi.fn();
+  const { screen, click } = setup({
+    pasteResult: { message: "Unable to paste clipboard contents.", dismiss },
+  });
+  click(0);
+  await act(async () => {});
+  expect(screen.getByText("Unable to paste clipboard contents.").getAttribute("role")).toBe(
+    "status",
+  );
+  const button = screen.getByRole("button", { name: "Dismiss paste notice" });
+  expect(fireEvent.mouseDown(button)).toBe(false);
+  fireEvent.click(button);
+  expect(dismiss).toHaveBeenCalledOnce();
+});

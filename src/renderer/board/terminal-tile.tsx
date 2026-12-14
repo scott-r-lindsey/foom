@@ -135,8 +135,20 @@ function TerminalView({
       </span>
       <div className="tile-terminal" ref={mount} />
       {status.pasteResult && (
-        <div className="tile-paste-result" role="status">
-          {status.pasteResult}
+        <div className="tile-paste-result">
+          <span role="status">{status.pasteResult.message}</span>
+          <button
+            type="button"
+            aria-label="Dismiss paste notice"
+            onMouseDown={(event) => {
+              event.preventDefault();
+            }}
+            onClick={status.pasteResult.dismiss}
+          >
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+              <path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" strokeWidth="1.5" />
+            </svg>
+          </button>
         </div>
       )}
       {row && startup?.pending === false && (opened !== session || !status.firstFrame) && (
