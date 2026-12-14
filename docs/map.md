@@ -49,7 +49,9 @@ The #1163 amendment allows the renderer root and board to import
 `data/view-hooks.ts` for startup, launcher and sidebar subscriptions. Both
 need the shared cache directly. Routing those reads through Preflight would
 couple board lifetime to setup and introduce a reciprocal dependency.
-Data still imports no renderer areas and exposes no private modules.
+The shared root helper exemption excludes imports from renderer data back
+into the startup files `app.tsx` and `renderer.tsx`. Data still imports no
+other renderer areas and exposes no private modules.
 
 Preflight consumes the board, sound, terminal and UI APIs. The board consumes
 the sound and terminal APIs. Shared renderer modules at the root provide the

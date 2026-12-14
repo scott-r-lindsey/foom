@@ -376,13 +376,22 @@ export const areaBoundaries = {
     }
     function checkTarget(node, target, typeOnly) {
       const to = areaOwner(target);
-      if (!to || to.process !== from.process || to.area === "(root)" || from.area === to.area)
-        return;
+      if (!to || to.process !== from.process || from.area === to.area) return;
       const data = {
         from: `${from.process}/${from.area}`,
         to: `${to.process}/${to.area}`,
         file: relative(sourceRoot, target).split(sep).join("/"),
       };
+      if (to.area === "(root)") {
+        // The renderer shares root helpers, but startup composes the data layer.
+        if (
+          from.process === "renderer" &&
+          from.area === "data" &&
+          (data.file === "renderer/app.tsx" || data.file === "renderer/renderer.tsx")
+        )
+          context.report({ node, messageId: "wiring", data });
+        return;
+      }
       if (!Object.hasOwn(areas, to.area)) {
         context.report({ node, messageId: "unknown", data });
         return;

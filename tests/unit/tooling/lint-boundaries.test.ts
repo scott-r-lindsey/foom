@@ -90,6 +90,8 @@ afterAll(() => {
 const aliasFile = resolve(aliasDirectory, "config/example.ts");
 
 const areaValid: [string, string][] = [
+  ["renderer/data/view-hooks.ts", 'import type { SettingsReader } from "../settings-source.d";'],
+  ["renderer/data/view-hooks.ts", 'import { restoreBoardFocus } from "../focus-restore";'],
   ["renderer/example.tsx", 'import { useSettingsView } from "./data/view-hooks";'],
   ["renderer/board/example.tsx", 'import { useAgentsView } from "../data/view-hooks";'],
   ["main/data-import/example.ts", 'import "../data/view-changes";'],
@@ -132,6 +134,10 @@ const areaValid: [string, string][] = [
   ["main/workspace/example.ts", 'import { profile } from "../profile";'],
 ];
 const areaInvalid: [string, string, string][] = [
+  ["renderer/data/view-hooks.ts", 'import "../app";', "wiring"],
+  ["renderer/data/view-hooks.ts", 'import "../renderer";', "wiring"],
+  ["renderer/data/view-hooks.ts", 'export * from "../app.js";', "wiring"],
+  ["renderer/data/view-hooks.ts", 'import("../renderer.tsx");', "wiring"],
   ["main/agents/example.ts", 'import "../terminals/remote-bootstrap";', "entry"],
   ["main/agents/agents.ts", 'import "../terminals/terminal-ipc";', "stale"],
   [
