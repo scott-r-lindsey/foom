@@ -1,3 +1,4 @@
+import type { LocalEndpoints, LocalPolicy, Invocation } from "./local-endpoints";
 import type { HostResponse, HostRequest } from "../shared/terminal-host";
 import { isLocalSessionId } from "../shared/terminal-host-local";
 import { randomUUID } from "node:crypto";
@@ -17,9 +18,11 @@ type Session = {
   launch: Launch;
   cwd: string;
   code?: number;
+  binding?: { revoke: () => void; cleanup: () => void };
   view?: { token: string; pending: number; limit: number };
 };
 type Client = {
+  policy?: LocalPolicy;
   event?: (event: HostResponse) => void;
   exit: (exit: Exit) => void;
   // Synchronously enqueue into a bounded transport. Refusal invalidates the view.
@@ -61,6 +64,7 @@ export class LocalSessions {
       const session = this.sessions.get(id);
       if (!session) return;
       session.code = code;
+      this.release(session);
       if (this.owner) this.owner.client.exit({ ...session.launch, code });
       else if (this.deadline !== undefined) this.reap(session, code, this.deadline);
     },
@@ -80,7 +84,31 @@ export class LocalSessions {
   private closing = false;
   private drained = false;
 
-  constructor(private readonly onIdle: () => void) {}
+  private readonly pendingCleanup = new Set<() => void>();
+  constructor(
+    private readonly onIdle: () => void,
+    private readonly endpoints?: LocalEndpoints,
+  ) {}
+
+  private release(session: Session) {
+    const binding = session.binding;
+    if (!binding) return;
+    delete session.binding;
+    binding.revoke();
+    this.pendingCleanup.add(binding.cleanup);
+    this.retryCleanup();
+  }
+
+  private retryCleanup() {
+    for (const cleanup of this.pendingCleanup) {
+      try {
+        cleanup();
+        this.pendingCleanup.delete(cleanup);
+      } catch {
+        /* Preserve ownership for shutdown retry without interrupting exit delivery. */
+      }
+    }
+  }
 
   private reap({ launch }: Session, code: number, deadline: number) {
     this.manager.kill(launch.id);
@@ -161,7 +189,12 @@ export class LocalSessions {
   private async shutdown(replyBeforeExit = false) {
     this.closing = true;
     clearTimeout(this.timer);
+    this.endpoints?.replace();
     await this.manager.shutdown();
+    for (const session of this.sessions.values()) this.release(session);
+    this.retryCleanup();
+    if (this.pendingCleanup.size) throw new Error("Launch cleanup failed");
+    this.endpoints?.close();
     this.sessions.clear();
     this.exits.clear();
     // Keep admission closed while the desktop writes its shutdown acknowledgement.
@@ -200,6 +233,7 @@ export class LocalSessions {
     if (this.owner) for (const session of this.sessions.values()) this.detach(session);
     const owner = { client };
     this.owner = owner;
+    this.endpoints?.replace(client.policy);
     const current = () => {
       if (this.owner !== owner || this.closing) throw new Error("Stale app connection");
     };
@@ -214,6 +248,7 @@ export class LocalSessions {
     return {
       disconnect: () => {
         if (this.owner !== owner) return;
+        this.endpoints?.replace();
         if (!this.closing) {
           this.disconnect();
           return;
@@ -241,6 +276,23 @@ export class LocalSessions {
         else this.manager.create(spec, id);
         this.sessions.set(id, { launch, cwd: spec.cwd });
         return { ...launch };
+      },
+      // Trusted host adapter only. Never return these credentials on the management wire.
+      bindInvocation: (launch: Launch, invocation: Invocation) => {
+        const session = get(launch);
+        if (
+          !this.endpoints ||
+          session.code !== undefined ||
+          session.binding ||
+          this.pendingCleanup.size
+        )
+          throw new Error("Invocation unavailable");
+        const { directory, env, revoke, cleanup } = this.endpoints.bind(session.launch, invocation);
+        session.binding = { revoke, cleanup };
+        return { directory, env };
+      },
+      revokeInvocation: (launch: Launch) => {
+        get(launch).binding?.revoke();
       },
       directory: (launch: Launch) => get(launch).cwd,
       screen: (launch: Launch) => this.manager.screen(get(launch).launch.id),
@@ -320,6 +372,7 @@ export class LocalSessions {
         } catch (error) {
           if (this.owner) {
             this.closing = false;
+            this.endpoints?.replace(this.owner.client.policy);
             this.schedule();
           } else this.expire();
           throw error;

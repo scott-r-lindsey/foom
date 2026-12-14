@@ -710,3 +710,9 @@ The Unix launcher isolates inherited descriptors before executing the SEA.
 Only a fresh disposable fixture keeps the child handle and lock through
 app exit, native shutdown and removal of its staged resources.
 A stalled view can lose its queue while the headless parser continues.
+
+The optional [invocation endpoint owner](../contracts/local-sessions.md#invocation-endpoints-862-phase-b-slice-1)
+binds credentials and private files to a live LocalSessions generation.
+App replacement cancels the previous policy lease while the host keeps the
+listener, hook mapping and MCP session until revocation or exit. This internal
+adapter has no desktop or management-wire entry point yet.
