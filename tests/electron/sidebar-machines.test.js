@@ -18,6 +18,22 @@ const {
   assertAccessible,
 } = require("./harness.js");
 
+async function hoverRepositoryCommand(page, name) {
+  const command = page.getByRole("menuitem", { name, exact: true });
+  await command.hover();
+  const menu = page.getByRole("menu", { name, exact: true });
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  const item = await command.boundingBox();
+  const flyout = await menu.boundingBox();
+  const gap = flyout.x > item.x ? flyout.x - item.x - item.width : item.x - flyout.x - flyout.width;
+  assert.ok(Math.abs(gap) <= 5, `${name} submenu is ${gap}px from its command`);
+  // Cross the neighboring row on the diagonal to the second host.
+  const host = menu.getByRole("menuitem", { name: "Builder", exact: true });
+  const target = await host.boundingBox();
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 });
+  await expect(host).toBeVisible();
+}
+
 async function holdSidebarInventory(app) {
   // Keep Git and host inventory pending while registrations reach both boards.
   await app.evaluate(({ ipcMain }) => {
@@ -905,7 +921,7 @@ wait();`,
   ).toHaveCount(2);
   await capture("loose-sessions");
   await page.getByRole("button", { name: "Actions for shell-fixture", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New worktree", exact: true }).hover();
+  await hoverRepositoryCommand(page, "New worktree");
   await expect(page.getByRole("menuitem", { name: "localhost", exact: true })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Builder", exact: true })).toBeVisible();
   await capture("machine-choice");
@@ -915,7 +931,7 @@ wait();`,
   await branch.fill("prepare-host");
   await capture("remote-worktree-field");
   await branch.press("Escape");
-  await page.getByRole("menuitem", { name: "New agent", exact: true }).hover();
+  await hoverRepositoryCommand(page, "New agent");
   await capture("agent-machine-choice");
   await page.getByRole("menuitem", { name: "Builder", exact: true }).hover();
   await expect(page.getByRole("menuitem", { name: "Claude Code", exact: true })).toBeVisible();

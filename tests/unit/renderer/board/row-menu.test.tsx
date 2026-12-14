@@ -27,7 +27,15 @@ test.each([
     <RowMenu
       anchor={document.createElement("button")}
       close={run}
-      actions={[{ label: "Move", run, submenuAtRow: true, submenu: [{ label: "Lovelace", run }] }]}
+      actions={[
+        {
+          label: "Move",
+          run,
+          submenuAtRow: true,
+          submenuOnHover: false,
+          submenu: [{ label: "Lovelace", run }],
+        },
+      ]}
       panel={{ title: "Tile", kind: "Tile", mark: "1", facts: () => <dl />, pinned: true }}
     />,
   );

@@ -35,7 +35,7 @@ type MenuActions = readonly (RowAction | null)[];
 /** A submenu's link to the menu that opened it. */
 interface Nested {
   parent: HTMLElement;
-  atRow: boolean;
+  rowGap: number | undefined;
   inline: boolean;
   loading: boolean;
   /** Move focus into the submenu when it opens; hovering opens it without focus. */
@@ -47,14 +47,15 @@ interface Nested {
 }
 
 const submenuGap = 10;
+const hoverRowGap = 4;
 const viewportMargin = 8;
 const minSubmenuWidth = 120;
-function sideSpace({ left, right }: DOMRect) {
+function sideSpace({ left, right }: DOMRect, gap = submenuGap) {
   return {
     left,
     right,
-    leftSpace: left - submenuGap - viewportMargin,
-    rightSpace: window.innerWidth - right - submenuGap - viewportMargin,
+    leftSpace: left - gap - viewportMargin,
+    rightSpace: window.innerWidth - right - gap - viewportMargin,
   };
 }
 
@@ -134,20 +135,25 @@ export function RowMenu({
   const isNested = Boolean(nested);
   const inline = Boolean(nested?.inline);
   const parent = nested?.parent;
-  const atRow = nested?.atRow;
+  const rowGap = nested?.rowGap;
   const loading = !inline && nested?.loading;
   const stepperId = useId();
   const focusOnOpen = nested ? nested.focus : !panel || panel.pinned;
   const [sub, setSub] = useState<{
     index: number;
     parent: HTMLElement;
-    atRow: boolean;
+    rowGap: number | undefined;
     anchor: HTMLButtonElement;
     focus: boolean;
     inline: boolean;
     request?: { load: () => Promise<MenuActions> };
     loaded?: MenuActions;
   }>();
+  const hoverTimerRef = useRef<number | undefined>(undefined);
+  const cancelHover = useCallback(() => {
+    window.clearTimeout(hoverTimerRef.current);
+  }, []);
+  useEffect(() => cancelHover, [cancelHover, sub]);
   const drillTrigger = sub?.inline ? sub.anchor : undefined;
   const clickSub = sub && actions[sub.index]?.submenuOnHover === false ? sub : undefined;
   const clickTrigger = clickSub?.anchor;
@@ -218,7 +224,8 @@ export function RowMenu({
       const button = anchor.getBoundingClientRect();
       if (parent) {
         const { left, right, leftSpace, rightSpace } = sideSpace(
-          atRow ? button : parent.getBoundingClientRect(),
+          rowGap === undefined ? parent.getBoundingClientRect() : button,
+          rowGap,
         );
         const fits = Math.max(leftSpace, rightSpace) >= minSubmenuWidth;
         menu.style.visibility = fits ? "" : "hidden";
@@ -227,9 +234,10 @@ export function RowMenu({
         const opensRight = menu.offsetWidth <= rightSpace || rightSpace >= leftSpace;
         const width = opensRight ? rightSpace : leftSpace;
         menu.style.setProperty("--submenu-max-width", `${String(width)}px`);
+        const gap = rowGap ?? submenuGap;
         const actualWidth = menu.getBoundingClientRect().width;
-        menu.style.left = `${String(opensRight ? right + submenuGap : left - actualWidth - submenuGap)}px`;
-        const top = atRow ? button.top : button.top - 7;
+        menu.style.left = `${String(opensRight ? right + gap : left - actualWidth - gap)}px`;
+        const top = rowGap === undefined ? button.top - 7 : button.top;
         menu.style.top = `${String(Math.max(8, Math.min(top, window.innerHeight - menu.offsetHeight - 8)))}px`;
         return;
       }
@@ -287,7 +295,7 @@ export function RowMenu({
       parent?.removeEventListener("scroll", position, true);
       window.removeEventListener("resize", resize);
     };
-  }, [anchor, placement, isPanel, point, keepOnResize, parent, atRow, inline, bottomAligned]);
+  }, [anchor, placement, isPanel, point, keepOnResize, parent, rowGap, inline, bottomAligned]);
   useLayoutEffect(() => {
     // Pinning changes focus policy, not placement. Pointer pinning leaves focus
     // to the pressed launcher so it cannot scroll away before mouse-up.
@@ -411,7 +419,15 @@ export function RowMenu({
     const atRow = Boolean(
       actions[index]?.submenuAtRow && column && body && column.offsetWidth < body.clientWidth,
     );
-    const { leftSpace, rightSpace } = sideSpace((atRow ? item : parent).getBoundingClientRect());
+    const rowGap = atRow
+      ? actions[index]?.submenuOnHover === false
+        ? submenuGap
+        : hoverRowGap
+      : undefined;
+    const { leftSpace, rightSpace } = sideSpace(
+      (atRow ? item : parent).getBoundingClientRect(),
+      rowGap,
+    );
     const inline = Math.max(leftSpace, rightSpace) < minSubmenuWidth;
     // Swapping the body on hover would put a different row under the pointer
     // before the click arrives. Drill in only on activation.
@@ -424,7 +440,7 @@ export function RowMenu({
         : {
             index,
             parent,
-            atRow,
+            rowGap,
             anchor: item,
             focus,
             inline,
@@ -451,7 +467,7 @@ export function RowMenu({
       {...(onAction ? { onAction } : {})}
       nested={{
         parent: sub.parent,
-        atRow: sub.atRow,
+        rowGap: sub.rowGap,
         inline: sub.inline,
         loading: typeof submenu === "function" && !sub.loaded,
         focus: sub.focus,
@@ -617,12 +633,22 @@ export function RowMenu({
                 disabled={action.disabled}
                 style={{ "--item": index } as CSSProperties}
                 data-armed={(selected === index && Boolean(confirmation.arm)) || undefined}
-                onPointerLeave={confirmation.cancel}
+                onPointerLeave={() => {
+                  cancelHover();
+                  confirmation.cancel();
+                }}
                 onBlur={confirmation.cancel}
                 onPointerEnter={(event) => {
                   if (clickSub || action.submenuOnHover === false) return;
-                  if (action.submenu) openSub(index, event.currentTarget, false, action.submenu);
-                  else if (!action.disabled) setSub(undefined);
+                  const item = event.currentTarget;
+                  const hover = () => {
+                    if (action.submenu) openSub(index, item, false, action.submenu);
+                    else if (!action.disabled) setSub(undefined);
+                  };
+                  // Give the pointer time to cross neighboring rows on its way to a flyout.
+                  if (sub && sub.index !== index && (panel || nested))
+                    hoverTimerRef.current = window.setTimeout(hover, 250);
+                  else hover();
                 }}
                 onClick={(event) => {
                   if (action.submenu) {

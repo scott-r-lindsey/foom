@@ -317,3 +317,81 @@ test("single-machine home panel launches installed enabled agents and groups loc
   expect(view.queryByRole("menuitem", { name: "New Claude Code" })).toBeNull();
   expect(view.getByRole("menuitem", { name: "New shell" })).toBeTruthy();
 });
+
+test.each([
+  { label: "New worktree", x: 310, left: 549 },
+  { label: "New agent", x: 750, left: 506 },
+])("$label anchors to its command and survives crossing a sibling", async ({ label, x, left }) => {
+  const { Board } = await import("../../../../src/renderer/board/board-view");
+  const { setup } = await import("./sidebar-view-fixtures");
+  localStorage.clear();
+  Element.prototype.scrollIntoView = vi.fn();
+  const view = setup();
+  view.source.getMachines = () => [
+    {
+      host: null,
+      name: "localhost",
+      available: true,
+      agents: [{ id: "claude", name: "Claude Code" }],
+    },
+    { host: "worker", name: "worker", available: true, agents: [] },
+  ];
+  view.rerender(<Board source={view.source} />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  fireEvent.click(view.getByRole("button", { name: "Actions for Foom" }));
+  const item = view.getByRole("menuitem", { name: label });
+  const neighbor = view.getByRole("menuitem", {
+    name: label === "New agent" ? "New worktree" : "New agent",
+  });
+  const column = view.getByRole("menu", { name: "Commands" });
+  const body = column.parentElement;
+  if (!body) throw new Error("Missing panel body");
+  vi.useFakeTimers();
+  try {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(1024);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(240);
+    vi.spyOn(body, "clientWidth", "get").mockReturnValue(700);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this === item ? new DOMRect(x, 120, 235, 34) : new DOMRect(0, 0, 240, 100);
+    });
+    fireEvent.pointerEnter(item);
+    const menu = view.getByRole("menu", { name: label });
+    expect(menu.style.left).toBe(String(left) + "px");
+    expect(menu.style.top).toBe("120px");
+    fireEvent.pointerLeave(item);
+    fireEvent.pointerEnter(neighbor);
+    fireEvent.pointerLeave(neighbor);
+    fireEvent.pointerEnter(menu);
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(view.getByRole("menu", { name: label })).toBe(menu);
+    item.focus();
+    fireEvent.keyDown(item, { key: "ArrowRight" });
+    const host = view.getByRole("menuitem", { name: "localhost" });
+    expect(document.activeElement).toBe(host);
+    if (label === "New agent") {
+      fireEvent.keyDown(host, { key: "ArrowRight" });
+      const agent = view.getByRole("menuitem", { name: "Claude Code" });
+      expect(document.activeElement).toBe(agent);
+      fireEvent.keyDown(agent, { key: "ArrowLeft" });
+      expect(document.activeElement).toBe(host);
+    }
+    fireEvent.keyDown(host, { key: "Escape" });
+    expect(document.activeElement).toBe(item);
+    expect(view.queryByRole("menu", { name: label })).toBeNull();
+    fireEvent.pointerEnter(item);
+    fireEvent.pointerEnter(neighbor);
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(neighbor.getAttribute("aria-expanded")).toBe("true");
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+});
