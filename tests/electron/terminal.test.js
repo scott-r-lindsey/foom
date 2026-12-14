@@ -2787,7 +2787,59 @@ test("local host detached SEA holds ownership and recovers only after crash", {
   };
   const start = () => localHost(enrollment, artifact);
   const socket = enrollment.socket;
+  // Darwin spawns a helper before exec. Only a complete expansion of $$
+  // proves the shell is running, even if the PTY echoes or splits the input.
+  async function shellPid(client, launch) {
+    const token = await client.attach(launch);
+    await client.input(launch, "echo FIXTURE_READY_$$_END\n");
+    let output = "";
+    let pid;
+    await expect
+      .poll(async () => {
+        const data = await client.read(launch, token);
+        if (data) await client.acknowledge(launch, token, data.length);
+        output += data;
+        pid = /FIXTURE_READY_(\d+)_END/u.exec(output)?.[1];
+        return pid;
+      })
+      .toBeDefined();
+    await client.detach(launch, token);
+    return Number(pid);
+  }
+  function exited(pid) {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+      return true;
+    }
+  }
+  const { lstatSync } = require("node:fs");
+  const removed = (file) => !lstatSync(file, { throwIfNoEntry: false });
   let host;
+  let stopped;
+  let liveShell;
+  let failure;
+  async function terminate() {
+    if (host.pid === stopped) process.kill(host.pid, "SIGCONT");
+    process.kill(host.pid, "SIGTERM");
+    // Keep a live PTY for native drain. The runner launched the SEA, so
+    // Electron's descendant audit cannot prove that either process exited.
+    await expect
+      .poll(() => ({
+        hostExited: exited(host.pid),
+        shellExited: liveShell === undefined || exited(liveShell),
+        socketRemoved: removed(socket),
+        discoveryRemoved: removed(path.join(root, "local-host", "discovery")),
+      }))
+      .toEqual({
+        hostExited: true,
+        shellExited: true,
+        socketRemoved: true,
+        discoveryRemoved: true,
+      });
+  }
   try {
     const launches = await Promise.allSettled([start(), start()]);
     host = launches.find((item) => item.status === "fulfilled")?.value;
@@ -2831,21 +2883,25 @@ test("local host detached SEA holds ownership and recovers only after crash", {
       await identity.close();
     }
     process.kill(host.pid, "SIGSTOP");
+    stopped = host.pid;
+    await expect
+      .poll(() =>
+        require("node:child_process")
+          .execFileSync("/bin/ps", ["-p", String(stopped), "-o", "stat="], {
+            encoding: "utf8",
+            env: { LC_ALL: "C" },
+          })
+          .trim(),
+      )
+      .toMatch(/^T/u);
     await assert.rejects(start(), /Local host unavailable/);
     assert.equal((await lstat(socket)).ino, before.ino);
     const old = host;
     process.kill(old.pid, "SIGKILL");
     host = undefined;
-    await expect
-      .poll(() => {
-        try {
-          process.kill(old.pid, 0);
-          return false;
-        } catch {
-          return true;
-        }
-      })
-      .toBe(true);
+    await expect.poll(() => exited(old.pid)).toBe(true);
+    stopped = undefined;
+    assert.equal((await lstat(socket)).ino, before.ino);
     host = await start();
     assert.notEqual(host.epoch, old.epoch);
     const launch = await app.evaluate(
@@ -2877,7 +2933,9 @@ test("local host detached SEA holds ownership and recovers only after crash", {
     const client = await manageLocalSessions(enrollment, host.epoch, new Set());
     try {
       assert.deepEqual(await client.list(), [launch]);
+      const firstShell = await shellPid(client, launch);
       assert.equal(await client.stop(launch), true);
+      assert.ok(exited(firstShell), "Stop must reap the first shell");
       assert.equal(await client.stop(launch), false);
       await client.close(launch);
       assert.deepEqual(await client.list(), []);
@@ -2885,22 +2943,23 @@ test("local host detached SEA holds ownership and recovers only after crash", {
       assert.notEqual(replacement.generation, launch.generation);
       await assert.rejects(client.stop(launch), /unavailable/);
       assert.deepEqual(await client.list(), [replacement]);
+      liveShell = await shellPid(client, replacement);
+      assert.ok(!exited(liveShell), "replacement must be live at host shutdown");
     } finally {
       client.disconnect();
     }
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    if (host) {
-      process.kill(host.pid, "SIGCONT");
-      process.kill(host.pid, "SIGTERM");
-      await expect
-        .poll(async () =>
-          lstat(socket).then(
-            () => false,
-            (error) => error.code === "ENOENT",
-          ),
-        )
-        .toBe(true);
-    }
+    if (host)
+      await terminate().catch((error) => {
+        if (failure)
+          throw new AggregateError([failure, error], "Local host exercise and teardown failed", {
+            cause: error,
+          });
+        throw error;
+      });
   }
 });
 
