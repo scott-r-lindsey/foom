@@ -931,6 +931,9 @@ wait();`,
   await branch.fill("prepare-host");
   await capture("remote-worktree-field");
   await branch.press("Escape");
+  // Switch vertically first. Moving into Builder must reach the agent list.
+  await page.getByRole("menuitem", { name: "New worktree", exact: true }).hover();
+  await expect(page.getByRole("menu", { name: "New worktree", exact: true })).toBeVisible();
   await hoverRepositoryCommand(page, "New agent");
   await capture("agent-machine-choice");
   await page.getByRole("menuitem", { name: "Builder", exact: true }).hover();

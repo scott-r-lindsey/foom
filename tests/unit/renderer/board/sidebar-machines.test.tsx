@@ -356,26 +356,38 @@ test.each([
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
       this: HTMLElement,
     ) {
-      return this === item ? new DOMRect(x, 120, 235, 34) : new DOMRect(0, 0, 240, 100);
+      return this === item ? new DOMRect(x, 120, 235, 34) : new DOMRect(left, 120, 240, 100);
     });
     fireEvent.pointerEnter(item);
     const menu = view.getByRole("menu", { name: label });
     expect(menu.style.left).toBe(String(left) + "px");
     expect(menu.style.top).toBe("120px");
-    fireEvent.pointerLeave(item);
-    fireEvent.pointerEnter(neighbor);
+    const direction = left > x ? 1 : -1;
+    const cross = (sibling: HTMLElement) => {
+      fireEvent.pointerMove(item, { clientX: x + 110, clientY: 150 });
+      fireEvent.pointerLeave(item);
+      fireEvent.pointerEnter(sibling, { clientX: x + 110 + direction * 20, clientY: 156 });
+      expect(item.getAttribute("aria-expanded")).toBe("true");
+    };
+    const advance = () => {
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+    };
+    cross(neighbor);
     fireEvent.pointerLeave(neighbor);
     fireEvent.pointerEnter(menu);
-    act(() => {
-      vi.advanceTimersByTime(300);
-    });
+    advance();
     expect(view.getByRole("menu", { name: label })).toBe(menu);
     item.focus();
     fireEvent.keyDown(item, { key: "ArrowRight" });
     const host = view.getByRole("menuitem", { name: "localhost" });
     expect(document.activeElement).toBe(host);
     if (label === "New agent") {
+      cross(neighbor);
       fireEvent.keyDown(host, { key: "ArrowRight" });
+      advance();
+      expect(view.getByRole("menu", { name: label })).toBe(menu);
       const agent = view.getByRole("menuitem", { name: "Claude Code" });
       expect(document.activeElement).toBe(agent);
       fireEvent.keyDown(agent, { key: "ArrowLeft" });
@@ -385,13 +397,67 @@ test.each([
     expect(document.activeElement).toBe(item);
     expect(view.queryByRole("menu", { name: label })).toBeNull();
     fireEvent.pointerEnter(item);
-    fireEvent.pointerEnter(neighbor);
-    act(() => {
-      vi.advanceTimersByTime(300);
-    });
+    cross(neighbor);
+    advance();
     expect(neighbor.getAttribute("aria-expanded")).toBe("true");
+
+    // A vertical change followed immediately by horizontal travel must
+    // reach the newly selected host list, even before the grace period.
+    fireEvent.pointerMove(neighbor, { clientX: x + 110, clientY: 100 });
+    fireEvent.pointerLeave(neighbor);
+    fireEvent.pointerEnter(item, { clientX: x + 110, clientY: 130 });
+    const switched = view.getByRole("menu", { name: label });
+    fireEvent.pointerLeave(item);
+    fireEvent.pointerEnter(switched, { clientX: left + 120, clientY: 130 });
+    advance();
+    expect(item.getAttribute("aria-expanded")).toBe("true");
+
+    const ordinary = view.getByRole("menuitem", { name: "Pin to top" });
+    cross(ordinary);
+    fireEvent.pointerLeave(ordinary);
+    fireEvent.pointerEnter(body);
+    advance();
+    expect(view.queryByRole("menu", { name: label })).toBeNull();
   } finally {
     vi.useRealTimers();
     vi.restoreAllMocks();
   }
+});
+
+test("moving vertically between hosts with identical agents launches on the new host", async () => {
+  const { Board } = await import("../../../../src/renderer/board/board-view");
+  const { setup } = await import("./sidebar-view-fixtures");
+  localStorage.clear();
+  Element.prototype.scrollIntoView = vi.fn();
+  const view = setup();
+  const agents = [{ id: "claude", name: "Claude Code" }];
+  view.source.getMachines = () => [
+    { host: null, name: "localhost", available: true, agents },
+    { host: "worker", name: "worker", available: true, agents },
+  ];
+  view.rerender(<Board source={view.source} />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  fireEvent.click(view.getByRole("button", { name: "Actions for Foom" }));
+  fireEvent.pointerEnter(view.getByRole("menuitem", { name: "New agent" }));
+  const local = view.getByRole("menuitem", { name: "localhost" });
+  const worker = view.getByRole("menuitem", { name: "worker" });
+  fireEvent.pointerEnter(local);
+  expect(view.getByRole("menu", { name: "localhost" })).toBeTruthy();
+  fireEvent.pointerMove(local, { clientX: 650, clientY: 130 });
+  fireEvent.pointerLeave(local);
+  fireEvent.pointerEnter(worker, { clientX: 650, clientY: 165 });
+  fireEvent.pointerLeave(worker);
+  const agent = view.getByRole("menuitem", { name: "Claude Code" });
+  fireEvent.pointerEnter(agent, { clientX: 810, clientY: 165 });
+  fireEvent.click(agent);
+  await waitFor(() => {
+    expect(view.command).toHaveBeenCalledWith({
+      kind: "repository-launch",
+      repository: "/foom",
+      host: "worker",
+      run: "claude",
+    });
+  });
 });
