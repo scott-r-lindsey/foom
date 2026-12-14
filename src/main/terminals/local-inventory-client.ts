@@ -1,6 +1,8 @@
 import { constants, hkdfSync } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { connect, type TLSSocket } from "node:tls";
 import {
+  localChunkUnits,
   managementBytes,
   managementTimeout,
   localFrame,
@@ -60,7 +62,7 @@ function checkHello(bytes: Buffer, blocked: ReadonlySet<string>, manage: boolean
   if (
     blocked.has(build) ||
     !capabilities.includes("inventory") ||
-    (manage && !capabilities.includes("management"))
+    (manage && (!capabilities.includes("management") || !capabilities.includes("views")))
   )
     throw new IncompatibleHost("Local host requires an update. Restart it.");
 }
@@ -245,6 +247,7 @@ function client(socket: TLSSocket, epoch: string) {
     throw new Error("Local management unavailable");
   }
   let sequence = 0;
+  let nextRequest = 0;
   let pending: ((chunk: Buffer) => void) | undefined;
   const abort = () => {
     socket.destroy();
@@ -261,7 +264,15 @@ function client(socket: TLSSocket, epoch: string) {
     sequence++;
     const timer = setTimeout(abort, managementTimeout);
     try {
+      // Pace all operations together. Reject concurrent calls and unsolicited
+      // bytes even while waiting for the next send slot.
+      const wait = Math.ceil(nextRequest - performance.now());
+      if (wait > 0) {
+        pending = abort;
+        await delay(wait);
+      }
       const value = await new Promise<unknown>((resolve, reject) => {
+        if (socket.destroyed) unavailable();
         const closed = () => {
           reject(new Error("Closed"));
         };
@@ -288,6 +299,7 @@ function client(socket: TLSSocket, epoch: string) {
         };
         socket.write(body);
       });
+      nextRequest = performance.now() + 20;
       if (value !== null) return validate(value);
     } catch {
       abort();
@@ -313,6 +325,22 @@ function client(socket: TLSSocket, epoch: string) {
         if (!uuid(generation) || !isLocalSessionId(id)) unavailable();
         return { epoch, id, generation };
       }),
+    input: async (launch: Launch, data: string) =>
+      request(["input", ...target(launch), data], success),
+    attach: async (launch: Launch) =>
+      request(["attach", ...target(launch)], (value) => {
+        if (!uuid(value)) unavailable();
+        return value;
+      }),
+    read: async (launch: Launch, token: string) =>
+      request(["read", ...target(launch), token], (value) => {
+        if (typeof value !== "string" || value.length > localChunkUnits) unavailable();
+        return value;
+      }),
+    acknowledge: async (launch: Launch, token: string, count: number) =>
+      request(["ack", ...target(launch), token, count], success),
+    detach: async (launch: Launch, token: string) =>
+      request(["detach", ...target(launch), token], success),
     resize: async (launch: Launch, cols: number, rows: number) =>
       request(["resize", ...target(launch), cols, rows], success),
     stop: async (launch: Launch) =>

@@ -693,4 +693,8 @@ The detached fixture also exposes [bounded management](../contracts/local-sessio
 on a separate authenticated lease. Only the current client can create a fixed
 fixture shell, list sessions, resize, stop or close an exited terminal. Main
 validates every reply. The SEA drains owned processes before releasing its
-lock on fixture shutdown. No view or input traffic crosses this channel yet.
+lock on fixture shutdown. The same lease carries
+[bounded input and view streams](../contracts/local-sessions.md#detached-view-fixture).
+Main paces all lease requests, including replay and live reads and their
+per-view ACKs. Input credit renews with the host admission window.
+A stalled view can lose its queue while the headless parser continues.

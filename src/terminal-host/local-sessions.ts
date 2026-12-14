@@ -197,7 +197,9 @@ export class LocalSessions {
         return { ...launch };
       },
       write: (launch: Launch, data: string) => {
-        this.manager.write(get(launch).launch.id, data);
+        const session = get(launch);
+        if (session.code !== undefined) throw new Error("Exited terminal");
+        this.manager.write(session.launch.id, data);
       },
       stop: (launch: Launch) => this.manager.stop(get(launch).launch.id),
       resize: (launch: Launch, cols: number, rows: number) => {

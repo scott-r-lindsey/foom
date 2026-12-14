@@ -2,6 +2,7 @@ import type { TLSSocket } from "node:tls";
 import {
   isLocalSessionId,
   localEpoch,
+  localChunkUnits,
   localFrame,
   managementBytes,
   managementTimeout,
@@ -9,50 +10,137 @@ import {
 } from "../shared/terminal-host-local";
 import type { LocalSessions } from "./local-sessions";
 
-type App = ReturnType<LocalSessions["connect"]>;
-
 function dimension(value: unknown, max: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 2 && value <= max;
 }
 
-async function execute(app: App, epoch: string, frame: unknown[]) {
-  const [, op, id, generation, cols, rows] = frame;
-  if (op === "list" && frame.length === 2) return app.inventory();
-  if (!isLocalSessionId(id)) return null;
-  if (frame.length === 6 && dimension(cols, 500) && dimension(rows, 300)) {
-    if (op === "create" && generation === null) {
-      // No client-selected executable, environment or startup files in the fixture.
-      return app.create(id, {
-        command: "/bin/sh",
-        args: ["-i"],
-        cwd: "/",
-        replaceEnvironment: true,
-        env: { PATH: "", HOME: "/" },
-        cols,
-        rows,
-      }).generation;
-    }
-    if (op === "resize" && localEpoch(generation)) {
-      app.resize({ epoch, id, generation }, cols, rows);
+type View = { id: string; token: string; chunks: string[]; outstanding: number };
+
+const inputBytesPerWindow = 16 * 1024;
+type Budget = { input: number; attaching: number; stopping: Set<string> };
+
+function transport(host: Pick<LocalSessions, "connect" | "epoch">, budget: Budget) {
+  const views = new Map<string, View>();
+  const app = host.connect({
+    exit: () => {}, // Exit status remains available through list.
+    dropped: ({ generation }) => {
+      views.delete(generation);
+    },
+    output: ({ id, generation }, token, data) => {
+      if (!data) return true;
+      const view: View = views.get(generation) ?? { id, token, chunks: [], outstanding: 0 };
+      if (view.chunks.length >= 1024) return false;
+      view.chunks.push(data);
+      views.set(generation, view);
       return true;
+    },
+  });
+  const epoch = host.epoch;
+  async function execute(frame: unknown[]) {
+    const [, op, id, generation, arg, last] = frame;
+    if (op === "list" && frame.length === 2) return app.inventory();
+    if (!isLocalSessionId(id)) return null;
+    if (frame.length === 6 && dimension(arg, 500) && dimension(last, 300)) {
+      if (op === "create" && generation === null) {
+        // No client-selected executable, environment or startup files in the fixture.
+        return app.create(id, {
+          command: "/bin/sh",
+          args: ["-i"],
+          cwd: "/",
+          replaceEnvironment: true,
+          env: { PATH: "", HOME: "/" },
+          cols: arg,
+          rows: last,
+        }).generation;
+      }
+      if (op === "resize" && localEpoch(generation)) {
+        app.resize({ epoch, id, generation }, arg, last);
+        return true;
+      }
     }
-  }
-  if (frame.length === 4 && localEpoch(generation)) {
-    const launch = { epoch, id, generation };
-    if (op === "stop") return app.stop(launch);
-    if (op === "close") {
-      app.close(launch);
-      return true;
+    if (localEpoch(generation)) {
+      const launch = { epoch, id, generation };
+      const view = views.get(generation);
+      if (
+        op === "input" &&
+        frame.length === 5 &&
+        typeof arg === "string" &&
+        arg &&
+        !/[\ud800-\udfff]/u.test(arg)
+      ) {
+        const size = Buffer.byteLength(arg);
+        if (size > 512 || size > budget.input) return null;
+        app.write(launch, arg);
+        budget.input -= size;
+        return true;
+      }
+      if (frame.length === 5 || frame.length === 6) {
+        if (!view || view.id !== id || view.token !== arg) return null;
+        if (op === "ack" && frame.length === 6 && view.outstanding && last === view.outstanding) {
+          app.acknowledge(launch, view.token, view.outstanding);
+          view.outstanding = 0;
+          return true;
+        }
+        if (op === "detach" && frame.length === 5) {
+          app.detach(launch);
+          views.delete(generation);
+          return true;
+        }
+        if (op === "read" && frame.length === 5 && !view.outstanding) {
+          const next = view.chunks[0];
+          if (!next) return "";
+          const data = next.slice(0, localChunkUnits);
+          if (data.length === next.length) view.chunks.shift();
+          else view.chunks[0] = next.slice(data.length);
+          view.outstanding = data.length;
+          return data;
+        }
+        return null;
+      }
+      if (frame.length !== 4) return null;
+      if (op === "attach" && (view || views.size < 4)) {
+        if ((view && view.id !== id) || budget.attaching >= 8) return null;
+        views.delete(generation);
+        budget.attaching++;
+        try {
+          await app.attach(launch);
+          return views.get(generation)?.token ?? null;
+        } finally {
+          budget.attaching--;
+        }
+      }
+      if (op === "stop") {
+        if (budget.stopping.has(generation) || budget.stopping.size >= 8) return null;
+        budget.stopping.add(generation);
+        try {
+          return await app.stop(launch);
+        } finally {
+          budget.stopping.delete(generation);
+        }
+      }
+      if (op === "close") {
+        app.close(launch);
+        views.delete(generation);
+        return true;
+      }
     }
+    return null;
   }
-  return null;
+
+  return {
+    execute,
+    disconnect: () => {
+      views.clear();
+      app.disconnect();
+    },
+  };
 }
 
-// One lease, one outstanding operation. Replacing a client cannot replenish
-// the host's budget or pile up pending native stops.
+// Replacing a lease must not wait for the old socket's response or
+// replenish host-wide admission, input or native operation budgets.
 export function management(host: Pick<LocalSessions, "connect" | "epoch">) {
+  const budget: Budget = { input: inputBytesPerWindow, attaching: 0, stopping: new Set() };
   let current: TLSSocket | undefined;
-  let busy = false;
   let start = performance.now();
   let count = 0;
   function admit() {
@@ -60,18 +148,18 @@ export function management(host: Pick<LocalSessions, "connect" | "epoch">) {
     if (now - start >= 1000) {
       start = now;
       count = 0;
+      budget.input = inputBytesPerWindow;
     }
     return ++count <= 64;
   }
   function open(socket: TLSSocket) {
-    // Management clients observe exits via list and have no stream consumer.
-    const discard = () => false;
-    const app = host.connect({ exit: discard, output: discard, dropped: discard });
+    const app = transport(host, budget);
     current?.destroy();
     current = socket;
     const buffer = Buffer.alloc(managementBytes);
     let used = 0;
     let sequence = 0;
+    let busy = false;
     let deadline: NodeJS.Timeout | undefined;
     const abort = () => {
       socket.destroy();
@@ -103,7 +191,8 @@ export function management(host: Pick<LocalSessions, "connect" | "epoch">) {
       }
       used = 0;
       busy = true;
-      void execute(app, host.epoch, frame)
+      void app
+        .execute(frame)
         .catch(() => null)
         .then((result) => {
           busy = false;
