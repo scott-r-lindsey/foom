@@ -148,8 +148,7 @@ function BoardContents({
     source.windows?.moves,
   );
   const { report: reportBackground, clear: clearBackground } = useBackgroundErrors();
-  const [prune, setPrune] =
-    useState<Extract<SidebarCommand, { kind: "remove-worktree" | "prune-worktree" }>>();
+  const [prune, setPrune] = useState<Extract<SidebarCommand, { kind: "prune-worktree" }>>();
   const actionOriginRef = useRef<Element | null>(null);
   const [actionMessage, setActionMessage] = useState("");
   const setRemoveError = useCallback((message: SetStateAction<string>) => {
@@ -753,7 +752,11 @@ function BoardContents({
         if (value.kind === "resume-id") throw error;
         setRemoveError(errorMessage(error, commandFailures[value.kind]));
         if (value.kind === "remove-worktree" && applicationErrorCode(error) === "worktree-prunable")
-          setPrune(value);
+          setPrune({
+            kind: "prune-worktree",
+            repository: value.repository,
+            worktree: value.worktree,
+          });
       });
   };
   useBoardCommands({
@@ -894,7 +897,7 @@ function BoardContents({
               ? {
                   label: "Prune",
                   run: () => {
-                    void command({ ...prune, kind: "prune-worktree" });
+                    void command(prune);
                   },
                 }
               : undefined

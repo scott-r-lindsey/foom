@@ -139,7 +139,10 @@ the existing folder-removal action and is unavailable while a session runs there
 The item immediately reads **Checking worktree…** until main requests a decision.
 For a clean checkout, only main can arm **Click again to remove**. After main
 accepts that click, the row shows **Removing…** even if the panel closes.
-Errors use the board notice. Dirty checkouts retain the trusted review dialog.
+Dirty and remote checkouts close the panel for trusted review. The row shows
+**Removing…** only after approval. Cancelling a review never starts progress,
+and a previous attempt finishing its refresh cannot clear a newer operation.
+Errors use the board notice.
 
 The sidebar footer holds a compact −/value/+ zoom stepper, an always-visible
 master volume slider with a speaker mute button, and the **Foom config** gear

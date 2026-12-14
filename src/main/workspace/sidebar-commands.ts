@@ -900,12 +900,19 @@ export async function sidebarCommand(
   if (!tree) throw new Error("Worktree was removed. Choose another checkout.");
   if (tree.path === command.repository)
     throw new Error("Worktree is missing or is the main checkout");
-  await this.cleanup.removeIdleTree(command.repository, tree.path, (branch, changes) =>
-    confirm(
-      changes
-        ? { kind: "dirty-worktree", title: `Remove ${branch}?`, branch, path: tree.path, changes }
-        : { kind: "remove" },
-    ),
+  await this.cleanup.removeIdleTree(
+    command.repository,
+    tree.path,
+    async (branch, changes) => {
+      const accepted = await confirm(
+        changes
+          ? { kind: "dirty-worktree", title: `Remove ${branch}?`, branch, path: tree.path, changes }
+          : { kind: "remove" },
+      );
+      if (accepted) confirm.onRemoval?.("accepted");
+      return accepted;
+    },
+    confirm.onRemoval,
   );
   this.refresh();
 }

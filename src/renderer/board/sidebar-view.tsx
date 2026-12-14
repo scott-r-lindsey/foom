@@ -25,7 +25,7 @@ import { useSidebar } from "./use-sidebar";
 export { launcherActions } from "./use-sidebar";
 export function Sidebar(props: SidebarProps) {
   // Keep accepted removals visible even when the panel closes.
-  const [removing, setRemoving] = useState<readonly string[]>([]);
+  const [removing, setRemoving] = useState<ReadonlyMap<string, string>>(() => new Map());
   const {
     source,
     width,
@@ -42,6 +42,25 @@ export function Sidebar(props: SidebarProps) {
     footerActions,
     pickPreview,
   } = props;
+  const remove = async (wid: string, target: { repository: string; worktree: string }) => {
+    // This subscription outlives the panel while a trusted dialog is open.
+    const attempt = crypto.randomUUID();
+    const off = source.confirmations?.onRemovalAccepted?.((accepted) => {
+      if (accepted === attempt) setRemoving((current) => new Map(current).set(wid, attempt));
+    });
+    try {
+      await command({ kind: "remove-worktree", ...target, ...(off ? { attempt } : {}) });
+    } finally {
+      off?.();
+      setRemoving((current) => {
+        // A previous command may still be refreshing inventory after cancellation.
+        if (current.get(wid) !== attempt) return current;
+        const next = new Map(current);
+        next.delete(wid);
+        return next;
+      });
+    }
+  };
   const {
     filter,
     setFilter,
@@ -564,7 +583,7 @@ export function Sidebar(props: SidebarProps) {
                             previews: worktreePreviews,
                           } = section;
                           const wid = worktreeKey(worktree.path);
-                          const inProgress = removing.includes(wid);
+                          const inProgress = removing.has(wid);
                           const cleanupItem = cleanup?.items.find(
                             (item) =>
                               item.path === worktree.path &&
@@ -672,9 +691,6 @@ export function Sidebar(props: SidebarProps) {
                                                   ? "Removing…"
                                                   : "Delete worktree…",
                                                 checkingLabel: "Checking worktree…",
-                                                onAccepted: () => {
-                                                  setRemoving((current) => [...current, wid]);
-                                                },
                                                 disabled:
                                                   inProgress ||
                                                   rows.some(
@@ -685,16 +701,7 @@ export function Sidebar(props: SidebarProps) {
                                                       !session.exited,
                                                   ),
                                                 glyph: "trash" as const,
-                                                run: () => {
-                                                  return command({
-                                                    kind: "remove-worktree",
-                                                    ...target,
-                                                  }).finally(() => {
-                                                    setRemoving((current) =>
-                                                      current.filter((id) => id !== wid),
-                                                    );
-                                                  });
-                                                },
+                                                run: () => remove(wid, target),
                                               },
                                             ]
                                           : []),

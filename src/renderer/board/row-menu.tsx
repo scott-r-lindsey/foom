@@ -11,7 +11,6 @@ import type { CSSProperties, ReactNode, RefCallback, RefObject } from "react";
 export interface RowAction {
   label: string;
   checkingLabel?: string;
-  onAccepted?: () => void;
   disabled?: boolean;
   /** Launches without a sharing warning dismiss before dispatching work. */
   dismissBeforeRun?: boolean;
@@ -731,7 +730,7 @@ export function RowMenu({
                     return;
                   }
                   setSelected(index);
-                  void confirmation.run(action.run, dismiss, action.onAccepted);
+                  void confirmation.run(action.run, dismiss);
                 }}
               >
                 {panel && !action.badge && <CommandGlyph name={action.glyph} />}

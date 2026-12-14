@@ -1278,11 +1278,42 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
     await settings.screenshot({ path: path.resolve(`test-results/941-hosts-${theme}.png`) });
   }
   await closeSettingsScreen(settings);
-  const deleting = restored.evaluate(
-    ({ repository, worktree }) =>
-      window.desktop.sidebarCommand({ kind: "remove-worktree", repository, worktree }),
-    { repository: repo, worktree: recovered.path },
-  );
+  await restarted.evaluate(({ app }) => {
+    const load = process
+      .getBuiltinModule("node:module")
+      .createRequire(app.getAppPath() + "/package.json");
+    const { Hosts } = load("./build/main/setup/hosts.js");
+    const worktree = Hosts.prototype.worktree;
+    const gate = Promise.withResolvers();
+    globalThis.releaseRemoteRemoval = () => gate.resolve();
+    Hosts.prototype.worktree = async function (host, repository, action) {
+      if (action.operation === "remove-worktree") {
+        globalThis.remoteRemovalStarted = true;
+        await gate.promise;
+      }
+      return worktree.call(this, host, repository, action);
+    };
+  });
+  const actions = restored.getByRole("button", {
+    name: "Actions for unused-after-restart",
+    exact: true,
+  });
+  const progress = restored.locator(".cleanup-tag", { hasText: "Removing…" });
+  const requestRemoval = async () => {
+    await actions.click();
+    await restored.getByRole("menuitem", { name: "Delete worktree…" }).click();
+  };
+  await requestRemoval();
+  const cancelled = await confirmationPage(restarted);
+  await expect(
+    cancelled.getByRole("heading", { name: "Remove worktree?", exact: true }),
+  ).toBeVisible();
+  await expect(actions).toHaveAttribute("aria-expanded", "false");
+  await expect(progress).toHaveCount(0);
+  await cancelled.keyboard.press("Escape");
+  await expect(restored.locator(".board-confirmation-scrim")).toHaveCount(0);
+  await expect(progress).toHaveCount(0);
+  await requestRemoval();
   const review = await confirmationPage(restarted);
   await expect(
     review.getByRole("heading", { name: "Remove worktree?", exact: true }),
@@ -1292,7 +1323,12 @@ if (${JSON.stringify(Boolean(reviewLoop))}) {
     review.getByRole("alertdialog", { name: "Remove worktree?", exact: true }),
   ).toBeVisible();
   await review.getByRole("button", { name: "Remove worktree", exact: true }).click();
-  await deleting;
+  await expect.poll(() => restarted.evaluate(() => globalThis.remoteRemovalStarted)).toBe(true);
+  await expect(progress).toBeVisible();
+  assert.deepEqual(listedWorktrees(), beforeRemoval);
+  await restarted.evaluate(() => globalThis.releaseRemoteRemoval());
+  await expect(actions).toHaveCount(0);
+  await expect(progress).toHaveCount(0);
   assert.deepEqual(
     listedWorktrees(),
     beforeRemoval.filter((entry) => entry !== removedWorktree),

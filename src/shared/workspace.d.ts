@@ -277,7 +277,7 @@ export type SidebarCommand =
   | { kind: "copy-handoff-summary"; id: string; seq: number }
   | { kind: "copy-worktree-path"; repository: string; worktree: string }
   | { kind: "launch"; repository: string; worktree: string; run: AgentId }
-  | { kind: "remove-worktree"; repository: string; worktree: string }
+  | { kind: "remove-worktree"; repository: string; worktree: string; attempt?: string }
   | { kind: "cleanup-worktree"; repository: string; worktree: string }
   | { kind: "prune-worktree"; repository: string; worktree: string }
   | {

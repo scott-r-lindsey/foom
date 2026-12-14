@@ -60,6 +60,7 @@ export interface CleanupOwnerDependencies {
     autoApprove?: () => Promise<boolean>,
     approvedSnapshot?: ApprovedCleanupSnapshot,
     parentHold?: CheckoutHold,
+    onRemoteRemoval?: ConfirmWorkspace["onRemoval"],
   ) => Promise<boolean>;
   terminals: () => readonly WorkspaceTerminal[];
   running: (id: string) => boolean;
@@ -445,6 +446,7 @@ export class CleanupOwner {
     repository: string,
     worktree: string,
     confirm: (branch: string, changes: string) => Promise<boolean>,
+    onRemoteRemoval?: ConfirmWorkspace["onRemoval"],
   ): Promise<boolean> {
     this.requireIdleWorktree(worktree);
     return this.deps.withWorktreeRemoval(
@@ -457,6 +459,11 @@ export class CleanupOwner {
       () => {
         this.requireIdleWorktree(worktree);
       },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      onRemoteRemoval,
     );
   }
 
