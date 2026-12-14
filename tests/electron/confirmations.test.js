@@ -1018,35 +1018,18 @@ test("trusted quit dialog isolates answers, passes axe in every theme and surviv
     BrowserWindow.getAllWindows().map((window) => window.webContents.getOSProcessId()),
   );
   assert.equal(new Set(processes).size, 2, "Confirmation must use a separate renderer process");
-  for (const colorMode of [
-    "eclipse-light",
-    "eclipse-dark",
-    "high-contrast",
-    "deep-field",
-    "moonlight",
-    "graphite",
-    "midnight-indigo",
-    "machinist",
-    "risograph",
-    "sumi",
-    "greenbar",
-    "contour",
-    "vectorscope",
-    "bathysphere",
-    "night-market",
-    "clear-margin",
-    "overture",
-    "herbarium",
-    "twill",
-    "lido",
-    "plinth",
-    "counterpoise",
-    "nightjar",
-  ]) {
+  const { interfaceThemes } = require("../../build/shared/interface-themes.js");
+  for (const [colorMode, theme] of Object.entries(interfaceThemes)) {
     await evaluateSettings(
       board,
       (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
       colorMode,
+    );
+    // Artwork decoding keeps the previous theme active after saveSetup resolves.
+    // A late theme refresh would replace the long-location fixture with the real inventory.
+    await board.waitForFunction(
+      (bg) => document.documentElement.style.getPropertyValue("--bg") === bg,
+      theme.colors.bg,
     );
     await app.evaluate(({ app }) => app.quit());
     await expect(dialog.getByRole("alertdialog")).toBeVisible();
@@ -1142,6 +1125,7 @@ test("trusted quit dialog isolates answers, passes axe in every theme and surviv
       };
     });
     const layoutRequest = await dialog.evaluate(() => window.dialogLayoutRequest);
+    assert.equal(layoutRequest.theme.name, theme.name);
     await app.evaluate(({ BrowserWindow }, request) => {
       BrowserWindow.getAllWindows()
         .find((window) => window.webContents.getURL() === "app://confirmation/confirmation.html")
@@ -1149,18 +1133,20 @@ test("trusted quit dialog isolates answers, passes axe in every theme and surviv
     }, layoutRequest);
     await expect(dialog.locator(".sub").first()).toHaveText("x".repeat(60));
     assert.equal(
-      await dialog.locator(".why").evaluateAll((labels) =>
-        labels.every((label) => {
-          const style = getComputedStyle(label);
-          return (
-            style.whiteSpace === "nowrap" &&
-            label.scrollWidth <= label.clientWidth &&
-            label.getBoundingClientRect().height <= 19
-          );
-        }),
+      await dialog.locator(".why").evaluateAll(
+        (labels) =>
+          labels.length === 2 &&
+          labels.every((label) => {
+            const style = getComputedStyle(label);
+            return (
+              style.whiteSpace === "nowrap" &&
+              label.scrollWidth <= label.clientWidth &&
+              label.getBoundingClientRect().height <= 19
+            );
+          }),
       ),
       true,
-      "State labels remain on one line beside long locations",
+      `State labels remain on one line beside long locations in ${theme.name}`,
     );
     const { AxeBuilder } = require("@axe-core/playwright");
     const scan = await new AxeBuilder({ page: dialog }).setLegacyMode().analyze();
