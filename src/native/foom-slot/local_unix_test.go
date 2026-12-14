@@ -39,7 +39,7 @@ func TestLifetimeLock(t *testing.T) {
 // Run the test executable as the SEA and check the identity of inherited
 // files, since startup itself may already have reused a descriptor number.
 func init() {
-	if len(os.Args) != 2 || os.Args[1] != "--local-fixture" {
+	if len(os.Args) != 2 || (os.Args[1] != "--local-fixture" && os.Args[1] != "--local") {
 		return
 	}
 	bootstrap, err := os.NewFile(3, "bootstrap").Stat()
@@ -68,13 +68,15 @@ func TestLocalExec(t *testing.T) {
 	if err := os.Symlink(os.Args[0], path); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(os.Args[0], "--exec-local", path)
-	cmd.ExtraFiles = make([]*os.File, 78)
-	for _, i := range []int{0, 1, 2, 77} {
-		cmd.ExtraFiles[i] = file
-	}
-	if err := cmd.Run(); err != nil {
-		t.Fatal(err)
+	for _, mode := range []string{"--exec-local", "--exec-desktop"} {
+		cmd := exec.Command(os.Args[0], mode, path)
+		cmd.ExtraFiles = make([]*os.File, 78)
+		for _, i := range []int{0, 1, 2, 77} {
+			cmd.ExtraFiles[i] = file
+		}
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if execLocal("foom-host") == nil {
 		t.Fatal("relative executable")

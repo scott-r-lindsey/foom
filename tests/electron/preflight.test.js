@@ -629,7 +629,12 @@ test("first run goes from no agents to go, launches by keyboard, and can be repl
     "wakeOrchestrator",
     "worktreeLocation",
   ]);
-  const effective = (await page.evaluate(() => window.desktop.setupState())).settings;
+  // Availability depends on the current profile and keychain. It is projected
+  // by main and must stay out of the exact persisted key set above.
+  const { localHostAvailable, ...effective } = (
+    await page.evaluate(() => window.desktop.setupState())
+  ).settings;
+  assert.equal(typeof localHostAvailable, "boolean");
   assert.deepEqual(effective, {
     checkForUpdates: true,
     forges: { github: true, gitlab: true },
@@ -708,6 +713,9 @@ test("first run goes from no agents to go, launches by keyboard, and can be repl
   await expect(page.locator(".board-home")).toBeVisible();
   await expect(shellRow).toBeFocused();
   const general = await openSettingsScreen(page, "general");
+  const persistent = general.getByRole("checkbox", { name: /persistent local host/ });
+  await expect(persistent).toBeEnabled({ enabled: localHostAvailable });
+  await expect(persistent).not.toBeChecked();
   await general.getByRole("radio", { name: /Put them next to/ }).check();
   await closeSettingsScreen(general);
   await expect

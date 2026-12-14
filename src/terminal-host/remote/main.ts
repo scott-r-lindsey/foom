@@ -28,10 +28,9 @@ guardStandardOutput(process.stdout, process.stderr, () => {
 declare const LOCAL_FIXTURE: boolean;
 export async function runHost(argv: readonly string[] = process.argv): Promise<void> {
   if (
-    typeof LOCAL_FIXTURE !== "undefined" &&
-    LOCAL_FIXTURE &&
     argv.length === 3 &&
-    argv[2] === "--local-fixture"
+    (argv[2] === "--local" ||
+      (typeof LOCAL_FIXTURE !== "undefined" && LOCAL_FIXTURE && argv[2] === "--local-fixture"))
   ) {
     process.umask(0o077);
     const startup = setTimeout(() => process.exit(1), 5000);
@@ -41,12 +40,13 @@ export async function runHost(argv: readonly string[] = process.argv): Promise<v
       process.execPath,
       new Socket({ fd: 3, allowHalfOpen: true }),
       4,
+      ...(argv[2] === "--local" ? [true] : []),
     ).catch(() => process.exit(1));
     clearTimeout(startup);
     process.on("SIGTERM", terminate);
     process.on("SIGINT", terminate);
     // Retain the fixture lifetime limit, including after a lost app.
-    setTimeout(terminate, 60_000);
+    if (argv[2] === "--local-fixture") setTimeout(terminate, 60_000);
     await idle;
     try {
       close();

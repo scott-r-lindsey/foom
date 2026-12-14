@@ -551,3 +551,22 @@ test("unrelated Settings apply never resets a native factor or rescales the wind
   expect(mock.window.webContents.setZoomFactor).not.toHaveBeenCalled();
   expect(mock.window.setBounds).not.toHaveBeenCalled();
 });
+
+test("workspace uses the committed opt-in and live host availability for each new shell", async () => {
+  await start();
+  const options = mock.terminals.initializeShells.mock.calls[0]?.[0];
+  if (!options) throw new Error("Missing host initialization");
+  expect(options.enabled()).toBe(false);
+  options.available(true);
+  expect(mock.settingsStore.setLocalHostAvailable).toHaveBeenCalledWith(true);
+  const settings = {
+    ...mock.settingsStore.get(),
+    persistentShells: true,
+    localHostAvailable: true,
+  };
+  vi.spyOn(mock.settingsStore, "get").mockReturnValue(settings);
+  expect(options.enabled()).toBe(true);
+  settings.localHostAvailable = false;
+  expect(options.enabled()).toBe(false);
+  expect(mock.terminals.resumeShells).toHaveBeenCalledOnce();
+});

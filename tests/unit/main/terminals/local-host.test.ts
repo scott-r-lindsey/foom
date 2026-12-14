@@ -22,7 +22,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Duplex, duplexPair } from "node:stream";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { localHost, withDisposableLocalHost } from "../../../../src/main/terminals/local-host";
+import {
+  localHost,
+  probeLocalHost,
+  withDisposableLocalHost,
+} from "../../../../src/main/terminals/local-host";
+import { gzipSync } from "node:zlib";
+import { manageLocalSessions } from "../../../../src/main/terminals/local-inventory-client";
 import { stageLocalHost } from "../../../../src/main/terminals/local-resources";
 import { bootstrapKey, localDaemon } from "../../../../src/terminal-host/local-daemon";
 
@@ -70,10 +76,11 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
         ) => {
           expect(path).toMatch(/console\/foom-slot$/u);
           const executable = join(root, artifact.sha256, "foom-host");
-          expect(args).toEqual(["--exec-local", executable]);
+          const desktop = args[0] === "--exec-desktop";
+          expect(args).toEqual([desktop ? "--exec-desktop" : "--exec-local", executable]);
           expect(opts).toMatchObject({ env: {}, cwd: "/", detached: true });
           const [main, host] = duplexPair({ allowHalfOpen: true });
-          void localDaemon(executable, host, opts.stdio[4]).then(
+          void localDaemon(executable, host, opts.stdio[4], desktop).then(
             (started) => {
               daemon = started;
             },
@@ -110,6 +117,38 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
     await rm(root, { recursive: true, force: true });
   });
 
+  test("a lost main before the first desktop lease cannot strand the host", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await localHost({ ...key, socket }, () =>
+        Promise.resolve({ ...artifact, compressed: gzipSync(bytes) }),
+      );
+      const idle = vi.fn();
+      const waiting = daemon?.idle.then(idle);
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(idle).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await waiting;
+      expect(idle).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  test("desktop verifies compressed bytes once and reconnects before consulting the catalog", async () => {
+    await expect(
+      stageLocalHost(root, { ...artifact, compressed: gzipSync(randomBytes(8)) }),
+    ).rejects.toThrow();
+    const load = vi.fn(() => Promise.resolve({ ...artifact, compressed: gzipSync(bytes) }));
+    const enrollment = { ...key, socket };
+    const host = await localHost(enrollment, load);
+    expect(await localHost(enrollment, load)).toEqual(host);
+    expect(load).toHaveBeenCalledOnce();
+    const lease = await manageLocalSessions(enrollment, host.epoch, new Set(), true);
+    expect(await lease.list()).toEqual([]);
+    await lease.drain();
+    lease.disconnect();
+    await daemon?.idle;
+  });
   test("disposable scopes drain before cleanup even on failure and refuse existing resources", async () => {
     const run = vi.fn(async () => {
       expect((await lstat(socket)).isSocket()).toBe(true);
@@ -244,6 +283,30 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
     await expect(lstat(discovery)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  test.each([true, false])(
+    "probe removes only verified stale entries under lock, socket present %s",
+    async (present) => {
+      expect(await probeLocalHost(socket)).toBeUndefined();
+      const first = await start();
+      expect(await probeLocalHost(socket)).toBe(first.epoch);
+      const saved = join(root, "saved");
+      const record = join(root, "record");
+      if (present) await link(socket, saved);
+      await link(discovery, record);
+      daemon?.close();
+      daemon = undefined;
+      if (present) await rename(saved, socket);
+      await rename(record, discovery);
+      await unlink(artifact.path);
+      mocks.lock.mockReturnValueOnce({ status: 1 });
+      await expect(probeLocalHost(socket)).rejects.toThrow("unavailable");
+      expect((await lstat(discovery)).isFile()).toBe(true);
+      expect(await probeLocalHost(socket)).toBeUndefined();
+      for (const path of [socket, discovery])
+        await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(mocks.spawn).toHaveBeenCalledOnce();
+    },
+  );
   test("recovers the identical refused socket only after acquiring ownership", async () => {
     const first = await start();
     // Keep directory entries alive across close using hard links.

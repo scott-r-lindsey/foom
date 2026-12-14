@@ -264,3 +264,13 @@ test("inventory probes neither replace the app nor renew an expired absence", as
   await vi.advanceTimersByTimeAsync(60000);
   expect(idle).toHaveBeenCalledOnce();
 });
+
+test("desktop shutdown rejects takeover until the reply is flushed and the lease closes", async () => {
+  const app = host.connect(client);
+  app.create("shell", spec);
+  await app.shutdown(true);
+  expect(() => host.connect(client)).toThrow("unavailable");
+  expect(idle).not.toHaveBeenCalled();
+  app.disconnect();
+  expect(idle).toHaveBeenCalledOnce();
+});

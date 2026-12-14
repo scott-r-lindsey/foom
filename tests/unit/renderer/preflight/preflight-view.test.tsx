@@ -1434,3 +1434,21 @@ test("Settings saves a permission edit through the source and displays the saved
     expect(selector).toHaveProperty("value", "workspace");
   });
 });
+
+test.each([true, false])(
+  "General exposes persistent shells only when the profile is eligible (%s)",
+  async (localHostAvailable) => {
+    const initial = setupState({ localHostAvailable });
+    const source = fake(initial);
+    render(<Preflight source={source} initial={initial} settingsMode onLaunched={vi.fn()} />);
+    const toggle = screen.getByRole("checkbox", { name: /Use persistent local host for shells/ });
+    expect(toggle).toHaveProperty("checked", false);
+    expect(toggle).toHaveProperty("disabled", !localHostAvailable);
+    fireEvent.click(toggle);
+    if (localHostAvailable) {
+      await waitFor(() => {
+        expect(source.save).toHaveBeenCalledWith({ persistentShells: true });
+      });
+    } else expect(source.save).not.toHaveBeenCalled();
+  },
+);

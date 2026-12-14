@@ -51,11 +51,15 @@ func execLocal(path string) error {
 			}
 		}
 	}
-	return syscall.Exec(path, []string{path, "--local-fixture"}, []string{})
+	mode := "--local-fixture"
+	if os.Args[1] == "--exec-desktop" {
+		mode = "--local"
+	}
+	return syscall.Exec(path, []string{path, mode}, []string{})
 }
 
 func init() {
-	if len(os.Args) == 3 && os.Args[1] == "--exec-local" {
+	if len(os.Args) == 3 && (os.Args[1] == "--exec-local" || os.Args[1] == "--exec-desktop") {
 		_ = execLocal(os.Args[2])
 		os.Exit(1)
 	}

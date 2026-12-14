@@ -1,3 +1,4 @@
+import { homeDirectory } from "./home-shell";
 import { basename } from "node:path";
 import { countSidebar } from "../process-spawns";
 import type { SidebarChange, SidebarInventory } from "../../shared/workspace";
@@ -665,7 +666,33 @@ export class WorkspaceContext {
   }
 
   async restore(): Promise<void> {
-    await this.sessions.restore();
+    const shells = this.deps.terminals.recoveredShells?.();
+    await this.sessions.restore(shells);
+    for (const [id, cwd] of shells ?? []) {
+      const saved = this.launched.get(id);
+      if (typeof cwd === "number") {
+        if (saved) this.executionOwner.markExited(id, cwd);
+        continue;
+      }
+      this.launched.set(
+        id,
+        saved?.kind === "shell" && !saved.remote && saved.worktree === cwd
+          ? { ...saved, dormant: false, exited: false }
+          : {
+              id,
+              kind: "shell",
+              agent: "shell",
+              repository: homeDirectory,
+              worktree: homeDirectory,
+              branch: null,
+              home: true,
+              attention: "evaluator",
+              state: null,
+            },
+      );
+      this.executionOwner.reset(id);
+      this.executionOwner.ensure(id);
+    }
   }
 
   ownsSession(id: string): boolean {

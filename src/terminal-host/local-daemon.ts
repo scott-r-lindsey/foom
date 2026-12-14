@@ -24,7 +24,12 @@ export async function bootstrapKey(pipe: Duplex) {
   };
 }
 
-export async function localDaemon(executable: string, pipe: Duplex, lockFd: number) {
+export async function localDaemon(
+  executable: string,
+  pipe: Duplex,
+  lockFd: number,
+  desktop = false,
+) {
   const directory = dirname(executable);
   const root = dirname(directory);
   const socket = join(root, "h.sock");
@@ -45,7 +50,22 @@ export async function localDaemon(executable: string, pipe: Duplex, lockFd: numb
     events.emit("idle");
   });
   let published = false;
-  const server = localInventoryServer(sessions, profileId, secret, build, () => published);
+  // A main lost between readiness and the first lease must not leave an idle daemon.
+  const admission = setTimeout(() => {
+    sessions.terminate();
+  }, 60_000);
+  const server = localInventoryServer(
+    sessions,
+    profileId,
+    secret,
+    build,
+    () => published,
+    desktop
+      ? () => {
+          clearTimeout(admission);
+        }
+      : undefined,
+  );
   secret.fill(0);
   server.listen(socket);
   await once(server, "listening");
@@ -79,6 +99,7 @@ export async function localDaemon(executable: string, pipe: Duplex, lockFd: numb
     close,
   };
   function close() {
+    clearTimeout(admission);
     // Node unlinks the pathname on close. Never close over a replacement.
     if (
       fileIdentity(lstatSync(socket, { bigint: true })) !== inode ||

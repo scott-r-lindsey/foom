@@ -24,6 +24,14 @@ rejection exits the row normally and keeps the ID; no agent transcript or runtim
 
 `restoreSessions` defaults to `true`; disabling it keeps saved rows dormant for manual resume. Screens and scrollback are never persisted.
 
+For [persistent local shells](../contracts/local-sessions.md#desktop-shells),
+main checks the selected profile’s endpoint before scheduling any restarts.
+A live shell stays live regardless of either preference. Its authenticated ID
+and original directory recover matching local shell placement. An unmatched
+launch gets a visible home shell row without repository or agent authority.
+Detached exits suppress automatic restart. Unresolved host recovery leaves
+saved local shells dormant to prevent duplicates.
+
 `src/main/workspace/session-owner.ts` owns session restoration and persistence behind
 `SessionOwner` and its typed capability dependencies. It holds saved records,
 restoring IDs, roles that could not be restored, the shared

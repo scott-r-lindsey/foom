@@ -43,6 +43,20 @@ test("only a group led by our own PTY can be signaled", async () => {
   expect(kill).not.toHaveBeenCalled();
 });
 
+test("Darwin ps padding does not change a leader's identity when its row moves", async () => {
+  const shell = leader.replace("start", "Mon Dec 14 12:34:56 2026    ");
+  const other = "1 0 1 S Mon Dec 14 12:00:00 2026    ";
+  snapshot
+    .mockReturnValueOnce(other + "\n" + shell + "\n")
+    .mockReturnValueOnce(shell + "\n" + other + "\n")
+    .mockReturnValue(other);
+  const result = localProcessGroup(group, 50).stop();
+  const drained = expect(result).resolves.toBeUndefined();
+  await vi.advanceTimersByTimeAsync(50);
+  await drained;
+  expect(kill).toHaveBeenCalledExactlyOnceWith(-group, "SIGHUP");
+});
+
 test.each([leader + "-new", child + "-new"])(
   "no escalation or retry against reused identity %s",
   async (changed) => {

@@ -376,17 +376,84 @@ test("confirmed quit joins an owner close and keeps progress until shutdown sett
   ]);
 });
 
-test.each(["dialog", "shutdown"])(
+test("only a failed host drain offers a one-time trusted override after stop consent", async () => {
+  const { LocalDrainError } = await import("../../../src/main/terminals/terminal-ipc");
+  mock.terminals.runningCount = 1;
+  mock.terminals.shutdown.mockRejectedValue(new LocalDrainError());
+  mock.message.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });
+  await start();
+  quitting();
+  await vi.waitFor(() => {
+    expect(mock.terminals.setLaunchBlocked).toHaveBeenLastCalledWith(false);
+  });
+  expect(mock.message.mock.calls.map(([content]) => content)).toMatchObject([
+    { accept: "Stop all and quit" },
+    {
+      title: "Couldn’t stop hosted shells",
+      detail: "If you quit now, hosted shells will keep running.",
+      accept: "Quit anyway",
+    },
+  ]);
+  expect(mock.quitError).not.toHaveBeenCalled();
+  expect(mock.quit).not.toHaveBeenCalled();
+  expect(mock.workspace.dispose).not.toHaveBeenCalled();
+  const answer = Promise.withResolvers<{ response: number }>();
+  mock.message.mockResolvedValueOnce({ response: 1 }).mockReturnValueOnce(answer.promise);
+  quitting();
+  await vi.waitFor(() => {
+    expect(mock.message).toHaveBeenCalledTimes(4);
+  });
+  expect(mock.message).toHaveBeenNthCalledWith(
+    3,
+    expect.objectContaining({ accept: "Stop all and quit" }),
+  );
+  expect(mock.message).toHaveBeenNthCalledWith(
+    4,
+    expect.objectContaining({ accept: "Quit anyway" }),
+  );
+  expect(mock.terminals.setLaunchBlocked).toHaveBeenLastCalledWith(true);
+  quitting();
+  expect(mock.quit).not.toHaveBeenCalled();
+  answer.resolve({ response: 1 });
+  await vi.waitFor(() => {
+    expect(mock.quit).toHaveBeenCalledOnce();
+  });
+  expect(mock.terminals.shutdown).toHaveBeenCalledTimes(2);
+  expect(mock.workspace.dispose).toHaveBeenCalledOnce();
+  expect(mock.terminals.dispose).toHaveBeenCalledOnce();
+  expect(mock.message).toHaveBeenCalledTimes(4);
+});
+
+test("an unresolved windowless host gets a trusted owner and can quit after a failed drain", async () => {
+  const { LocalDrainError } = await import("../../../src/main/terminals/terminal-ipc");
+  await start();
+  mock.readyEvents.get("closed")?.();
+  mock.terminals.shutdown.mockRejectedValueOnce(new LocalDrainError());
+  mock.message.mockResolvedValueOnce({ response: 1 });
+  quitting();
+  await vi.waitFor(() => {
+    expect(mock.quit).toHaveBeenCalledOnce();
+  });
+  expect(mock.instances).toHaveLength(2);
+  expect(mock.message).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ accept: "Quit anyway" }),
+  );
+});
+
+test.each(["dialog", "shutdown", "hosted"])(
   "keeps the app open and allows retry after %s failure",
   async (failure) => {
     mock.terminals.runningCount = 1;
-    const error = new Error("failed");
+    const { LocalDrainError } = await import("../../../src/main/terminals/terminal-ipc");
+    const error = failure === "hosted" ? new LocalDrainError() : new Error("failed");
     const alert = Promise.withResolvers<{ response: number }>();
     mock.quitError.mockReturnValueOnce(alert.promise);
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     mock.message.mockResolvedValue({ response: 1 });
     if (failure === "dialog") mock.message.mockRejectedValueOnce(error);
     else mock.terminals.shutdown.mockRejectedValueOnce(error);
+    if (failure === "hosted")
+      mock.message.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: -1 });
     await start();
     quitting();
     await vi.waitFor(() => {
@@ -397,7 +464,9 @@ test.each(["dialog", "shutdown"])(
           detail:
             failure === "dialog"
               ? "The quit confirmation could not be shown. Please try again."
-              : "Could not stop all terminals. Please try again.",
+              : failure === "hosted"
+                ? "Hosted shells may still be running. Unlock the keychain or use a compatible version of Foom, then try again."
+                : "Could not stop all terminals. Please try again.",
         }),
       );
     });

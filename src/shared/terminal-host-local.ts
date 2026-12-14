@@ -26,6 +26,8 @@ export function fileIdentity(info: { dev: bigint; ino: bigint }) {
 
 export const localChunkUnits = 8192;
 export const managementBytes = 1024;
+export const desktopBytes = 512 * 1024;
+export const desktopReplyBytes = 8 * 1024 * 1024;
 export const managementTimeout = 10_000;
 
 export function localFrame(bytes: Uint8Array, sequence: number): unknown[] {
