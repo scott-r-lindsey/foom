@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { constants, lstatSync } from "node:fs";
 import { open, readdir, rm, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { connect } from "node:net";
 import { Duplex } from "node:stream";
 import { fileIdentity, localEpoch } from "../../shared/terminal-host-local";
 import { checkProfile, checkACL, loadPrivate, type localEnrollment } from "./local-enrollment";
@@ -164,15 +165,56 @@ async function launch(
   blocked: ReadonlySet<string>,
   disposable?: (host: Host) => Promise<void>,
 ) {
+  const result = await endpoint(enrollment.socket, {
+    enrollment,
+    artifact,
+    blocked,
+    ...(disposable ? { disposable } : {}),
+  });
+  if (!result || !("sessions" in result)) refuse();
+  return result;
+}
+
+// A bare connect sends no credentials or commands. It can establish refusal
+// even when safeStorage is locked. Success only identifies a candidate epoch.
+async function probe(socket: string, epoch: string) {
+  await new Promise<void>((resolve, reject) => {
+    const stream = connect(socket);
+    stream.setTimeout(3000, () => stream.destroy(new Error("Probe timeout")));
+    stream.once("error", (error: NodeJS.ErrnoException) => {
+      reject(error.code === "ECONNREFUSED" ? new RefusedSocket() : error);
+    });
+    stream.once("connect", () => {
+      stream.destroy();
+      resolve();
+    });
+  });
+  return { epoch };
+}
+
+export async function probeLocalHost(socket: string) {
+  return (await endpoint(socket))?.epoch;
+}
+
+async function endpoint(
+  socket: string,
+  launchOptions?: {
+    enrollment: Enrollment;
+    artifact: LocalArtifact | (() => Promise<LocalArtifact>);
+    blocked: ReadonlySet<string>;
+    disposable?: (host: Host) => Promise<void>;
+  },
+) {
   try {
-    const { socket } = enrollment;
+    const disposable = launchOptions?.disposable;
     const root = dirname(socket);
     const identity = join(root, "identity");
     if (
       socket !== join(root, "h.sock") ||
       Buffer.byteLength(socket) > 100 ||
-      !/^[a-f0-9]{32}$/u.test(enrollment.profileId) ||
-      enrollment.secret.length !== 32
+      (launchOptions &&
+        (!/^[a-f0-9]{32}$/u.test(launchOptions.enrollment.profileId) ||
+          launchOptions.enrollment.secret.length !== 32))
     )
       refuse();
     await checkProfile(root);
@@ -194,10 +236,16 @@ async function launch(
       const id = fileIdentity(info);
       const previous = await discover(socket, id);
       if (disposable && previous) refuse();
-      const read = async (host: NonNullable<typeof previous>) => ({
-        ...(await readLocalInventory(enrollment, host.epoch, { blocked })),
-        pid: host.pid,
-      });
+      if (!previous && !launchOptions) return;
+      const read = async (host: NonNullable<typeof previous>) =>
+        launchOptions
+          ? {
+              ...(await readLocalInventory(launchOptions.enrollment, host.epoch, {
+                blocked: launchOptions.blocked,
+              })),
+              pid: host.pid,
+            }
+          : probe(socket, host.epoch);
       if (previous?.hasSocket) {
         try {
           return await read(previous);
@@ -218,9 +266,16 @@ async function launch(
       )
         refuse();
       if (disposable && (await readdir(root)).some((name) => name !== "identity")) refuse();
-      const build = typeof artifact === "function" ? await artifact() : { ...artifact };
-      if (blocked.has(build.sha256)) throw new IncompatibleHost("Local host requires an update.");
-      const executable = await stageLocalHost(root, build);
+      const stage = async ({
+        artifact,
+        blocked,
+        enrollment,
+      }: NonNullable<typeof launchOptions>) => {
+        const build = typeof artifact === "function" ? await artifact() : artifact;
+        if (blocked.has(build.sha256)) throw new IncompatibleHost("Local host requires an update.");
+        return { build, enrollment, blocked, executable: await stageLocalHost(root, build) };
+      };
+      const prepared = launchOptions && (await stage(launchOptions));
       const current = await discover(socket, id);
       if (
         JSON.stringify(previous) !== JSON.stringify(current) ||
@@ -251,6 +306,8 @@ async function launch(
           refuse();
         await unlink(path);
       }
+      if (!prepared) return;
+      const { build, executable, enrollment, blocked } = prepared;
       const resources = dirname(executable);
       const staged = disposable && fileIdentity(lstatSync(resources, { bigint: true }));
       const host = bootstrap(
@@ -266,7 +323,10 @@ async function launch(
         await host.ready;
         const ready = await discover(socket, id);
         if (!ready?.hasSocket) refuse();
-        const result = await read(ready);
+        const result = {
+          ...(await readLocalInventory(enrollment, ready.epoch, { blocked })),
+          pid: ready.pid,
+        };
         await disposable?.(result);
         return result;
       } finally {

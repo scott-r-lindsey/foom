@@ -64,7 +64,12 @@ export function localInventoryServer(
               major: detachedMajor,
               minor: 2,
               build,
-              capabilities: ["inventory", "management", "views", ...(desktop ? ["shells"] : [])],
+              capabilities: [
+                "inventory",
+                "management",
+                "views",
+                ...(desktop ? ["shells", "batch"] : []),
+              ],
             }) + "\n",
           );
         // Wait for the authenticated client to request inventory. A handshake

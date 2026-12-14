@@ -26,6 +26,7 @@ function transport(
   host: Pick<LocalSessions, "connect" | "epoch">,
   budget: Budget,
   desktop: boolean,
+  remainingMs: () => number,
 ) {
   const views = new Map<string, View>();
   const events = new Map<string, HostResponse>();
@@ -53,9 +54,47 @@ function transport(
     },
   });
   const epoch = host.epoch;
+  function read(view: View) {
+    const next = view.chunks[0];
+    if (!next) return "";
+    const data = next.slice(0, localChunkUnits);
+    if (data.length === next.length) view.chunks.shift();
+    else view.chunks[0] = next.slice(data.length);
+    view.outstanding = data.length;
+    return data;
+  }
   async function execute(frame: unknown[]) {
     const [, op, id, generation, arg, last] = frame;
     if (op === "list" && frame.length === 2) return app.inventory();
+    if (desktop && op === "poll" && frame.length === 3 && Array.isArray(id) && id.length <= 32) {
+      const requests: unknown[] = id;
+      const tokens = new Set<string>();
+      const selected = requests.map((entry) => {
+        if (!Array.isArray(entry) || entry.length !== 4) throw new Error("Invalid view");
+        const parts: unknown[] = entry;
+        const [key, owner, token, credit] = parts;
+        if (!isLocalSessionId(key) || !localEpoch(owner) || !localEpoch(token) || tokens.has(owner))
+          throw new Error("Invalid view");
+        tokens.add(owner);
+        const view = views.get(owner);
+        if (view?.id !== key || view.token !== token || view.outstanding !== credit) return;
+        return { view, launch: { epoch, id: key, generation: owner } };
+      });
+      const batch = [...events.values()];
+      events.clear();
+      return [
+        batch,
+        selected.map((entry) => {
+          if (!entry) return null;
+          const { view, launch } = entry;
+          if (view.outstanding) {
+            app.acknowledge(launch, view.token, view.outstanding);
+            view.outstanding = 0;
+          }
+          return read(view);
+        }),
+      ];
+    }
     if (desktop && frame.length === 2) {
       if (op === "events") {
         const batch = [...events.values()];
@@ -125,6 +164,31 @@ function transport(
         }
       }
       if (
+        desktop &&
+        op === "paste" &&
+        frame.length === 5 &&
+        typeof arg === "string" &&
+        arg &&
+        arg.length <= inputBytesPerWindow &&
+        !/[\ud800-\udfff]/u.test(arg)
+      ) {
+        // A fresh lease inherits the host's current window. Accept a whole
+        // Unicode prefix and tell main exactly which suffix is still unsent.
+        let bytes = 0;
+        let units = 0;
+        for (const scalar of arg) {
+          const size = Buffer.byteLength(scalar);
+          if (bytes + size > budget.input) break;
+          bytes += size;
+          units += scalar.length;
+        }
+        if (units) {
+          app.write(launch, arg.slice(0, units));
+          budget.input -= bytes;
+        }
+        return [units, units === arg.length ? 0 : remainingMs()];
+      }
+      if (
         op === "input" &&
         frame.length === 5 &&
         typeof arg === "string" &&
@@ -150,13 +214,7 @@ function transport(
           return true;
         }
         if (op === "read" && frame.length === 5 && !view.outstanding) {
-          const next = view.chunks[0];
-          if (!next) return "";
-          const data = next.slice(0, localChunkUnits);
-          if (data.length === next.length) view.chunks.shift();
-          else view.chunks[0] = next.slice(data.length);
-          view.outstanding = data.length;
-          return data;
+          return read(view);
         }
         return null;
       }
@@ -217,7 +275,9 @@ export function management(host: Pick<LocalSessions, "connect" | "epoch">, deskt
     return ++count <= 64;
   }
   function open(socket: TLSSocket) {
-    const app = transport(host, budget, desktop);
+    const app = transport(host, budget, desktop, () =>
+      Math.max(1, Math.ceil(start + 1000 - performance.now())),
+    );
     current?.destroy();
     current = socket;
     const buffer = Buffer.alloc(desktop ? desktopBytes : managementBytes);

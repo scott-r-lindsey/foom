@@ -48,7 +48,7 @@ import { clearParentHooks, selectProfile, stateRoot } from "../profile";
 import { EnvironmentStore, safeStorageCipher } from "../setup/environment";
 import { DEFAULT_SETTINGS, SettingsStore } from "../setup/settings";
 import type { Setup } from "../setup/setup";
-import type { attachTerminal } from "../terminals/terminal-ipc";
+import { LocalDrainError, type attachTerminal } from "../terminals/terminal-ipc";
 import { normalizeThemeBitmap } from "../image-decoder";
 import {
   ThemeBitmaps,
@@ -696,6 +696,9 @@ export function runApplication() {
       quitting = false;
       if (launchBlocked && !terminalsStoppedForQuit) terminals.setLaunchBlocked(false);
       if (restoresPaused) workspace.cancelQuit();
+      if (error instanceof LocalDrainError)
+        detail =
+          "Hosted shells may still be running. Unlock the keychain or use a compatible version of Foom, then try again.";
       console.error("Unable to quit the application:", error);
       return { owner, detail };
     } finally {

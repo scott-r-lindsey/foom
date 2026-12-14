@@ -376,11 +376,12 @@ test("confirmed quit joins an owner close and keeps progress until shutdown sett
   ]);
 });
 
-test.each(["dialog", "shutdown"])(
+test.each(["dialog", "shutdown", "hosted"])(
   "keeps the app open and allows retry after %s failure",
   async (failure) => {
     mock.terminals.runningCount = 1;
-    const error = new Error("failed");
+    const { LocalDrainError } = await import("../../../src/main/terminals/terminal-ipc");
+    const error = failure === "hosted" ? new LocalDrainError() : new Error("failed");
     const alert = Promise.withResolvers<{ response: number }>();
     mock.quitError.mockReturnValueOnce(alert.promise);
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -397,7 +398,9 @@ test.each(["dialog", "shutdown"])(
           detail:
             failure === "dialog"
               ? "The quit confirmation could not be shown. Please try again."
-              : "Could not stop all terminals. Please try again.",
+              : failure === "hosted"
+                ? "Hosted shells may still be running. Unlock the keychain or use a compatible version of Foom, then try again."
+                : "Could not stop all terminals. Please try again.",
         }),
       );
     });

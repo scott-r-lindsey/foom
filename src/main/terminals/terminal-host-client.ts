@@ -331,6 +331,7 @@ export class TerminalHostClient {
     } else if (message.type === "exit") {
       if (session && child instanceof RemoteTransport && child.rawExitTail !== undefined)
         session.rawExitTail = child.rawExitTail;
+      if (session?.hosted && message.code === -1) session.available = false;
       if (!session?.alive) return;
       session.alive = false;
       this.onExit(message.id, message.code);

@@ -22,7 +22,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Duplex, duplexPair } from "node:stream";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { localHost, withDisposableLocalHost } from "../../../../src/main/terminals/local-host";
+import {
+  localHost,
+  probeLocalHost,
+  withDisposableLocalHost,
+} from "../../../../src/main/terminals/local-host";
 import { gzipSync } from "node:zlib";
 import { manageLocalSessions } from "../../../../src/main/terminals/local-inventory-client";
 import { stageLocalHost } from "../../../../src/main/terminals/local-resources";
@@ -279,6 +283,30 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
     await expect(lstat(discovery)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  test.each([true, false])(
+    "probe removes only verified stale entries under lock, socket present %s",
+    async (present) => {
+      expect(await probeLocalHost(socket)).toBeUndefined();
+      const first = await start();
+      expect(await probeLocalHost(socket)).toBe(first.epoch);
+      const saved = join(root, "saved");
+      const record = join(root, "record");
+      if (present) await link(socket, saved);
+      await link(discovery, record);
+      daemon?.close();
+      daemon = undefined;
+      if (present) await rename(saved, socket);
+      await rename(record, discovery);
+      await unlink(artifact.path);
+      mocks.lock.mockReturnValueOnce({ status: 1 });
+      await expect(probeLocalHost(socket)).rejects.toThrow("unavailable");
+      expect((await lstat(discovery)).isFile()).toBe(true);
+      expect(await probeLocalHost(socket)).toBeUndefined();
+      for (const path of [socket, discovery])
+        await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(mocks.spawn).toHaveBeenCalledOnce();
+    },
+  );
   test("recovers the identical refused socket only after acquiring ownership", async () => {
     const first = await start();
     // Keep directory entries alive across close using hard links.

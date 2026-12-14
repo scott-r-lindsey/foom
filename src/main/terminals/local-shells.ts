@@ -1,16 +1,17 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { HostRequest, HostResponse } from "../../shared/terminal-host";
 import type { SecretCipher } from "../../shared/secret-cipher";
 import { inheritedEnvironment } from "../inherited-environment";
 import { checkProfile, localEnrollment } from "./local-enrollment";
-import { localHost } from "./local-host";
+import { localHost, probeLocalHost } from "./local-host";
 import { manageLocalSessions } from "./local-inventory-client";
 import { hostArtifact, remoteHostSource } from "./remote-bootstrap";
 
 type Lease = Awaited<ReturnType<typeof manageLocalSessions>>;
 type Launch = Awaited<ReturnType<Lease["shell"]>>;
-type View = { view: string; token: string; pending: number };
+type View = { view: string; token: string; pending: number; credit?: number };
 type Options = {
   profile: string;
   version: string;
@@ -46,11 +47,25 @@ export async function localShellLease({ profile, cipher, version }: Options) {
   }
 }
 
+export class LocalDrainError extends Error {}
+
+async function authenticate({ profile, cipher }: Options, epoch: string) {
+  const enrollment = await localEnrollment(profile, cipher);
+  try {
+    return await manageLocalSessions(enrollment, epoch, new Set(), true);
+  } finally {
+    enrollment.secret.fill(0);
+  }
+}
+
 /** One serial app lease per profile. Polls yield to queued human actions. */
 export class LocalShells {
   private readonly launches = new Map<string, Launch>();
   private readonly views = new Map<string, View>();
   private lease?: Lease;
+  private epoch?: string;
+  private writes = Promise.resolve();
+  private writing = 0;
   private queue = Promise.resolve();
   private queued = 0;
   private timer?: NodeJS.Timeout;
@@ -63,24 +78,30 @@ export class LocalShells {
     private readonly open = localShellLease,
   ) {}
 
+  private async discover() {
+    const directory = join(this.options.profile, "local-host");
+    const socket = join(directory, "h.sock");
+    if (!existsSync(join(directory, "discovery")) && !existsSync(socket)) return;
+    if (process.platform !== "linux" && process.platform !== "darwin") return;
+    return probeLocalHost(socket);
+  }
+
   async initialize() {
     const { profile, cipher, available } = this.options;
-    const directory = join(profile, "local-host");
-    const recovery =
-      existsSync(join(directory, "discovery")) || existsSync(join(directory, "h.sock"));
     const rows = new Map<string, string | number>();
+    let unresolved = true;
     try {
+      const epoch = await this.discover();
+      unresolved = !!epoch;
       if (
         (process.platform !== "linux" && process.platform !== "darwin") ||
-        Buffer.byteLength(join(directory, "h.sock")) > 100 ||
-        !cipher.supported() ||
-        !cipher.available()
+        Buffer.byteLength(join(profile, "local-host", "h.sock")) > 100
       )
         throw new Error("Unsupported host");
       await checkProfile(profile);
-
-      if (recovery) {
-        const lease = await this.connect();
+      if (epoch) {
+        this.epoch = epoch;
+        const lease = (this.lease = await authenticate(this.options, epoch));
         for (const row of await lease.list()) {
           if (row.code !== undefined) {
             rows.set(row.id, row.code);
@@ -92,11 +113,14 @@ export class LocalShells {
         }
       }
       available(
-        !!this.lease || !!(await remoteHostSource(join(__dirname, "../../build-metadata.json"))),
+        !!this.lease ||
+          (cipher.supported() &&
+            cipher.available() &&
+            !!(await remoteHostSource(join(__dirname, "../../build-metadata.json")))),
       );
     } catch {
       available(false);
-      if (recovery) {
+      if (unresolved) {
         this.launches.clear();
         this.disconnect();
         return null;
@@ -108,9 +132,47 @@ export class LocalShells {
   enabled() {
     return this.options.enabled();
   }
+
+  private async reconnect(epoch: string) {
+    this.lease?.disconnect();
+    delete this.lease;
+    try {
+      const lease = (this.lease = await authenticate(this.options, epoch));
+      const rows = new Map((await lease.list()).map((row) => [row.id, row]));
+      for (const [id, launch] of this.launches) {
+        const row = rows.get(id);
+        const same = row?.generation === launch.generation;
+        if (!same || row.code !== undefined) {
+          if (same) await lease.close(row);
+          this.views.delete(id);
+          this.launches.delete(id);
+          this.receive({ type: "exit", id, code: same ? (row.code ?? -1) : -1 });
+          continue;
+        }
+        const view = this.views.get(id);
+        if (view) {
+          view.token = await lease.attach(launch);
+          view.pending = 0;
+          delete view.credit;
+        }
+      }
+      return lease;
+    } catch {
+      this.disconnect();
+      this.options.available(false);
+      for (const id of this.launches.keys()) this.receive({ type: "exit", id, code: -1 });
+      this.launches.clear();
+      this.views.clear();
+      throw new Error("Lost local host");
+    }
+  }
+
   private async connect() {
+    if (this.stopped) throw new Error("Local host unavailable");
+    if (this.lease?.closed()) return this.reconnect(this.lease.epoch);
     try {
       this.lease ??= await this.open(this.options);
+      this.epoch = this.lease.epoch;
       return this.lease;
     } catch {
       this.options.available(false);
@@ -136,40 +198,86 @@ export class LocalShells {
     this.timer = setTimeout(
       () => {
         delete this.timer;
+        if (this.queued) {
+          void this.queue.then(() => {
+            this.start();
+          });
+          return;
+        }
         this.polling = true;
+        const done = () => {
+          this.polling = false;
+          this.start();
+        };
         void this.run(async () => {
           const lease = await this.connect();
-          for (const event of await lease.events()) this.receive(event);
-          for (const [id, view] of this.views) {
-            const launch = this.launches.get(id);
-            if (!launch || view.pending) continue;
-            try {
-              const data = await lease.read(launch, view.token);
-              if (data) {
-                view.pending = data.length;
-                this.receive({ type: "data", id, view: view.view, token: view.token, data });
-              }
-            } catch {
-              // An overrun invalidates just this view. Resume with reset and replay.
-              view.token = await lease.attach(launch);
+          try {
+            const selected = [];
+            for (const [id, view] of this.views) {
+              const launch = this.launches.get(id);
+              if (launch && !view.pending)
+                selected.push({ launch, view, token: view.token, credit: view.credit ?? 0 });
             }
+            const { events, chunks } = await lease.poll(selected);
+            for (const event of events) this.receive(event);
+            for (const [index, { launch, view }] of selected.entries()) {
+              delete view.credit;
+              const data = chunks[index];
+              if (data === null) {
+                view.token = await lease.attach(launch);
+              } else if (data) {
+                view.pending = data.length;
+                this.receive({
+                  type: "data",
+                  id: launch.id,
+                  view: view.view,
+                  token: view.token,
+                  data,
+                });
+              }
+            }
+          } catch {
+            if (!this.stopped) await this.reconnect(lease.epoch);
           }
-        }).then(
-          () => {
-            this.polling = false;
-            this.start();
-          },
-          () => {
-            this.options.available(false);
-            this.lease?.disconnect();
-          },
-        );
+        }).then(done, done);
       },
       this.views.size ? 1 : 100,
     );
   }
 
+  // Wait outside the lease queue so a long paste never blocks output or Quit.
+  private write(id: string, data: string) {
+    if (this.writing >= 256) return Promise.reject(new Error("Local input busy"));
+    this.writing++;
+    const launch = this.launches.get(id);
+    const result = this.writes
+      .then(async () => {
+        let offset = 0;
+        while (offset < data.length) {
+          let end = Math.min(offset + 16384, data.length);
+          if (end < data.length && /[\ud800-\udbff]/u.test(data.charAt(end - 1))) end--;
+          const { units, wait } = await this.run(async () => {
+            const lease = await this.connect();
+            if (!launch || launch !== this.launches.get(id)) throw new Error("Unknown shell");
+            return lease.paste(launch, data.slice(offset, end));
+          });
+          offset += units;
+          if (wait) await delay(wait);
+        }
+        return { lines: [] };
+      })
+      .finally(() => {
+        this.writing--;
+      });
+    this.writes = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+
   request(message: HostRequest) {
+    if (message.type === "write") return this.write(message.id, message.data);
     return this.run(async () => {
       const lease = await this.connect();
       const { id, type } = message;
@@ -183,6 +291,7 @@ export class LocalShells {
         return { lines: [] };
       }
       const launch = this.launches.get(id);
+      if (!launch && type === "kill") return { lines: [] };
       if (!launch) throw new Error("Unknown shell");
       const view = this.views.get(id);
       switch (type) {
@@ -195,14 +304,11 @@ export class LocalShells {
           break;
         case "acknowledge":
           if (view && view.token === message.token && view.pending === message.count) {
-            // A dropped view may refuse credit. The next read must still be
-            // allowed to detect the overrun and request a fresh snapshot.
+            // Return exact renderer credit with the next read. A burst of
+            // acknowledgements must not put N transport frames ahead of input.
+            view.credit = view.pending;
             view.pending = 0;
-            await lease.acknowledge(launch, view.token, message.count);
           }
-          break;
-        case "write":
-          await lease.input(launch, message.data);
           break;
         case "resize":
           await lease.resize(launch, message.cols, message.rows);
@@ -229,25 +335,25 @@ export class LocalShells {
 
   async shutdown() {
     await this.run(async () => {
-      // A lost transport must not prevent a confirmed Quit. Reauthenticate
-      // only the original epoch, never bootstrap a replacement for shutdown.
-      if (this.lease?.closed()) {
-        const { profile, cipher } = this.options;
-        if (!existsSync(join(profile, "local-host", "h.sock"))) return;
-        const enrollment = await localEnrollment(profile, cipher);
-        try {
-          this.lease = await manageLocalSessions(enrollment, this.lease.epoch, new Set(), true);
-        } finally {
-          enrollment.secret.fill(0);
+      try {
+        if (!this.lease || this.lease.closed()) {
+          const epoch = await this.discover();
+          if (epoch) {
+            if (this.epoch && this.epoch !== epoch) throw new Error("Host changed");
+            this.lease = await authenticate(this.options, epoch);
+          } else delete this.lease;
         }
+        await this.lease?.drain();
+        this.disconnect();
+      } catch {
+        throw new LocalDrainError("Could not stop hosted shells");
       }
-      await this.lease?.drain();
-      this.disconnect();
     });
   }
   disconnect() {
     this.stopped = true;
     clearTimeout(this.timer);
     this.lease?.disconnect();
+    delete this.lease;
   }
 }

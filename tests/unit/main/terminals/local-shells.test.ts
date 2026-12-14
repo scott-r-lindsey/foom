@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   source: vi.fn(),
   artifact: vi.fn(),
   host: vi.fn(),
+  probe: vi.fn(),
   manager: {
     create: vi.fn(),
     resize: vi.fn(),
@@ -39,7 +40,10 @@ vi.mock("../../../../src/main/terminals/remote-bootstrap", () => ({
   remoteHostSource: mocks.source,
   hostArtifact: mocks.artifact,
 }));
-vi.mock("../../../../src/main/terminals/local-host", () => ({ localHost: mocks.host }));
+vi.mock("../../../../src/main/terminals/local-host", () => ({
+  localHost: mocks.host,
+  probeLocalHost: mocks.probe,
+}));
 vi.mock("../../../../src/terminal-host/terminal-manager", () => ({
   TerminalManager: function (exit: (id: string, code: number) => void, events: TerminalTelemetry) {
     telemetry = events;
@@ -106,6 +110,7 @@ describe.skipIf(process.platform === "win32")("desktop shell lease", () => {
     );
     daemon = new LocalSessions(vi.fn());
     const enrollment = await localEnrollment(root, cipher);
+    mocks.probe.mockResolvedValue(daemon.epoch);
     server = localInventoryServer(
       daemon,
       enrollment.profileId,
@@ -202,12 +207,166 @@ describe.skipIf(process.platform === "win32")("desktop shell lease", () => {
     await client.shutdown();
     expect(mocks.manager.shutdown).toHaveBeenCalled();
   });
+  test("splits Unicode pastes across the shared input window without losing order", async () => {
+    await client.initialize();
+    await client.request(create);
+    const first = "a".repeat(10240);
+    const large = "b".repeat(6143) + "💫" + "c".repeat(10238) + "💫";
+    const write = (data: string) => client.request({ ...base, type: "write", data });
+    await Promise.all([write(first), write(large), write("done")]);
+    const chunks = mocks.manager.write.mock.calls.map(([, text]) => String(text));
+    expect(chunks.join("")).toBe(first + large + "done");
+    expect(chunks[1]).toBe("b".repeat(6143));
+    for (const chunk of chunks) {
+      expect(Buffer.byteLength(chunk)).toBeLessThanOrEqual(16384);
+      expect(chunk).not.toMatch(/[\ud800-\udfff]/u);
+    }
+  });
+
+  test("a poll validates all targets before spending exact view credit", async () => {
+    const enrollment = await localEnrollment(root, cipher);
+    const lease = await manageLocalSessions(enrollment, daemon.epoch, new Set(), true);
+    try {
+      const launch = await lease.shell({ ...create, spec: { ...create.spec, env: {} } });
+      const token = randomUUID();
+      mocks.manager.attach.mockImplementation((_id, send) => {
+        send(token, "first");
+        send(token, "second");
+      });
+      await lease.attach(launch);
+      const target = { launch, token, credit: 0 };
+      await expect(lease.poll([target, target])).rejects.toThrow();
+      expect((await lease.poll([target])).chunks).toEqual(["first"]);
+      expect((await lease.poll([{ ...target, credit: 4 }])).chunks).toEqual([null]);
+      expect((await lease.poll([{ ...target, credit: 5 }])).chunks).toEqual(["second"]);
+      expect((await lease.poll([{ ...target, credit: 6 }])).chunks).toEqual([""]);
+    } finally {
+      lease.disconnect();
+    }
+  });
+
+  test("a failed batch renews only the same epoch and replays attached views", async () => {
+    const enrollment = await localEnrollment(root, cipher);
+    const lease = await manageLocalSessions(enrollment, daemon.epoch, new Set(), true);
+    const poll = vi.spyOn(lease, "poll");
+    client = new LocalShells(options(root), received, () => Promise.resolve(lease));
+    mocks.manager.attach.mockImplementation((_id, send) => {
+      send(randomUUID(), "snapshot");
+    });
+    for (const key of [id, "two"]) {
+      await client.request({ ...create, id: key });
+      await client.request({ ...base, id: key, type: "attach", view: key });
+    }
+    await vi.waitFor(() => {
+      expect(received).toHaveBeenCalledTimes(2);
+    });
+    expect(poll.mock.calls[0]?.[0]).toHaveLength(2);
+    poll.mockRejectedValueOnce(new Error("lost reply"));
+    await vi.waitFor(() => {
+      expect(received).toHaveBeenCalledTimes(4);
+    });
+    expect(lease.closed()).toBe(true);
+    expect(mocks.manager.create).toHaveBeenCalledTimes(2);
+    await client.request({ ...base, type: "write", data: "after" });
+    expect(mocks.manager.write).toHaveBeenCalledWith(id, "after");
+    expect(available).not.toHaveBeenCalledWith(false);
+  });
+
+  test("lease recovery acknowledges missed exits without acting on a replacement generation", async () => {
+    const enrollment = await localEnrollment(root, cipher);
+    const lease = await manageLocalSessions(enrollment, daemon.epoch, new Set(), true);
+    client = new LocalShells(options(root), received, () => Promise.resolve(lease));
+    await client.request(create);
+    await client.request({ ...create, id: "replaced" });
+    const next = daemon.connect({ output: () => true, exit: vi.fn(), dropped: vi.fn() });
+    const old = next.inventory().find((row) => row.id === "replaced");
+    if (!old) throw new Error("Missing shell");
+    mocks.manager.exit(id, 7);
+    mocks.manager.exit("replaced", 0);
+    next.close(old);
+    const replacement = next.create("replaced", create.spec);
+    next.disconnect();
+    lease.disconnect();
+    await vi.waitFor(() => {
+      expect(received).toHaveBeenCalledWith({ type: "exit", id, code: 7 });
+      expect(received).toHaveBeenCalledWith({ type: "exit", id: "replaced", code: -1 });
+    });
+    await client.request({ ...base, type: "kill" });
+    await client.request({ ...base, id: "replaced", type: "kill" });
+    expect(daemon.inventory()).toEqual([replacement]);
+    expect(mocks.manager.stop).not.toHaveBeenCalled();
+  });
+
+  test("only a new launch stages a host and an unavailable build fails closed", async () => {
+    mocks.probe.mockResolvedValueOnce(undefined);
+    expect(await client.initialize()).toEqual(new Map());
+    expect(mocks.host).not.toHaveBeenCalled();
+    mocks.source.mockResolvedValueOnce(undefined);
+    await expect(client.request(create)).rejects.toThrow("Local host unavailable");
+    expect(available).toHaveBeenLastCalledWith(false);
+    expect(mocks.manager.create).not.toHaveBeenCalled();
+    client = new LocalShells(options(root), received);
+    mocks.probe.mockResolvedValueOnce(undefined);
+    await client.initialize();
+    await client.request(create);
+    expect(mocks.manager.create).toHaveBeenCalledOnce();
+    await client.shutdown();
+  });
+
+  test("failed reauthentication reports an exit and never replaces the host", async () => {
+    const enrollment = await localEnrollment(root, cipher);
+    const lease = await manageLocalSessions(enrollment, daemon.epoch, new Set(), true);
+    client = new LocalShells(
+      { ...options(root), cipher: { ...cipher, available: () => false } },
+      received,
+      () => Promise.resolve(lease),
+    );
+    await client.request(create);
+    lease.disconnect();
+    await vi.waitFor(() => {
+      expect(received).toHaveBeenCalledWith({ type: "exit", id, code: -1 });
+    });
+    expect(available).toHaveBeenCalledWith(false);
+    await expect(client.request({ ...base, type: "write", data: "lost" })).rejects.toThrow();
+    expect(mocks.host).not.toHaveBeenCalled();
+  });
+
+  test("a stale endpoint with no keychain or catalog leaves normal restore enabled", async () => {
+    mocks.probe.mockResolvedValueOnce(undefined);
+    client = new LocalShells(
+      { ...options(root), cipher: { ...cipher, available: () => false } },
+      received,
+    );
+    expect(await client.initialize()).toEqual(new Map());
+    expect(available).toHaveBeenCalledWith(false);
+    mocks.probe.mockResolvedValueOnce(undefined);
+    await client.shutdown();
+    expect(mocks.host).not.toHaveBeenCalled();
+  });
+
+  test("Quit retries unresolved discovery, reports locked storage and drains after unlock", async () => {
+    let unlocked = false;
+    client = new LocalShells(
+      { ...options(root), cipher: { ...cipher, available: () => unlocked } },
+      received,
+    );
+    expect(await client.initialize()).toBeNull();
+    await expect(client.shutdown()).rejects.toThrow("Could not stop hosted shells");
+    unlocked = true;
+    mocks.probe.mockResolvedValueOnce(randomUUID());
+    await expect(client.shutdown()).rejects.toThrow("Could not stop hosted shells");
+    expect(mocks.manager.shutdown).not.toHaveBeenCalled();
+    await client.shutdown();
+    expect(mocks.manager.shutdown).toHaveBeenCalledOnce();
+    expect(mocks.host).not.toHaveBeenCalled();
+  });
+
   test("Quit reconnects to the original host after a transport loss", async () => {
     await client.initialize();
     await client.request(create);
     client.disconnect();
     await client.shutdown();
-    expect(mocks.host).toHaveBeenCalledTimes(1);
+    expect(mocks.host).not.toHaveBeenCalled();
     expect(mocks.manager.shutdown).toHaveBeenCalledTimes(1);
   });
   test("reconnects live launches when off and acknowledges detached exits", async () => {
@@ -231,7 +390,7 @@ describe.skipIf(process.platform === "win32")("desktop shell lease", () => {
     mocks.source.mockResolvedValueOnce(undefined);
     await expect(localShellLease(options(root))).rejects.toThrow("catalog");
     mocks.artifact.mockResolvedValueOnce({ version: "other" });
-    expect(await client.initialize()).toBeNull();
+    await expect(localShellLease(options(root))).rejects.toThrow("version");
     const fresh = await mkdtemp(join(root, "p"));
     await new LocalShells(
       { ...options(fresh), cipher: { ...cipher, available: () => false } },

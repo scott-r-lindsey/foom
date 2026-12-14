@@ -2903,6 +2903,10 @@ test("local host detached SEA holds ownership and recovers only after crash", {
     await expect.poll(() => exited(old.pid)).toBe(true);
     stopped = undefined;
     assert.equal((await lstat(socket)).ino, before.ino);
+    const { probeLocalHost } = require("../../build/main/terminals/local-host.js");
+    assert.equal(await probeLocalHost(socket), undefined);
+    await assert.rejects(lstat(socket), { code: "ENOENT" });
+    await assert.rejects(lstat(path.join(root, "local-host", "discovery")), { code: "ENOENT" });
     host = await start();
     assert.notEqual(host.epoch, old.epoch);
     const launch = await app.evaluate(
@@ -3368,6 +3372,12 @@ test("local host desktop opt-in retains plain shells across main loss and toggle
   );
   await restored.evaluate((id) => window.desktop.input(id, 'echo "after:$$:$state"\r'), hosted);
   await expect.poll(() => tail(restored, hosted)).toContain("after:" + pid + ":retained");
+  await restored.evaluate((id) => {
+    const padding = (": " + "x".repeat(500) + "\r").repeat(40);
+    window.desktop.input(id, padding + "pasted=complete\r");
+    window.desktop.input(id, 'echo "paste:$$:$pasted"\r');
+  }, hosted);
+  await expect.poll(() => tail(restored, hosted)).toContain("paste:" + pid + ":complete");
   await quitAndWait(next, async () => {
     await next.evaluate(({ app }) => app.quit());
     await (await confirmationPage(next)).getByRole("button", { name: "Stop all and quit" }).click();

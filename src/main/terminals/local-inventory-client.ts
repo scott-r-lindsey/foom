@@ -63,7 +63,7 @@ function checkHello(bytes: Buffer, blocked: ReadonlySet<string>, manage: boolean
         : "Local host is newer. Restart it.",
     );
   if (
-    (desktop && !capabilities.includes("shells")) ||
+    (desktop && (!capabilities.includes("shells") || !capabilities.includes("batch"))) ||
     blocked.has(build) ||
     !capabilities.includes("inventory") ||
     (manage && (!capabilities.includes("management") || !capabilities.includes("views")))
@@ -323,6 +323,21 @@ function client(socket: TLSSocket, epoch: string, desktop: boolean) {
   const success = (value: unknown) => {
     if (value !== true) unavailable();
   };
+  const events = (value: unknown): HostResponse[] => {
+    if (
+      !Array.isArray(value) ||
+      value.length > 200 ||
+      !value.every(hostResponse) ||
+      value.some(
+        (event) =>
+          !["exit", "activity", "output", "quiet", "foreground", "shell-state"].includes(
+            event.type,
+          ),
+      )
+    )
+      unavailable();
+    return value;
+  };
   return {
     epoch,
     closed: () => socket.destroyed,
@@ -339,21 +354,41 @@ function client(socket: TLSSocket, epoch: string, desktop: boolean) {
           unavailable();
         return value;
       }),
-    events: () =>
-      request(["events"], (value): HostResponse[] => {
+    poll: (views: { launch: Launch; token: string; credit: number }[]) =>
+      request(
+        ["poll", views.map(({ launch, token, credit }) => [...target(launch), token, credit])],
+        (value) => {
+          if (!Array.isArray(value) || value.length !== 2) unavailable();
+          const chunks: unknown = value[1];
+          if (!Array.isArray(chunks) || chunks.length !== views.length) unavailable();
+          return {
+            events: events(value[0]),
+            chunks: chunks.map((chunk: unknown) => {
+              if (chunk !== null && (typeof chunk !== "string" || chunk.length > localChunkUnits))
+                unavailable();
+              return chunk;
+            }),
+          };
+        },
+      ),
+    paste: (launch: Launch, text: string) =>
+      request(["paste", ...target(launch), text], (value) => {
+        if (!Array.isArray(value) || value.length !== 2) unavailable();
+        const parts: unknown[] = value;
+        const [units, wait] = parts;
         if (
-          !Array.isArray(value) ||
-          value.length > 200 ||
-          !value.every(hostResponse) ||
-          value.some(
-            (event) =>
-              !["exit", "activity", "output", "quiet", "foreground", "shell-state"].includes(
-                event.type,
-              ),
-          )
+          typeof units !== "number" ||
+          !Number.isInteger(units) ||
+          units < 0 ||
+          units > text.length ||
+          /[\ud800-\udfff]/u.test(text.slice(0, units)) ||
+          typeof wait !== "number" ||
+          !Number.isInteger(wait) ||
+          wait > 1000 ||
+          (units === text.length ? wait !== 0 : wait < 1)
         )
           unavailable();
-        return value;
+        return { units, wait };
       }),
     shell: (message: Extract<HostRequest, { type: "create" }>) =>
       request(["shell", message.id, null, message], (generation): Launch => {

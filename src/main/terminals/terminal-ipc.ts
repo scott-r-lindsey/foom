@@ -1,3 +1,4 @@
+export { LocalDrainError } from "./local-shells";
 import type { WakeInput } from "../../shared/agent-wake";
 import { terminalClipboardText } from "../../shared/terminal-clipboard";
 import { terminalLink } from "../../shared/terminal-link";

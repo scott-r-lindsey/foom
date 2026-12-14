@@ -375,21 +375,43 @@ missing native resources prevent new enrollment. No renderer receives a socket,
 launch specification or key. Hostile same-UID processes and root remain outside
 the isolation guarantee.
 
-Main tries authenticated discovery first, even with both preferences off.
-When a new daemon is required, the verified native catalog entry must match
+Main probes discovery even with both preferences off. Recovery never stages
+or starts a daemon. A connect without sending data checks for a refused
+socket before unlocking the keychain. It grants no authority. A live candidate
+must pass authenticated negotiation. For a refused socket or orphan record,
+the [locked recovery checks](#discovery-and-recovery) apply even without a
+catalog or usable keychain. Successful cleanup means an empty inventory and
+ordinary saved sessions remain eligible for restore. Ambiguous discovery or
+failed authentication leaves recovery unresolved and suppresses duplicate
+automatic local shell launches.
+
+Only a new opted-in launch can start a daemon. For that launch,
+the verified native catalog entry must match
 the app version, source revision, platform, architecture and digest. Main
 expands it under a size bound and verifies the immutable copy before launch.
 The helper’s `--exec-desktop` uses the same descriptor isolation and bootstrap
 as the fixture and invokes `foom-host --local`. The first management lease
 must arrive within 60 seconds. After admission only the regular absence
-deadline applies. Desktop clients require the extra authenticated `shells`
-capability before taking a lease.
+deadline applies. Desktop clients require the authenticated `shells` and `batch`
+capabilities before taking a lease.
 
 The desktop uses the sequenced v2 management channel and the same admission,
 input-rate, native queue and view-credit limits. Desktop frames allow 512 KiB
 per request and 8 MiB per reply for launch environments and screen reads.
-Each of the 32 sessions can have one view. Input accepts up to the remaining
-16 KiB window budget. Main serializes requests and bounds its queue at 256.
+Each of the 32 sessions can have one view. Main serializes requests and
+bounds its operation queue at 256. A separate FIFO holds up to 256 writes,
+each at most 65,536 UTF-16 units. Main splits at Unicode scalar boundaries.
+The host accepts the prefix that fits its remaining shared 16 KiB/s UTF-8
+budget. Only after an explicit acknowledgement may main send the remaining
+suffix, waiting outside the transport queue for the reported window reset.
+A blocked native PTY can still refuse input. A lost reply never authorizes
+resending any part of that frame.
+
+Main polls only when no action is queued. One frame retrieves events and
+one chunk per eligible view, returning exact renderer credit in the same
+frame. The 20 ms spacing and 64 admissions/s host limit still apply. A
+continuously streaming view can receive at most about 50 chunks/s of
+8,192 UTF-16 units each before round-trip and rendering costs.
 The desktop replaces fixture creation and adds these operations.
 
 | Operation | Arguments | Result |
@@ -397,12 +419,23 @@ The desktop replaces fixture creation and adds these operations.
 | `shell` | ID, null, validated create request | New generation. The host selects only shell fields, requires absolute command and directory, login argument and integration, and replaces the environment with main’s scrubbed and layered values. |
 | `directory` | ID, generation | Initial working directory for recovery. |
 | `control` | ID, generation, matching validated host request | Screen, tail or acknowledgement for theme and cursor changes. |
-| `events` | none | Latest activity batch and per-ID output, quiet, foreground, shell state and exit observations in order. Closing removes pending observations for that ID. |
+| `poll` | Up to 32 distinct launch tuples with view tokens and exact ACK counts (zero initially) | Latest activity batch and ordered per-ID output, quiet, foreground, shell state and exit observations, plus a chunk per requested view. Null requests a fresh attach. |
+| `paste` | ID, generation, up to 16,384 UTF-16 units | Accepted UTF-16 units and milliseconds until more credit, zero delay when the whole chunk fits. |
 | `drain` | none | Success after native shutdown including owned groups. Main then disconnects and the idle host exits. |
 
 Main restores terminal access only from authenticated inventory. Every operation
 on a recovered PTY uses its current epoch and generation. No input is replayed.
-Close may also acknowledge a matching detached exit. Quit drains both local
-owners and offers no detach choice in this phase. A process exit outside
-that barrier releases the lease and leaves live hosted shells recoverable.
+Close may also acknowledge a matching detached exit. After transport loss,
+main discards the old lease, authenticates to the same epoch, checks launch
+generations and attaches fresh views. Failed recovery marks the hosted tiles
+unavailable and reports exit code −1. Their processes may still be running.
+
+Quit drains both local owners and offers no detach choice in this phase.
+With no usable lease, even after unresolved startup, main probes discovery
+again and tries to authenticate and drain. A known epoch must still match.
+A locked keychain, timeout or `IncompatibleHost` (including a different
+protocol major after an update) cannot authorize a drain. Foom keeps the app
+open and warns that hosted shells may still be running. Retry with unlocked
+storage or use a compatible build to stop them. No fallback signals a PID.
+A process exit outside that barrier releases the lease and leaves live hosted shells recoverable.
 The setting never transfers an existing PTY between owners.

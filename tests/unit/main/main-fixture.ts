@@ -349,7 +349,8 @@ import type * as setupIpcModule from "../../../src/main/setup/setup-ipc";
 
 import { beforeEach, expect, vi } from "vitest";
 
-vi.mock("../../../src/main/terminals/terminal-ipc", () => ({
+vi.mock("../../../src/main/terminals/terminal-ipc", async () => ({
+  LocalDrainError: (await import("../../../src/main/terminals/local-shells")).LocalDrainError,
   attachTerminal: (
     _window: unknown,
     events: TerminalEvents,
