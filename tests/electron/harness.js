@@ -310,14 +310,16 @@ async function stopSession(page, id) {
 async function waitForNativeConfirmation(app, page) {
   const native = await app.browserWindow(page);
   try {
+    let focused = false;
     await expect
-      .poll(
-        async () =>
-          (await native.evaluate(
-            (window) => window.isFocused() && (process.platform === "darwin" || window.isVisible()),
-          )) || (await page.getByRole("alertdialog").count()) === 0,
-      )
+      .poll(async () => {
+        focused = await native.evaluate(
+          (window) => window.isFocused() && (process.platform === "darwin" || window.isVisible()),
+        );
+        return focused || (await page.getByRole("alertdialog").count()) === 0;
+      })
       .toBe(true);
+    return focused;
   } finally {
     await native.dispose();
   }
@@ -505,6 +507,79 @@ function installQuitAcknowledgement({ app, BrowserWindow }) {
     });
   };
   app.on("will-quit", ready);
+}
+
+// Only fixture teardown may follow Foom's "try again" prompt. Leave the
+// native error intact: the next app.quit() dismisses it through requestQuit.
+function requestFixtureQuit({ app, dialog }) {
+  const show = dialog.showMessageBox;
+  globalThis.fixtureQuitUnavailable = false;
+  dialog.showMessageBox = function (...args) {
+    const options = args.at(-1);
+    if (
+      options?.message === "Unable to quit Foom" &&
+      options.detail === "The quit confirmation could not be shown. Please try again."
+    ) {
+      globalThis.fixtureQuitUnavailable = true;
+    }
+    return show.apply(this, args);
+  };
+  app.quit();
+}
+
+async function acceptFixtureQuit(app, ordering, phase) {
+  await app.evaluate(requestFixtureQuit);
+  phase("wait for quit dialog or acknowledgement");
+  let requestedAgain = false;
+  let dialog;
+  await expect
+    .poll(async () => {
+      const state = await app.evaluate(() => ({
+        ready: globalThis.readyToQuit,
+        unavailable: globalThis.fixtureQuitUnavailable,
+      }));
+      if (state.ready) return true;
+      if (state.unavailable) {
+        if (requestedAgain)
+          throw new Error("Foom could not present the replacement quit confirmation");
+        requestedAgain = true;
+        ordering.record("harness:quit-confirmation-unavailable");
+        await app.evaluate(({ app }) => {
+          globalThis.fixtureQuitUnavailable = false;
+          app.quit();
+        });
+        return false;
+      }
+      for (const candidate of app.windows()) {
+        if (candidate.isClosed() || candidate.url() !== "app://confirmation/confirmation.html")
+          continue;
+        // A disabled button exists during hidden measurement. The one-second
+        // guard can withdraw it before the window ever gains native focus.
+        const presented = await candidate
+          .getByRole("button", { name: "Stop all and quit", disabled: false })
+          .count()
+          .catch((error) => {
+            if (candidate.isClosed()) return 0;
+            throw error;
+          });
+        if (presented) {
+          phase("wait for native quit presentation");
+          ordering.record("harness:native-wait-start");
+          const focused = await waitForNativeConfirmation(app, candidate);
+          ordering.record("harness:native-wait-end");
+          if (!focused) return false;
+          dialog = candidate;
+          return true;
+        }
+      }
+      return false;
+    })
+    .toBe(true);
+  if (!dialog) return;
+  phase("accept quit dialog");
+  ordering.record("harness:click-start");
+  await dialog.getByRole("button", { name: "Stop all and quit" }).click();
+  ordering.record("harness:click-end");
 }
 
 async function quitAndWait(app, requestQuit, phase = () => {}) {
@@ -982,42 +1057,10 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
           // Use the real quit dialog, including when the board has crashed.
           await quitAndWait(
             app,
-            async () => {
-              await app.evaluate(({ app }) => app.quit());
-              shutdownPhase = "wait for quit dialog or acknowledgement";
-              let quittingDialog;
-              await expect
-                .poll(async () => {
-                  if (await app.evaluate(() => globalThis.readyToQuit)) return true;
-                  for (const candidate of app.windows()) {
-                    if (candidate.url() !== "app://confirmation/confirmation.html") continue;
-                    const pending = await candidate
-                      .getByRole("button", { name: "Stop all and quit" })
-                      .count()
-                      .catch((error) => {
-                        if (candidate.isClosed()) return 0;
-                        throw error;
-                      });
-                    if (pending) {
-                      quittingDialog = candidate;
-                      return true;
-                    }
-                  }
-                  return false;
-                })
-                .toBe(true);
-              if (!(await app.evaluate(() => globalThis.readyToQuit))) {
-                const dialog = quittingDialog ?? (await confirmationPage(app));
-                shutdownPhase = "wait for native quit presentation";
-                ordering.record("harness:native-wait-start");
-                await waitForNativeConfirmation(app, dialog);
-                ordering.record("harness:native-wait-end");
-                shutdownPhase = "accept quit dialog";
-                ordering.record("harness:click-start");
-                await dialog.getByRole("button", { name: "Stop all and quit" }).click();
-                ordering.record("harness:click-end");
-              }
-            },
+            () =>
+              acceptFixtureQuit(app, ordering, (phase) => {
+                shutdownPhase = phase;
+              }),
             (phase) => {
               shutdownPhase = phase;
               recordQuit(`Harness phase: ${phase}`);
@@ -1325,6 +1368,7 @@ async function evaluateSettings(board, callback, argument) {
 }
 
 module.exports = {
+  acceptFixtureQuit,
   installQuitAcknowledgement,
   launchApp,
   killFixtureMain,
