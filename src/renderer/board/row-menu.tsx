@@ -7,7 +7,7 @@ import { useConfirmation } from "./use-confirmation";
 import type { ConfirmationClient } from "../../shared/confirmation";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { CSSProperties, ReactNode, RefCallback } from "react";
+import type { CSSProperties, ReactNode, RefCallback, RefObject } from "react";
 export interface RowAction {
   label: string;
   disabled?: boolean;
@@ -34,8 +34,10 @@ type MenuActions = readonly (RowAction | null)[];
 
 /** A submenu's link to the menu that opened it. */
 interface Nested {
+  menuRef: RefObject<HTMLDivElement | null>;
+  enter: () => void;
   parent: HTMLElement;
-  atRow: boolean;
+  rowGap: number | undefined;
   inline: boolean;
   loading: boolean;
   /** Move focus into the submenu when it opens; hovering opens it without focus. */
@@ -46,15 +48,29 @@ interface Nested {
   dismiss: () => void;
 }
 
+type PointerPosition = Pick<PointerEvent, "clientX" | "clientY">;
+
+// Project the last movement onto the near edge of the flyout, on either side.
+function headsIntoFlyout(from: PointerPosition, to: PointerPosition, bounds: DOMRect) {
+  const dx = to.clientX - from.clientX;
+  if (!dx) return false;
+  const edge = from.clientX < bounds.left ? bounds.left : bounds.right;
+  const scale = (edge - from.clientX) / dx;
+  if (scale < 1) return false;
+  const y = from.clientY + (to.clientY - from.clientY) * scale;
+  return y >= bounds.top && y <= bounds.bottom;
+}
+
 const submenuGap = 10;
+const hoverRowGap = 4;
 const viewportMargin = 8;
 const minSubmenuWidth = 120;
-function sideSpace({ left, right }: DOMRect) {
+function sideSpace({ left, right }: DOMRect, gap = submenuGap) {
   return {
     left,
     right,
-    leftSpace: left - submenuGap - viewportMargin,
-    rightSpace: window.innerWidth - right - submenuGap - viewportMargin,
+    leftSpace: left - gap - viewportMargin,
+    rightSpace: window.innerWidth - right - gap - viewportMargin,
   };
 }
 
@@ -134,26 +150,45 @@ export function RowMenu({
   const isNested = Boolean(nested);
   const inline = Boolean(nested?.inline);
   const parent = nested?.parent;
-  const atRow = nested?.atRow;
+  const rowGap = nested?.rowGap;
   const loading = !inline && nested?.loading;
   const stepperId = useId();
   const focusOnOpen = nested ? nested.focus : !panel || panel.pinned;
   const [sub, setSub] = useState<{
     index: number;
     parent: HTMLElement;
-    atRow: boolean;
+    rowGap: number | undefined;
     anchor: HTMLButtonElement;
     focus: boolean;
     inline: boolean;
     request?: { load: () => Promise<MenuActions> };
     loaded?: MenuActions;
   }>();
+  const flyoutRef = useRef<HTMLDivElement>(null);
+  const previousPointerRef = useRef<PointerPosition | undefined>(undefined);
+  const hoveredItemRef = useRef<HTMLButtonElement | null>(null);
+  const hoverTimerRef = useRef<number | undefined>(undefined);
+  const cancelHover = useCallback(() => {
+    window.clearTimeout(hoverTimerRef.current);
+    hoveredItemRef.current = null;
+  }, []);
+  useEffect(() => {
+    if (!sub) return;
+    // Portals are separate DOM trees. Cancel at every open level before
+    // a parent or child handles the key and stops propagation.
+    document.addEventListener("keydown", cancelHover, true);
+    return () => {
+      document.removeEventListener("keydown", cancelHover, true);
+      cancelHover();
+    };
+  }, [cancelHover, sub]);
   const drillTrigger = sub?.inline ? sub.anchor : undefined;
   const clickSub = sub && actions[sub.index]?.submenuOnHover === false ? sub : undefined;
   const clickTrigger = clickSub?.anchor;
   const confirmation = useConfirmation(confirmations);
   const [selected, setSelected] = useState<number>();
-  const ref = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const ref = nested?.menuRef ?? rootRef;
   const returnFocusRef = useRef<HTMLButtonElement>(null);
   const pointerPinRef = useRef(false);
   const removedFocusedActionRef = useRef(false);
@@ -196,12 +231,12 @@ export function RowMenu({
       // An outside click that already moved focus retains its chosen target.
       if (menu?.contains(document.activeElement)) restoreBoardFocus(anchor);
     };
-  }, [anchor, inline]);
+  }, [anchor, inline, ref]);
   useLayoutEffect(() => {
     const element = ref.current;
     if (element) return registerErrorFocus(element, anchor, close);
     return undefined;
-  }, [anchor, close]);
+  }, [anchor, close, ref]);
   useEffect(
     () =>
       confirmations?.onDialog?.(() => {
@@ -218,7 +253,8 @@ export function RowMenu({
       const button = anchor.getBoundingClientRect();
       if (parent) {
         const { left, right, leftSpace, rightSpace } = sideSpace(
-          atRow ? button : parent.getBoundingClientRect(),
+          rowGap === undefined ? parent.getBoundingClientRect() : button,
+          rowGap,
         );
         const fits = Math.max(leftSpace, rightSpace) >= minSubmenuWidth;
         menu.style.visibility = fits ? "" : "hidden";
@@ -227,9 +263,10 @@ export function RowMenu({
         const opensRight = menu.offsetWidth <= rightSpace || rightSpace >= leftSpace;
         const width = opensRight ? rightSpace : leftSpace;
         menu.style.setProperty("--submenu-max-width", `${String(width)}px`);
+        const gap = rowGap ?? submenuGap;
         const actualWidth = menu.getBoundingClientRect().width;
-        menu.style.left = `${String(opensRight ? right + submenuGap : left - actualWidth - submenuGap)}px`;
-        const top = atRow ? button.top : button.top - 7;
+        menu.style.left = `${String(opensRight ? right + gap : left - actualWidth - gap)}px`;
+        const top = rowGap === undefined ? button.top - 7 : button.top;
         menu.style.top = `${String(Math.max(8, Math.min(top, window.innerHeight - menu.offsetHeight - 8)))}px`;
         return;
       }
@@ -287,7 +324,7 @@ export function RowMenu({
       parent?.removeEventListener("scroll", position, true);
       window.removeEventListener("resize", resize);
     };
-  }, [anchor, placement, isPanel, point, keepOnResize, parent, atRow, inline, bottomAligned]);
+  }, [anchor, placement, isPanel, point, keepOnResize, parent, rowGap, inline, bottomAligned, ref]);
   useLayoutEffect(() => {
     // Pinning changes focus policy, not placement. Pointer pinning leaves focus
     // to the pressed launcher so it cannot scroll away before mouse-up.
@@ -309,6 +346,7 @@ export function RowMenu({
     isNested,
     bottomAligned,
     loading,
+    ref,
   ]);
   useEffect(() => {
     // The top-level menu owns dismissal for its submenu.
@@ -390,6 +428,7 @@ export function RowMenu({
     dismissOnScroll,
     clickTrigger,
     drillTrigger,
+    ref,
   ]);
   useLayoutEffect(() => {
     if (!sub && returnFocusRef.current) {
@@ -411,7 +450,15 @@ export function RowMenu({
     const atRow = Boolean(
       actions[index]?.submenuAtRow && column && body && column.offsetWidth < body.clientWidth,
     );
-    const { leftSpace, rightSpace } = sideSpace((atRow ? item : parent).getBoundingClientRect());
+    const rowGap = atRow
+      ? actions[index]?.submenuOnHover === false
+        ? submenuGap
+        : hoverRowGap
+      : undefined;
+    const { leftSpace, rightSpace } = sideSpace(
+      (atRow ? item : parent).getBoundingClientRect(),
+      rowGap,
+    );
     const inline = Math.max(leftSpace, rightSpace) < minSubmenuWidth;
     // Swapping the body on hover would put a different row under the pointer
     // before the click arrives. Drill in only on activation.
@@ -424,7 +471,7 @@ export function RowMenu({
         : {
             index,
             parent,
-            atRow,
+            rowGap,
             anchor: item,
             focus,
             inline,
@@ -451,7 +498,9 @@ export function RowMenu({
       {...(onAction ? { onAction } : {})}
       nested={{
         parent: sub.parent,
-        atRow: sub.atRow,
+        menuRef: flyoutRef,
+        enter: cancelHover,
+        rowGap: sub.rowGap,
         inline: sub.inline,
         loading: typeof submenu === "function" && !sub.loaded,
         focus: sub.focus,
@@ -471,7 +520,10 @@ export function RowMenu({
       role={panel ? "dialog" : drillingIn ? undefined : "menu"}
       tabIndex={nested ? -1 : undefined}
       data-pinned={panel?.pinned}
-      onPointerEnter={panel?.enter}
+      onPointerEnter={nested?.enter ?? panel?.enter}
+      onPointerMove={({ clientX, clientY }) => {
+        previousPointerRef.current = { clientX, clientY };
+      }}
       onPointerLeave={panel?.leave}
       onPointerDown={() => {
         if (panel?.pin && !panel.pinned) pointerPinRef.current = true;
@@ -617,12 +669,38 @@ export function RowMenu({
                 disabled={action.disabled}
                 style={{ "--item": index } as CSSProperties}
                 data-armed={(selected === index && Boolean(confirmation.arm)) || undefined}
-                onPointerLeave={confirmation.cancel}
+                onPointerLeave={() => {
+                  confirmation.cancel();
+                  hoveredItemRef.current = null;
+                }}
                 onBlur={confirmation.cancel}
                 onPointerEnter={(event) => {
+                  cancelHover();
                   if (clickSub || action.submenuOnHover === false) return;
-                  if (action.submenu) openSub(index, event.currentTarget, false, action.submenu);
-                  else if (!action.disabled) setSub(undefined);
+                  const item = event.currentTarget;
+                  const hover = () => {
+                    if (action.submenu) openSub(index, item, false, action.submenu);
+                    else if (!action.disabled) setSub(undefined);
+                  };
+                  const previous = previousPointerRef.current;
+                  const flyout = flyoutRef.current;
+                  if (
+                    sub &&
+                    !sub.inline &&
+                    sub.index !== index &&
+                    (panel || nested) &&
+                    previous &&
+                    flyout &&
+                    headsIntoFlyout(previous, event, flyout.getBoundingClientRect())
+                  ) {
+                    // Entering the trigger or its portal cancels this timer.
+                    // Leaving the sibling for facts turns the switch into a close.
+                    hoveredItemRef.current = item;
+                    hoverTimerRef.current = window.setTimeout(() => {
+                      if (hoveredItemRef.current === item) hover();
+                      else setSub(undefined);
+                    }, 250);
+                  } else hover();
                 }}
                 onClick={(event) => {
                   if (action.submenu) {

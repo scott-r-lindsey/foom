@@ -428,6 +428,7 @@ export function Sidebar(props: SidebarProps) {
                         ? [
                             {
                               label: "New worktree",
+                              submenuAtRow: true,
                               ...(machines.length > 0 && !menu?.field
                                 ? {
                                     submenu: machines.map((machine) => ({
@@ -458,6 +459,7 @@ export function Sidebar(props: SidebarProps) {
                         ? [
                             {
                               label: "New agent",
+                              submenuAtRow: true,
                               run: () => {},
                               submenu: machines.map((machine) => ({
                                 label: machine.name,
