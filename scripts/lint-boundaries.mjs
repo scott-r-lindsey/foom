@@ -133,7 +133,7 @@ export const processBoundaries = {
 export const areaPolicy = configuredAreas;
 // Historical ceiling, not a regeneratable allowlist. Shrink area-boundaries.json
 // as dependencies disappear. Amending this snapshot requires an explicit policy PR.
-const snapshotDigest = "943f2c742a4525a1ea9a0427444ddc52a2d3e7e49985a07ea1b5fe4230ade891";
+const snapshotDigest = "4c98aa732088a660280d11cc65f836a46b29179ee3daf48346708ecd48f34811";
 
 /** @param {AreaPolicy} policy */
 export function validateAreaPolicy(policy) {
@@ -376,13 +376,22 @@ export const areaBoundaries = {
     }
     function checkTarget(node, target, typeOnly) {
       const to = areaOwner(target);
-      if (!to || to.process !== from.process || to.area === "(root)" || from.area === to.area)
-        return;
+      if (!to || to.process !== from.process || from.area === to.area) return;
       const data = {
         from: `${from.process}/${from.area}`,
         to: `${to.process}/${to.area}`,
         file: relative(sourceRoot, target).split(sep).join("/"),
       };
+      if (to.area === "(root)") {
+        // The renderer shares root helpers, but startup composes the data layer.
+        if (
+          from.process === "renderer" &&
+          from.area === "data" &&
+          (data.file === "renderer/app.tsx" || data.file === "renderer/renderer.tsx")
+        )
+          context.report({ node, messageId: "wiring", data });
+        return;
+      }
       if (!Object.hasOwn(areas, to.area)) {
         context.report({ node, messageId: "unknown", data });
         return;

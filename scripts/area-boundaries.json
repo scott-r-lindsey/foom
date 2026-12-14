@@ -141,6 +141,7 @@
       "imports": {
         "about": "value",
         "board": "value",
+        "data": "value",
         "preflight": "value",
         "terminal": "value",
         "ui": "value"
@@ -160,6 +161,7 @@
     "board": {
       "publicModules": ["board-view.tsx"],
       "imports": {
+        "data": "value",
         "sound": "value",
         "terminal": "value",
         "ui": "value"

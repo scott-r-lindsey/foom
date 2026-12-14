@@ -90,6 +90,10 @@ afterAll(() => {
 const aliasFile = resolve(aliasDirectory, "config/example.ts");
 
 const areaValid: [string, string][] = [
+  ["renderer/data/view-hooks.ts", 'import type { SettingsReader } from "../settings-source.d";'],
+  ["renderer/data/view-hooks.ts", 'import { restoreBoardFocus } from "../focus-restore";'],
+  ["renderer/example.tsx", 'import { useSettingsView } from "./data/view-hooks";'],
+  ["renderer/board/example.tsx", 'import { useAgentsView } from "../data/view-hooks";'],
   ["main/data-import/example.ts", 'import "../data/view-changes";'],
   ["main/data-import/example.ts", 'import "../control/runtime";'],
   ["main/data-import/example.ts", 'import type { Workspace } from "../workspace/workspace";'],
@@ -130,6 +134,10 @@ const areaValid: [string, string][] = [
   ["main/workspace/example.ts", 'import { profile } from "../profile";'],
 ];
 const areaInvalid: [string, string, string][] = [
+  ["renderer/data/view-hooks.ts", 'import "../app";', "wiring"],
+  ["renderer/data/view-hooks.ts", 'import "../renderer";', "wiring"],
+  ["renderer/data/view-hooks.ts", 'export * from "../app.js";', "wiring"],
+  ["renderer/data/view-hooks.ts", 'import("../renderer.tsx");', "wiring"],
   ["main/agents/example.ts", 'import "../terminals/remote-bootstrap";', "entry"],
   ["main/agents/agents.ts", 'import "../terminals/terminal-ipc";', "stale"],
   [
@@ -184,7 +192,9 @@ const areaInvalid: [string, string, string][] = [
   ],
   ["main/profile.ts", 'import "./wiring/application";', "wiring"],
   ["main/main.ts", 'import "./wiring/workspace";', "entry"],
-  ["renderer/board/example.tsx", 'import { secret } from "../data/queries";', "edge"],
+  ["renderer/board/example.tsx", 'import { secret } from "../data/queries";', "entry"],
+  ["renderer/example.tsx", 'import "./data/queries";', "entry"],
+  ["renderer/data/example.ts", 'import "../board/board-view";', "edge"],
   ["renderer/board/example.tsx", 'export * from "../terminal/internal";', "entry"],
   ["renderer/board/example.tsx", 'import("../terminal/internal");', "entry"],
   ["renderer/board/example.tsx", 'require("../terminal/internal");', "entry"],
