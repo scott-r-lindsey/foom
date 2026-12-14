@@ -7,7 +7,7 @@ import type { ExecutionSnapshot } from "../../shared/execution";
 import { createTerminalView } from "../terminal/terminal-view-source";
 import type { SidebarRepository } from "./sidebar.d";
 import type { createShell } from "../terminal/shell-controller";
-import { repositoryKey } from "./sidebar-model";
+import { agentNames, repositoryKey } from "./sidebar-model";
 import type { BackgroundErrorReporter, BoardSource } from "./board-source.d";
 import type { BoardRow } from "./board.d";
 import type { TerminalActivity } from "../../shared/desktop";
@@ -138,6 +138,7 @@ export function createAppSource(): BoardSource {
   let shellName = "Shell";
   let home: HomeShellFacts | undefined;
   let machines: readonly SidebarMachine[] = [];
+  let localRevision = 0;
   let shellId = pendingShell;
   const listeners = new Set<() => void>();
   const activityListeners = new Set<(batch: readonly TerminalActivity[]) => void>();
@@ -311,6 +312,16 @@ export function createAppSource(): BoardSource {
       : { ...row, rate: rates.get(row.id) ?? row.rate };
   };
   const snapshot = (next: WorkspaceSnapshot, settledReplacement?: string) => {
+    if (workspaceSnapshot && workspaceSnapshot.repositories !== next.repositories) {
+      const registered = new Set(next.repositories.map((repo) => repo.path));
+      if (
+        registered.size !== workspaceSnapshot.repositories.length ||
+        workspaceSnapshot.repositories.some((repo) => !registered.has(repo.path))
+      ) {
+        localRevision++;
+        sidebar = sidebar.filter((repo) => registered.has(repo.path));
+      }
+    }
     workspaceSnapshot = next;
     loaded = true;
     repositories = next.repositories.map((repo) => repo.name);
@@ -345,9 +356,8 @@ export function createAppSource(): BoardSource {
       }
       const repository = next.repositories.find((repo) => repo.path === entry.repository);
       const remoteMain = entry.placement?.kind === "remote" && entry.branch === "Main checkout";
-      const checkout = sidebar
-        .find((repo) => repo.path === entry.repository)
-        ?.worktrees.find((tree) => tree.path === entry.worktree);
+      const listing = sidebar.find((repo) => repo.path === entry.repository);
+      const checkout = listing?.worktrees.find((tree) => tree.path === entry.worktree);
       if (entry.execution) acceptExecution(entry.execution);
       // A queued restore has no host yet; its old exited verdict is not a
       // failure of the replacement that is still starting.
@@ -419,7 +429,8 @@ export function createAppSource(): BoardSource {
           !entry.config &&
           !entry.reattachOnly &&
           !remoteMain &&
-          !sidebar.find((repo) => repo.path === entry.repository)?.unavailable &&
+          (!repository || !!listing) &&
+          !listing?.unavailable &&
           (!checkout || checkout.prunable) &&
           !(
             entry.placement?.kind === "remote" &&
@@ -497,6 +508,7 @@ export function createAppSource(): BoardSource {
         ...rows,
       ];
       publish();
+      return { terminalId: created.id };
     } catch {
       rows = [
         ...rows.filter((row) => row.id !== shellId),
@@ -520,7 +532,7 @@ export function createAppSource(): BoardSource {
     const refresh = async (localOnly = false) => {
       const current = ++revision;
       const active = () => !disposed && current === revision;
-      await Promise.all([
+      const [workspaceFailed, inventoryApplied] = await Promise.all([
         (async () => {
           try {
             const next = await window.desktop.workspace();
@@ -529,6 +541,7 @@ export function createAppSource(): BoardSource {
             snapshot(next);
           } catch {
             if (active()) errors?.report("workspace-refresh", "Unable to load terminals.");
+            return true;
           }
         })(),
         (async () => {
@@ -539,8 +552,13 @@ export function createAppSource(): BoardSource {
             rows = [...rows];
             publish();
           }
+          return true;
         })(),
       ]);
+      // A fresh fleet listing can still supply registrations if the matching
+      // workspace read failed. Preserve the last known terminals.
+      if (workspaceFailed && inventoryApplied && active() && workspaceSnapshot)
+        snapshot({ ...workspaceSnapshot, repositories: sidebar });
     };
     const offWorkspace = window.desktop.onWorkspaceChange((localOnly, change) => {
       if (change?.cause === "decisions") {
@@ -634,6 +652,7 @@ export function createAppSource(): BoardSource {
     void refresh();
     return () => {
       disposed = true;
+      localRevision++;
       for (const operation of inventoryFailures) errors?.clear(operation);
       errors?.clear("workspace-refresh");
       errors?.clear("sidebar-refresh");
@@ -742,8 +761,19 @@ export function createAppSource(): BoardSource {
     },
     confirmations: window.desktop.confirmations,
     isReady: () => loaded,
-    isSidebarReady: () => inventoryLoaded,
-    getSidebar: () => sidebar,
+    isSidebarReady: () =>
+      inventoryLoaded &&
+      !workspaceSnapshot?.repositories.some(
+        (repo) => !sidebar.some((listing) => listing.path === repo.path),
+      ),
+    getSidebar: () => {
+      // Registration is available even while Git or host inventory is pending or failed.
+      if (!workspaceSnapshot) return sidebar;
+      const listed = new Map(sidebar.map((repo) => [repo.path, repo]));
+      return workspaceSnapshot.repositories.map(
+        (repo) => listed.get(repo.path) ?? { ...repo, worktrees: [] },
+      );
+    },
     getMachines: () => machines,
     shellName: () => shellName,
     homeShell: () => home,
@@ -767,8 +797,7 @@ export function createAppSource(): BoardSource {
     onFocusWorktree: (callback) => window.desktop.onFocusWorktree?.(callback) ?? (() => {}),
     sidebarCommand: async (command, startup) => {
       if ("id" in command && command.id === shellId && command.kind === "restart") {
-        await restart();
-        return;
+        return restart();
       }
       if (command.kind === "close" && command.id === pendingShell) {
         rows = rows.filter((row) => row.id !== pendingShell);
@@ -822,7 +851,17 @@ export function createAppSource(): BoardSource {
         rows = rows.filter((row) => row.id !== command.id);
         if (command.id === shellId) shellId = pendingShell;
       }
-      if (command.kind !== "forget") await refreshInventory();
+      // Main broadcasts inventory changes on launch. Attach the returned terminal
+      // from the workspace snapshot without waiting for unrelated host scans.
+      if (command.kind === "resume" || command.kind === "new-conversation") return;
+      if (
+        !result &&
+        (command.kind === "launch" ||
+          command.kind === "repository-launch" ||
+          command.kind === "resume-id")
+      )
+        return;
+      if (!result && command.kind !== "forget") await refreshInventory();
       snapshot(await window.desktop.workspace());
       return result;
     },
@@ -830,11 +869,44 @@ export function createAppSource(): BoardSource {
       subscribe: (listener) => window.desktop.onSetupChange(listener),
       confirmations: window.desktop.confirmations,
       load: async () => {
+        const revision = ++localRevision;
         const [workspace, scan, setup] = await Promise.all([
           window.desktop.workspace(),
           window.desktop.scanAgents(false),
           window.desktop.setupState(),
         ]);
+        if (
+          !inventoryLoaded &&
+          revision === localRevision &&
+          setup.settings.registeredHosts?.length
+        ) {
+          // Local launchers and Git listings are usable before SSH discovery finishes.
+          machines = [
+            {
+              host: null,
+              name: "localhost",
+              available: true,
+              agents: scan.agents
+                .filter((agent) => agent.path && setup.settings.agents[agent.id])
+                .map((agent) => ({
+                  id: agent.id,
+                  name: agent.name ?? agentNames.get(agent.id) ?? agent.id,
+                })),
+            },
+          ];
+          void window.desktop.sidebarInventory("local").then(
+            (inventory) => {
+              if (inventoryLoaded || revision !== localRevision) return;
+              sidebar = inventory.repositories;
+              shellName = inventory.shell;
+              rows = [...rows];
+              publish();
+            },
+            () => {
+              // Workspace registrations remain visible until the full read recovers.
+            },
+          );
+        }
         return {
           repositories: workspace.repositories,
           agents: scan.agents,
@@ -888,6 +960,10 @@ export function createAppSource(): BoardSource {
       if (row?.state === "needs_input")
         await window.desktop.feedback(id, row.verdictId ?? null, "dismissed");
     },
-    shell: { restart },
+    shell: {
+      restart: async () => {
+        await restart();
+      },
+    },
   };
 }

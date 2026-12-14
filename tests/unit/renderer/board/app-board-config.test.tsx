@@ -83,9 +83,9 @@ test.each(["via-claude", "via-codex", "via-agy", "via-new-provider"] as const)(
     mock.sidebarCommand.mockImplementationOnce(() => {
       mock.workspace.mockResolvedValue({
         repositories: [],
-        terminals: [agent("other"), configured],
+        terminals: [{ ...configured, id: "other" }, configured],
       });
-      return Promise.resolve();
+      return Promise.resolve({ terminalId: "cfg" });
     });
     act(() => {
       mock.command?.(route);
@@ -103,7 +103,7 @@ test.each(["via-claude", "via-codex", "via-agy", "via-new-provider"] as const)(
         repositories: [],
         terminals: [agent("other"), configured, { ...configured, id: "cfg-2" }],
       });
-      return Promise.resolve();
+      return Promise.resolve({ terminalId: "cfg-2" });
     });
     act(() => {
       mock.command?.(route);

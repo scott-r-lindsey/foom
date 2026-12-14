@@ -53,8 +53,8 @@ payload at runtime. The preloads expose only the matching capabilities. Every te
 | `terminal:activity` | main → renderer | batched `[{ id, rate }]`, about 10 per second at most |
 | `terminal:state` | main → renderer | `{ id, verdictId, state, reason, signal, confidence, timestamp }`; `verdictId` is null for user actions and unstored verdicts |
 | `terminal:feedback` | renderer → main (invoke) | `id`, `verdictId` (null only for the current unstored verdict), `replied` / `dismissed` / `ignored` |
-| `workspace:sidebar` | renderer → main (invoke) | → repositories with complete worktree inventories and the main-selected shell name |
-| `workspace:sidebar-command` | renderer → main (invoke) | validated discriminated command: launch by registered repository/worktree and agent ID, stop/close/restart/take-over/make-orchestrator/revoke-orchestrator by owned terminal ID, remove linked worktree by validated path, or forget repository; main owns confirmations. Home-shell launch returns `{ terminalId }` for that request (preload validates and projects the ID); other commands expose no reply data |
+| `workspace:sidebar` | renderer → main (invoke) | No arguments returns complete inventory. Optional `"local"` returns provisional local Git listings and shell name without SSH, preview or machine membership. |
+| `workspace:sidebar-command` | renderer → main (invoke) | validated discriminated command: launch by registered repository/worktree and agent ID, stop/close/restart/take-over/make-orchestrator/revoke-orchestrator by owned terminal ID, remove linked worktree by validated path, or forget repository; main owns confirmations. `launch`, `machine-launch`, `repository-launch`, `home-shell`, `restart`, `resume-id` and `config-launch` return `{ terminalId }` on success. Preload validates and projects that ID. In-place resumes keep their terminal ID. Other commands expose no reply data |
 | `workspace:message-board` | renderer → main (invoke) | profile board reads and human mutations, including a structured answer batch with an idempotency key. The exact registered board frame is required. Main supplies answer authorship and PR heads. A preview request names a known question by post ID and index and returns a bounded PNG or null. |
 | `workspace:snapshot` | renderer → main (invoke) | → `{ repositories, terminals }`, each launched terminal with its agent, repository, worktree, branch, and latest state |
 | `workspace:add-repository` | renderer → main (invoke) | none; main shows the directory picker → repository or null |
@@ -254,7 +254,7 @@ spawn. A main-only signal stops SSH bootstrap until a session-open request may
 have been sent; signals are stripped before terminal-host serialization. Once
 open may have been sent, completion after cancellation closes the new terminal
 through the existing host-bound cleanup path, preserving its checkout. The source also closes a late result if cancellation
-races the command reply and inventory refresh. Startup labels and reserved tile
+races the command reply and workspace snapshot. Startup labels and reserved tile
 placement are renderer view state and do not authorize attachment or input.
 
 A declined sharing warning returns no terminal ID and emits no

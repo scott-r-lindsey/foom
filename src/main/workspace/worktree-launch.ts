@@ -773,7 +773,7 @@ export async function resumeId(
   this: WorktreeLaunchContext,
   command: Extract<SidebarCommand, { kind: "resume-id" }>,
   confirm: ConfirmWorkspace,
-): Promise<void> {
+): Promise<string | undefined> {
   const { checkout, agent, id } = command;
   resumeArguments(agent, id);
   const key = `${agent}\0${id}`;
@@ -800,9 +800,9 @@ export async function resumeId(
     );
     if (running) {
       this.deps.reveal?.(running.id);
-      return;
+      return running.id;
     }
-    await this.startExisting(
+    return this.startExisting(
       checkout.repository,
       checkout.worktree,
       agent,
@@ -816,7 +816,7 @@ export async function resumeId(
   })();
   this.resumeStarts.set(key, pending);
   try {
-    await pending;
+    return await pending;
   } finally {
     if (this.resumeStarts.get(key) === pending) this.resumeStarts.delete(key);
   }
@@ -883,7 +883,12 @@ export async function startExisting(
             : undefined;
         const registeredRemote = await this.orchestration.remoteCheckout(worktree, run);
         const isRemote = registeredRemote !== undefined || mappedRemote;
-        const tree = (await this.worktrees(repository)).find((item) => item.path === worktree);
+        // Local launch authorization needs a fresh local listing, never a fleet scan.
+        const trees =
+          registeredRemote || registeredHost !== undefined
+            ? await this.worktrees(repository)
+            : await this.deps.worktrees.listWorktrees(repository);
+        const tree = trees.find((item) => item.path === worktree);
         if (!tree) throw new Error("Worktree was removed. Choose another checkout.");
         if (tree.bare || tree.prunable || tree.locked) throw new Error("Worktree is unavailable");
         if (reservation === undefined) {

@@ -2673,7 +2673,10 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
       ipcRenderer.removeListener("workspace:focus-worktree", listener);
     };
   },
-  sidebarInventory: () => reply("workspace:sidebar", validSidebarInventory),
+  sidebarInventory: (scope) =>
+    scope === undefined
+      ? reply("workspace:sidebar", validSidebarInventory)
+      : reply("workspace:sidebar", validSidebarInventory, scope),
   cancelSidebarLaunch: (id) => invokeVoid("workspace:cancel-launch", id),
   onSidebarLaunchStarted: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, value: unknown) => {
@@ -2686,23 +2689,24 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
   },
   sidebarCommand: async (command, launch) => {
     if (
+      command.kind === "restart" ||
+      command.kind === "resume-id" ||
+      command.kind === "config-launch" ||
       command.kind === "home-shell" ||
       command.kind === "machine-launch" ||
       command.kind === "repository-launch" ||
       command.kind === "launch"
     ) {
+      const created = shape({
+        terminalId: (value): value is string => nonempty(value) && value.length <= 200,
+      });
+      const canDecline =
+        command.kind === "repository-launch" ||
+        command.kind === "launch" ||
+        command.kind === "resume-id";
       return reply(
         "workspace:sidebar-command",
-        command.kind === "repository-launch" || command.kind === "launch"
-          ? either(
-              absent,
-              shape({
-                terminalId: (value): value is string => nonempty(value) && value.length <= 200,
-              }),
-            )
-          : shape({
-              terminalId: (value): value is string => nonempty(value) && value.length <= 200,
-            }),
+        canDecline ? either(absent, created) : created,
         ...(launch === undefined ? [command] : [command, launch]),
       );
     }

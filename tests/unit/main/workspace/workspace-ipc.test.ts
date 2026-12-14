@@ -318,6 +318,10 @@ test("sidebar commands copy known fields, validate IDs and paths, and keep confi
   requestDialog.mockResolvedValue(true);
   await invoke("workspace:sidebar");
   expect(inventory).toHaveBeenCalledOnce();
+  await invoke("workspace:sidebar", ["local"]);
+  expect(inventory).toHaveBeenCalledWith("local");
+  await expect(invoke("workspace:sidebar", ["remote"])).rejects.toThrow();
+  await expect(invoke("workspace:sidebar", ["local", "extra"])).rejects.toThrow();
   for (const value of [
     { kind: "launch", repository: "/repo", worktree: "/tree", run: "shell" },
     { kind: "launch", repository: "/repo", worktree: "/tree", run: "claude" },

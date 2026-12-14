@@ -2,7 +2,7 @@ const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const { gzipSync } = require("node:zlib");
-const { mkdir, mkdtemp, readFile, writeFile, rename, rm } = require("node:fs/promises");
+const { mkdir, mkdtemp, readFile, realpath, writeFile, rename, rm } = require("node:fs/promises");
 const path = require("node:path");
 const { tmpdir } = require("node:os");
 const { gitSync } = require("../helpers/git.js");
@@ -10,11 +10,30 @@ const { evidencePath } = require("../helpers/evidence.js");
 const { deadline, expect } = require("./test-policy.js");
 const {
   evaluateSettings,
+  openSettingsScreen,
   boardPage,
   launchApp,
   removeAfterApps,
+  restartShellFromSidebar,
   assertAccessible,
 } = require("./harness.js");
+
+async function holdSidebarInventory(app) {
+  // Keep Git and host inventory pending while registrations reach both boards.
+  await app.evaluate(({ ipcMain }) => {
+    const channel = "workspace:sidebar";
+    const read = ipcMain._invokeHandlers.get(channel);
+    const { promise, resolve } = Promise.withResolvers();
+    ipcMain.once("test:release-inventory", resolve);
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (...args) => {
+      const inventory = await read(...args);
+      await promise;
+      return inventory;
+    });
+  });
+  return () => app.evaluate(({ ipcMain }) => ipcMain.emit("test:release-inventory"));
+}
 
 async function sidebarMachines(context, startupOnly = false, scenario = "standard") {
   const origin =
@@ -33,6 +52,16 @@ async function sidebarMachines(context, startupOnly = false, scenario = "standar
   const exitedSsh = path.join(root, "exited-ssh");
   const discoveryGate = path.join(root, "discovery-gate");
   const discoveryEntered = path.join(root, "discovery-entered");
+  if (scenario === "pending-inventory")
+    await writeFile(
+      path.join(bin, "codex"),
+      `#!${process.execPath}
+if (process.argv.includes("--version")) console.log("codex-cli 0.161.0");
+else if (process.argv.includes("--help")) console.log("-c --no-alt-screen");
+else { console.log("HOME_CODEX_READY"); process.stdin.resume(); }
+`,
+      { mode: 0o700 },
+    );
   if (startupOnly)
     await writeFile(
       path.join(bin, "claude"),
@@ -91,6 +120,15 @@ const args=process.argv.slice(2);const host=args[args.indexOf('--')+1];
 process.on('SIGTERM', () => process.exit(0));
 process.on('exit', () => fs.appendFileSync(${JSON.stringify(exitedSsh)}, String(process.pid)+'\\n'));
 let held = false;
+if(host==='slow-cloud'||host==='musl-cloud'){
+ fs.appendFileSync(${JSON.stringify(blockedSsh)},host+'\\n');
+ if(host==='slow-cloud'){
+   const fail=()=>fs.existsSync(${JSON.stringify(launchGate)})?setTimeout(fail,20):process.exit(255);
+   fail();
+ } else if(args.at(-1)==='uname -s; uname -m') console.log('Linux\\nx86_64');
+ else { console.log('FOOM-LIBC-UNSUPPORTED'); process.exitCode=1; }
+ return;
+}
 assert.ok(['fixture-cloud','offline-cloud'].includes(host));
 for(const flag of ['BatchMode=yes','ClearAllForwardings=yes','ForwardAgent=no','ForwardX11=no'])assert.ok(args.includes(flag));
 function run() {
@@ -137,6 +175,86 @@ function wait() { if (args.at(-1).includes('FOOM-READY') && fs.existsSync(${JSON
 wait();`,
     { mode: 0o700 },
   );
+  if (scenario === "pending-inventory") {
+    const profile = path.join(root, "old-profile");
+    const repo = path.join(root, "idle-repo");
+    await mkdir(profile);
+    await mkdir(repo);
+    gitSync(["init", "-q", "-b", "main"], { cwd: repo });
+    gitSync(["remote", "add", "origin", origin], { cwd: repo });
+    await writeFile(
+      path.join(profile, "worktrees.json"),
+      // Registration persists the canonical path even when macOS TMPDIR uses /var.
+      JSON.stringify({ version: 1, repositories: [await realpath(repo)], managed: [] }),
+    );
+    await writeFile(
+      path.join(profile, "settings.json"),
+      JSON.stringify({
+        version: 1,
+        settings: {
+          setupComplete: true,
+          checkForUpdates: false,
+          showNewChildren: true,
+          agents: { codex: true },
+          registeredHosts: ["slow-cloud", "musl-cloud"].map((host) => ({
+            host,
+            codeFolder: "/remote/code",
+          })),
+        },
+      }),
+    );
+    await writeFile(launchGate, "hold");
+    const app = await launchApp(context, {
+      fixture: "restored",
+      args: [`--user-data-dir=${profile}`, "--foom-isolated-state"],
+      env: { PATH: bin },
+    });
+    const page = await boardPage(app);
+    try {
+      await expect.poll(() => readFile(blockedSsh, "utf8").catch(() => "")).toContain("slow-cloud");
+      await expect.poll(() => readFile(blockedSsh, "utf8").catch(() => "")).toContain("musl-cloud");
+      await page.getByRole("button", { name: "Actions for Home shell", exact: true }).click();
+      const start = performance.now();
+      await page.getByRole("menuitem", { name: "New shell", exact: true }).click();
+      await expect
+        .poll(() => page.evaluate(async () => (await window.desktop.workspace()).terminals.length))
+        .toBe(1);
+      await expect(page.locator(".tile-startup")).toHaveCount(0);
+      await expect(page.locator(".terminal-tile .xterm")).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Actions for idle-repo", exact: true }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Actions for localhost", exact: true }).click();
+      await page.getByRole("menuitem", { name: "New Codex", exact: true }).click();
+      await expect(
+        page.locator(".terminal-tile .xterm").filter({ hasText: "HOME_CODEX_READY" }),
+      ).toBeVisible();
+      await expect(page.locator(".tile-startup")).toHaveCount(0);
+      const latency = performance.now() - start;
+      context.diagnostic(`Home launch latency: ${latency} ms`);
+      assert.ok(latency < deadline(10000));
+      const terminals = await page.evaluate(
+        async () => (await window.desktop.workspace()).terminals,
+      );
+      assert.deepEqual(terminals.map((row) => row.agent).sort(), ["codex", "shell"]);
+      const home = await app.evaluate(({ app }) => app.getPath("home"));
+      for (const row of terminals) {
+        assert.ok(row.home);
+        assert.notEqual(row.placement?.kind, "remote");
+        assert.equal(row.worktree, home);
+      }
+      await expect(
+        page.getByRole("button", { name: "Actions for Main checkout", exact: true }),
+      ).toBeVisible();
+    } finally {
+      await rm(launchGate, { force: true });
+    }
+    for (const host of ["slow-cloud", "musl-cloud"])
+      await expect(
+        page.getByRole("button", { name: `Actions for ${host}`, exact: true }),
+      ).toBeDisabled();
+    return;
+  }
   const app = await launchApp(context, { fixture: "repository", env: { PATH: bin } });
   const page = await boardPage(app);
   const width = [
@@ -1091,3 +1209,101 @@ test(
   { skip: process.platform === "win32", timeout: deadline(60000) },
   (context) => sidebarMachines(context, true, "pending-edits"),
 );
+
+test("an idle repository added in Settings appears in existing and new sidebars", async (context) => {
+  const code = await mkdtemp(path.join(tmpdir(), "foom-idle-repository-"));
+  removeAfterApps(context, code);
+  const repo = path.join(code, "idle-repo");
+  await mkdir(repo);
+  gitSync(["init", "-q", "-b", "main"], { cwd: repo });
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const board = await boardPage(app);
+  const settings = await openSettingsScreen(board, "repositories");
+  await app.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+  }, code);
+  await settings.getByRole("button", { name: "Choose folder…" }).click();
+  const release = await holdSidebarInventory(app);
+  try {
+    await settings.getByRole("checkbox", { name: "idle-repo" }).click();
+    await expect
+      .poll(() =>
+        board.evaluate(async () =>
+          (await window.desktop.workspace()).repositories.map((repo) => repo.name),
+        ),
+      )
+      .toEqual(["idle-repo"]);
+    const row = (page) => page.getByRole("button", { name: "Actions for idle-repo", exact: true });
+    await expect(row(board)).toBeVisible();
+    await board.evaluate(() => window.desktop.appMenu.execute("new-window"));
+    await expect
+      .poll(() => app.windows().filter((page) => page.url() === "app://bundle/index.html").length)
+      .toBe(2);
+    const other = app
+      .windows()
+      .find((page) => page !== board && page.url() === "app://bundle/index.html");
+    assert.ok(other);
+    await expect(row(other)).toBeVisible();
+  } finally {
+    await release();
+  }
+  await expect(board.getByRole("button", { name: "Main checkout", exact: true })).toBeVisible();
+});
+
+test(
+  "localhost Shell and Codex attach in Home while sidebar inventory is pending",
+  {
+    skip: process.platform === "win32",
+    timeout: deadline(60000),
+  },
+  (context) => sidebarMachines(context, true, "pending-inventory"),
+);
+
+test("Home restart names and opens its own shell during a concurrent launch with held inventory", async (context) => {
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const page = await boardPage(app);
+  await page.getByRole("button", { name: "Actions for Home shell", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New shell", exact: true }).click();
+  const row = page.locator(".board-row");
+  await expect(row).toHaveCount(1);
+  // The row can publish before attachment focuses the new shell. Let that
+  // focus transfer finish before F2 opens the editor, which commits on blur.
+  const input = page.locator(".terminal-tile .xterm-helper-textarea");
+  await expect(input).toBeFocused();
+  await expect(input).toBeEditable();
+  await row.press("F2");
+  const name = page.getByRole("textbox", { name: "Session name" });
+  await name.fill("Home helper");
+  await name.press("Enter");
+  await expect(row).toContainText("Home helper");
+  await page.evaluate(async () => {
+    const [shell] = (await window.desktop.workspace()).terminals;
+    window.desktop.input(shell.id, "exit\r");
+  });
+  const release = await holdSidebarInventory(app);
+  try {
+    await app.evaluate(({ ipcMain }) => {
+      const channel = "workspace:sidebar-command";
+      const invoke = ipcMain._invokeHandlers.get(channel);
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, async (event, command, ...args) => {
+        if (command.kind === "restart") {
+          await invoke(event, { kind: "home-shell" });
+          const result = await invoke(event, command);
+          global.restartedShell = result.terminalId;
+          return result;
+        }
+        return invoke(event, command, ...args);
+      });
+    });
+    await restartShellFromSidebar(page);
+    await expect(row).toHaveCount(2);
+    await expect(page.locator(".terminal-tile")).toContainText("Home helper");
+    const id = await app.evaluate(() => global.restartedShell);
+    assert.ok(id);
+    await page.evaluate((id) => window.desktop.input(id, "echo RESTART_TARGET\r"), id);
+    await expect(page.locator(".terminal-tile .xterm")).toContainText("RESTART_TARGET");
+  } finally {
+    await release();
+  }
+});

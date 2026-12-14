@@ -131,7 +131,7 @@ export interface WorkspaceMethods {
   resumeId(
     command: Extract<SidebarCommand, { kind: "resume-id" }>,
     confirm: ConfirmWorkspace,
-  ): Promise<void>;
+  ): Promise<string | undefined>;
   startExisting(
     repository: string,
     worktree: string,
@@ -153,7 +153,7 @@ export interface WorkspaceMethods {
   configCredential(): Promise<{ token: string; env: Record<string, string> }>;
   startConfig(run: AgentId, replacement?: { id: string; conversationId?: string }): Promise<string>;
   probeState(id: string, state: TerminalState | null): TerminalState | null;
-  sidebarInventory(): Promise<SidebarInventory>;
+  sidebarInventory(scope?: "local"): Promise<SidebarInventory>;
   sidebarCommand(
     command: Exclude<SidebarCommand, { kind: "open-handoff-link" }>,
     confirm: ConfirmWorkspace,

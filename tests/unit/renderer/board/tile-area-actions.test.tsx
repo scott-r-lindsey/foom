@@ -42,8 +42,9 @@ test("tile pointer selection focuses terminal space and middle clicks inside xte
 test("shell restart stays in the sidebar menu and places the replacement in the same tile", async () => {
   const { screen, click, source, data, views } = setup();
   source.sidebarCommand = vi.fn(async (command: SidebarCommand) => {
-    if (command.kind === "restart") data.update(command.id, { id: "replacement", exited: false });
-    await Promise.resolve();
+    if (command.kind !== "restart") return;
+    data.update(command.id, { id: "replacement", exited: false });
+    return Promise.resolve({ terminalId: "replacement" });
   });
   act(() => {
     data.update("permission", { kind: "shell", exited: true, state: "done" });
@@ -437,6 +438,7 @@ test.each(["empty", "reassigned", "removed"] as const)(
         await new Promise<void>((resolve) => {
           finish = resolve;
         });
+        return { terminalId: "replacement" };
       }
     });
     act(() => {

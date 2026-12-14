@@ -418,6 +418,8 @@ test("worktree launch and removal have dedicated channels", async () => {
   await api.startWorktree(request);
   await api.removeWorktree("t1");
   await api.sidebarInventory();
+  await api.sidebarInventory("local");
+  expect(mock.invoke).toHaveBeenCalledWith("workspace:sidebar", "local");
   await api.sidebarCommand({ kind: "stop", id: "t1" });
   expect(mock.invoke).toHaveBeenCalledWith("workspace:start", request);
   expect(mock.invoke).toHaveBeenCalledWith("workspace:remove", "t1");
@@ -1750,6 +1752,30 @@ test("host bridge validates every nested fact and strips undeclared host data", 
     mock.invoke.mockResolvedValue(bad);
     await expect(api.hosts({ action: "list" })).rejects.toThrow();
   }
+});
+
+test("restart, config launch and pasted resume project bounded terminal IDs", async () => {
+  const api = await bridge();
+  const resume = {
+    kind: "resume-id",
+    checkout: { repository: "/repo", worktree: "/repo" },
+    agent: "claude",
+    id: "external",
+  } as const;
+  for (const command of [
+    { kind: "restart", id: "old" },
+    { kind: "config-launch", run: "shell" },
+    resume,
+  ] as const) {
+    mock.invoke.mockResolvedValue({ terminalId: "created", extra: "private" });
+    await expect(api.sidebarCommand(command)).resolves.toEqual({ terminalId: "created" });
+    mock.invoke.mockResolvedValue({ terminalId: "" });
+    await expect(api.sidebarCommand(command)).rejects.toThrow(
+      "Invalid workspace:sidebar-command response",
+    );
+  }
+  mock.invoke.mockResolvedValue(undefined);
+  await expect(api.sidebarCommand(resume)).resolves.toBeUndefined();
 });
 
 test("home-shell returns only its validated request-specific terminal ID", async () => {

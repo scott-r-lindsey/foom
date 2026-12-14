@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { countSidebar } from "../process-spawns";
 import type { SidebarChange, SidebarInventory } from "../../shared/workspace";
 import { viewChanges } from "../data/view-changes";
@@ -52,7 +53,7 @@ import type { ControlLaunch } from "../control-launch";
 import { CleanupOwner } from "./cleanup-owner";
 import type { ApprovedCleanupSnapshot } from "./cleanup-owner";
 import { ExecutionOwner } from "./execution-owner";
-import type { homeShellFacts } from "./home-shell";
+import { type homeShellFacts, shellPath } from "./home-shell";
 import { SessionLifecycle } from "./session-lifecycle";
 import { SessionOwner } from "./session-owner";
 import * as sidebarCommands from "./sidebar-commands";
@@ -115,7 +116,7 @@ export class WorkspaceContext {
   codeFolder: string | null = null;
   private dispatcher: ControlRuntime["dispatcher"];
   defaultArguments = EMPTY_AGENT_ARGUMENTS;
-  readonly resumeStarts = new Map<string, Promise<void>>();
+  readonly resumeStarts = new Map<string, Promise<string | undefined>>();
   private localOnlyChange = false;
   readonly busySessions = new Set<string>();
   readonly busyWorktrees = new Set<string>();
@@ -1196,7 +1197,7 @@ export class WorkspaceContext {
     this.features.configLaunch,
   );
 
-  sidebarInventory: WorkspaceMethods["sidebarInventory"] = () => {
+  sidebarInventory: WorkspaceMethods["sidebarInventory"] = (scope) => {
     if (this.closed)
       return Promise.resolve({
         shell: this.previousSidebar?.shell ?? "Shell",
@@ -1204,6 +1205,23 @@ export class WorkspaceContext {
           .listRepositories()
           .map((repository) => ({ ...repository, worktrees: [], canDeleteMerged: false })),
       });
+    // This provisional view never publishes remote membership, cleanup or forge state.
+    if (scope === "local") {
+      const repositories = this.deps.worktrees.listRepositories();
+      return Promise.all(
+        repositories.map(async (repo) => {
+          try {
+            const worktrees = await this.deps.worktrees.displayWorktrees(
+              repo.path,
+              !this.deps.watcher?.isHealthy(repo.path),
+            );
+            return { ...repo, worktrees };
+          } catch {
+            return { ...repo, unavailable: true, worktrees: [] };
+          }
+        }),
+      ).then((rows) => ({ repositories: rows, shell: basename(shellPath()) }));
+    }
     const closingRepositories = new Set(
       [...this.launched.values()]
         .filter(
