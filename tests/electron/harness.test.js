@@ -662,6 +662,50 @@ test("fixture quit replaces an unsettled confirmation before sending trusted inp
   }
 });
 
+test("fixture quit replaces a dialog destroyed between discovery and native focus", async (context) => {
+  const { startQuitOrdering } = require("./quit-diagnostics.js");
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const child = app.process();
+  const original = await confirmationPage(app);
+  const ordering = startQuitOrdering(app);
+  const fixture = {
+    evaluate: app.evaluate.bind(app),
+    windows: () => app.windows(),
+    async browserWindow(page) {
+      const native = await app.browserWindow(page);
+      if (page === original) await native.evaluate((window) => window.destroy());
+      return native;
+    },
+  };
+  try {
+    await ordering.install();
+    await quitAndWait(app, () => acceptFixtureQuit(fixture, ordering, () => {}));
+    const events = ordering.snapshot().events;
+    assert.ok(original.isClosed());
+    const closed = events.find((event) => event.event === "native:closed");
+    const willQuit = events.find((event) => event.event === "native:will-quit");
+    assert.ok(closed && willQuit);
+    // One fresh request after loss, followed by Foom's own committed quit.
+    const requests = events.filter(
+      (event) =>
+        event.event === "native:before-quit" &&
+        event.prevented &&
+        event.sequence > closed.sequence &&
+        event.sequence < willQuit.sequence,
+    );
+    assert.equal(requests.length, 1);
+    assert.equal(
+      events.filter((event) => event.event === "harness:quit-confirmation-unavailable").length,
+      1,
+    );
+    assert.equal(events.filter((event) => event.event === "harness:click-start").length, 1);
+    assert.equal(child.exitCode, 0);
+  } finally {
+    ordering.stop();
+    context.diagnostic(`Quit ordering: ${JSON.stringify(ordering.snapshot())}`);
+  }
+});
+
 test("quit ordering diagnostics observe native presentation, input and answer before quit", async (context) => {
   const { startQuitOrdering } = require("./quit-diagnostics.js");
   const app = await launchApp(context, { fixture: "running-shell" });

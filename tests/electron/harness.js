@@ -313,13 +313,14 @@ async function waitForNativeConfirmation(app, page) {
     let focused = false;
     await expect
       .poll(async () => {
-        focused = await native.evaluate(
-          (window) => window.isFocused() && (process.platform === "darwin" || window.isVisible()),
-        );
-        return focused || (await page.getByRole("alertdialog").count()) === 0;
+        focused = await native.evaluate((window) => {
+          if (!window || window.isDestroyed()) return null;
+          return window.isFocused() && (process.platform === "darwin" || window.isVisible());
+        });
+        return focused !== false || (await page.getByRole("alertdialog").count()) === 0;
       })
       .toBe(true);
-    return focused;
+    return focused === true;
   } finally {
     await native.dispose();
   }
@@ -527,11 +528,22 @@ function requestFixtureQuit({ app, dialog }) {
   app.quit();
 }
 
+function confirmationTargetLost(page, error) {
+  // The CDP target can disappear before Playwright delivers the close event.
+  return (
+    page.isClosed() ||
+    (error instanceof Error &&
+      (error.message.includes("Target page, context or browser has been closed") ||
+        error.message.includes("Target crashed") ||
+        error.message.includes("Page crashed")))
+  );
+}
+
 async function acceptFixtureQuit(app, ordering, phase) {
   await app.evaluate(requestFixtureQuit);
   phase("wait for quit dialog or acknowledgement");
   let requestedAgain = false;
-  let dialog;
+  let quitButton;
   await expect
     .poll(async () => {
       const state = await app.evaluate(() => ({
@@ -553,32 +565,36 @@ async function acceptFixtureQuit(app, ordering, phase) {
       for (const candidate of app.windows()) {
         if (candidate.isClosed() || candidate.url() !== "app://confirmation/confirmation.html")
           continue;
-        // A disabled button exists during hidden measurement. The one-second
-        // guard can withdraw it before the window ever gains native focus.
-        const presented = await candidate
-          .getByRole("button", { name: "Stop all and quit", disabled: false })
-          .count()
-          .catch((error) => {
-            if (candidate.isClosed()) return 0;
-            throw error;
-          });
-        if (presented) {
+        const consent = candidate.getByRole("button", {
+          name: "Stop all and quit",
+          disabled: false,
+        });
+        try {
+          // Hidden measurement can end in withdrawal before native focus.
+          if (!(await consent.count())) continue;
           phase("wait for native quit presentation");
           ordering.record("harness:native-wait-start");
           const focused = await waitForNativeConfirmation(app, candidate);
           ordering.record("harness:native-wait-end");
-          if (!focused) return false;
-          dialog = candidate;
-          return true;
+          if (!focused || candidate.isClosed() || !(await consent.count())) return false;
+        } catch (error) {
+          // Loss only invalidates this candidate. The outer poll still needs
+          // Foom's specific error before it can request a replacement.
+          if (confirmationTargetLost(candidate, error)) return false;
+          throw error;
         }
+        if (await app.evaluate(() => globalThis.fixtureQuitUnavailable)) return false;
+        if (candidate.isClosed()) return false;
+        quitButton = consent;
+        return true;
       }
       return false;
     })
     .toBe(true);
-  if (!dialog) return;
+  if (!quitButton) return;
   phase("accept quit dialog");
   ordering.record("harness:click-start");
-  await dialog.getByRole("button", { name: "Stop all and quit" }).click();
+  await quitButton.click();
   ordering.record("harness:click-end");
 }
 

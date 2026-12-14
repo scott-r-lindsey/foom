@@ -143,7 +143,7 @@ function installNativeOrdering({ app, BrowserWindow, ipcMain, screen }, { prefix
       }),
     );
     ipcMain.prependListener("confirmation:answer", (event, id, accepted) => {
-      if (event.sender !== child.webContents) return;
+      if (child.isDestroyed() || event.sender !== child.webContents) return;
       emit("native:answer", {
         ...state(),
         topFrame: event.senderFrame === child.webContents.mainFrame,

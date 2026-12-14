@@ -1159,7 +1159,10 @@ the harness finished its native wait. Playwright waited for a missing button.
 On rerun (16648788942) the resize took 32 ms and presentation succeeded.
 
 A missing alert ends the general focus wait so other actions can continue.
-Teardown now selects only an enabled quit button before checking native focus.
+Teardown selects an enabled quit button and checks native focus. It rechecks
+consent and the current quit error after focus, before clicking. Losing the
+target during lookup returns to polling. Loss alone never authorizes another
+quit request, and errors from live targets still fail teardown.
 If Foom reports that it could not show the quit confirmation before input,
 teardown records `harness:quit-confirmation-unavailable` and requests quit
 once more within the original shutdown deadline. Foom dismisses its own error
