@@ -58,6 +58,14 @@ before calling Electron's `app.quit()`. This lets Electron reach `will-quit` eve
 if a board renderer cannot complete its unload. Explicit update restart follows
 the updater's native quit path.
 
+A failed persistent local host drain is the only exception to stopping all
+terminals. Main blocks new launches and requests a second trusted decision
+from a surviving owner, creating a quit owner if necessary. Only **Quit
+anyway** continues teardown with hosted shells still running. Cancel resumes
+launches and restore dispatch. Presentation failure follows the quit error
+path. If later teardown fails, the retry message preserves the warning about
+hosted shells. No decision is stored in the profile.
+
 Quit errors release the pending request before displaying an asynchronous
 message attached to a surviving owner window. A new quit request dismisses the
 message. If no owner survives, main logs the error and leaves the app available

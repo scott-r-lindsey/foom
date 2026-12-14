@@ -313,11 +313,61 @@ describe.skipIf(process.platform === "win32")("desktop shell lease", () => {
     await client.shutdown();
   });
 
+  test("transient authentication failures back off and queued input reaches the original launch once", async () => {
+    const enrollment = await localEnrollment(root, cipher);
+    const lease = await manageLocalSessions(enrollment, daemon.epoch, new Set(), true);
+    const checks: number[] = [];
+    const availableNow = () => {
+      checks.push(performance.now());
+      return checks.length === 3;
+    };
+    client = new LocalShells(
+      { ...options(root), cipher: { ...cipher, available: availableNow } },
+      received,
+      () => Promise.resolve(lease),
+    );
+    await client.request(create);
+    lease.disconnect();
+    await client.request({ ...base, type: "write", data: "once" });
+    expect(checks).toHaveLength(3);
+    expect(Number(checks[1]) - Number(checks[0])).toBeGreaterThanOrEqual(95);
+    expect(Number(checks[2]) - Number(checks[1])).toBeGreaterThanOrEqual(295);
+    expect(mocks.manager.write).toHaveBeenCalledExactlyOnceWith(id, "once");
+    expect(mocks.manager.create).toHaveBeenCalledOnce();
+    expect(received).not.toHaveBeenCalled();
+    expect(available).not.toHaveBeenCalledWith(false);
+    expect(mocks.host).not.toHaveBeenCalled();
+  });
+
+  test("disposal during backoff cancels recovery without a spurious exit", async () => {
+    const enrollment = await localEnrollment(root, cipher);
+    const lease = await manageLocalSessions(enrollment, daemon.epoch, new Set(), true);
+    const attempt = Promise.withResolvers<undefined>();
+    const locked = vi.fn(() => {
+      attempt.resolve(undefined);
+      return false;
+    });
+    client = new LocalShells(
+      { ...options(root), cipher: { ...cipher, available: locked } },
+      received,
+      () => Promise.resolve(lease),
+    );
+    await client.request(create);
+    lease.disconnect();
+    const pending = client.request({ ...base, type: "write", data: "cancelled" });
+    await attempt.promise;
+    client.disconnect();
+    await expect(pending).rejects.toThrow("disconnected");
+    expect(locked).toHaveBeenCalledOnce();
+    expect(mocks.manager.write).not.toHaveBeenCalled();
+    expect(received).not.toHaveBeenCalled();
+  });
   test("failed reauthentication reports an exit and never replaces the host", async () => {
     const enrollment = await localEnrollment(root, cipher);
     const lease = await manageLocalSessions(enrollment, daemon.epoch, new Set(), true);
+    const locked = vi.fn(() => false);
     client = new LocalShells(
-      { ...options(root), cipher: { ...cipher, available: () => false } },
+      { ...options(root), cipher: { ...cipher, available: locked } },
       received,
       () => Promise.resolve(lease),
     );
@@ -327,6 +377,7 @@ describe.skipIf(process.platform === "win32")("desktop shell lease", () => {
       expect(received).toHaveBeenCalledWith({ type: "exit", id, code: -1 });
     });
     expect(available).toHaveBeenCalledWith(false);
+    expect(locked).toHaveBeenCalledTimes(3);
     await expect(client.request({ ...base, type: "write", data: "lost" })).rejects.toThrow();
     expect(mocks.host).not.toHaveBeenCalled();
   });

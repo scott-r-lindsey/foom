@@ -830,7 +830,7 @@ async function launchApp(context, options = { fixture: "running-shell" }) {
           ? [
               // Fixture-only substitute for a platform keychain across isolated mains.
               `require(${JSON.stringify(path.join(entry, "build/main/setup/environment.js"))}).safeStorageCipher = () => ({
-            supported:()=>true, available:()=>true,
+            supported:()=>true, available:()=>${options.shellCipher !== "locked"},
             encrypt:text=>Buffer.from(text).reverse(),decrypt:bytes=>Buffer.from(bytes).reverse().toString()
           });`,
             ]

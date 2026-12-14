@@ -677,6 +677,10 @@ before sending a one-byte inventory request scoped to the profile and epoch.
 Main validates the bounded response and every launch against the supplied epoch.
 Inventory cannot acquire the app lease, start a terminal or renew retention.
 New enrollment waits for the first opted-in shell. Existing discovery triggers recovery before saved rows can restart.
+After transport loss, main retries same-epoch authentication and inventory
+with [bounded backoff](../contracts/local-sessions.md#desktop-shells). The
+persistent host drains last. Only a failure of that drain can trigger the
+[one-time quit override](application.md#normal-quit).
 
 Desktop and fixture hosts use [Unix process-group shutdown](../contracts/local-sessions.md).
 A spontaneous leader exit starts cleanup of surviving group members even

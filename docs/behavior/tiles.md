@@ -333,8 +333,8 @@ image. Animated PNG (APNG), corrupt or oversized images and SVG entries are refu
 
 ## Local session lifetime (#861)
 
-Hiding a terminal keeps it running while Foom is open. Confirmed quit still
-stops local processes. The [local host lifecycle](../areas/terminals.md#local-host-lifecycle-861)
+Hiding a terminal keeps it running while Foom is open. Confirmed quit attempts to stop local processes.
+If Foom cannot stop hosted shells, [Quit anyway](confirmations.md) leaves them running. The [local host lifecycle](../areas/terminals.md#local-host-lifecycle-861)
 lets opted-in local shells survive loss of the desktop process. A replacement
 main reattaches after a process exit outside Quit or SIGKILL, replays the screen
 and continues typing into the same running shell. Turning the setting off leaves

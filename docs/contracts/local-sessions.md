@@ -426,16 +426,25 @@ The desktop replaces fixture creation and adds these operations.
 Main restores terminal access only from authenticated inventory. Every operation
 on a recovered PTY uses its current epoch and generation. No input is replayed.
 Close may also acknowledge a matching detached exit. After transport loss,
-main discards the old lease, authenticates to the same epoch, checks launch
-generations and attaches fresh views. Failed recovery marks the hosted tiles
-unavailable and reports exit code −1. Their processes may still be running.
+main discards the old lease and tries authentication and inventory against
+the same epoch up to three times. The first attempt is immediate. Delays
+before subsequent attempts are 100 ms and 300 ms. Incompatibility ends the
+attempts immediately. Main checks generations and attaches fresh views only
+after recovering inventory. This retry never repeats input, closes or other
+mutations. Failed recovery marks hosted tiles unavailable and reports exit
+code −1. Their processes may still be running. Startup with a locked keychain
+remains unresolved until relaunch. Unlocking alone does not trigger recovery.
 
-Quit drains both local owners and offers no detach choice in this phase.
+Quit always tries to stop both local owners.
 With no usable lease, even after unresolved startup, main probes discovery
 again and tries to authenticate and drain. A known epoch must still match.
 A locked keychain, timeout or `IncompatibleHost` (including a different
-protocol major after an update) cannot authorize a drain. Foom keeps the app
-open and warns that hosted shells may still be running. Retry with unlocked
-storage or use a compatible build to stop them. No fallback signals a PID.
+protocol major after an update) can prevent a confirmed drain. Only after
+this failure, main offers **Cancel** (focused) and **Quit anyway** in a
+[trusted confirmation](../behavior/confirmations.md). Accepting finishes normal
+desktop teardown and releases the lease. Surviving hosted shells continue
+under the ordinary absence limit. The decision is never saved. Cancel allows
+another stop attempt, for example after unlocking storage. Use a compatible
+build to stop an incompatible host. No fallback signals a PID.
 A process exit outside that barrier releases the lease and leaves live hosted shells recoverable.
 The setting never transfers an existing PTY between owners.

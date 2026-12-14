@@ -3234,11 +3234,7 @@ test("local host General shows unavailable for unsupported profiles", async (con
   ).toBeDisabled();
 });
 
-test("local host desktop opt-in retains plain shells across main loss and toggles only new launches", {
-  skip: process.platform === "win32",
-  timeout: deadline(60_000),
-}, async (context) => {
-  const { killFixtureMain } = require("./harness.js");
+async function desktopHostFixture(context) {
   const { realpath, lstat, mkdir } = require("node:fs/promises");
   const root = await realpath(
     await mkdtemp(path.join(process.platform === "darwin" ? "/private/tmp" : tmpdir(), "d")),
@@ -3267,13 +3263,96 @@ test("local host desktop opt-in retains plain shells across main loss and toggle
       lease.disconnect();
     }
   });
-  const capture = process.env.FOOM_SCREENSHOTS === "1";
+  const capture =
+    process.env.FOOM_SCREENSHOTS === "1" || process.env.FOOM_CONFIRMATION_SCREENSHOTS === "1";
   const options = {
     shellCipher: true,
     devProfile: true,
     home: path.join(root, "home"),
     args: [`--user-data-dir=${profile}`, ...(capture ? ["--force-device-scale-factor=2"] : [])],
   };
+  return { root, profile, socket, options, capture };
+}
+
+test("local host failed drain requires trusted Quit anyway and preserves the shell", {
+  skip: process.platform === "win32",
+}, async (context) => {
+  const {
+    killFixtureMain,
+    captureConfirmationDesktop,
+    assertConfirmationFocus,
+  } = require("./harness.js");
+  const { options, capture } = await desktopHostFixture(context);
+  const first = await launchApp(context, { ...options, fixture: "empty-board" });
+  const page = await boardPage(first);
+  await evaluateSettings(page, () =>
+    window.desktop.saveSetup({ persistentShells: true, restoreSessions: false }),
+  );
+  const { terminalId } = await page.evaluate(() =>
+    window.desktop.sidebarCommand({ kind: "home-shell" }),
+  );
+  const tail = (board) =>
+    board.evaluate(async (id) => (await window.desktop.tail(id, 10)).join("\n"), terminalId);
+  await expect.poll(() => tail(page)).toContain("f>");
+  await page.evaluate(
+    (id) => window.desktop.input(id, 'state=alive; echo "before:$$:$state"\r'),
+    terminalId,
+  );
+  await expect.poll(() => tail(page)).toMatch(/before:\d+:alive/);
+  const pid = /before:(\d+):alive/.exec(await tail(page))[1];
+  await killFixtureMain(first);
+
+  // The original process still runs, but this main cannot unlock its profile.
+  const locked = await launchApp(context, {
+    ...options,
+    fixture: "restored",
+    shellCipher: "locked",
+  });
+  const board = await boardPage(locked);
+  if (capture)
+    await (await locked.browserWindow(board)).evaluate((window) =>
+      window.setBounds({ x: 0, y: 0, width: 1600, height: 1000 }),
+    );
+  for (const theme of ["light", "dark"]) {
+    await evaluateSettings(
+      board,
+      (theme) => window.desktop.saveSetup({ interfaceTheme: "eclipse-" + theme }),
+      theme,
+    );
+    await locked.evaluate(({ app }) => app.quit());
+    const dialog = await confirmationPage(locked, "Couldn’t stop hosted shells");
+    await expect(
+      dialog.getByText("If you quit now, hosted shells will keep running."),
+    ).toBeVisible();
+    await assertConfirmationFocus(locked, dialog, dialog.getByRole("button", { name: "Cancel" }));
+    await expect(board.locator(".board-confirmation-scrim")).toBeVisible();
+    captureConfirmationDesktop("861-quit-" + theme);
+    if (theme === "light") {
+      await dialog.keyboard.press("Enter");
+      await expect(board.locator(".board-confirmation-scrim")).toBeHidden();
+    } else {
+      await quitAndWait(locked, () => dialog.getByRole("button", { name: "Quit anyway" }).click());
+    }
+  }
+
+  const next = await launchApp(context, { ...options, fixture: "restored" });
+  const restored = await boardPage(next);
+  await restored.evaluate((id) => window.desktop.input(id, 'echo "after:$$:$state"\r'), terminalId);
+  await expect.poll(() => tail(restored)).toContain("after:" + pid + ":alive");
+  await quitAndWait(next, async () => {
+    await next.evaluate(({ app }) => app.quit());
+    const prompt = await confirmationPage(next, "Quit with 1 terminal running?");
+    await prompt.getByRole("button", { name: "Stop all and quit" }).click();
+  });
+});
+
+test("local host desktop opt-in retains plain shells across main loss and toggles only new launches", {
+  skip: process.platform === "win32",
+  timeout: deadline(60_000),
+}, async (context) => {
+  const { killFixtureMain } = require("./harness.js");
+  const { lstat } = require("node:fs/promises");
+  const { root, profile, socket, options, capture } = await desktopHostFixture(context);
   const launch = async (page) => {
     const { terminalId } = await page.evaluate(() =>
       window.desktop.sidebarCommand({ kind: "home-shell" }),

@@ -26,6 +26,11 @@ its status light and location, then **Cancel** and **Stop all and quit**. A rest
 already starting can also require confirmation. Cancel is focused initially. If
 the quit confirmation cannot be shown, Foom leaves the terminals running so you
 can try quitting again. If a window is available, it displays an error.
+If Foom cannot stop hosted shells, a second trusted dialog warns that those
+shells will keep running. **Cancel** starts focused and leaves Foom open.
+**Quit anyway** finishes quitting. The choice applies only to this attempt.
+The next quit tries to stop shells again.
+
 Reloading Settings while it owns an unanswered quit confirmation cancels quit.
 Foom tells you it cancelled and leaves terminals running. If Settings blocks an
 attempt to navigate away, the quit confirmation stays open.

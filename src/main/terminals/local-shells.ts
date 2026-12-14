@@ -6,7 +6,7 @@ import type { SecretCipher } from "../../shared/secret-cipher";
 import { inheritedEnvironment } from "../inherited-environment";
 import { checkProfile, localEnrollment } from "./local-enrollment";
 import { localHost, probeLocalHost } from "./local-host";
-import { manageLocalSessions } from "./local-inventory-client";
+import { IncompatibleHost, manageLocalSessions } from "./local-inventory-client";
 import { hostArtifact, remoteHostSource } from "./remote-bootstrap";
 
 type Lease = Awaited<ReturnType<typeof manageLocalSessions>>;
@@ -133,12 +133,36 @@ export class LocalShells {
     return this.options.enabled();
   }
 
+  // Only reacquire the lease and read inventory. Never retry PTY mutations,
+  // transfer to a new epoch or repeat initial profile discovery.
+  private async recoverLease(epoch: string) {
+    for (const backoff of [0, 100, 300]) {
+      if (backoff) await delay(backoff);
+      if (this.stopped) break;
+      let lease: Lease | undefined;
+      try {
+        lease = await authenticate(this.options, epoch);
+        const rows = await lease.list();
+        return { lease, rows };
+      } catch (error) {
+        lease?.disconnect();
+        if (error instanceof IncompatibleHost) throw error;
+      }
+    }
+    throw new Error("Local host unavailable");
+  }
+
   private async reconnect(epoch: string) {
     this.lease?.disconnect();
     delete this.lease;
     try {
-      const lease = (this.lease = await authenticate(this.options, epoch));
-      const rows = new Map((await lease.list()).map((row) => [row.id, row]));
+      const recovered = await this.recoverLease(epoch);
+      if (this.stopped) {
+        recovered.lease.disconnect();
+        throw new Error("Local host disconnected");
+      }
+      const lease = (this.lease = recovered.lease);
+      const rows = new Map(recovered.rows.map((row) => [row.id, row]));
       for (const [id, launch] of this.launches) {
         const row = rows.get(id);
         const same = row?.generation === launch.generation;
@@ -158,6 +182,7 @@ export class LocalShells {
       }
       return lease;
     } catch {
+      if (this.stopped) throw new Error("Local host disconnected");
       this.disconnect();
       this.options.available(false);
       for (const id of this.launches.keys()) this.receive({ type: "exit", id, code: -1 });
