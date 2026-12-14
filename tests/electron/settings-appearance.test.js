@@ -61,11 +61,28 @@ async function expectThemeRejection(scope, entry) {
 }
 
 test("Theme menu paints bundled empty artwork before selection and preserves keyboard focus", async (context) => {
-  const app = await launchApp(context, { fixture: "empty-board" });
+  const capture = process.env.FOOM_SCREENSHOTS === "1";
+  const app = await launchApp(context, {
+    fixture: "empty-board",
+    ...(capture && { args: ["--force-device-scale-factor=2"] }),
+  });
   const page = await openSettingsScreen(await boardPage(app), "appearance");
   const trigger = page.getByRole("button", { name: /^Theme Default/ });
   await trigger.click();
   const menu = page.getByRole("menu", { name: "Theme" });
+  await expect(menu).toBeVisible();
+  const rows = menu.getByRole("menuitemradio");
+  const thumbnails = rows.locator(".theme-thumbnail");
+  await expect(thumbnails).toHaveCount(await rows.count());
+  const squares = await thumbnails.evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const { x, width, height } = node.getBoundingClientRect();
+      return { x, width, height };
+    }),
+  );
+  for (const square of squares) {
+    assert.deepEqual(square, { x: squares[0].x, width: 24, height: 24 });
+  }
   const { builtinThemePackages } = require("../../build/shared/builtin-theme-packages.js");
   const sharp = require("sharp");
   const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -92,6 +109,21 @@ test("Theme menu paints bundled empty artwork before selection and preserves key
   await expect(menu.getByRole("menuitemradio", { name: "Greenbar" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
+
+  if (capture) {
+    await sizeTileBoard(app, page, 1600, 1000);
+    await expect
+      .poll(() => page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]))
+      .toEqual([1600, 1000, 2]);
+    for (const mode of ["Light", "Dark"]) {
+      await chooseTheme(page, `Eclipse ${mode}`);
+      await page.getByRole("button", { name: `Theme Eclipse ${mode}` }).click();
+      await expect(menu).toBeVisible();
+      await page.mouse.move(0, 0);
+      await page.screenshot({ path: evidencePath(`1587/${mode}.png`), animations: "disabled" });
+      await page.keyboard.press("Escape");
+    }
+  }
 });
 
 test("appearance switches light and dark, and zoom shortcuts resize the interface", async (context) => {

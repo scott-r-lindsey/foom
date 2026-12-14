@@ -42,7 +42,7 @@ function MenuPreview({
 }) {
   return (
     <span className="theme-menu-preview" aria-hidden="true">
-      {image && (
+      {image ? (
         <span
           className="theme-thumbnail"
           style={{
@@ -50,6 +50,36 @@ function MenuPreview({
             backgroundImage: `url("foom-theme://bitmap/${image}")`,
           }}
         />
+      ) : (
+        <svg className="theme-thumbnail" viewBox="0 0 24 24" aria-hidden="true">
+          {(alternate ? [colors, alternate] : [colors]).map((palette, index) => {
+            const height = alternate ? 12 : 24;
+            return (
+              <g key={palette.bg} transform={index === 0 ? undefined : "translate(0 12)"}>
+                <rect width="24" height={height} fill={palette.bg} />
+                <rect
+                  x="2.5"
+                  y="2.5"
+                  width="19"
+                  height={height - 5}
+                  rx="2"
+                  fill={palette.surface}
+                  stroke={palette.line}
+                />
+                <circle cx="7" cy={height / 2} r="2" fill={palette.accent} />
+                <rect
+                  x="11"
+                  y={height / 2 - 2}
+                  width="8"
+                  height="1.5"
+                  rx=".75"
+                  fill={palette.ink}
+                />
+                <rect x="11" y={height / 2 + 1} width="5" height="1" rx=".5" fill={palette.muted} />
+              </g>
+            );
+          })}
+        </svg>
       )}
       {swatches.map((key) => {
         const color = colors[key] ?? colors.accent;
