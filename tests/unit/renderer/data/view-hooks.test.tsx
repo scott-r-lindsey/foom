@@ -356,7 +356,7 @@ test("unchanged publications keep Settings consumers from rendering again", asyn
   }
 });
 
-test("launcher inputs wait for pushes and update independently without snapshot readers", () => {
+test("subscription-only views wait for pushes and update independently without snapshot readers", () => {
   const f = fixture();
   const hook = renderHook(() => ({
     settings: useSettingsView(f.source).data,
@@ -387,4 +387,50 @@ test("launcher inputs wait for pushes and update independently without snapshot 
   expect(hook.result.current.repositories).toBe(previous.repositories);
   hook.unmount();
   expect(f.off).toHaveBeenCalledTimes(4);
+});
+
+test("initial and later repository page errors stay visible until a complete join recovers", () => {
+  const f = fixture();
+  const hook = renderHook(() => useRepositoriesView(f.source));
+  const row = { path: "/one", name: "one" };
+  f.fail(true);
+  act(() => {
+    f.page(0, [], undefined, 1, 1);
+  });
+  expect(hook.result.current.isError).toBe(true);
+  expect(hook.result.current.data).toBeUndefined();
+  f.fail(false);
+  act(() => {
+    f.page(0, [row], undefined, 2, 2);
+  });
+  expect(hook.result.current.isSuccess).toBe(true);
+  act(() => {
+    f.page(0, [row], 100, 3, 3);
+  });
+  f.fail(true);
+  act(() => {
+    f.page(100, [], undefined, 3, 3);
+  });
+  expect(hook.result.current.isError).toBe(true);
+  expect(hook.result.current.data).toEqual([row]);
+  f.fail(false);
+  act(() => {
+    f.page(100, [{ path: "/two", name: "two" }], undefined, 3, 4);
+  });
+  expect(hook.result.current.isSuccess).toBe(true);
+  expect(hook.result.current.data).toHaveLength(2);
+  f.fail(true);
+  act(() => {
+    f.page(100, [], undefined, 3, 5);
+  });
+  f.fail(false);
+  act(() => {
+    f.page(0, [row], 100, 3, 6);
+  });
+  expect(hook.result.current.isError).toBe(true);
+  act(() => {
+    f.page(0, [row], undefined, 4, 7);
+  });
+  expect(hook.result.current.isSuccess).toBe(true);
+  expect(hook.result.current.data).toEqual([row]);
 });

@@ -313,7 +313,6 @@ test("sidebar collapse saves per window with tile changes and survives remount",
 test("launch menus follow catalog publications and discard stale loads", async () => {
   const f = fixture();
   const base: LaunchOptions = {
-    repositories: [],
     agents: [],
     enabled: { fixturecode: true },
     hooks: false,

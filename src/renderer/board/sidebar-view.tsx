@@ -82,6 +82,7 @@ export function Sidebar(props: SidebarProps) {
     homeRows,
     homeActions,
     visibleHomeRows,
+    machines: fleet,
     sourceRows,
     sourceActions,
     configRows,
@@ -358,9 +359,9 @@ export function Sidebar(props: SidebarProps) {
           {compact && matchingPreviews.map(previewRow)}
           {otherPreviews.map(previewRow)}
 
-          {(source.getMachines?.() ?? []).length > 0 && (
+          {fleet.length > 0 && (
             <div className="machine-list" role="group" aria-label="Machines">
-              {(source.getMachines?.() ?? []).map((machine) => (
+              {fleet.map((machine) => (
                 <SidebarMachineRow
                   key={JSON.stringify(machine.host)}
                   machine={machine}
@@ -390,7 +391,7 @@ export function Sidebar(props: SidebarProps) {
                 row.machine &&
                 !row.sourceSession &&
                 !homeRows.includes(row) &&
-                !(source.getMachines?.() ?? []).some(
+                !fleet.some(
                   (machine) =>
                     machine.host === (row.placement?.kind === "remote" ? row.placement.host : null),
                 ),
@@ -415,7 +416,7 @@ export function Sidebar(props: SidebarProps) {
               ))
             : tree.map((repo, index) => {
                 const rid = repositoryKey(repo.repository.path);
-                const machines = repositoryMachines(source.getMachines?.() ?? []);
+                const machines = repositoryMachines(fleet);
                 const cleanup = repo.repository.cleanup;
                 const deleting = cleanup && cleanup.phase !== "finished";
                 const { mergedCount, mergedError } = repo.repository;
@@ -604,9 +605,7 @@ export function Sidebar(props: SidebarProps) {
                               worktree={worktree}
                               machine={
                                 worktree.host
-                                  ? source
-                                      .getMachines?.()
-                                      .find((machine) => machine.host === worktree.host)
+                                  ? fleet.find((machine) => machine.host === worktree.host)
                                   : undefined
                               }
                               name={name}

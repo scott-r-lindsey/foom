@@ -8,7 +8,7 @@ import type { ExecutionSnapshot } from "../../shared/execution";
 import { createTerminalView } from "../terminal/terminal-view-source";
 import type { SidebarRepository } from "./sidebar.d";
 import type { createShell } from "../terminal/shell-controller";
-import { agentNames, repositoryKey } from "./sidebar-model";
+import { localMachineAgents, repositoryKey } from "./sidebar-model";
 import type { BackgroundErrorReporter, BoardSource } from "./board-source.d";
 import type { BoardRow } from "./board.d";
 import type { TerminalActivity } from "../../shared/desktop";
@@ -526,10 +526,22 @@ export function createAppSource(): BoardSource {
       starting = false;
     }
   };
+  let previousEnabled: Set<string> | undefined;
+  let refreshFleet: (() => Promise<boolean>) | undefined;
   const connect: NonNullable<BoardSource["connect"]> = (reporter) => {
     errors = reporter;
     let disposed = false;
     let revision = 0;
+    const readFleet = async () => {
+      if (!(await refreshInventory({ active: () => !disposed, reportFailure: true }))) return false;
+      if (workspaceSnapshot) snapshot(workspaceSnapshot);
+      else {
+        rows = [...rows];
+        publish();
+      }
+      return true;
+    };
+    refreshFleet = readFleet;
     const refresh = async (localOnly = false) => {
       const current = ++revision;
       const active = () => !disposed && current === revision;
@@ -545,16 +557,7 @@ export function createAppSource(): BoardSource {
             return true;
           }
         })(),
-        (async () => {
-          if (localOnly) return;
-          if (!(await refreshInventory({ active: () => !disposed, reportFailure: true }))) return;
-          if (workspaceSnapshot) snapshot(workspaceSnapshot);
-          else {
-            rows = [...rows];
-            publish();
-          }
-          return true;
-        })(),
+        localOnly ? false : readFleet(),
       ]);
       // A fresh fleet listing can still supply registrations if the matching
       // workspace read failed. Preserve the last known terminals.
@@ -653,6 +656,8 @@ export function createAppSource(): BoardSource {
     void refresh();
     return () => {
       disposed = true;
+      previousEnabled = undefined;
+      refreshFleet = undefined;
       localRevision++;
       for (const operation of inventoryFailures) errors?.clear(operation);
       errors?.clear("workspace-refresh");
@@ -871,6 +876,13 @@ export function createAppSource(): BoardSource {
       confirmations: window.desktop.confirmations,
       primeLocal: (options) => {
         const revision = ++localRevision;
+        const previous = previousEnabled;
+        const enabled = Object.keys(options.enabled).filter((id) => options.enabled[id]);
+        previousEnabled = new Set(enabled);
+        // Main omits disabled providers from remote inventory. A Settings
+        // change alone need not publish a workspace event to restore them.
+        if (previous && options.registeredHosts?.length && enabled.some((id) => !previous.has(id)))
+          void refreshFleet?.();
         if (inventoryLoaded) return;
         if (!options.registeredHosts?.length) {
           if (machines.length) {
@@ -886,12 +898,7 @@ export function createAppSource(): BoardSource {
             host: null,
             name: "localhost",
             available: true,
-            agents: options.agents
-              .filter((agent) => agent.path && options.enabled[agent.id])
-              .map((agent) => ({
-                id: agent.id,
-                name: agent.name ?? agentNames.get(agent.id) ?? agent.id,
-              })),
+            agents: localMachineAgents(options),
           },
         ];
         // Publish the local machine even if the Git listing stalls or fails.

@@ -257,9 +257,15 @@ and no longer uses registeredHosts from a Settings snapshot.
 
 Board startup and standalone Settings now use the settings query for their
 initial route. The first-run flow owns the transition into the board until its
-launch animation completes. The board launcher derives its choices from live
-settings, local agents and the complete joined repository list. The provisional
-local Git listing still yields to full inventory. Only in-memory sample adapters
+launch animation completes. The board launcher subscribes only to settings and
+local agents. Sidebar inventory already supplies registrations, so the launcher
+uses two subscriptions regardless of repository count. Failures mark the board
+footer until recovery. An agent read failure still permits settings-derived
+folders and remote choices. Machine identity and availability come from fleet
+inventory. Local launchers use installed, enabled agents. Remote launchers filter
+inventory by current enablement and refresh fleet facts on re-enable because
+main omits disabled agents. The provisional local Git listing still yields to
+full inventory. Only in-memory sample adapters
 load launcher options directly.
 
 Board/sidebar structural sources remain on their existing adapters: their

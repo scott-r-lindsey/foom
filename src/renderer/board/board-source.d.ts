@@ -25,7 +25,6 @@ export interface LaunchOptions {
   registeredHosts?: readonly RegisteredHost[];
   codeFolder?: string | null;
   showNestedRepositoryNames?: boolean;
-  repositories: readonly Repository[];
   agents: readonly AgentInstallation[];
   enabled: Readonly<Record<AgentId, boolean>>;
   hooks: boolean;

@@ -58,7 +58,6 @@ it("exposes config providers to discovery choices and checkout launchers", () =>
     launcherActions(
       {
         agents: [installation],
-        repositories: [],
         enabled: { ...setupState().settings.agents, [installation.id]: true },
         hooks: true,
       },

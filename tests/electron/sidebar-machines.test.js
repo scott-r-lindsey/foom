@@ -11,6 +11,7 @@ const { deadline, expect } = require("./test-policy.js");
 const {
   evaluateSettings,
   openSettingsScreen,
+  closeSettingsScreen,
   boardPage,
   launchApp,
   removeAfterApps,
@@ -359,6 +360,23 @@ wait();`,
   assert.equal(statusTypography.family, statusTypography.rowFamily);
   assert.equal(statusTypography.size, "11px");
   await capture("machines");
+  if (startupOnly && scenario === "standard") {
+    // The offline machine and Builder above prove full fleet inventory arrived.
+    const settings = await openSettingsScreen(page);
+    for (const name of ["localhost", "Builder"]) {
+      const button = page.getByRole("button", { name: `Actions for ${name}`, exact: true });
+      await button.click();
+      const choice = page.getByRole("menuitem", { name: "New Claude Code", exact: true });
+      await expect(choice).toBeVisible();
+      await settings.evaluate(() => window.desktop.editAgent("claude", false));
+      await expect(choice).toHaveCount(0);
+      await expect(button).toHaveAttribute("aria-expanded", "true");
+      await settings.evaluate(() => window.desktop.editAgent("claude", true));
+      await expect(choice).toBeVisible();
+      await button.click();
+    }
+    await closeSettingsScreen(settings);
+  }
   if (startupOnly) {
     const launch = async () => {
       await page.getByRole("button", { name: "Actions for Builder", exact: true }).click();

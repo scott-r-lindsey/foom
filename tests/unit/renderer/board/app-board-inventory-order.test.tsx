@@ -1,3 +1,4 @@
+import { installation, report, setupState } from "../../../fixtures/setup";
 // @vitest-environment jsdom
 import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -495,4 +496,141 @@ test("three windows apply forge deltas without listings and preserve them across
     pending.resolve(base);
     for (const off of disconnect) off?.();
   }
+});
+
+function liveLaunchers() {
+  const deliveries = new Map<string, (data?: unknown) => void>();
+  Object.defineProperty(window.desktop, "subscribeView", {
+    configurable: true,
+    value: (view: string, params: object, receive: (snapshot: unknown) => void) => {
+      let revision = 0;
+      deliveries.set(view, (data) => {
+        const envelope = { view, id: view, params, generation: 1, revision: ++revision };
+        receive(data ? { ...envelope, data } : { ...envelope, error: "unavailable" });
+      });
+      return () => deliveries.delete(view);
+    },
+  });
+  const source = createAppSource();
+  const view = render(<Board source={source} />);
+  const settings = (enabled: boolean) =>
+    setupState({
+      codeFolder: "/code",
+      registeredHosts: [{ host: "worker", codeFolder: "/code" }],
+      agents: { claude: enabled },
+    });
+  const push = (name: string, data?: unknown) => {
+    act(() => {
+      deliveries.get(name)?.(data);
+    });
+  };
+  return { view, source, push, settings, deliveries };
+}
+
+test("launcher failures are independent, recover in place and never require registration pages", async () => {
+  const { view, push, settings, deliveries } = liveLaunchers();
+  await settle();
+  expect([...deliveries.keys()].sort()).toEqual(["agents", "settings"]);
+  push("agents");
+  push("settings", settings(true));
+  expect(view.getByText("Unable to load local agents.")).toBeTruthy();
+  expect(view.getByRole("treeitem", { name: "Source directory /code" })).toBeTruthy();
+  push("agents", report(installation("claude")));
+  expect(view.queryByRole("button", { name: "Show failure" })).toBeNull();
+  fireEvent.click(view.container.querySelector(".config-gear") ?? document.body);
+  const choice = () => view.queryByRole("menuitem", { name: "Via Claude Code" });
+  expect(choice()).toBeTruthy();
+  push("settings");
+  expect(choice()).toBeNull();
+  expect(view.getByText("Unable to load launcher settings.")).toBeTruthy();
+  push("agents");
+  push("settings", settings(true));
+  expect(view.queryByText("Unable to load launcher settings.")).toBeNull();
+  expect(view.getByText("Unable to load local agents.")).toBeTruthy();
+  expect(choice()).toBeNull();
+  push("agents", report(installation("claude")));
+  expect(choice()).toBeTruthy();
+  expect(view.queryByRole("button", { name: "Show failure" })).toBeNull();
+});
+
+test("open fleet menus derive local installations and refresh remote eligibility after re-enable", async () => {
+  const local = { host: null, name: "Local", available: true, agents: [] };
+  const worker = {
+    host: "worker",
+    name: "Worker",
+    available: true,
+    agents: [{ id: "claude", name: "Claude Code" }],
+  };
+  mock.sidebarInventory.mockResolvedValue({ ...base, machines: [local, worker] });
+  const { view, source, push, settings } = liveLaunchers();
+  await settle();
+  expect(source.isSidebarReady?.()).toBe(true);
+  push("settings", settings(true));
+  push("agents", report(installation("claude")));
+  const choice = () => view.queryByRole("menuitem", { name: "New Claude Code" });
+  const toggle = (name: string) =>
+    fireEvent.click(view.getByRole("button", { name: "Actions for " + name }));
+  toggle("Local");
+  expect(choice()).toBeTruthy();
+  push("agents", report(installation("claude", false)));
+  expect(choice()).toBeNull();
+  push("agents", report(installation("claude")));
+  expect(choice()).toBeTruthy();
+  toggle("Local");
+  toggle("Worker");
+  expect(choice()).toBeTruthy();
+  push("settings", settings(false));
+  expect(choice()).toBeNull();
+  // An inventory read while disabled omits the ready remote provider.
+  mock.sidebarInventory.mockResolvedValueOnce({
+    ...base,
+    machines: [local, { ...worker, agents: [] }],
+  });
+  mock.changed?.();
+  await settle();
+  const reads = mock.sidebarInventory.mock.calls.length;
+  push("settings", settings(true));
+  await settle();
+  expect(mock.sidebarInventory).toHaveBeenCalledTimes(reads + 1);
+  expect(choice()).toBeTruthy();
+});
+
+test("open repository and remote checkout menus drop disabled launchers without an inventory event", async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  window.desktop.panelFacts = () => new Promise(() => {});
+  const local = { host: null, name: "Local", available: true, agents: [] };
+  const worker = {
+    host: "worker",
+    name: "Worker",
+    available: true,
+    agents: [{ id: "claude", name: "Claude Code" }],
+  };
+  mock.sidebarInventory.mockResolvedValue({
+    ...base,
+    machines: [local, worker],
+    repositories: base.repositories.map((repo) => ({
+      ...repo,
+      worktrees: repo.worktrees.map((tree) => ({ ...tree, host: "worker" })),
+    })),
+  });
+  const { view, push, settings } = liveLaunchers();
+  await settle();
+  push("settings", settings(true));
+  push("agents", report(installation("claude")));
+  const repository = view.getByRole("button", { name: "Actions for app" });
+  fireEvent.click(repository);
+  fireEvent.click(view.getByRole("menuitem", { name: "New agent" }));
+  for (const name of ["Local", "Worker"])
+    expect(view.getByRole("menuitem", { name }).hasAttribute("disabled")).toBe(false);
+  push("settings", settings(false));
+  for (const name of ["Local", "Worker"])
+    expect(view.getByRole("menuitem", { name }).hasAttribute("disabled")).toBe(true);
+  fireEvent.click(repository);
+  push("settings", settings(true));
+  await settle();
+  fireEvent.click(view.getByRole("button", { name: "Actions for Main checkout" }));
+  expect(view.getByRole("menuitem", { name: "Claude Code" })).toBeTruthy();
+  push("settings", settings(false));
+  expect(view.queryByRole("menuitem", { name: "Claude Code" })).toBeNull();
+  expect(view.getByRole("menuitem", { name: "Shell" })).toBeTruthy();
 });

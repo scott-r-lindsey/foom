@@ -20,6 +20,7 @@ import type { RowAction } from "./row-menu";
 import {
   agentBadges,
   agentNames,
+  localMachineAgents,
   buildSidebar,
   previewOpener,
   repositoryKey,
@@ -209,7 +210,18 @@ export function useSidebar(props: SidebarProps) {
       options?.showNestedRepositoryNames,
     ),
   }));
-  const machines = source.getMachines?.() ?? [];
+  const fleet = source.getMachines?.() ?? [];
+  // Inventory owns identity and reachability. Its agent list can predate
+  // Settings changes, and localhost installations can change independently.
+  const machines = source.worktrees?.views
+    ? fleet.map((machine) => ({
+        ...machine,
+        agents:
+          machine.host === null
+            ? localMachineAgents(options)
+            : machine.agents.filter((agent) => options?.enabled[agent.id] === true),
+      }))
+    : fleet;
   const sourceRows = rows.filter((row) => row.sourceSession);
   const homeRows = rows.filter(
     (row) =>
@@ -296,7 +308,7 @@ export function useSidebar(props: SidebarProps) {
     [source, save, preferences, setCollapsed, narrow, setOverlay],
   );
   const launchers = (location: SidebarLocation, host?: string) => {
-    const machine = source.getMachines?.().find((machine) => machine.host === host);
+    const machine = machines.find((entry) => entry.host === host);
     const actions = host
       ? [
           ...(machine?.agents ?? []).map((agent) => ({
@@ -696,6 +708,7 @@ export function useSidebar(props: SidebarProps) {
     homeRows,
     homeActions,
     visibleHomeRows,
+    machines,
     sourceRows,
     sourceActions,
     configRows,

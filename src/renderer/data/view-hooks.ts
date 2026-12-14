@@ -53,6 +53,7 @@ function repositoryPages(api: DataViewApi, client: QueryClient, cachePrefix: num
         return;
       cursors.set(offset, snapshot);
       if (snapshot.error) {
+        pages.delete(offset);
         client
           .getQueryCache()
           .find({ queryKey: key, exact: true })
