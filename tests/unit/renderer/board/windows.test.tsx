@@ -371,6 +371,18 @@ test("launch menus follow catalog publications and discard stale loads", async (
     await Promise.resolve();
   });
   expect(view.getByRole("menuitem", { name: /^Via FixtureCode$/ })).toBeTruthy();
+  load.mockRejectedValueOnce(new Error("Catalog unavailable"));
+  await act(async () => {
+    changed?.();
+    await Promise.resolve();
+  });
+  expect(view.getByRole("menuitem", { name: /^Via FixtureCode$/ })).toBeTruthy();
+  load.mockResolvedValueOnce(base);
+  await act(async () => {
+    changed?.();
+    await Promise.resolve();
+  });
+  expect(view.queryByRole("menuitem", { name: /^Via FixtureCode$/ })).toBeNull();
   view.unmount();
   expect(off).toHaveBeenCalledOnce();
 });

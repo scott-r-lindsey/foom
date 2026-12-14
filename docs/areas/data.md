@@ -253,6 +253,15 @@ release when their command group settles; they never populate the query cache. S
 adapters through the same query cache. The host picker consumes the hosts query
 and no longer uses registeredHosts from a Settings snapshot.
 
+### Phase D renderer migration (#1163)
+
+Board startup and standalone Settings now use the settings query for their
+initial route. The first-run flow owns the transition into the board until its
+launch animation completes. The board launcher derives its choices from live
+settings, local agents and the complete joined repository list. The provisional
+local Git listing still yields to full inventory. Only in-memory sample adapters
+load launcher options directly.
+
 Board/sidebar structural sources remain on their existing adapters: their
 launch reservations, staged inventory/error ordering, cross-window ownership and
 imperative terminal lifecycle make a partial replacement unsafe. Terminal output,

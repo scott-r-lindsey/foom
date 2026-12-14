@@ -270,6 +270,13 @@ test("sidebar config agent menu launches a new config session in each window", {
   await expect(settings.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
   await first.locator(".config-gear").click();
   await expect(first.getByRole("menuitem", { name: "Via Codex" })).toHaveCount(0);
+  // Settings changes the already open launcher without another gear click.
+  const launcher = first.getByRole("menuitem", { name: "Via Claude Code" });
+  await expect(launcher).toBeVisible();
+  await settings.evaluate(() => window.desktop.editAgent("claude", false));
+  await expect(launcher).toHaveCount(0);
+  await settings.evaluate(() => window.desktop.editAgent("claude", true));
+  await expect(launcher).toBeVisible();
   if (process.env.FOOM_UI_SCREENSHOTS)
     await first.screenshot({
       path: evidencePath(path.join(evidencePath("ui_screenshots"), "sidebar-config-via-agent.png")),

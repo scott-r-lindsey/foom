@@ -552,3 +552,12 @@ test("Settings shows a failure when main cannot provide initial state", async ()
   expect(screen.getByRole("alert").textContent).toBe("Unable to open Settings.");
   expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
 });
+
+test("Settings reports a failed settings query independently of the initial section", async () => {
+  settingsBridge();
+  mock.setupState.mockRejectedValue(new Error("unavailable"));
+  const screen = render(<SettingsApp />);
+  await settle();
+  expect(screen.getByRole("alert").textContent).toBe("Unable to open Settings.");
+  expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
+});

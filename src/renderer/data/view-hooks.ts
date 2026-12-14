@@ -1,5 +1,5 @@
 import type { Repository } from "../../shared/worktrees";
-import { QueryClient, useQuery, notifyManager } from "@tanstack/react-query";
+import { QueryClient, useQuery, notifyManager, skipToken } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { DataView, DataViewApi, DataViews, ViewParams } from "../../shared/data-views";
@@ -8,6 +8,10 @@ import type { DataView, DataViewApi, DataViews, ViewParams } from "../../shared/
 notifyManager.setScheduler((notify) => {
   notify();
 });
+/** One bridge identity per renderer so mounted consumers share subscriptions. */
+export const desktopViews: DataViewApi = {
+  subscribeView: (view, params, receive) => window.desktop.subscribeView(view, params, receive),
+};
 const EMPTY_SOURCE = {};
 export interface ViewSource {
   views?: DataViewApi;
@@ -156,7 +160,7 @@ function retain(
 export function useView<K extends DataView>(
   source: ViewSource | undefined,
   view: K,
-  read: () => Promise<DataViews[K]>,
+  read: (() => Promise<DataViews[K]>) | undefined,
   initial?: DataViews[K],
   params: ViewParams = {},
   active = true,
@@ -186,12 +190,14 @@ export function useView<K extends DataView>(
     {
       queryKey: key,
       notifyOnChangeProps: ["data", "error", "status", "fetchStatus"],
-      queryFn: async ({ signal }) => {
-        const value = await read();
-        signal.throwIfAborted();
-        return value;
-      },
-      enabled: active && !api,
+      queryFn: !read
+        ? skipToken
+        : async ({ signal }) => {
+            const value = await read();
+            signal.throwIfAborted();
+            return value;
+          },
+      enabled: active && !api && !!read,
       ...(initial === undefined ? {} : { initialData: initial }),
     },
     client,
@@ -238,7 +244,7 @@ export function useView<K extends DataView>(
 }
 export const useSettingsView = (
   source: ViewSource | undefined,
-  read: () => Promise<DataViews["settings"]>,
+  read?: () => Promise<DataViews["settings"]>,
   initial?: DataViews["settings"],
 ) => useView(source, "settings", read, initial);
 export const useHostsView = (
@@ -247,11 +253,11 @@ export const useHostsView = (
 ) => useView(source, "hosts", read);
 export const useAgentsView = (
   source: ViewSource | undefined,
-  read: () => Promise<DataViews["agents"]>,
+  read?: () => Promise<DataViews["agents"]>,
 ) => useView(source, "agents", read, undefined, { machine: "local" });
 export const useRepositoriesView = (
   source: ViewSource | undefined,
-  read: () => Promise<DataViews["repositories"]>,
+  read?: () => Promise<DataViews["repositories"]>,
 ) => useView(source, "repositories", read);
 export const useWorktreesView = (
   source: ViewSource | undefined,

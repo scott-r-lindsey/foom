@@ -355,3 +355,36 @@ test("unchanged publications keep Settings consumers from rendering again", asyn
     clock.mockRestore();
   }
 });
+
+test("launcher inputs wait for pushes and update independently without snapshot readers", () => {
+  const f = fixture();
+  const hook = renderHook(() => ({
+    settings: useSettingsView(f.source).data,
+    agents: useAgentsView(f.source).data,
+    repositories: useRepositoriesView(f.source).data,
+  }));
+  expect(hook.result.current).toEqual({
+    settings: undefined,
+    agents: undefined,
+    repositories: undefined,
+  });
+  act(() => {
+    f.emit.get("agents")?.();
+    f.emit.get("settings")?.();
+    f.page(0, [{ path: "/one", name: "one" }], 100, 1, 1);
+  });
+  expect(hook.result.current.repositories).toBeUndefined();
+  act(() => {
+    f.page(100, [{ path: "/two", name: "two" }], undefined, 1, 1);
+  });
+  const previous = hook.result.current;
+  expect(previous.repositories?.map((entry) => entry.name)).toEqual(["one", "two"]);
+  f.revision(2);
+  f.data.settings = { ...f.data.settings, settings: { ...DEFAULT_SETTINGS, codeFolder: "/new" } };
+  act(() => f.emit.get("settings")?.());
+  expect(hook.result.current.settings?.settings.codeFolder).toBe("/new");
+  expect(hook.result.current.agents).toBe(previous.agents);
+  expect(hook.result.current.repositories).toBe(previous.repositories);
+  hook.unmount();
+  expect(f.off).toHaveBeenCalledTimes(4);
+});

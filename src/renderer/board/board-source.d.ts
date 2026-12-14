@@ -1,3 +1,4 @@
+import type { DataViewApi } from "../../shared/data-views";
 import type { RegisteredHost } from "../../shared/registered-hosts.d";
 import type { SidebarMachine } from "../../shared/workspace";
 import type { MessageBoardApi } from "../../shared/message-board";
@@ -31,7 +32,10 @@ export interface LaunchOptions {
 }
 export interface WorktreeSource {
   confirmations?: ConfirmationClient;
-  load(): Promise<LaunchOptions>;
+  views?: DataViewApi;
+  primeLocal?(options: LaunchOptions): void;
+  /** In-memory sample sources only. */
+  load?(): Promise<LaunchOptions>;
   subscribe?(listener: () => void): () => void;
   addRepository(): Promise<Repository | null>;
   /** Local refs for the branch field. */

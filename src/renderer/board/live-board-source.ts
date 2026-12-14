@@ -1,3 +1,4 @@
+import { desktopViews } from "../data/view-hooks";
 import type { SidebarMachine, SidebarChange } from "../../shared/workspace";
 import type { PreviewOpenAction } from "../../shared/previews";
 import type { SidebarCommandResult } from "../../shared/workspace";
@@ -866,56 +867,48 @@ export function createAppSource(): BoardSource {
       return result;
     },
     worktrees: {
-      subscribe: (listener) => window.desktop.onSetupChange(listener),
+      views: desktopViews,
       confirmations: window.desktop.confirmations,
-      load: async () => {
+      primeLocal: (options) => {
         const revision = ++localRevision;
-        const [workspace, scan, setup] = await Promise.all([
-          window.desktop.workspace(),
-          window.desktop.scanAgents(false),
-          window.desktop.setupState(),
-        ]);
-        if (
-          !inventoryLoaded &&
-          revision === localRevision &&
-          setup.settings.registeredHosts?.length
-        ) {
-          // Local launchers and Git listings are usable before SSH discovery finishes.
-          machines = [
-            {
-              host: null,
-              name: "localhost",
-              available: true,
-              agents: scan.agents
-                .filter((agent) => agent.path && setup.settings.agents[agent.id])
-                .map((agent) => ({
-                  id: agent.id,
-                  name: agent.name ?? agentNames.get(agent.id) ?? agent.id,
-                })),
-            },
-          ];
-          void window.desktop.sidebarInventory("local").then(
-            (inventory) => {
-              if (inventoryLoaded || revision !== localRevision) return;
-              sidebar = inventory.repositories;
-              shellName = inventory.shell;
-              rows = [...rows];
-              publish();
-            },
-            () => {
-              // Workspace registrations remain visible until the full read recovers.
-            },
-          );
+        if (inventoryLoaded) return;
+        if (!options.registeredHosts?.length) {
+          if (machines.length) {
+            machines = [];
+            rows = [...rows];
+            publish();
+          }
+          return;
         }
-        return {
-          repositories: workspace.repositories,
-          agents: scan.agents,
-          enabled: setup.settings.agents,
-          hooks: setup.settings.hooks,
-          registeredHosts: setup.settings.registeredHosts ?? [],
-          codeFolder: setup.settings.codeFolder,
-          showNestedRepositoryNames: setup.settings.showNestedRepositoryNames,
-        };
+        // Local launchers and Git listings are usable before SSH discovery finishes.
+        machines = [
+          {
+            host: null,
+            name: "localhost",
+            available: true,
+            agents: options.agents
+              .filter((agent) => agent.path && options.enabled[agent.id])
+              .map((agent) => ({
+                id: agent.id,
+                name: agent.name ?? agentNames.get(agent.id) ?? agent.id,
+              })),
+          },
+        ];
+        // Publish the local machine even if the Git listing stalls or fails.
+        rows = [...rows];
+        publish();
+        void window.desktop.sidebarInventory("local").then(
+          (inventory) => {
+            if (inventoryLoaded || revision !== localRevision) return;
+            sidebar = inventory.repositories;
+            shellName = inventory.shell;
+            rows = [...rows];
+            publish();
+          },
+          () => {
+            // Workspace registrations remain visible until the full read recovers.
+          },
+        );
       },
       addRepository: () => window.desktop.addRepository(),
       branches: (repository) => window.desktop.branches(repository),

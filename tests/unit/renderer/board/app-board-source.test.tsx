@@ -1,6 +1,6 @@
 import { act, fireEvent, render } from "@testing-library/react";
 import { Board } from "../../../../src/renderer/board/board-view";
-import { setupState } from "../../../fixtures/setup";
+import { setupState, installation } from "../../../fixtures/setup";
 import { agent, mock, settle, verdict } from "./app-board-fixture";
 // @vitest-environment jsdom
 import { expect, test, vi } from "vitest";
@@ -203,11 +203,9 @@ test("explicit shell launch serializes duplicate requests and keeps failures ret
 });
 test("launch, close and worktree actions refresh their inventories", async () => {
   const source = createAppSource();
-  const off = source.worktrees?.subscribe?.(vi.fn());
-  off?.();
+  expect(source.worktrees?.views).toBeDefined();
   await source.config?.decide?.("keep", "held");
   expect(mock.configStatus).toHaveBeenCalledWith("keep", "held");
-  expect(await source.worktrees?.load()).toMatchObject({ hooks: true });
   expect(await source.worktrees?.addRepository()).toBeNull();
   await expect(source.worktrees?.branches("/r")).resolves.toMatchObject({ head: "main" });
   expect(mock.branches).toHaveBeenCalledWith("/r");
@@ -540,9 +538,13 @@ test("home-shell source refreshes rows and preserves its request-specific result
 });
 
 test("local startup lists agents and checkouts without superseding full inventory", async () => {
-  mock.setupState.mockResolvedValue(
-    setupState({ registeredHosts: [{ host: "slow", codeFolder: "/code" }] }),
-  );
+  const options = {
+    registeredHosts: [{ host: "slow", codeFolder: "/code" }],
+    agents: [installation("codex")],
+    enabled: setupState().settings.agents,
+    hooks: true,
+    repositories: [],
+  };
   const full = Promise.withResolvers<SidebarInventory>();
   const late = Promise.withResolvers<SidebarInventory>();
   const local = {
@@ -557,16 +559,18 @@ test("local startup lists agents and checkouts without superseding full inventor
   const source = createAppSource();
   const off = source.connect?.();
   try {
-    await source.worktrees?.load();
+    source.worktrees?.primeLocal?.(options);
     await settle();
     expect(mock.sidebarInventory).toHaveBeenCalledWith("local");
     expect(source.getSidebar?.()).toEqual(local.repositories);
-    await source.worktrees?.load();
+    source.worktrees?.primeLocal?.(options);
     await settle();
     expect(source.getMachines?.()[0]?.agents).toContainEqual({ id: "codex", name: "Codex" });
     expect(source.shellName?.()).toBe("bash");
     expect(source.isSidebarReady?.()).toBe(false);
-    await source.worktrees?.load();
+    source.worktrees?.primeLocal?.({ ...options, registeredHosts: [] });
+    expect(source.getMachines?.()).toEqual([]);
+    source.worktrees?.primeLocal?.(options);
     full.resolve({ ...local, shell: "zsh" });
     await settle();
     late.resolve(local);
@@ -579,9 +583,13 @@ test("local startup lists agents and checkouts without superseding full inventor
 });
 
 test("removing a registration invalidates a pending local listing while fleet inventory stalls", async () => {
-  mock.setupState.mockResolvedValue(
-    setupState({ registeredHosts: [{ host: "slow", codeFolder: "/code" }] }),
-  );
+  const options = {
+    registeredHosts: [{ host: "slow", codeFolder: "/code" }],
+    agents: [installation("codex")],
+    enabled: setupState().settings.agents,
+    hooks: true,
+    repositories: [],
+  };
   const full = Promise.withResolvers<SidebarInventory>();
   const local = Promise.withResolvers<SidebarInventory>();
   mock.sidebarInventory
@@ -591,7 +599,8 @@ test("removing a registration invalidates a pending local listing while fleet in
   const source = createAppSource();
   const off = source.connect?.();
   try {
-    await source.worktrees?.load();
+    source.worktrees?.primeLocal?.(options);
+    await settle();
     expect(source.getSidebar?.()).toHaveLength(1);
     mock.workspace.mockResolvedValue({ repositories: [], terminals: [] });
     mock.changed?.();
