@@ -87,6 +87,21 @@ test("Theme menu paints bundled empty artwork before selection and preserves key
       return [...new Uint8Array(await response.arrayBuffer())];
     }, url);
     assert.equal(hash(Buffer.from(delivered)), expected, theme.name);
+    if (id === "counterpoise") {
+      // The hanging mobile must keep a visible rod through every row of
+      // the center square, even after the menu downsamples the preview.
+      const alpha = await sharp(Buffer.from(delivered))
+        .resize(24, 24)
+        .extractChannel("alpha")
+        .raw()
+        .toBuffer();
+      for (let row = 0; row < 24; row++) {
+        assert.ok(
+          alpha.subarray(24 * row, 24 * (row + 1)).some((a) => a >= 128),
+          `Missing support at row ${row}`,
+        );
+      }
+    }
   }
   await page.keyboard.type("gre");
   await expect(menu.getByRole("menuitemradio", { name: "Greenbar" })).toBeFocused();
@@ -285,6 +300,15 @@ async function checkInterfaceThemes(context, choices, checkSystemDefault) {
       vectorscope: "#80bfff",
       bathysphere: "#3ddcf5",
       "night-market": "#3ef0ff",
+
+      "clear-margin": "#003d68",
+      overture: "#a4d7ff",
+      herbarium: "#245478",
+      twill: "#83d4fa",
+      lido: "#005d86",
+      plinth: "#bddaff",
+      counterpoise: "#215985",
+      nightjar: "#85dfff",
     }[id];
     const colors = await settings.evaluate(() => {
       const root = getComputedStyle(document.documentElement);
@@ -377,6 +401,24 @@ for (const { label, choices, checkSystemDefault } of [
       ["vectorscope", "Vectorscope", "dark", "#060908"],
       ["bathysphere", "Bathysphere", "dark", "#03161a"],
       ["night-market", "Night Market", "dark", "#0b0714"],
+    ],
+  },
+  {
+    label: "Clear Margin, Overture, Herbarium and Twill",
+    choices: [
+      ["clear-margin", "Clear Margin", "light", "#ffffff"],
+      ["overture", "Overture", "dark", "#110c14"],
+      ["herbarium", "Herbarium", "light", "#f8f9f1"],
+      ["twill", "Twill", "dark", "#0a1223"],
+    ],
+  },
+  {
+    label: "Lido, Plinth, Counterpoise and Nightjar",
+    choices: [
+      ["lido", "Lido", "light", "#effbfc"],
+      ["plinth", "Plinth", "dark", "#131513"],
+      ["counterpoise", "Counterpoise", "light", "#faf7f6"],
+      ["nightjar", "Nightjar", "dark", "#120d23"],
     ],
   },
 ]) {
@@ -1707,6 +1749,14 @@ test("first-run rail shares the Theme menu and saves its live selection", async 
       "Vectorscope",
       "Bathysphere",
       "Night Market",
+      "Clear Margin",
+      "Overture",
+      "Herbarium",
+      "Twill",
+      "Lido",
+      "Plinth",
+      "Counterpoise",
+      "Nightjar",
     ]);
     await expect(page.getByRole("button", { name: "config agent", exact: true })).toHaveCount(0);
     await page.screenshot({ path: evidencePath(`screenshots-878/first-run-${mode}.png`) });
@@ -3028,9 +3078,26 @@ async function assertNightMarketTubeAtMinimumWidth(tile) {
   }
 }
 
-test("built-in theme packages paint the fixture board and drive terminal Default", {
-  timeout: deadline(55000),
-}, async (context) => {
+const wp4 = new Map([
+  ["clear-margin", 2],
+  ["overture", 3],
+  ["herbarium", 3],
+  ["twill", 2],
+  ["lido", 3],
+  ["plinth", 3],
+  ["counterpoise", 3],
+  ["nightjar", 3],
+]);
+for (const batch of ["built-in", "WP4"]) {
+  test(
+    `${batch} theme packages paint the fixture board and drive terminal Default`,
+    {
+      timeout: deadline(55000),
+    },
+    (context) => checkThemeBoard(context, batch),
+  );
+}
+async function checkThemeBoard(context, batch) {
   const app = await launchApp(context, {
     fixture: "empty-board",
     args: ["--force-device-scale-factor=2"],
@@ -3272,12 +3339,13 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         ),
       );
   for (const [id, theme] of Object.entries(interfaceThemes)) {
+    if (wp4.has(id) !== (batch === "WP4")) continue;
     await save({ interfaceTheme: id });
     await expect(page.locator("html")).toHaveCSS("--bg", theme.colors.bg);
     if (theme.terminalPalette) {
       await expect(page.locator("html")).toHaveAttribute(
         "data-theme-bitmaps",
-        "empty sidebar tile-header",
+        id === "clear-margin" ? "empty" : "empty sidebar tile-header",
       );
       const slots = await page.evaluate(async () => {
         const { themes } = await window.desktop.setupState();
@@ -3286,7 +3354,11 @@ test("built-in theme packages paint the fixture board and drive terminal Default
       const images = Object.values(slots)
         .flat()
         .map(({ id }) => id);
-      assert.ok(images.length >= 3);
+      assert.ok(images.length >= (id === "clear-margin" ? 2 : 3));
+      if (wp4.has(id)) {
+        assert.equal(slots.empty.length, wp4.get(id));
+        assert.equal(new Set(images).size, images.length);
+      }
       if (wp3.has(id)) assert.equal(slots.empty.length, wp3.get(id));
       await expect
         .poll(() =>
@@ -3309,7 +3381,7 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         .toEqual(images.map(() => true));
       await verifyPalette(theme.terminalPalette);
     }
-    if (id === "contour" || wp3.has(id)) {
+    if (id === "contour" || wp3.has(id) || wp4.has(id)) {
       const artwork = await emptyArtwork();
       assert.equal(artwork.length, 2);
       assert.ok(artwork.every((image) => image.includes("foom-theme://bitmap/")));
@@ -3331,7 +3403,13 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         );
         await assertGreenbarMargins(page.locator(".sidebar-bitmap"), 384, false);
       }
-      const evidenceFolder = wp3.has(id) ? "theme-wp3" : wp2.has(id) ? "theme-wp2" : "theme-wp0";
+      const evidenceFolder = wp4.has(id)
+        ? "theme-wp4"
+        : wp3.has(id)
+          ? "theme-wp3"
+          : wp2.has(id)
+            ? "theme-wp2"
+            : "theme-wp0";
       await page.screenshot({
         path: evidencePath(`${evidenceFolder}/${id}.png`),
         animations: "disabled",
@@ -3365,8 +3443,14 @@ test("built-in theme packages paint the fixture board and drive terminal Default
           animations: "disabled",
         });
       }
-      if (wp2.has(id) || wp3.has(id)) {
+      if (wp2.has(id) || wp3.has(id) || wp4.has(id)) {
         const appearance = await openSettingsScreen(page, "appearance");
+        if (wp4.has(id)) {
+          await sizeTileBoard(app, appearance, 1600, 1000);
+          await expect
+            .poll(() => appearance.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]))
+            .toEqual([1600, 1000, 2]);
+        }
         await expect(
           appearance.getByRole("heading", { name: `${theme.name} preview` }),
         ).toBeVisible();
@@ -3374,6 +3458,20 @@ test("built-in theme packages paint the fixture board and drive terminal Default
           path: evidencePath(`${evidenceFolder}/${id}-appearance.png`),
           animations: "disabled",
         });
+        if (wp4.has(id)) {
+          await appearance
+            .getByRole("button", { name: `Theme ${theme.name}`, exact: true })
+            .click();
+          const current = appearance.getByRole("menuitemradio", { name: theme.name, exact: true });
+          await expect(current).toBeFocused();
+          await current.scrollIntoViewIfNeeded();
+          await appearance.mouse.move(0, 0);
+          await appearance.screenshot({
+            path: evidencePath(`${evidenceFolder}/${id}-menu.png`),
+            animations: "disabled",
+          });
+          await appearance.keyboard.press("Escape");
+        }
         await closeSettingsScreen(appearance);
       }
     }
@@ -3381,7 +3479,7 @@ test("built-in theme packages paint the fixture board and drive terminal Default
   }
   const settings = await openSettingsScreen(page, "terminal");
   await settings.getByRole("button", { name: /^Colors / }).click();
-  for (const id of [...wp2, ...wp3.keys()]) {
+  for (const id of batch === "WP4" ? wp4.keys() : [...wp2, ...wp3.keys()]) {
     await expect(
       settings.getByRole("menuitemradio", {
         name: `${interfaceThemes[id].name} Terminal`,
@@ -3401,4 +3499,4 @@ test("built-in theme packages paint the fixture board and drive terminal Default
     terminal.getByRole("button", { name: "Colors Default · Risograph Terminal" }),
   ).toBeVisible();
   await verifyPalette("risograph");
-});
+}

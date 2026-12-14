@@ -28,6 +28,14 @@ const choices: readonly InterfaceThemeId[] = [
   "vectorscope",
   "bathysphere",
   "night-market",
+  "clear-margin",
+  "overture",
+  "herbarium",
+  "twill",
+  "lido",
+  "plinth",
+  "counterpoise",
+  "nightjar",
 ];
 const swatches = ["bg", "surface", "accent", "highlight", "attention", "done", "failed"] as const;
 

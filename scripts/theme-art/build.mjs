@@ -11,10 +11,17 @@ import { risograph } from "./risograph.mjs";
 import { sumi } from "./sumi.mjs";
 import { greenbar } from "./greenbar.mjs";
 import { contour } from "./contour.mjs";
-
 import { vectorscope } from "./vectorscope.mjs";
 import { bathysphere } from "./bathysphere.mjs";
 import { nightMarket } from "./night-market.mjs";
+import { clearMargin } from "./clear-margin.mjs";
+import { overture } from "./overture.mjs";
+import { herbarium } from "./herbarium.mjs";
+import { twill } from "./twill.mjs";
+import { lido } from "./lido.mjs";
+import { plinth } from "./plinth.mjs";
+import { counterpoise } from "./counterpoise.mjs";
+import { nightjar } from "./nightjar.mjs";
 
 const artists = {
   machinist,
@@ -25,6 +32,14 @@ const artists = {
   vectorscope,
   bathysphere,
   "night-market": nightMarket,
+  "clear-margin": clearMargin,
+  overture,
+  herbarium,
+  twill,
+  lido,
+  plinth,
+  counterpoise,
+  nightjar,
 };
 const seeds = {
   machinist: 1463,
@@ -35,10 +50,33 @@ const seeds = {
   vectorscope: 5237,
   bathysphere: 6379,
   "night-market": 7541,
+  "clear-margin": 8600,
+  overture: 8700,
+  herbarium: 8800,
+  twill: 8900,
+  lido: 9000,
+  plinth: 9100,
+  counterpoise: 9200,
+  nightjar: 9300,
 };
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
 function dimensions(id, slot) {
+  if (id === "twill") return [128, slot === "tile-header" ? 48 : 128];
+  if (
+    [
+      "clear-margin",
+      "overture",
+      "herbarium",
+      "lido",
+      "plinth",
+      "counterpoise",
+      "nightjar",
+    ].includes(id)
+  ) {
+    if (slot === "tile-header") return [352, 48];
+    return slot === "sidebar" ? [192, 216] : [512, 288];
+  }
   if (slot === "tile-header") return id === "night-market" ? [352, 48] : [2048, 48];
   if (id === "greenbar") return [112, 72];
   if (slot === "sidebar") return [360, 480];

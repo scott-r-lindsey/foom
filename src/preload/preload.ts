@@ -317,6 +317,14 @@ const bundledThemeId = literal(
   "vectorscope",
   "bathysphere",
   "night-market",
+  "clear-margin",
+  "overture",
+  "herbarium",
+  "twill",
+  "lido",
+  "plinth",
+  "counterpoise",
+  "nightjar",
 );
 const companionPalette = either(
   userThemeId,

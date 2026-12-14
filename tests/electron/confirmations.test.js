@@ -1034,6 +1034,14 @@ test("trusted quit dialog isolates answers, passes axe in every theme and surviv
     "vectorscope",
     "bathysphere",
     "night-market",
+    "clear-margin",
+    "overture",
+    "herbarium",
+    "twill",
+    "lido",
+    "plinth",
+    "counterpoise",
+    "nightjar",
   ]) {
     await evaluateSettings(
       board,
