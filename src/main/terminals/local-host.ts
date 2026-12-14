@@ -99,6 +99,25 @@ function bootstrap(
   return { child, ready, closed };
 }
 
+async function stopDisposable({ child, closed }: ReturnType<typeof bootstrap>) {
+  const running = () => child.exitCode === null && child.signalCode === null;
+  if (running()) child.kill("SIGTERM");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, 30_000);
+  });
+  try {
+    const code = await Promise.race([closed, deadline]);
+    if (code === undefined) {
+      child.unref();
+      if (running()) child.kill("SIGKILL");
+    }
+    if (code !== 0) refuse();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 type Host = Awaited<ReturnType<typeof readLocalInventory>> & { pid: number };
 
 // A fresh-profile wrapper awaits this scope before deleting the profile.
@@ -110,13 +129,21 @@ export async function withDisposableLocalHost(
 ) {
   // Keep caller failures separate from sanitized launch/cleanup diagnostics.
   let failure: { error: unknown } | undefined;
-  await launch(enrollment, artifact, new Set(), async (host) => {
-    try {
-      await run(host);
-    } catch (error) {
-      failure = { error };
-    }
-  });
+  try {
+    await launch(enrollment, artifact, new Set(), async (host) => {
+      try {
+        await run(host);
+      } catch (error) {
+        failure = { error };
+      }
+    });
+  } catch (error) {
+    if (failure)
+      throw new AggregateError([failure.error, error], "Local fixture and cleanup failed", {
+        cause: error,
+      });
+    throw error;
+  }
   if (failure) throw failure.error;
 }
 
@@ -237,10 +264,8 @@ async function launch(
       } finally {
         if (disposable) {
           // Keep our shared lock until the native drain and resource removal finish.
-          if (host.child.exitCode === null && host.child.signalCode === null)
-            host.child.kill("SIGTERM");
+          await stopDisposable(host);
           if (
-            (await host.closed) !== 0 ||
             (await discover(socket, id)) ||
             fileIdentity(lstatSync(identity, { bigint: true })) !== id ||
             fileIdentity(lstatSync(resources, { bigint: true })) !== staged

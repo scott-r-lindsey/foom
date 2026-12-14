@@ -191,7 +191,10 @@ test profile after the host exits. A disposable fixture wrapper scopes the
 host to the app lifetime with `withDisposableLocalHost`. It requires a fresh
 enrollment directory containing only the identity. It retains the shared
 lock and the child handle while the app runs. On return or failure it sends
-SIGTERM through that handle if still running and waits for process closure.
+SIGTERM through that handle if still running and waits up to 30 seconds
+for process closure. On timeout it sends SIGKILL only through the still-live
+child handle and refuses cleanup without deleting any files. If both the
+caller and cleanup fail, an AggregateError retains both failures in that order.
 Only a clean exit with both endpoint entries absent permits removal of the
 staged digest directory, including extracted assets. The wrapper can then
 delete the profile and identity. It never adopts a pre-existing daemon.

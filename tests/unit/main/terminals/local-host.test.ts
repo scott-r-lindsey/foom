@@ -42,6 +42,7 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
   let socket: string;
   let discovery: string;
   let daemon: Awaited<ReturnType<typeof localDaemon>> | undefined;
+  let stalledSignal: ((signal: string) => void) | undefined;
   const bytes = randomBytes(80);
   const artifact = {
     platform: process.platform,
@@ -83,6 +84,10 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
             exitCode: null,
             signalCode: null,
             kill(signal: string) {
+              if (stalledSignal) {
+                stalledSignal(signal);
+                return;
+              }
               expect(signal).toBe("SIGTERM");
               const current = daemon;
               if (!current) throw new Error("No daemon");
@@ -138,6 +143,52 @@ describe.skipIf(process.platform === "win32")("detached fixture lifecycle", () =
       await rm(bundle, { recursive: true, force: true });
     }
   });
+
+  test.each([false, true])(
+    "disposable timeout preserves files and caller failure (%s)",
+    async (callerFails) => {
+      const bundle = await mkdtemp(join(tmpdir(), "bundle"));
+      const signals: string[] = [];
+      const stopping = Promise.withResolvers<undefined>();
+      const callerError = new Error("caller failed");
+      try {
+        const external = join(bundle, "fixture");
+        await rename(artifact.path, external);
+        stalledSignal = (signal) => {
+          signals.push(signal);
+          stopping.resolve(undefined);
+        };
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const scope = withDisposableLocalHost(
+          { ...key, socket },
+          { ...artifact, path: external },
+          async () => {
+            expect((await lstat(socket)).isSocket()).toBe(true);
+            if (callerFails) throw callerError;
+          },
+        );
+        const result = scope.catch((error: unknown) => error);
+        await stopping.promise;
+        vi.advanceTimersByTime(29_999);
+        expect(signals).toEqual(["SIGTERM"]);
+        vi.advanceTimersByTime(1);
+        const error = await result;
+        expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
+        if (callerFails) {
+          if (!(error instanceof AggregateError)) throw new Error("Missing combined failure");
+          expect(error.errors).toEqual([callerError, new Error("Local host unavailable")]);
+        } else expect(error).toEqual(new Error("Local host unavailable"));
+        expect((await lstat(socket)).isSocket()).toBe(true);
+        expect((await lstat(discovery)).isFile()).toBe(true);
+        expect(await readFile(join(root, artifact.sha256, "foom-host"))).toEqual(bytes);
+        expect((await lstat(join(root, "identity"))).isFile()).toBe(true);
+      } finally {
+        vi.useRealTimers();
+        stalledSignal = undefined;
+        await rm(bundle, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("termination closes admission before releasing the endpoint after idle", async () => {
     const { epoch } = await start();

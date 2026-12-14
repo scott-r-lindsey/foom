@@ -3013,6 +3013,8 @@ function assertLocalDescriptors(main, host, identity) {
   const inherited = new Set(descriptors(main));
   const files = descriptors(host);
   assert.ok(files.includes(identity));
+  // The disposable wrapper retains the shared identity lock until cleanup.
+  inherited.delete(identity);
   assert.ok(inherited.size > 3);
   for (const file of files) {
     if (file === "/dev/null" || file.startsWith("anon_inode:") || file === "") continue;
@@ -3131,6 +3133,7 @@ test("local host disposable wrapper drains a blocked PTY and removes resources o
   let pid, shell;
   await withDisposableLocalHost(enrollment, artifact, async (host) => {
     pid = host.pid;
+    assertLocalDescriptors(process.pid, pid, path.join(root, "local-host", "identity"));
     const client = await manageLocalSessions(enrollment, host.epoch, new Set());
     try {
       const launch = await client.create("blocked", 80, 24);
