@@ -1,3 +1,4 @@
+const { captureDescriptors, parseDescriptors, descriptorKeys } = require("./local-descriptors.js");
 const { fixturePrompt } = require("./agent-isolation.js");
 const { sizeTileBoard } = require("./tile-fixture.js");
 const { evidencePath } = require("../helpers/evidence.js");
@@ -2985,7 +2986,23 @@ async function localFixture(context) {
   return { root, enrollment, artifact };
 }
 
-function assertLocalDescriptors(main, host, identity) {
+test("local host parser distinguishes numbered directory opens in a macOS lsof capture", {
+  skip: process.platform !== "darwin",
+}, async () => {
+  const root = await require("node:fs/promises").open("/", "r");
+  try {
+    const records = parseDescriptors(captureDescriptors(process.pid));
+    const directory = records.find(({ fd }) => fd === root.fd);
+    assert.equal(directory?.type, "DIR");
+    assert.equal(directory.name, "/");
+    assert.equal(directory.shared, false);
+    assert.deepEqual(descriptorKeys([directory]), []);
+  } finally {
+    await root.close();
+  }
+});
+
+function assertLocalDescriptors(context, main, host, identity) {
   function descriptors(pid) {
     if (process.platform === "linux") {
       const { readdirSync, readlinkSync } = require("node:fs");
@@ -2999,16 +3016,15 @@ function assertLocalDescriptors(main, host, identity) {
         }
       });
     }
-    const files = require("node:child_process").execFileSync(
-      "/usr/sbin/lsof",
-      ["-nP", "-p", String(pid), "-Fftn"],
-      { encoding: "utf8" },
-    );
-    // Kernel event queues report non-unique counts in the NAME field.
-    return files
-      .split(/^f/mu)
-      .filter((file) => /^\d+\n/u.test(file) && !/^tKQUEUE$/mu.test(file))
-      .flatMap((file) => /^n(.+)$/mu.exec(file)?.[1] ?? []);
+    const records = parseDescriptors(captureDescriptors(pid));
+    // Include just the disputed records in CI diagnostics, never the full file list.
+    for (const { fd, type, name, shared } of records) {
+      if (name === "/")
+        context.diagnostic(
+          "Local fixture root descriptor " + JSON.stringify({ pid, fd, type, shared }),
+        );
+    }
+    return descriptorKeys(records);
   }
   const inherited = new Set(descriptors(main));
   const files = descriptors(host);
@@ -3058,6 +3074,7 @@ test("local host replays the same shell after normal Electron exit and main SIGK
       if (step === 1) {
         host = found;
         assertLocalDescriptors(
+          context,
           app.process().pid,
           host.pid,
           path.join(root, "local-host", "identity"),
@@ -3133,7 +3150,7 @@ test("local host disposable wrapper drains a blocked PTY and removes resources o
   let pid, shell;
   await withDisposableLocalHost(enrollment, artifact, async (host) => {
     pid = host.pid;
-    assertLocalDescriptors(process.pid, pid, path.join(root, "local-host", "identity"));
+    assertLocalDescriptors(context, process.pid, pid, path.join(root, "local-host", "identity"));
     const client = await manageLocalSessions(enrollment, host.epoch, new Set());
     try {
       const launch = await client.create("blocked", 80, 24);
