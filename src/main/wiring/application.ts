@@ -731,6 +731,7 @@ export function runApplication() {
 
   // Mutable bindings stay live across feature callbacks and later window launches.
   const wiring = {
+    localCipher: () => safeStorageCipher(safeStorage),
     APP_URL,
     updates,
     get agentPreviews() {

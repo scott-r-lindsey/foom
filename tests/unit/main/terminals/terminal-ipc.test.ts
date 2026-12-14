@@ -65,6 +65,8 @@ vi.mock("../../../../src/main/terminals/terminal-host-client", async () => {
       constructor(onExit: (id: string, code: number) => void, events: TerminalTelemetry) {
         this.manager = new TerminalManager(onExit, events);
       }
+      initializeShells = () => Promise.resolve(new Map([["recovered", "/shell"]]));
+      resumeShells = vi.fn();
       imagePath = mock.imagePath;
       imagePasteStatus = mock.imagePasteStatus;
       create(spec: TerminalSpec) {
@@ -2419,3 +2421,19 @@ test.each(["cancel", "submit"] as const)(
     }
   },
 );
+
+test("a recovered local shell regains its existing validated capability", async () => {
+  await terminalControl.initializeShells({
+    profile: "/fixture",
+    version: "1",
+    cipher: { supported: () => true, available: () => true, encrypt: vi.fn(), decrypt: vi.fn() },
+    available: vi.fn(),
+    enabled: () => false,
+  });
+  terminalControl.resumeShells();
+  expect(terminalControl.recoveredShells()?.get("recovered")).toBe("/shell");
+  expect(terminalControl.owns("recovered")).toBe(true);
+  expect(terminalControl.runningSessions()).toEqual([
+    { id: "recovered", cwd: "/shell", command: "Shell" },
+  ]);
+});

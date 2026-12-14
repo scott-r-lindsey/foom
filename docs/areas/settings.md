@@ -249,6 +249,17 @@ update/error status, plus **Restart to update** with the running-agent count onl
 for a downloaded stable macOS update. The restart capability accepts no arguments
 and uses the registered-window/main-frame IPC boundary. See [updates](../product.md#updates-603).
 
+### Persistent local shells (#861)
+
+General saves `persistentShells` as an optional boolean in the profile. Missing
+means off. Main projects `localHostAvailable` separately and rejects renderer
+attempts to set availability or enable an unavailable host. Neither field belongs
+to agent-editable config. After profile selection, main checks platform, path,
+profile permissions, keychain support and availability, and the sealed host
+catalog. A live compatible host can reconnect without the catalog. The
+[local session contract](../contracts/local-sessions.md#desktop-shells) owns
+enrollment, launch and recovery.
+
 ### Environment keychain access (#717)
 
 Environment status reads (including opening Settings, changing tabs and scanning

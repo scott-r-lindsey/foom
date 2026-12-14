@@ -27,6 +27,9 @@ export interface Settings {
   hooks: boolean;
   agentHooks?: Readonly<Record<string, boolean>>;
   restoreSessions: boolean;
+  /** Profile preference. Only main supplies the availability projection. */
+  persistentShells?: boolean;
+  localHostAvailable?: boolean;
   showNewChildren: "always" | "never" | "orchestrator";
   closeFinishedAgents: boolean;
   wakeOrchestrator: boolean;

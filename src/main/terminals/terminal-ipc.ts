@@ -188,6 +188,7 @@ export function attachTerminal(
       },
     },
   );
+  let recoveredShells: ReadonlyMap<string, string | number> | null = new Map();
   let launchBlocked = false;
   async function createTerminal(spec: TerminalSpec): Promise<string> {
     if (launchBlocked) throw new Error("Terminals are shutting down");
@@ -605,6 +606,19 @@ export function attachTerminal(
     app.removeListener("will-quit", willQuit);
   };
   return {
+    recoveredShells: () => recoveredShells,
+    async initializeShells(options: Parameters<TerminalHostClient["initializeShells"]>[0]) {
+      const rows = await manager.initializeShells(options);
+      for (const [id, cwd] of rows ?? []) {
+        if (typeof cwd !== "string") continue;
+        owned.add(id);
+        running.set(id, { id, cwd, command: "Shell" });
+      }
+      recoveredShells = rows;
+    },
+    resumeShells: () => {
+      manager.resumeShells();
+    },
     onOutput: (listener: (id: string) => void) => {
       outputListeners.add(listener);
       return () => {

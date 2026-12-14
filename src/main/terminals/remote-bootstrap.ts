@@ -407,7 +407,7 @@ export async function remoteHostsAvailable(
   return (await remoteHostSource(metadata)) !== undefined;
 }
 
-async function remoteHostSource(metadata: string): Promise<string | undefined> {
+export async function remoteHostSource(metadata: string): Promise<string | undefined> {
   try {
     const value: unknown = JSON.parse((await boundedFile(metadata, 4096)).toString("utf8"));
     if (

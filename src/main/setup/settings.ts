@@ -200,6 +200,7 @@ function parsePatch(value: unknown, validateHosts: typeof registeredHosts): Sett
     if (
       (key === "setupComplete" ||
         key === "checkForUpdates" ||
+        key === "persistentShells" ||
         key === "wakeOrchestrator" ||
         key === "agyPluginOfferAnswered" ||
         key === "autoRemoveMergedWorktrees" ||
@@ -529,8 +530,17 @@ export class SettingsStore {
     return store;
   }
 
+  private hostAvailable: boolean | undefined;
+  setLocalHostAvailable(available: boolean) {
+    if (this.hostAvailable === available) return;
+    const before = this.get();
+    this.hostAvailable = available;
+    settingsChanged(before, this.get());
+  }
   get(): Settings {
-    return this.committedSettings;
+    return this.hostAvailable === undefined
+      ? this.committedSettings
+      : Object.freeze({ ...this.committedSettings, localHostAvailable: this.hostAvailable });
   }
 
   /** Agent-editable values a version 1 profile still holds; undefined once migrated. */
@@ -655,6 +665,8 @@ export class SettingsStore {
     themeDigestOrGuard?: string | (() => boolean),
     baseline?: ArgumentBaseline,
   ): Promise<Settings> {
+    if (patch.persistentShells === true && !this.hostAvailable)
+      throw new Error("Local host unavailable");
     const canCommit = typeof themeDigestOrGuard === "function" ? themeDigestOrGuard : undefined;
     const themeDigest = typeof themeDigestOrGuard === "string" ? themeDigestOrGuard : undefined;
     let snapshot = patch;

@@ -39,6 +39,12 @@ General offers **Show pull requests and checks**, defaulting to on when an enabl
 
 General offers **Restore sessions on launch**, on by default. Turning it on through agent-edited config requires Allow because it also permits restoring orchestrator control. General also offers **Auto-remove merged worktrees**, off by default and applying to all repositories.
 
+**Use persistent local host for shells** appears beside **Restore sessions on
+launch** in General. It starts off. Changing it affects only new local shells.
+Running shells keep their owner. Agents, Foom config shells and setup jobs are unchanged. The
+control shows **Unavailable** on Windows, in disposable profiles and when the
+profile, keychain or host build cannot support persistence.
+
 General offers **Always show** (default), **Never show** and **Let orchestrator
 choose** for [new children on the board](orchestration.md#child-board-placement-and-close-377).
 This display preference applies without Allow and leaves existing and restored tiles alone.

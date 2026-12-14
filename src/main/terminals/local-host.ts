@@ -66,8 +66,9 @@ function bootstrap(
   digest: string,
   fd: number,
   { profileId, secret }: Enrollment,
+  desktop: boolean,
 ) {
-  const child = spawn(helper, ["--exec-local", executable], {
+  const child = spawn(helper, [desktop ? "--exec-desktop" : "--exec-local", executable], {
     cwd: "/",
     env: {},
     detached: true,
@@ -147,11 +148,11 @@ export async function withDisposableLocalHost(
   if (failure) throw failure.error;
 }
 
-// Fixture only. The caller supplies fresh main enrollment and a trusted build.
+// The caller supplies fresh main enrollment and a trusted build.
 // A failed authentication, timeout or ambiguous discovery never permits spawn.
 export async function localHost(
   enrollment: Enrollment,
-  artifact: LocalArtifact,
+  artifact: LocalArtifact | (() => Promise<LocalArtifact>),
   blocked: ReadonlySet<string> = new Set(),
 ) {
   return launch(enrollment, artifact, blocked);
@@ -159,7 +160,7 @@ export async function localHost(
 
 async function launch(
   enrollment: Enrollment,
-  artifact: LocalArtifact,
+  artifact: LocalArtifact | (() => Promise<LocalArtifact>),
   blocked: ReadonlySet<string>,
   disposable?: (host: Host) => Promise<void>,
 ) {
@@ -217,7 +218,7 @@ async function launch(
       )
         refuse();
       if (disposable && (await readdir(root)).some((name) => name !== "identity")) refuse();
-      const build = { ...artifact };
+      const build = typeof artifact === "function" ? await artifact() : { ...artifact };
       if (blocked.has(build.sha256)) throw new IncompatibleHost("Local host requires an update.");
       const executable = await stageLocalHost(root, build);
       const current = await discover(socket, id);
@@ -252,7 +253,14 @@ async function launch(
       }
       const resources = dirname(executable);
       const staged = disposable && fileIdentity(lstatSync(resources, { bigint: true }));
-      const host = bootstrap(helper, executable, build.sha256, lock.fd, enrollment);
+      const host = bootstrap(
+        helper,
+        executable,
+        build.sha256,
+        lock.fd,
+        enrollment,
+        "compressed" in build,
+      );
       if (!disposable) host.child.unref();
       try {
         await host.ready;

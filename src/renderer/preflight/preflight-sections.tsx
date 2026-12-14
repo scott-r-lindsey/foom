@@ -341,6 +341,21 @@ export function PreflightSections({
         <label className="check">
           <input
             type="checkbox"
+            disabled={!state.settings.localHostAvailable}
+            checked={!!state.settings.localHostAvailable && !!state.settings.persistentShells}
+            onChange={(event) => {
+              if (state.settings.localHostAvailable)
+                save({ persistentShells: event.target.checked });
+            }}
+          />
+          <span>
+            Use persistent local host for shells
+            {!state.settings.localHostAvailable && " · Unavailable"}
+          </span>
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
             checked={state.settings.autoRemoveMergedWorktrees}
             onChange={(event) => {
               save({ autoRemoveMergedWorktrees: event.target.checked });

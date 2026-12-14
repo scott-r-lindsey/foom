@@ -2,7 +2,7 @@
 
 This internal host API assumes a trusted caller. The v1 fixture exposes
 only a read-only snapshot. The detached v2 fixture also supports authenticated
-management, input and view streams. There is no renderer capability. Only the detached fixture publishes discovery.
+management, input and view streams. There is no renderer capability. Both detached modes publish discovery.
 Terminal IDs, launch generations and host epochs identify launches. None
 authenticates an app. Private Unix modes alone allow other same-UID processes
 to connect. Even with app authentication, hostile same-UID processes that can
@@ -158,7 +158,7 @@ cannot supply inventory. The detached fixture below uses a separate protocol ide
 Only the Unix fixture SEA built with `--fixture-resources` accepts
 `--local-fixture`. The [main launcher](../../src/main/terminals/local-host.ts)
 takes fresh enrollment and a trusted native artifact descriptor from the
-fixture. No startup or quit path calls it. The SSH protocol is unchanged.
+fixture. The desktop path below shares this launcher. The SSH protocol is unchanged.
 
 ### Ownership and bootstrap
 
@@ -193,7 +193,10 @@ enrollment directory containing only the identity. It retains the shared
 lock and the child handle while the app runs. On return or failure it sends
 SIGTERM through that handle if still running and waits up to 30 seconds
 for process closure. On timeout it sends SIGKILL only through the still-live
-child handle and refuses cleanup without deleting any files. If both the
+child handle and refuses cleanup without deleting any files. SIGKILL bypasses
+the host’s native drain. Shells have their own process groups and may survive
+that timeout. The wrapper has no verified group handles and never signals
+processes using discovery PIDs. If both the
 caller and cleanup fail, an AggregateError retains both failures in that order.
 Only a clean exit with both endpoint entries absent permits removal of the
 staged digest directory, including extracted assets. The wrapper can then
@@ -358,5 +361,48 @@ inventory and attach after normal exit or SIGKILL of the previous main.
 
 The persistent fixture launches directly from Electron main and checks the
 open descriptors before exercising normal quit and SIGKILL. Disposable
-fixtures stop before profile deletion. Desktop opt-in and rollout remain
-separate work.
+fixtures stop before profile deletion on successful teardown.
+
+## Desktop shells
+
+On macOS and Linux, Settings → General opts a profile into the desktop
+host for future plain shells. Agents retain their utility process until #862
+because their hook and MCP endpoints still belong to main. Foom config shells
+also stay there because their probe credentials refer to main. Disposable
+`start:fresh` uses `--foom-disposable` and stays on stop-only utility processes.
+Long socket paths, unsupported or unavailable keychains, unsafe profiles and
+missing native resources prevent new enrollment. No renderer receives a socket,
+launch specification or key. Hostile same-UID processes and root remain outside
+the isolation guarantee.
+
+Main tries authenticated discovery first, even with both preferences off.
+When a new daemon is required, the verified native catalog entry must match
+the app version, source revision, platform, architecture and digest. Main
+expands it under a size bound and verifies the immutable copy before launch.
+The helper’s `--exec-desktop` uses the same descriptor isolation and bootstrap
+as the fixture and invokes `foom-host --local`. The first management lease
+must arrive within 60 seconds. After admission only the regular absence
+deadline applies. Desktop clients require the extra authenticated `shells`
+capability before taking a lease.
+
+The desktop uses the sequenced v2 management channel and the same admission,
+input-rate, native queue and view-credit limits. Desktop frames allow 512 KiB
+per request and 8 MiB per reply for launch environments and screen reads.
+Each of the 32 sessions can have one view. Input accepts up to the remaining
+16 KiB window budget. Main serializes requests and bounds its queue at 256.
+The desktop replaces fixture creation and adds these operations.
+
+| Operation | Arguments | Result |
+| --- | --- | --- |
+| `shell` | ID, null, validated create request | New generation. The host selects only shell fields, requires absolute command and directory, login argument and integration, and replaces the environment with main’s scrubbed and layered values. |
+| `directory` | ID, generation | Initial working directory for recovery. |
+| `control` | ID, generation, matching validated host request | Screen, tail or acknowledgement for theme and cursor changes. |
+| `events` | none | Latest activity batch and per-ID output, quiet, foreground, shell state and exit observations in order. Closing removes pending observations for that ID. |
+| `drain` | none | Success after native shutdown including owned groups. Main then disconnects and the idle host exits. |
+
+Main restores terminal access only from authenticated inventory. Every operation
+on a recovered PTY uses its current epoch and generation. No input is replayed.
+Close may also acknowledge a matching detached exit. Quit drains both local
+owners and offers no detach choice in this phase. A process exit outside
+that barrier releases the lease and leaves live hosted shells recoverable.
+The setting never transfers an existing PTY between owners.

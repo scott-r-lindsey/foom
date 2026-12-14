@@ -657,13 +657,17 @@ provider input-state race also remains.
 ## Local host lifecycle (#861)
 
 [LocalSessions](../../src/terminal-host/local-sessions.ts) wraps TerminalManager
-for the [local session contract](../contracts/local-sessions.md). Only fixtures
-instantiate it. Desktop startup, utility-process shutdown, renderer IPC and the
-SSH daemon remain unchanged. The local policy bounds **live** absence, unlike
+for the [local session contract](../contracts/local-sessions.md). On eligible Unix profiles,
+[LocalShells](../../src/main/terminals/local-shells.ts) brokers one authenticated
+desktop lease. TerminalHostClient selects an owner at creation, then routes every
+operation and event by that ownership until removal. Only plain local interactive
+shells qualify. Agents, config shells, probes and setup recipes retain the utility process,
+so their hook, MCP and evaluator lifetimes stay together through #862.
+Renderer terminal IPC and the SSH daemon remain unchanged. The local policy bounds **live** absence, unlike
 the SSH daemon.
 
-Only fixtures call [main enrollment](../../src/main/terminals/local-enrollment.ts)
-or bind the [inventory server](../../src/terminal-host/local-inventory.ts) to a
+The desktop and fixtures call [main enrollment](../../src/main/terminals/local-enrollment.ts)
+and bind the [inventory server](../../src/terminal-host/local-inventory.ts) to a
 private Unix socket. Enrollment requires the main-owned safeStorage cipher.
 On macOS the bundled `foom-slot --check-acl` helper allows absent or
 deny-only ACLs on the profile, ancestors and private enrollment paths.
@@ -672,9 +676,9 @@ It negotiates ECDHE-PSK with the Node server
 before sending a one-byte inventory request scoped to the profile and epoch.
 Main validates the bounded response and every launch against the supplied epoch.
 Inventory cannot acquire the app lease, start a terminal or renew retention.
-No listener or persistent credential is enabled at app startup.
+New enrollment waits for the first opted-in shell. Existing discovery triggers recovery before saved rows can restart.
 
-The local fixture alone opts into [Unix process-group shutdown](../contracts/local-sessions.md).
+Desktop and fixture hosts use [Unix process-group shutdown](../contracts/local-sessions.md).
 A spontaneous leader exit starts cleanup of surviving group members even
 when the app is absent. Failed cleanup blocks idle shutdown independently of
 screen lifetime. If a stop fails, the surviving PTY resumes ordinary parser

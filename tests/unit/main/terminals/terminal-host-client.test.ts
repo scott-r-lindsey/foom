@@ -1320,3 +1320,50 @@ test.each(["cancel", "submit"] as const)(
     expect(await pending).toBe(false);
   },
 );
+
+test("profile opt-in selects only new local shells and keeps each owner through toggles", async () => {
+  const { LocalShells } = await import("../../../../src/main/terminals/local-shells");
+  vi.spyOn(LocalShells.prototype, "initialize").mockResolvedValue(
+    new Map([["recovered", "/home"]]),
+  );
+  const request = vi
+    .spyOn(LocalShells.prototype, "request")
+    .mockResolvedValue({ type: "result", request: 1, id: "recovered", lines: ["hosted"] });
+  const start = vi.spyOn(LocalShells.prototype, "start").mockImplementation(() => {});
+  let enabled = false;
+  await client.initializeShells({
+    profile: "/fixture",
+    version: "1",
+    cipher: { supported: () => true, available: () => true, encrypt: vi.fn(), decrypt: vi.fn() },
+    available: vi.fn(),
+    enabled: () => enabled,
+  });
+  client.resumeShells();
+  expect(start).toHaveBeenCalled();
+  expect(await client.tail("recovered", 1)).toEqual(["hosted"]);
+  const shell = { ...spec, shellIntegration: true };
+  const first = client.create(shell);
+  child.reply();
+  const utility = await first;
+  enabled = true;
+  const persistent = await client.create(shell);
+  const agent = await create();
+  const config = client.create({ ...shell, env: { FOOM_CONFIG_TOKEN: "fixture" } });
+  child.reply();
+  const configId = await config;
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ id: configId }));
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "create", id: persistent }));
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ id: agent }));
+  const old = client.tail(utility, 1);
+  child.reply(undefined, { lines: ["old"] });
+  expect(await old).toEqual(["old"]);
+  enabled = false;
+  await client.attach(persistent, vi.fn());
+  client.write(persistent, "text");
+  expect(await client.tail(persistent, 1)).toEqual(["hosted"]);
+  child.emit("exit", 1);
+  expect(client.runningCount).toBe(2);
+  expect(await client.tail(persistent, 1)).toEqual(["hosted"]);
+  await client.kill(persistent);
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "kill", id: persistent }));
+});
