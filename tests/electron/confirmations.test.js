@@ -1008,9 +1008,18 @@ test("closing with an exited terminal quits without confirmation", {
   );
 });
 
-test("trusted quit dialog isolates answers, passes axe in every theme and survives a board crash", {
-  timeout: deadline(45000),
-}, async (context) => {
+// Keep registration independent of build output. Interleave the catalog so each
+// batch exercises a mix of plain and artwork themes in one reused dialog.
+const quitThemeBatches = 4;
+for (let batch = 0; batch < quitThemeBatches; batch++) {
+  test(
+    `trusted quit dialog isolates answers and passes axe for theme batch ${batch + 1} of ${quitThemeBatches}`,
+    { timeout: deadline(45000) },
+    (context) => checkQuitThemes(context, batch),
+  );
+}
+
+async function checkQuitThemes(context, batch) {
   const app = await launchApp(context, { fixture: "running-shell" });
   const board = await boardPage(app);
   const dialog = await confirmationPage(app);
@@ -1019,7 +1028,12 @@ test("trusted quit dialog isolates answers, passes axe in every theme and surviv
   );
   assert.equal(new Set(processes).size, 2, "Confirmation must use a separate renderer process");
   const { interfaceThemes } = require("../../build/shared/interface-themes.js");
-  for (const [colorMode, theme] of Object.entries(interfaceThemes)) {
+  const themes = Object.entries(interfaceThemes).filter(
+    (_, index) => index % quitThemeBatches === batch,
+  );
+  const timings = {};
+  for (const [colorMode, theme] of themes) {
+    const started = performance.now();
     await evaluateSettings(
       board,
       (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
@@ -1165,7 +1179,23 @@ test("trusted quit dialog isolates answers, passes axe in every theme and surviv
       if (!parent.isEnabled()) throw Error("Parent must be enabled after cancellation");
       parent.setBounds(bounds);
     }, bounds);
+    timings[colorMode] = Math.round(performance.now() - started);
   }
+  context.diagnostic(`Quit dialog theme timings (ms) ${JSON.stringify(timings)}`);
+}
+
+test("trusted quit dialog survives a board crash after cancellation", {
+  timeout: deadline(45000),
+}, async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const board = await boardPage(app);
+  const dialog = await confirmationPage(app);
+  await app.evaluate(({ app }) => app.quit());
+  await expect(dialog.getByRole("alertdialog")).toBeVisible();
+  await assertConfirmationFocus(app, dialog, dialog.getByRole("button", { name: "Cancel" }));
+  await dialog.keyboard.press("Escape");
+  await expect(dialog.getByRole("alertdialog")).toHaveCount(0);
+  await expect(board.locator(".board-confirmation-scrim")).toHaveCount(0);
   const boardPid = await app.evaluate(({ BrowserWindow }) => {
     const contents = BrowserWindow.getAllWindows().find(
       (window) => window.webContents.getURL() === "app://bundle/index.html",

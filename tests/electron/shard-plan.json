@@ -756,9 +756,6 @@
         "trusted approval gestures cannot retarget withdrawals, expiry or arrivals and synthetic decisions grant nothing": [
           29.775, 49.393, 28.282
         ],
-        "trusted quit dialog isolates answers, passes axe in every theme and survives a board crash": [
-          6.69, 14.197, 9.68
-        ],
         "utility host survives concurrent terminal exits and drains multi-terminal shutdown": [
           1.874, 9.986, 4.64
         ],
@@ -2482,9 +2479,6 @@
         "trusted quit dialog appears above the board on first show and after hide/show reuse": [
           7.36, 20.232, 6.223
         ],
-        "trusted quit dialog isolates answers, passes axe in every theme and survives a board crash": [
-          6.69, 14.197, 9.68
-        ],
         "two boards recover a silent-hide trusted dialog from blocked board input without approval": [
           2.996, 0, 0
         ],
@@ -2633,9 +2627,6 @@
           7.896, 16.567, 13.113
         ],
         "tile terminal viewport has no native overflow bars": [2.619, 9.959, 6.454],
-        "trusted quit dialog isolates answers, passes axe in every theme and survives a board crash": [
-          6.69, 14.197, 9.68
-        ],
         "two boards recover a off-screen trusted dialog from blocked board input without approval": [
           7.366, 0, 0
         ],
