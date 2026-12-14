@@ -465,8 +465,12 @@ discovery, renderer IPC or logs. The directory holds only nonsecret launch
 files. The preparer must use 0600 files and 0700 directories. Revocation
 disables both credentials immediately. Native exit revokes before reporting
 exit and removes the directory, checking its device and inode first. Failed
-cleanup blocks additional bindings and retries during shutdown. A replacement
-directory is left untouched. Losing the app does not trigger file cleanup.
+cleanup blocks additional bindings. After native shutdown succeeds, the host
+retries pending removals up to three times at 100 ms intervals. It then reports
+only the count of directories left behind, releases ownership, closes the
+listener and finishes shutdown. A replacement directory is left untouched.
+This limit applies to both app quit and ownerless expiry. Native stop failures
+remain retryable. Losing the app does not trigger file cleanup.
 
 One ephemeral IPv4 loopback port serves the following routes. Literal Host,
 no Origin, 8 KiB headers, 64 KiB JSON bodies including chunked requests,

@@ -58,6 +58,7 @@ const list = { jsonrpc: "2.0", id: 2, method: "tools/list" };
 const initialized = { jsonrpc: "2.0", method: "notifications/initialized" };
 
 describe.skipIf(process.platform === "win32")("host-owned invocation endpoints", () => {
+  const idle = vi.fn();
   let root: string;
   let endpoints: LocalEndpoints;
   let host: LocalSessions;
@@ -69,12 +70,13 @@ describe.skipIf(process.platform === "win32")("host-owned invocation endpoints",
     policy.mockResolvedValue({ status: 200, body: { result: "ok" } });
     root = realpathSync(mkdtempSync(join(tmpdir(), "foom-invocation-")));
     endpoints = await LocalEndpoints.listen(root);
-    host = new LocalSessions(vi.fn(), endpoints);
+    host = new LocalSessions(idle, endpoints);
     app = host.connect({ ...client, policy });
     launch = app.create("one", spec);
     binding = app.bindInvocation(launch, invocation);
   });
   afterEach(() => {
+    vi.useRealTimers();
     endpoints.close();
     rmSync(root, { recursive: true, force: true });
   });
@@ -269,12 +271,48 @@ describe.skipIf(process.platform === "win32")("host-owned invocation endpoints",
     renameSync(binding.directory, original);
     renameSync(mkdtempSync(join(root, "other-")), binding.directory);
     manager.exit("one", 0);
-    await expect(app.shutdown()).rejects.toThrow("cleanup");
+    vi.useFakeTimers();
+    const stopping = app.shutdown();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(idle).not.toHaveBeenCalled();
     expect(existsSync(binding.directory)).toBe(true);
     rmSync(binding.directory, { recursive: true });
     renameSync(original, binding.directory);
-    await app.shutdown();
+    await vi.advanceTimersByTimeAsync(100);
+    await stopping;
+    expect(idle).toHaveBeenCalledOnce();
     expect(existsSync(binding.directory)).toBe(false);
+  });
+
+  test("ownerless expiry finishes after bounded cleanup failures without touching a replacement", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const close = vi.spyOn(endpoints, "close");
+    renameSync(binding.directory, join(root, "original"));
+    renameSync(mkdtempSync(join(root, "replacement-")), binding.directory);
+    const marker = join(binding.directory, "untouched");
+    writeFileSync(marker, "fixture");
+    vi.useFakeTimers();
+    app.disconnect();
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+    expect(manager.shutdown).toHaveBeenCalledOnce();
+    expect(idle).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(idle).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(log.mock.calls).toEqual([["Launch directories left after shutdown", 1]]);
+    expect(existsSync(marker)).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("a failed native shutdown restores policy for the live invocation", async () => {
+    manager.shutdown.mockRejectedValueOnce(new Error("native stop failed"));
+    await expect(app.shutdown()).rejects.toThrow("native stop failed");
+    expect((await control()).status).toBe(200);
+    expect(policy).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ launch, adapter: "control" }),
+    );
+    await app.shutdown();
+    expect(idle).toHaveBeenCalledOnce();
   });
 
   test("a partial upload never crosses a lease or survives grant revocation", async () => {

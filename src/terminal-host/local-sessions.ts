@@ -95,18 +95,15 @@ export class LocalSessions {
     if (!binding) return;
     delete session.binding;
     binding.revoke();
-    this.pendingCleanup.add(binding.cleanup);
-    this.retryCleanup();
+    this.tryCleanup(binding.cleanup);
   }
 
-  private retryCleanup() {
-    for (const cleanup of this.pendingCleanup) {
-      try {
-        cleanup();
-        this.pendingCleanup.delete(cleanup);
-      } catch {
-        /* Preserve ownership for shutdown retry without interrupting exit delivery. */
-      }
+  private tryCleanup(cleanup: () => void) {
+    try {
+      cleanup();
+      this.pendingCleanup.delete(cleanup);
+    } catch {
+      this.pendingCleanup.add(cleanup);
     }
   }
 
@@ -192,8 +189,18 @@ export class LocalSessions {
     this.endpoints?.replace();
     await this.manager.shutdown();
     for (const session of this.sessions.values()) this.release(session);
-    this.retryCleanup();
-    if (this.pendingCleanup.size) throw new Error("Launch cleanup failed");
+    // Native drain must succeed. Residual nonsecret files must never keep the
+    // profile lock or the listener alive indefinitely after that drain.
+    for (let attempt = 0; this.pendingCleanup.size && attempt < 3; attempt++) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 100);
+      });
+      for (const cleanup of this.pendingCleanup) this.tryCleanup(cleanup);
+    }
+    if (this.pendingCleanup.size) {
+      console.error("Launch directories left after shutdown", this.pendingCleanup.size);
+      this.pendingCleanup.clear();
+    }
     this.endpoints?.close();
     this.sessions.clear();
     this.exits.clear();
