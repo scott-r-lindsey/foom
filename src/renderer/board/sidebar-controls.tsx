@@ -12,37 +12,28 @@ import { VolumeControl } from "../sound/volume-control";
 import { useWheelNotch } from "../wheel-notch";
 import { createAudioSink } from "../sound/web-audio";
 
-type PendingControl<T> = { value: T; recovering: boolean };
 type FooterSource = SettingsReader & Partial<Pick<SettingsSource, "save" | "editSound">>;
 export function SidebarControls({ source }: { source: FooterSource | undefined }) {
   const { report, clear } = useBackgroundErrors();
-  // An acknowledgement can precede the ordered push. Keep each edited control
-  // overlaid independently, including across a failed recovery subscription.
+  // Completed writes wait here for a fresh snapshot, including recovery. In-flight
+  // and queued edits stay in draft, so a publication cannot retire them.
   const [waiting, setWaiting] = useState<{
-    interfaceScale?: PendingControl<number>;
-    volume?: PendingControl<number>;
-    muted?: PendingControl<boolean>;
+    interfaceScale?: number;
+    volume?: number;
+    muted?: boolean;
   }>({});
-  const { data, setData, getData, refetch } = useBoardSettings(source, (current) => {
-    setWaiting((previous) => {
-      const next = { ...previous };
-      if (next.interfaceScale?.recovering || next.interfaceScale?.value === current.interfaceScale)
-        delete next.interfaceScale;
-      if (next.volume?.recovering || next.volume?.value === current.sound.volume)
-        delete next.volume;
-      if (next.muted?.recovering || next.muted?.value === current.sound.muted) delete next.muted;
-      return next;
-    });
+  const { data, setData, getData, refetch } = useBoardSettings(source, () => {
+    setWaiting({});
   });
   const [draft, setDraft] = useState<SettingsPatch>({});
   const audio = data?.settings.sound ?? DEFAULT_SOUND;
   const settings = {
     interfaceScale:
-      draft.interfaceScale ?? waiting.interfaceScale?.value ?? data?.settings.interfaceScale ?? 100,
+      draft.interfaceScale ?? waiting.interfaceScale ?? data?.settings.interfaceScale ?? 100,
     sound: draft.sound ?? {
       ...audio,
-      volume: waiting.volume?.value ?? audio.volume,
-      muted: waiting.muted?.value ?? audio.muted,
+      volume: waiting.volume ?? audio.volume,
+      muted: waiting.muted ?? audio.muted,
     },
   };
   const soundEditsRef = useRef<SoundEdit>({});
@@ -95,34 +86,45 @@ export function SidebarControls({ source }: { source: FooterSource | undefined }
         const result = await write();
         if (before === getData()) setData(result);
       };
-      const track = (recovering: boolean) => {
-        if (!source.views) return;
-        const { interfaceScale } = next;
-        const { volume, muted } = sound;
-        setWaiting((previous) => ({
-          ...previous,
-          ...(interfaceScale === undefined
-            ? {}
-            : { interfaceScale: { value: interfaceScale, recovering } }),
-          ...(volume === undefined ? {} : { volume: { value: volume, recovering } }),
-          ...(muted === undefined ? {} : { muted: { value: muted, recovering } }),
-        }));
+      const beforeWrite = getData();
+      const { interfaceScale } = next;
+      const { volume, muted } = sound;
+      const refresh = () => {
+        if (source.views) {
+          setWaiting((previous) => ({
+            ...previous,
+            ...(interfaceScale === undefined ? {} : { interfaceScale }),
+            ...(volume === undefined ? {} : { volume }),
+            ...(muted === undefined ? {} : { muted }),
+          }));
+        }
+        return refetch();
       };
-      track(false);
       let failed = false;
       try {
         const { editSound, save: write } = source;
         if (editSound) {
           if (Object.keys(sound).length) await accept(() => editSound(sound));
-          const { interfaceScale } = next;
           if (interfaceScale !== undefined) await accept(() => write({ interfaceScale }));
         } else await accept(() => write(next));
+        // Main can coalesce this write with another window's later edit. If
+        // we haven't observed our write, reconnect after its acknowledgement.
+        // Every snapshot on that subscription is at least as new as the write.
+        if (source.views) {
+          const current = getData();
+          if (
+            current === beforeWrite ||
+            (interfaceScale !== undefined && current?.settings.interfaceScale !== interfaceScale) ||
+            (volume !== undefined && current?.settings.sound.volume !== volume) ||
+            (muted !== undefined && current?.settings.sound.muted !== muted)
+          )
+            await refresh();
+        }
         clear("footer-preferences");
       } catch {
         report("footer-preferences", "Unable to save preferences.");
         // Keep the last visible value if the authoritative refresh also fails.
-        track(true);
-        const result = await refetch();
+        const result = await refresh();
         failed = result?.isError === true;
       }
       inFlightRef.current = undefined;

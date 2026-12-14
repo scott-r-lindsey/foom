@@ -529,20 +529,25 @@ test("settings consumers share the desktop subscription and ignore stale command
   expect(f.off).toHaveBeenCalledOnce();
 });
 
-test("live footer waits for ordered settings and retains failed recovery edits without losing newer zooms", async () => {
+function liveFooter() {
   const f = fixture();
   const save = vi.fn(() => Promise.resolve(f.data.settings));
   const source = { ...f.source, save, state: vi.fn(), subscribe: vi.fn() };
   const view = render(<SidebarControls source={source} />);
   let revision = 0;
-  const push = (interfaceScale: number, failed = false, sound = DEFAULT_SETTINGS.sound) => {
+  const push = (
+    interfaceScale: number,
+    failed = false,
+    sound = DEFAULT_SETTINGS.sound,
+    deliver = f.emit.get("settings"),
+  ) => {
     f.data.settings = {
       ...f.data.settings,
       settings: { ...DEFAULT_SETTINGS, interfaceScale, sound },
     };
     f.revision(++revision);
     f.fail(failed);
-    act(() => f.emit.get("settings")?.());
+    act(() => deliver?.());
   };
   const zoom = async () => {
     await act(async () => {
@@ -550,34 +555,90 @@ test("live footer waits for ordered settings and retains failed recovery edits w
       fireEvent.click(view.getByRole("button", { name: "Zoom in" }));
     });
   };
+  return { f, view, zoom, save, push };
+}
+
+test("a coalesced zoom supersedes the acknowledged footer edit and determines the next step", async () => {
+  const { view, zoom, save, push } = liveFooter();
+  push(100);
+  await zoom();
+  expect(save).toHaveBeenLastCalledWith({ interfaceScale: 110 });
+  expect(view.getByText("110%")).toBeTruthy();
+  push(120);
+  expect(view.getByText("120%")).toBeTruthy();
+  await zoom();
+  expect(save).toHaveBeenLastCalledWith({ interfaceScale: 130 });
+});
+
+test("an earlier refresh cannot retire an in-flight or queued local zoom", async () => {
+  const { f, view, zoom, save, push } = liveFooter();
+  push(100);
+  await zoom();
+  const second = Promise.withResolvers<DataViews["settings"]>();
+  save.mockReturnValueOnce(second.promise);
+  await zoom();
+  push(110);
+  expect(view.getByText("120%")).toBeTruthy();
+  await zoom();
+  push(120);
+  expect(view.getByText("130%")).toBeTruthy();
+  await act(async () => {
+    second.resolve(f.data.settings);
+    await second.promise;
+  });
+  expect(save).toHaveBeenLastCalledWith({ interfaceScale: 130 });
+  expect(view.getByText("130%")).toBeTruthy();
+  push(140);
+  expect(view.getByText("140%")).toBeTruthy();
+});
+
+test("a matching publication before acknowledgement needs no new subscription", async () => {
+  const { f, view, zoom, save, push } = liveFooter();
+  push(100);
+  save.mockImplementationOnce(() => {
+    push(110);
+    return Promise.resolve(f.data.settings);
+  });
+  await zoom();
+  expect(f.subscribe).toHaveBeenCalledTimes(1);
+  push(120);
+  expect(view.getByText("120%")).toBeTruthy();
+});
+
+test("live footer waits for ordered settings and retains failed recovery edits without losing newer zooms", async () => {
+  const { f, view, zoom, save, push } = liveFooter();
   push(100);
   await zoom();
   expect(view.getByText("110%")).toBeTruthy();
+  const earlier = f.emit.get("settings");
   await zoom();
-  push(110);
+  push(110, false, DEFAULT_SETTINGS.sound, earlier);
   expect(view.getByText("120%")).toBeTruthy();
   push(120);
   push(100);
   expect(view.getByText("100%")).toBeTruthy();
+  const previous = f.emit.get("settings");
   save.mockRejectedValueOnce(Error("disk"));
   await zoom();
-  expect(f.subscribe).toHaveBeenCalledTimes(2);
+  expect(f.emit.get("settings")).not.toBe(previous);
   push(100, true);
   expect(view.getByText("110%")).toBeTruthy();
   push(100);
   expect(view.getByText("100%")).toBeTruthy();
   save.mockRejectedValueOnce(Error("disk"));
   await zoom();
+  const recovery = f.emit.get("settings");
   await zoom();
-  push(100);
+  push(100, false, DEFAULT_SETTINGS.sound, recovery);
   expect(view.getByText("120%")).toBeTruthy();
   push(120);
+  const mute = f.emit.get("settings");
   await act(async () => {
     await Promise.resolve();
     fireEvent.click(view.getByRole("button", { name: "Mute" }));
     fireEvent.change(view.getByRole("slider"), { target: { value: "40" } });
   });
-  push(120, false, { ...DEFAULT_SETTINGS.sound, muted: true });
+  push(120, false, { ...DEFAULT_SETTINGS.sound, muted: true }, mute);
   expect(view.getByRole("slider")).toHaveProperty("value", "40");
   expect(view.getByRole("button", { name: "Mute" })).toBeTruthy();
   push(120, false, { ...DEFAULT_SETTINGS.sound, volume: 0.4 });
