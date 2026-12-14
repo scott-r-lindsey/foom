@@ -2896,3 +2896,17 @@ test("only Settings can receive a validated host suggestion and report a code", 
   await settingsWindow.hostResult("cancelled");
   expect(mock.invoke).toHaveBeenCalledWith("settings:host-result", "cancelled");
 });
+
+test("removal progress exposes only a bounded attempt ID", async () => {
+  const api = await bridge();
+  const receive = vi.fn();
+  const off = api.confirmations.onRemovalAccepted?.(receive);
+  const listener = mock.on.mock.calls.find(
+    ([name]) => name === "confirmation:removal-accepted",
+  )?.[1];
+  for (const value of [null, true, {}, "", "bad id", "x".repeat(201)]) listener?.({}, value);
+  listener?.({ sender: "ignored" }, "attempt-2");
+  expect(receive.mock.calls).toEqual([["attempt-2"]]);
+  off?.();
+  expect(mock.removeListener).toHaveBeenCalledWith("confirmation:removal-accepted", listener);
+});

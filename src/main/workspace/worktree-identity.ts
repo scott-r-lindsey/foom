@@ -81,10 +81,10 @@ export async function checkoutIdentity(
       ? dependencies.displayCommon()
       : gitCommonDirectory(dependencies, cwd);
   const common = await commonDirectory(repositoryPath);
-  // A single Git invocation resolves both checkout paths at this forge check.
+  // A single Git invocation resolves both checkout paths for removal and forge checks.
   // Git separates these answers by LF. Use the individual queries for paths containing LF.
   const directories =
-    purpose === "forge"
+    !allowMain || purpose === "forge"
       ? (
           await dependencies.git(path, [
             "rev-parse",

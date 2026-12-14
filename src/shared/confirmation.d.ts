@@ -10,6 +10,7 @@ export interface ConfirmationClient {
   onApprovals?(callback: (count: number) => void): () => void;
   openApprovals?(): Promise<void>;
   onScrim?(callback: (visible: boolean) => void): () => void;
+  onRemovalAccepted?(callback: (attempt: string) => void): () => void;
   onDialog?(callback: () => void): () => void;
   subscribe(callback: (arm: ArmedConfirmation | null, accepted?: boolean) => void): () => void;
   confirm(arm: ArmedConfirmation): Promise<void>;
@@ -174,7 +175,11 @@ export type WorkspaceConfirmation =
       subject?: string;
       replacing?: string;
     };
-export type ConfirmWorkspace = (request: WorkspaceConfirmation) => Promise<boolean>;
+export interface ConfirmWorkspace {
+  (request: WorkspaceConfirmation): Promise<boolean>;
+  /** Main-only presentation observer. Its return value never authorizes removal. */
+  onRemoval?: (phase: "remote-review" | "accepted") => void;
+}
 
 /** Main-only outcome; never supplied by a renderer or sent over IPC. */
 export type DialogOutcome =

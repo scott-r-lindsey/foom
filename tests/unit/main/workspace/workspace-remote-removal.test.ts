@@ -72,12 +72,16 @@ test.each(["success", "cancel", "uncertain"])(
       if (!deps.dialog) throw new Error("Missing fixture dialog");
       vi.mocked(deps.dialog).mockResolvedValueOnce(false);
     }
+    const onRemoval = vi.fn();
     const removal = workspace.sidebarCommand(
       { kind: "remove-worktree", repository: repo.path, worktree: path },
-      confirm,
+      Object.assign(confirm, { onRemoval }),
     );
     if (outcome === "uncertain") await expect(removal).rejects.toBeInstanceOf(UncertainEffect);
     else await removal;
+    expect(onRemoval.mock.calls).toEqual(
+      outcome === "cancel" ? [["remote-review"]] : [["remote-review"], ["accepted"]],
+    );
     expect(present).toBe(outcome === "cancel");
     expect(
       hosts.worktree.mock.calls.filter(([, , action]) => action.operation === "remove-worktree"),

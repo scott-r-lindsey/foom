@@ -2429,6 +2429,15 @@ const desktop: DesktopApi & { settingsWindow: NonNullable<DesktopApi["settingsWi
         scrimListeners.delete(callback);
       };
     },
+    onRemovalAccepted(callback) {
+      const listener = (_event: IpcRendererEvent, value: unknown) => {
+        if (typeof value === "string" && /^[a-zA-Z0-9_-]{1,200}$/u.test(value)) callback(value);
+      };
+      ipcRenderer.on("confirmation:removal-accepted", listener);
+      return () => {
+        ipcRenderer.removeListener("confirmation:removal-accepted", listener);
+      };
+    },
     onDialog(callback) {
       const listener = () => {
         callback();

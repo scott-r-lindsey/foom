@@ -5,6 +5,7 @@ const owners = new WeakMap<ConfirmationClient, object>();
 export function useConfirmation(client: ConfirmationClient | undefined) {
   const [arm, setArm] = useState<ArmedConfirmation | null>(null);
   const [pending, setPending] = useState(false);
+  const [checking, setChecking] = useState(false);
   const active = useRef(false);
   const cancelled = useRef(false);
   const hasArm = useRef(false);
@@ -18,6 +19,7 @@ export function useConfirmation(client: ConfirmationClient | undefined) {
       }
       if (active.current) {
         if (next === null && !hasArm.current) return;
+        setChecking(false);
         hasArm.current = next !== null;
         if (next === null && accepted !== true) cancelled.current = true;
         setArm(next);
@@ -50,6 +52,7 @@ export function useConfirmation(client: ConfirmationClient | undefined) {
     if (client) owners.set(client, active);
     hasArm.current = false;
     cancelled.current = false;
+    setChecking(true);
     setPending(true);
     try {
       const result = action();
@@ -58,9 +61,10 @@ export function useConfirmation(client: ConfirmationClient | undefined) {
     } finally {
       if (client && owners.get(client) === active) owners.delete(client);
       active.current = false;
+      setChecking(false);
       setPending(false);
       setArm(null);
     }
   };
-  return { arm, pending, run, cancel };
+  return { arm, checking, pending, run, cancel };
 }

@@ -20,6 +20,7 @@ export interface SidebarWorktreeSectionProps {
   expanded: boolean;
   rollup: BoardRow | undefined;
   cleanupItem: CleanupProgress["items"][number] | undefined;
+  removing?: boolean;
   cleanupDismissed: boolean;
   arriving: boolean;
   filter: string;
@@ -43,6 +44,7 @@ export function SidebarWorktreeSection({
   expanded,
   rollup,
   cleanupItem,
+  removing,
   cleanupDismissed,
   arriving,
   filter,
@@ -159,7 +161,12 @@ export function SidebarWorktreeSection({
         {worktree.pullRequest && (
           <PullRequestMark pr={worktree.pullRequest} open={openPullRequest} />
         )}
-        {cleanupItem && !(cleanupItem.state === "kept" && cleanupDismissed) && (
+        {removing && (
+          <span className="cleanup-tag" role="status">
+            Removing…
+          </span>
+        )}
+        {!removing && cleanupItem && !(cleanupItem.state === "kept" && cleanupDismissed) && (
           <span className="cleanup-tag">{cleanupItem.reason ?? cleanupItem.state}</span>
         )}
         {worktree.removed && (

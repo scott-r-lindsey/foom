@@ -195,8 +195,14 @@ function sidebarCommand(value: unknown): SidebarCommand {
     return { kind, repository };
   if (!text(value["worktree"])) throw new Error("Invalid worktree");
   const worktree = value["worktree"];
+  if (kind === "remove-worktree") {
+    const attempt = value["attempt"];
+    if (attempt === undefined) return { kind, repository, worktree };
+    if (!text(attempt, 200) || !/^[a-zA-Z0-9_-]+$/u.test(attempt))
+      throw new Error("Invalid removal attempt");
+    return { kind, repository, worktree, attempt };
+  }
   if (
-    kind === "remove-worktree" ||
     kind === "cleanup-worktree" ||
     kind === "prune-worktree" ||
     kind === "copy-worktree-path" ||
@@ -602,6 +608,20 @@ export function attachWorkspace(
           controller?.signal,
           "id" in command ? command.id : undefined,
         );
+        if (command.kind === "remove-worktree") {
+          const board = boardGeneration;
+          confirm.onRemoval = (phase) => {
+            if (
+              board !== boardGeneration ||
+              contents.isDestroyed() ||
+              contents.mainFrame.url !== APP_URL
+            )
+              return;
+            if (phase === "remote-review") contents.send("confirmation:dialog");
+            else if (command.attempt)
+              contents.send("confirmation:removal-accepted", command.attempt);
+          };
+        }
         if (controller && typeof launch === "string") launches.set(launch, controller);
         const startup =
           controller && typeof launch === "string"

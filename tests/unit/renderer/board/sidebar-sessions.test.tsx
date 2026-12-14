@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ApplicationError } from "../../../../src/shared/application-errors";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { BoardSource } from "../../../../src/renderer/board/board-source.d";
@@ -889,3 +890,120 @@ test.each([true, false])(
     expect(view.command).toHaveBeenCalledWith({ kind: "forget", id: "a" });
   },
 );
+
+test.each(["first", "last"])(
+  "cancelled removal settling %s cannot clear another attempt's progress",
+  async (order) => {
+    const view = setup();
+    const cancelled = Promise.withResolvers<undefined>();
+    const operation = Promise.withResolvers<undefined>();
+    const attempts: string[] = [];
+    view.source.sidebarCommand = async (command) => {
+      if (command.kind !== "remove-worktree" || !command.attempt)
+        throw new Error("Missing attempt");
+      attempts.push(command.attempt);
+      return attempts.length === 1 ? cancelled.promise : operation.promise;
+    };
+    const listeners = new Set<(id: string) => void>();
+    let publish: Parameters<NonNullable<BoardSource["confirmations"]>["subscribe"]>[0] = () =>
+      undefined;
+    const confirm = vi.fn(() => Promise.resolve());
+    view.source.confirmations = {
+      onRemovalAccepted(listener) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      subscribe(listener) {
+        publish = listener;
+        return () => undefined;
+      },
+      confirm,
+      cancel: () => Promise.resolve(),
+    };
+    view.rerender(<Board source={view.source} />);
+    act(() => {
+      view.base.update("a", { exited: true });
+    });
+    fireEvent.click(view.getByRole("button", { name: "Actions for feature" }));
+    fireEvent.click(view.getByRole("menuitem", { name: "Delete worktree…" }));
+    fireEvent.click(view.getByRole("menuitem", { name: "Checking worktree…" }));
+    expect(attempts).toHaveLength(1);
+    expect(confirm).not.toHaveBeenCalled();
+    const arm = { nonce: "nonce", target: "tree", label: "Click again to remove" };
+    act(() => {
+      publish(arm);
+    });
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(view.getByRole("button", { name: "Actions for feature" }));
+    fireEvent.click(view.getByRole("menuitem", { name: "Delete worktree…" }));
+    expect(new Set(attempts).size).toBe(2);
+    act(() => {
+      publish(arm);
+    });
+    const armed = view.getByRole("menuitem", { name: arm.label });
+    fireEvent.click(armed);
+    expect(confirm).toHaveBeenCalledWith(arm);
+    expect(view.queryByText("Removing…")).toBeNull();
+    act(() => {
+      publish(null, true);
+      for (const listener of listeners) listener(attempts[1] ?? "");
+    });
+    if (order === "first")
+      await act(async () => {
+        cancelled.resolve(undefined);
+        await cancelled.promise;
+      });
+    expect(view.getByRole("menuitem", { name: "Removing…" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(view.getByText("Removing…").getAttribute("role")).toBe("status");
+    await act(async () => {
+      operation.reject(new Error("failure"));
+      await Promise.resolve();
+    });
+    expect(view.queryByText("Removing…")).toBeNull();
+    expect(view.getByText(/Unable to remove worktree/u)).toBeTruthy();
+    if (order === "last")
+      await act(async () => {
+        cancelled.resolve(undefined);
+        await cancelled.promise;
+      });
+    expect(listeners.size).toBe(0);
+    expect(view.queryByText("Removing…")).toBeNull();
+  },
+);
+
+test("pruning a missing worktree drops the removal attempt ID", async () => {
+  const view = setup();
+  view.source.confirmations = {
+    subscribe: () => () => undefined,
+    onRemovalAccepted: () => () => undefined,
+    cancel: () => Promise.resolve(),
+    confirm: () => Promise.resolve(),
+  };
+  const command = vi.fn<NonNullable<BoardSource["sidebarCommand"]>>(() =>
+    Promise.resolve(undefined),
+  );
+  view.source.sidebarCommand = command;
+  command.mockRejectedValueOnce(new ApplicationError("worktree-prunable"));
+  view.rerender(<Board source={view.source} />);
+  act(() => {
+    view.base.update("a", { exited: true });
+  });
+  fireEvent.click(view.getByRole("button", { name: "Actions for feature" }));
+  await act(async () => {
+    fireEvent.click(view.getByRole("menuitem", { name: "Delete worktree…" }));
+    await Promise.resolve();
+  });
+  expect(command.mock.calls[0]?.[0]).toHaveProperty("attempt");
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: "Prune" }));
+    await Promise.resolve();
+  });
+  expect(command).toHaveBeenLastCalledWith({
+    kind: "prune-worktree",
+    repository: "/foom",
+    worktree: "/tree",
+  });
+});

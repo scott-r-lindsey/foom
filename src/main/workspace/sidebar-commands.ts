@@ -891,18 +891,28 @@ export async function sidebarCommand(
     );
     return id ? { terminalId: id } : undefined;
   }
-  const tree = (await this.worktrees(command.repository)).find(
-    (item) => item.path === command.worktree,
-  );
+  // Only remote IDs can match host inventory. Local membership must be fresh
+  // but need not wait for unrelated SSH discovery.
+  const trees = command.worktree.startsWith("/foom-remote/")
+    ? await this.worktrees(command.repository)
+    : await this.deps.worktrees.listWorktrees(command.repository);
+  const tree = trees.find((item) => item.path === command.worktree);
   if (!tree) throw new Error("Worktree was removed. Choose another checkout.");
   if (tree.path === command.repository)
     throw new Error("Worktree is missing or is the main checkout");
-  await this.cleanup.removeIdleTree(command.repository, tree.path, (branch, changes) =>
-    confirm(
-      changes
-        ? { kind: "dirty-worktree", title: `Remove ${branch}?`, branch, path: tree.path, changes }
-        : { kind: "remove" },
-    ),
+  await this.cleanup.removeIdleTree(
+    command.repository,
+    tree.path,
+    async (branch, changes) => {
+      const accepted = await confirm(
+        changes
+          ? { kind: "dirty-worktree", title: `Remove ${branch}?`, branch, path: tree.path, changes }
+          : { kind: "remove" },
+      );
+      if (accepted) confirm.onRemoval?.("accepted");
+      return accepted;
+    },
+    confirm.onRemoval,
   );
   this.refresh();
 }

@@ -1302,3 +1302,30 @@ test("dispatcher elevation stays on the requesting board and rejects foreign or 
   await invoke(channel, [{ kind: "demote-dispatcher", id: "t1" }]);
   expect(demote).toHaveBeenCalledExactlyOnceWith("t1");
 });
+
+test("removal review and acceptance are distinct and scoped to the requesting board", async () => {
+  const command = {
+    kind: "remove-worktree",
+    repository: "/repo",
+    worktree: "/foom-remote/tree",
+    attempt: "attempt-2",
+  };
+  let notify: ConfirmWorkspace["onRemoval"];
+  Object.assign(workspace, {
+    sidebarCommand: (_command: unknown, confirm: ConfirmWorkspace) => {
+      notify = confirm.onRemoval;
+      return Promise.resolve();
+    },
+  });
+  for (const attempt of [null, true, {}, "", "bad id", "x".repeat(201)])
+    expect(() => invoke("workspace:sidebar-command", [{ ...command, attempt }])).toThrow();
+  await invoke("workspace:sidebar-command", [command]);
+  notify?.("remote-review");
+  expect(contents.send.mock.calls).toEqual([["confirmation:dialog"]]);
+  notify?.("accepted");
+  expect(contents.send).toHaveBeenLastCalledWith("confirmation:removal-accepted", "attempt-2");
+  contents.send.mockClear();
+  frame.url = "https://example.org";
+  notify?.("accepted");
+  expect(contents.send).not.toHaveBeenCalled();
+});

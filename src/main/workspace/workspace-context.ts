@@ -984,6 +984,7 @@ export class WorkspaceContext {
     autoApprove?: () => Promise<boolean>,
     approvedSnapshot?: ApprovedCleanupSnapshot,
     parentHold?: CheckoutHold,
+    onRemoteRemoval?: ConfirmWorkspace["onRemoval"],
   ): Promise<boolean> {
     if (worktree.startsWith("/foom-remote/")) {
       const tree = this.deps.hosts?.placement?.(worktree, repository);
@@ -993,8 +994,9 @@ export class WorkspaceContext {
         repository,
         worktree,
         tree.identity,
-        (branch, changes) =>
-          this.deps.dialog?.(
+        async (branch, changes) => {
+          onRemoteRemoval?.("remote-review");
+          const approved = await this.deps.dialog?.(
             {
               userAction: true,
               title: "Remove remote worktree?",
@@ -1007,7 +1009,10 @@ export class WorkspaceContext {
               },
             },
             this.launchAbort.signal,
-          ) ?? Promise.resolve(false),
+          );
+          if (approved === true) onRemoteRemoval?.("accepted");
+          return approved === true;
+        },
         () => {
           if (this.closed) throw new Error("Workspace closed");
           this.known(repository);

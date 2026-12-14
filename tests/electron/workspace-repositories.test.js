@@ -977,3 +977,76 @@ test("broken checkout shows Clean up directly and refuses uninspectable leftover
   );
   assert.ok(branches.local.some((branch) => branch.name === "broken-leftovers"));
 });
+
+test("clean worktree deletion shows checking, trusted arming and row progress", async (context) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "foom-remove-progress-")));
+  removeAfterApps(context, root);
+  const repo = path.join(root, "atlas");
+  const checkout = path.join(root, "navigation");
+  await mkdir(repo);
+  isolatedGit(["init", "-q", "-b", "main"], { cwd: repo });
+  isolatedGit(
+    [
+      "-c",
+      "user.name=Foom",
+      "-c",
+      "user.email=foom@example.com",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "init",
+    ],
+    { cwd: repo },
+  );
+  isolatedGit(["worktree", "add", "-b", "feature/navigation", checkout], { cwd: repo });
+  const evidence = process.env.FOOM_CONFIRMATION_SCREENSHOTS === "1";
+  const app = await launchApp(context, {
+    fixture: "empty-board",
+    args: evidence ? ["--force-device-scale-factor=2"] : [],
+  });
+  const page = await boardPage(app);
+  await app.evaluate(({ app, BrowserWindow, dialog }, repo) => {
+    if (app.commandLine.getSwitchValue("force-device-scale-factor") === "2")
+      BrowserWindow.getFocusedWindow()?.setContentSize(1600, 1000);
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [repo] });
+    const load = process
+      .getBuiltinModule("node:module")
+      .createRequire(app.getAppPath() + "/package.json");
+    const { WorktreeService } = load("./build/main/workspace/worktrees.js");
+    const changes = WorktreeService.prototype.changes;
+    const gates = [Promise.withResolvers(), Promise.withResolvers()];
+    globalThis.releaseRemovalCheck = (index) => gates[index].resolve();
+    let count = 0;
+    WorktreeService.prototype.changes = async function (...args) {
+      // Hold the first status read and the recheck after acceptance.
+      await gates[count++]?.promise;
+      return changes.apply(this, args);
+    };
+  }, repo);
+  await page.getByRole("button", { name: "Add repository", exact: true }).click();
+  const row = page.getByRole("button", { name: "Actions for feature/navigation", exact: true });
+  await row.click();
+  const capture = async (state) => {
+    if (evidence)
+      await page.screenshot({ path: evidencePath(`1583-${state}.png`), animations: "disabled" });
+  };
+  await page.getByRole("menuitem", { name: "Delete worktree…" }).click();
+  await expect(page.getByRole("menuitem", { name: "Checking worktree…" })).toBeVisible();
+  await capture("checking");
+  await app.evaluate(() => globalThis.releaseRemovalCheck(0));
+  const armed = page.getByRole("menuitem", { name: "Click again to remove" });
+  await expect(armed).toBeVisible();
+  await capture("armed");
+  // Main rejects a second click during the first 300 ms.
+  await page.waitForTimeout(310);
+  await armed.click();
+  await expect(page.locator(".cleanup-tag", { hasText: "Removing…" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Removing…" })).toBeDisabled();
+  await capture("removing");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cleanup-tag", { hasText: "Removing…" })).toBeVisible();
+  await app.evaluate(() => globalThis.releaseRemovalCheck(1));
+  await expect(row).toHaveCount(0);
+  await assert.rejects(realpath(checkout), { code: "ENOENT" });
+});
