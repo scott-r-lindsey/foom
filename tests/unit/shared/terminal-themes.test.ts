@@ -11,6 +11,7 @@ import {
   terminalThemes,
   terminalChoiceForInterface,
   terminalDefaultName,
+  terminalMinimumContrast,
 } from "../../../src/shared/terminal-themes";
 import { parseSettingsPatch } from "../../../src/main/setup/settings";
 
@@ -137,13 +138,21 @@ test.each([
   "plinth",
   "counterpoise",
   "nightjar",
-] as const)("%s keeps chromatic ANSI readable on the terminal and selection", (id) => {
+] as const)("%s keeps ANSI backgrounds and corrects low-contrast foregrounds", (id) => {
   const palette = terminalThemes[id];
   expect(terminalChoiceForInterface("follow", id, false)).toBe(id);
+  const light = interfaceThemes[id].base === "light";
+  const fills = light ? (["white", "brightWhite"] as const) : (["black", "brightBlack"] as const);
+  expect(terminalMinimumContrast(id)).toBe(4.5);
+  for (const key of fills) {
+    expect(contrast(palette.foreground, palette[key]), key).toBeGreaterThanOrEqual(4.5);
+  }
   for (const background of [palette.background, palette.selectionBackground]) {
-    for (const key of ["foreground", ...ansiNames] as const) {
-      if (!/black|white/i.test(key))
-        expect(contrast(palette[key], background), key).toBeGreaterThanOrEqual(4.5);
-    }
+    // Only the two neutral fills need glyph correction. Check rendered
+    // contrast, including inverse and selection, in the Electron fixture.
+    const low = (["foreground", ...ansiNames] as const).filter(
+      (key) => contrast(palette[key], background) < 4.5,
+    );
+    expect(low).toEqual(fills);
   }
 });

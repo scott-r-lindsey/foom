@@ -489,6 +489,23 @@ export const terminalThemeOptions: readonly { id: TerminalThemeId; name: string 
 ];
 const keys = ["foreground", "background", "cursor", "selectionBackground", ...ansiNames] as const;
 
+// ANSI slots are shared by foregrounds and backgrounds. Correct glyphs at
+// paint time so SGR backgrounds and OSC color queries retain the palette.
+const contrastPalettes = new Set<string>([
+  "clear-margin",
+  "overture",
+  "herbarium",
+  "twill",
+  "lido",
+  "plinth",
+  "counterpoise",
+  "nightjar",
+] satisfies TerminalThemeId[]);
+
+export function terminalMinimumContrast(choice: TerminalThemeChoice): number {
+  return typeof choice === "string" && contrastPalettes.has(choice) ? 4.5 : 1;
+}
+
 /** Host and renderer preserve OSC overrides while the resolved colors are unchanged. */
 export function terminalPaletteKey(theme: TerminalTheme): string {
   return keys.map((key) => theme[key].toLowerCase()).join("");

@@ -3088,6 +3088,96 @@ const wp4 = new Map([
   ["counterpoise", 3],
   ["nightjar", 3],
 ]);
+test("WP4 ANSI glyphs stay readable on default, selected and inverse cells without changing SGR backgrounds", {
+  timeout: deadline(45000),
+}, async (context) => {
+  const { contrast } = require("../../build/shared/theme-colors.js");
+  const { ansiNames, terminalThemes } = require("../../build/shared/terminal-themes.js");
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const page = await boardPage(app);
+  const samples = ansiNames.map((_, i) => ({
+    sgr: i < 8 ? 30 + i : 90 + i - 8,
+    fill: "background",
+  }));
+  for (const [code, fill] of [
+    [30, "black"],
+    [37, "white"],
+    [90, "brightBlack"],
+    [97, "brightWhite"],
+  ]) {
+    samples.push(
+      { sgr: code + 10, fill },
+      { sgr: `7;${code}`, fill },
+      { sgr: `7;${code + 10}`, fill: "foreground" },
+    );
+  }
+  samples.push({ sgr: 7, fill: "foreground" });
+  const prompt = samples
+    .map(({ sgr }, i) => `\x1b[${sgr}m${String.fromCharCode(65 + i)}\x1b[0m`)
+    .join("");
+  await useThemeFixturePrompt(app, `  ${prompt}  fixture>`);
+  const shell = await page.evaluate(() => window.desktop.sidebarCommand({ kind: "home-shell" }));
+  assert.ok(shell?.terminalId);
+  await page.locator(`.board-row[data-drag-session="${shell.terminalId}"]`).click();
+  const terminal = page.locator(".terminal-tile[data-empty=false]");
+  const row = terminal.locator(".xterm-rows > div").filter({ hasText: "fixture>" });
+  await expect(row).toBeVisible();
+  const readCells = () =>
+    row.evaluate((line) => {
+      const hex = (color) =>
+        "#" +
+        color
+          .match(/\d+/g)
+          .slice(0, 3)
+          .map((n) => Number(n).toString(16).padStart(2, "0"))
+          .join("");
+      return Array.from(line.children).flatMap((span) => {
+        const style = getComputedStyle(span);
+        const bg = style.backgroundColor;
+        return [...span.textContent].map(() => ({
+          fg: hex(style.color),
+          bg: bg === "rgba(0, 0, 0, 0)" ? null : hex(bg),
+        }));
+      });
+    });
+  for (const id of wp4.keys()) {
+    const palette = terminalThemes[id];
+    await evaluateSettings(
+      page,
+      (terminalTheme) => window.desktop.saveSetup({ terminalTheme }),
+      id,
+    );
+    await expect(terminal).toHaveCSS("--terminal-background", palette.background);
+    // Wait for the terminal row repaint as well as the surrounding tile.
+    await expect
+      .poll(async () => (await readCells())[2 + ansiNames.length]?.bg)
+      .toBe(palette.black);
+    const checkCells = async (selected) => {
+      const cells = (await readCells()).slice(2, 2 + samples.length);
+      assert.equal(cells.length, samples.length);
+      for (const [i, { sgr, fill }] of samples.entries()) {
+        const { fg, bg } = cells[i];
+        const label = `${id} SGR ${sgr} selected=${selected}`;
+        const expectedBg = selected ? palette.selectionBackground : palette[fill];
+        assert.equal(bg ?? palette.background, expectedBg, label);
+        assert.ok(contrast(fg, expectedBg) >= 4.5, `${label}: ${fg} on ${expectedBg}`);
+      }
+    };
+    await checkCells(false);
+    const rect = await row.boundingBox();
+    assert.ok(rect);
+    const y = rect.y + rect.height / 2;
+    await page.mouse.move(rect.x + 1, y);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + rect.width - 3, y, { steps: 3 });
+    await page.mouse.up();
+    await expect.poll(async () => (await readCells())[2]?.bg).toBe(palette.selectionBackground);
+    await checkCells(true);
+    await page.mouse.click(rect.x + 1, y);
+    await expect.poll(async () => (await readCells())[2]?.bg).toBeNull();
+  }
+});
+
 for (const batch of ["built-in", "WP4"]) {
   test(
     `${batch} theme packages paint the fixture board and drive terminal Default`,

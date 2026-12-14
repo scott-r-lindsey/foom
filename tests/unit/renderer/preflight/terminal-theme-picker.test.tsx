@@ -56,6 +56,15 @@ test("previews all ANSI colors and text styles, saves a scheme, follows media an
     />,
   );
   expect(screen.getByText("Custom theme")).toBeTruthy();
+  rerender(
+    <TerminalThemePicker
+      settings={setupState({ terminalTheme: "clear-margin" }).settings}
+      onChange={onChange}
+    />,
+  );
+  const white = screen.getByTitle("brightWhite");
+  expect(white.style.backgroundColor).toBe("rgb(255, 255, 255)");
+  expect(white.style.color).toBe("rgb(7, 12, 23)");
   unmount();
   expect(media.removeEventListener).toHaveBeenCalledWith(
     "change",

@@ -63,6 +63,13 @@ button:focus-visible {
 .xterm {
   height: 100%;
 }
+/* xterm 6 DOM checks the normal foreground for an inverse cell with a
+   default ink, but then class 257 paints the terminal background. When
+   contrast correction kept that ink, inherit the color it actually checked.
+   Corrected glyphs use inline colors and WebGL resolves inverse itself. */
+[data-terminal-contrast] .xterm-rows .xterm-fg-257 {
+  color: inherit;
+}
 /* xterm 6 scrolls through .xterm-scrollable-element. Its legacy viewport is
    retained for the overview ruler; do not paint black gaps or a native scrollbar. */
 .xterm .xterm-viewport {
