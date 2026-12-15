@@ -371,10 +371,32 @@ function client(socket: TLSSocket, epoch: string, desktop: boolean) {
           };
         },
       ),
-    paste: (launch: Launch, text: string) =>
-      request(["paste", ...target(launch), text], (value) => {
-        if (!Array.isArray(value) || value.length !== 2) unavailable();
+    paste: async (launch: Launch, text: string) =>
+      (await request(["paste", ...target(launch), text], (value) => {
+        if (!Array.isArray(value)) unavailable();
         const parts: unknown[] = value;
+        if (parts.length === 4 && parts[0] === "refused") {
+          const [, refusedBytes, pendingBytes, tasks] = parts;
+          if (
+            typeof refusedBytes !== "number" ||
+            !Number.isInteger(refusedBytes) ||
+            refusedBytes < 1 ||
+            refusedBytes > Buffer.byteLength(text) ||
+            typeof pendingBytes !== "number" ||
+            !Number.isInteger(pendingBytes) ||
+            pendingBytes < 0 ||
+            pendingBytes > 16384 ||
+            typeof tasks !== "number" ||
+            !Number.isInteger(tasks) ||
+            tasks < 1 ||
+            tasks > 1024
+          )
+            unavailable();
+          // Detached host stderr is discarded. Report only validated counts in main.
+          console.warn("Local PTY input refused", { refusedBytes, pendingBytes, tasks });
+          return null;
+        }
+        if (parts.length !== 2) unavailable();
         const [units, wait] = parts;
         if (
           typeof units !== "number" ||
@@ -389,7 +411,7 @@ function client(socket: TLSSocket, epoch: string, desktop: boolean) {
         )
           unavailable();
         return { units, wait };
-      }),
+      })) ?? unavailable(),
     shell: (message: Extract<HostRequest, { type: "create" }>) =>
       request(["shell", message.id, null, message], (generation): Launch => {
         if (!uuid(generation)) unavailable();
