@@ -37,3 +37,57 @@ export function localFrame(bytes: Uint8Array, sequence: number): unknown[] {
     throw new Error("Invalid management frame");
   return frame;
 }
+
+// Selector 3 interleaves negative read sequences with positive management
+// sequences. Each direction answers reads in order, even after caller loss.
+export const readFrameBytes = 264 * 1024;
+export function localReadFrames(
+  managementLimit: number,
+  management: (bytes: Uint8Array) => void,
+  read: (frame: unknown[]) => void,
+  abort: () => void,
+  admission: (nextRead: number) => { management: boolean; read: boolean },
+) {
+  const bytes = new Uint8Array(Math.max(managementLimit, readFrameBytes));
+  let used = 0;
+  let sequence = 0;
+  let allowed: ReturnType<typeof admission> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function clear() {
+    clearTimeout(timer);
+    timer = undefined;
+  }
+  function receive(chunk: Uint8Array) {
+    try {
+      while (chunk.length) {
+        // Pin both possible directions at the first byte. A partial reply
+        // cannot become solicited when a later request starts.
+        allowed ??= admission(sequence - 1);
+        const end = chunk.indexOf(10);
+        const size = end < 0 ? chunk.length : end + 1;
+        bytes.set(chunk.subarray(0, size), used);
+        used += size;
+        const policy = used > 1 && bytes[1] === 45; // ASCII '-'
+        if (
+          used > (policy ? readFrameBytes : managementLimit) ||
+          (used > 1 && !(policy ? allowed.read : allowed.management))
+        )
+          throw new Error();
+        if (end < 0) {
+          timer ??= setTimeout(abort, managementTimeout);
+          return;
+        }
+        clear();
+        if (policy) read(localFrame(bytes.subarray(0, used - 1), --sequence));
+        else management(bytes.subarray(0, used));
+        allowed = undefined;
+        used = 0;
+        chunk = chunk.subarray(size);
+      }
+    } catch {
+      clear();
+      abort();
+    }
+  }
+  return { receive, clear };
+}

@@ -7,10 +7,13 @@ import {
   localEpoch,
   localChunkUnits,
   localFrame,
+  localReadFrames,
+  readFrameBytes,
   managementBytes,
   managementTimeout,
   inventoryBytes,
 } from "../shared/terminal-host-local";
+import type { LocalPolicy } from "./local-endpoints";
 import type { LocalSessions } from "./local-sessions";
 
 function dimension(value: unknown, max: number): value is number {
@@ -27,10 +30,12 @@ function transport(
   budget: Budget,
   desktop: boolean,
   remainingMs: () => number,
+  policy?: LocalPolicy,
 ) {
   const views = new Map<string, View>();
   const events = new Map<string, HostResponse>();
   const app = host.connect({
+    ...(policy ? { policy } : {}),
     event: (message) => {
       if (!desktop) return;
       const key = message.type === "activity" ? "activity" : message.id + ":" + message.type;
@@ -258,6 +263,52 @@ function transport(
   };
 }
 
+function readLane(socket: TLSSocket) {
+  const pending = new Map<number, (reply?: Awaited<ReturnType<LocalPolicy>>) => void>();
+  let sequence = 0;
+  socket.once("close", () => {
+    for (const finish of pending.values()) finish();
+    pending.clear();
+  });
+  const policy: LocalPolicy = ({ launch, adapter, input, signal }) =>
+    new Promise((resolve, reject) => {
+      if (socket.destroyed || signal.aborted || pending.size >= 16 || socket.writableNeedDrain) {
+        reject(new Error("Unavailable"));
+        return;
+      }
+      const frame = Buffer.from(
+        JSON.stringify([sequence - 1, launch.id, launch.generation, adapter, input]) + "\n",
+      );
+      if (frame.length > readFrameBytes) {
+        reject(new Error("Unavailable"));
+        return;
+      }
+      const timeout = setTimeout(() => {
+        socket.destroy();
+      }, managementTimeout);
+      pending.set(--sequence, (reply) => {
+        clearTimeout(timeout);
+        if (reply && !signal.aborted) resolve(reply);
+        else reject(new Error("Unavailable"));
+      });
+      socket.write(frame);
+    });
+  function reply(frame: unknown[]) {
+    const [seq, status, body] = frame;
+    const finish = typeof seq === "number" && pending.get(seq);
+    if (
+      !finish ||
+      frame.length !== 3 ||
+      (status === 202 ? body !== null : !body || typeof body !== "object" || Array.isArray(body)) ||
+      (status !== 200 && status !== 202 && status !== 400 && status !== 403 && status !== 503)
+    )
+      throw new Error("Invalid read reply");
+    pending.delete(seq);
+    finish({ status, body: body ?? undefined });
+  }
+  return { policy, reply, expected: (seq: number) => pending.has(seq) };
+}
+
 // Replacing a lease must not wait for the old socket's response or
 // replenish host-wide admission, input or native operation budgets.
 export function management(host: Pick<LocalSessions, "connect" | "epoch">, desktop = false) {
@@ -274,9 +325,14 @@ export function management(host: Pick<LocalSessions, "connect" | "epoch">, deskt
     }
     return ++count <= 64;
   }
-  function open(socket: TLSSocket) {
-    const app = transport(host, budget, desktop, () =>
-      Math.max(1, Math.ceil(start + 1000 - performance.now())),
+  function open(socket: TLSSocket, reads = false) {
+    const lane = reads ? readLane(socket) : undefined;
+    const app = transport(
+      host,
+      budget,
+      desktop,
+      () => Math.max(1, Math.ceil(start + 1000 - performance.now())),
+      lane?.policy,
     );
     current?.destroy();
     current = socket;
@@ -293,8 +349,8 @@ export function management(host: Pick<LocalSessions, "connect" | "epoch">, deskt
       if (current === socket) current = undefined;
       app.disconnect();
     });
-    socket.on("data", (chunk: Buffer) => {
-      if (current !== socket || busy || used + chunk.length > buffer.length) {
+    function receive(chunk: Buffer) {
+      if (socket.destroyed || current !== socket || busy || used + chunk.length > buffer.length) {
         abort();
         return;
       }
@@ -326,7 +382,7 @@ export function management(host: Pick<LocalSessions, "connect" | "epoch">, deskt
           const reply = Buffer.from(JSON.stringify([sequence, result]) + "\n");
           if (
             reply.length > (desktop ? desktopReplyBytes : inventoryBytes) ||
-            socket.writableLength > 0
+            (lane ? socket.writableNeedDrain : socket.writableLength > 0)
           ) {
             abort();
             return;
@@ -334,8 +390,21 @@ export function management(host: Pick<LocalSessions, "connect" | "epoch">, deskt
           if (frame[1] === "drain" && result === true) socket.end(reply);
           else socket.write(reply);
         });
-    });
-    socket.write(Buffer.from([2]));
+    }
+    if (lane) {
+      const parser = localReadFrames(
+        buffer.length,
+        (bytes) => {
+          receive(Buffer.from(bytes));
+        },
+        lane.reply,
+        abort,
+        (seq) => ({ management: !busy, read: lane.expected(seq) }),
+      );
+      socket.on("data", parser.receive);
+      socket.once("close", parser.clear);
+    } else socket.on("data", receive);
+    socket.write(Buffer.from([reads ? 3 : 2]));
   }
   return { open, admit };
 }

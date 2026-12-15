@@ -121,3 +121,12 @@ naming #756. Revocation is checked before and after asynchronous service work.
 Parent-facing operations continue to use hub terminal IDs. Host-aware placement
 (#756) retains this restriction; a host selector, flag or remote payload never
 widens a remote child's authority.
+
+## Local host invocation reads (#862)
+
+The [read adapter](../../src/main/control/local-reads.ts) is available only
+to an explicitly configured [authenticated app lease](../contracts/local-sessions.md#authenticated-invocation-reads-862-phase-b-slice-3).
+ControlService binds live grants in main and rechecks the current principal.
+The adapter intersects granted capabilities with a fixed synchronous read
+list for CLI, MCP and discovery. It cannot submit operations, refresh hosts,
+mark children read or recover effects after main loss.

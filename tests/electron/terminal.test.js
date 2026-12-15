@@ -2700,6 +2700,101 @@ test("local host inventory negotiates ephemeral PSK from Electron main", {
   }
 });
 
+test("local host invocation reads use the authenticated Electron lease and refuse actions", {
+  skip: process.platform === "win32",
+  timeout: deadline(45_000),
+}, async (context) => {
+  const { randomBytes, randomUUID } = require("node:crypto");
+  const { once } = require("node:events");
+  const { localInventoryServer } = require("../../build/terminal-host/local-inventory.js");
+  const root = await mkdtemp(path.join(tmpdir(), "r"));
+  removeAfterApps(context, root);
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const socket = path.join(root, "h.sock");
+  const launch = { epoch: randomUUID(), id: "one", generation: randomUUID() };
+  const profileId = randomBytes(16).toString("hex");
+  const secret = randomBytes(32);
+  const replies = [];
+  const peers = new Set();
+  const server = localInventoryServer(
+    {
+      epoch: launch.epoch,
+      supportsReads: true,
+      connect({ policy }) {
+        return {
+          async inventory() {
+            for (const method of ["manual", "launch"]) {
+              replies.push(
+                await policy({
+                  launch,
+                  adapter: "control",
+                  input: { version: 1, instanceId: launch.epoch, method, params: {} },
+                  signal: new AbortController().signal,
+                }),
+              );
+            }
+            return [launch];
+          },
+          disconnect() {},
+        };
+      },
+    },
+    profileId,
+    secret,
+    "a".repeat(64),
+  );
+  server.on("secureConnection", (peer) => peers.add(peer));
+  server.listen(socket);
+  try {
+    await once(server, "listening");
+    const rows = await app.evaluate(
+      async (_, { modulePath, socket, launch, profileId, key, root }) => {
+        const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+        const { manageLocalSessions } = load(modulePath);
+        const { ControlService } = load("../control/service.js");
+        const { Operations } = load("../control/operations.js");
+        const service = new ControlService(
+          new Operations(
+            () => Promise.resolve(),
+            () => undefined,
+          ),
+        );
+        const grant = service.prepare(root, root, "orchestrator");
+        grant.bind(launch.id);
+        const reader = service.localReader([{ launch, token: grant.env.FOOM_CONTROL_TOKEN }]);
+        const lease = await manageLocalSessions(
+          { socket, profileId, secret: Buffer.from(key, "hex") },
+          launch.epoch,
+          new Set(),
+          false,
+          reader,
+        );
+        try {
+          return await lease.list();
+        } finally {
+          lease.disconnect();
+          grant.dispose();
+        }
+      },
+      {
+        modulePath: path.resolve("build/main/terminals/local-inventory-client.js"),
+        socket,
+        launch,
+        profileId,
+        key: secret.toString("hex"),
+        root,
+      },
+    );
+    assert.deepEqual(rows, [launch]);
+    assert.equal(replies[0].status, 200);
+    assert.ok(replies[0].body.result.sections.length > 0);
+    assert.deepEqual(replies[1], { status: 403, body: { error: "forbidden" } });
+  } finally {
+    for (const peer of peers) peer.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("local host accepts deny-only macOS ACLs and rejects grants before enrollment", {
   skip: process.platform !== "darwin",
   timeout: deadline(45_000),

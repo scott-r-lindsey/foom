@@ -16,7 +16,7 @@ import type { LocalSessions } from "./local-sessions";
 import { management } from "./local-management";
 
 export function localInventoryServer(
-  host: Pick<LocalSessions, "inventory" | "epoch" | "connect">,
+  host: Pick<LocalSessions, "inventory" | "epoch" | "connect"> & { supportsReads?: boolean },
   profileId: string,
   secret: Buffer,
   build?: string,
@@ -62,12 +62,13 @@ export function localInventoryServer(
           socket.write(
             JSON.stringify({
               major: detachedMajor,
-              minor: 2,
+              minor: host.supportsReads ? 3 : 2,
               build,
               capabilities: [
                 "inventory",
                 "management",
                 "views",
+                ...(host.supportsReads ? ["invocation-reads"] : []),
                 ...(desktop ? ["shells", "batch"] : []),
               ],
             }) + "\n",
@@ -79,9 +80,10 @@ export function localInventoryServer(
             socket.destroy();
             return;
           }
-          if (lease && request[0] === 2) {
+          const reads = request[0] === 3 && host.supportsReads === true;
+          if (lease && (request[0] === 2 || reads)) {
             try {
-              lease.open(socket);
+              lease.open(socket, reads);
               desktop?.();
               clearTimeout(deadline);
             } catch {

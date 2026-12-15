@@ -714,8 +714,11 @@ A stalled view can lose its queue while the headless parser continues.
 The optional [invocation endpoint owner](../contracts/local-sessions.md#invocation-endpoints-862-phase-b-slice-1)
 binds credentials and private files to a live LocalSessions generation.
 App replacement cancels the previous policy lease while the host keeps the
-listener, hook mapping and MCP session until revocation or exit. This internal
-adapter has no desktop or management-wire entry point yet.
+listener, hook mapping and MCP session until revocation or exit. An endpoint-enabled fixture can negotiate
+[invocation reads](../contracts/local-sessions.md#authenticated-invocation-reads-862-phase-b-slice-3)
+on its authenticated management connection. Main checks a separate live
+control grant for each read. No wire operation creates a binding. The desktop
+still launches agents in the utility process.
 
 [LocalHookEvidence](../../src/terminal-host/local-hook-evidence.ts) owns the
 per-invocation reducer state and the last 64 accepted signals. The current

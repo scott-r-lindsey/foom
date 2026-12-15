@@ -362,3 +362,9 @@ In the [host fixture](../contracts/local-sessions.md#hook-evidence-862-phase-b-s
 a reconnect can recover recent Working and Needs input signals for the same
 launch. Missing history leaves continuity unknown. A later Stop cannot turn
 a gap into a Done verdict. Desktop attention behavior is unchanged.
+
+The [read-only fixture](../contracts/local-sessions.md#authenticated-invocation-reads-862-phase-b-slice-3)
+can answer identity, manual and repository session queries while main is
+connected and has explicitly bound the launch. These queries leave child
+read markers unchanged. Requests to act on tiles are refused even with an
+orchestrator role. Reconnecting never runs a previous request.

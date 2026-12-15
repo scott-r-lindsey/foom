@@ -1,3 +1,5 @@
+import { localReads } from "./local-reads";
+import type { LocalRead } from "../../shared/terminal-host-local-policy";
 import { readOption } from "../../shared/control-read-options";
 import { roleGuidance } from "../../shared/control-guidance";
 import { boardPost, boardResolve } from "../../shared/message-board-validation";
@@ -218,6 +220,25 @@ export class ControlService {
     }, 600000);
     grant.timer.unref();
     return { token, expiresAt };
+  }
+
+  // Trusted main supplies explicit pairs for this lease. Capture grant
+  // generations only. Neither terminal IDs nor host credentials grant roles.
+  localReader(bindings: readonly { launch: LocalRead["launch"]; token: string }[]) {
+    const bound = new Map<string, { epoch: string; grant: string }>();
+    for (const { launch, token } of bindings) {
+      const actor = this.authenticate(token);
+      if (actor.role === "cli" || actor.terminalId !== launch.id || bound.has(launch.generation))
+        throw new ControlError("unauthorized");
+      bound.set(launch.generation, { epoch: launch.epoch, grant: actor.generation });
+    }
+    return localReads(this, ({ epoch, id, generation }) => {
+      const binding = bound.get(generation);
+      const actor =
+        binding?.epoch === epoch ? this.grants.get(binding.grant)?.principal : undefined;
+      if (!actor || actor.terminalId !== id) throw new ControlError("unauthorized");
+      return actor;
+    });
   }
 
   authenticate(token: string): Principal {
