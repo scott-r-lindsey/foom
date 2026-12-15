@@ -1,4 +1,4 @@
-import type { DataViewApi } from "../../shared/data-views";
+import { desktopViews } from "../data/view-hooks";
 import { createTerminalView } from "../terminal/terminal-view-source";
 import type { HostTerminalAction, SetupSource } from "./setup-source.d";
 
@@ -65,9 +65,7 @@ export function createSetupSource(
       releaseObserver();
     });
   };
-  const views: DataViewApi = {
-    subscribeView: (view, params, receive) => desktop.subscribeView(view, params, receive),
-  };
+  const views = desktopViews;
   return {
     views,
     ...(role === "settings" && desktop.settingsWindow

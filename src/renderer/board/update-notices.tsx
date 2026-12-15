@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import type { SetupState } from "../../shared/setup";
-import type { UpdateNotice, UpdateState } from "../../shared/updates";
+import { useState } from "react";
+import { useBoardSettings } from "../data/view-hooks";
+import type { UpdateNotice } from "../../shared/updates";
 import type { SettingsSource } from "../settings-source.d";
 
 export function UpdateNotices({
@@ -8,28 +8,8 @@ export function UpdateNotices({
 }: {
   source: Pick<SettingsSource, "state" | "subscribe" | "restartToUpdate" | "dismissUpdateNotice">;
 }) {
-  const [updates, setUpdates] = useState<UpdateState>();
+  const updates = useBoardSettings(source).data?.updates;
   const [error, setError] = useState("");
-  useEffect(() => {
-    let current = true;
-    let notified = false;
-    const receive = (state: SetupState) => {
-      notified = true;
-      setUpdates(state.updates);
-    };
-    const unsubscribe = source.subscribe(receive);
-    void source.state().then(
-      (state) => {
-        if (current && !notified) receive(state);
-      },
-      () => {},
-    );
-    return () => {
-      current = false;
-      unsubscribe();
-    };
-  }, [source]);
-
   if (!updates?.installedVersion && !(updates?.status === "downloaded" && updates.readyNotice))
     return null;
 

@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   useSettingsView,
+  useBoardSettings,
+  useBoardSnapshot,
+  usePushedView,
   useHostsView,
   useAgentsView,
   useRepositoriesView,
@@ -17,7 +20,16 @@ import {
   useViewState,
 } from "../../../../src/renderer/data/view-hooks";
 import type { DataView, DataViewApi, DataViews } from "../../../../src/shared/data-views";
+import { SidebarControls } from "../../../../src/renderer/board/sidebar-controls";
 import { DEFAULT_SETTINGS } from "../../../../src/main/setup/settings";
+vi.mock("../../../../src/renderer/sound/web-audio", () => ({
+  createAudioSink: () => ({
+    configure: vi.fn(),
+    silenceAlerts: vi.fn(),
+    dispose: vi.fn(),
+    alert: vi.fn(),
+  }),
+}));
 afterEach(cleanup);
 function fixture() {
   const data: DataViews = {
@@ -433,4 +445,204 @@ test("initial and later repository page errors stay visible until a complete joi
   });
   expect(hook.result.current.isSuccess).toBe(true);
   expect(hook.result.current.data).toEqual([row]);
+});
+
+test("board catch-up includes an inventory publication during mount without replacing unchanged rows", () => {
+  let ready = false;
+  let publish = () => {};
+  const off = vi.fn();
+  const source = {
+    subscribe(listener: () => void) {
+      ready = true;
+      publish = listener;
+      return off;
+    },
+  };
+  let name = "Local";
+  const read = () => ({
+    ready,
+    rows: [{ id: "session" }],
+    machines: [{ name }],
+    repositories: Array.from({ length: 3001 }, (_, index) => ({ path: String(index) })),
+  });
+  const board = renderHook(() => useBoardSnapshot(source, read));
+  const first = board.result.current;
+  expect(first.ready).toBe(true);
+  expect(first.repositories.at(-1)?.path).toBe("3000");
+  name = "Builder";
+  act(publish);
+  expect(board.result.current.machines[0]?.name).toBe("Builder");
+  expect(board.result.current.rows).toBe(first.rows);
+  expect(board.result.current.repositories).toBe(first.repositories);
+  board.unmount();
+  expect(off).toHaveBeenCalledOnce();
+});
+
+test("a window ownership push supersedes the bootstrap read and late notifications after disposal", async () => {
+  const initial = Promise.withResolvers<{ id: string; window: number }[]>();
+  const source = {};
+  let push = (_entries: { id: string; window: number }[]) => {};
+  const off = vi.fn();
+  const subscribe = (receive: typeof push) => {
+    push = receive;
+    return off;
+  };
+  const hook = renderHook(() =>
+    usePushedView(source, "window-views", () => initial.promise, subscribe),
+  );
+  act(() => {
+    push([{ id: "one", window: 2 }]);
+  });
+  await act(async () => {
+    initial.resolve([]);
+    await initial.promise;
+  });
+  expect(hook.result.current).toEqual([{ id: "one", window: 2 }]);
+  hook.unmount();
+  expect(off).toHaveBeenCalledOnce();
+  push([{ id: "obsolete", window: 1 }]);
+  const next = renderHook(() => usePushedView(source, "window-views", undefined, subscribe));
+  expect(next.result.current).toBeUndefined();
+});
+
+test("settings consumers share the desktop subscription and ignore stale command replies", () => {
+  const f = fixture();
+  const source = {
+    ...f.source,
+    state: vi.fn(() => Promise.resolve(f.data.settings)),
+    subscribe: vi.fn(() => () => {}),
+  };
+  const board = renderHook(() => useBoardSettings(source));
+  const launcher = renderHook(() => useSettingsView(f.source));
+  expect(f.subscribe).toHaveBeenCalledOnce();
+  expect(source.state).not.toHaveBeenCalled();
+  expect(source.subscribe).not.toHaveBeenCalled();
+  act(() => f.emit.get("settings")?.());
+  act(() => {
+    board.result.current.setData({ ...f.data.settings, worktreeRoot: "/stale" });
+  });
+  expect(board.result.current.data).toBe(launcher.result.current.data);
+  expect(board.result.current.data?.worktreeRoot).toBe("/root");
+  board.unmount();
+  expect(f.off).not.toHaveBeenCalled();
+  launcher.unmount();
+  expect(f.off).toHaveBeenCalledOnce();
+});
+
+function liveFooter() {
+  const f = fixture();
+  const save = vi.fn(() => Promise.resolve(f.data.settings));
+  const source = { ...f.source, save, state: vi.fn(), subscribe: vi.fn() };
+  const view = render(<SidebarControls source={source} />);
+  let revision = 0;
+  const push = (
+    interfaceScale: number,
+    failed = false,
+    sound = DEFAULT_SETTINGS.sound,
+    deliver = f.emit.get("settings"),
+  ) => {
+    f.data.settings = {
+      ...f.data.settings,
+      settings: { ...DEFAULT_SETTINGS, interfaceScale, sound },
+    };
+    f.revision(++revision);
+    f.fail(failed);
+    act(() => deliver?.());
+  };
+  const zoom = async () => {
+    await act(async () => {
+      await Promise.resolve();
+      fireEvent.click(view.getByRole("button", { name: "Zoom in" }));
+    });
+  };
+  return { f, view, zoom, save, push };
+}
+
+test("a coalesced zoom supersedes the acknowledged footer edit and determines the next step", async () => {
+  const { view, zoom, save, push } = liveFooter();
+  push(100);
+  await zoom();
+  expect(save).toHaveBeenLastCalledWith({ interfaceScale: 110 });
+  expect(view.getByText("110%")).toBeTruthy();
+  push(120);
+  expect(view.getByText("120%")).toBeTruthy();
+  await zoom();
+  expect(save).toHaveBeenLastCalledWith({ interfaceScale: 130 });
+});
+
+test("an earlier refresh cannot retire an in-flight or queued local zoom", async () => {
+  const { f, view, zoom, save, push } = liveFooter();
+  push(100);
+  await zoom();
+  const second = Promise.withResolvers<DataViews["settings"]>();
+  save.mockReturnValueOnce(second.promise);
+  await zoom();
+  push(110);
+  expect(view.getByText("120%")).toBeTruthy();
+  await zoom();
+  push(120);
+  expect(view.getByText("130%")).toBeTruthy();
+  await act(async () => {
+    second.resolve(f.data.settings);
+    await second.promise;
+  });
+  expect(save).toHaveBeenLastCalledWith({ interfaceScale: 130 });
+  expect(view.getByText("130%")).toBeTruthy();
+  push(140);
+  expect(view.getByText("140%")).toBeTruthy();
+});
+
+test("a matching publication before acknowledgement needs no new subscription", async () => {
+  const { f, view, zoom, save, push } = liveFooter();
+  push(100);
+  save.mockImplementationOnce(() => {
+    push(110);
+    return Promise.resolve(f.data.settings);
+  });
+  await zoom();
+  expect(f.subscribe).toHaveBeenCalledTimes(1);
+  push(120);
+  expect(view.getByText("120%")).toBeTruthy();
+});
+
+test("live footer waits for ordered settings and retains failed recovery edits without losing newer zooms", async () => {
+  const { f, view, zoom, save, push } = liveFooter();
+  push(100);
+  await zoom();
+  expect(view.getByText("110%")).toBeTruthy();
+  const earlier = f.emit.get("settings");
+  await zoom();
+  push(110, false, DEFAULT_SETTINGS.sound, earlier);
+  expect(view.getByText("120%")).toBeTruthy();
+  push(120);
+  push(100);
+  expect(view.getByText("100%")).toBeTruthy();
+  const previous = f.emit.get("settings");
+  save.mockRejectedValueOnce(Error("disk"));
+  await zoom();
+  expect(f.emit.get("settings")).not.toBe(previous);
+  push(100, true);
+  expect(view.getByText("110%")).toBeTruthy();
+  push(100);
+  expect(view.getByText("100%")).toBeTruthy();
+  save.mockRejectedValueOnce(Error("disk"));
+  await zoom();
+  const recovery = f.emit.get("settings");
+  await zoom();
+  push(100, false, DEFAULT_SETTINGS.sound, recovery);
+  expect(view.getByText("120%")).toBeTruthy();
+  push(120);
+  const mute = f.emit.get("settings");
+  await act(async () => {
+    await Promise.resolve();
+    fireEvent.click(view.getByRole("button", { name: "Mute" }));
+    fireEvent.change(view.getByRole("slider"), { target: { value: "40" } });
+  });
+  push(120, false, { ...DEFAULT_SETTINGS.sound, muted: true }, mute);
+  expect(view.getByRole("slider")).toHaveProperty("value", "40");
+  expect(view.getByRole("button", { name: "Mute" })).toBeTruthy();
+  push(120, false, { ...DEFAULT_SETTINGS.sound, volume: 0.4 });
+  push(120, false, { ...DEFAULT_SETTINGS.sound, volume: 0.8, muted: true });
+  expect(view.getByRole("slider")).toHaveProperty("value", "80");
+  expect(view.getByRole("button", { name: "Unmute" })).toBeTruthy();
 });

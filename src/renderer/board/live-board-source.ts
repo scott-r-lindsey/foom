@@ -784,9 +784,8 @@ export function createAppSource(): BoardSource {
     shellName: () => shellName,
     homeShell: () => home,
     config: {
-      status: () => window.desktop.configStatus(),
+      views: desktopViews,
       decide: (decision, id) => window.desktop.decideConfig(decision, id),
-      subscribe: (listener) => window.desktop.onConfigChange(listener),
       openFolder: () => window.desktop.openConfigFolder(),
     },
     cancelSidebarLaunch: (id) => window.desktop.cancelSidebarLaunch(id),
