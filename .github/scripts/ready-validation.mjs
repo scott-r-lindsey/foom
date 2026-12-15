@@ -6,6 +6,7 @@ const requiredJobs = [
   "Static checks",
   "Unit tests and coverage",
   ...desktopMatrix().map(({ os, shard }) => `Electron (${os}, ${shard})`),
+  "SQLite view benchmarks",
   "Remote host (linux-x64)",
   "Remote host (linux-arm64)",
   "Remote host (darwin-arm64 + darwin-x64)",

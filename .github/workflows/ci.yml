@@ -712,13 +712,33 @@ jobs:
         os: [macos-15]
     steps: *platform_steps
 
+  data-benchmarks:
+    name: SQLite view benchmarks
+    needs: [changes, desktop-linux, desktop-windows, desktop-macos]
+    if: needs.changes.outputs.desktop_required == 'true' && needs.changes.outputs.reused_run_id == '' && needs.changes.outputs.draft == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v4
+        with:
+          pattern: electron-results-*
+          path: ${{ runner.temp }}/benchmark-results
+      - name: Check cold start and write-to-view p95
+        run: node .github/scripts/data-benchmarks.mjs "${{ runner.temp }}/benchmark-results"
+
   quality:
     # Never create the required check on a draft, even as a skipped job.
     # Only fresh full validation or a verified reusable full run may supply desktop evidence.
     # Credential-only manual runs also keep their skipped aggregate nonrequired.
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.check_macos_credentials && 'Credential-only gate' || github.event_name == 'pull_request' && github.event.pull_request.draft == true && 'Draft quality gate' || 'Quality gate' }}
     if: always() && !(github.event_name == 'workflow_dispatch' && inputs.check_macos_credentials)
-    needs: [changes, checks, unit, desktop-linux, desktop-windows, desktop-macos, remote-host, platform, platform-windows, platform-macos, platform-macos-draft]
+    needs: [changes, checks, unit, desktop-linux, desktop-windows, desktop-macos, remote-host, platform, platform-windows, platform-macos, platform-macos-draft, data-benchmarks]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -735,6 +755,7 @@ jobs:
           PLATFORM_WINDOWS: ${{ needs.platform-windows.result }}
           PLATFORM_MACOS: ${{ needs.platform-macos.result }}
           PLATFORM_MACOS_DRAFT: ${{ needs.platform-macos-draft.result }}
+          DATA_BENCHMARKS: ${{ needs.data-benchmarks.result }}
           DRAFT: ${{ needs.changes.outputs.draft }}
           DESKTOP_REQUIRED: ${{ needs.changes.outputs.desktop_required }}
           REUSED_RUN_ID: ${{ needs.changes.outputs.reused_run_id }}
@@ -764,7 +785,7 @@ jobs:
             test "$DRAFT" = false
             test "$PLATFORM_MACOS_DRAFT" = skipped
           fi
-          for result in "$DESKTOP_WINDOWS" "$DESKTOP_MACOS" "$PLATFORM_MACOS"; do
+          for result in "$DESKTOP_WINDOWS" "$DESKTOP_MACOS" "$PLATFORM_MACOS" "$DATA_BENCHMARKS"; do
             test "$result" = "$expected"
           done
           if [ -n "$REUSED_RUN_ID" ]; then

@@ -166,8 +166,8 @@ The unit suite runs the following checks during `pnpm run check`.
   observer, then map the view to that case. A shared case must exercise each
   mapped projection.
 
-CI budgets for cold-start load and write-to-push latency are a separate phase-D
-slice. Spike write-to-`_changes` timings are not end-to-end IPC measurements.
+The full Quality gate requires the [SQLite view benchmarks](#view-measurements-and-approved-budgets-1246)
+for cold-start load and write-to-push latency. Spike write-to-`_changes` timings are not end-to-end IPC measurements.
 
 ## Phase A proof
 
@@ -548,13 +548,23 @@ All platform/metric pairs report the measured p95, budget and signed gap
 process to first renderer view on Linux and **p95 ≤ 25 ms** for write to renderer
 view on Linux and macOS.
 
-#1285 makes every budget report-only while the SQLite fixture is isolated.
-Malformed budgets, incomplete or invalid measurements, and fixture process
-failures still fail the test. When SQLite ships in phase B/C, set
-`ENFORCE_SQLITE_VIEW_BUDGETS` in
-[`sqlite-measurements.js`](../../tests/electron/sqlite-measurements.js) to
-`true` to restore enforcement for the approved pairs with the larger write
-sample count.
+The **SQLite view benchmarks** job in full CI replaces the temporary
+report-only policy from #1285. It downloads the existing Electron result
+artifacts and requires exactly one report for each platform in the matching
+runner's artifacts. Each CI report records the workflow commit (`GITHUB_SHA`)
+and run ID (`GITHUB_RUN_ID`). Both must match the benchmark job. Local checks
+require neither value. The [budget check](../../.github/scripts/data-benchmarks.mjs)
+verifies the workload and recomputes p95 from raw samples using the checked-in
+budgets. Missing, duplicate or invalid measurements fail the job. Exceeding
+either Linux target or the macOS write target fails the Quality gate.
+macOS cold start and both Windows metrics remain informational. Drafts report
+measurements when the case runs and skip the cross-platform job. A reused
+full run must include a successful benchmark job.
+
+After running the named Electron case locally, run
+`node .github/scripts/data-benchmarks.mjs --local` to check the current
+platform's report. The fixture exercises the SQLite command and subscription
+path while production startup still uses JSON.
 
 The historical CI run for PR #1236,
 [44105455993](https://github.com/scott-r-lindsey/foom/actions/runs/44105455993)

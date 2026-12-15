@@ -45,6 +45,8 @@ Keep that import beside every nested `AGENTS.md`; maintain rules in `AGENTS.md` 
   Electron freshness coverage for every view in the view-freshness policy test.
   Classify every migrated column, enforce RESTRICT foreign keys and install all
   three change triggers for each domain table. No cascades are approved.
+  Full CI requires SQLite view benchmarks. Preserve the approved workload
+  and p95 budgets in [data ownership](docs/areas/data.md#view-measurements-and-approved-budgets-1246).
   JSON writes stay authoritative until the importer ships in a release.
 
 Before changing an area, use `docs/map.md` to find and read its relevant area rules and behavior. For terminal changes read `docs/areas/terminals.md`; evaluator changes read `docs/areas/evaluator.md` and `docs/areas/execution.md`; agent changes read `docs/areas/agent-launch.md` and the affected hook, provider or probe area doc. Read linked protocol sections when changing that surface. These rules are decided; changing one needs its own PR that also updates the docs.
