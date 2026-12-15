@@ -99,13 +99,14 @@ test("data views: Environment changes and masked secrets update another open edi
 test("data views: config rejection updates open Config and Forges tabs", {
   timeout: deadline(45_000),
 }, async (context) => {
-  const { writer, observer, nav } = await twoBoards(context);
+  const { writer, board, observer, nav } = await twoBoards(context);
   const status = await writer.evaluate(() => window.desktop.configStatus());
   await nav.getByRole("button", { name: "Foom config", exact: true }).click();
   await writeFile(path.join(status.folder, "settings.json"), '{"kind":"settings","unknown":true}');
   await expect(observer.getByRole("list", { name: "Rejected files" })).toContainText(
     "settings.json",
   );
+  await expect(board.locator(".config-gear")).toHaveAccessibleName(/1 rejected/);
   await nav.getByRole("button", { name: "Forges", exact: true }).click();
   await evaluateSettings(writer, () =>
     window.desktop.saveSetup({ forges: { github: false, gitlab: true } }),
@@ -198,6 +199,9 @@ test("data views: checkout, session and agent lifecycle changes publish across b
     (checkout) => window.pushedViews.worktrees.data.some((row) => row.path === checkout.path),
     checkout,
   );
+  await expect(
+    observer.getByRole("button", { name: "Actions for view-channel", exact: true }),
+  ).toBeVisible();
   await writer.evaluate(() => window.desktop.sidebarCommand({ kind: "home-shell" }));
   await observer.waitForFunction(() =>
     window.pushedViews.sessions.data.some((row) => row.kind === "shell" && !row.exited),

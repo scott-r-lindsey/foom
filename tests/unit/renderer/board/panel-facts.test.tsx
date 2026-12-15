@@ -8,6 +8,10 @@ import {
 import type { ComponentProps } from "react";
 import type { PanelSubject } from "../../../../src/renderer/board/panel-facts";
 import type { GitPanelFacts } from "../../../../src/shared/panel";
+import {
+  BoardStructure,
+  usePublishedStructure,
+} from "../../../../src/renderer/board/board-structure";
 import { createSampleSource } from "../../../../src/renderer/board/sample-board-source";
 import { boardRows } from "../../../fixtures/board";
 const source = createSampleSource([]);
@@ -692,13 +696,24 @@ test("session relationship and handoff controls identify the selected session", 
     });
     expect(sidebarCommand).toHaveBeenLastCalledWith(command);
   }
-  view.rerender(
-    <PanelFacts
-      subject={{ kind: "session", row: parent, tile: undefined }}
-      source={live}
-      options={undefined}
-    />,
-  );
+  const divergent = {
+    ...live,
+    connect: () => () => {},
+    getSnapshot: () => [parent, { ...child, id: "unpublished" }],
+  };
+  function PublishedPanel() {
+    const published = usePublishedStructure(live);
+    return (
+      <BoardStructure value={published}>
+        <PanelFacts
+          subject={{ kind: "session", row: parent, tile: undefined }}
+          source={divergent}
+          options={undefined}
+        />
+      </BoardStructure>
+    );
+  }
+  view.rerender(<PublishedPanel />);
   await act(async () => {
     await Promise.resolve();
     fireEvent.click(view.getByRole("button", { name: "Copy child ID" }));
@@ -736,3 +751,39 @@ test.each([0, 1])(
     );
   },
 );
+
+test("scan refreshes keep the last fetch through delay and rejection only for the same checkout", async () => {
+  const scan = Promise.withResolvers<GitPanelFacts>();
+  const panelFacts = vi
+    .fn(() => Promise.resolve(facts))
+    .mockResolvedValueOnce(facts)
+    .mockReturnValueOnce(scan.promise)
+    .mockResolvedValueOnce({ ...facts, lastFetch: null });
+  const live = { ...source, panelFacts };
+  const panel = (mergedScanGeneration: number, path = repository.path) => (
+    <PanelFacts
+      source={live}
+      options={undefined}
+      subject={{
+        kind: "repository",
+        repository: { ...repository, path, mergedScanGeneration },
+        rows: [],
+      }}
+    />
+  );
+  const view = render(panel(1));
+  expect(view.queryByText(/never fetched/)).toBeNull();
+  const fetched = (await view.findByText(/fetched .* ago/)).textContent;
+  view.rerender(panel(2));
+  expect(view.container.textContent).toContain(fetched);
+  scan.reject(Error("unavailable"));
+  await view.findByRole("alert");
+  expect(view.container.textContent).toContain(fetched);
+  expect(view.queryByText(/never fetched/)).toBeNull();
+  view.rerender(panel(3));
+  await view.findByText(/never fetched/);
+  expect(view.queryByRole("alert")).toBeNull();
+  view.rerender(panel(3, "/other"));
+  expect(view.queryByText(/never fetched/)).toBeNull();
+  await view.findByText(/fetched .* ago/);
+});

@@ -238,9 +238,29 @@ test("menu previews preserve names and typeahead, with only active custom artwor
   expect(document.activeElement).toBe(row("Greenbar"));
   expect(thumbnail("Greenbar")).toContain(`foom-theme://bitmap/${greenbar}`);
   expect(thumbnail("Sumi")).toContain(`foom-theme://bitmap/${sumi}`);
-  expect(thumbnail("Graphite")).toBeUndefined();
+  for (const option of screen.getAllByRole("menuitemradio")) {
+    expect(option.querySelectorAll('[aria-hidden="true"] .theme-thumbnail')).toHaveLength(1);
+  }
+  const miniature = (name: string) => row(name).querySelector("svg.theme-thumbnail");
+  expect(miniature("Greenbar")).toBeNull();
+  for (const name of ["Default", "Graphite", "Other"]) {
+    expect(miniature(name)?.getAttribute("viewBox")).toBe("0 0 48 24");
+  }
+  expect(miniature("Graphite")?.querySelector("circle")?.getAttribute("fill")).toBe(
+    interfaceThemes.graphite.colors.accent,
+  );
+  expect(
+    Array.from(row("Default").querySelectorAll("svg g > rect:first-child"), (rect) =>
+      rect.getAttribute("fill"),
+    ),
+  ).toEqual([
+    interfaceThemes["eclipse-light"].colors.bg,
+    interfaceThemes["eclipse-dark"].colors.bg,
+  ]);
   expect(thumbnail("Personal")).toContain(`foom-theme://bitmap/${active}`);
-  expect(thumbnail("Other")).toBeUndefined();
+  expect(miniature("Other")?.querySelector("rect")?.getAttribute("fill")).toBe(
+    interfaceThemes.moonlight.colors.bg,
+  );
   expect(onChange).not.toHaveBeenCalled();
   for (const theme of [interfaceThemes.greenbar, interfaceThemes["eclipse-dark"]]) {
     const { bg, surface, accent, highlight, attention, done, failed } = theme.colors;
@@ -255,6 +275,6 @@ test("menu previews preserve names and typeahead, with only active custom artwor
     );
   }
   view.rerender(picker("user:other"));
-  expect(thumbnail("Personal")).toBeUndefined();
-  expect(thumbnail("Other")).toBeUndefined();
+  expect(miniature("Personal")).toBeTruthy();
+  expect(miniature("Other")).toBeTruthy();
 });

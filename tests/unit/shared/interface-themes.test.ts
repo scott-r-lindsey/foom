@@ -63,21 +63,25 @@ test("theme data includes every CSS color token and preserves the initial Eclips
     expect(values).toEqual(theme.colors);
   }
 });
-test("high contrast exceeds 7:1 for all readable text and 3:1 for boundaries", () => {
-  const c = interfaceThemes["high-contrast"].colors;
-  for (const bg of ["bg", "surface"] as const) {
-    for (const ink of [
-      "ink",
-      "muted",
-      "accent",
-      "attention-ink",
-      "failed-ink",
-      "done-ink",
-    ] as const)
-      expect(contrast(c[ink], c[bg]), `${ink}/${bg}`).toBeGreaterThanOrEqual(7);
-    expect(contrast(c.line, c[bg])).toBeGreaterThanOrEqual(3);
-  }
-});
+test.each(["high-contrast", "clear-margin"] as const)(
+  "%s exceeds 7:1 for all readable text and 3:1 for boundaries",
+  (id) => {
+    const c = interfaceThemes[id].colors;
+    for (const bg of ["bg", "surface"] as const) {
+      for (const ink of [
+        "ink",
+        "muted",
+        "accent",
+        "attention-ink",
+        "failed-ink",
+        "done-ink",
+      ] as const)
+        expect(contrast(c[ink], c[bg]), `${ink}/${bg}`).toBeGreaterThanOrEqual(7);
+      expect(contrast(c.line, c[bg])).toBeGreaterThanOrEqual(3);
+      expect(contrast(c.highlight ?? c.accent, c[bg])).toBeGreaterThanOrEqual(7);
+    }
+  },
+);
 test("rejects incomplete data, extra tokens, CSS injection, wrong status meanings and unreadable colors", () => {
   const theme = interfaceThemes["eclipse-dark"];
   for (const value of [

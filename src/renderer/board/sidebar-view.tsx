@@ -1,3 +1,4 @@
+import { useBoardStructure } from "./board-structure";
 import { useState } from "react";
 import { ThemeArt } from "./theme-art";
 import { ActionError, BackgroundErrorMark } from "../error-presentation";
@@ -42,6 +43,7 @@ export function Sidebar(props: SidebarProps) {
     footerActions,
     pickPreview,
   } = props;
+  const { shell } = useBoardStructure(source);
   const remove = async (wid: string, target: { repository: string; worktree: string }) => {
     // This subscription outlives the panel while a trusted dialog is open.
     const attempt = crypto.randomUUID();
@@ -280,7 +282,7 @@ export function Sidebar(props: SidebarProps) {
                   }}
                 >
                   <AgentBadge mark=">_" />
-                  {source.shellName?.() ?? "Shell"} ~
+                  {shell ?? "Shell"} ~
                 </button>
                 {actions("home", "Home shell", homeActions)}
               </div>

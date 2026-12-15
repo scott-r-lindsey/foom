@@ -177,6 +177,8 @@ beforeEach(() => {
       subscribeView: (view: string, params: object, receive: (value: unknown) => void) => {
         const read = async () => {
           switch (view) {
+            case "config":
+              return mock.configStatus();
             case "settings":
               return mock.setupState();
             case "agents":
@@ -188,6 +190,11 @@ beforeEach(() => {
           }
         };
         const base = { view, params, id: "board", generation: 1, revision: 1 };
+        let revision = 1;
+        if (view === "config")
+          mock.configListener = (data) => {
+            receive({ ...base, revision: ++revision, data });
+          };
         void read().then(
           (data) => {
             receive({ ...base, data });
@@ -196,7 +203,9 @@ beforeEach(() => {
             receive({ ...base, error: "unavailable" });
           },
         );
-        return () => {};
+        return () => {
+          if (view === "config") mock.configListener = undefined;
+        };
       },
       settingsWindow: {
         open: mock.openSettings,

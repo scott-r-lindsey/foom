@@ -51,7 +51,15 @@ export type InterfaceThemeId =
   | "contour"
   | "vectorscope"
   | "bathysphere"
-  | "night-market";
+  | "night-market"
+  | "clear-margin"
+  | "overture"
+  | "herbarium"
+  | "twill"
+  | "lido"
+  | "plinth"
+  | "counterpoise"
+  | "nightjar";
 /** The stored follow ID is shown as Default and follows OS appearance live. */
 export type InterfaceThemeChoice = "follow" | InterfaceThemeId | UserThemeId | InterfaceTheme;
 

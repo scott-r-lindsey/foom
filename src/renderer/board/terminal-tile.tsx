@@ -1,3 +1,6 @@
+import { useBoardStructure } from "./board-structure";
+import { usePushedView } from "../data/view-hooks";
+import type { PreviewNavigation } from "../../shared/previews";
 import { ThemeArt, ThemeArtContext } from "./theme-art";
 import { agentPermissionLabels } from "../../shared/agent-permission-arguments";
 import { DecisionPill } from "./message-board-decisions";
@@ -14,6 +17,7 @@ import { AgentBadge } from "./agent-badge";
 import {
   use,
   useCallback,
+  useMemo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -239,6 +243,7 @@ export function Tile({
   action: (action: TileAction) => void;
 }) {
   const { report, clear } = useBackgroundErrors();
+  const { machines, shell } = useBoardStructure(source);
   const [view] = useState(() => source.createView?.());
   const [error, setError] = useState("");
   const errorOriginRef = useRef<Element | null>(null);
@@ -396,34 +401,27 @@ export function Tile({
     clear,
     report,
   ]);
-  const [navigationState, setNavigationState] = useState({ id: "", back: false, forward: false });
   const previewId = preview?.id;
+  const api = source.previews;
+  const navigationState = usePushedView(
+    api,
+    "preview-navigation",
+    previewId && api?.navigation ? api.navigation.bind(api, previewId) : undefined,
+    useMemo(() => {
+      const onNavigation = api?.onNavigation?.bind(api);
+      if (!onNavigation || !previewId) return;
+      return (receive: (state: PreviewNavigation) => void) =>
+        onNavigation((state) => {
+          if (state.id === previewId) receive(state);
+        });
+    }, [api, previewId]),
+    previewId,
+  );
   const navigation =
-    navigationState.id === previewId ? navigationState : { back: false, forward: false };
-  useEffect(() => {
-    if (!previewId) return;
-    let active = true;
-    const receive = (state: { id: string; back: boolean; forward: boolean }) => {
-      if (active && state.id === previewId) setNavigationState(state);
-    };
-    let updated = false;
-    const off = source.previews?.onNavigation?.((state) => {
-      if (state.id === previewId) {
-        updated = true;
-        receive(state);
-      }
-    });
-    void source.previews
-      ?.navigation?.(previewId)
-      .then((state) => {
-        if (!updated) receive(state);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      off?.();
-    };
-  }, [source, previewId]);
+    navigationState && navigationState.id === previewId
+      ? navigationState
+      : { back: false, forward: false };
+
   const travel = (direction: "back" | "forward") => {
     if (!preview) return;
     void source.previews?.travel?.(preview.id, direction).catch((error: unknown) => {
@@ -591,18 +589,14 @@ export function Tile({
                           : `${row.repository} › ${row.branch}`}
                       </span>
                       {row.placement?.kind === "remote" &&
-                        source
-                          .getMachines?.()
+                        machines
                           .filter(
                             (machine) =>
                               machine.host ===
                               (row.placement?.kind === "remote" ? row.placement.host : undefined),
                           )
                           .map((machine) => <HostChip key={machine.host} machine={machine} icon />)}
-                      <span
-                        className="tile-name"
-                        title={sessionIdentity(row, source.shellName?.())}
-                      >
+                      <span className="tile-name" title={sessionIdentity(row, shell)}>
                         {sessionName(row.probe ? { ...row, probe: false } : row, preferences)}
                       </span>
                       {!row.exited && row.foregroundProgram && (

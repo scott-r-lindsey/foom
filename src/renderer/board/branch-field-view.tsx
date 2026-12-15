@@ -1,3 +1,4 @@
+import { useBoardRead } from "../data/view-hooks";
 import { repositoryKey } from "./sidebar-model";
 import { ActionError, useBackgroundErrors } from "../error-presentation";
 import { errorMessage } from "../../shared/application-errors";
@@ -34,33 +35,21 @@ export function BranchField({
   const caretRef = useRef<number | null>(null);
   const [text, setText] = useState("");
   const [pick, setPick] = useState(0);
-  const [data, setData] = useState<BranchInventory>();
+  const { query } = useBoardRead(source, "branches", { repository }, () =>
+    source.branches(repository),
+  );
+  const data = query.isError ? EMPTY : query.data;
   const [pending, setPending] = useState<string>();
   const [failure, setFailure] = useState<string>();
   useEffect(() => {
-    let active = true;
-    source.branches(repository).then(
-      (next) => {
-        if (active) {
-          setData(next);
-          clear(`branches:${repository}`);
-        }
-      },
-      () => {
-        if (!active) return;
-        // Completions are a convenience: the field still works, and main still validates.
-        setData(EMPTY);
-        report(
-          `branches:${repository}`,
-          "Unable to read branch completions.",
-          repositoryKey(repository),
-        );
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [source, repository, clear, report]);
+    if (query.isSuccess) clear(`branches:${repository}`);
+    if (query.isError)
+      report(
+        `branches:${repository}`,
+        "Unable to read branch completions.",
+        repositoryKey(repository),
+      );
+  }, [query.isSuccess, query.isError, repository, clear, report]);
   useLayoutEffect(() => {
     if (caretRef.current === null) return;
     inputRef.current?.setSelectionRange(caretRef.current, caretRef.current);

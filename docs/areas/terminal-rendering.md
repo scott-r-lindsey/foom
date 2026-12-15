@@ -2,6 +2,20 @@
 
 Decided implementation and security rules for this area. Read the [file map](../map.md) to locate related owners. User-visible rules: [behavior](../behavior/tiles.md).
 
+## ANSI foreground contrast (#1593)
+
+Clear Margin, Overture, Herbarium, Twill, Lido, Plinth, Counterpoise and Nightjar
+set xterm's minimum contrast ratio to 4.5 for normal text, both as companions
+and as explicit terminal choices. The renderer adjusts foregrounds against the
+cell background, including selection. Dim text and decorative glyphs retain
+xterm's exceptions. SGR background fills and OSC palette replies keep their
+original colors. Switching to another palette restores xterm's default of 1.
+
+The xterm 6 DOM renderer checks the regular foreground for inverse text with
+a default background. When that color passes, Foom keeps the checked foreground
+instead of painting the inverse default over a similar ANSI fill. WebGL resolves
+inverse colors itself. Settings also uses readable labels on neutral ANSI swatches.
+
 ## Tile renderer measurement
 
 After `pnpm run build`, run

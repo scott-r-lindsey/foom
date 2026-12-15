@@ -14,6 +14,10 @@ import {
   DecisionsDialog,
   useDecisionCounts,
 } from "../../../../src/renderer/board/message-board-decisions";
+import {
+  ErrorPresentation,
+  BackgroundErrorMark,
+} from "../../../../src/renderer/error-presentation";
 import { ThemeArt, ThemeArtContext } from "../../../../src/renderer/board/theme-art";
 import { artFixture } from "../../../fixtures/theme-art";
 import type {
@@ -308,4 +312,55 @@ it("explains an oversized batch before submission and enables Submit after short
   await waitFor(() => {
     expect(h.answer).toHaveBeenCalledOnce();
   });
+});
+
+it("reports missing counts until a publication recovers them", async () => {
+  const h = subscription();
+  const query = vi
+    .fn<NonNullable<MessageBoardApi["decisions"]>>()
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValue({ counts: { r: 1 }, questions: [] });
+  function Counts() {
+    const { counts } = useDecisionCounts(query, h.subscribe);
+    return (
+      <>
+        <BackgroundErrorMark />
+        {counts["r"]}
+      </>
+    );
+  }
+  const view = render(
+    <ErrorPresentation>
+      <Counts />
+    </ErrorPresentation>,
+  );
+  fireEvent.click(await view.findByRole("button", { name: "Show failure" }));
+  expect(view.getByText("Unable to load decision counts.")).toBeTruthy();
+  h.refresh();
+  await view.findByText("1");
+  expect(view.queryByRole("button", { name: "Show failure" })).toBeNull();
+});
+
+it("blocks stale answers through retry and keeps the remaining draft", async () => {
+  const h = setup();
+  await h.findByText("Preview unavailable");
+  fireEvent.click(h.getByRole("radio", { name: /Yes/ }));
+  fireEvent.click(h.getByText("Next"));
+  fireEvent.change(h.getByLabelText("Other answer"), { target: { value: "Keep this" } });
+  fireEvent.click(h.getByText("Next"));
+  h.decisions.mockRejectedValueOnce(Error("offline"));
+  h.refresh();
+  expect((await h.findByRole("alert")).textContent).toContain("out of date");
+  const submit = h.getByText("Submit 2 answers");
+  expect(submit).toHaveProperty("disabled", true);
+  const retry = Promise.withResolvers<Awaited<ReturnType<typeof h.decisions>>>();
+  h.decisions.mockReturnValueOnce(retry.promise);
+  fireEvent.click(h.getByText("Retry"));
+  expect(submit).toHaveProperty("disabled", true);
+  fireEvent.click(submit);
+  expect(h.answer).not.toHaveBeenCalled();
+  retry.resolve({ counts: { r: 1 }, questions: [{ ...first, status: "withdrawn" }, second] });
+  expect(await h.findByText("Submit 1 answer")).toHaveProperty("disabled", false);
+  expect(h.queryByRole("alert")).toBeNull();
+  expect(h.getByText("Keep this")).toBeTruthy();
 });

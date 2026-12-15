@@ -388,3 +388,26 @@ it("reads structured decisions, answers, and terminal states from their original
   expect(view.getByText(/Checking subject/)).toBeTruthy();
   expect(view.getByText(/· Stale/)).toBeTruthy();
 });
+
+it("cancels a superseded thread cursor walk and keeps the human's draft through refresh", async () => {
+  const h = setup();
+  fireEvent.click(await h.view.findByRole("button", { name: /Nightly release/ }));
+  const box = await h.view.findByLabelText("Reply");
+  fireEvent.change(box, { target: { value: "Still drafting" } });
+  const old = Promise.withResolvers<BoardRead>();
+  const read = vi.mocked(h.api.read);
+  read.mockReturnValueOnce(old.promise).mockResolvedValue({
+    ...detail,
+    posts: detail.posts.map((post) => ({ ...post, text: "Updated " + post.id })),
+  });
+  h.changed();
+  h.changed();
+  await h.view.findByText("Updated post");
+  await act(async () => {
+    old.resolve({ ...detail, next: "stale-cursor" });
+    await old.promise;
+  });
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(h.view.getByText("Updated post")).toBeTruthy();
+  expect(h.view.getByLabelText("Reply")).toHaveProperty("value", "Still drafting");
+});

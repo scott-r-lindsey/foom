@@ -61,11 +61,29 @@ async function expectThemeRejection(scope, entry) {
 }
 
 test("Theme menu paints bundled empty artwork before selection and preserves keyboard focus", async (context) => {
-  const app = await launchApp(context, { fixture: "empty-board" });
+  const capture = process.env.FOOM_SCREENSHOTS === "1";
+  const app = await launchApp(context, {
+    fixture: "empty-board",
+    ...(capture && { args: ["--force-device-scale-factor=2"] }),
+  });
   const page = await openSettingsScreen(await boardPage(app), "appearance");
   const trigger = page.getByRole("button", { name: /^Theme Default/ });
   await trigger.click();
   const menu = page.getByRole("menu", { name: "Theme" });
+  await expect(menu).toBeVisible();
+  const rows = menu.getByRole("menuitemradio");
+  const previews = await rows.evaluateAll((options) =>
+    options.map((row) =>
+      Array.from(row.querySelectorAll(".theme-thumbnail"), (node) => {
+        const { x, width, height } = node.getBoundingClientRect();
+        return { x, width, height };
+      }),
+    ),
+  );
+  const x = previews[0][0].x;
+  for (const preview of previews) {
+    assert.deepEqual(preview, [{ x, width: 48, height: 24 }]);
+  }
   const { builtinThemePackages } = require("../../build/shared/builtin-theme-packages.js");
   const sharp = require("sharp");
   const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -87,11 +105,41 @@ test("Theme menu paints bundled empty artwork before selection and preserves key
       return [...new Uint8Array(await response.arrayBuffer())];
     }, url);
     assert.equal(hash(Buffer.from(delivered)), expected, theme.name);
+    if (id === "counterpoise") {
+      // The hanging mobile must keep a visible rod through every row of
+      // the center square, even after the menu downsamples the preview.
+      const alpha = await sharp(Buffer.from(delivered))
+        .resize(24, 24)
+        .extractChannel("alpha")
+        .raw()
+        .toBuffer();
+      for (let row = 0; row < 24; row++) {
+        assert.ok(
+          alpha.subarray(24 * row, 24 * (row + 1)).some((a) => a >= 128),
+          `Missing support at row ${row}`,
+        );
+      }
+    }
   }
   await page.keyboard.type("gre");
   await expect(menu.getByRole("menuitemradio", { name: "Greenbar" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
+
+  if (capture) {
+    await sizeTileBoard(app, page, 1600, 1000);
+    await expect
+      .poll(() => page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]))
+      .toEqual([1600, 1000, 2]);
+    for (const mode of ["Light", "Dark"]) {
+      await chooseTheme(page, `Eclipse ${mode}`);
+      await page.getByRole("button", { name: `Theme Eclipse ${mode}` }).click();
+      await expect(menu).toBeVisible();
+      await page.mouse.move(0, 0);
+      await page.screenshot({ path: evidencePath(`1587/${mode}.png`), animations: "disabled" });
+      await page.keyboard.press("Escape");
+    }
+  }
 });
 
 test("appearance switches light and dark, and zoom shortcuts resize the interface", async (context) => {
@@ -285,6 +333,15 @@ async function checkInterfaceThemes(context, choices, checkSystemDefault) {
       vectorscope: "#80bfff",
       bathysphere: "#3ddcf5",
       "night-market": "#3ef0ff",
+
+      "clear-margin": "#003d68",
+      overture: "#a4d7ff",
+      herbarium: "#245478",
+      twill: "#83d4fa",
+      lido: "#005d86",
+      plinth: "#bddaff",
+      counterpoise: "#215985",
+      nightjar: "#85dfff",
     }[id];
     const colors = await settings.evaluate(() => {
       const root = getComputedStyle(document.documentElement);
@@ -377,6 +434,24 @@ for (const { label, choices, checkSystemDefault } of [
       ["vectorscope", "Vectorscope", "dark", "#060908"],
       ["bathysphere", "Bathysphere", "dark", "#03161a"],
       ["night-market", "Night Market", "dark", "#0b0714"],
+    ],
+  },
+  {
+    label: "Clear Margin, Overture, Herbarium and Twill",
+    choices: [
+      ["clear-margin", "Clear Margin", "light", "#ffffff"],
+      ["overture", "Overture", "dark", "#110c14"],
+      ["herbarium", "Herbarium", "light", "#f8f9f1"],
+      ["twill", "Twill", "dark", "#0a1223"],
+    ],
+  },
+  {
+    label: "Lido, Plinth, Counterpoise and Nightjar",
+    choices: [
+      ["lido", "Lido", "light", "#effbfc"],
+      ["plinth", "Plinth", "dark", "#131513"],
+      ["counterpoise", "Counterpoise", "light", "#faf7f6"],
+      ["nightjar", "Nightjar", "dark", "#120d23"],
     ],
   },
 ]) {
@@ -1707,6 +1782,14 @@ test("first-run rail shares the Theme menu and saves its live selection", async 
       "Vectorscope",
       "Bathysphere",
       "Night Market",
+      "Clear Margin",
+      "Overture",
+      "Herbarium",
+      "Twill",
+      "Lido",
+      "Plinth",
+      "Counterpoise",
+      "Nightjar",
     ]);
     await expect(page.getByRole("button", { name: "config agent", exact: true })).toHaveCount(0);
     await page.screenshot({ path: evidencePath(`screenshots-878/first-run-${mode}.png`) });
@@ -3028,9 +3111,116 @@ async function assertNightMarketTubeAtMinimumWidth(tile) {
   }
 }
 
-test("built-in theme packages paint the fixture board and drive terminal Default", {
-  timeout: deadline(55000),
+const wp4 = new Map([
+  ["clear-margin", 2],
+  ["overture", 3],
+  ["herbarium", 3],
+  ["twill", 2],
+  ["lido", 3],
+  ["plinth", 3],
+  ["counterpoise", 3],
+  ["nightjar", 3],
+]);
+test("WP4 ANSI glyphs stay readable on default, selected and inverse cells without changing SGR backgrounds", {
+  timeout: deadline(45000),
 }, async (context) => {
+  const { contrast } = require("../../build/shared/theme-colors.js");
+  const { ansiNames, terminalThemes } = require("../../build/shared/terminal-themes.js");
+  const app = await launchApp(context, { fixture: "empty-board" });
+  const page = await boardPage(app);
+  const samples = ansiNames.map((_, i) => ({
+    sgr: i < 8 ? 30 + i : 90 + i - 8,
+    fill: "background",
+  }));
+  for (const [code, fill] of [
+    [30, "black"],
+    [37, "white"],
+    [90, "brightBlack"],
+    [97, "brightWhite"],
+  ]) {
+    samples.push(
+      { sgr: code + 10, fill },
+      { sgr: `7;${code}`, fill },
+      { sgr: `7;${code + 10}`, fill: "foreground" },
+    );
+  }
+  samples.push({ sgr: 7, fill: "foreground" });
+  const prompt = samples
+    .map(({ sgr }, i) => `\x1b[${sgr}m${String.fromCharCode(65 + i)}\x1b[0m`)
+    .join("");
+  await useThemeFixturePrompt(app, `  ${prompt}  fixture>`);
+  const shell = await page.evaluate(() => window.desktop.sidebarCommand({ kind: "home-shell" }));
+  assert.ok(shell?.terminalId);
+  await page.locator(`.board-row[data-drag-session="${shell.terminalId}"]`).click();
+  const terminal = page.locator(".terminal-tile[data-empty=false]");
+  const row = terminal.locator(".xterm-rows > div").filter({ hasText: "fixture>" });
+  await expect(row).toBeVisible();
+  const readCells = () =>
+    row.evaluate((line) => {
+      const hex = (color) =>
+        "#" +
+        color
+          .match(/\d+/g)
+          .slice(0, 3)
+          .map((n) => Number(n).toString(16).padStart(2, "0"))
+          .join("");
+      return Array.from(line.children).flatMap((span) => {
+        const style = getComputedStyle(span);
+        const bg = style.backgroundColor;
+        return [...span.textContent].map(() => ({
+          fg: hex(style.color),
+          bg: bg === "rgba(0, 0, 0, 0)" ? null : hex(bg),
+        }));
+      });
+    });
+  for (const id of wp4.keys()) {
+    const palette = terminalThemes[id];
+    await evaluateSettings(
+      page,
+      (terminalTheme) => window.desktop.saveSetup({ terminalTheme }),
+      id,
+    );
+    await expect(terminal).toHaveCSS("--terminal-background", palette.background);
+    // Wait for the terminal row repaint as well as the surrounding tile.
+    await expect
+      .poll(async () => (await readCells())[2 + ansiNames.length]?.bg)
+      .toBe(palette.black);
+    const checkCells = async (selected) => {
+      const cells = (await readCells()).slice(2, 2 + samples.length);
+      assert.equal(cells.length, samples.length);
+      for (const [i, { sgr, fill }] of samples.entries()) {
+        const { fg, bg } = cells[i];
+        const label = `${id} SGR ${sgr} selected=${selected}`;
+        const expectedBg = selected ? palette.selectionBackground : palette[fill];
+        assert.equal(bg ?? palette.background, expectedBg, label);
+        assert.ok(contrast(fg, expectedBg) >= 4.5, `${label}: ${fg} on ${expectedBg}`);
+      }
+    };
+    await checkCells(false);
+    const rect = await row.boundingBox();
+    assert.ok(rect);
+    const y = rect.y + rect.height / 2;
+    await page.mouse.move(rect.x + 1, y);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + rect.width - 3, y, { steps: 3 });
+    await page.mouse.up();
+    await expect.poll(async () => (await readCells())[2]?.bg).toBe(palette.selectionBackground);
+    await checkCells(true);
+    await page.mouse.click(rect.x + 1, y);
+    await expect.poll(async () => (await readCells())[2]?.bg).toBeNull();
+  }
+});
+
+for (const batch of ["built-in", "WP4"]) {
+  test(
+    `${batch} theme packages paint the fixture board and drive terminal Default`,
+    {
+      timeout: deadline(55000),
+    },
+    (context) => checkThemeBoard(context, batch),
+  );
+}
+async function checkThemeBoard(context, batch) {
   const app = await launchApp(context, {
     fixture: "empty-board",
     args: ["--force-device-scale-factor=2"],
@@ -3272,12 +3462,13 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         ),
       );
   for (const [id, theme] of Object.entries(interfaceThemes)) {
+    if (wp4.has(id) !== (batch === "WP4")) continue;
     await save({ interfaceTheme: id });
     await expect(page.locator("html")).toHaveCSS("--bg", theme.colors.bg);
     if (theme.terminalPalette) {
       await expect(page.locator("html")).toHaveAttribute(
         "data-theme-bitmaps",
-        "empty sidebar tile-header",
+        id === "clear-margin" ? "empty" : "empty sidebar tile-header",
       );
       const slots = await page.evaluate(async () => {
         const { themes } = await window.desktop.setupState();
@@ -3286,7 +3477,11 @@ test("built-in theme packages paint the fixture board and drive terminal Default
       const images = Object.values(slots)
         .flat()
         .map(({ id }) => id);
-      assert.ok(images.length >= 3);
+      assert.ok(images.length >= (id === "clear-margin" ? 2 : 3));
+      if (wp4.has(id)) {
+        assert.equal(slots.empty.length, wp4.get(id));
+        assert.equal(new Set(images).size, images.length);
+      }
       if (wp3.has(id)) assert.equal(slots.empty.length, wp3.get(id));
       await expect
         .poll(() =>
@@ -3309,7 +3504,7 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         .toEqual(images.map(() => true));
       await verifyPalette(theme.terminalPalette);
     }
-    if (id === "contour" || wp3.has(id)) {
+    if (id === "contour" || wp3.has(id) || wp4.has(id)) {
       const artwork = await emptyArtwork();
       assert.equal(artwork.length, 2);
       assert.ok(artwork.every((image) => image.includes("foom-theme://bitmap/")));
@@ -3331,7 +3526,13 @@ test("built-in theme packages paint the fixture board and drive terminal Default
         );
         await assertGreenbarMargins(page.locator(".sidebar-bitmap"), 384, false);
       }
-      const evidenceFolder = wp3.has(id) ? "theme-wp3" : wp2.has(id) ? "theme-wp2" : "theme-wp0";
+      const evidenceFolder = wp4.has(id)
+        ? "theme-wp4"
+        : wp3.has(id)
+          ? "theme-wp3"
+          : wp2.has(id)
+            ? "theme-wp2"
+            : "theme-wp0";
       await page.screenshot({
         path: evidencePath(`${evidenceFolder}/${id}.png`),
         animations: "disabled",
@@ -3365,8 +3566,14 @@ test("built-in theme packages paint the fixture board and drive terminal Default
           animations: "disabled",
         });
       }
-      if (wp2.has(id) || wp3.has(id)) {
+      if (wp2.has(id) || wp3.has(id) || wp4.has(id)) {
         const appearance = await openSettingsScreen(page, "appearance");
+        if (wp4.has(id)) {
+          await sizeTileBoard(app, appearance, 1600, 1000);
+          await expect
+            .poll(() => appearance.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]))
+            .toEqual([1600, 1000, 2]);
+        }
         await expect(
           appearance.getByRole("heading", { name: `${theme.name} preview` }),
         ).toBeVisible();
@@ -3374,6 +3581,20 @@ test("built-in theme packages paint the fixture board and drive terminal Default
           path: evidencePath(`${evidenceFolder}/${id}-appearance.png`),
           animations: "disabled",
         });
+        if (wp4.has(id)) {
+          await appearance
+            .getByRole("button", { name: `Theme ${theme.name}`, exact: true })
+            .click();
+          const current = appearance.getByRole("menuitemradio", { name: theme.name, exact: true });
+          await expect(current).toBeFocused();
+          await current.scrollIntoViewIfNeeded();
+          await appearance.mouse.move(0, 0);
+          await appearance.screenshot({
+            path: evidencePath(`${evidenceFolder}/${id}-menu.png`),
+            animations: "disabled",
+          });
+          await appearance.keyboard.press("Escape");
+        }
         await closeSettingsScreen(appearance);
       }
     }
@@ -3381,7 +3602,7 @@ test("built-in theme packages paint the fixture board and drive terminal Default
   }
   const settings = await openSettingsScreen(page, "terminal");
   await settings.getByRole("button", { name: /^Colors / }).click();
-  for (const id of [...wp2, ...wp3.keys()]) {
+  for (const id of batch === "WP4" ? wp4.keys() : [...wp2, ...wp3.keys()]) {
     await expect(
       settings.getByRole("menuitemradio", {
         name: `${interfaceThemes[id].name} Terminal`,
@@ -3401,4 +3622,4 @@ test("built-in theme packages paint the fixture board and drive terminal Default
     terminal.getByRole("button", { name: "Colors Default · Risograph Terminal" }),
   ).toBeVisible();
   await verifyPalette("risograph");
-});
+}

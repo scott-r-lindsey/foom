@@ -1008,9 +1008,18 @@ test("closing with an exited terminal quits without confirmation", {
   );
 });
 
-test("trusted quit dialog isolates answers, passes axe in every theme and survives a board crash", {
-  timeout: deadline(45000),
-}, async (context) => {
+// Keep registration independent of build output. Interleave the catalog so each
+// batch exercises a mix of plain and artwork themes in one reused dialog.
+const quitThemeBatches = 4;
+for (let batch = 0; batch < quitThemeBatches; batch++) {
+  test(
+    `trusted quit dialog isolates answers and passes axe for theme batch ${batch + 1} of ${quitThemeBatches}`,
+    { timeout: deadline(45000) },
+    (context) => checkQuitThemes(context, batch),
+  );
+}
+
+async function checkQuitThemes(context, batch) {
   const app = await launchApp(context, { fixture: "running-shell" });
   const board = await boardPage(app);
   const dialog = await confirmationPage(app);
@@ -1018,27 +1027,23 @@ test("trusted quit dialog isolates answers, passes axe in every theme and surviv
     BrowserWindow.getAllWindows().map((window) => window.webContents.getOSProcessId()),
   );
   assert.equal(new Set(processes).size, 2, "Confirmation must use a separate renderer process");
-  for (const colorMode of [
-    "eclipse-light",
-    "eclipse-dark",
-    "high-contrast",
-    "deep-field",
-    "moonlight",
-    "graphite",
-    "midnight-indigo",
-    "machinist",
-    "risograph",
-    "sumi",
-    "greenbar",
-    "contour",
-    "vectorscope",
-    "bathysphere",
-    "night-market",
-  ]) {
+  const { interfaceThemes } = require("../../build/shared/interface-themes.js");
+  const themes = Object.entries(interfaceThemes).filter(
+    (_, index) => index % quitThemeBatches === batch,
+  );
+  const timings = {};
+  for (const [colorMode, theme] of themes) {
+    const started = performance.now();
     await evaluateSettings(
       board,
       (interfaceTheme) => window.desktop.saveSetup({ interfaceTheme }),
       colorMode,
+    );
+    // Artwork decoding keeps the previous theme active after saveSetup resolves.
+    // A late theme refresh would replace the long-location fixture with the real inventory.
+    await board.waitForFunction(
+      (bg) => document.documentElement.style.getPropertyValue("--bg") === bg,
+      theme.colors.bg,
     );
     await app.evaluate(({ app }) => app.quit());
     await expect(dialog.getByRole("alertdialog")).toBeVisible();
@@ -1134,6 +1139,7 @@ test("trusted quit dialog isolates answers, passes axe in every theme and surviv
       };
     });
     const layoutRequest = await dialog.evaluate(() => window.dialogLayoutRequest);
+    assert.equal(layoutRequest.theme.name, theme.name);
     await app.evaluate(({ BrowserWindow }, request) => {
       BrowserWindow.getAllWindows()
         .find((window) => window.webContents.getURL() === "app://confirmation/confirmation.html")
@@ -1141,18 +1147,20 @@ test("trusted quit dialog isolates answers, passes axe in every theme and surviv
     }, layoutRequest);
     await expect(dialog.locator(".sub").first()).toHaveText("x".repeat(60));
     assert.equal(
-      await dialog.locator(".why").evaluateAll((labels) =>
-        labels.every((label) => {
-          const style = getComputedStyle(label);
-          return (
-            style.whiteSpace === "nowrap" &&
-            label.scrollWidth <= label.clientWidth &&
-            label.getBoundingClientRect().height <= 19
-          );
-        }),
+      await dialog.locator(".why").evaluateAll(
+        (labels) =>
+          labels.length === 2 &&
+          labels.every((label) => {
+            const style = getComputedStyle(label);
+            return (
+              style.whiteSpace === "nowrap" &&
+              label.scrollWidth <= label.clientWidth &&
+              label.getBoundingClientRect().height <= 19
+            );
+          }),
       ),
       true,
-      "State labels remain on one line beside long locations",
+      `State labels remain on one line beside long locations in ${theme.name}`,
     );
     const { AxeBuilder } = require("@axe-core/playwright");
     const scan = await new AxeBuilder({ page: dialog }).setLegacyMode().analyze();
@@ -1171,7 +1179,23 @@ test("trusted quit dialog isolates answers, passes axe in every theme and surviv
       if (!parent.isEnabled()) throw Error("Parent must be enabled after cancellation");
       parent.setBounds(bounds);
     }, bounds);
+    timings[colorMode] = Math.round(performance.now() - started);
   }
+  context.diagnostic(`Quit dialog theme timings (ms) ${JSON.stringify(timings)}`);
+}
+
+test("trusted quit dialog survives a board crash after cancellation", {
+  timeout: deadline(45000),
+}, async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const board = await boardPage(app);
+  const dialog = await confirmationPage(app);
+  await app.evaluate(({ app }) => app.quit());
+  await expect(dialog.getByRole("alertdialog")).toBeVisible();
+  await assertConfirmationFocus(app, dialog, dialog.getByRole("button", { name: "Cancel" }));
+  await dialog.keyboard.press("Escape");
+  await expect(dialog.getByRole("alertdialog")).toHaveCount(0);
+  await expect(board.locator(".board-confirmation-scrim")).toHaveCount(0);
   const boardPid = await app.evaluate(({ BrowserWindow }) => {
     const contents = BrowserWindow.getAllWindows().find(
       (window) => window.webContents.getURL() === "app://bundle/index.html",

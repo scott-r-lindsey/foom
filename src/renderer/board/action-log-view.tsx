@@ -1,6 +1,7 @@
 import { ActionError, useBackgroundErrors } from "../error-presentation";
 import { useEffect, useRef, useState } from "react";
-import type { ActionLogApi, ActionLogPage } from "../../shared/action-log";
+import { useActionLogView } from "../data/view-hooks";
+import type { ActionLogApi } from "../../shared/action-log";
 
 export function ActionLog({
   api,
@@ -16,53 +17,35 @@ export function ActionLog({
   const [action, setAction] = useState("");
   const [status, setStatus] = useState("");
   const [offset, setOffset] = useState(0);
-  const [revision, setRevision] = useState(0);
-  const [page, setPage] = useState<ActionLogPage>({ entries: [], total: 0 });
+  const {
+    query,
+    refresh,
+    clear: clearHistory,
+  } = useActionLogView(api, subscribe, {
+    search,
+    action,
+    status,
+    offset,
+  });
+  const page = query.data ?? { entries: [], total: 0 };
+  const loading = query.isFetching;
   const [error, setError] = useState("");
-  const [loadedKey, setLoadedKey] = useState("");
-  const queryKey = JSON.stringify([search, action, status, offset, revision]);
-  const loading = loadedKey !== queryKey;
   const [clearing, setClearing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
-  useEffect(
-    () =>
-      subscribe(() => {
-        setRevision((value) => value + 1);
-      }),
-    [subscribe],
-  );
   useEffect(() => {
-    let active = true;
-    void api
-      .read({ search, action, status, offset })
-      .then((next) => {
-        if (active) {
-          setPage(next);
-          setLoadedKey(queryKey);
-          clearFailure("action-log-read");
-        }
-      })
-      .catch(() => {
-        if (active) {
-          report("action-log-read", "Unable to read the action log.");
-          setLoadedKey(queryKey);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [api, search, action, status, offset, revision, queryKey, report, clearFailure]);
+    if (query.isError) report("action-log-read", "Unable to read the action log.");
+    else if (query.isSuccess) clearFailure("action-log-read");
+  }, [query.isError, query.isSuccess, report, clearFailure]);
   const clear = async () => {
     setClearing(true);
     try {
-      await api.clear();
+      await clearHistory();
       setConfirmClear(false);
       setOffset(0);
-      setRevision((value) => value + 1);
     } catch {
       setError("Unable to clear the action log.");
     } finally {
@@ -166,12 +149,7 @@ export function ActionLog({
             ))}
           </select>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setRevision((value) => value + 1);
-          }}
-        >
+        <button type="button" onClick={refresh}>
           Refresh
         </button>
         <button
@@ -271,7 +249,7 @@ export function ActionLog({
           </tbody>
         </table>
       </div>
-      {!loading && !page.entries.length && <p>No matching actions.</p>}
+      {!loading && query.isSuccess && !page.entries.length && <p>No matching actions.</p>}
       <nav aria-label="Action log pages">
         <button
           type="button"
