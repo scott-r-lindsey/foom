@@ -571,6 +571,12 @@ only granted `whoami`, `manual` and `sessions` reads. Session metadata does
 not refresh hosts. Even `session_state` stays disabled because it can mark a
 child as read. All effects and operation recovery are disabled.
 
+MCP `tools/call` returns tool refusals and invalid tool arguments as HTTP
+200 JSON-RPC results with `isError: true`, including role guidance or valid
+manual section IDs when applicable. Malformed protocol envelopes and
+authentication failures remain transport errors. Control keeps HTTP 400
+for invalid requests and 403 for forbidden methods.
+
 ### Unresolved decision about effect recovery
 
 A host grant survives main loss. If an effect succeeds and the reply is

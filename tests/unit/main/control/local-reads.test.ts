@@ -1,9 +1,18 @@
+import { ControlError } from "../../../../src/shared/control-validation";
+import { ManualSectionError } from "../../../../src/main/control/manual";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { test, expect, vi } from "vitest";
 import { ControlService } from "../../../../src/main/control/service";
 import { Operations } from "../../../../src/main/control/operations";
 import type { LocalRead } from "../../../../src/shared/terminal-host-local-policy";
+
+function failure(text: unknown) {
+  return {
+    status: 200,
+    body: { jsonrpc: "2.0", id: "r", result: { content: [{ type: "text", text }], isError: true } },
+  };
+}
 
 function fixture() {
   const launch = { epoch: randomUUID(), id: "one", generation: randomUUID() };
@@ -73,14 +82,16 @@ test("validates protocol fields and tool arguments without invoking actions or m
     "board_read",
     "future",
   ]) {
-    expect(rpc("tools/call", { name: method }).status).toBe(403);
+    expect(rpc("tools/call", { name: method })).toEqual(failure("forbidden"));
     expect(read({ ...request, input: { ...request.input, method } }).status).toBe(403);
   }
   expect(call).not.toHaveBeenCalled();
   expect(dispatch).not.toHaveBeenCalled();
-  expect(rpc("tools/call", { name: "whoami", arguments: { role: "orchestrator" } }).status).toBe(
-    400,
+  expect(rpc("tools/call", { name: "whoami", arguments: { role: "orchestrator" } })).toEqual(
+    failure("invalid_request"),
   );
+  expect(rpc("tools/call", { name: "whoami", arguments: null }).status).toBe(400);
+  expect(rpc("tools/call", {}).status).toBe(400);
   expect(rpc("tools/call", { name: "whoami", task: {} }).status).toBe(400);
   expect(
     rpc("tools/call", { name: "sessions", arguments: { limit: 1 }, extension: 1 }),
@@ -103,4 +114,34 @@ test("validates protocol fields and tool arguments without invoking actions or m
     return {};
   });
   expect(read(request).status).toBe(503);
+});
+
+test("MCP tool errors preserve role guidance and manual ids while authentication stays a transport failure", () => {
+  const { service, rpc } = fixture();
+  service.setRole("one", "agent");
+  expect(rpc("tools/call", { name: "operation_status" })).toEqual(
+    failure(expect.stringContaining("call whoami to check")),
+  );
+  const dispatch = vi.spyOn(service, "dispatch");
+  dispatch.mockImplementationOnce(() => {
+    throw new ManualSectionError(["intro", "usage"]);
+  });
+  expect(rpc("tools/call", { name: "manual", arguments: { section: "bad" } })).toEqual(
+    failure("invalid_request: valid section ids: intro, usage"),
+  );
+  dispatch.mockImplementationOnce(() => {
+    throw new ControlError("unavailable");
+  });
+  const unavailable = rpc("tools/call", { name: "sessions" });
+  expect(unavailable).toMatchObject(failure("unavailable: service-unavailable."));
+  expect(unavailable.body).toMatchObject({
+    result: { structuredContent: { error: "unavailable", reason: "service-unavailable" } },
+  });
+  dispatch.mockImplementationOnce(() => {
+    throw new ControlError("unauthorized");
+  });
+  expect(rpc("tools/call", { name: "sessions" })).toEqual({
+    status: 503,
+    body: { error: "unavailable" },
+  });
 });

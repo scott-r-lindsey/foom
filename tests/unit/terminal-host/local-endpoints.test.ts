@@ -183,7 +183,13 @@ describe.skipIf(process.platform === "win32")("host-owned invocation endpoints",
         "board_read",
         "unknown",
       ]) {
-        expect((await tool(method)).status).toBe(403);
+        const refused = await tool(method);
+        expect(refused.status).toBe(200);
+        expect(await refused.json()).toEqual({
+          jsonrpc: "2.0",
+          id: list.id,
+          result: { isError: true, content: [{ type: "text", text: "forbidden" }] },
+        });
         expect(
           (await send("/control/v1", { version: 1, instanceId: launch.epoch, method, params: {} }))
             .status,

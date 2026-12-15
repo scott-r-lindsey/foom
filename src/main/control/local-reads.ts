@@ -1,3 +1,4 @@
+import { mcpToolFailure } from "./mcp";
 import type { LocalRead, LocalReader } from "../../shared/terminal-host-local-policy";
 import { ControlError, exact, object } from "../../shared/control-validation";
 import { mcpTools } from "../../shared/control-tools";
@@ -15,6 +16,7 @@ function invalid(): never {
 function mcp(
   input: LocalRead["input"],
   allowed: string[],
+  lacksRole: (name: string) => boolean,
   read: (name: unknown, args: unknown) => unknown,
 ): ReturnType<LocalReader> {
   const { id, method } = input;
@@ -63,12 +65,15 @@ function mcp(
     return result({ tools });
   }
   if (method === "tools/call") {
-    if (params["task"] !== undefined) invalid();
-    const args = params["arguments"];
-    return {
-      status: 200,
-      body: mcpToolResponse(id, read(params["name"], args === undefined ? {} : args)),
-    };
+    const name = params["name"];
+    if (typeof name !== "string" || params["task"] !== undefined) invalid();
+    const args = params["arguments"] === undefined ? {} : object(params["arguments"]);
+    try {
+      return { status: 200, body: mcpToolResponse(id, read(name, args)) };
+    } catch (error) {
+      if (!(error instanceof ControlError) || error.code === "unauthorized") throw error;
+      return result(mcpToolFailure(error, error.code === "forbidden" && lacksRole(name)));
+    }
   }
   return {
     status: 200,
@@ -87,9 +92,8 @@ export function localReads(
       release = service.reserve(actor);
       // session_state marks children read. The asynchronous call path
       // refreshes host inventories and can dispatch mutations.
-      const allowed = service
-        .capabilities(actor)
-        .filter((name) => ["whoami", "manual", "sessions"].includes(name));
+      const granted = service.capabilities(actor);
+      const allowed = granted.filter((name) => ["whoami", "manual", "sessions"].includes(name));
       function read(method: unknown, params: unknown) {
         if (typeof method !== "string" || !allowed.includes(method))
           throw new ControlError("forbidden");
@@ -114,7 +118,12 @@ export function localReads(
       const response =
         adapter === "control"
           ? { status: 200 as const, body: { result: read(input["method"], input["params"]) } }
-          : mcp(input, allowed, read);
+          : mcp(
+              input,
+              allowed,
+              (name) => !granted.includes(name) && service.listed(actor).includes(name),
+              read,
+            );
       service.assertActive(actor);
       return response;
     } catch (error) {

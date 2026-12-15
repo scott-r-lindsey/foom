@@ -41,6 +41,29 @@ function requireField(valid: boolean, field: (typeof MCP_ERROR_FIELDS)[number]):
 const REFUSED =
   "forbidden: you are not this repository's Foom orchestrator. Only the human can grant that role; call whoami to check.";
 
+export function mcpToolFailure(error: ControlError, refused: boolean, noCommits = false) {
+  const body = controlErrorBody(
+    !noCommits && error.code === "no-commits" ? new ControlError("not_found") : error,
+  );
+  return {
+    ...(body.reason || (isLaunchRefusal(body.error) && !isDetailedLaunchRefusal(body.error))
+      ? { structuredContent: body }
+      : {}),
+    content: [
+      {
+        type: "text",
+        text:
+          error instanceof ManualSectionError
+            ? `invalid_request: valid section ids: ${error.validIds.join(", ")}`
+            : refused
+              ? REFUSED
+              : formatControlError(body),
+      },
+    ],
+    isError: true,
+  };
+}
+
 /**
  * Protocol state is bound to the grant generation, never a replacement grant. It survives
  * the human changing that grant's role.
@@ -204,26 +227,7 @@ export class ControlMcp {
           error.code === "forbidden" &&
           available.some((tool) => tool.name === name) &&
           !this.service.capabilities(actor).some((granted) => granted === name);
-        const body = controlErrorBody(
-          !noCommits && error.code === "no-commits" ? new ControlError("not_found") : error,
-        );
-        return result({
-          ...(body.reason || (isLaunchRefusal(body.error) && !isDetailedLaunchRefusal(body.error))
-            ? { structuredContent: body }
-            : {}),
-          content: [
-            {
-              type: "text",
-              text:
-                error instanceof ManualSectionError
-                  ? `invalid_request: valid section ids: ${error.validIds.join(", ")}`
-                  : refused
-                    ? REFUSED
-                    : formatControlError(body),
-            },
-          ],
-          isError: true,
-        });
+        return result(mcpToolFailure(error, refused, noCommits));
       }
     }
     return {

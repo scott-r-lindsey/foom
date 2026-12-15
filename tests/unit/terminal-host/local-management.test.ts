@@ -325,14 +325,49 @@ describe.skipIf(process.platform === "win32")("detached management", () => {
     }
     expect(reader).not.toHaveBeenCalled();
   });
-  test("discards cancelled reads and refuses malformed replies and overload without replay", async () => {
+  async function readLease() {
     vi.spyOn(host, "supportsReads", "get").mockReturnValue(true);
     const connect = vi.spyOn(host, "connect");
     const peer = await raw(3);
     const policy = connect.mock.calls.at(-1)?.[0].policy;
     if (!policy) throw new Error("Missing lease");
-    const controller = new AbortController();
+    const socket = Array.from(peers).at(-1);
+    if (!socket) throw new Error("Missing host socket");
     const launch = { id: "one", generation: randomUUID(), epoch: host.epoch };
+    return { policy, peer, socket, launch };
+  }
+  test("destroys a silent read lease at ten seconds and rejects the outstanding read", async () => {
+    const { policy, peer, socket, launch } = await readLease();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const closed = once(peer, "close");
+    const rejected = expect(
+      policy({ launch, adapter: "control", input: {}, signal: new AbortController().signal }),
+    ).rejects.toThrow("Unavailable");
+    await once(peer, "data");
+    vi.advanceTimersByTime(9999);
+    expect(socket.destroyed).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(socket.destroyed).toBe(true);
+    await Promise.all([closed, rejected]);
+  });
+  test("rejects oversized outgoing reads before writing or consuming a sequence", async () => {
+    const { policy, peer, socket, launch } = await readLease();
+    const write = vi.spyOn(socket, "write");
+    const call = (input: Record<string, unknown>) =>
+      policy({ launch, adapter: "control", input, signal: new AbortController().signal });
+    await expect(call({ text: "x".repeat(264 * 1024 + 1) })).rejects.toThrow("Unavailable");
+    expect(write).not.toHaveBeenCalled();
+    const pending = call({});
+    expect((await once(peer, "data"))[0]).toEqual(
+      Buffer.from(JSON.stringify([-1, launch.id, launch.generation, "control", {}]) + "\n"),
+    );
+    peer.write("[-1,200,{}]\n");
+    await expect(pending).resolves.toEqual({ status: 200, body: {} });
+    peer.destroy();
+  });
+  test("discards cancelled reads and refuses malformed replies and overload without replay", async () => {
+    const { policy, peer, launch } = await readLease();
+    const controller = new AbortController();
     const call = () => policy({ launch, adapter: "control", input: {}, signal: controller.signal });
     const first = call();
     await once(peer, "data");
