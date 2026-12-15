@@ -351,3 +351,9 @@ an older or newer host protocol from a connection failure. Neither failure
 stops the running host. A crashed fixture can restart with a fresh epoch
 after the app verifies that its endpoint is stale.
 Opening a board alone never enrolls a new profile. There is no Keep running option in the app yet.
+
+The [phase B endpoint fixture](../contracts/local-sessions.md#invocation-endpoints-862-phase-b-slice-1)
+keeps a launch's hooks available across app loss. Calls requiring Foom policy
+fail while disconnected and never run on reconnect. Desktop agent tiles still
+use the utility process. The persistent shell preference does not enable agent
+recovery or unattended orchestration.

@@ -525,18 +525,16 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 15%, transparent);
 }
 .theme-menu-preview .theme-thumbnail {
+  flex: none;
   width: 48px;
   height: 24px;
+  border-radius: 2px;
+  background-position: center;
   background-size: cover;
   margin-right: 6px;
 }
-@media (max-width: 340px) {
-  .theme-menu-preview .theme-thumbnail {
-    display: none;
-  }
-}
 @media (max-width: 260px) {
-  .theme-menu-preview {
+  .theme-menu-preview > span:not(.theme-thumbnail) {
     display: none;
   }
 }
