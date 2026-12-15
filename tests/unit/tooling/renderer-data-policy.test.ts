@@ -61,6 +61,7 @@ remember<Record<"current", DataViews["settings"]>>(); // expect useState holds m
 type Stored = Record<"current", DataViews["settings"]>;
 remember<Stored>(); // expect useState holds main data
 remember<{fonts: DataViews["fonts"]}>(); // expect useState holds main data
+remember<DataViews["fonts"][number]>("monospace");
 remember<Record<"current", string>>();
 remember<{fonts: readonly string[]; load: () => DataViews["fonts"]}>();
 remember(() => initial); // expect useState holds main data
@@ -222,15 +223,28 @@ function snapshot(type: ts.Type, seen = new Set<ts.Type>()): boolean {
   });
 }
 
+function isPrimitive(type: ts.Type): boolean {
+  if (type.isUnion()) return type.types.every(isPrimitive);
+  const flags =
+    ts.TypeFlags.StringLike |
+    ts.TypeFlags.NumberLike |
+    ts.TypeFlags.BooleanLike |
+    ts.TypeFlags.BigIntLike |
+    ts.TypeFlags.ESSymbolLike |
+    ts.TypeFlags.Null |
+    ts.TypeFlags.Undefined;
+  return !!(type.flags & flags);
+}
+
 // Projections like fonts resolve to ordinary string arrays. Preserve the
 // explicit indexed access even inside containers, skipping callback signatures.
 function hasProjection(node: ts.Node): boolean {
   if (ts.isFunctionLike(node)) return false;
-  if (
-    ts.isIndexedAccessTypeNode(node) &&
-    checker.getTypeAtLocation(node.objectType).getSymbol()?.name === "DataViews"
-  )
-    return true;
+  if (ts.isIndexedAccessTypeNode(node)) {
+    if (checker.getTypeAtLocation(node.objectType).getSymbol()?.name === "DataViews") return true;
+    // A selected scalar such as DataViews["fonts"][number] holds no catalog.
+    if (isPrimitive(checker.getTypeAtLocation(node))) return false;
+  }
   return !!ts.forEachChild(node, hasProjection);
 }
 
