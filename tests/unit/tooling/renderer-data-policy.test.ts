@@ -49,9 +49,20 @@ const local = { setupState: () => false };
 local.setupState();
 let sub: typeof subscribe;
 ({subscribeView:sub}=window.desktop); // expect preload subscribeView outside query layer
+({desktop: {subscribeView: sub}} = window); // expect preload subscribeView outside query layer
+let read: SetupApi["setupState"];
+([{desktop: {setupState: read}}] = [window]); // expect preload setupState outside query layer
+let localRead: () => boolean;
+({desktop: {setupState: localRead}} = {desktop: local});
 sub("settings", {}, () => {});
 void window.desktop.sounds.list(); // expect preload sounds.list outside query layer
 remember<DataViews["settings"]>(); // expect useState holds main data
+remember<Record<"current", DataViews["settings"]>>(); // expect useState holds main data
+type Stored = Record<"current", DataViews["settings"]>;
+remember<Stored>(); // expect useState holds main data
+remember<{fonts: DataViews["fonts"]}>(); // expect useState holds main data
+remember<Record<"current", string>>();
+remember<{fonts: readonly string[]; load: () => DataViews["fonts"]}>();
 remember(() => initial); // expect useState holds main data
 remember<DataViews["fonts"]>(); // expect useState holds main data
 remember<Readonly<DataViews["settings"]>>(); // expect useState holds main data
@@ -201,14 +212,28 @@ function snapshot(type: ts.Type, seen = new Set<ts.Type>()): boolean {
   if (checker.getIndexInfosOfType(type).some((index) => contains(index.type))) return true;
   return type.getProperties().some((property) => {
     const declaration = property.valueDeclaration ?? property.declarations?.[0];
+    // Finite mapped types such as Record<"current", T> synthesize fields.
+    if (!declaration) return contains(checker.getTypeOfSymbol(property));
     return (
-      !!declaration &&
       !program.isSourceFileDefaultLibrary(declaration.getSourceFile()) &&
       !program.isSourceFileFromExternalLibrary(declaration.getSourceFile()) &&
       contains(checker.getTypeOfSymbol(property))
     );
   });
 }
+
+// Projections like fonts resolve to ordinary string arrays. Preserve the
+// explicit indexed access even inside containers, skipping callback signatures.
+function hasProjection(node: ts.Node): boolean {
+  if (ts.isFunctionLike(node)) return false;
+  if (
+    ts.isIndexedAccessTypeNode(node) &&
+    checker.getTypeAtLocation(node.objectType).getSymbol()?.name === "DataViews"
+  )
+    return true;
+  return !!ts.forEachChild(node, hasProjection);
+}
+
 function nameOf(node: ts.Node): string {
   if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) return node.text;
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
@@ -219,21 +244,33 @@ function nameOf(node: ts.Node): string {
   }
   return "";
 }
+
+// Assignment patterns use literal nodes. Follow only pattern positions back
+// to the assignment root so ordinary object values are never treated as reads.
+function assignmentPattern(node: ts.AssignmentPattern): boolean {
+  const parent = node.parent;
+  if (ts.isPropertyAssignment(parent)) return assignmentPattern(parent.parent);
+  if (ts.isArrayLiteralExpression(parent)) return assignmentPattern(parent);
+  return (
+    ts.isBinaryExpression(parent) &&
+    parent.left === node &&
+    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  );
+}
+
 function access(node: ts.Node) {
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
-    return { key: nameOf(node), owner: node.expression };
+    return { key: nameOf(node), owner: () => checker.getTypeAtLocation(node.expression) };
   if (ts.isBindingElement(node))
-    return { key: nameOf(node.propertyName ?? node.name), owner: node.parent };
-  // ({ subscribeView: sub } = api) is an object literal in a binary expression.
-  if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
-    const assignment = node.parent.parent;
-    if (
-      ts.isBinaryExpression(assignment) &&
-      assignment.left === node.parent &&
-      assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken
-    )
-      return { key: nameOf(node.name), owner: assignment.right };
-  }
+    return {
+      key: nameOf(node.propertyName ?? node.name),
+      owner: () => checker.getTypeAtLocation(node.parent),
+    };
+  if (
+    (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
+    assignmentPattern(node.parent)
+  )
+    return { key: nameOf(node.name), owner: () => checker.getTypeOfAssignmentPattern(node.parent) };
   return undefined;
 }
 
@@ -274,7 +311,7 @@ function reader(node: ts.Node) {
   const { key, owner } = target;
   if (key === "subscribeView") return key;
   if (!bridgeReads.has(key) && key !== "list") return undefined;
-  const type = checker.getNonNullableType(checker.getTypeAtLocation(owner));
+  const type = checker.getNonNullableType(owner());
   if (key === "list" && type.getSymbol()?.name === "SoundApi") return "sounds.list";
   if (!bridgeMember(type, key)) return undefined;
   // Only a definite agent ID dispatches an install. Omitted and potentially
@@ -413,12 +450,8 @@ function inspect(file: ts.SourceFile) {
         if (callback) follow(callback, hook);
         if (name === "useState") {
           const state = checker.getTypeAtLocation(node).getProperty("0");
-          // An indexed projection such as fonts has no named element type.
           const explicit = node.typeArguments?.[0];
-          const projection =
-            explicit &&
-            ts.isIndexedAccessTypeNode(explicit) &&
-            checker.getTypeAtLocation(explicit.objectType).getSymbol()?.name === "DataViews";
+          const projection = explicit && hasProjection(explicit);
           if (
             !localDraft(path, node) &&
             (projection || (state && snapshot(checker.getTypeOfSymbolAtLocation(state, node))))
