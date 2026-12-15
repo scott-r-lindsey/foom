@@ -1,7 +1,8 @@
+import { useBoardRead } from "../data/view-hooks";
 import { restoreBoardFocus } from "../focus-restore";
 import { ActionError } from "../error-presentation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AppMenuApi, AppMenuEntry, CommandItem, ShortcutGroup } from "../../shared/app-menu";
+import type { AppMenuApi, CommandItem } from "../../shared/app-menu";
 import { Chevron, RowMenu } from "./row-menu";
 import { ShortcutSheet } from "./shortcut-sheet";
 import type { RowAction } from "./row-menu";
@@ -40,32 +41,37 @@ export function AppMenu({
   development?: boolean | undefined;
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-  const [entries, setEntries] = useState<AppMenuEntry[]>();
-  const [sheet, setSheet] = useState<ShortcutGroup[]>();
-  const [error, setError] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [commandError, setCommandError] = useState("");
   const restoreFocusRef = useRef<() => void>(nothing);
   const restoreSheetFocusRef = useRef<() => void>(nothing);
-  const generationRef = useRef({ value: 0 });
+  const { query: menu, refresh } = useBoardRead(
+    api,
+    "app-menu",
+    { menuOpen },
+    menuOpen ? api?.commands : undefined,
+  );
+  const { query: shortcuts } = useBoardRead(
+    api,
+    "shortcuts",
+    { sheetOpen },
+    sheetOpen ? api?.shortcuts : undefined,
+  );
+  const entries = menu.data;
+  const sheet = shortcuts.data;
   const close = useCallback(() => {
-    generationRef.current.value++;
-    setEntries(undefined);
+    setMenuOpen(false);
   }, []);
-  /** Re-reads the projection; a stale reply never reopens a closed menu. */
   const load = useCallback(() => {
-    if (!api) return;
-    const current = ++generationRef.current.value;
-    void api.commands().then(
-      (next) => {
-        if (current === generationRef.current.value) {
-          setEntries(next);
-          setError("");
-        }
-      },
-      () => {
-        setError("Unable to open application menu.");
-      },
-    );
-  }, [api]);
+    refresh();
+    setMenuOpen(true);
+  }, [refresh]);
+  const error = menu.isError
+    ? "Unable to open application menu."
+    : shortcuts.isError
+      ? "Unable to show keyboard shortcuts."
+      : commandError;
   const open = useCallback(() => {
     // Reopening with Alt/F10 while already in the menu must retain its original target.
     if (
@@ -75,21 +81,12 @@ export function AppMenu({
       restoreFocusRef.current = captureFocus();
     load();
   }, [load]);
-  useEffect(() => {
-    const generation = generationRef.current;
-    const dispose = api?.onOpen(open);
-    return () => {
-      generation.value++;
-      dispose?.();
-    };
-  }, [api, open]);
+  useEffect(() => api?.onOpen(open), [api, open]);
   useEffect(
     () =>
       api?.onShortcuts(() => {
         restoreSheetFocusRef.current = captureFocus();
-        void api.shortcuts().then(setSheet, () => {
-          setError("Unable to show keyboard shortcuts.");
-        });
+        setSheetOpen(true);
       }),
     [api],
   );
@@ -113,7 +110,7 @@ export function AppMenu({
         await api?.execute(item.id);
         if (step) load();
       } catch {
-        setError("Unable to run this command.");
+        setCommandError("Unable to run this command.");
       }
     },
   });
@@ -181,7 +178,7 @@ export function AppMenu({
         <ShortcutSheet
           groups={sheet}
           close={() => {
-            setSheet(undefined);
+            setSheetOpen(false);
             restoreSheetFocusRef.current();
           }}
         />
@@ -190,7 +187,9 @@ export function AppMenu({
         <ActionError
           message={error}
           close={() => {
-            setError("");
+            if (menu.isError) close();
+            if (shortcuts.isError) setSheetOpen(false);
+            setCommandError("");
           }}
         />
       )}

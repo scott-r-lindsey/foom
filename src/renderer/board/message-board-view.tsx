@@ -1,11 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import type {
-  BoardRead,
-  BoardThreads,
-  MessageBoardApi,
-  MessagePost,
-  ThreadState,
-} from "../../shared/message-board";
+import { useBoardRead } from "../data/view-hooks";
+import { useCallback, useLayoutEffect, useEffect, useRef, useState } from "react";
+import type { MessageBoardApi, MessagePost, ThreadState } from "../../shared/message-board";
 import { decisionKey, decisionLabel } from "./message-board-decisions";
 import { childPostText } from "../../shared/message-board-presentation";
 import { boardText } from "../../shared/message-board-validation";
@@ -32,10 +27,7 @@ export function MessageBoardPanel({
 }) {
   const [filter, setFilter] = useState("");
   const [category, setCategory] = useState<"topics" | "children">("topics");
-  const [page, setPage] = useState<BoardThreads>();
   const [thread, setThread] = useState<string>();
-  const [detail, setDetail] = useState<BoardRead>();
-  const [revision, setRevision] = useState(0);
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -46,60 +38,54 @@ export function MessageBoardPanel({
   useEffect(() => {
     filterRef.current?.focus();
   }, []);
-  useEffect(
-    () =>
-      subscribe(() => {
-        setRevision((value) => value + 1);
-      }),
-    [subscribe],
-  );
-  useEffect(() => {
-    let current = true;
-    const load = async () => {
-      let next = await api.threads({ category, ...(filter ? { repository: filter } : {}) });
+  const params = { category, ...(filter ? { repository: filter } : {}) };
+  const { query: list, refresh: refreshList } = useBoardRead(
+    api,
+    "threads",
+    params,
+    async (signal) => {
+      let next = await api.threads(params);
       const threads = [...next.threads];
-      while (current && next.next) {
-        next = await api.threads({
-          category,
-          ...(filter ? { repository: filter } : {}),
-          after: next.next,
-        });
+      while (next.next) {
+        signal.throwIfAborted();
+        next = await api.threads({ ...params, after: next.next });
         threads.push(...next.threads);
       }
-      if (current) {
-        setPage({ ...next, threads });
-        clear("message-board-read");
-      }
-    };
-    void load().catch(() => {
-      if (current) report("message-board-read", "Unable to read the board.");
-    });
-    return () => {
-      current = false;
-    };
-  }, [api, filter, category, revision, report, clear]);
+      return { ...next, threads };
+    },
+  );
+  const { query: conversation, refresh: refreshThread } = useBoardRead(
+    api,
+    "thread",
+    { thread },
+    thread
+      ? async (signal) => {
+          let next = await api.read({ thread });
+          const posts: MessagePost[] = [...next.posts];
+          while (next.next) {
+            signal.throwIfAborted();
+            next = await api.read({ thread, after: next.next });
+            posts.push(...next.posts);
+          }
+          return { ...next, posts };
+        }
+      : undefined,
+  );
+  const refresh = useCallback(() => {
+    refreshList();
+    refreshThread();
+  }, [refreshList, refreshThread]);
+  useLayoutEffect(() => subscribe(refresh), [subscribe, refresh]);
   useEffect(() => {
-    if (!thread) return;
-    let current = true;
-    const load = async () => {
-      let next = await api.read({ thread });
-      const posts: MessagePost[] = [...next.posts];
-      while (current && next.next) {
-        next = await api.read({ thread, after: next.next });
-        posts.push(...next.posts);
-      }
-      if (current) {
-        setDetail({ ...next, posts });
-        clear("message-thread-read");
-      }
-    };
-    void load().catch(() => {
-      if (current) report("message-thread-read", "Unable to read the thread.");
-    });
-    return () => {
-      current = false;
-    };
-  }, [api, thread, revision, report, clear]);
+    if (list.isError) report("message-board-read", "Unable to read the board.");
+    else if (list.isSuccess) clear("message-board-read");
+  }, [list.isSuccess, list.isError, report, clear]);
+  useEffect(() => {
+    if (conversation.isError) report("message-thread-read", "Unable to read the thread.");
+    else if (conversation.isSuccess || !thread) clear("message-thread-read");
+  }, [conversation.isSuccess, conversation.isError, thread, report, clear]);
+  const page = list.data;
+  const detail = conversation.data;
   const name = (id: string) =>
     page?.repositories.find((repo) => repo.id === id)?.name ?? id.slice(0, 12);
   const selected = detail?.thread.id === thread ? detail : undefined;
@@ -123,7 +109,7 @@ export function MessageBoardPanel({
       });
       pendingRef.current = undefined;
       setReply("");
-      setRevision((value) => value + 1);
+      refresh();
     } catch {
       setError("Unable to post reply.");
     } finally {
@@ -141,7 +127,7 @@ export function MessageBoardPanel({
       resolveKeyRef.current = request;
       await api.resolve({ thread, idempotencyKey: request.key });
       resolveKeyRef.current = undefined;
-      setRevision((value) => value + 1);
+      refresh();
     } catch {
       setError("Unable to resolve thread.");
     } finally {
@@ -194,7 +180,6 @@ export function MessageBoardPanel({
                   if (category === value) return;
                   setCategory(value);
                   setThread(undefined);
-                  setDetail(undefined);
                   setReply("");
                 }}
               >

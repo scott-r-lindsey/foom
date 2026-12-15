@@ -1,3 +1,4 @@
+import { useBoardStructure } from "./board-structure";
 import { hostDisplayName } from "../../shared/registered-hosts";
 import {
   useImperativeHandle,
@@ -9,7 +10,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { AgentId } from "../../shared/agents";
-import type { ConfigStatus } from "../../shared/foom-config";
+import { useConfigView } from "../data/view-hooks";
+import { useBackgroundErrors } from "../error-presentation";
 import type { PreviewSummary } from "../../shared/workspace";
 import { AgentBadge } from "./agent-badge";
 import type { LaunchOptions } from "./board-source.d";
@@ -90,23 +92,20 @@ export function useSidebar(props: SidebarProps) {
     setDismissedCleanup((previous) => (previous.has(key) ? previous : new Set([...previous, key])));
   };
   const [intent] = useState(() => new PanelIntent());
-  const [configStatus, setConfigStatus] = useState<ConfigStatus>();
+  const inventory = useBoardStructure(source);
+  const config = source.config;
+  const {
+    data: configStatus,
+    setData,
+    isError,
+    isSuccess,
+  } = useConfigView(config, config?.status?.bind(config));
+  const { report, clear } = useBackgroundErrors();
+  useEffect(() => config?.subscribe?.(setData), [config, setData]);
   useEffect(() => {
-    const config = source.config;
-    if (!config) return;
-    let active = true;
-    void config.status().then(
-      (status) => {
-        if (active) setConfigStatus(status);
-      },
-      () => {},
-    );
-    const unsubscribe = config.subscribe(setConfigStatus);
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [source]);
+    if (isError) report("sidebar-config", "Unable to load Foom config.");
+    else if (isSuccess) clear("sidebar-config");
+  }, [report, clear, isError, isSuccess]);
   const menu = useSyncExternalStore(intent.subscribe, intent.getSnapshot);
   // The branch field and a new row's arrival are view state: they never outlive this window.
   const [arrival, setArrival] = useState<string>();
@@ -188,8 +187,7 @@ export function useSidebar(props: SidebarProps) {
   } = useSidebarLayout(props, closeMenu);
   const repositories = sidebarRepositories(
     rows.filter((row) => !row.home && !row.config),
-    source.getSidebar?.() ??
-      (source.getRepositories?.() ?? []).map((name) => ({ name, path: name, worktrees: [] })),
+    inventory.repositories,
   ).map((repository) => ({
     ...repository,
     worktrees: repository.worktrees.map((tree) =>
@@ -210,7 +208,7 @@ export function useSidebar(props: SidebarProps) {
       options?.showNestedRepositoryNames,
     ),
   }));
-  const fleet = source.getMachines?.() ?? [];
+  const fleet = inventory.machines;
   // Inventory owns identity and reachability. Its agent list can predate
   // Settings changes, and localhost installations can change independently.
   const machines = source.worktrees?.views
@@ -318,7 +316,7 @@ export function useSidebar(props: SidebarProps) {
           })),
           { label: "Shell", badge: ">_", run: "shell" },
         ]
-      : launcherActions(options, source.shellName?.());
+      : launcherActions(options, inventory.shell);
     return actions.map((action) => ({
       ...action,
       ...(host ? { disabled: !machine?.available } : {}),
@@ -362,8 +360,8 @@ export function useSidebar(props: SidebarProps) {
       mark: "repository",
     });
   subjects.set("home", {
-    subject: { kind: "home", home: source.homeShell?.(), rows: homeRows },
-    name: `${source.shellName?.() ?? "Shell"} ~`,
+    subject: { kind: "home", home: inventory.home, rows: homeRows },
+    name: `${inventory.shell ?? "Shell"} ~`,
     kind: "Home shell",
     mark: ">_",
   });
@@ -485,7 +483,7 @@ export function useSidebar(props: SidebarProps) {
           null,
         ]
       : []),
-    ...launcherActions(options, source.shellName?.()).map((action) => ({
+    ...launcherActions(options, inventory.shell).map((action) => ({
       ...action,
       label: action.run === "shell" ? action.label : `Via ${action.label}`,
       run: () => command({ kind: "config-launch", run: action.run }),
@@ -511,7 +509,7 @@ export function useSidebar(props: SidebarProps) {
     });
   const session = (row: BoardRow, docked = false) => {
     const name = sessionName(row, preferences);
-    const identity = sessionIdentity(row, source.shellName?.());
+    const identity = sessionIdentity(row, inventory.shell);
     const exited =
       row.exited ?? (row.kind === "sample" && (row.state === "done" || row.state === "failed"));
     const forget = Boolean(row.unavailable && row.exited);

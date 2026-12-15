@@ -11,6 +11,7 @@ import {
   terminalThemes,
   terminalChoiceForInterface,
   terminalDefaultName,
+  terminalMinimumContrast,
 } from "../../../src/shared/terminal-themes";
 import { parseSettingsPatch } from "../../../src/main/setup/settings";
 
@@ -95,30 +96,63 @@ test.each(["sumi", "greenbar", "contour"] as const)(
   },
 );
 
-test.each(["vectorscope", "bathysphere", "night-market"] as const)(
-  "%s preserves ANSI black backgrounds and legible terminal selection",
-  (id) => {
-    const palette = terminalThemes[id];
-    // WebGL uses the opaque selection color on default cells. For explicit SGR backgrounds,
-    // xterm's CellColorResolver blends that color over the cell with an alpha byte of 0x80.
-    const backgrounds = {
-      "ANSI black": palette.black,
-      "selection over ANSI black": mixThemeColors(
-        palette.black,
-        palette.selectionBackground,
-        0x80 / 0xff,
-      ),
-      "selection over default background": palette.selectionBackground,
-    };
-    const foregrounds = ["foreground", ...ansiNames] as const;
-    for (const [label, background] of Object.entries(backgrounds)) {
-      const belowMinimum = foregrounds.filter((name) => contrast(palette[name], background) < 4.5);
-      // SGR 40 and 100 share the black inks. Keep these slots usable as dark backgrounds.
-      expect(belowMinimum, label).toEqual(["black", "brightBlack"]);
-    }
-    expect(
-      contrast(palette.foreground, palette.brightBlack),
-      "ANSI bright black background",
-    ).toBeGreaterThanOrEqual(4.5);
-  },
-);
+test.each([
+  "vectorscope",
+  "bathysphere",
+  "night-market",
+  "overture",
+  "twill",
+  "plinth",
+  "nightjar",
+] as const)("%s preserves ANSI black backgrounds and legible terminal selection", (id) => {
+  const palette = terminalThemes[id];
+  // WebGL uses the opaque selection color on default cells. For explicit SGR backgrounds,
+  // xterm's CellColorResolver blends that color over the cell with an alpha byte of 0x80.
+  const backgrounds = {
+    "ANSI black": palette.black,
+    "selection over ANSI black": mixThemeColors(
+      palette.black,
+      palette.selectionBackground,
+      0x80 / 0xff,
+    ),
+    "selection over default background": palette.selectionBackground,
+  };
+  const foregrounds = ["foreground", ...ansiNames] as const;
+  for (const [label, background] of Object.entries(backgrounds)) {
+    const belowMinimum = foregrounds.filter((name) => contrast(palette[name], background) < 4.5);
+    // SGR 40 and 100 share the black inks. Keep these slots usable as dark backgrounds.
+    expect(belowMinimum, label).toEqual(["black", "brightBlack"]);
+  }
+  expect(
+    contrast(palette.foreground, palette.brightBlack),
+    "ANSI bright black background",
+  ).toBeGreaterThanOrEqual(4.5);
+});
+
+test.each([
+  "clear-margin",
+  "overture",
+  "herbarium",
+  "twill",
+  "lido",
+  "plinth",
+  "counterpoise",
+  "nightjar",
+] as const)("%s keeps ANSI backgrounds and corrects low-contrast foregrounds", (id) => {
+  const palette = terminalThemes[id];
+  expect(terminalChoiceForInterface("follow", id, false)).toBe(id);
+  const light = interfaceThemes[id].base === "light";
+  const fills = light ? (["white", "brightWhite"] as const) : (["black", "brightBlack"] as const);
+  expect(terminalMinimumContrast(id)).toBe(4.5);
+  for (const key of fills) {
+    expect(contrast(palette.foreground, palette[key]), key).toBeGreaterThanOrEqual(4.5);
+  }
+  for (const background of [palette.background, palette.selectionBackground]) {
+    // Only the two neutral fills need glyph correction. Check rendered
+    // contrast, including inverse and selection, in the Electron fixture.
+    const low = (["foreground", ...ansiNames] as const).filter(
+      (key) => contrast(palette[key], background) < 4.5,
+    );
+    expect(low).toEqual(fills);
+  }
+});

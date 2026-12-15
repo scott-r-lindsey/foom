@@ -156,3 +156,59 @@ it("shows the worktree-relative path for preview opens and supports preview acti
     });
   });
 });
+
+it("refreshes an open log even when the first read is still pending", async () => {
+  const first = Promise.withResolvers<ActionLogPage>();
+  const read = vi
+    .fn<() => Promise<ActionLogPage>>()
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValue({ entries: [entry], total: 1 });
+  let notify = () => {};
+  const view = render(
+    <ActionLog
+      api={{ read, clear: async () => {} }}
+      subscribe={(listener) => {
+        notify = listener;
+        return () => {};
+      }}
+      close={() => {}}
+    />,
+  );
+  expect(read).toHaveBeenCalledOnce();
+  act(notify);
+  await view.findByText("operation");
+  await act(async () => {
+    first.resolve({ entries: [], total: 0 });
+    await first.promise;
+  });
+  expect(view.getByText("operation")).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("drops cleared history even if a pending refresh finishes after a failed reload", async () => {
+  const pending = Promise.withResolvers<ActionLogPage>();
+  const page = { entries: [entry], total: 1 };
+  const read = vi
+    .fn<() => Promise<ActionLogPage>>()
+    .mockResolvedValueOnce(page)
+    .mockReturnValueOnce(pending.promise)
+    .mockRejectedValueOnce(new Error("disk"))
+    .mockResolvedValue({ entries: [], total: 0 });
+  const view = render(
+    <ActionLog api={{ read, clear: async () => {} }} subscribe={() => () => {}} close={() => {}} />,
+  );
+  await view.findByText("operation");
+  fireEvent.click(view.getByText("Refresh"));
+  fireEvent.click(view.getByText("Clear history…"));
+  fireEvent.click(view.getByText("Confirm clear history"));
+  await view.findByText("Unable to read the action log.");
+  await act(async () => {
+    pending.resolve(page);
+    await pending.promise;
+  });
+  expect(view.queryByText("operation")).toBeNull();
+  expect(view.queryByText("No matching actions.")).toBeNull();
+  fireEvent.click(view.getByText("Refresh"));
+  await view.findByText("No matching actions.");
+  expect(view.queryByText("Unable to read the action log.")).toBeNull();
+});

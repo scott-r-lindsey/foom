@@ -1,3 +1,4 @@
+import { useBoardStructure } from "./board-structure";
 import { useMemo } from "react";
 import { HostChip } from "./sidebar-machine-row";
 import type { BoardSource, LaunchOptions } from "./board-source.d";
@@ -47,6 +48,7 @@ export function SidebarPanel({
   leave,
   pin,
 }: SidebarPanelProps) {
+  const { machines } = useBoardStructure(source);
   const fieldOpen = Boolean(menu.field);
   const worktrees = source.worktrees;
   const branchSource = useMemo(() => {
@@ -79,8 +81,7 @@ export function SidebarPanel({
               {name}
               {subject.kind === "repository" &&
                 menu.host &&
-                source
-                  .getMachines?.()
+                machines
                   .filter((machine) => machine.host === menu.host)
                   .map((machine) => <HostChip key={machine.host} machine={machine} />)}
             </>

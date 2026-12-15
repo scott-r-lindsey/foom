@@ -1,3 +1,4 @@
+import { BoardStructure, useBoardStructure, usePublishedStructure } from "./board-structure";
 import type { ActiveThemeBitmaps } from "../../shared/theme-bitmap";
 import { ThemeArtContext } from "./theme-art";
 import type { TerminalFocusRestoration } from "../terminal/terminal-view-source.d";
@@ -14,8 +15,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { applicationErrorCode, errorMessage } from "../../shared/application-errors";
-import type { WindowAudioState } from "../../shared/windows";
-import type { PreviewSummary, SidebarCommand } from "../../shared/workspace";
+import { usePushedView, useBoardRead } from "../data/view-hooks";
+import type { SidebarCommand } from "../../shared/workspace";
 import type { SettingsReader, SettingsSource } from "../settings-source.d";
 import { createSoundController } from "./sound-controller";
 import { createAudioSink } from "../sound/web-audio";
@@ -106,11 +107,11 @@ const commandFailures: Readonly<Record<SidebarCommand["kind"], string>> = {
   "demote-dispatcher": "Unable to demote dispatcher.",
   "take-over": "Unable to take over session.",
 };
-const emptyPreviews: readonly PreviewSummary[] = [];
 export function Board({
   art,
   ...props
 }: ComponentProps<typeof BoardContents> & { art?: ActiveThemeBitmaps | undefined }) {
+  const structure = usePublishedStructure(props.source);
   return (
     <ErrorPresentation
       copyError={(error) =>
@@ -119,7 +120,9 @@ export function Board({
       }
     >
       <ThemeArtContext value={art}>
-        <BoardContents {...props} />
+        <BoardStructure value={structure}>
+          <BoardContents {...props} />
+        </BoardStructure>
       </ThemeArtContext>
     </ErrorPresentation>
   );
@@ -140,8 +143,13 @@ function BoardContents({
   onConfigLaunchers?: ((listener: () => void) => () => void) | undefined;
   updateSource?: ComponentProps<typeof UpdateNotices>["source"];
 }) {
-  const [approvalCount, setApprovalCount] = useState(0);
-  useEffect(() => source.confirmations?.onApprovals?.(setApprovalCount), [source]);
+  const confirmations = source.confirmations;
+  const subscribeApprovals = useMemo(
+    () => confirmations?.onApprovals?.bind(confirmations),
+    [confirmations],
+  );
+  const approvalCount =
+    usePushedView(confirmations, "approval-count", undefined, subscribeApprovals) ?? 0;
   const configPanelRef = useRef<(() => void) | undefined>(undefined);
   const storageKey = source.windows ? `${TILE_STORAGE}.${source.windows.id}` : TILE_STORAGE;
   const { drag, incomingDrag, startDrag, endDrag, setIncomingTarget } = useTileDrag(
@@ -157,37 +165,50 @@ function BoardContents({
   }, []);
   const [logOpen, setLogOpen] = useState(false);
   const [boardOpen, setBoardOpen] = useState(false);
-  const [decisionSession, setDecisionSession] = useState<DecisionSession>();
+  const boardShown = boardOpen && !logOpen;
+  const [decisionRequest, setDecisionRequest] = useState<
+    Omit<DecisionSession, "questions"> & { opener: "panel" | "tile" }
+  >();
+  if (!boardShown && decisionRequest?.opener === "panel") setDecisionRequest(undefined);
+  const decisions = source.messageBoard?.decisions;
+  const { query: seed, refresh: refreshDecisions } = useBoardRead(
+    decisions,
+    "decision-session",
+    { repository: decisionRequest?.repository, opener: decisionRequest?.opener },
+    decisionRequest && decisions
+      ? () => decisions({ repository: decisionRequest.repository, watch: [] })
+      : undefined,
+  );
+  const decisionSession =
+    decisionRequest && seed.data?.questions.length
+      ? { ...decisionRequest, questions: seed.data.questions }
+      : undefined;
+  useEffect(() => {
+    if (seed.isError) reportBackground("board-decisions", "Unable to load decisions.");
+    else if (seed.isSuccess) clearBackground("board-decisions");
+  }, [seed.isError, seed.isSuccess, reportBackground, clearBackground]);
   const decisionOriginRef = useRef<HTMLElement | null>(null);
   const decisionDraftsRef = useRef(new Map<string, DecisionDraft>());
-  const decisionRequestRef = useRef(0);
   const { counts, orchestrators } = useDecisionCounts(
     source.messageBoard?.decisions,
     source.subscribe,
   );
   const decisionTotal = Object.values(counts).reduce((total, count) => total + count, 0);
   const countFor = (session: string) => counts[orchestrators?.[session] ?? ""] ?? 0;
-  const openDecisions = (repository: string, name: string) => {
-    const id = ++decisionRequestRef.current;
+  const openDecisions = (repository: string, name: string, opener: "panel" | "tile") => {
     const origin = document.activeElement;
-    void source.messageBoard
-      ?.decisions?.({ repository, watch: [] })
-      .then(({ questions }) => {
-        if (id !== decisionRequestRef.current || !questions.length) return;
-        decisionOriginRef.current = origin instanceof HTMLElement ? origin : null;
-        const draft = decisionDraftsRef.current.get(repository);
-        setDecisionSession({ repository, name, questions, ...(draft ? { draft } : {}) });
-      })
-      .catch(() => {
-        reportBackground("board-decisions", "Unable to load decisions.");
-      });
+    decisionOriginRef.current = origin instanceof HTMLElement ? origin : null;
+    const draft = decisionDraftsRef.current.get(repository);
+    if (decisionRequest?.repository === repository && decisionRequest.opener === opener)
+      refreshDecisions();
+    setDecisionRequest({ repository, name, opener, ...(draft ? { draft } : {}) });
   };
   const closeDecisions = (draft?: DecisionDraft) => {
     if (decisionSession) {
       if (draft) decisionDraftsRef.current.set(decisionSession.repository, draft);
       else decisionDraftsRef.current.delete(decisionSession.repository);
     }
-    setDecisionSession(undefined);
+    setDecisionRequest(undefined);
     const origin = decisionOriginRef.current;
     requestAnimationFrame(() => {
       if (origin?.isConnected && !origin.hidden) origin.focus();
@@ -195,13 +216,13 @@ function BoardContents({
         document.querySelector<HTMLElement>(".message-board-toggle")?.focus();
     });
   };
-  const boardShown = boardOpen && !logOpen;
   const overlayOpen = logOpen || boardShown;
   const paneInactive = inactive || overlayOpen;
   useEffect(() => {
     if (paneInactive) endDrag();
   }, [paneInactive, endDrag]);
-  const liveRows = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const structure = useBoardStructure(source);
+  const { rows: liveRows, previews } = structure;
   const [startingRows, setStartingRows] = useState<BoardRow[]>([]);
   const pendingLaunchesRef = useRef(new Map<string, string>());
   const startupOperationsRef = useRef(
@@ -220,7 +241,6 @@ function BoardContents({
         ]
       : liveRows;
   }, [liveRows, startingRows]);
-  const previews = source.previews?.getSnapshot() ?? emptyPreviews;
   const [arrivals, setArrivals] = useState<ReadonlySet<string>>(() => new Set());
   const acknowledgePreview = (id: string) => {
     setArrivals((current) => {
@@ -249,6 +269,8 @@ function BoardContents({
     failStartup,
     tileAction: regularTileAction,
   } = useBoardTiles({
+    ready: structure.ready,
+    previewsReady: structure.previewsReady,
     source,
     soundSetup,
     rows,
@@ -308,12 +330,11 @@ function BoardContents({
     }
   };
   useEffect(() => {
-    if (source.isReady?.() === false || source.isSidebarReady?.() === false) return;
+    if (!structure.ready || !structure.sidebarReady) return;
     const current = layoutRef.current;
     const repositories = sidebarRepositories(
       rows.filter((row) => !row.home && !row.config),
-      source.getSidebar?.() ??
-        (source.getRepositories?.() ?? []).map((name) => ({ name, path: name, worktrees: [] })),
+      structure.repositories,
     );
     const sources = options && [
       ...(options.codeFolder ? [options.codeFolder] : []),
@@ -322,7 +343,7 @@ function BoardContents({
     const expanded = pruneExpansion(current.sidebarExpanded ?? {}, repositories, sources);
     if (expanded !== current.sidebarExpanded)
       changeLayout({ ...current, sidebarExpanded: expanded }, true);
-  }, [source, rows, layout.sidebarExpanded, changeLayout, layoutRef, options]);
+  }, [structure, rows, layout.sidebarExpanded, changeLayout, layoutRef, options]);
   const [selection, setSelection] = useState(rows[0]?.id);
   const selected = rows.some((row) => row.id === selection) ? selection : rows[0]?.id;
   const buttonsRef = useRef(new Map<string, HTMLElement>());
@@ -331,39 +352,27 @@ function BoardContents({
   const focusedRow = rows.find((row) => row.id === focusedSession);
   const displayedId =
     focusedRow?.kind === "sample" || focusedRow?.startup ? undefined : focusedRow?.id;
-  const [audioEnabled, setAudioEnabled] = useState(() => !source.windows?.audio);
+  const audioApi = source.windows?.audio;
+  const audioState = usePushedView(
+    audioApi,
+    "window-audio",
+    audioApi?.state.bind(audioApi),
+    useMemo(() => audioApi?.onChanged.bind(audioApi), [audioApi]),
+  );
+  const audioEnabled = audioState?.enabled ?? !audioApi;
   const sharedSoundFocusRef = useRef<string | undefined>(undefined);
   const soundControllerRef = useRef<ReturnType<typeof createSoundController>>(undefined);
   const soundFocusRef = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    const audio = source.windows?.audio;
-    if (!audio) return;
-    let current = true,
-      changed = false;
-    const update = (state: WindowAudioState) => {
-      if (!current) return;
-      sharedSoundFocusRef.current = state.focusedId ?? undefined;
-      setAudioEnabled(state.enabled);
-    };
-    const off = audio.onChanged((state) => {
-      changed = true;
-      update(state);
-    });
-    const offRefuse = audio.onRefuse(() => {
-      soundControllerRef.current?.refuse();
-    });
-    void audio
-      .state()
-      .then((state) => {
-        if (!changed) update(state);
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-      off();
-      offRefuse();
-    };
-  }, [source]);
+  useLayoutEffect(() => {
+    sharedSoundFocusRef.current = audioState?.focusedId ?? undefined;
+  }, [audioState]);
+  useEffect(
+    () =>
+      audioApi?.onRefuse(() => {
+        soundControllerRef.current?.refuse();
+      }),
+    [audioApi],
+  );
   useEffect(() => {
     const audio = source.windows?.audio;
     if (!audio) return;
@@ -805,6 +814,8 @@ function BoardContents({
       }
     }
   });
+  // An imperative reveal can race a queued React commit. Resolve its reservation
+  // synchronously against the source publication, before the next tile repair.
   useEffect(
     () =>
       source.subscribe(() => {
@@ -1023,7 +1034,9 @@ function BoardContents({
             api={source.messageBoard}
             subscribe={source.subscribe}
             decisions={counts}
-            openDecisions={openDecisions}
+            openDecisions={(repository, name) => {
+              openDecisions(repository, name, "panel");
+            }}
             close={() => {
               setBoardOpen(false);
             }}
@@ -1097,7 +1110,7 @@ function BoardContents({
             decisionCount={countFor}
             openDecisions={(row) => {
               const repository = orchestrators?.[row.id];
-              if (repository) openDecisions(repository, row.repository);
+              if (repository) openDecisions(repository, row.repository, "tile");
             }}
             startupReady={(id) => {
               const operation = startupOperationsRef.current.get(id)?.operation;

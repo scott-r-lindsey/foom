@@ -253,12 +253,15 @@ folder controls, the separate status preview or the custom-theme hint. Default u
 `follow` ID: interface Default follows the OS live, terminal Default follows the
 resolved interface theme’s companion palette when available and its base otherwise. See [migration](settings.md#settings-and-setup).
 
-Each interface menu row shows background, surface, accent, highlight (falling
-back to accent), Needs you, Done and Failed swatches. Default shows both Eclipse
-palettes when the OS appearance is unknown. The menu uses the first available
-`empty` image for a thumbnail. Built-ins use bundled thumbnails and user themes
-can only show artwork already available in the active snapshot. Previews are
-decorative and leave the name and keyboard search unchanged.
+Each interface menu row shows a 48 × 24 CSS pixel preview beside the background,
+surface, accent, highlight (falling back to accent), Needs you, Done and Failed
+swatches. Built-ins with artwork use bundled thumbnails of the first `empty`
+image. User themes can only show artwork available in the active snapshot.
+Without artwork, the preview draws a tile using the theme’s background, surface,
+border, two text colors and accent working light. When a fixed theme is selected,
+the Default tile and swatches show Eclipse Light above Eclipse Dark. When Default
+is selected, both follow the system appearance. Previews are decorative and
+leave the name and keyboard search unchanged.
 
 While interface Default is selected, it displays its live resolved name in both
 the closed picker and menu row: `Default · Eclipse Light` / `Default · Eclipse Dark`
@@ -419,8 +422,9 @@ CSP and has no bitmap handler. See [theme image privacy](privacy.md#theme-bitmap
 
 ## Bundled artwork
 
-Machinist, Risograph, Sumi, Greenbar, Contour, Vectorscope, Bathysphere and Night
-Market ship as v2 built-ins. Seeded drawing sources live under
+Machinist, Risograph, Sumi, Greenbar, Contour, Vectorscope, Bathysphere, Night
+Market, Clear Margin, Overture, Herbarium, Twill, Lido, Plinth, Counterpoise
+and Nightjar ship as v2 built-ins. Seeded drawing sources live under
 `scripts/theme-art/`. The build keys rendered PNG sets by the drawing sources,
 package data, and rasterizer version. It writes them to `build/theme-art/` and
 validates every declared image through the same decode and diagnostic rules as
@@ -434,9 +438,16 @@ travels through the existing bitmap response and settings view.
 
 Greenbar stretches the paper bands across empty tiles and the sidebar, with
 fixed-width tractor-feed margins and vertical repetition. Contour, Vectorscope,
-Bathysphere and Night Market assign distinct artwork to empty tiles until the
+Bathysphere, Night Market and the eight themes from Clear Margin through
+Nightjar assign distinct artwork to empty tiles until the
 variants are in use. Tiles retain their artwork through layout changes while
 their variants remain available. Vectorscope centers its complete graticules
 inside empty tiles. Bathysphere's sonar stays at the bottom of the sidebar and
 its depth gradient spans the board. Night Market keeps its short header tube
 at the right edge as tiles resize.
+
+Clear Margin leaves the sidebar and occupied headers solid. Only blank regions
+get the folded corner. Twill repeats on both axes in blank regions and the
+sidebar. Counterpoise uses heavier rods in its first empty variant to keep the
+mobile connected at menu size. Nightjar uses complete side-on birds in blank
+regions and a continuous band in headers to avoid mimicking disclosure controls.

@@ -1,8 +1,10 @@
+import { useBoardStructure } from "./board-structure";
+import { useBoardRead } from "../data/view-hooks";
 import { CopyValue as Copy } from "../ui/copy-value";
 import { useEffect, useState, useRef, useCallback } from "react";
 import type { ReactNode, RefCallback } from "react";
 import type { OrchestrationEntry, OrchestrationView, SidebarCommand } from "../../shared/workspace";
-import type { GitPanelFacts, HomeShellFacts } from "../../shared/panel";
+import type { HomeShellFacts } from "../../shared/panel";
 import type { ConfigStatus } from "../../shared/foom-config";
 import type { BoardSource, LaunchOptions } from "./board-source.d";
 import type { BoardRow } from "./board.d";
@@ -80,8 +82,9 @@ function OrchestrationFacts({
   source: BoardSource;
   id: string;
 }) {
+  const { rows } = useBoardStructure(source);
   if (view.role === "child") {
-    const parent = source.getSnapshot().find((row) => row.id === view.parentId);
+    const parent = rows.find((row) => row.id === view.parentId);
     return (
       <Fact label="Orchestrator">
         {parent ? `${parent.repository} › ${parent.branch}` : "Closed"}{" "}
@@ -107,8 +110,7 @@ function OrchestrationFacts({
           · {view.children} {view.children === 1 ? "child" : "children"} running
         </Sub>
       </Fact>
-      {source
-        .getSnapshot()
+      {rows
         .filter((row) => row.orchestration?.role === "child" && row.orchestration.parentId === id)
         .map((child) => (
           <Fact key={child.id} label="Child">
@@ -163,6 +165,7 @@ export function PanelFacts({
   command: (command: SidebarCommand) => Promise<void>;
   actionRef?: RefCallback<HTMLButtonElement>;
 }) {
+  const { history, shell, home } = useBoardStructure(source);
   const [now] = useState(Date.now);
   const [handoffError, setHandoffError] = useState("");
   const copy = async (command: SidebarCommand) => {
@@ -187,29 +190,38 @@ export function PanelFacts({
     repository && worktree
       ? copy({ kind, repository, worktree })
       : Promise.reject(new Error("Unknown checkout"));
-  const [loaded, setLoaded] = useState<{
-    repository: string;
-    worktree: string;
-    facts: GitPanelFacts;
-  }>();
+  const panelFacts = source.panelFacts;
+  const {
+    query: { data: facts, isError },
+    refresh,
+  } = useBoardRead(
+    source,
+    "panel",
+    { repository, worktree },
+    repository && worktree && panelFacts ? () => panelFacts(repository, worktree) : undefined,
+  );
+  // Scan generations invalidate facts for this checkout without discarding the
+  // last successful read. A different checkout already starts its own query.
+  const previousRef = useRef({ source, repository, worktree, mergedScanGeneration });
   useEffect(() => {
-    if (!repository || !worktree || !source.panelFacts) return;
-    let active = true;
-    void source.panelFacts(repository, worktree).then(
-      (facts) => {
-        if (active) setLoaded({ repository, worktree, facts });
-      },
-      () => {},
-    );
-    return () => {
-      active = false;
-    };
-  }, [repository, worktree, source, mergedScanGeneration]);
-  const facts =
-    loaded?.repository === repository && loaded?.worktree === worktree ? loaded?.facts : undefined;
+    const last = previousRef.current;
+    previousRef.current = { source, repository, worktree, mergedScanGeneration };
+    if (
+      last.source === source &&
+      last.repository === repository &&
+      last.worktree === worktree &&
+      last.mergedScanGeneration !== mergedScanGeneration
+    )
+      refresh();
+  }, [source, repository, worktree, mergedScanGeneration, refresh]);
   const unknown = "Unknown";
   return (
     <dl className="panel-facts">
+      {isError && (
+        <Fact label="Git">
+          <span role="alert">Unable to load checkout facts.</span>
+        </Fact>
+      )}
       {subject.kind === "source-directory" && <Fact label="Folder">{subject.directory}</Fact>}
       {subject.kind === "home" && (
         <>
@@ -299,13 +311,17 @@ export function PanelFacts({
             ) : (
               unknown
             )}{" "}
-            {facts?.fetchFailed ? (
-              <Chip tone="failed">Fetch failed</Chip>
-            ) : (
-              <Sub>
-                · {facts?.lastFetch ? `fetched ${ago(now, facts.lastFetch)}` : "never fetched"}
-              </Sub>
-            )}
+            {facts &&
+              (facts.fetchFailed ? (
+                <Chip tone="failed">Fetch failed</Chip>
+              ) : (
+                <Sub>
+                  ·{" "}
+                  {facts.lastFetch !== null
+                    ? `fetched ${ago(now, facts.lastFetch)}`
+                    : "never fetched"}
+                </Sub>
+              ))}
           </Fact>
           <Fact label="Worktrees">
             {
@@ -500,10 +516,10 @@ export function PanelFacts({
             <Sub>{subject.row.worktree}</Sub>
           </Fact>
           <Fact label="Agent">
-            {sessionIdentity(subject.row, source.shellName?.())}{" "}
+            {sessionIdentity(subject.row, shell)}{" "}
             <Sub>
               {options?.agents.find((agent) => agent.id === subject.row.agent)?.version ??
-                (subject.row.kind === "shell" ? source.homeShell?.()?.version : undefined) ??
+                (subject.row.kind === "shell" ? home?.version : undefined) ??
                 "Version unknown"}
             </Sub>
           </Fact>
@@ -598,11 +614,10 @@ export function PanelFacts({
               id={subject.row.id}
             />
           )}
-          {source.previews?.getHistory?.().some((entry) => entry.terminalId === subject.row.id) && (
+          {history.some((entry) => entry.terminalId === subject.row.id) && (
             <Fact label="Recent">
               <ul className="panel-actions">
-                {source.previews
-                  .getHistory()
+                {history
                   .filter((entry) => entry.terminalId === subject.row.id)
                   .slice(-6)
                   .reverse()

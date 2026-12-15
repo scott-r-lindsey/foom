@@ -1,3 +1,4 @@
+import { usePushedView } from "./data/view-hooks";
 import { ApprovalGeometry } from "./approval-geometry";
 import { applyInterfaceTypography, interfaceGradientCss } from "./ui/interface-theme";
 import { interfaceColorNames, interfaceHighlightNames } from "../shared/interface-themes";
@@ -299,8 +300,16 @@ function Worktrees({
   );
 }
 export function ConfirmationPage() {
-  const [request, setRequest] = useState<DialogRequest | null>(null);
-  const [updatedAt, setUpdatedAt] = useState(Date.now);
+  const subscribe = useCallback(
+    (publish: (value: { request: DialogRequest | null; updatedAt: number }) => void) =>
+      window.confirmation.render((request) => {
+        publish({ request, updatedAt: Date.now() });
+      }),
+    [],
+  );
+  const current = usePushedView(window.confirmation, "confirmation", undefined, subscribe);
+  const request = current?.request ?? null;
+  const updatedAt = current?.updatedAt ?? 0;
   useEffect(() => {
     // The hidden page has no text before its first request. Start loading the
     // default faces before the presentation guard starts. The card still waits
@@ -309,10 +318,6 @@ export function ConfirmationPage() {
       document.fonts.load('400 13px "Geist"'),
       document.fonts.load('400 12px "Geist Mono"'),
     ]);
-    return window.confirmation.render((value) => {
-      setUpdatedAt(Date.now());
-      setRequest(value);
-    });
   }, []);
   return request?.approvals ? (
     <ApprovalQueue request={request} updatedAt={updatedAt} />
@@ -1109,26 +1114,27 @@ export function ApprovalQueue({
   const [geometry] = useState(() => new ApprovalGeometry());
   const [blocked, setBlocked] = useState<readonly string[]>([]);
   const gestureRef = useRef<readonly string[]>([]);
-  type Slot = { id: string; row: ApprovalRow | undefined; height: number; expiresAt: number };
+  const activeRows = new Map(rows.map((row) => [row.request.id, row]));
+  const membership = JSON.stringify([...activeRows.keys()]);
+  type Slot = { id: string; height: number; expiresAt: number };
   const [presentation, setPresentation] = useState<{
-    source: readonly ApprovalRow[];
+    source: string;
     slots: Slot[];
   }>(() => ({
-    source: rows,
-    slots: rows.map((row) => ({ id: row.request.id, row, height: 0, expiresAt: Infinity })),
+    source: membership,
+    slots: rows.map((row) => ({ id: row.request.id, height: 0, expiresAt: Infinity })),
   }));
   let slots = presentation.slots;
   // Reconcile before commit, retaining the old DOM footprint as an inert slot.
-  if (presentation.source !== rows) {
-    const current = new Map(rows.map((row) => [row.request.id, row]));
+  if (presentation.source !== membership) {
+    const current = new Map(activeRows);
     slots = presentation.slots.map((slot) => {
       const row = current.get(slot.id);
       current.delete(slot.id);
-      if (row) return { ...slot, row };
-      if (!slot.row) return slot;
+      if (row) return { ...slot, expiresAt: Infinity };
+      if (Number.isFinite(slot.expiresAt)) return slot;
       return {
         ...slot,
-        row: undefined,
         height: document.getElementById(`approval-${slot.id}`)?.getBoundingClientRect().height ?? 0,
         expiresAt: updatedAt + 900,
       };
@@ -1136,15 +1142,17 @@ export function ApprovalQueue({
     slots.push(
       ...[...current.values()].map((row) => ({
         id: row.request.id,
-        row,
         height: 0,
         expiresAt: Infinity,
       })),
     );
-    setPresentation({ source: rows, slots });
+    setPresentation({ source: membership, slots });
   }
   useLayoutEffect(() => {
-    if (document.activeElement === document.body && slots.some((slot) => !slot.row))
+    if (
+      document.activeElement === document.body &&
+      slots.some((slot) => Number.isFinite(slot.expiresAt))
+    )
       hideRef.current?.focus();
   }, [slots]);
   useEffect(() => {
@@ -1252,7 +1260,7 @@ export function ApprovalQueue({
       observer.disconnect();
       content.removeEventListener("toggle", update, true);
     };
-  }, [request.theme, slots]);
+  }, [request.theme, rows, slots]);
   return (
     <main
       className="approval-queue"
@@ -1327,7 +1335,8 @@ export function ApprovalQueue({
         role="region"
         aria-label="Pending approvals"
       >
-        {slots.map(({ id, row, height }) => {
+        {slots.map(({ id, height }) => {
+          const row = activeRows.get(id);
           if (!row)
             return (
               <div className="approval-placeholder" key={id} style={{ height }} role="status">

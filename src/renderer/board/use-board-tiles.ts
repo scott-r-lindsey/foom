@@ -3,7 +3,8 @@ import { errorMessage } from "../../shared/application-errors";
 import { prepareMove, finishMove } from "./move-placement";
 import { useBackgroundErrors } from "../error-presentation";
 import { projectStartupLayout, splitsStartupTile } from "./startup-layout";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { usePushedView, useBoardSettings } from "../data/view-hooks";
+import { useMemo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TERMINAL_FONT_FALLBACK, terminalFontStack } from "../../shared/terminal-fonts";
 import type { PreviewSummary } from "../../shared/workspace";
 import type { SettingsReader, SettingsSource } from "../settings-source.d";
@@ -32,6 +33,8 @@ import type { TileAction, TileLayout, TileStartupReservation } from "./tiles.d";
 import type { Dispatch, SetStateAction } from "react";
 export function useBoardTiles({
   source,
+  ready = source.isReady?.() !== false,
+  previewsReady = source.previews?.isReady?.() !== false,
   soundSetup,
   rows,
   previews,
@@ -40,6 +43,8 @@ export function useBoardTiles({
   setRemoveError,
 }: {
   source: BoardSource;
+  ready?: boolean;
+  previewsReady?: boolean;
   soundSetup: (SettingsReader & Partial<Pick<SettingsSource, "save">>) | undefined;
   rows: readonly BoardRow[];
   previews: readonly PreviewSummary[];
@@ -48,7 +53,17 @@ export function useBoardTiles({
   setRemoveError: Dispatch<SetStateAction<string>>;
 }) {
   const { report, clear } = useBackgroundErrors();
-  const [otherViews, setOtherViews] = useState<ReadonlySet<string>>(() => new Set());
+  const windows = source.windows;
+  const views = usePushedView(
+    windows,
+    "window-views",
+    windows?.snapshot.bind(windows),
+    useMemo(() => windows?.onChanged.bind(windows), [windows]),
+  );
+  const otherViews = useMemo(
+    () => new Set(views?.filter((entry) => entry.window !== 0).map((entry) => entry.id)),
+    [views],
+  );
   const [layout, setLayout] = useState(() => {
     try {
       return loadLayout(
@@ -71,35 +86,17 @@ export function useBoardTiles({
   const repairTilesRef = useRef<(() => void) | undefined>(undefined);
   const unrestoredRolesRef = useRef(new Set<string>());
   const closingTilesRef = useRef(new Map<string, symbol>());
+  const fontSettings = useBoardSettings(soundSetup).data?.settings;
   useEffect(() => {
-    if (!soundSetup) return;
-    let active = true;
-    let changed = false;
-    const off = soundSetup.subscribe((state) => {
-      if (!active) return;
-      changed = true;
-      fontSizeRef.current = state.settings.terminalFontSize;
-      fontFamilyRef.current = terminalFontStack(state.settings.terminalFont);
-      fontSettingsSourceRef.current = soundSetup;
-      repairTilesRef.current?.();
-    });
-    void soundSetup
-      .state()
-      .then((state) => {
-        if (active && !changed) {
-          fontSizeRef.current = state.settings.terminalFontSize;
-          fontFamilyRef.current = terminalFontStack(state.settings.terminalFont);
-          fontSettingsSourceRef.current = soundSetup;
-          repairTilesRef.current?.();
-        }
-      })
-      .catch(() => {});
+    if (!soundSetup || !fontSettings) return;
+    fontSizeRef.current = fontSettings.terminalFontSize;
+    fontFamilyRef.current = terminalFontStack(fontSettings.terminalFont);
+    fontSettingsSourceRef.current = soundSetup;
+    repairTilesRef.current?.();
     return () => {
-      active = false;
-      if (fontSettingsSourceRef.current === soundSetup) fontSettingsSourceRef.current = undefined;
-      off();
+      fontSettingsSourceRef.current = undefined;
     };
-  }, [soundSetup]);
+  }, [soundSetup, fontSettings]);
   const layoutRef = useRef(layout);
   const startupLayoutsRef = useRef(new Map<string, TileStartupReservation>());
   const startupIdsRef = useRef<ReadonlySet<string>>(new Set());
@@ -362,7 +359,7 @@ export function useBoardTiles({
     [source, changeLayout, placementOptions],
   );
   useEffect(() => {
-    if (source.isReady && !source.isReady()) return;
+    if (!ready) return;
     const current = layoutRef.current;
     const knownPreviews = previewIds(current);
     // Remove a failed restore's saved assignment once. The warning may remain
@@ -408,18 +405,21 @@ export function useBoardTiles({
         report("tile-layout", "Unable to save tile layout.");
       }
     }
-  }, [source, rows, previews, previewIds, storageKey, clear, report, measureTiles]);
+  }, [
+    source,
+    ready,
+    previewsReady,
+    rows,
+    previews,
+    previewIds,
+    storageKey,
+    clear,
+    report,
+    measureTiles,
+  ]);
   useEffect(() => {
     const api = source.windows;
     if (!api) return;
-    let active = true;
-    const changed = (entries: { id: string; window: number }[]) => {
-      if (active)
-        setOtherViews(
-          new Set(entries.filter((entry) => entry.window !== 0).map((entry) => entry.id)),
-        );
-    };
-    const off = api.onChanged(changed);
     const removed = api.onRemoved((id) => {
       const ids = new Set(
         leaves(layoutRef.current.tree).flatMap((tile) =>
@@ -434,21 +434,13 @@ export function useBoardTiles({
         true,
       );
     });
-    void api
-      .snapshot()
-      .then(changed)
-      .catch(() => {});
-    return () => {
-      active = false;
-      off();
-      removed();
-    };
+    return removed;
   }, [source, changeLayout, previews, previewIds]);
   const reservationRef = useRef<
     { source: BoardSource; layout: TileLayout; ids: string } | undefined
   >(undefined);
   useEffect(() => {
-    if (movePendingRef.current || !source.windows || (source.isReady && !source.isReady())) return;
+    if (movePendingRef.current || !source.windows || !ready) return;
     const current = layout;
     const ids = leaves(current.tree).flatMap((tile) =>
       sessionId(tile) &&
@@ -489,7 +481,7 @@ export function useBoardTiles({
           report("terminal-views", "Unable to reserve terminal views.");
         }
       });
-  }, [source, rows, previews, previewIds, layout, changeLayout, clear, report]);
+  }, [source, ready, rows, previews, previewIds, layout, changeLayout, clear, report]);
   const moves = source.windows?.moves;
   const reportedRepositories = useRef<{ moves: typeof moves; key: string }>(undefined);
   useEffect(() => {

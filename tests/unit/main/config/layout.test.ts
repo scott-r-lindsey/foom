@@ -90,12 +90,30 @@ test("the terminal palette schema accepts an optional opaque selection color and
   expect(refreshable(file, previous)).toBe(true);
 });
 
+const wp4ThemeIds = [
+  "clear-margin",
+  "overture",
+  "herbarium",
+  "twill",
+  "lido",
+  "plinth",
+  "counterpoise",
+  "nightjar",
+];
+function withoutWp4Themes(key: string, value: unknown): unknown {
+  return key === "enum" && Array.isArray(value)
+    ? value.filter((id: unknown) => typeof id !== "string" || !wp4ThemeIds.includes(id))
+    : value;
+}
+
 test("unedited theme schemas from before bundled families, sound suggestions and artwork blending refresh", () => {
   const file = "schemas/theme.schema.json";
   const current = themeRecord(JSON.parse(OWNED_FILES[file] ?? ""), "$");
+  const prior = JSON.stringify(current, withoutWp4Themes, 2);
+  expect(refreshable(file, Buffer.from(`${prior}\n`))).toBe(true);
   for (const removed of [[], ["sounds"], ["sounds", "blend"]]) {
     const previous = JSON.stringify(
-      current,
+      themeRecord(JSON.parse(prior), "$"),
       (key, value: unknown) => {
         if (key === "family") return { enum: ["geist", "geist-mono", "system", "system-mono"] };
         return removed.includes(key) ? undefined : value;
@@ -187,7 +205,8 @@ test("the settings schema and runtime parser agree on user theme IDs", () => {
       else expect(() => parseSettingsFile(JSON.stringify(settings))).toThrow("invalid-value");
     }
   }
-  const encode = () => Buffer.from(`${JSON.stringify(schema, null, 2)}\n`);
+  const encode = () => Buffer.from(`${JSON.stringify(schema, withoutWp4Themes, 2)}\n`);
+  expect(refreshable(file, encode())).toBe(true);
   properties["showNewChildren"] = { type: "boolean", default: true };
   expect(refreshable(file, encode())).toBe(true);
   const sound = themeRecord(themeRecord(properties["sound"], "$")["properties"], "$");

@@ -9,6 +9,7 @@ import {
   resolveTerminalTheme,
   terminalChoiceForInterface,
   terminalPaletteKey,
+  terminalMinimumContrast,
 } from "../../shared/terminal-themes";
 import type { TerminalThemeChoice } from "../../shared/terminal-theme";
 import { alternateScroll } from "./alternate-scroll";
@@ -80,6 +81,9 @@ export function createShell(
   const updateTheme = () => {
     const next = resolveTerminalTheme(themeChoice, colors.matches);
     const key = terminalPaletteKey(next);
+    const minimum = terminalMinimumContrast(themeChoice);
+    terminal.options.minimumContrastRatio = minimum;
+    container.toggleAttribute("data-terminal-contrast", minimum > 1);
     if (key !== paletteKey) {
       paletteKey = key;
       theme = next;

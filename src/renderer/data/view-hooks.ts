@@ -1,6 +1,7 @@
+import type { ActionLogApi, ActionLogQuery } from "../../shared/action-log";
 import type { Repository } from "../../shared/worktrees";
-import { QueryClient, useQuery, notifyManager, skipToken } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { hashKey, QueryClient, useQuery, notifyManager, skipToken } from "@tanstack/react-query";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { DataView, DataViewApi, DataViews, ViewParams } from "../../shared/data-views";
 
@@ -218,7 +219,11 @@ export function useView<K extends DataView>(
   const setData: Dispatch<SetStateAction<DataViews[K] | undefined>> = useCallback(
     (next) => {
       // Write replies acknowledge the command. Only ordered pushes update live truth.
-      if (!api && activeRef.current) client.setQueryData([cachePrefix, view, normalized], next);
+      if (!api && activeRef.current) {
+        const queryKey = [cachePrefix, view, normalized];
+        void client.cancelQueries({ queryKey, exact: true });
+        client.setQueryData(queryKey, next);
+      }
     },
     [api, client, cachePrefix, view, normalized],
   );
@@ -243,11 +248,192 @@ export function useView<K extends DataView>(
   );
   return { ...query, setData, refetch, getData };
 }
+/** Audit notifications invalidate all active filters for this board's private log. */
+export function useActionLogView(
+  api: ActionLogApi,
+  subscribe: (listener: () => void) => () => void,
+  params: ActionLogQuery,
+) {
+  const { query, refresh } = useBoardRead(
+    api,
+    "action-log",
+    params,
+    () => api.read(params),
+    subscribe,
+  );
+  const clear = async () => {
+    await api.clear();
+    // A failed reload must not leave cleared history visible.
+    void viewClient.resetQueries({ queryKey: [ownerKey(api), "action-log"] });
+  };
+  return { query, refresh, clear };
+}
+
+// A board may contain private history. Release the last observer's data
+// synchronously on unmount, including when switching owners or filters.
+function useRelease(key: readonly unknown[]) {
+  const queryHash = hashKey(key);
+  useEffect(
+    () => () => {
+      const query = viewClient.getQueryCache().get(queryHash);
+      if (query?.getObserversCount() === 0) viewClient.getQueryCache().remove(query);
+    },
+    [queryHash],
+  );
+}
+
+/** Synchronous, ordered publications from a board adapter. Subscribe before
+ * catching up so a change between render and commit cannot disappear. */
+export function useBoardSnapshot<T extends object>(
+  source: { subscribe(listener: () => void): () => void },
+  read: () => T,
+) {
+  const key = useMemo(() => [ownerKey(source), "board-structure"], [source]);
+  const query = useQuery({ queryKey: key, queryFn: skipToken, initialData: read }, viewClient);
+  useRelease(key);
+  useLayoutEffect(() => {
+    const publish = () => {
+      viewClient.setQueryData(key, read());
+    };
+    const off = source.subscribe(publish);
+    publish();
+    return off;
+  }, [key, source, read]);
+  return query.data ?? read();
+}
+
+type BoardRead =
+  | "app-menu"
+  | "shortcuts"
+  | "action-log"
+  | "decision-session"
+  | "branches"
+  | "panel"
+  | "threads"
+  | "thread"
+  | "counts"
+  | "questions"
+  | "decision-preview"
+  | "launch-options";
+/** Parameterized board reads use the existing typed capability. Notifications
+ * supersede even the first request, including unfinished cursor walks. */
+export function useBoardRead<T>(
+  owner: object | undefined,
+  view: BoardRead,
+  params: object,
+  read: ((signal: AbortSignal) => Promise<T>) | undefined,
+  subscribe?: (listener: () => void) => () => void,
+) {
+  const prefix = useMemo(() => [ownerKey(owner ?? EMPTY_SOURCE), view], [owner, view]);
+  const refresh = useCallback(() => {
+    void viewClient.cancelQueries({ queryKey: prefix });
+    void viewClient.invalidateQueries({ queryKey: prefix });
+  }, [prefix]);
+  const enabled = !!read;
+  useLayoutEffect(
+    () => (enabled ? subscribe?.(refresh) : undefined),
+    [enabled, subscribe, refresh],
+  );
+  const query = useQuery(
+    {
+      queryKey: [...prefix, params],
+      staleTime: 0,
+      queryFn: read
+        ? async ({ signal }) => {
+            const value = await read(signal);
+            signal.throwIfAborted();
+            return value;
+          }
+        : skipToken,
+    },
+    viewClient,
+  );
+  useRelease([...prefix, params]);
+  return { query, refresh };
+}
+
+/** A pushed value wins over a pending bootstrap read, even on first mount. */
+export function usePushedView<T>(
+  owner: object | undefined,
+  view: "confirmation" | "window-audio" | "window-views" | "approval-count" | "preview-navigation",
+  read: (() => Promise<T>) | undefined,
+  subscribe: ((listener: (value: T) => void) => () => void) | undefined,
+  id?: string,
+) {
+  const key = useMemo(() => [ownerKey(owner ?? EMPTY_SOURCE), view, id], [owner, view, id]);
+  const query = useQuery(
+    {
+      queryKey: key,
+      queryFn: read
+        ? async ({ signal }) => {
+            const value = await read();
+            signal.throwIfAborted();
+            return value;
+          }
+        : skipToken,
+    },
+    viewClient,
+  );
+  useRelease(key);
+  useEffect(() => {
+    let active = true;
+    const off = subscribe?.((value) => {
+      if (!active) return;
+      void viewClient.cancelQueries({ queryKey: key });
+      viewClient.setQueryData(key, value);
+    });
+    return () => {
+      active = false;
+      off?.();
+    };
+  }, [key, subscribe]);
+  return query.data;
+}
+
 export const useSettingsView = (
   source: ViewSource | undefined,
   read?: () => Promise<DataViews["settings"]>,
   initial?: DataViews["settings"],
 ) => useView(source, "settings", read, initial);
+/** Desktop readers share the ordered settings subscription. Sample readers
+ * deliver snapshots through the same cache and may supply command replies. */
+export function useBoardSettings(
+  source:
+    | (ViewSource & {
+        state(): Promise<DataViews["settings"]>;
+        subscribe(listener: (value: DataViews["settings"]) => void): () => void;
+      })
+    | undefined,
+  onPublication?: (settings: DataViews["settings"]["settings"]) => void,
+) {
+  const query = useSettingsView(source, source?.state.bind(source));
+  const published = useEffectEvent(() => {
+    const current = query.getData();
+    if (current) onPublication?.(current.settings);
+  });
+  const api = source?.views;
+  const observe = !!onPublication;
+  useEffect(() => {
+    if (!api || !observe) return;
+    // A successful recovery can publish identical data. Structural sharing
+    // deliberately hides that event from effects keyed by data identity.
+    const key = hashKey([ownerKey(api), "settings", {}]);
+    return viewClient.getQueryCache().subscribe((event) => {
+      if (
+        event.type === "updated" &&
+        event.query.queryHash === key &&
+        event.action.type === "success"
+      )
+        published();
+    });
+  }, [api, observe]);
+  const { setData } = query;
+  useEffect(
+    () => (source && !source.views ? source.subscribe(setData) : undefined),
+    [source, setData],
+  );
+  return query;
+}
 export const useHostsView = (
   source: ViewSource | undefined,
   read: () => Promise<DataViews["hosts"]>,
@@ -275,7 +461,7 @@ export const useEnvironmentView = (
 ) => useView(source, "environment", read);
 export const useConfigView = (
   source: ViewSource | undefined,
-  read: () => Promise<DataViews["config"]>,
+  read?: () => Promise<DataViews["config"]>,
 ) => useView(source, "config", read);
 
 function updater<T>(next: SetStateAction<T>): next is (previous: T) => T {
