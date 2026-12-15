@@ -64,6 +64,14 @@ Badges and chips use the badge fills and stay neutral: no amber, magenta, or sta
 | Vectorscope | Dark | Green phosphor traces and graticules in a black instrument bezel |
 | Bathysphere | Dark | Teal-black water with bioluminescent plankton and sonar rings |
 | Night Market | Dark | Cyan and violet neon tubes over violet-black surfaces |
+| Clear Margin | Light | High-contrast navy type and strong rules on white, with a single folded corner |
+| Overture | Dark | Gathered velvet curtains framing a plum-black stage |
+| Herbarium | Light | Cut fern fronds on a pale botanical specimen sheet |
+| Twill | Dark | A repeating indigo herringbone weave |
+| Lido | Light | Diagonal awning shadows and ripples on an ice-blue pool |
+| Plinth | Dark | Stepped concrete forms under cool skylight |
+| Counterpoise | Light | A suspended mobile of flat shapes on porcelain |
+| Nightjar | Dark | A flock of swept-wing birds against violet dusk |
 
 Themes are complete color-token data, not CSS. `src/shared/interface-theme.d.ts`
 defines the original version 1 schema: `{ version: 1, name, base, colors }`. `colors` contains
@@ -92,7 +100,7 @@ brand hue, reserved-color, distance, base-luminance and hole rules produce warni
   background and surface. Badge inks meet 4.5:1 on their own fills; space ink meets
   4.5:1 on the black hole. Contrast uses the
   [WCAG 2.2 relative-luminance calculation](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html).
-- High Contrast raises the six text/ink roles to **7:1** and its border token to
+- High Contrast and Clear Margin raise the six text/ink roles to **7:1** and the border token to
   **3:1** against background and surface. Tests enforce this built-in promise.
 - Status labels, the Needs you halo and the square Failed light remain visible;
   color is never the only signal. Real-app axe checks cover the board and Settings

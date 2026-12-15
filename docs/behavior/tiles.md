@@ -333,11 +333,12 @@ image. Animated PNG (APNG), corrupt or oversized images and SVG entries are refu
 
 ## Local session lifetime (#861)
 
-Hiding a terminal keeps it running while Foom is open. Confirmed quit still
-stops local processes. The [local host lifecycle](../areas/terminals.md#local-host-lifecycle-861)
-and authenticated management run only in fixtures. A replacement fixture
-main can reattach after normal exit or SIGKILL, replay the screen and continue
-typing into the same running shell. A new connection can resume while an old
+Hiding a terminal keeps it running while Foom is open. Confirmed quit attempts to stop local processes.
+If Foom cannot stop hosted shells, [Quit anyway](confirmations.md) leaves them running. The [local host lifecycle](../areas/terminals.md#local-host-lifecycle-861)
+lets opted-in local shells survive loss of the desktop process. A replacement
+main reattaches after a process exit outside Quit or SIGKILL, replays the screen
+and continues typing into the same running shell. Turning the setting off leaves
+these shells running and eligible for recovery until they exit. A new connection can resume while an old
 request finishes. The input rate limit resets each second. A shell that
 stops reading can still refuse input until its own queue drains.
 Disposable fixtures stop the host and its shells before profile deletion.
@@ -349,5 +350,4 @@ replayed or from a different host epoch. The detached fixture distinguishes
 an older or newer host protocol from a connection failure. Neither failure
 stops the running host. A crashed fixture can restart with a fresh epoch
 after the app verifies that its endpoint is stale.
-Opening a board does not enroll the profile or reconnect to a background
-host. There is no Keep running option in the app yet.
+Opening a board alone never enrolls a new profile. There is no Keep running option in the app yet.

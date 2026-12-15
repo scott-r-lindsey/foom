@@ -1,3 +1,4 @@
+import { contrast } from "../../shared/theme-colors";
 import { resolveInterfaceTheme } from "../../shared/interface-themes";
 import { CustomThemeHint } from "./custom-theme-hint";
 import { ThemeMenu } from "./theme-menu";
@@ -16,6 +17,7 @@ import {
   terminalThemeOptions,
   terminalChoiceForInterface,
   terminalDefaultName,
+  terminalMinimumContrast,
 } from "../../shared/terminal-themes";
 import type { Settings, SettingsPatch } from "../../shared/setup";
 
@@ -40,6 +42,7 @@ export function TerminalThemePicker({
     catalog,
   );
   const theme = resolveTerminalTheme(choice, interfaceDark);
+  const minimum = terminalMinimumContrast(choice);
   const defaultName = terminalDefaultName(settings.interfaceTheme, dark, catalog);
   return (
     <div className="terminal-theme-settings">
@@ -86,7 +89,13 @@ export function TerminalThemePicker({
         {ansiNames.map((name, index) => (
           <span
             key={name}
-            style={{ backgroundColor: theme[name], color: theme.background }}
+            style={{
+              backgroundColor: theme[name],
+              color:
+                contrast(theme[name], theme.background) < minimum
+                  ? theme.foreground
+                  : theme.background,
+            }}
             title={name}
           >
             {` ${String(index).padStart(2, "0")} `}

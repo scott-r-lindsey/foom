@@ -15,10 +15,14 @@ const profile = await mkdtemp(join(tmpdir(), "foom-fresh-"));
 console.log(`Fresh profile: ${profile}${keep ? " (kept)" : ""}`);
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
-const child = spawn(electron, [root, `--user-data-dir=${profile}`, "--foom-isolated-state"], {
-  stdio: "inherit",
-  env,
-});
+const child = spawn(
+  electron,
+  [root, `--user-data-dir=${profile}`, "--foom-isolated-state", "--foom-disposable"],
+  {
+    stdio: "inherit",
+    env,
+  },
+);
 // Ctrl+C reaches Electron through this wrapper, which stays alive to clean up.
 for (const signal of ["SIGINT", "SIGTERM"])
   process.on(signal, () => {

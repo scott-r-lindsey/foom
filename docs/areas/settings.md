@@ -190,7 +190,7 @@ The profile stores `terminalCursorStyle` (block, bar or underline) and
 `terminalCursorBlink` (boolean). Missing or invalid stored values default
 independently to block and blinking. Live Settings patches must supply valid values.
 
-Terminal colors are independently stored as `terminalTheme`: `follow` (default), a built-in ID (`foom-light`, `foom-dark`, `solarized-light`, `solarized-dark`, `dracula`, `machinist`, `risograph`, `sumi`, `greenbar`, `contour`), a `user:<folder>` ID, or a portable palette object accepted by profile/IPC validation. Config files use the named choices; custom palette files have the format in [Custom theme files](themes.md#custom-theme-files-205). The object has exactly foreground, background, cursor, selectionBackground and the 16 named ANSI colors (black through brightWhite), each a six-digit `#RRGGBB` color. Main validates every key and value; the host protocol validates palettes again. Both processes and the renderer share the same resolver. Default follows the active interface theme’s companion palette when available, otherwise Foom Light or Foom Dark according to the interface base. Existing stored choices use the same IDs. Palette replacement resets OSC overrides; OSC 104 restores the active theme's ANSI defaults. Settings previews all 16 colors, bold, dim and selection. Third-party palette licenses are bundled in the packaged notices.
+Terminal colors are independently stored as `terminalTheme`: `follow` (default), a built-in ID (`foom-light`, `foom-dark`, `solarized-light`, `solarized-dark`, `dracula` or the ID of a [bundled artwork theme](themes.md#bundled-artwork)), a `user:<folder>` ID, or a portable palette object accepted by profile/IPC validation. Config files use the named choices; custom palette files have the format in [Custom theme files](themes.md#custom-theme-files-205). The object has exactly foreground, background, cursor, selectionBackground and the 16 named ANSI colors (black through brightWhite), each a six-digit `#RRGGBB` color. Main validates every key and value; the host protocol validates palettes again. Both processes and the renderer share the same resolver. Default follows the active interface theme’s companion palette when available, otherwise Foom Light or Foom Dark according to the interface base. Existing stored choices use the same IDs. Palette replacement resets OSC overrides; OSC 104 restores the active theme's ANSI defaults. Settings previews all 16 colors, bold, dim and selection. Third-party palette licenses are bundled in the packaged notices.
 
 The renderer shows preflight until setup is complete; subsequent configuration lives in Settings. The default worktree location applies to the New worktree flow.
 
@@ -248,6 +248,17 @@ agent-editable config. Settings → General presents **Check for updates** and f
 update/error status, plus **Restart to update** with the running-agent count only
 for a downloaded stable macOS update. The restart capability accepts no arguments
 and uses the registered-window/main-frame IPC boundary. See [updates](../product.md#updates-603).
+
+### Persistent local shells (#861)
+
+General saves `persistentShells` as an optional boolean in the profile. Missing
+means off. Main projects `localHostAvailable` separately and rejects renderer
+attempts to set availability or enable an unavailable host. Neither field belongs
+to agent-editable config. After profile selection, main checks platform, path,
+profile permissions, keychain support and availability, and the sealed host
+catalog. A live compatible host can reconnect without the catalog. The
+[local session contract](../contracts/local-sessions.md#desktop-shells) owns
+enrollment, launch and recovery.
 
 ### Environment keychain access (#717)
 

@@ -604,3 +604,79 @@ test("revalidates a prepared spawn after each quit pause", async () => {
   expect(create).not.toHaveBeenCalled();
   await context.dispose();
 });
+
+test.each([true, false])(
+  "host inventory precedes saved shell restore with restart preference %s",
+  async (restoreSessions) => {
+    const saved: StoredSession = {
+      id: "live",
+      agent: "shell",
+      kind: "shell",
+      repository: repo.path,
+      worktree: tree.path,
+      branch: tree.branch,
+      attention: "evaluator",
+      state: null,
+      dormant: true,
+      exited: true,
+      running: true,
+    };
+    const workspace = new Workspace({
+      ...deps,
+      terminals: {
+        ...deps.terminals,
+        recoveredShells: () =>
+          new Map([
+            ["live", tree.path],
+            ["unsaved", "/other"],
+          ]),
+      },
+      sessions: { load: () => Promise.resolve([saved]), save: vi.fn(), flush: vi.fn() },
+    });
+    workspace.configure({ hooks: true, agents: ENABLED_AGENTS, restoreSessions });
+    await workspace.restore();
+    await workspace.restartSaved();
+    expect(workspace.snapshot().terminals).toMatchObject([
+      { id: "live", worktree: tree.path, exited: false },
+      { id: "unsaved", home: true, exited: false },
+    ]);
+    expect(vi.mocked(deps.terminals, true).create.mock.calls).toHaveLength(0);
+    await workspace.dispose();
+  },
+);
+
+test.each([true, false])(
+  "detached exits and unresolved host recovery suppress duplicate launch (%s)",
+  async (verified) => {
+    const saved: StoredSession = {
+      id: "gone",
+      kind: "shell",
+      agent: "shell",
+      repository: repo.path,
+      worktree: tree.path,
+      branch: tree.branch,
+      attention: "evaluator",
+      state: null,
+      dormant: true,
+      exited: true,
+      running: true,
+    };
+    const workspace = new Workspace({
+      ...deps,
+      terminals: {
+        ...deps.terminals,
+        recoveredShells: () => (verified ? new Map([["gone", 7]]) : null),
+      },
+      sessions: { load: () => Promise.resolve([saved]), save: vi.fn(), flush: vi.fn() },
+    });
+    await workspace.restore();
+    await workspace.restartSaved();
+    expect(workspace.snapshot().terminals[0]).toMatchObject({
+      id: "gone",
+      exited: true,
+      exitCode: verified ? 7 : -1,
+    });
+    expect(vi.mocked(deps.terminals, true).create.mock.calls).toHaveLength(0);
+    await workspace.dispose();
+  },
+);

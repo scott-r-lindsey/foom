@@ -13,7 +13,9 @@ async function members(group: number) {
   });
   const live = new Map<number, string>();
   for (const line of stdout.trim().split("\n")) {
-    const row = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(line);
+    // Darwin pads lstart. Strip it on every row, even when the PTY moves
+    // into or out of the last row already trimmed with the whole snapshot.
+    const row = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(line.trimEnd());
     if (!row) throw new Error("Cannot inspect local process group");
     if (Number(row[3]) !== group || row[4]?.startsWith("Z")) continue;
     const pid = Number(row[1]);

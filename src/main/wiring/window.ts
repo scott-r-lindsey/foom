@@ -75,8 +75,8 @@ export async function buildWindow(
 ): Promise<BrowserWindow> {
   if (
     wiring.quitting ||
-    wiring.quitCommitted ||
-    (wiring.quitPending && !quitOwnerSignal) ||
+    // Even a windowless host drain failure needs a trusted confirmation owner.
+    ((wiring.quitCommitted || wiring.quitPending) && !quitOwnerSignal) ||
     wiring.windows.size >= 32
   )
     throw new Error("Unable to open another window");
