@@ -1,0 +1,357 @@
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile, stat, rename } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { LocalLedger } from "../../../../src/main/control/local-ledger";
+import { ControlStore } from "../../../../src/main/control/store";
+import { object } from "../../../../src/shared/control-validation";
+import { harness, repo } from "./orchestration-helpers";
+
+describe.skipIf(process.platform === "win32")("local effect recovery", () => {
+  let root: string;
+  let ledger: LocalLedger;
+  const launch = { epoch: randomUUID(), generation: randomUUID(), id: "parent" };
+  const input = { branch: "private-branch", idempotencyKey: "secret-key" };
+  const path = () => join(root, "local-operations.json");
+  const bytes = () => readFile(path(), "utf8");
+  const open = () => LocalLedger.open(root, launch.epoch, [launch], "resume");
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "ledger-"));
+    ledger = await LocalLedger.open(root, launch.epoch, [launch], "new-host");
+  });
+  afterEach(async () => {
+    await ledger.close().catch(() => undefined);
+    await rm(root, { recursive: true, force: true });
+  });
+  function main(h = harness()) {
+    const token = h.grant.env["FOOM_CONTROL_TOKEN"] ?? "";
+    const policy = h.service.localEffects(ledger, [{ launch, token }]);
+    const call = (method: string, params: unknown, signal = new AbortController().signal) =>
+      policy.invoke(
+        {
+          launch,
+          adapter: "control",
+          input: { version: 1, instanceId: launch.epoch, method, params },
+        },
+        signal,
+      );
+    const tool = (name: string, args: unknown) =>
+      policy.invoke(
+        {
+          launch,
+          adapter: "mcp",
+          input: {
+            jsonrpc: "2.0",
+            id: 12,
+            method: "tools/call",
+            params: { name, arguments: args },
+          },
+        },
+        new AbortController().signal,
+      );
+    return { ...h, policy, call, tool, token };
+  }
+  test("lost reply after a confirmed effect survives audit clearing and fresh main grants across both adapters", async () => {
+    const first = main();
+    const store = new ControlStore(root);
+    first.persist.mockImplementation((record) => store.persist(record));
+    // Discard the original reply. Only the caller's key is known.
+    await first.tool("create_worktree", input);
+    expect(first.host.createWorktree).toHaveBeenCalledOnce();
+    await store.clearAudit();
+    await ledger.close();
+    first.service.close();
+    const snapshot = await bytes();
+    expect((await stat(path())).mode & 0o777).toBe(0o600);
+    for (const secret of [
+      first.token,
+      first.actor.generation,
+      repo,
+      input.branch,
+      input.idempotencyKey,
+      "repository",
+      "principal",
+    ])
+      expect(snapshot).not.toContain(secret);
+    await new ControlStore(root).recover();
+    ledger = await open();
+    const next = main();
+    expect(next.actor.generation).not.toBe(first.actor.generation);
+    const query = { idempotencyKey: input.idempotencyKey };
+    const lookup = await next.call("operation_status", query);
+    expect(lookup).toMatchObject({
+      status: 200,
+      body: { result: { action: "create_worktree", status: "succeeded", reason: "completed" } },
+    });
+    const receipt = object(object(lookup.body)["result"]);
+    expect(
+      await next.tool("operation_status", { operationId: receipt["operationId"] }),
+    ).toMatchObject({ body: { result: { structuredContent: receipt } } });
+    expect(await next.call("create_worktree", input)).toEqual(lookup);
+    expect(await next.tool("create_worktree", { ...input, branch: "other" })).toMatchObject({
+      status: 200,
+      body: {
+        result: {
+          isError: true,
+          structuredContent: { error: "conflict", reason: "idempotency-key-reused" },
+        },
+      },
+    });
+    expect(await next.call("create_worktree", { ...input, branch: "other" })).toMatchObject({
+      status: 400,
+      body: { error: "conflict" },
+    });
+    expect(next.host.createWorktree).not.toHaveBeenCalled();
+    expect(next.persist).not.toHaveBeenCalled();
+    expect((await next.call("operation_status", { operationId: randomUUID() })).status).toBe(404);
+    expect((await next.call("handoff", {})).status).toBe(403);
+    const who = object(object((await next.call("whoami", {})).body)["result"]);
+    expect(who["capabilities"]).toEqual(
+      expect.arrayContaining(["operation_status", "create_worktree"]),
+    );
+  });
+  test("pending confirmation and running delivery become indeterminate, with no reusable answer", async () => {
+    const h = harness();
+    const { operations } = ledger.bind(launch, h.actor, h.operations);
+    const pending = await operations.begin(
+      h.actor,
+      "remove_worktree",
+      "remove",
+      "identity",
+      "target",
+      true,
+      "private confirmation",
+    );
+    const answer = operations.confirmation(h.actor, pending.operationId, "identity");
+    await operations.begin(h.actor, "prompt", "send", "private text", "child");
+    expect(await bytes()).not.toContain("private");
+    await ledger.close();
+    await expect(answer("identity", true)).rejects.toThrow("unauthorized");
+    ledger = await open();
+    const next = main();
+    for (const key of ["send", "remove"]) {
+      expect(await next.call("operation_status", { idempotencyKey: key })).toMatchObject({
+        body: { result: { status: "indeterminate", reason: "uncertain" } },
+      });
+    }
+    expect(await bytes()).not.toMatch(/pending_confirmation|running/);
+    expect(next.host.dialog).not.toHaveBeenCalled();
+  });
+  test("loss during the effect never sends it again", async () => {
+    const first = main();
+    const started = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    first.host.createWorktree.mockImplementationOnce(async () => {
+      started.resolve(undefined);
+      await release.promise;
+      return { path: repo, branch: "b", identity: "i" };
+    });
+    const pending = first.call("create_worktree", input);
+    await started.promise;
+    await ledger.close();
+    ledger = await open();
+    const next = main();
+    expect(await next.call("create_worktree", input)).toMatchObject({
+      body: { result: { status: "indeterminate" } },
+    });
+    release.resolve(undefined);
+    expect((await pending).status).toBe(503);
+    expect(next.host.createWorktree).not.toHaveBeenCalled();
+  });
+  test.each(["caller", "lease", "role", "grant", "expiry"])(
+    "loss of %s while syncing intent refuses the effect",
+    async (reason) => {
+      const h = main();
+      const started = Promise.withResolvers<undefined>();
+      const release = Promise.withResolvers<undefined>();
+      const controller = new AbortController();
+      h.persist.mockImplementationOnce(() => {
+        started.resolve(undefined);
+        return release.promise;
+      });
+      const pending = h.call("create_worktree", input, controller.signal);
+      await started.promise;
+      expect(await bytes()).toContain("running");
+      if (reason === "caller") controller.abort();
+      if (reason === "lease") h.policy.disconnect();
+      if (reason === "role") h.service.setRole("parent", "agent");
+      if (reason === "grant") h.grant.dispose();
+      if (reason === "expiry") await h.policy.expire(launch);
+      release.resolve(undefined);
+      expect((await pending).status).toBe(503);
+      expect(h.host.createWorktree).not.toHaveBeenCalled();
+      if (reason === "caller") {
+        expect(await h.call("create_worktree", input)).toMatchObject({
+          body: { result: { status: "indeterminate" } },
+        });
+      } else
+        expect(
+          (await h.call("operation_status", { idempotencyKey: input.idempotencyKey })).status,
+        ).toBe(503);
+    },
+  );
+  test("role revocation aborts a live human confirmation and a late yes cannot delete", async () => {
+    const h = main();
+    const tree = await h.mutate("create_worktree", { branch: "owned" });
+    const dialog = Promise.withResolvers<AbortSignal>();
+    const answer = Promise.withResolvers<boolean>();
+    h.host.dialog.mockImplementationOnce((_, signal) => {
+      dialog.resolve(signal);
+      return answer.promise;
+    });
+    const removed = vi.fn();
+    const done = Promise.withResolvers<undefined>();
+    h.host.remove.mockImplementationOnce(async (_, __, ___, confirm) => {
+      try {
+        const accepted = await confirm("owned", "dirty");
+        if (accepted) removed();
+        return accepted;
+      } finally {
+        done.resolve(undefined);
+      }
+    });
+    const result = await h.call("remove_worktree", {
+      worktreeId: tree.resultId,
+      idempotencyKey: "remove",
+    });
+    expect(result).toMatchObject({ body: { result: { status: "pending_confirmation" } } });
+    const signal = await dialog.promise;
+    h.service.setRole("parent", "agent");
+    expect(signal.aborted).toBe(true);
+    answer.resolve(true);
+    await done.promise;
+    expect(removed).not.toHaveBeenCalled();
+  });
+  test("expiry purges only the exact live generation and replacement epochs inherit nothing", async () => {
+    const h = main();
+    await h.call("create_worktree", input);
+    await h.policy.expire({ ...launch, epoch: randomUUID() });
+    expect(await bytes()).toContain("succeeded");
+    await h.policy.expire(launch);
+    expect(await bytes()).not.toContain("succeeded");
+    await ledger.close();
+    ledger = await LocalLedger.open(root, launch.epoch, [{ ...launch, code: 0 }], "resume");
+    expect(() => main()).toThrow("unauthorized");
+    await ledger.close();
+    ledger = await LocalLedger.open(root, randomUUID(), [], "new-host");
+    expect(() => main()).toThrow("unauthorized");
+  });
+  test("requires independent repository authority, exact identity and a single writer", async () => {
+    await expect(open()).rejects.toThrow("unavailable");
+    const h = main();
+    for (const wrong of [{ epoch: randomUUID() }, { id: "other" }, { generation: randomUUID() }]) {
+      expect(
+        (
+          await h.policy.invoke(
+            { launch: { ...launch, ...wrong }, adapter: "control", input: {} },
+            new AbortController().signal,
+          )
+        ).status,
+      ).toBe(503);
+    }
+    await h.call("create_worktree", input);
+    await ledger.close();
+    await expect(LocalLedger.open(root, launch.epoch, [launch], "new-host")).rejects.toThrow();
+    ledger = await open();
+    expect(() => ledger.bind(launch, { ...h.actor, repository: "foreign" }, h.operations)).toThrow(
+      "unauthorized",
+    );
+    const next = harness();
+    next.orchestration.revoke("parent");
+    expect(() => main(next)).toThrow("forbidden");
+    const valid = main();
+    expect(() => main(valid)).toThrow("unauthorized");
+    valid.policy.disconnect();
+  });
+  test("fails shut on missing, unsafe or malformed recovery state", async () => {
+    const h = main();
+    await h.call("create_worktree", input);
+    await ledger.close();
+    const text = await bytes();
+    for (const bad of [
+      text.replace("succeeded", "pending"),
+      text.replace("completed", "raw"),
+      text.replace(/"key":"./u, '"key":"!'),
+      text.replace("createdAt", "unknown"),
+      text + " ",
+      "{}",
+    ]) {
+      await writeFile(path(), bad);
+      await expect(open()).rejects.toThrow("unavailable");
+    }
+    await rm(path());
+    await expect(open()).rejects.toThrow("unavailable");
+    await writeFile(path(), text, { mode: 0o644 });
+    await expect(open()).rejects.toThrow("unavailable");
+  });
+  test("storage failure before reservation cannot dispatch", async () => {
+    const h = main();
+    await rename(root, root + "-moved");
+    try {
+      expect((await h.call("create_worktree", input)).status).toBe(503);
+      expect(h.host.createWorktree).not.toHaveBeenCalled();
+    } finally {
+      await rename(root + "-moved", root);
+    }
+  });
+  test("child input retries return the receipt after the child disappears and never persist the prompt", async () => {
+    const first = main();
+    const { id } = await first.child("input");
+    const params = { id, text: "private user input", idempotencyKey: "send" };
+    const result = await first.call("prompt", params);
+    expect(result).toMatchObject({ status: 200, body: { result: { status: "succeeded" } } });
+    expect(first.host.reply).toHaveBeenCalledOnce();
+    expect(await bytes()).not.toContain(params.text);
+    await ledger.close();
+    ledger = await open();
+    const next = main();
+    expect(await next.call("prompt", params)).toEqual(result);
+    expect((await next.call("prompt", { ...params, text: "different" })).body).toMatchObject({
+      error: "conflict",
+    });
+    expect(next.host.reply).not.toHaveBeenCalled();
+  });
+  test("concurrent repeats share a reservation and malformed or stale inventory fails closed", async () => {
+    const h = main();
+    const responses = await Promise.all([
+      h.call("create_worktree", input),
+      h.call("create_worktree", input),
+    ]);
+    const ids = responses.map((r) => object(object(r.body)["result"])["operationId"]);
+    expect(ids[0]).toBe(ids[1]);
+    expect(h.host.createWorktree).toHaveBeenCalledOnce();
+    await ledger.close();
+    await expect(
+      LocalLedger.open(root, launch.epoch, [launch, launch], "resume"),
+    ).rejects.toThrow();
+    await expect(LocalLedger.open(root, randomUUID(), [launch], "resume")).rejects.toThrow();
+    ledger = await LocalLedger.open(root, launch.epoch, [], "resume");
+    expect(await bytes()).not.toContain("succeeded");
+  });
+  test("full live ledger refuses new work without evicting existing keys", async () => {
+    const h = main();
+    const result = await h.call("create_worktree", input);
+    await ledger.close();
+    const state = object(JSON.parse(await bytes()));
+    const rows = state["entries"];
+    if (!Array.isArray(rows)) throw new Error("Missing receipts");
+    const first = object(rows[0]);
+    const operation = object(first["operation"]);
+    for (let n = 1; n < 4096; n++) {
+      rows.push({
+        ...first,
+        key: n.toString(16).padStart(64, "0"),
+        operation: { ...operation, operationId: randomUUID() },
+      });
+    }
+    await writeFile(path(), JSON.stringify(state));
+    ledger = await open();
+    const next = main();
+    expect(
+      (await next.call("create_worktree", { ...input, idempotencyKey: "new" })).body,
+    ).toMatchObject({ error: "capacity" });
+    expect(await next.call("create_worktree", input)).toEqual(result);
+    expect(next.host.createWorktree).not.toHaveBeenCalled();
+  });
+});

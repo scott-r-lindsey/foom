@@ -41,6 +41,14 @@ function requireField(valid: boolean, field: (typeof MCP_ERROR_FIELDS)[number]):
 const REFUSED =
   "forbidden: you are not this repository's Foom orchestrator. Only the human can grant that role; call whoami to check.";
 
+export function controlTools(service: ControlService, dispatcher = false) {
+  return mcpTools(
+    service.childLimit(),
+    agentProviders().map((provider) => provider.id),
+    dispatcher,
+  );
+}
+
 export function mcpToolFailure(error: ControlError, refused: boolean, noCommits = false) {
   const body = controlErrorBody(
     !noCommits && error.code === "no-commits" ? new ControlError("not_found") : error,
@@ -175,11 +183,7 @@ export class ControlMcp {
       return result({});
     }
     if (!session.ready) throw new ControlError("invalid_request");
-    const registry = mcpTools(
-      this.service.childLimit(),
-      agentProviders().map((provider) => provider.id),
-      actor.role === "dispatcher",
-    );
+    const registry = controlTools(this.service, actor.role === "dispatcher");
     const available = this.service
       .listed(actor)
       .flatMap((name) => registry.filter((tool) => tool.name === name));

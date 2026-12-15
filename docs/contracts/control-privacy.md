@@ -47,13 +47,25 @@ IDs, action, timestamp, outcome and fixed reason. For child input retain hashes 
 tails; initial prompts are omitted. Store a separate private action log, rotate at 10 MiB, retain at most
 five files and 30 days, and support clearing it. Audit intent must be persisted
 before mutations; log failure refuses automation but never blocks human terminal
-input. Terminal snapshots are removed after the outcome audit is durable; in-memory
+input. Terminal snapshots are removed after the outcome audit is durable; ordinary in-memory
 deduplication lasts until quit. Startup validates snapshots before publishing the
 listener: settled snapshots are removed without duplicate audit entries, while
 pending-confirmation and running snapshots produce indeterminate entries in a
 batched write and sync (split only at the 10 MiB rotation boundary). All snapshots
 are then removed. Invalid/unreadable snapshots or audit failures refuse startup;
 recovery never restores credentials or replays operations.
+
+The [local effects lease](local-sessions.md#main-owned-effect-recovery-862-phase-b-slice-4)
+has one additional main-owned file, `control/local-operations.json`. It survives
+quit and audit clearing for live host launches. The private atomic snapshot
+is limited to 4,096 receipts and 8 MiB per profile. It contains a version,
+host epoch, launch generations, SHA-256 digests of scope, key and canonical
+input, operation and scoped target/result IDs, action, status, timestamps and
+fixed reason codes. No paths, caller text, proposals, grant tokens, principals,
+approvals or raw diagnostics are stored there. Full storage refuses new work.
+Only confirmed exit or authoritative inventory can retire a launch. While main
+is absent, cleanup waits for the next authenticated reconciliation. A verified
+new host retires the prior epoch. Recovery never grants access from stored data.
 
 Children appear under their own worktree in the repository sidebar, each with a
 small, dim child glyph, a parent-naming tooltip and an independent light. Hover,

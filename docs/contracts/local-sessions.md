@@ -260,7 +260,7 @@ fields within the byte limit and a maximum of eight top-level keys in total.
 The following four fields remain mandatory and strictly validated.
 
 - `major` is an integer from 1 through 65535. This fixture speaks 2.
-- `minor` is an integer from 0 through 65535. The host sends 2, or 3 with `invocation-reads`.
+- `minor` is an integer from 0 through 65535. The host sends 2, or 4 with `invocation-reads` and `invocation-effects`.
 - `build` is the lowercase 64-digit hexadecimal SHA-256 verified at bootstrap.
 - `capabilities` contains up to 32 unique names matching `[a-z][a-z0-9-]{0,31}`.
 
@@ -277,8 +277,8 @@ same one-byte request and bounded snapshot as v1.
 The [main client](../../src/main/terminals/local-inventory-client.ts) additionally
 requires the authenticated `management` and `views` capabilities. Instead of the inventory
 selector, it sends one byte (`0x02`) and waits for the same byte in reply.
-This selector and its [read extension](#authenticated-invocation-reads-862-phase-b-slice-3)
-take the app lease and retire the preceding socket.
+This selector, its [read extension](#authenticated-invocation-reads-862-phase-b-slice-3)
+and its [effects extension](#main-owned-effect-recovery-862-phase-b-slice-4) take the app lease and retire the preceding socket.
 The authenticated channel fixes the epoch for all requests. V1 has no lease
 selector. The detached server refuses connections until bootstrap succeeds.
 
@@ -500,7 +500,8 @@ An effect already started can have an unknown outcome.
 The policy adapter receives the host-selected launch, adapter kind, untrusted
 JSON object and cancellation signal. It must validate the method and arguments,
 resolve current repository, role and parent authority and check cancellation
-again before effects. Only [synchronous reads](#authenticated-invocation-reads-862-phase-b-slice-3) can cross the app lease. No hook or control credential authorizes an app connection. Hostile
+again before effects. The [read lease](#authenticated-invocation-reads-862-phase-b-slice-3) and
+[effects lease](#main-owned-effect-recovery-862-phase-b-slice-4) have separate selectors. No hook or control credential authorizes an app connection. Hostile
 same-UID processes and root remain outside the guarantee.
 
 ## Hook evidence (#862, phase B slice 2)
@@ -551,7 +552,7 @@ On selector 3, positive management sequences and negative read sequences
 share the stream. Frames can be split or coalesced. Each read starts at the
 host with `[sequence,id,generation,adapter,input]`. The adapter is `control`
 or `mcp` and input is the bounded untrusted request object. The epoch comes
-from the connection. Main answers synchronously in order with
+from the connection. Main answers in order with
 `[sequence,status,body]`, using an object for 200, 400, 403 or 503 and null
 for 202. Sequences start at −1 and decrease by one. Both directions require
 compact lossless UTF-8 JSON with LF and at most 264 KiB including framing.
@@ -569,7 +570,7 @@ The host bearer never travels as authentication on this channel. Nothing
 recreates authority from inventory or a terminal ID. The CLI and MCP allow
 only granted `whoami`, `manual` and `sessions` reads. Session metadata does
 not refresh hosts. Even `session_state` stays disabled because it can mark a
-child as read. All effects and operation recovery are disabled.
+child as read. Selector 3 disables effects and operation recovery.
 
 MCP `tools/call` returns tool refusals and invalid tool arguments as HTTP
 200 JSON-RPC results with `isError: true`, including role guidance or valid
@@ -577,23 +578,69 @@ manual section IDs when applicable. Malformed protocol envelopes and
 authentication failures remain transport errors. Control keeps HTTP 400
 for invalid requests and 403 for forbidden methods.
 
-### Unresolved decision about effect recovery
+## Main-owned effect recovery (#862, phase B slice 4)
 
-A host grant survives main loss. If an effect succeeds and the reply is
-lost, a caller can submit the same key again. Cancelling old requests cannot
-identify that retry. [Same-grant deduplication and operation status](control-identity.md)
-must be reconciled with [retention ending at quit](control-privacy.md).
-Current main recovery clears settled receipts and a fresh principal has a
-new generation. Where should the evidence needed to recognize retries live?
+The user selected option 1 on 2026-12-15. Main owns authorization, durable
+operation reservations, receipts and audit. The host keeps the endpoint,
+authenticates the live launch and forwards requests under the current lease.
+No host ledger, restored grant or desktop agent launch is part of this slice.
 
-1. Keep main authoritative. Change retention and recovery to preserve bounded,
-   nonsecret hashed keys, fingerprints and receipts across main restarts for
-   the live host epoch and launch generation. Revalidate authority separately,
-   mark unresolved intents indeterminate and never restore approvals.
-2. Reserve keys before dispatch in a bounded, in-memory host ledger and keep
-   receipts there for the live grant. Mark uncertain outcomes indeterminate
-   on main loss. Policy and audit remain in main. This moves part of operation
-   ownership to the host ahead of #864.
+### Authentication and lifetime
 
-Neither option is selected or implemented. Effectful calls remain disabled
-pending that decision.
+An endpoint-enabled v2 host advertises `invocation-effects`. Only a client
+with an explicit effects adapter requires it and exchanges selector `0x04`.
+An older peer cannot silently downgrade the request to read-only management.
+Selectors 2 and 3 keep their original permissions. Selector 4 extends the
+[read protocol](#authenticated-invocation-reads-862-phase-b-slice-3) with
+asynchronous operations and HTTP 404 for control lookup misses. Main starts
+accepted requests immediately and emits bounded replies in sequence order.
+The existing 16-call limit, frame limits and ten-second response deadline
+apply. There is no execution queue or automatic retry.
+
+Two compact host notices use sequence zero and at most 1,024 bytes with LF.
+`[0,negativeSequence]` cancels a pending caller. A cancellation crossing a
+completed reply is harmless. `[0,id,generation]` expires that exact launch in
+the authenticated epoch on exit. A dropped lease invalidates all its calls
+and pending approvals, including dialogs that outlast the initial response.
+An effect may have started before cancellation reaches main. Reconcile it by
+key or operation ID before considering any further action.
+
+### Recovery and expiry
+
+Under the profile lock, trusted main opens one [private ledger](../../src/main/control/local-ledger.ts)
+with the authenticated epoch and complete inventory. Only a known new host
+can initialize a new epoch. Resume requires a matching, valid ledger. Never
+interpret an unavailable or incomplete inventory as an empty one. On open,
+discard exited or absent generations and convert pending confirmations and
+running intents to `indeterminate` with reason `uncertain` before dispatch.
+Opening another writer, a missing resume file, invalid data, unsafe permissions
+or a storage failure cannot authorize a mutation.
+
+Main independently authenticates a fresh grant and checks current repository
+orchestrator authority for the same terminal. Main binds receipts only to the
+matching epoch, launch generation and hash of terminal, repository and
+worktree identity. Receipt lookup checks the current principal and scope.
+Role change, disposal and lease loss invalidate the binding immediately.
+A new principal alone cannot inherit a previous launch's records. Main never
+restores a token, approval, role or callback from the ledger.
+
+Exit expires a generation. If main is absent, the next authenticated inventory
+retires it, including after the host's 24-hour absence deadline. A verified new
+host replaces the expired epoch. Disconnect alone never evicts live keys, and
+an old timestamp alone cannot prove that a launch has expired. The existing
+[privacy limits](control-privacy.md) bound retained data while main is away.
+
+### Permitted calls
+
+In addition to slice 3 reads, the explicit lease allows `operation_status`
+and the existing ledger-backed orchestrator methods `create_worktree`,
+`launch`, `review`, `stop`, `close`, `remove_worktree`, `prompt` and
+`send_keys`. These are main's existing workspace handlers. No agent is
+routed through the local host. Other methods, including pairing, role
+changes, handoff, boards and previews, remain unavailable on this adapter.
+
+The [operation contract](control-identity.md) applies to both CLI and MCP.
+Main syncs the reservation and ordinary audit intent before the effect.
+Matching retries return the scoped operation receipt without execution.
+A conflicting fingerprint refuses key reuse. No recovery step resumes an
+operation or an outstanding human decision.

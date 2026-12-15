@@ -2795,6 +2795,142 @@ test("local host invocation reads use the authenticated Electron lease and refus
   }
 });
 
+test("local host recovers a confirmed effect after Electron dies before the reply", {
+  skip: process.platform === "win32",
+  timeout: deadline(45_000),
+}, async (context) => {
+  const { killFixtureMain } = require("./harness.js");
+  const { randomBytes, randomUUID } = require("node:crypto");
+  const { once } = require("node:events");
+  const { localInventoryServer } = require("../../build/terminal-host/local-inventory.js");
+  const root = await mkdtemp(path.join(tmpdir(), "l"));
+  removeAfterApps(context, root);
+  const socket = path.join(root, "s");
+  const launch = { epoch: randomUUID(), generation: randomUUID(), id: "parent" };
+  const profileId = randomBytes(16).toString("hex");
+  const secret = randomBytes(32);
+  const peers = new Set();
+  let invoke;
+  const server = localInventoryServer(
+    {
+      epoch: launch.epoch,
+      supportsReads: true,
+      connect({ policy }) {
+        invoke = policy;
+        return { disconnect() {}, inventory: () => [launch] };
+      },
+    },
+    profileId,
+    secret,
+    "c".repeat(64),
+  );
+  server.on("secureConnection", (peer) => peers.add(peer));
+  server.listen(socket);
+  try {
+    await once(server, "listening");
+    let prior;
+    for (const mode of ["new-host", "resume"]) {
+      const app = await launchApp(context, { fixture: "empty-board" });
+      await app.evaluate(
+        async (_, { modulePath, root, mode, launch, socket, profileId, key }) => {
+          const load = process.getBuiltinModule("node:module").createRequire(modulePath);
+          const { ControlService } = load("../control/service.js");
+          const { ControlStore } = load("../control/store.js");
+          const { Operations } = load("../control/operations.js");
+          const { Orchestration } = load("../control/orchestration.js");
+          const { LocalLedger } = load("../control/local-ledger.js");
+          const directory = await load("../../node-common/private-files.js").privateDirectory(root);
+          const store = new ControlStore(directory);
+          await store.recover();
+          const ledger = await LocalLedger.open(directory, launch.epoch, [launch], mode);
+          let effects = 0;
+          const orchestration = new Orchestration({
+            changed() {},
+            terminals: () => [],
+            async createWorktree(repository, branch) {
+              effects++;
+              return { path: repository + "/fixture", branch, identity: "fixture" };
+            },
+          });
+          const service = new ControlService(
+            new Operations(
+              (record) => store.persist(record),
+              (actor) => service.assertActive(actor),
+            ),
+            undefined,
+            orchestration,
+          );
+          const slot = orchestration.reserve(root, undefined, true);
+          const grant = service.prepare(root, root, "orchestrator");
+          grant.bind(launch.id);
+          slot.bind(launch.id);
+          const policy = service.localEffects(ledger, [
+            { launch, token: grant.env.FOOM_CONTROL_TOKEN },
+          ]);
+          const committed = Promise.withResolvers();
+          const lease = await load(modulePath).manageLocalSessions(
+            { socket, profileId, secret: Buffer.from(key, "hex") },
+            launch.epoch,
+            new Set(),
+            false,
+            {
+              ...policy,
+              async invoke(request, signal) {
+                const response = await policy.invoke(request, signal);
+                committed.resolve({ effects, response });
+                if (mode === "new-host") await new Promise(() => {});
+                return response;
+              },
+            },
+          );
+          globalThis.localCommitted = committed.promise;
+          globalThis.localCleanup = async () => {
+            lease.disconnect();
+            grant.dispose();
+            await ledger.close();
+          };
+        },
+        {
+          modulePath: path.resolve("build/main/terminals/local-inventory-client.js"),
+          root,
+          mode,
+          launch,
+          socket,
+          profileId,
+          key: secret.toString("hex"),
+        },
+      );
+      const response = invoke({
+        launch,
+        adapter: "control",
+        input: {
+          version: 1,
+          instanceId: launch.epoch,
+          method: "create_worktree",
+          params: { branch: "fixture", idempotencyKey: "same" },
+        },
+        signal: new AbortController().signal,
+      }).catch(() => null);
+      const committed = await app.evaluate(() => globalThis.localCommitted);
+      assert.equal(committed.response.status, 200);
+      assert.equal(committed.response.body.result.status, "succeeded");
+      if (mode === "new-host") {
+        assert.equal(committed.effects, 1);
+        prior = committed.response;
+        await killFixtureMain(app);
+        assert.equal(await response, null);
+      } else {
+        assert.equal(committed.effects, 0);
+        assert.deepEqual(await response, prior);
+        await app.evaluate(() => globalThis.localCleanup());
+      }
+    }
+  } finally {
+    for (const peer of peers) peer.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("local host accepts deny-only macOS ACLs and rejects grants before enrollment", {
   skip: process.platform !== "darwin",
   timeout: deadline(45_000),

@@ -4,8 +4,13 @@ export interface LocalRead {
   input: Record<string, unknown>;
 }
 
-// Only synchronous reads can use this lane. No deferred work or retry.
-export type LocalReader = (request: LocalRead) => {
-  status: 200 | 202 | 400 | 403 | 503;
+export interface LocalReply {
+  status: 200 | 202 | 400 | 403 | 404 | 503;
   body?: unknown;
-};
+}
+export type LocalReader = (request: LocalRead) => LocalReply | Promise<LocalReply>;
+export interface LocalEffects {
+  invoke(request: LocalRead, signal: AbortSignal): Promise<LocalReply>;
+  expire(launch: LocalRead["launch"]): Promise<void>;
+  disconnect(): void;
+}

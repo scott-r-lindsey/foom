@@ -725,3 +725,8 @@ per-invocation reducer state and the last 64 accepted signals. The current
 app lease can [read by generation and cursor](../contracts/local-sessions.md#hook-evidence-862-phase-b-slice-2).
 An overflow or a skipped provider sequence suppresses replay of the affected
 interval. Evidence remains in memory and never extends retention.
+
+The separate [effects selector](../contracts/local-sessions.md#main-owned-effect-recovery-862-phase-b-slice-4)
+forwards bounded asynchronous calls to main. Caller cancellation and exit
+notices are specific to that authenticated lease. The host never chooses an
+orchestrator role or stores receipts. Desktop launch routing stays unchanged.

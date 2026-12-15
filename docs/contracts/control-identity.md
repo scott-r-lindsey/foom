@@ -163,7 +163,7 @@ Both adapters expose the same read-only lookup: MCP `operation_status` takes
 exactly one of `operationId` or `idempotencyKey`; CLI
 `foom operation-status --operation-id <id>` or
 `foom operation-status --idempotency-key <key>` returns the same JSON record.
-Scope both selectors to the authenticated actor's immutable principal generation
+For ordinary grants scope both selectors to the authenticated actor's immutable principal generation
 and repository, never a caller-supplied actor. Recheck authorization on every
 lookup; revoked grants cannot query, and replacement orchestrators do not inherit
 records. Unknown and foreign selectors return the same `not_found` response.
@@ -185,6 +185,18 @@ mutations when full rather than evicting records for an active grant. Lookup nev
 replays a mutation. A timeout, `not_found` or `indeterminate` result does not prove
 that no side effect occurred and must not trigger an automatic retry with a new
 key; unresolved outcomes require human reconciliation.
+
+For the [local effects lease](local-sessions.md#main-owned-effect-recovery-862-phase-b-slice-4)
+only, one host launch may outlive several main processes. Its logical operation
+scope spans fresh main principals only after independent authentication, current
+orchestrator checks and exact binding to the same live epoch, generation,
+terminal, repository and worktree. Main hashes each key and the canonical
+action, target, confirmation requirement and validated input. Repeat lookup
+returns only the receipt fields above. Reusing the key with a different
+fingerprint returns `conflict`. A replacement launch with the same terminal ID
+has no access. Revocation stops reads and writes under the old grant. Pending
+approvals cannot cross a lease. Recovery marks unresolved intents indeterminate
+and requires a new human decision for any further action.
 
 Removal confirmation is tied to the actor, worktree identity and dirty state;
 recheck all three before deletion using the existing service. Pending removals from

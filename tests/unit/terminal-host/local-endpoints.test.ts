@@ -1,3 +1,6 @@
+import { LocalLedger } from "../../../src/main/control/local-ledger";
+import { object } from "../../../src/shared/control-validation";
+import { harness, other } from "../main/control/orchestration-helpers";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import type { TLSSocket } from "node:tls";
@@ -121,6 +124,63 @@ describe.skipIf(process.platform === "win32")("host-owned invocation endpoints",
     if (!session) throw new Error("Missing session");
     return { "mcp-session-id": session };
   }
+  test("only a live bearer can submit a ledger-backed operation and recover it over MCP", async () => {
+    const profileId = randomBytes(16).toString("hex");
+    const secret = randomBytes(32);
+    const socket = join(root, "s");
+    const server = localInventoryServer(host, profileId, secret, "e".repeat(64));
+    const peers = new Set<TLSSocket>();
+    server.on("secureConnection", (peer: TLSSocket) => peers.add(peer));
+    const ledger = await LocalLedger.open(root, host.epoch, [launch], "new-host");
+    const h = harness();
+    const { grant } = h.launchParent(launch.id, other);
+    const policy = h.service.localEffects(ledger, [
+      { launch, token: grant.env["FOOM_CONTROL_TOKEN"] ?? "" },
+    ]);
+    server.listen(socket);
+    try {
+      await once(server, "listening");
+      const lease = await manageLocalSessions(
+        { socket, profileId, secret },
+        host.epoch,
+        new Set(),
+        false,
+        policy,
+      );
+      const params = { idempotencyKey: "wire", branch: "fixture" };
+      const request = { version: 1, instanceId: host.epoch, method: "create_worktree", params };
+      expect(
+        (await send("/control/v1", request, { authorization: "Bearer " + "f".repeat(64) })).status,
+      ).toBe(401);
+      expect(h.host.createWorktree).not.toHaveBeenCalled();
+      const first = await send("/control/v1", request);
+      expect(first.status).toBe(200);
+      const receipt = object(await first.json())["result"];
+      expect(receipt).toMatchObject({ action: "create_worktree", status: "succeeded" });
+      const session = await start();
+      await send("/mcp", initialized, session);
+      const call = {
+        ...list,
+        method: "tools/call",
+        params: { name: "create_worktree", arguments: params },
+      };
+      expect(await (await send("/mcp", call, session)).json()).toMatchObject({
+        result: { structuredContent: receipt },
+      });
+      grant.dispose();
+      expect((await send("/control/v1", request)).status).toBe(503);
+      expect(h.host.createWorktree).toHaveBeenCalledOnce();
+      lease.disconnect();
+    } finally {
+      for (const peer of peers) peer.destroy();
+      await new Promise<void>((resolve) =>
+        server.close(() => {
+          resolve();
+        }),
+      );
+      await ledger.close();
+    }
+  });
   test("leases only synchronous reads over authenticated management and rechecks the exact grant", async () => {
     const profileId = randomBytes(16).toString("hex");
     const secret = randomBytes(32);
@@ -211,7 +271,7 @@ describe.skipIf(process.platform === "win32")("host-owned invocation endpoints",
       const other = service.prepare(root, root);
       other.bind(launch.id);
       expect((await control()).status).toBe(503);
-      reader.mockReturnValueOnce({ status: 200, body: { result: "a".repeat(300000) } });
+      reader.mockResolvedValueOnce({ status: 200, body: { result: "a".repeat(300000) } });
       expect((await control()).status).toBe(503);
       expect(
         (await send("/mcp", { jsonrpc: "2.0", method: "notifications/foo" }, session)).status,

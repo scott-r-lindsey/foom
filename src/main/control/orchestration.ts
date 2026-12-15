@@ -229,6 +229,17 @@ export class Orchestration extends OrchestrationMutations {
             : { kind: "keys", keys: params["keys"] };
         if (!isChildInput(input)) throw new ControlError("invalid_request");
         const parent = this.parent(actor);
+        const canonical = JSON.stringify([
+          input,
+          params["sensitive"] ?? false,
+          params["automatic"] ?? false,
+        ]);
+        // A recovered receipt is independent of the target's continued existence.
+        // Fresh input still has to pass all current child ownership checks below.
+        if (operations.cancellation) {
+          const prior = operations.replay(actor, method, key, canonical, id);
+          if (prior) return prior;
+        }
         let sensitive = params["sensitive"] === true;
         const classify = () => {
           const row = this.host.terminals().find((row) => row.id === id);
@@ -262,13 +273,7 @@ export class Orchestration extends OrchestrationMutations {
           if (this.host.starting?.(id)) throw new ControlError("conflict", "session-starting");
         };
         authorize();
-        const operation = await operations.begin(
-          actor,
-          method,
-          key,
-          JSON.stringify([input, params["sensitive"] ?? false, params["automatic"] ?? false]),
-          id,
-        );
+        const operation = await operations.begin(actor, method, key, canonical, id);
         if (!operation.created) return operation;
         let writing = false;
         try {

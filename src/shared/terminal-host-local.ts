@@ -47,6 +47,7 @@ export function localReadFrames(
   read: (frame: unknown[]) => void,
   abort: () => void,
   admission: (nextRead: number) => { management: boolean; read: boolean },
+  notice?: (frame: unknown[]) => void,
 ) {
   const bytes = new Uint8Array(Math.max(managementLimit, readFrameBytes));
   let used = 0;
@@ -68,9 +69,10 @@ export function localReadFrames(
         bytes.set(chunk.subarray(0, size), used);
         used += size;
         const policy = used > 1 && bytes[1] === 45; // ASCII '-'
+        const event = notice && used > 1 && bytes[1] === 48;
         if (
-          used > (policy ? readFrameBytes : managementLimit) ||
-          (used > 1 && !(policy ? allowed.read : allowed.management))
+          used > (event ? managementBytes : policy ? readFrameBytes : managementLimit) ||
+          (used > 1 && !event && !(policy ? allowed.read : allowed.management))
         )
           throw new Error();
         if (end < 0) {
@@ -78,7 +80,8 @@ export function localReadFrames(
           return;
         }
         clear();
-        if (policy) read(localFrame(bytes.subarray(0, used - 1), --sequence));
+        if (event) notice(localFrame(bytes.subarray(0, used - 1), 0));
+        else if (policy) read(localFrame(bytes.subarray(0, used - 1), --sequence));
         else management(bytes.subarray(0, used));
         allowed = undefined;
         used = 0;

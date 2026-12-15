@@ -125,6 +125,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     this.note(parent, this.entry(operation, label));
     try {
       const unused = [...parent.worktrees.values()].filter((tree) => tree.state === "unused");
+      operations.checkLease(actor);
       const tree =
         number === undefined
           ? await this.host.createWorktree(parent.repository, branch, host)
@@ -133,6 +134,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
               number,
               unused,
               (path) => {
+                operations.checkLease(actor);
                 this.parent(actor);
                 if (path === undefined && this.unused(parent) + parent.creating > WORKTREE_LIMIT)
                   throw new ControlError("capacity");
@@ -520,6 +522,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     let pressure: Operation["pressure"] = { measured: false };
     try {
       await this.board?.flushChildren();
+      operations.checkLease(actor);
       const parentCurrent = this.remoteParentGuard(actor.terminalId);
       if (authorId !== undefined && tree.pullRequest !== undefined && tree.pullRequest !== number)
         throw new ControlError("pr_binding_unresolved");
@@ -559,6 +562,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       if (review && options) tree.review = review;
       const board = this.host.childPlacement?.(show) ?? "board";
       const reviewerBoard = this.host.childPlacement?.(reviewerShow) ?? "board";
+      operations.checkLease(actor);
       const id = await this.host.launch(
         actor.terminalId,
         parent.repository,
@@ -769,6 +773,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     });
     const result = (async () => {
       try {
+        operations.checkLease(actor);
         const closed = await this.host.close(
           id,
           () => {
@@ -781,7 +786,9 @@ export class OrchestrationMutations extends OrchestrationAuthority {
               throw new ControlError("conflict", "review-in-progress", review.round);
             if (!child.exited) throw new ControlError("conflict", "session-running");
           },
-          scope.signal,
+          operations.cancellation
+            ? AbortSignal.any([scope.signal, operations.cancellation])
+            : scope.signal,
           async (reviewing) => {
             const record = reviewing
               ? await operations.reviewRemoval(actor, operation.operationId)
@@ -830,6 +837,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const child = this.own(parent, id);
     const label = child ? this.label(id) : metadataName(id);
     if (!child) return this.refuse(actor, parent, operations, operation, label, "not_found");
+    operations.checkLease(actor);
     this.reviews.stop(id);
     this.note(parent, this.entry(operation, label));
     if (child.exited)
@@ -897,6 +905,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const outcome = { accepted: false };
     void (async () => {
       try {
+        operations.checkLease(actor);
         const removed = await this.host.remove(
           parent.repository,
           tree.path,
@@ -946,7 +955,9 @@ export class OrchestrationMutations extends OrchestrationAuthority {
                 title: "Remove worktrees?",
                 accept: "Approve all",
               },
-              abort.signal,
+              operations.cancellation
+                ? AbortSignal.any([abort.signal, operations.cancellation])
+                : abort.signal,
             );
             const approved = answered && !abort.signal.aborted;
             const record = await answer(identity, approved);
