@@ -8,6 +8,18 @@ if (mode === "parser") {
 } else if (mode === "echo") {
   process.stdout.write("READY\r\n");
   process.stdin.on("data", (data) => process.stdout.write(data));
+} else if (mode === "paste") {
+  const length = Number(process.argv[3]);
+  const chunks = [];
+  let received = 0;
+  process.stdin.on("data", (chunk) => {
+    chunks.push(chunk);
+    received += chunk.length;
+    if (received < length) return;
+    require("node:fs").writeFileSync(process.argv[4], Buffer.concat(chunks));
+    process.exit(received === length ? 0 : 1);
+  });
+  process.stdout.write("PASTE_READER_READY\r\n");
 } else if (mode === "startup") {
   // Fixture CLI startup output, followed by an interactive lifetime.
   void (async () => {

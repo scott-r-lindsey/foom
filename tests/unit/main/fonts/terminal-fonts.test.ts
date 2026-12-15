@@ -99,6 +99,9 @@ test("refresh shares its process, leaves cached reads immediate, and publishes n
   const first = listTerminalFonts();
   finish("Mono A\n");
   await first;
+  // Load the same clock as the freshly imported enumerator after resetModules.
+  const { viewChanges } = await import("../../../../src/main/data/view-changes");
+  const initial = viewChanges.current("fonts");
   vi.mocked(Date.now).mockReturnValue(130_000);
   const refresh = listTerminalFonts(true);
   const concurrent = listTerminalFonts(true);
@@ -109,9 +112,16 @@ test("refresh shares its process, leaves cached reads immediate, and publishes n
     ["Mono A", "Mono B"],
     ["Mono A", "Mono B"],
   ]);
+  expect(viewChanges.current("fonts")).toBeGreaterThan(initial);
+  const published = viewChanges.current("fonts");
+  vi.mocked(Date.now).mockReturnValue(160_000);
+  const unchanged = listTerminalFonts(true);
+  finish("Mono A\nMono B\n");
+  await unchanged;
+  expect(viewChanges.current("fonts")).toBe(published);
   await expect(listTerminalFonts()).resolves.toEqual(["Mono A", "Mono B"]);
   await expect(listTerminalFonts(true)).resolves.toEqual(["Mono A", "Mono B"]);
-  expect(mock.execFile).toHaveBeenCalledTimes(2);
+  expect(mock.execFile).toHaveBeenCalledTimes(3);
 });
 
 test("cold failures are retryable, successful empty lists are cached, and failed refreshes preserve the cache", async () => {

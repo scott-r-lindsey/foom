@@ -3451,22 +3451,16 @@ test("local host desktop opt-in retains plain shells across main loss and toggle
   );
   await restored.evaluate((id) => window.desktop.input(id, 'echo "after:$$:$state"\r'), hosted);
   await expect.poll(() => tail(restored, hosted)).toContain("after:" + pid + ":retained");
-  // Measure delivery at the slave PTY, independent of Darwin's canonical
-  // input queue and readline switching modes between pasted commands.
+  // Signal from the active raw reader and drain in chunks. A shell marker
+  // before spawning dd and one-byte file writes can leave the native queue
+  // full when the host's independent input window replenishes.
   const paste = require("node:crypto").randomBytes(10_000).toString("hex");
-  await restored.evaluate(
-    ({ id, length }) =>
-      window.desktop.input(
-        id,
-        "saved=$(/bin/stty -g) && /bin/stty raw -echo && echo READY_$$_END && " +
-          "/bin/dd bs=1 count=" +
-          length +
-          ' of="$HOME/paste" 2>/dev/null && pasted=complete; ' +
-          '/bin/stty "$saved"; echo "paste:$$:$pasted"\r',
-      ),
-    { id: hosted, length: paste.length },
-  );
-  await expect.poll(() => tail(restored, hosted)).toContain("READY_" + pid + "_END");
+  const probe = path.join(__dirname, "host-probe.js");
+  await restored.evaluate(({ id, command }) => window.desktop.input(id, command), {
+    id: hosted,
+    command: `"${process.execPath}" "${probe}" paste ${paste.length} "$HOME/paste" && echo "paste:$$:complete"\r`,
+  });
+  await expect.poll(() => tail(restored, hosted)).toContain("PASTE_READER_READY");
   await restored.evaluate(
     ({ id, paste }) => {
       window.desktop.input(id, paste.slice(0, 18_000));
