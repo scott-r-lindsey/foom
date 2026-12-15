@@ -1,3 +1,4 @@
+import type { DataViewApi } from "../../../../src/shared/data-views";
 import { BUILTIN_AGENTS } from "../../../../src/shared/providers/catalog";
 import { renderWithErrors as render } from "../../../fixtures/render-with-errors";
 // @vitest-environment jsdom
@@ -526,4 +527,39 @@ test("first run can enable an uninstalled agent without adding other provider ke
   expect(toggle).toHaveProperty("disabled", false);
   fireEvent.click(toggle);
   expect(f.save).toHaveBeenCalledExactlyOnceWith({ agents: { claude: true } });
+});
+
+test("installer availability follows committed enablement even when the optimistic toggle already matches", async () => {
+  const f = fixture();
+  const subscribeView = vi.fn<DataViewApi["subscribeView"]>(() => () => {});
+  f.source.views = { subscribeView };
+  let enabled = false;
+  f.source.localAgentInstall = () => Promise.resolve({ available: enabled ? ["claude"] : [] });
+  const view = render(
+    <AgentsStep
+      {...f.props}
+      state={setupState({ agents: { claude: true } })}
+      report={report({ ...installation("claude"), path: null })}
+    />,
+  );
+  const settings = subscribeView.mock.calls.find(([view]) => view === "settings");
+  if (!settings) throw new Error("Missing settings subscription");
+  const publish = async (revision: number) => {
+    await act(async () => {
+      settings[2]({
+        id: "agents",
+        view: "settings",
+        params: {},
+        generation: 1,
+        revision,
+        data: setupState({ agents: { claude: enabled } }),
+      });
+      await Promise.resolve();
+    });
+  };
+  await publish(1);
+  expect(view.queryByRole("button", { name: "Install" })).toBeNull();
+  enabled = true;
+  await publish(2);
+  expect(await view.findByRole("button", { name: "Install" })).toBeTruthy();
 });

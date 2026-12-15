@@ -1,7 +1,8 @@
+import { useSourceRead } from "../data/view-hooks";
 import { isRecent } from "../../shared/recent-repositories";
 import { RecentDaysInput } from "./recent-days-input";
-import { useEffect, useState } from "react";
-import type { CodeScan, CodeSuggestion, FoundRepository, ScanProgress } from "../../shared/setup";
+import { useState } from "react";
+import type { CodeScan, FoundRepository, ScanProgress } from "../../shared/setup";
 import type { Repository } from "../../shared/worktrees";
 import type { SetupSource } from "./setup-source.d";
 
@@ -102,25 +103,13 @@ export function RepositoryPicker({
   onSelection: SelectRepositories;
 }) {
   // Undefined while main is still looking.
-  const [suggestions, setSuggestions] = useState<readonly CodeSuggestion[]>();
+  const { query: folders } = useSourceRead(source, "code-suggestions", {}, () =>
+    source.suggestions(),
+  );
+  const suggestions = folders.isError ? [] : folders.data;
   const [filter, setFilter] = useState("");
   const [now] = useState(Date.now);
   const scan = onScan;
-
-  useEffect(() => {
-    let live = true;
-    source.suggestions().then(
-      (found) => {
-        if (live) setSuggestions(found);
-      },
-      () => {
-        if (live) setSuggestions([]);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [source]);
 
   if (progress)
     return (

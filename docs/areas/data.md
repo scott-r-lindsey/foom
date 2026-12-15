@@ -136,12 +136,38 @@ main-owned data. Structured PTY and daemon state follows the same view/query
 contract; high-frequency consumers can update the DOM without React renders.
 Terminal output keeps its imperative transport and never enters the query cache.
 
-Phase B migrates Settings first and then other main-owned reads. Phase D enables
-the lint guard allowing only the query layer to call the preload data API, after
-legacy reads have migrated. Add a referenced-delete rejection test for every FK,
-and a real Electron test for every view proving a write in one open surface
-updates another without reopening. CI benchmarks cold-start load and write-to-push
-latency; spike write-to-`_changes` timings are not end-to-end IPC measurements.
+### Enforced policy (#1163)
+
+The unit suite runs the following checks during `pnpm run check`.
+
+- [Renderer ownership](../../tests/unit/tooling/renderer-data-policy.test.ts)
+  checks the TypeScript renderer program. Only `renderer/data/view-hooks.ts`
+  may access `DataViewApi.subscribeView`. Do not add direct preload snapshot
+  reads. The existing board, setup and terminal adapters have bounded legacy
+  reads for ordered publication, in-memory fallbacks and imperative lifecycle.
+  The policy checks resolved state types and asynchronous reads inside React
+  effects and initializers. Keep main-owned data in queries. Editable drafts,
+  navigation, operation progress and command acknowledgements remain local.
+  The environment editor tracks an identity marker for reconciliation.
+  Agent configuration uses the shared config view. Installer availability,
+  code-folder suggestions and GitLab token presence use source-scoped queries.
+  Only presence and rejection flags enter the token status query.
+- [Schema integrity](../../tests/unit/main/data/sqlite/policy.test.ts) builds
+  the reviewed migrations in memory. Classify every column as content or as
+  part of a live relationship. The independent relationship inventory includes
+  parent table, ordered columns and composite keys. Every link must use
+  `ON DELETE RESTRICT`. The approved cascade list is empty. Each domain table
+  must append its name to `_changes` after INSERT, UPDATE and DELETE.
+  Only `_changes`, `_imports` and migration version bookkeeping are internal.
+  Keep referenced-parent deletion tests alongside domain coverage.
+- [View freshness](../../tests/unit/tooling/view-freshness.test.ts) checks the
+  registry and typed view names against actual sharded Electron registrations.
+  Add a named case showing a write or catalog change reaching an already-open
+  observer, then map the view to that case. A shared case must exercise each
+  mapped projection.
+
+CI budgets for cold-start load and write-to-push latency are a separate phase-D
+slice. Spike write-to-`_changes` timings are not end-to-end IPC measurements.
 
 ## Phase A proof
 
@@ -312,7 +338,7 @@ or runtime dependency. Delete the temporary area and its policy entries at the
 phase-D cutover (#1163); future domain placement requires its own reviewed policy.
 `ProfileDatabase.open` must be explicitly supplied an app-owned profile; the
 application does **not** call it. JSON readers and writers remain authoritative.
-No phase-D guard is enabled. The pinned native `node:sqlite` Drizzle rc.5 adapter
+The phase-D policy checks run independently of storage cutover. The pinned native `node:sqlite` Drizzle rc.5 adapter
 is exercised again by unit and real Electron tests. ORM Apache-2.0 attribution
 is included in bundled notices; Kit remains development tooling.
 

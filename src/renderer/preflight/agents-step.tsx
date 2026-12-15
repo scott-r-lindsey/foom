@@ -1,3 +1,4 @@
+import { useConfigView, useSettingsView, useSourceRead } from "../data/view-hooks";
 import { HostTerminal } from "./host-terminal";
 import { AgentStatus } from "./agent-status";
 import { AgentReload } from "./agent-reload";
@@ -133,56 +134,40 @@ export function AgentsStep({
     ) => Promise<void>;
   }) {
   const { report: reportFailure, clear } = useBackgroundErrors();
-  const [installable, setInstallable] = useState<readonly string[]>([]);
   const installer = source?.localAgentInstall;
-  useEffect(() => {
-    let active = true;
-    if (installer)
-      void installer().then(
-        (result) => {
-          if (active) setInstallable(result.available);
-        },
-        () => undefined,
-      );
-    return () => {
-      active = false;
-    };
-  }, [installer, state.settings.agents]);
-  const [config, setConfig] = useState<ConfigStatus>();
+  // Main computes availability from committed enablement. An optimistic toggle
+  // can otherwise finish its read before the matching settings write.
+  const committed = useSettingsView(source?.views ? source : undefined).data;
+  const { query: available } = useSourceRead(
+    installer,
+    "installable",
+    { agents: source?.views ? committed?.settings.agents : state.settings.agents },
+    installer ? async () => (await installer()).available : undefined,
+  );
+  const installable = available.data ?? [];
   const [error, setError] = useState("");
   const [results, setResults] = useState<Readonly<Record<string, { text: string; epoch: number }>>>(
     {},
   );
   const [reviewing, setReviewing] = useState(false);
   const configSource = source?.config;
+  const {
+    data: config,
+    setData,
+    isError,
+    isSuccess,
+  } = useConfigView(configSource, configSource?.status.bind(configSource));
   const configChanged = useEffectEvent((next: ConfigStatus) => {
-    setConfig(next);
-    clear("agent-catalog");
+    // Live data comes from the ordered view. This event also prompts discovery
+    // when plugin manifests change, including in the in-memory adapter.
+    if (!configSource?.views) setData(next);
     if (!machine) void scan(true);
   });
+  useEffect(() => configSource?.subscribe(configChanged), [configSource]);
   useEffect(() => {
-    if (!configSource) return;
-    let active = true;
-    const receive = (next: ConfigStatus) => {
-      if (active) configChanged(next);
-    };
-    void configSource.status().then(
-      (next) => {
-        if (active) {
-          setConfig(next);
-          clear("agent-catalog");
-        }
-      },
-      () => {
-        if (active) reportFailure("agent-catalog", "Unable to load agent settings.");
-      },
-    );
-    const dispose = configSource.subscribe(receive);
-    return () => {
-      active = false;
-      dispose();
-    };
-  }, [configSource, clear, reportFailure]);
+    if (isError) reportFailure("agent-catalog", "Unable to load agent settings.");
+    else if (isSuccess) clear("agent-catalog");
+  }, [isError, isSuccess, clear, reportFailure]);
   const rejected = (config?.agentPlugins ?? []).filter((plugin) => !builtinAgent(plugin.id));
   const choices = [
     ...agentChoices(report),

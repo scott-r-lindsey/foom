@@ -77,6 +77,40 @@ test("data views: Appearance and Sound update from another board", {
     "23%",
   );
 });
+test("data views: a font catalog refresh updates another open Terminal picker", {
+  timeout: deadline(45_000),
+}, async (context) => {
+  const { app, writer, observer, nav } = await twoBoards(context);
+  // Model an OS catalog change without installing fonts on the runner. Keep
+  // both windows, IPC, registry, query and picker live across the refresh.
+  await app.evaluate(({ app }) => {
+    const load = process
+      .getBuiltinModule("node:module")
+      .createRequire(app.getAppPath() + "/package.json");
+    const { viewChanges } = load("./build/main/data/view-changes.js");
+    let catalog = ["Fixture Mono"];
+    load("./build/main/fonts/terminal-fonts.js").listTerminalFonts = async (refresh) => {
+      if (refresh && globalThis.nextFontCatalog) {
+        catalog = globalThis.nextFontCatalog;
+        globalThis.nextFontCatalog = undefined;
+        viewChanges.publish("fonts");
+      }
+      return catalog;
+    };
+  });
+  const editor = await openSettingsScreen(writer);
+  await nav.getByRole("button", { name: "Terminal", exact: true }).click();
+  const option = (name) =>
+    observer.getByRole("menuitemradio", { name, exact: true, includeHidden: true });
+  await expect(option("Fixture Mono")).toHaveCount(1);
+  await app.evaluate(() => {
+    globalThis.nextFontCatalog = ["Fresh Mono"];
+  });
+  await editor.evaluate(() => window.desktop.listTerminalFonts(true));
+  await expect(option("Fresh Mono")).toHaveCount(1);
+  await expect(option("Fixture Mono")).toHaveCount(0);
+});
+
 test("data views: Environment changes and masked secrets update another open editor", {
   timeout: deadline(45_000),
 }, async (context) => {

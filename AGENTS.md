@@ -38,7 +38,14 @@ Keep that import beside every nested `AGENTS.md`; maintain rules in `AGENTS.md` 
   stores remain in production through phases B/C. The target is main-owned
   SQLite via Drizzle, STRICT tables, asserted foreign keys and RESTRICT deletes,
   trigger-driven revisions, typed commands and subscribed TanStack Query views.
-  Never move data or enable the phase-D guards as an incidental refactor.
+  The #1163 policy tests run in `pnpm test`. Only renderer/data/view-hooks.ts
+  may access the preload data subscription API. Use query hooks for main-owned
+  snapshots. Do not load or mirror them in React effects or local state.
+  Keep form drafts, gestures and command progress local. Register cross-surface
+  Electron freshness coverage for every view in the view-freshness policy test.
+  Classify every migrated column, enforce RESTRICT foreign keys and install all
+  three change triggers for each domain table. No cascades are approved.
+  JSON writes stay authoritative until the importer ships in a release.
 
 Before changing an area, use `docs/map.md` to find and read its relevant area rules and behavior. For terminal changes read `docs/areas/terminals.md`; evaluator changes read `docs/areas/evaluator.md` and `docs/areas/execution.md`; agent changes read `docs/areas/agent-launch.md` and the affected hook, provider or probe area doc. Read linked protocol sections when changing that surface. These rules are decided; changing one needs its own PR that also updates the docs.
 
