@@ -13,19 +13,16 @@ const workload = {
   pageSize: 100,
 };
 
-// #1285: Enable the approved platform/metric pairs when SQLite ships in phase B/C.
-// See docs/areas/data.md.
-const ENFORCE_SQLITE_VIEW_BUDGETS = false;
-
+// The full CI benchmark job applies the approved #1246 pairs to raw samples.
 function measurementBudgets(platform) {
   return {
     coldStartToFirstView: {
       p95Ms: 500,
-      enforced: platform === "linux" && ENFORCE_SQLITE_VIEW_BUDGETS,
+      enforced: platform === "linux",
     },
     writeToView: {
       p95Ms: 25,
-      enforced: (platform === "linux" || platform === "darwin") && ENFORCE_SQLITE_VIEW_BUDGETS,
+      enforced: platform === "linux" || platform === "darwin",
     },
   };
 }

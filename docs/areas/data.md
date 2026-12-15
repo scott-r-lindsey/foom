@@ -136,12 +136,38 @@ main-owned data. Structured PTY and daemon state follows the same view/query
 contract; high-frequency consumers can update the DOM without React renders.
 Terminal output keeps its imperative transport and never enters the query cache.
 
-Phase B migrates Settings first and then other main-owned reads. Phase D enables
-the lint guard allowing only the query layer to call the preload data API, after
-legacy reads have migrated. Add a referenced-delete rejection test for every FK,
-and a real Electron test for every view proving a write in one open surface
-updates another without reopening. CI benchmarks cold-start load and write-to-push
-latency; spike write-to-`_changes` timings are not end-to-end IPC measurements.
+### Enforced policy (#1163)
+
+The unit suite runs the following checks during `pnpm run check`.
+
+- [Renderer ownership](../../tests/unit/tooling/renderer-data-policy.test.ts)
+  checks the TypeScript renderer program. Only `renderer/data/view-hooks.ts`
+  may access `DataViewApi.subscribeView`. Do not add direct preload snapshot
+  reads. The existing board, setup and terminal adapters have bounded legacy
+  reads for ordered publication, in-memory fallbacks and imperative lifecycle.
+  The policy checks resolved state types and asynchronous reads inside React
+  effects and initializers. Keep main-owned data in queries. Editable drafts,
+  navigation, operation progress and command acknowledgements remain local.
+  The environment editor tracks an identity marker for reconciliation.
+  Agent configuration uses the shared config view. Installer availability,
+  code-folder suggestions and GitLab token presence use source-scoped queries.
+  Only presence and rejection flags enter the token status query.
+- [Schema integrity](../../tests/unit/main/data/sqlite/policy.test.ts) builds
+  the reviewed migrations in memory. Classify every column as content or as
+  part of a live relationship. The independent relationship inventory includes
+  parent table, ordered columns and composite keys. Every link must use
+  `ON DELETE RESTRICT`. The approved cascade list is empty. Each domain table
+  must append its name to `_changes` after INSERT, UPDATE and DELETE.
+  Only `_changes`, `_imports` and migration version bookkeeping are internal.
+  Keep referenced-parent deletion tests alongside domain coverage.
+- [View freshness](../../tests/unit/tooling/view-freshness.test.ts) checks the
+  registry and typed view names against actual sharded Electron registrations.
+  Add a named case showing a write or catalog change reaching an already-open
+  observer, then map the view to that case. A shared case must exercise each
+  mapped projection.
+
+The full Quality gate requires the [SQLite view benchmarks](#view-measurements-and-approved-budgets-1246)
+for cold-start load and write-to-push latency. Spike write-to-`_changes` timings are not end-to-end IPC measurements.
 
 ## Phase A proof
 
@@ -312,7 +338,7 @@ or runtime dependency. Delete the temporary area and its policy entries at the
 phase-D cutover (#1163); future domain placement requires its own reviewed policy.
 `ProfileDatabase.open` must be explicitly supplied an app-owned profile; the
 application does **not** call it. JSON readers and writers remain authoritative.
-No phase-D guard is enabled. The pinned native `node:sqlite` Drizzle rc.5 adapter
+The phase-D policy checks run independently of storage cutover. The pinned native `node:sqlite` Drizzle rc.5 adapter
 is exercised again by unit and real Electron tests. ORM Apache-2.0 attribution
 is included in bundled notices; Kit remains development tooling.
 
@@ -522,13 +548,23 @@ All platform/metric pairs report the measured p95, budget and signed gap
 process to first renderer view on Linux and **p95 ≤ 25 ms** for write to renderer
 view on Linux and macOS.
 
-#1285 makes every budget report-only while the SQLite fixture is isolated.
-Malformed budgets, incomplete or invalid measurements, and fixture process
-failures still fail the test. When SQLite ships in phase B/C, set
-`ENFORCE_SQLITE_VIEW_BUDGETS` in
-[`sqlite-measurements.js`](../../tests/electron/sqlite-measurements.js) to
-`true` to restore enforcement for the approved pairs with the larger write
-sample count.
+The **SQLite view benchmarks** job in full CI replaces the temporary
+report-only policy from #1285. It downloads the existing Electron result
+artifacts and requires exactly one report for each platform in the matching
+runner's artifacts. Each CI report records the workflow commit (`GITHUB_SHA`)
+and run ID (`GITHUB_RUN_ID`). Both must match the benchmark job. Local checks
+require neither value. The [budget check](../../.github/scripts/data-benchmarks.mjs)
+verifies the workload and recomputes p95 from raw samples using the checked-in
+budgets. Missing, duplicate or invalid measurements fail the job. Exceeding
+either Linux target or the macOS write target fails the Quality gate.
+macOS cold start and both Windows metrics remain informational. Drafts report
+measurements when the case runs and skip the cross-platform job. A reused
+full run must include a successful benchmark job.
+
+After running the named Electron case locally, run
+`node .github/scripts/data-benchmarks.mjs --local` to check the current
+platform's report. The fixture exercises the SQLite command and subscription
+path while production startup still uses JSON.
 
 The historical CI run for PR #1236,
 [44105455993](https://github.com/scott-r-lindsey/foom/actions/runs/44105455993)

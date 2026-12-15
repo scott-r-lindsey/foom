@@ -1,7 +1,7 @@
 import { applicationErrorCode } from "../../shared/application-errors";
 import { useEnvironmentView } from "../data/view-hooks";
 import { builtinAgent } from "../../shared/providers/catalog";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FocusEvent, Ref } from "react";
 import type {
   EnvironmentApi,
@@ -116,10 +116,11 @@ export function EnvironmentSettings({
   const statusTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const rowWrites = useRef(new Map<number, Promise<SavedRow | undefined>>()).current;
 
-  // A reference marks which snapshot the editable drafts were reconciled against.
-  const [draftBaseline, setDraftBaseline] = useState(state);
-  if (state && state !== draftBaseline) {
-    setDraftBaseline(state);
+  // Track identity without retaining a second copy of the queried environment.
+  const revision = useMemo(() => (state ? Symbol() : undefined), [state]);
+  const [draftBaseline, setDraftBaseline] = useState<symbol>();
+  if (state && revision !== draftBaseline) {
+    setDraftBaseline(revision);
     setLists((previous) => {
       const next = drafts(state);
       if (selectedScope && !next[selectedScope]) next[selectedScope] = [];

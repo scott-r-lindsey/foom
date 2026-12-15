@@ -1,9 +1,6 @@
-import { useEffect, useState } from "react";
-import type {
-  GitLabTokenApi,
-  GitLabTokenOutcome,
-  GitLabTokenState,
-} from "../../shared/forge-gitlab";
+import { useSourceRead } from "../data/view-hooks";
+import { useEffect, useRef, useState } from "react";
+import type { GitLabTokenApi, GitLabTokenOutcome } from "../../shared/forge-gitlab";
 
 const outcomes: Record<Exclude<GitLabTokenOutcome, "success">, string> = {
   invalid: "Invalid token",
@@ -27,31 +24,30 @@ export function GitLabToken({
   refresh: unknown;
   disabled: boolean;
 }) {
-  const [state, setState] = useState<GitLabTokenState>();
+  const {
+    query,
+    refresh: recheck,
+    publish: setState,
+  } = useSourceRead(api, "gitlab-token-status", { host }, () => api.gitLabTokenState(host));
+  const state = query.data;
+  const previousRef = useRef(refresh);
   const [attempt, setAttempt] = useState(0);
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    let current = true;
-    void api.gitLabTokenState(host).then(
-      (next) => {
-        if (current) {
-          setState(next);
-          if (next.rejected) setMessage((previous) => (previous === "Token saved" ? "" : previous));
-        }
-      },
-      () => {
-        if (current) setMessage("Unable to read token status");
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [api, host, refresh]);
-
-  if (!state) return <span role="status">{message}</span>;
+    if (previousRef.current !== refresh) {
+      previousRef.current = refresh;
+      recheck();
+    }
+  }, [refresh, recheck]);
+  const status = query.isError
+    ? "Unable to read token status"
+    : state?.rejected && (!message || message === "Token saved")
+      ? "Token rejected"
+      : message;
+  if (!state) return <span role="status">{status}</span>;
   return (
     <>
       {editing ? (
@@ -160,7 +156,7 @@ export function GitLabToken({
           )}
         </>
       )}
-      <span role="status">{message || (state.rejected ? "Token rejected" : "")}</span>
+      <span role="status">{status}</span>
     </>
   );
 }

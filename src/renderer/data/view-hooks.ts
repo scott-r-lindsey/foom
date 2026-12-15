@@ -302,7 +302,10 @@ export function useBoardSnapshot<T extends object>(
   return query.data ?? read();
 }
 
-type BoardRead =
+type SourceRead =
+  | "code-suggestions"
+  | "installable"
+  | "gitlab-token-status"
   | "app-menu"
   | "shortcuts"
   | "action-log"
@@ -315,11 +318,11 @@ type BoardRead =
   | "questions"
   | "decision-preview"
   | "launch-options";
-/** Parameterized board reads use the existing typed capability. Notifications
+/** Parameterized source reads use the existing typed capability. Notifications
  * supersede even the first request, including unfinished cursor walks. */
-export function useBoardRead<T>(
+export function useSourceRead<T>(
   owner: object | undefined,
-  view: BoardRead,
+  view: SourceRead,
   params: object,
   read: ((signal: AbortSignal) => Promise<T>) | undefined,
   subscribe?: (listener: () => void) => () => void,
@@ -349,8 +352,15 @@ export function useBoardRead<T>(
     viewClient,
   );
   useRelease([...prefix, params]);
-  return { query, refresh };
+  const publish = (value: T) => {
+    const queryKey = [...prefix, params];
+    if (!viewClient.getQueryState(queryKey)) return;
+    void viewClient.cancelQueries({ queryKey, exact: true });
+    viewClient.setQueryData(queryKey, value);
+  };
+  return { query, refresh, publish };
 }
+export const useBoardRead = useSourceRead;
 
 /** A pushed value wins over a pending bootstrap read, even on first mount. */
 export function usePushedView<T>(
