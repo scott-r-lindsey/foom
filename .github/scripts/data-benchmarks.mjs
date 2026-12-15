@@ -13,9 +13,21 @@ import {
 // duplicate reports cannot overwrite one another during download.
 const runners = { linux: "ubuntu-24.04", darwin: "macos-15", win32: "windows-2025" };
 
-function readReport(platform, path) {
+function readReport(platform, path, identity) {
   const raw = JSON.parse(readFileSync(path, "utf8"));
   assert.equal(raw.platform, platform, "Wrong SQLite benchmark platform");
+  if (identity) {
+    assert.equal(
+      raw.sha,
+      identity.sha,
+      `SQLite benchmark for ${platform} does not match GITHUB_SHA`,
+    );
+    assert.equal(
+      raw.runId,
+      identity.runId,
+      `SQLite benchmark for ${platform} does not match GITHUB_RUN_ID`,
+    );
+  }
   assert.deepEqual(raw.workload, workload, "Wrong SQLite benchmark workload");
   // Never trust a precomputed percentile or an enforcement flag in the artifact.
   return measurementReport(
@@ -27,7 +39,14 @@ function readReport(platform, path) {
   );
 }
 
-export function checkBenchmarks(directory, local = false) {
+function runIdentity(env) {
+  assert.match(env.GITHUB_SHA ?? "", /^[a-f0-9]{40}$/, "Missing or invalid GITHUB_SHA");
+  assert.match(env.GITHUB_RUN_ID ?? "", /^[1-9][0-9]*$/, "Missing or invalid GITHUB_RUN_ID");
+  return { sha: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID };
+}
+
+export function checkBenchmarks(directory, local = false, env = process.env) {
+  const identity = local ? undefined : runIdentity(env);
   const reports = [];
   for (const [platform, runner] of Object.entries(runners)) {
     if (local && platform !== process.platform) continue;
@@ -40,7 +59,7 @@ export function checkBenchmarks(directory, local = false) {
       1,
       `Expected one SQLite benchmark for ${platform}, found ${paths.length}`,
     );
-    const report = readReport(platform, join(directory, paths[0]));
+    const report = readReport(platform, join(directory, paths[0]), identity);
     reports.push({ platform, report });
     for (const [metric, budget] of Object.entries(report.budgets)) {
       console.log(

@@ -551,7 +551,9 @@ view on Linux and macOS.
 The **SQLite view benchmarks** job in full CI replaces the temporary
 report-only policy from #1285. It downloads the existing Electron result
 artifacts and requires exactly one report for each platform in the matching
-runner's artifacts. The [budget check](../../.github/scripts/data-benchmarks.mjs)
+runner's artifacts. Each CI report records the workflow commit (`GITHUB_SHA`)
+and run ID (`GITHUB_RUN_ID`). Both must match the benchmark job. Local checks
+require neither value. The [budget check](../../.github/scripts/data-benchmarks.mjs)
 verifies the workload and recomputes p95 from raw samples using the checked-in
 budgets. Missing, duplicate or invalid measurements fail the job. Exceeding
 either Linux target or the macOS write target fails the Quality gate.

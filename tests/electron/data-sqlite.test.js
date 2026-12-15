@@ -583,6 +583,8 @@ test("data SQLite: report cold process to first renderer view and write to rende
   const { samples, ...metadata } = result;
   const report = {
     ...metadata,
+    sha: process.env.GITHUB_SHA,
+    runId: process.env.GITHUB_RUN_ID,
     workload,
     scope:
       "Cold fixture Electron process spawn through SQLite open and first sandboxed renderer view; OS caches retained. Sequential repository registrations reuse that process, database and subscription, with warm-up writes excluded. Write timing covers command through ViewRegistry delivery, renderer DOM update and receipt acknowledgement. Seed and fixture file creation excluded. Nearest-rank percentiles. Production Foom startup remains JSON-backed.",

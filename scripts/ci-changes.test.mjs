@@ -1308,6 +1308,7 @@ test("full CI checks SQLite samples from the three Electron matrices", async (co
   );
   const dir = mkdtempSync(join(tmpdir(), "foom-benchmarks-"));
   context.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { GITHUB_SHA: "a".repeat(40), GITHUB_RUN_ID: "49382893886" };
   function save(os, platform, changes = {}, index = 0) {
     const folder = join(dir, `electron-results-${os}-${index}`);
     mkdirSync(folder, { recursive: true });
@@ -1315,6 +1316,8 @@ test("full CI checks SQLite samples from the three Electron matrices", async (co
       join(folder, `data-sqlite-measurements-${platform}.json`),
       JSON.stringify({
         platform,
+        sha: env.GITHUB_SHA,
+        runId: env.GITHUB_RUN_ID,
         workload,
         coldStartToFirstView: { samplesMs: Array(10).fill(platform === "linux" ? 500 : 900) },
         writeToView: { samplesMs: Array(50).fill(platform === "win32" ? 90 : 25) },
@@ -1322,7 +1325,7 @@ test("full CI checks SQLite samples from the three Electron matrices", async (co
       }),
     );
   }
-  const check = () => checkBenchmarks(dir);
+  const check = () => checkBenchmarks(dir, false, env);
   save("ubuntu-24.04", "linux");
   save("macos-15", "darwin");
   assert.throws(check, /win32, found 0/);
@@ -1332,8 +1335,26 @@ test("full CI checks SQLite samples from the three Electron matrices", async (co
   assert.throws(check, /Wrong SQLite benchmark workload/);
   save("windows-2025", "win32", { writeToView: { samplesMs: [1] } });
   assert.throws(check, /Wrong SQLite writeToView sample count/);
+  for (const sha of [undefined, "b".repeat(40)]) {
+    save("windows-2025", "win32", { sha });
+    assert.throws(check, /win32.*GITHUB_SHA/);
+  }
   save("windows-2025", "win32");
+  for (const runId of [undefined, "49382893885"]) {
+    save("macos-15", "darwin", { runId });
+    assert.throws(check, /darwin.*GITHUB_RUN_ID/);
+  }
+  save("macos-15", "darwin");
   check();
+  for (const key of Object.keys(env)) {
+    assert.throws(() => checkBenchmarks(dir, false, { ...env, [key]: undefined }), new RegExp(key));
+  }
+  const runner = { linux: "ubuntu-24.04", darwin: "macos-15", win32: "windows-2025" }[
+    process.platform
+  ];
+  save(runner, process.platform, { sha: undefined, runId: undefined });
+  checkBenchmarks(join(dir, `electron-results-${runner}-0`), true, {});
+  save(runner, process.platform);
   save("macos-15", "darwin", {
     budgets: { writeToView: { enforced: false } },
     writeToView: { p95Ms: 1, samplesMs: Array(50).fill(26) },
