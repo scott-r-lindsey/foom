@@ -378,7 +378,7 @@ for the assignment method and measurement history.
 
 1. Independent Linux jobs for change detection, static checks (format, documentation integrity, lint, typecheck, dependency audit and CI policy tests), and unit coverage.
 2. When desktop validation is required, host builds start after change detection. Each platform companion waits for the complete host catalog and produces one development build if it supplies Electron shards. The same job runs native checks and Forge installer/ZIP packaging and tests the package. Each Electron shard waits for its platform's companion job to succeed. On full runs the macOS shards and companion also wait for every Linux Electron shard to succeed.
-3. **Quality gate** requires current change detection, static checks and coverage to succeed. When desktop validation is required, all Electron, host build and packaging jobs must succeed. An allowed documentation-only skip or verified reuse requires all desktop jobs in the current run to be skipped. Failed, cancelled or skipped required jobs fail the gate. Draft PRs report **Draft quality gate** and require only Linux Electron alongside the same host builds, native checks, packaging, change detection, static checks and coverage.
+3. **Quality gate** requires current change detection, static checks and coverage to succeed. When desktop validation is required, all Electron, host build and packaging jobs must succeed. Full runs also require **SQLite view benchmarks**, which checks the [approved p95 budgets](areas/data.md#view-measurements-and-approved-budgets-1246) against samples from the three platforms’ Electron artifacts. Drafts skip this cross-platform job. An allowed documentation-only skip or verified reuse requires all desktop jobs in the current run to be skipped. Failed, cancelled or skipped required jobs fail the gate. Draft PRs report **Draft quality gate** and require only Linux Electron alongside the same host builds, native checks, packaging, change detection, static checks and coverage.
 
 The hand-written mapping in `scripts/electron-affected.mjs` uses the PR
 merge-base diff. When every changed
@@ -429,7 +429,8 @@ successful completed CI runs for the same PR and exact head SHA. It verifies the
 base branch and commit, the workflow path and the workflow file fingerprint
 recorded by the earlier run. It requires one successful job from the same run
 attempt for every Electron shard, host build and packaging platform, plus
-successful change detection, static checks, unit coverage and the aggregate gate.
+successful change detection, static checks, unit coverage, SQLite view benchmarks
+and the aggregate gate.
 Drafts lack Windows and macOS Electron evidence even when all five Linux
 shards pass. Documentation-only and incomplete runs also lack the required
 evidence. Missing history, changed inputs or an unavailable

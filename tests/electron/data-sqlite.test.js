@@ -2,12 +2,7 @@ const { test } = require("./test-shard.js");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { launchApp } = require("./harness.js");
-const {
-  assertMeasurementBudgets,
-  measurementBudgets,
-  measurementReport,
-  workload,
-} = require("./sqlite-measurements.js");
+const { measurementBudgets, measurementReport, workload } = require("./sqlite-measurements.js");
 const { deadline } = require("./test-policy.js");
 
 test("data SQLite: Drizzle, importer and commit publications run in Electron main without changing JSON authority", {
@@ -600,10 +595,10 @@ test("data SQLite: report cold process to first renderer view and write to rende
     `test-results/data-sqlite-measurements-${process.platform}.json`,
     JSON.stringify(report, null, 2),
   );
+  // The benchmark job evaluates raw samples after every platform has reported.
   for (const [metric, budget] of Object.entries(report.budgets)) {
     context.diagnostic(
-      `SQLite ${metric} on ${report.platform}: ${budget.enforced ? "enforced" : "reporting only"}; measured p95 ${report[metric].p95Ms} ms, approved p95 budget ${budget.p95Ms} ms, gap ${budget.gapMs} ms`,
+      `SQLite ${metric} on ${report.platform}: ${budget.enforced ? "required in full CI" : "reporting only"}; measured p95 ${report[metric].p95Ms} ms, approved p95 budget ${budget.p95Ms} ms, gap ${budget.gapMs} ms`,
     );
   }
-  assertMeasurementBudgets(report.platform, report);
 });

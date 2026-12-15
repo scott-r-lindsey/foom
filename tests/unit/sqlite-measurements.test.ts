@@ -4,40 +4,67 @@ import {
   measurementBudgets,
   measurementReport,
   runMeasurementChild,
+  workload,
 } from "../electron/sqlite-measurements.js";
+
+test("SQLite benchmarks preserve the approved workload and warm-up exclusions", () => {
+  expect(workload).toEqual({
+    coldStartSamples: 10,
+    writeSamples: 50,
+    warmupWritesPerProcess: 2,
+    measuredWritesPerProcess: 5,
+    repositories: 1000,
+    pageSize: 100,
+  });
+});
 
 const samples = {
   coldStartToFirstView: Array<number>(10).fill(600),
   writeToView: [...Array<number>(47).fill(3), 48, 100, 200],
 };
 
-test.each(["linux", "darwin", "win32"])("SQLite budget gaps are report-only on %s", (platform) => {
+test.each([
+  { platform: "linux", cold: true, write: true },
+  { platform: "darwin", cold: false, write: true },
+  { platform: "win32", cold: false, write: false },
+])("SQLite applies approved platform budgets on $platform", ({ platform, cold, write }) => {
   const report = measurementReport(samples, measurementBudgets(platform));
   expect(report).toMatchObject({
     coldStartToFirstView: { p50Ms: 600, p95Ms: 600, samplesMs: samples.coldStartToFirstView },
     writeToView: { p50Ms: 3, p95Ms: 48, samplesMs: samples.writeToView },
     budgets: {
-      coldStartToFirstView: { p95Ms: 500, enforced: false, gapMs: 100 },
-      writeToView: { p95Ms: 25, enforced: false, gapMs: 23 },
+      coldStartToFirstView: { p95Ms: 500, enforced: cold, gapMs: 100 },
+      writeToView: { p95Ms: 25, enforced: write, gapMs: 23 },
     },
   });
-  expect(() => {
-    assertMeasurementBudgets(platform, report);
-  }).not.toThrow();
+  const check = (coldMs: number, writeMs: number) => () => {
+    assertMeasurementBudgets(
+      platform,
+      measurementReport(
+        {
+          coldStartToFirstView: [...Array<number>(9).fill(100), coldMs],
+          writeToView: [100, writeMs, 200, ...Array<number>(47).fill(3)],
+        },
+        measurementBudgets(platform),
+      ),
+    );
+  };
+  expect(check(500, 25)).not.toThrow();
+  const slowCold = check(500.01, 25);
+  const slowWrite = check(500, 25.01);
+  if (cold)
+    expect(slowCold).toThrow(
+      `SQLite coldStartToFirstView on ${platform}: measured p95 500.01 ms exceeds approved p95 budget 500 ms`,
+    );
+  else expect(slowCold).not.toThrow();
+  if (write)
+    expect(slowWrite).toThrow(
+      `SQLite writeToView on ${platform}: measured p95 25.01 ms exceeds approved p95 budget 25 ms`,
+    );
+  else expect(slowWrite).not.toThrow();
 });
 
-test("SQLite budget enforcement can fail an over-budget metric", () => {
-  const budgets = measurementBudgets("linux");
-  const report = measurementReport(samples, {
-    ...budgets,
-    writeToView: { ...budgets.writeToView, enforced: true },
-  });
-  expect(() => {
-    assertMeasurementBudgets("linux", report);
-  }).toThrow("SQLite writeToView on linux: measured p95 48 ms exceeds approved p95 budget 25 ms");
-});
-
-test("SQLite report-only measurements still require complete finite samples", () => {
+test("SQLite measurements still require complete finite samples", () => {
   const budgets = measurementBudgets("linux");
   expect(() => measurementReport({ ...samples, coldStartToFirstView: [] }, budgets)).toThrow(
     "Wrong SQLite coldStartToFirstView sample count",
@@ -58,7 +85,7 @@ test("SQLite report-only measurements still require complete finite samples", ()
   }
 });
 
-test("SQLite report-only measurements reject malformed budgets", () => {
+test("SQLite measurements reject malformed budgets", () => {
   const budgets = measurementBudgets("linux");
   expect(() => measurementReport(samples, {})).toThrow("Invalid SQLite measurement budgets");
   for (const writeToView of [

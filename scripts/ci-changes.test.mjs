@@ -394,11 +394,12 @@ test("only full macOS desktop jobs wait for Linux Electron and drafts build for 
     "platform-windows",
     "platform-macos",
     "platform-macos-draft",
+    "data-benchmarks",
   ]) {
     // With no status override, GitHub skips these jobs after any unmet dependency.
     let condition =
       "needs.changes.outputs.desktop_required == 'true' && needs.changes.outputs.reused_run_id == ''";
-    if (["desktop-windows", "desktop-macos", "platform-macos"].includes(name))
+    if (["desktop-windows", "desktop-macos", "platform-macos", "data-benchmarks"].includes(name))
       condition += " && needs.changes.outputs.draft == 'false'";
     if (name === "platform-macos-draft") condition += " && needs.changes.outputs.draft == 'true'";
     assert.equal(parse(workflow).jobs[name].if, condition);
@@ -741,6 +742,7 @@ test("the shared gate rejects any required job that fails, is cancelled or is sk
     PLATFORM_WINDOWS: "platform-windows",
     PLATFORM_MACOS: "platform-macos",
     PLATFORM_MACOS_DRAFT: "platform-macos-draft",
+    DATA_BENCHMARKS: "data-benchmarks",
   };
   assert.equal(gate.env.DRAFT, "${{ needs.changes.outputs.draft }}");
   assert.equal(parse(workflow).jobs.changes.outputs.draft, "${{ steps.changes.outputs.draft }}");
@@ -773,6 +775,7 @@ test("the shared gate rejects any required job that fails, is cancelled or is sk
     DESKTOP_MACOS: "skipped",
     PLATFORM_MACOS: "skipped",
     PLATFORM_MACOS_DRAFT: "success",
+    DATA_BENCHMARKS: "skipped",
   };
   assert.equal(run("true", draft), 0);
   assert.equal(run("false", { DRAFT: "true" }), 0);
@@ -1125,6 +1128,7 @@ function readyReuseFixture() {
     "Static checks",
     "Unit tests and coverage",
     ...desktopMatrix().map(({ os, shard }) => `Electron (${os}, ${shard})`),
+    "SQLite view benchmarks",
     "Remote host (linux-x64)",
     "Remote host (linux-arm64)",
     "Remote host (darwin-arm64 + darwin-x64)",
@@ -1276,4 +1280,70 @@ test("only Change detection can look up previous CI and only on the ready transi
   );
   assert.match(reuse, /continue-on-error: true/);
   assert.match(reuse, /if \(runId\) core\.setOutput\('run-id', runId\)/);
+});
+
+test("full CI checks SQLite samples from the three Electron matrices", async (context) => {
+  const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { checkBenchmarks } = await import("../.github/scripts/data-benchmarks.mjs");
+  const { workload } = await import("../tests/electron/sqlite-measurements.js");
+  const workflow = parse(
+    readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"),
+  );
+  const job = workflow.jobs["data-benchmarks"];
+  assert.equal(job.name, "SQLite view benchmarks");
+  assert.deepEqual(job.needs, ["changes", "desktop-linux", "desktop-windows", "desktop-macos"]);
+  assert.ok(job.steps.every((step) => step["continue-on-error"] === undefined));
+  assert.deepEqual(
+    job.steps.find((step) => step.uses?.startsWith("actions/download-artifact@")).with,
+    {
+      pattern: "electron-results-*",
+      path: "${{ runner.temp }}/benchmark-results",
+    },
+  );
+  assert.equal(
+    job.steps.at(-1).run,
+    'node .github/scripts/data-benchmarks.mjs "${{ runner.temp }}/benchmark-results"',
+  );
+  const dir = mkdtempSync(join(tmpdir(), "foom-benchmarks-"));
+  context.after(() => rmSync(dir, { recursive: true, force: true }));
+  function save(os, platform, changes = {}, index = 0) {
+    const folder = join(dir, `electron-results-${os}-${index}`);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, `data-sqlite-measurements-${platform}.json`),
+      JSON.stringify({
+        platform,
+        workload,
+        coldStartToFirstView: { samplesMs: Array(10).fill(platform === "linux" ? 500 : 900) },
+        writeToView: { samplesMs: Array(50).fill(platform === "win32" ? 90 : 25) },
+        ...changes,
+      }),
+    );
+  }
+  const check = () => checkBenchmarks(dir);
+  save("ubuntu-24.04", "linux");
+  save("macos-15", "darwin");
+  assert.throws(check, /win32, found 0/);
+  save("windows-2025", "win32", { platform: "linux" });
+  assert.throws(check, /Wrong SQLite benchmark platform/);
+  save("windows-2025", "win32", { workload: { ...workload, repositories: 1 } });
+  assert.throws(check, /Wrong SQLite benchmark workload/);
+  save("windows-2025", "win32", { writeToView: { samplesMs: [1] } });
+  assert.throws(check, /Wrong SQLite writeToView sample count/);
+  save("windows-2025", "win32");
+  check();
+  save("macos-15", "darwin", {
+    budgets: { writeToView: { enforced: false } },
+    writeToView: { p95Ms: 1, samplesMs: Array(50).fill(26) },
+  });
+  assert.throws(check, /writeToView on darwin: measured p95 26 ms/);
+  save("macos-15", "darwin");
+  save("ubuntu-24.04", "linux", {
+    coldStartToFirstView: { p95Ms: 1, samplesMs: Array(10).fill(501) },
+  });
+  assert.throws(check, /coldStartToFirstView on linux: measured p95 501 ms/);
+  save("ubuntu-24.04", "linux", {}, 1);
+  assert.throws(check, /linux, found 2/);
 });
