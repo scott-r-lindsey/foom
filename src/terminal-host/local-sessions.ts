@@ -18,7 +18,7 @@ type Session = {
   launch: Launch;
   cwd: string;
   code?: number;
-  binding?: { revoke: () => void; cleanup: () => void };
+  binding?: Pick<ReturnType<LocalEndpoints["bind"]>, "read" | "revoke" | "cleanup">;
   view?: { token: string; pending: number; limit: number };
 };
 type Client = {
@@ -294,9 +294,17 @@ export class LocalSessions {
           this.pendingCleanup.size
         )
           throw new Error("Invocation unavailable");
-        const { directory, env, revoke, cleanup } = this.endpoints.bind(session.launch, invocation);
-        session.binding = { revoke, cleanup };
+        const { directory, env, read, revoke, cleanup } = this.endpoints.bind(
+          session.launch,
+          invocation,
+        );
+        session.binding = { read, revoke, cleanup };
         return { directory, env };
+      },
+      hookEvidence: (launch: Launch, after: number) => {
+        const session = get(launch);
+        if (!session.binding) throw new Error("Invocation unavailable");
+        return { launch: { ...session.launch }, ...session.binding.read(after) };
       },
       revokeInvocation: (launch: Launch) => {
         get(launch).binding?.revoke();

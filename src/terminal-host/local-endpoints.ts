@@ -3,9 +3,8 @@ import { lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { join } from "node:path";
-import { reduceV2, type V2HookState } from "../shared/agent-hook-events";
+import { LocalHookEvidence } from "./local-hook-evidence";
 import type { ManifestChannel } from "../shared/agent-manifest-v2";
-import type { HookSignal } from "../shared/hooks";
 import { object } from "../shared/control-validation";
 import { MCP_RESPONSE_LIMIT, MCP_VERSIONS, negotiateMcpVersion } from "../shared/mcp-protocol";
 import { fileIdentity } from "../shared/terminal-host-local";
@@ -15,7 +14,6 @@ export type Invocation = {
   agent: string;
   channels: ReadonlyMap<string, ManifestChannel>;
   launchFacts?: Readonly<Record<string, unknown>>;
-  observe: (launch: Launch, signal: HookSignal) => void;
 };
 type Call = {
   launch: Launch;
@@ -29,7 +27,7 @@ export type LocalPolicy = (call: Call) => Promise<{ status: number; body?: unkno
 type Grant = {
   launch: Launch;
   invocation: Invocation;
-  state: V2HookState;
+  evidence: LocalHookEvidence;
   hooks: Buffer;
   control: Buffer;
   revoked: AbortController;
@@ -206,7 +204,7 @@ export class LocalEndpoints {
     const grant: Grant = {
       launch,
       invocation,
-      state: invocation.launchFacts ? { launchFacts: invocation.launchFacts } : {},
+      evidence: new LocalHookEvidence(invocation.launchFacts),
       hooks: digest(hooks),
       control: digest(control),
       revoked: new AbortController(),
@@ -223,9 +221,15 @@ export class LocalEndpoints {
         FOOM_CONTROL_TOKEN: control,
         FOOM_CONTROL_INSTANCE: launch.epoch,
       },
+      read: (after: number) => {
+        const active = this.grants.get(session);
+        if (!active) throw new Error("Invocation unavailable");
+        return active.evidence.read(after);
+      },
       revoke: () => {
+        const active = this.grants.get(session);
         this.grants.delete(session);
-        grant.revoked.abort();
+        active?.revoked.abort();
       },
       cleanup: () => {
         const current = lstatSync(directory, { bigint: true, throwIfNoEntry: false });
@@ -290,7 +294,7 @@ export class LocalEndpoints {
           end(401);
           return;
         }
-        const { channels, agent, observe } = grant.invocation;
+        const { channels, agent } = grant.invocation;
         const name = h["x-foom-channel"];
         const channel =
           name === undefined
@@ -300,16 +304,14 @@ export class LocalEndpoints {
           end(400);
           return;
         }
-        const signal = reduceV2(
+        grant.evidence.receive(
           channel,
-          grant.state,
           grant.launch.id,
           agent,
           input,
           h["x-foom-event"],
           h["x-foom-sequence"],
         );
-        if (signal) observe({ ...grant.launch }, signal);
         end(204);
       });
       return;
