@@ -224,14 +224,19 @@ test("recorded sounds refresh and preview user files while shell attention and c
   sample.writeUInt32LE(8000, 40);
   for (let i = 0; i < 4000; i++)
     sample.writeInt16LE(Math.round(2000 * Math.sin(i * 0.2)), 44 + i * 2);
+  // Wait for the initial catalog, not just the fallback selected option.
+  const picker = settings.getByLabel("Done sound", { exact: true });
+  await expect.poll(() => picker.locator("option").count()).toBeGreaterThan(1);
+  const bell = picker.getByRole("option", { name: "Test bell", exact: true });
+  await expect(bell).toHaveCount(0);
   await writeFile(path.join(home, ".foom/config/sounds/done/test-bell.wav"), sample);
-  await expect(settings.getByRole("option", { name: "Test bell", exact: true })).toHaveCount(0);
-  await settings.getByRole("button", { name: "Terminal", exact: true }).click();
-  await settings.getByRole("button", { name: "Sound", exact: true }).click();
+  // Refresh from the board. The existing Settings picker must receive the push.
+  await page.evaluate(() => window.desktop.sounds.list());
+  await expect(bell).toHaveCount(1);
   await settings.screenshot({
     path: evidencePath("sound-settings.png"),
   });
-  await settings.getByLabel("Done sound", { exact: true }).selectOption("user:test-bell.wav");
+  await picker.selectOption("user:test-bell.wav");
   await expect
     .poll(() =>
       page.evaluate(async () => (await window.desktop.setupState()).settings.sound.choices.done),

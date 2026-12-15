@@ -1,5 +1,6 @@
 import { join, relative, resolve } from "node:path";
 import ts from "typescript";
+import type { DesktopApi } from "../../../src/shared/desktop";
 import { expect, test } from "vitest";
 
 // Check resolved types, including inferred state and aliases, against the same
@@ -26,17 +27,38 @@ import type { SettingsReader } from "./settings-source.d";
 declare const reader: SettingsReader;
 declare const initial: DataViews["settings"];
 const api = window.desktop;
-api.subscribeView("settings", {}, () => {});
-const { subscribeView: subscribe } = api;
-api["subscribeView"];
+api.subscribeView("settings", {}, () => {}); // expect preload subscribeView outside query layer
+const { subscribeView: subscribe } = api; // expect preload subscribeView outside query layer
+api["subscribeView"]; // expect preload subscribeView outside query layer
 const key = "subscribeView";
-api[key];
-void api.setupState();
-remember<DataViews["settings"]>();
-remember(() => initial);
-remember<DataViews["fonts"]>();
-remember<Readonly<DataViews["settings"]>>();
-effect(() => { void reader.state(); }, []);
+api[key]; // expect preload subscribeView outside query layer
+void api.setupState(); // expect preload setupState outside query layer
+void window.desktop.codeSuggestions(); // expect preload codeSuggestions outside query layer
+void window.desktop.gitLabTokenState("example.org"); // expect preload gitLabTokenState outside query layer
+void window.desktop.localAgentInstall(); // expect preload localAgentInstall outside query layer
+void window.desktop.localAgentInstall(undefined); // expect preload localAgentInstall outside query layer
+void window.desktop.localAgentInstall("claude");
+let sub: typeof subscribe;
+({subscribeView:sub}=window.desktop); // expect preload subscribeView outside query layer
+sub("settings", {}, () => {});
+void window.desktop.sounds.list(); // expect preload sounds.list outside query layer
+remember<DataViews["settings"]>(); // expect useState holds main data
+remember(() => initial); // expect useState holds main data
+remember<DataViews["fonts"]>(); // expect useState holds main data
+remember<Readonly<DataViews["settings"]>>(); // expect useState holds main data
+effect(() => { void reader.state(); }, []); // expect useEffect reads main data
+const load = () => { void reader.state(); }; // expect useEffect reads main data
+effect(load, []);
+function refresh() { void reader.state(); } // expect useEffect reads main data
+effect(refresh, []);
+remember({current: initial}); // expect useState holds main data
+remember<ReadonlyMap<string, DataViews["settings"]>>(); // expect useState holds main data
+remember({draft: initial}); // expect useState holds main data
+remember({sounds: initial.settings.sound}); // expect useState holds main data
+interface Linked { next?: Linked; payload?: {current: DataViews["settings"]} }
+remember<Linked>(); // expect useState holds main data
+interface Local { next?: Local; label: string }
+remember<Local>();
 remember(false);
 `;
 host.getSourceFile = (name, ...args) =>
@@ -46,11 +68,41 @@ host.getSourceFile = (name, ...args) =>
 const program = ts.createProgram([...config.fileNames, probe], config.options, host);
 const checker = program.getTypeChecker();
 
+// Inventory capabilities independently of how many adapters still use them.
+// In particular a new reader starts with zero permitted uses.
+const bridgeReads = new Set<string>([
+  "subscribeView",
+  "setupState",
+  "environmentState",
+  "configStatus",
+  "checkReadiness",
+  "listTerminalFonts",
+  "listThemes",
+  "codeSuggestions",
+  "gitLabTokenState",
+  "localAgentInstall",
+  "scanAgents",
+  "workspace",
+  "sidebarInventory",
+  "panelFacts",
+  "branches",
+  "worktrees",
+  "actionLog",
+  "hosts",
+] satisfies (keyof DesktopApi)[]);
+
 // These typed adapters still implement sample fallbacks, imperative lifecycle
 // and command checks. Freeze their legacy preload reads; no extra occurrences.
 const adapters: Record<string, Record<string, number>> = {
-  "board/live-board-source.ts": { workspace: 8, sidebarInventory: 2 },
+  "board/live-board-source.ts": {
+    workspace: 8,
+    sidebarInventory: 2,
+    panelFacts: 1,
+    branches: 1,
+    actionLog: 1,
+  },
   "terminal/shell-controller.ts": { setupState: 1 },
+  "sound/sound-controls.tsx": { "sounds.list": 1 },
   "preflight/setup-source.ts": {
     workspace: 4,
     setupState: 1,
@@ -59,12 +111,12 @@ const adapters: Record<string, Record<string, number>> = {
     checkReadiness: 1,
     listTerminalFonts: 1,
     scanAgents: 2,
+    codeSuggestions: 1,
+    gitLabTokenState: 1,
+    localAgentInstall: 2,
+    hosts: 2,
   },
 };
-const bridgeReads = new Set([
-  "subscribeView",
-  ...Object.values(adapters).flatMap((entry) => Object.keys(entry)),
-]);
 const snapshots = new Set([
   "SetupState",
   "Settings",
@@ -79,6 +131,7 @@ const snapshots = new Set([
   "AgentReport",
   "SidebarInventory",
   "SoundEntry",
+  "SoundSettings",
   "GitPanelFacts",
   "BoardRow",
   "BoardDecisions",
@@ -97,14 +150,44 @@ const snapshots = new Set([
   "GitLabTokenState",
 ]);
 
-function snapshot(type: ts.Type): boolean {
-  if (type.isUnionOrIntersection()) return type.types.some(snapshot);
-  if (type.aliasSymbol?.name === "Readonly" && type.aliasTypeArguments?.some(snapshot)) return true;
-  if (checker.isArrayType(type)) {
-    const element = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
-    return !!element && snapshot(element);
+function isReference(type: ts.Type): type is ts.TypeReference {
+  return (
+    "objectFlags" in type &&
+    typeof type.objectFlags === "number" &&
+    !!(type.objectFlags & ts.ObjectFlags.Reference)
+  );
+}
+function snapshot(type: ts.Type, seen = new Set<ts.Type>()): boolean {
+  if (seen.has(type)) return false;
+  seen.add(type);
+  const contains = (child: ts.Type) => snapshot(child, seen);
+  if (type.isUnionOrIntersection()) return type.types.some(contains);
+  if (snapshots.has(type.getSymbol()?.name ?? "")) return true;
+  if (!(type.flags & ts.TypeFlags.Object)) return false;
+  if (type.aliasSymbol?.name === "Readonly" && type.aliasTypeArguments?.some(contains)) return true;
+  if (
+    isReference(type) &&
+    ["Map", "ReadonlyMap", "Set", "ReadonlySet"].includes(type.getSymbol()?.name ?? "")
+  ) {
+    return checker.getTypeArguments(type).some(contains);
   }
-  return snapshots.has(type.getSymbol()?.name ?? "");
+  if (checker.isArrayType(type) || checker.isTupleType(type)) {
+    const element = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+    return !!element && contains(element);
+  }
+  // Follow fields of local records, including inferred object literals. Avoid
+  // walking DOM/React internals and functions that merely return snapshots.
+  if (type.getCallSignatures().length) return false;
+  if (checker.getIndexInfosOfType(type).some((index) => contains(index.type))) return true;
+  return type.getProperties().some((property) => {
+    const declaration = property.valueDeclaration ?? property.declarations?.[0];
+    return (
+      !!declaration &&
+      !program.isSourceFileDefaultLibrary(declaration.getSourceFile()) &&
+      !program.isSourceFileFromExternalLibrary(declaration.getSourceFile()) &&
+      contains(checker.getTypeOfSymbol(property))
+    );
+  });
 }
 function nameOf(node: ts.Node): string {
   if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) return node.text;
@@ -116,9 +199,72 @@ function nameOf(node: ts.Node): string {
   }
   return "";
 }
+function access(node: ts.Node) {
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
+    return { key: nameOf(node), owner: node.expression };
+  if (ts.isBindingElement(node))
+    return { key: nameOf(node.propertyName ?? node.name), owner: node.parent };
+  // ({ subscribeView: sub } = api) is an object literal in a binary expression.
+  if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
+    const assignment = node.parent.parent;
+    if (
+      ts.isBinaryExpression(assignment) &&
+      assignment.left === node.parent &&
+      assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    )
+      return { key: nameOf(node.name), owner: assignment.right };
+  }
+  return undefined;
+}
+
+function launchesInstaller(node: ts.CallExpression) {
+  const id = node.arguments[0];
+  return !!id && checker.isTypeAssignableTo(checker.getTypeAtLocation(id), checker.getStringType());
+}
+
+function reader(node: ts.Node) {
+  const target = access(node);
+  if (!target) return undefined;
+  const { key, owner } = target;
+  if (key === "subscribeView") return key;
+  if (!bridgeReads.has(key) && key !== "list") return undefined;
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(owner));
+  if (key === "list" && type.getSymbol()?.name === "SoundApi") return "sounds.list";
+  if (!type.getProperty("subscribeView") && type.getSymbol()?.name !== "DesktopApi")
+    return undefined;
+  // Only a definite agent ID dispatches an install. Omitted and potentially
+  // undefined arguments are availability reads, including in setup adapters.
+  if (
+    key === "localAgentInstall" &&
+    ts.isCallExpression(node.parent) &&
+    node.parent.expression === node &&
+    launchesInstaller(node.parent)
+  )
+    return undefined;
+  return key;
+}
+
+function callbackBody(node: ts.Node, seen = new Set<ts.Node>()): ts.Node | undefined {
+  if (seen.has(node)) return undefined;
+  seen.add(node);
+  if (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node))
+    return node.body;
+  if (ts.isIdentifier(node)) {
+    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    if (!declaration || declaration.getSourceFile() !== node.getSourceFile()) return undefined;
+    if (ts.isVariableDeclaration(declaration))
+      return declaration.initializer && callbackBody(declaration.initializer, seen);
+    if (ts.isFunctionDeclaration(declaration)) return declaration.body;
+  }
+  if (ts.isCallExpression(node) && nameOf(node.expression) === "useCallback" && node.arguments[0])
+    return callbackBody(node.arguments[0], seen);
+  return undefined;
+}
+
 // Command replies can have the same shape as a view. Hosts resumes interrupted
 // checks and polls operation progress; these actions are not snapshot readers.
 function command(node: ts.CallExpression, name: string) {
+  if (name === "localAgentInstall" && launchesInstaller(node)) return true;
   if (["addRepository", "catch", "then", "finally", "resolve"].includes(name)) return true;
   if (!node.getSourceFile().fileName.endsWith("hosts-settings.tsx")) return false;
   const arg = node.arguments[0];
@@ -133,6 +279,31 @@ function command(node: ts.CallExpression, name: string) {
     )
   );
 }
+// Only the empty, explicitly typed edit buffers and local launch reservations
+// may reuse a projection shape. Do not exempt arbitrary fields called "draft".
+function localDraft(path: string, call: ts.CallExpression) {
+  if (!ts.isVariableDeclaration(call.parent) || !ts.isArrayBindingPattern(call.parent.name))
+    return false;
+  const binding = call.parent.name.elements[0]?.getText();
+  const initial = call.arguments[0]?.getText() ?? "";
+  const type = call.typeArguments?.[0]?.getText();
+  switch (path) {
+    case "board/board-view.tsx":
+      return binding === "startingRows" && type === "BoardRow[]" && initial === "[]";
+    case "board/sidebar-controls.tsx":
+      return binding === "draft" && type === "SettingsPatch" && initial === "{}";
+    case "preflight/use-setup-state.ts":
+      return (
+        (binding === "soundDraft" && type === "SoundSettings" && initial === "") ||
+        (binding === "edits" &&
+          type === "readonly { patch: SettingsPatch; complete: boolean }[]" &&
+          initial === "[]")
+      );
+    default:
+      return false;
+  }
+}
+
 function inspect(file: ts.SourceFile) {
   const path = relative(root, file.fileName).replaceAll("\\", "/");
   const allowed = { ...adapters[path] };
@@ -141,26 +312,16 @@ function inspect(file: ts.SourceFile) {
     const { line } = file.getLineAndCharacterOfPosition(node.getStart(file));
     errors.push(`${path}:${String(line + 1)} ${reason}`);
   }
+  const checked = new Set<ts.Node>();
+  const accesses = new Set<ts.Node>();
   function visit(node: ts.Node, hook = "") {
-    if (
-      ts.isPropertyAccessExpression(node) ||
-      ts.isElementAccessExpression(node) ||
-      ts.isBindingElement(node)
-    ) {
-      const key = ts.isBindingElement(node) ? nameOf(node.propertyName ?? node.name) : nameOf(node);
-      if (bridgeReads.has(key) && path !== "data/view-hooks.ts") {
-        const owner = ts.isBindingElement(node) ? node.parent : node.expression;
-        const type = checker.getNonNullableType(checker.getTypeAtLocation(owner));
-        if (
-          key === "subscribeView" ||
-          type.getProperty("subscribeView") ||
-          type.getSymbol()?.name === "DesktopApi"
-        ) {
-          const remaining = allowed[key] ?? 0;
-          if (remaining <= 0) report(node, `preload ${key} outside query layer`);
-          else allowed[key] = remaining - 1;
-        }
-      }
+    // Also visiting a named hook callback must not count its bridge reads twice.
+    const key = reader(node);
+    if (key && path !== "data/view-hooks.ts" && !accesses.has(node)) {
+      accesses.add(node);
+      const remaining = allowed[key] ?? 0;
+      if (remaining <= 0) report(node, `preload ${key} outside query layer`);
+      else allowed[key] = remaining - 1;
     }
     if (ts.isCallExpression(node)) {
       const expr = node.expression;
@@ -171,14 +332,14 @@ function inspect(file: ts.SourceFile) {
           : nameOf(expr);
       if (name === "useState" || name === "useEffect" || name === "useLayoutEffect") {
         hook = name;
+        const callback = node.arguments[0];
+        const body = callback && callbackBody(callback);
+        if (body && ts.isIdentifier(callback) && !checked.has(body)) {
+          checked.add(body);
+          visit(body, hook);
+        }
         if (name === "useState") {
           const state = checker.getTypeAtLocation(node).getProperty("0");
-          // The board reserves local startup placeholders before a terminal exists.
-          const reservation =
-            path === "board/board-view.tsx" &&
-            ts.isVariableDeclaration(node.parent) &&
-            ts.isArrayBindingPattern(node.parent.name) &&
-            node.parent.name.elements[0]?.getText(file) === "startingRows";
           // An indexed projection such as fonts has no named element type.
           const explicit = node.typeArguments?.[0];
           const projection =
@@ -186,7 +347,7 @@ function inspect(file: ts.SourceFile) {
             ts.isIndexedAccessTypeNode(explicit) &&
             checker.getTypeAtLocation(explicit.objectType).getSymbol()?.name === "DataViews";
           if (
-            !reservation &&
+            !localDraft(path, node) &&
             (projection || (state && snapshot(checker.getTypeOfSymbolAtLocation(state, node))))
           )
             report(node, "useState holds main data");
@@ -229,13 +390,9 @@ test("only query hooks read preload data and React state stays local", () => {
 test("policy catches direct, destructured and indexed bridge access, aliased effects and inferred snapshots", () => {
   const example = program.getSourceFile(probe);
   if (!example) throw new Error("Missing policy examples");
-  expect(inspect(example).map((issue) => issue.split(" ").slice(1).join(" "))).toEqual([
-    ...Array<string>(4).fill("preload subscribeView outside query layer"),
-    "preload setupState outside query layer",
-    "useState holds main data",
-    "useState holds main data",
-    "useState holds main data",
-    "useState holds main data",
-    "useEffect reads main data",
-  ]);
+  const expected = examples.split("\n").flatMap((line, index) => {
+    const reason = line.split("// expect ")[1];
+    return reason ? [`policy-example.tsx:${String(index + 1)} ${reason}`] : [];
+  });
+  expect(inspect(example)).toEqual(expected);
 });
