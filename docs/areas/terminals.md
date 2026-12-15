@@ -716,3 +716,9 @@ binds credentials and private files to a live LocalSessions generation.
 App replacement cancels the previous policy lease while the host keeps the
 listener, hook mapping and MCP session until revocation or exit. This internal
 adapter has no desktop or management-wire entry point yet.
+
+[LocalHookEvidence](../../src/terminal-host/local-hook-evidence.ts) owns the
+per-invocation reducer state and the last 64 accepted signals. The current
+app lease can [read by generation and cursor](../contracts/local-sessions.md#hook-evidence-862-phase-b-slice-2).
+An overflow or a skipped provider sequence suppresses replay of the affected
+interval. Evidence remains in memory and never extends retention.

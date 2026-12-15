@@ -32,12 +32,13 @@ vi.mock("../../../src/terminal-host/terminal-manager", () => ({
 
 const client = { exit: vi.fn(), output: vi.fn(() => true), dropped: vi.fn() };
 const spec = { command: "/fixture", cwd: "/", args: [], cols: 80, rows: 24 };
-const observe = vi.fn();
-const invocation = {
-  agent: "claude",
-  channels: new Map(agentProvider("claude").model.hooks?.channels.map((c) => [c.id, c])),
-  observe,
-};
+function mapping(agent: "claude" | "codex" | "agy") {
+  return {
+    agent,
+    channels: new Map(agentProvider(agent).model.hooks?.channels.map((c) => [c.id, c])),
+  };
+}
+const invocation = mapping("claude");
 const policy = vi.fn<LocalPolicy>();
 const event = {
   session_id: "conversation",
@@ -125,16 +126,19 @@ describe.skipIf(process.platform === "win32")("host-owned invocation endpoints",
       expect(await response.json()).toEqual({ error: "unavailable" });
     }
     expect((await send("/hooks", event)).status).toBe(204);
-    expect(observe).toHaveBeenCalledWith(
-      launch,
-      expect.objectContaining({ terminalId: "one", action: "working" }),
-    );
-    expect(JSON.stringify(observe.mock.calls)).not.toContain(event.prompt);
     expect((await send("/hooks", { ...event, session_id: "changed" })).status).toBe(400);
     expect((await send("/hooks", { ...event, hook_event_name: "Ignored" })).status).toBe(204);
-    expect(observe).toHaveBeenCalledOnce();
+    expect(() => app.hookEvidence(launch, 0)).toThrow("Stale");
     const next = vi.fn<LocalPolicy>().mockResolvedValue({ status: 200 });
     const back = host.connect({ ...client, policy: next });
+    expect(back.inventory()).toEqual([launch]);
+    const evidence = back.hookEvidence(launch, 0);
+    expect(evidence).toMatchObject({
+      launch,
+      through: 1,
+      events: [{ sequence: 1, signal: { terminalId: "one", action: "working" } }],
+    });
+    expect(JSON.stringify(evidence)).not.toContain(event.prompt);
     expect(policy).toHaveBeenCalledOnce();
     expect(next).not.toHaveBeenCalled();
     expect((await send("/mcp", list, session)).status).toBe(200);
@@ -177,18 +181,172 @@ describe.skipIf(process.platform === "win32")("host-owned invocation endpoints",
         .status,
     ).toBe(401);
     expect((await send("/control/v1", { version: 1, instanceId: "foreign" })).status).toBe(400);
+    expect((await send("/hooks", event)).status).toBe(204);
+    expect(app.hookEvidence(launch, 0).through).toBe(1);
     app.revokeInvocation(launch);
+    expect(() => app.hookEvidence(launch, 0)).toThrow("unavailable");
     expect((await control()).status).toBe(401);
     expect(existsSync(binding.directory)).toBe(true);
     manager.exit("one", 0);
     expect(existsSync(binding.directory)).toBe(false);
     app.close(launch);
-    app.bindInvocation(app.create("one", spec), invocation);
+    const replacement = app.create("one", spec);
+    app.bindInvocation(replacement, invocation);
     expect((await send("/hooks", event)).status).toBe(401);
-    expect(observe).not.toHaveBeenCalled();
+    expect(() => app.hookEvidence(launch, 0)).toThrow("Unknown");
+    expect(app.hookEvidence(replacement, 0)).toMatchObject({ through: 0, events: [] });
     expect(policy).toHaveBeenCalledOnce();
     await app.shutdown();
     expect(existsSync(other.directory)).toBe(false);
+  });
+
+  test("only the current lease reads a live generation, and a read never consumes or mutates evidence", async () => {
+    const shell = app.create("shell", spec);
+    expect(() => app.hookEvidence(shell, 0)).toThrow("unavailable");
+    expect(app.hookEvidence(launch, 0)).toMatchObject({
+      through: 0,
+      events: [],
+      continuity: "contiguous",
+    });
+    for (const invalid of [-1, 0.5, NaN, Infinity, 1, Number.MAX_SAFE_INTEGER + 1])
+      expect(() => app.hookEvidence(launch, invalid)).toThrow("cursor");
+    expect((await send("/hooks", event)).status).toBe(204);
+    const before = app.hookEvidence(launch, 0);
+    if (before.continuity !== "contiguous" || !before.latest || !before.events[0])
+      throw new Error("Missing signal");
+    before.latest.action = "failed";
+    before.events[0].signal.action = "failed";
+    before.launch.id = "changed";
+    const back = host.connect(client);
+    expect(() => app.hookEvidence(launch, 0)).toThrow("Stale");
+    for (const foreign of [
+      { ...launch, epoch: "other" },
+      { ...launch, generation: shell.generation },
+    ])
+      expect(() => back.hookEvidence(foreign, 0)).toThrow("Unknown");
+    expect(back.hookEvidence(launch, 0)).toMatchObject({
+      launch,
+      latest: { action: "working" },
+      events: [{ sequence: 1, signal: { action: "working" } }],
+    });
+    expect((await send("/hooks", { ...event, hook_event_name: "PermissionRequest" })).status).toBe(
+      204,
+    );
+    expect(back.hookEvidence(launch, before.through)).toMatchObject({
+      through: 2,
+      latest: { action: "needs_input" },
+      events: [{ sequence: 2, signal: { action: "needs_input" } }],
+    });
+    expect(back.hookEvidence(launch, 2)).toMatchObject({
+      events: [],
+      latest: { action: "needs_input" },
+    });
+    manager.exit(launch.id, 17);
+    expect(() => back.hookEvidence(launch, 0)).toThrow("unavailable");
+    expect(back.inventory()).toContainEqual({ ...launch, code: 17 });
+  });
+
+  test("reports an unknown interval after overflow, preserving the exact retained boundary", async () => {
+    app.disconnect();
+    for (let i = 0; i < 64; i++) expect((await send("/hooks", event)).status).toBe(204);
+    const back = host.connect(client);
+    const full = back.hookEvidence(launch, 0);
+    if (full.continuity !== "contiguous") throw new Error("Early overflow");
+    expect(full.events).toHaveLength(64);
+    expect((await send("/hooks", { ...event, hook_event_name: "Stop" })).status).toBe(204);
+    const lost = back.hookEvidence(launch, 0);
+    expect(lost).toMatchObject({
+      through: 65,
+      continuity: "unknown",
+      overflow: true,
+      sourceGap: false,
+      latest: { action: "classify" },
+    });
+    expect(lost).not.toHaveProperty("events");
+    const retained = back.hookEvidence(launch, 1);
+    if (retained.continuity !== "contiguous") throw new Error("Missing boundary");
+    expect(retained.events.map((e) => e.sequence)).toEqual(
+      Array.from({ length: 64 }, (_, i) => i + 2),
+    );
+    expect(back.hookEvidence(launch, 0)).toEqual(lost);
+  });
+
+  test("ordered source gaps and delayed Stops never create a replayable completion", async () => {
+    const stop = {
+      conversationId: "agy1",
+      fullyIdle: true,
+      terminationReason: "model_stop",
+      tool_input: "private",
+    };
+    async function post(sequence: number, name: string) {
+      return (
+        await send("/hooks", stop, { "x-foom-event": name, "x-foom-sequence": String(sequence) })
+      ).status;
+    }
+    const first = app.create("first-gap", spec);
+    binding = app.bindInvocation(first, mapping("agy"));
+    expect(await post(2, "PreInvocation")).toBe(204);
+    expect(app.hookEvidence(first, 0)).toMatchObject({
+      through: 1,
+      continuity: "unknown",
+      sourceGap: true,
+    });
+    const ordered = app.create("ordered", spec);
+    binding = app.bindInvocation(ordered, mapping("agy"));
+    expect(await post(0, "Stop")).toBe(400);
+    expect(await post(1, "PreInvocation")).toBe(204);
+    expect(await post(2, "PreToolUse")).toBe(204);
+    expect(app.hookEvidence(ordered, 0)).toMatchObject({ through: 2, continuity: "contiguous" });
+    expect(await post(4, "Stop")).toBe(204);
+    expect(await post(3, "Stop")).toBe(204);
+    expect(await post(4, "PreToolUse")).toBe(204);
+    const lost = app.hookEvidence(ordered, 2);
+    expect(lost).toMatchObject({
+      through: 3,
+      continuity: "unknown",
+      sourceGap: true,
+      overflow: false,
+      latest: { action: "classify", fullyIdle: true, terminationReason: "model_stop" },
+    });
+    expect(lost).not.toHaveProperty("events");
+    expect(JSON.stringify(lost)).not.toContain("private");
+    expect(await post(5, "PreToolUse")).toBe(204);
+    expect(app.hookEvidence(ordered, 2)).toMatchObject({
+      continuity: "unknown",
+      latest: { action: "working" },
+    });
+    expect(app.hookEvidence(ordered, 3)).toMatchObject({
+      continuity: "contiguous",
+      events: [{ sequence: 4, signal: { action: "working" } }],
+    });
+    expect(app.hookEvidence(launch, 0)).toMatchObject({ through: 0, events: [] });
+  });
+
+  test("one host sequence spans channels and omits duplicate notify payloads", async () => {
+    const codex = app.create("codex", spec);
+    binding = app.bindInvocation(codex, mapping("codex"));
+    expect(
+      (await send("/hooks", { ...event, turn_id: "turn-private" }, { "x-foom-sequence": "57" }))
+        .status,
+    ).toBe(204);
+    const notify = {
+      type: "agent-turn-complete",
+      "turn-id": "turn-private",
+      "thread-id": "conversation",
+      "input-messages": ["sensitive"],
+    };
+    for (let i = 0; i < 2; i++)
+      expect((await send("/hooks", notify, { "x-foom-channel": "notify" })).status).toBe(204);
+    const read = app.hookEvidence(codex, 0);
+    expect(read).toMatchObject({
+      through: 2,
+      continuity: "contiguous",
+      events: [
+        { sequence: 1, signal: { channel: "lifecycle", action: "working" } },
+        { sequence: 2, signal: { channel: "notify", action: "classify" } },
+      ],
+    });
+    expect(JSON.stringify(read)).not.toMatch(/turn-private|sensitive|do not forward/u);
   });
 
   test("limits requests and aborts in-flight work on replacement, revocation and policy failure", async () => {
@@ -293,7 +451,9 @@ describe.skipIf(process.platform === "win32")("host-owned invocation endpoints",
     writeFileSync(marker, "fixture");
     vi.useFakeTimers();
     app.disconnect();
-    await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+    await vi.advanceTimersByTimeAsync(23 * 60 * 60 * 1000);
+    expect((await send("/hooks", event)).status).toBe(204);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
     expect(manager.shutdown).toHaveBeenCalledOnce();
     expect(idle).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(300);
@@ -351,7 +511,7 @@ describe.skipIf(process.platform === "win32")("host-owned invocation endpoints",
       }),
     ).toBe(401);
     expect(policy).not.toHaveBeenCalled();
-    expect(observe).not.toHaveBeenCalled();
+    expect(() => app.hookEvidence(launch, 0)).toThrow("unavailable");
   });
 
   test("bounds a stalled policy call even with a live app", async () => {
@@ -390,6 +550,6 @@ describe.skipIf(process.platform === "win32")("host-owned invocation endpoints",
     }
     expect(await chunks(Buffer.alloc(65537))).toBe(413);
     expect(await chunks(Buffer.from([255]))).toBe(400);
-    expect(observe).not.toHaveBeenCalled();
+    expect(app.hookEvidence(launch, 0)).toMatchObject({ through: 0, events: [] });
   });
 });

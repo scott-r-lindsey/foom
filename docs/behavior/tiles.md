@@ -357,3 +357,8 @@ keeps a launch's hooks available across app loss. Calls requiring Foom policy
 fail while disconnected and never run on reconnect. Desktop agent tiles still
 use the utility process. The persistent shell preference does not enable agent
 recovery or unattended orchestration.
+
+In the [host fixture](../contracts/local-sessions.md#hook-evidence-862-phase-b-slice-2),
+a reconnect can recover recent Working and Needs input signals for the same
+launch. Missing history leaves continuity unknown. A later Stop cannot turn
+a gap into a Done verdict. Desktop attention behavior is unchanged.

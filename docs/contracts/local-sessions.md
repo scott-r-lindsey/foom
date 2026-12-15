@@ -479,9 +479,8 @@ There is no pairing, discovery or management route.
 
 - POST `/hooks` requires the launch UUID in X-Foom-Session and its raw random
   256-bit token in Authorization. The host rechecks revocation after upload
-  and uses the launch's channel mapping and conversation pin to deliver only
-  reduced signals to a host-local observer, even without main. This slice
-  keeps no event history. Sequencing and reconnect evidence are later work.
+  and uses the launch's channel mapping and conversation pin to record only
+  [reduced signals](#hook-evidence-862-phase-b-slice-2), even without main.
 - POST `/control/v1` and `/mcp` require an independent random 256-bit bearer.
   Both secrets are checked as fixed-size digests. The host epoch is the
   control instance ID. The host binds MCP initialization, negotiated version,
@@ -503,3 +502,38 @@ resolve current repository, role and parent authority and check cancellation
 again before effects. The main transport and real policy adapter are future
 work. No hook or control credential authorizes an app connection. Hostile
 same-UID processes and root remain outside the guarantee.
+
+## Hook evidence (#862, phase B slice 2)
+
+Each live invocation keeps its latest 64 accepted [hook signals](agent-hooks.md)
+in host memory. A host sequence starts at one and spans all channels within
+that launch. Only signals accepted by the shared manifest reducer advance it.
+Rejected, unmapped, duplicate and stale reports add nothing. The reducer
+keeps its existing conversation pin and bounded per-channel deduplication
+state. The history holds only sequence numbers and reduced signals. Raw
+requests, prompts, tool inputs, transcript paths, screens and credentials
+never enter it.
+
+The trusted internal `hookEvidence(launch, after)` read requires the current
+app lease and matching epoch, terminal ID and generation. The cursor is an
+exclusive nonnegative safe integer for that launch. Start at zero. A future
+cursor is invalid. Reads return copies and never consume evidence. Each
+result identifies the launch and the highest accepted host sequence
+(`through`, initially zero). It includes the latest reduced signal if any,
+even when no events are new.
+
+- A contiguous interval returns every event after the cursor in host order.
+- `overflow` means a requested event has been evicted. `sourceGap` means a
+  sequenced channel skipped a number in the requested interval, including
+  a first accepted sequence above one. Provider counters are independent
+  of the host sequence. Channels without counters cannot prove delivery.
+- Either gap returns `unknown` continuity and omits the event list. A late
+  lower number cannot repair that interval. The latest signal provides
+  context only. A Stop never proves success. A consumer must reconcile
+  against a fresh screen before relying on later evidence. Advancing the
+  cursor describes a new interval and cannot resolve earlier uncertainty.
+
+App loss leaves collection active without renewing absence. Revocation and
+exit end access. Reuse of a terminal ID starts with a fresh generation and
+empty history. Inventory and detached exit records carry no hook evidence.
+This slice adds no management wire operation or desktop agent launch.
