@@ -448,3 +448,58 @@ another stop attempt, for example after unlocking storage. Use a compatible
 build to stop an incompatible host. No fallback signals a PID.
 A process exit outside that barrier releases the lease and leaves live hosted shells recoverable.
 The setting never transfers an existing PTY between owners.
+
+## Invocation endpoints (#862, phase B slice 1)
+
+This is a host-internal API exercised with a trusted fixture adapter. The
+desktop and detached wire still create only shells. Neither advertises an
+agent capability or starts an HTTP listener. The existing desktop hook and
+control services continue to serve utility-process launches.
+
+A host can supply one [listener](../../src/terminal-host/local-endpoints.ts)
+to LocalSessions under the canonical, enrolled private directory. Only the
+current app connection can bind a live (epoch, ID, generation) once. Binding
+returns invocation-only environment additions and a fresh private directory
+to the trusted host caller. None of these fields belongs in inventory,
+discovery, renderer IPC or logs. The directory holds only nonsecret launch
+files. The preparer must use 0600 files and 0700 directories. Revocation
+disables both credentials immediately. Native exit revokes before reporting
+exit and removes the directory, checking its device and inode first. Failed
+cleanup blocks additional bindings. After native shutdown succeeds, the host
+retries pending removals up to three times at 100 ms intervals. It then reports
+only the count of directories left behind, releases ownership, closes the
+listener and finishes shutdown. A replacement directory is left untouched.
+This limit applies to both app quit and ownerless expiry. Native stop failures
+remain retryable. Losing the app does not trigger file cleanup.
+
+One ephemeral IPv4 loopback port serves the following routes. Literal Host,
+no Origin, 8 KiB headers, 64 KiB JSON bodies including chunked requests,
+32 connections, one request per socket and five-second transport limits apply.
+There is no pairing, discovery or management route.
+
+- POST `/hooks` requires the launch UUID in X-Foom-Session and its raw random
+  256-bit token in Authorization. The host rechecks revocation after upload
+  and uses the launch's channel mapping and conversation pin to deliver only
+  reduced signals to a host-local observer, even without main. This slice
+  keeps no event history. Sequencing and reconnect evidence are later work.
+- POST `/control/v1` and `/mcp` require an independent random 256-bit bearer.
+  Both secrets are checked as fixed-size digests. The host epoch is the
+  control instance ID. The host binds MCP initialization, negotiated version,
+  readiness and DELETE to the grant. Reinitialization replaces the session.
+  A session ID conveys no authority. Control and MCP share four outstanding
+  calls per grant, a 65-second request budget and a 256 KiB response limit.
+
+The optional policy callback belongs to exactly one authenticated app
+connection. The host pins that lease at TCP accept, so a partial request
+cannot cross a takeover. A valid grant without its original policy lease
+gets HTTP 503 with `{"error":"unavailable"}`. Disconnect, takeover, revocation,
+shutdown, timeout and caller loss cancel pending calls. A late reply is
+discarded. There is no queue, replay or extension of the absence deadline.
+An effect already started can have an unknown outcome.
+
+The policy adapter receives the host-selected launch, adapter kind, untrusted
+JSON object and cancellation signal. It must validate the method and arguments,
+resolve current repository, role and parent authority and check cancellation
+again before effects. The main transport and real policy adapter are future
+work. No hook or control credential authorizes an app connection. Hostile
+same-UID processes and root remain outside the guarantee.
