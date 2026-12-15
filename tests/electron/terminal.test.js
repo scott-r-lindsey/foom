@@ -2625,6 +2625,19 @@ test("local host enrollment uses native safeStorage or refuses persistence", {
       const fs = load("node:fs/promises");
       const root = await fs.realpath(profile);
       const cipher = safeStorageCipher(safeStorage);
+      if (process.platform !== "win32") {
+        const { LocalLedger } = load("../control/local-ledger.js");
+        const epoch = load("node:crypto").randomUUID();
+        if (cipher.supported() && cipher.available()) {
+          await (await LocalLedger.open(root, epoch, [], "new-host", cipher)).close();
+          await (await LocalLedger.open(root, epoch, [], "resume", cipher)).close();
+        } else {
+          await load("node:assert/strict").rejects(
+            LocalLedger.open(root, epoch, [], "new-host", cipher),
+            /unavailable/,
+          );
+        }
+      }
       if (process.platform === "win32" || !cipher.supported() || !cipher.available()) {
         try {
           await localEnrollment(root, cipher);
@@ -2809,6 +2822,7 @@ test("local host recovers a confirmed effect after Electron dies before the repl
   const launch = { epoch: randomUUID(), generation: randomUUID(), id: "parent" };
   const profileId = randomBytes(16).toString("hex");
   const secret = randomBytes(32);
+  const vault = randomBytes(32).toString("hex");
   const peers = new Set();
   let invoke;
   const server = localInventoryServer(
@@ -2832,7 +2846,7 @@ test("local host recovers a confirmed effect after Electron dies before the repl
     for (const mode of ["new-host", "resume"]) {
       const app = await launchApp(context, { fixture: "empty-board" });
       await app.evaluate(
-        async (_, { modulePath, root, mode, launch, socket, profileId, key }) => {
+        async (_, { modulePath, root, mode, launch, socket, profileId, key, vault }) => {
           const load = process.getBuiltinModule("node:module").createRequire(modulePath);
           const { ControlService } = load("../control/service.js");
           const { ControlStore } = load("../control/store.js");
@@ -2842,7 +2856,30 @@ test("local host recovers a confirmed effect after Electron dies before the repl
           const directory = await load("../../node-common/private-files.js").privateDirectory(root);
           const store = new ControlStore(directory);
           await store.recover();
-          const ledger = await LocalLedger.open(directory, launch.epoch, [launch], mode);
+          // Isolated profiles on either side of the crash share a fixture vault.
+          const crypto = load("node:crypto");
+          const fixtureKey = Buffer.from(vault, "hex");
+          const ledger = await LocalLedger.open(directory, launch.epoch, [launch], mode, {
+            supported: () => true,
+            available: () => true,
+            encrypt(value) {
+              const iv = crypto.randomBytes(12);
+              const cipher = crypto.createCipheriv("aes-256-gcm", fixtureKey, iv);
+              return Buffer.concat([iv, cipher.update(value), cipher.final(), cipher.getAuthTag()]);
+            },
+            decrypt(blob) {
+              const cipher = crypto.createDecipheriv(
+                "aes-256-gcm",
+                fixtureKey,
+                blob.subarray(0, 12),
+              );
+              cipher.setAuthTag(blob.subarray(-16));
+              return Buffer.concat([
+                cipher.update(blob.subarray(12, -16)),
+                cipher.final(),
+              ]).toString();
+            },
+          });
           let effects = 0;
           const orchestration = new Orchestration({
             changed() {},
@@ -2898,6 +2935,7 @@ test("local host recovers a confirmed effect after Electron dies before the repl
           socket,
           profileId,
           key: secret.toString("hex"),
+          vault,
         },
       );
       const response = invoke({

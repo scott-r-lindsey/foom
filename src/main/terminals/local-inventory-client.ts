@@ -279,19 +279,35 @@ export async function manageLocalSessions(
   desktop = false,
   reader?: LocalReader | LocalEffects,
 ) {
+  const effects = typeof reader === "object" ? reader : undefined;
+  let ready = !effects;
   const socket = await open(
     enrollment,
     epoch,
-    { blocked, desktop, reads: !!reader, effects: typeof reader === "object" },
+    { blocked, desktop, reads: !!reader, effects: !!effects },
     true,
-  );
-  return client(socket, epoch, desktop, reader);
+  ).catch((error: unknown) => {
+    effects?.disconnect();
+    throw error;
+  });
+  const lease = client(socket, epoch, desktop, () => ready, reader);
+  if (effects) {
+    try {
+      await effects.reconcile(epoch, await lease.list());
+      ready = true;
+    } catch (error) {
+      lease.disconnect();
+      throw error;
+    }
+  }
+  return lease;
 }
 
 function client(
   socket: TLSSocket,
   epoch: string,
   desktop: boolean,
+  ready: () => boolean,
   reader?: LocalReader | LocalEffects,
 ) {
   function unavailable(): never {
@@ -301,7 +317,14 @@ function client(
   let sequence = 0;
   let nextRequest = 0;
   let pending: ((chunk: Buffer) => void) | undefined;
+  const effects = typeof reader === "object" ? reader : undefined;
+  const release = () => {
+    socket.off("close", release);
+    effects?.disconnect();
+  };
+  socket.once("close", release);
   const abort = () => {
+    if (!socket.destroyed) release();
     socket.destroy();
   };
   function receive(chunk: Buffer) {
@@ -309,17 +332,17 @@ function client(
     else abort();
   }
   if (reader) {
-    const effects = typeof reader === "object" ? reader : undefined;
+    // A cancelled handler can outlive its response. Count it until it settles.
+    let running = 0;
     const calls = new Map<number, { controller: AbortController; response?: Buffer }>();
     socket.once("close", () => {
-      effects?.disconnect();
       for (const call of calls.values()) call.controller.abort();
       calls.clear();
     });
     // Start immediately. Sequence only the bounded replies, never the work.
     function respond(seq: number, { status, body }: LocalReply) {
       const call = calls.get(seq);
-      if (!call || socket.destroyed) return;
+      if (!call || call.response || socket.destroyed) return;
       const bytes = Buffer.from(JSON.stringify([seq, status, body]) + "\n");
       call.response =
         bytes.length <= readFrameBytes
@@ -353,16 +376,25 @@ function client(
         const controller = new AbortController();
         calls.set(seq, { controller });
         const request = { launch: { epoch, id, generation }, adapter, input } satisfies LocalRead;
-        const work = socket.writableNeedDrain
-          ? { status: 503 as const, body: { error: "unavailable" } }
-          : typeof reader === "function"
+        if (!ready() || running >= 16 || socket.writableNeedDrain) {
+          respond(seq, { status: 503, body: { error: "unavailable" } });
+          return;
+        }
+        running++;
+        const work =
+          typeof reader === "function"
             ? reader(request)
             : reader.invoke(request, controller.signal);
         void Promise.resolve(work)
           .then((response) => {
             respond(seq, response);
           })
-          .catch(abort);
+          .finally(() => {
+            running--;
+          })
+          .catch(() => {
+            if (!controller.signal.aborted) abort();
+          });
       },
       abort,
       () => ({ management: !!pending && pending !== abort, read: true }),
@@ -376,6 +408,7 @@ function client(
               Number.isSafeInteger(id)
             ) {
               calls.get(id)?.controller.abort();
+              respond(id, { status: 503, body: { error: "unavailable" } });
             } else if (frame.length === 3 && isLocalSessionId(id) && uuid(generation)) {
               void effects.expire({ epoch, id, generation }).catch(abort);
             } else unavailable();

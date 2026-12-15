@@ -263,13 +263,14 @@ export class ControlService {
         if (!grant || !orchestration?.authorizeBoard || grant.local)
           throw new ControlError("unauthorized");
         orchestration.authorizeBoard(actor);
-        const { operations, signal } = ledger.bind(launch, actor, this.operations);
+        const { operations, signal, release } = ledger.bind(launch, actor, this.operations);
         const authority = new AbortController();
         grant.local = authority;
         const lifetime = AbortSignal.any([lease.signal, signal, authority.signal]);
         lifetime.addEventListener(
           "abort",
           () => {
+            release();
             delete grant.local;
             operations.revoke(actor);
           },
@@ -317,6 +318,10 @@ export class ControlService {
           status: 503,
           body: { error: "unavailable" },
         },
+      reconcile: (epoch, inventory) => {
+        lease.signal.throwIfAborted();
+        return ledger.reconcile(epoch, inventory);
+      },
       expire: (launch) => ledger.expire(launch),
       disconnect: () => {
         lease.abort();

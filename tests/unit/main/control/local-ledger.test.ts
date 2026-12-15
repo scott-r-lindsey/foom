@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile, stat, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,10 +15,21 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
   const input = { branch: "private-branch", idempotencyKey: "secret-key" };
   const path = () => join(root, "local-operations.json");
   const bytes = () => readFile(path(), "utf8");
-  const open = () => LocalLedger.open(root, launch.epoch, [launch], "resume");
+  const vault = new Map<string, string>();
+  const cipher = {
+    supported: () => true,
+    available: () => true,
+    encrypt(value: string) {
+      const token = randomUUID();
+      vault.set(token, value);
+      return Buffer.from(token);
+    },
+    decrypt: (data: Buffer) => vault.get(data.toString()) ?? "",
+  };
+  const open = () => LocalLedger.open(root, launch.epoch, [launch], "resume", cipher);
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), "ledger-"));
-    ledger = await LocalLedger.open(root, launch.epoch, [launch], "new-host");
+    ledger = await LocalLedger.open(root, launch.epoch, [launch], "new-host", cipher);
   });
   afterEach(async () => {
     await ledger.close().catch(() => undefined);
@@ -52,6 +63,133 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
       );
     return { ...h, policy, call, tool, token };
   }
+  test.each(["launch", "review"])(
+    "%s replay survives changed defaults and absent reviewers",
+    async (method) => {
+      const first = main(
+        harness({ reviewSnapshot: () => Promise.resolve({ head: "head", digest: "initial" }) }),
+      );
+      first.host.forge.read.mockReturnValue({
+        number: 17,
+        headSha: "head",
+        state: "OPEN",
+        requiredChecks: "success",
+      });
+      const tree = await first.mutate("create_worktree", { branch: "owned" });
+      const params =
+        method === "launch"
+          ? {
+              idempotencyKey: "retry",
+              worktreeId: tree.resultId,
+              review: { agent: "claude", rounds: 1 },
+            }
+          : { idempotencyKey: "retry", pullRequest: 17 };
+      const receipt = await first.call(method, params);
+      expect(receipt).toMatchObject({ status: 200, body: { result: { status: "succeeded" } } });
+      expect(first.host.launch).toHaveBeenCalledOnce();
+      await ledger.close();
+      ledger = await open();
+      const next = main();
+      next.host.defaultAgent.mockReturnValue("codex");
+      const reviewAvailable = vi.fn(() => Promise.resolve(false));
+      Object.assign(next.host, { reviewAvailable });
+      expect(
+        await next.call(
+          method,
+          method === "launch" ? { ...params, review: { rounds: 1, agent: "claude" } } : params,
+        ),
+      ).toEqual(receipt);
+      expect(await next.call(method, { ...params, agent: "codex" })).toMatchObject({
+        body: { error: "conflict" },
+      });
+      expect(next.host.defaultAgent).not.toHaveBeenCalled();
+      expect(reviewAvailable).not.toHaveBeenCalled();
+      expect(next.host.launch).not.toHaveBeenCalled();
+      expect(next.host.adoptWorktree).not.toHaveBeenCalled();
+    },
+  );
+  test("disconnect and partial binding failure release the same launch without losing receipts", async () => {
+    const first = main();
+    const receipt = await first.call("create_worktree", input);
+    first.policy.disconnect();
+    expect(() =>
+      first.service.localEffects(ledger, [
+        { launch, token: first.token },
+        { launch, token: "invalid" },
+      ]),
+    ).toThrow();
+    const again = main(first);
+    expect(await again.call("create_worktree", input)).toEqual(receipt);
+    expect(first.host.createWorktree).toHaveBeenCalledOnce();
+    expect((await first.call("create_worktree", input)).status).toBe(503);
+  });
+  test("only a valid reconnect inventory retires launches missed while disconnected", async () => {
+    const first = main();
+    await first.call("create_worktree", input);
+    first.policy.disconnect();
+    const again = main(first);
+    await expect(again.policy.reconcile(randomUUID(), [])).rejects.toThrow();
+    await expect(
+      again.policy.reconcile(launch.epoch, [{ ...launch, id: "wrong" }]),
+    ).rejects.toThrow();
+    expect(await bytes()).toContain("succeeded");
+    await again.policy.reconcile(launch.epoch, []);
+    expect(await bytes()).not.toContain("succeeded");
+    expect((await again.call("create_worktree", input)).status).toBe(503);
+    expect(() => main()).toThrow("unauthorized");
+  });
+  test("requires a protected, readable epoch key and never writes the key in clear", async () => {
+    await ledger.close();
+    const text = await bytes();
+    const sealed = object(JSON.parse(text))["sealed"];
+    if (typeof sealed !== "string") throw new Error("Missing sealed key");
+    const plaintext = cipher.decrypt(Buffer.from(sealed, "base64"));
+    expect(text).not.toContain(plaintext.slice(-64));
+    for (const broken of [
+      { supported: () => false },
+      { available: () => false },
+      { decrypt: () => "" },
+      { decrypt: () => "x" + plaintext.slice(1) },
+    ]) {
+      await expect(
+        LocalLedger.open(root, launch.epoch, [launch], "resume", { ...cipher, ...broken }),
+      ).rejects.toThrow("unavailable");
+    }
+    await expect(
+      LocalLedger.open(root, randomUUID(), [], "new-host", {
+        ...cipher,
+        encrypt: (v) => Buffer.from(v),
+        decrypt: (b) => b.toString(),
+      }),
+    ).rejects.toThrow("unavailable");
+    expect(await bytes()).toEqual(text);
+  });
+  test("identical sensitive inputs have unrelated digests in different epochs", async () => {
+    const h = harness();
+    const write = async (epoch: string) => {
+      const { operations } = ledger.bind({ ...launch, epoch }, h.actor, h.operations);
+      await operations.begin(h.actor, "send_keys", "guess", "1234", "child");
+      const record = h.persist.mock.calls.at(-1)?.[0];
+      if (!record) throw new Error("Missing intent");
+      const text = await bytes();
+      expect(text).toContain(record.fingerprint);
+      expect(text).not.toContain(createHash("sha256").update("guess").digest("hex"));
+      expect(text).not.toContain(
+        createHash("sha256")
+          .update(JSON.stringify(["send_keys", "child", false, "1234"]))
+          .digest("hex"),
+      );
+      return record;
+    };
+    const a = await write(launch.epoch);
+    await ledger.close();
+    const epoch = randomUUID();
+    ledger = await LocalLedger.open(root, epoch, [{ ...launch, epoch }], "new-host", cipher);
+    const b = await write(epoch);
+    expect(a.key).not.toBe(b.key);
+    expect(a.fingerprint).not.toBe(b.fingerprint);
+    expect(a.operation.inputHash).not.toBe(b.operation.inputHash);
+  });
   test("lost reply after a confirmed effect survives audit clearing and fresh main grants across both adapters", async () => {
     const first = main();
     const store = new ControlStore(root);
@@ -185,10 +323,19 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
         expect(await h.call("create_worktree", input)).toMatchObject({
           body: { result: { status: "indeterminate" } },
         });
-      } else
+      } else {
+        if (reason !== "expiry") {
+          if (reason === "role") h.service.setRole("parent", "orchestrator");
+          const rebound = reason === "grant" ? main() : main(h);
+          expect(await rebound.call("create_worktree", input)).toMatchObject({
+            body: { result: { status: "indeterminate" } },
+          });
+          expect(rebound.host.createWorktree).not.toHaveBeenCalled();
+        }
         expect(
           (await h.call("operation_status", { idempotencyKey: input.idempotencyKey })).status,
         ).toBe(503);
+      }
     },
   );
   test("role revocation aborts a live human confirmation and a late yes cannot delete", async () => {
@@ -231,10 +378,10 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     await h.policy.expire(launch);
     expect(await bytes()).not.toContain("succeeded");
     await ledger.close();
-    ledger = await LocalLedger.open(root, launch.epoch, [{ ...launch, code: 0 }], "resume");
+    ledger = await LocalLedger.open(root, launch.epoch, [{ ...launch, code: 0 }], "resume", cipher);
     expect(() => main()).toThrow("unauthorized");
     await ledger.close();
-    ledger = await LocalLedger.open(root, randomUUID(), [], "new-host");
+    ledger = await LocalLedger.open(root, randomUUID(), [], "new-host", cipher);
     expect(() => main()).toThrow("unauthorized");
   });
   test("requires independent repository authority, exact identity and a single writer", async () => {
@@ -252,7 +399,9 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     }
     await h.call("create_worktree", input);
     await ledger.close();
-    await expect(LocalLedger.open(root, launch.epoch, [launch], "new-host")).rejects.toThrow();
+    await expect(
+      LocalLedger.open(root, launch.epoch, [launch], "new-host", cipher),
+    ).rejects.toThrow();
     ledger = await open();
     expect(() => ledger.bind(launch, { ...h.actor, repository: "foreign" }, h.operations)).toThrow(
       "unauthorized",
@@ -323,35 +472,58 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     expect(h.host.createWorktree).toHaveBeenCalledOnce();
     await ledger.close();
     await expect(
-      LocalLedger.open(root, launch.epoch, [launch, launch], "resume"),
+      LocalLedger.open(root, launch.epoch, [launch, launch], "resume", cipher),
     ).rejects.toThrow();
-    await expect(LocalLedger.open(root, randomUUID(), [launch], "resume")).rejects.toThrow();
-    ledger = await LocalLedger.open(root, launch.epoch, [], "resume");
+    await expect(
+      LocalLedger.open(root, randomUUID(), [launch], "resume", cipher),
+    ).rejects.toThrow();
+    ledger = await LocalLedger.open(root, launch.epoch, [], "resume", cipher);
     expect(await bytes()).not.toContain("succeeded");
   });
-  test("full live ledger refuses new work without evicting existing keys", async () => {
-    const h = main();
-    const result = await h.call("create_worktree", input);
-    await ledger.close();
-    const state = object(JSON.parse(await bytes()));
-    const rows = state["entries"];
-    if (!Array.isArray(rows)) throw new Error("Missing receipts");
-    const first = object(rows[0]);
-    const operation = object(first["operation"]);
-    for (let n = 1; n < 4096; n++) {
-      rows.push({
-        ...first,
-        key: n.toString(16).padStart(64, "0"),
-        operation: { ...operation, operationId: randomUUID() },
-      });
-    }
-    await writeFile(path(), JSON.stringify(state));
-    ledger = await open();
-    const next = main();
-    expect(
-      (await next.call("create_worktree", { ...input, idempotencyKey: "new" })).body,
-    ).toMatchObject({ error: "capacity" });
-    expect(await next.call("create_worktree", input)).toEqual(result);
-    expect(next.host.createWorktree).not.toHaveBeenCalled();
-  });
+  test.each([512, 4096])(
+    "full ledger at %i refuses new work without evicting keys",
+    async (size) => {
+      const h = main();
+      const result = await h.call("create_worktree", input);
+      await ledger.close();
+      const state = object(JSON.parse(await bytes()));
+      const rows = state["entries"];
+      if (!Array.isArray(rows)) throw new Error("Missing receipts");
+      const first = object(rows[0]);
+      const operation = object(first["operation"]);
+      const launches = [
+        launch,
+        ...Array.from({ length: 8 }, (_, i) => ({
+          ...launch,
+          id: "extra" + String(i),
+          generation: randomUUID(),
+        })),
+      ];
+      for (let n = 1; n < size; n++) {
+        rows.push({
+          ...first,
+          generation: size === 512 ? launch.generation : launches[Math.ceil(n / 512)]?.generation,
+          key: n.toString(16).padStart(64, "0"),
+          operation: { ...operation, operationId: randomUUID() },
+        });
+      }
+      await writeFile(path(), JSON.stringify(state));
+      ledger = await LocalLedger.open(root, launch.epoch, launches, "resume", cipher);
+      const next = main();
+      expect(
+        (await next.call("create_worktree", { ...input, idempotencyKey: "new" })).body,
+      ).toMatchObject({ error: "capacity" });
+      expect(await next.call("create_worktree", input)).toEqual(result);
+      expect(next.host.createWorktree).not.toHaveBeenCalled();
+      if (size === 512) {
+        const second = launches[1];
+        if (!second) throw new Error("Missing launch");
+        const h = next.launchParent(second.id, repo + "-next");
+        const { operations } = ledger.bind(second, h.actor, next.operations);
+        expect((await operations.begin(h.actor, "launch", "fresh", "input")).status).toBe(
+          "running",
+        );
+      }
+    },
+  );
 });

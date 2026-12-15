@@ -31,12 +31,13 @@ function hash(value: string): string {
 }
 
 function fingerprint(
+  digest: Digest,
   action: Action,
   targetId: string | null,
   confirmation: boolean,
   input: string,
 ) {
-  return hash(JSON.stringify([action, targetId, confirmation, input]));
+  return digest("request", JSON.stringify([action, targetId, confirmation, input]));
 }
 
 export function operationAction(value: unknown): value is Action {
@@ -61,7 +62,13 @@ export function operationReason(value: unknown): value is Reason {
   );
 }
 
+type Digest = (domain: "request" | "key" | "input", value: string) => string;
+
 class History {
+  constructor(
+    readonly digest: Digest = (_, value) => hash(value),
+    readonly reserve?: (record: StoredOperation) => void,
+  ) {}
   readonly records = new Map<string, StoredOperation>();
   writes: Promise<void> = Promise.resolve();
 }
@@ -85,6 +92,9 @@ export class Operations {
     recovered: readonly StoredOperation[],
     save: (record: StoredOperation) => Promise<void>,
     active: () => void,
+    digest: Digest,
+    quota: number,
+    reserve: (record: StoredOperation) => void,
   ) {
     const scoped = new Operations(
       async (record) => {
@@ -96,7 +106,8 @@ export class Operations {
         active();
         this.active(current);
       },
-      this.limit,
+      Math.min(this.limit, quota),
+      new History(digest, reserve),
     );
     for (const record of recovered) scoped.records.set(actor.generation + ":" + record.key, record);
     return scoped;
@@ -140,7 +151,7 @@ export class Operations {
         record.actor.repository === actor.repository &&
         (selector["operationId"] !== undefined
           ? record.operation.operationId === value
-          : record.key === hash(value)),
+          : record.key === this.history.digest("key", value)),
     );
     if (!found) throw new ControlError("not_found");
     return { ...found.operation };
@@ -168,10 +179,12 @@ export class Operations {
   ): Promise<Operation> | undefined {
     this.check(actor);
     identifier(key);
-    const record = this.records.get(`${actor.generation}:${hash(key)}`);
+    const record = this.records.get(`${actor.generation}:${this.history.digest("key", key)}`);
     if (!record) return;
     const target = targetId === undefined ? record.operation.targetId : targetId;
-    if (record.fingerprint !== fingerprint(action, target, confirmation, input))
+    if (
+      record.fingerprint !== fingerprint(this.history.digest, action, target, confirmation, input)
+    )
       throw new ControlError("conflict", "idempotency-key-reused");
     return this.history.writes.then(() =>
       this.lookup(actor, { operationId: record.operation.operationId }),
@@ -193,15 +206,15 @@ export class Operations {
     if (!operationAction(action) || typeof input !== "string" || Buffer.byteLength(input) > 65536)
       throw new ControlError("invalid_request");
     if (targetId !== null) identifier(targetId);
-    const index = `${actor.generation}:${hash(key)}`;
+    const index = `${actor.generation}:${this.history.digest("key", key)}`;
     const existing = this.replay(actor, action, key, input, targetId, confirmation);
     if (existing) return { ...(await existing), created: false };
     if (this.records.size >= this.limit) throw new ControlError("capacity");
     const now = new Date().toISOString();
     const record: StoredOperation = {
       actor,
-      key: hash(key),
-      fingerprint: fingerprint(action, targetId, confirmation, input),
+      key: this.history.digest("key", key),
+      fingerprint: fingerprint(this.history.digest, action, targetId, confirmation, input),
       operation: {
         operationId: randomUUID(),
         action,
@@ -212,9 +225,12 @@ export class Operations {
         updatedAt: now,
         reason: "intent",
         ...(proposal !== undefined ? { proposal } : {}),
-        ...(["prompt", "send_keys"].includes(action) ? { inputHash: hash(input) } : {}),
+        ...(["prompt", "send_keys"].includes(action)
+          ? { inputHash: this.history.digest("input", input) }
+          : {}),
       },
     };
+    this.history.reserve?.(record);
     // Reserve before awaiting disk, including failures: never retry an ambiguous intent.
     this.records.set(index, record);
     this.cancellation?.addEventListener(

@@ -594,8 +594,12 @@ Selectors 2 and 3 keep their original permissions. Selector 4 extends the
 [read protocol](#authenticated-invocation-reads-862-phase-b-slice-3) with
 asynchronous operations and HTTP 404 for control lookup misses. Main starts
 accepted requests immediately and emits bounded replies in sequence order.
-The existing 16-call limit, frame limits and ten-second response deadline
-apply. There is no execution queue or automatic retry.
+Selector 4 keeps the 16-call and frame limits and ten-second partial-frame
+and management deadlines. Its ordered replies can wait behind a slow effect,
+so the selector 3 ten-second read deadline does not apply to this lane. The
+existing 65-second HTTP budget cancels only the affected call. Main can
+advance the reply sequence on cancellation even if the handler is still
+unwinding. There is no execution queue or automatic retry.
 
 Two compact host notices use sequence zero and at most 1,024 bytes with LF.
 `[0,negativeSequence]` cancels a pending caller. A cancellation crossing a
@@ -620,15 +624,20 @@ Main independently authenticates a fresh grant and checks current repository
 orchestrator authority for the same terminal. Main binds receipts only to the
 matching epoch, launch generation and hash of terminal, repository and
 worktree identity. Receipt lookup checks the current principal and scope.
-Role change, disposal and lease loss invalidate the binding immediately.
+Role change, disposal, partial binding failure and lease loss release the
+affected bindings immediately. Fresh bindings recover the existing receipts
+and treat unresolved operations as indeterminate.
 A new principal alone cannot inherit a previous launch's records. Main never
 restores a token, approval, role or callback from the ledger.
 
-Exit expires a generation. If main is absent, the next authenticated inventory
-retires it, including after the host's 24-hour absence deadline. A verified new
+Exit expires a generation. On each effects connection main requests a complete
+authenticated inventory before serving calls. Calls during reconciliation
+receive unavailable. Missing and exited launches lose their receipts, including
+after the host's 24-hour absence deadline. A verified new
 host replaces the expired epoch. Disconnect alone never evicts live keys, and
 an old timestamp alone cannot prove that a launch has expired. The existing
-[privacy limits](control-privacy.md) bound retained data while main is away.
+[privacy limits](control-privacy.md) allow up to 512 receipts per launch and
+4,096 per profile. Existing keys remain queryable at capacity.
 
 ### Permitted calls
 

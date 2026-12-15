@@ -333,6 +333,7 @@ describe.skipIf(process.platform === "win32")("detached management", () => {
     const second = Promise.withResolvers<boolean>();
     const expire = vi.fn(() => Promise.resolve());
     const disconnect = vi.fn();
+    const reconcile = vi.fn(() => Promise.resolve());
     const client = await manageLocalSessions(enrollment(), host.epoch, new Set(), false, {
       async invoke({ input }, signal) {
         if (input["slow"]) {
@@ -344,11 +345,14 @@ describe.skipIf(process.platform === "win32")("detached management", () => {
         return { status: 404, body: { error: "not_found" } };
       },
       expire,
+      reconcile,
       disconnect,
     });
     const policy = connect.mock.calls.at(-1)?.[0].policy;
     if (!policy) throw new Error("Missing lease");
+    expect(reconcile).toHaveBeenCalledWith(host.epoch, []);
     const launch = await client.create("parent", 80, 24);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const controller = new AbortController();
     const rejected = expect(
       policy({ launch, adapter: "control", input: { slow: true }, signal: controller.signal }),
@@ -361,12 +365,16 @@ describe.skipIf(process.platform === "win32")("detached management", () => {
       signal: new AbortController().signal,
     });
     await second.promise;
+    vi.advanceTimersByTime(10001);
+    expect(client.closed()).toBe(false);
+    expect(signal.aborted).toBe(false);
+    vi.useRealTimers();
     const aborted = once(signal, "abort");
     controller.abort();
     await aborted;
-    release.resolve(true);
     await rejected;
     expect(await later).toEqual({ status: 404, body: { error: "not_found" } });
+    release.resolve(true);
     manager.exit("parent", 0);
     await client.list();
     expect(expire).toHaveBeenCalledWith(launch);

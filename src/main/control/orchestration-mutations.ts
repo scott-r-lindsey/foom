@@ -28,6 +28,25 @@ import type { Operation, Principal } from "./types";
 const PROMPT_BYTES = 16384;
 const REVIEW_PROMPT_BYTES = PROMPT_BYTES - Buffer.byteLength(`${AUTHOR_REVIEW_BRIEF}\n\n`);
 
+// Compare the wire request before consulting mutable defaults, catalogs or worktrees.
+// JSON objects (including nested review options) have no significant field order.
+function launchInput(
+  method: "launch" | "review",
+  params: Record<string, unknown>,
+  standalone = false,
+  authorId?: string,
+) {
+  return JSON.stringify([method, standalone, authorId, params], (_, value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((key) => [key, object(value)[key]]),
+        )
+      : value,
+  );
+}
+
 function lateLaunchRefusal(error: unknown, remote: boolean) {
   if (error instanceof ControlError) {
     if (isLaunchRefusal(error.code)) return error.code;
@@ -221,6 +240,11 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       (params["postFindings"] !== undefined && typeof params["postFindings"] !== "boolean")
     )
       throw new ControlError("invalid_request");
+    const raw = operations.cancellation ? launchInput("review", params) : undefined;
+    if (raw) {
+      const prior = operations.replay(actor, "launch", key, raw, null);
+      if (prior) return prior;
+    }
     const agent = orchestrationAgent(params["agent"], this.host.defaultAgent?.());
     if (!knownAgentId(agent)) throw new ControlError("invalid_request");
     const focus = params["focus"] === undefined ? undefined : reviewFocus(params["focus"]);
@@ -231,7 +255,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       actor,
       "launch",
       key,
-      JSON.stringify([number, agent, since ?? null, focus ?? null, post, authorId ?? null]),
+      raw ?? JSON.stringify([number, agent, since ?? null, focus ?? null, post, authorId ?? null]),
     );
     if (!operation.created) return publicOperation(operation);
     const label = `PR #${String(number)}`;
@@ -341,6 +365,13 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const worktreeId = identifier(params["worktreeId"]);
     const host = params["host"];
     if (host !== undefined && !hostAlias(host)) throw new ControlError("invalid_request");
+    const raw = operations.cancellation
+      ? launchInput("launch", params, standalone, authorId)
+      : undefined;
+    if (raw) {
+      const prior = operations.replay(actor, "launch", key, raw, worktreeId);
+      if (prior) return prior;
+    }
     const agent = orchestrationAgent(params["agent"], this.host.defaultAgent?.());
     if (!knownAgentId(agent)) throw new ControlError("invalid_request");
     const selection = selectionInput(params);
@@ -405,17 +436,18 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       actor,
       "launch",
       key,
-      JSON.stringify([
-        worktreeId,
-        agent,
-        prompt ?? null,
-        params["review"] ?? null,
-        selection,
-        host ?? null,
-        params["pullRequest"] ?? null,
-        authorId ?? null,
-        ...(show === undefined ? [] : [show]),
-      ]),
+      raw ??
+        JSON.stringify([
+          worktreeId,
+          agent,
+          prompt ?? null,
+          params["review"] ?? null,
+          selection,
+          host ?? null,
+          params["pullRequest"] ?? null,
+          authorId ?? null,
+          ...(show === undefined ? [] : [show]),
+        ]),
       worktreeId,
     );
     if (!operation.created) return publicOperation(operation);

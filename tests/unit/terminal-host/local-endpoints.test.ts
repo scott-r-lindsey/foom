@@ -131,7 +131,16 @@ describe.skipIf(process.platform === "win32")("host-owned invocation endpoints",
     const server = localInventoryServer(host, profileId, secret, "e".repeat(64));
     const peers = new Set<TLSSocket>();
     server.on("secureConnection", (peer: TLSSocket) => peers.add(peer));
-    const ledger = await LocalLedger.open(root, host.epoch, [launch], "new-host");
+    let secretText = "";
+    const ledger = await LocalLedger.open(root, host.epoch, [launch], "new-host", {
+      supported: () => true,
+      available: () => true,
+      encrypt: (value) => {
+        secretText = value;
+        return randomBytes(32);
+      },
+      decrypt: () => secretText,
+    });
     const h = harness();
     const { grant } = h.launchParent(launch.id, other);
     const policy = h.service.localEffects(ledger, [
@@ -167,10 +176,19 @@ describe.skipIf(process.platform === "win32")("host-owned invocation endpoints",
       expect(await (await send("/mcp", call, session)).json()).toMatchObject({
         result: { structuredContent: receipt },
       });
+      lease.disconnect();
+      const renewed = await manageLocalSessions(
+        { socket, profileId, secret },
+        host.epoch,
+        new Set(),
+        false,
+        h.service.localEffects(ledger, [{ launch, token: grant.env["FOOM_CONTROL_TOKEN"] ?? "" }]),
+      );
+      expect(object(await (await send("/control/v1", request)).json())["result"]).toEqual(receipt);
       grant.dispose();
       expect((await send("/control/v1", request)).status).toBe(503);
       expect(h.host.createWorktree).toHaveBeenCalledOnce();
-      lease.disconnect();
+      renewed.disconnect();
     } finally {
       for (const peer of peers) peer.destroy();
       await new Promise<void>((resolve) =>

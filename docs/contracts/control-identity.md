@@ -190,8 +190,11 @@ For the [local effects lease](local-sessions.md#main-owned-effect-recovery-862-p
 only, one host launch may outlive several main processes. Its logical operation
 scope spans fresh main principals only after independent authentication, current
 orchestrator checks and exact binding to the same live epoch, generation,
-terminal, repository and worktree. Main hashes each key and the canonical
-action, target, confirmation requirement and validated input. Repeat lookup
+terminal, repository and worktree. Main uses separate keyed digests for each
+key and the canonical action, target, confirmation requirement and input.
+Launch and review compare the original request with sorted object fields
+before resolving defaults, inherited worktree state or reviewer availability.
+Changing an omitted option to an explicit value changes that request. Repeat lookup
 returns only the receipt fields above. Reusing the key with a different
 fingerprint returns `conflict`. A replacement launch with the same terminal ID
 has no access. Revocation stops reads and writes under the old grant. Pending

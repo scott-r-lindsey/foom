@@ -285,9 +285,13 @@ function readLane(socket: TLSSocket, effects: boolean) {
         reject(new Error("Unavailable"));
         return;
       }
-      const timeout = setTimeout(() => {
-        socket.destroy();
-      }, managementTimeout);
+      // Selector 4 has ordered replies behind potentially slow effects. Its HTTP
+      // caller budget cancels individual calls without taking down the lease.
+      const timeout = effects
+        ? undefined
+        : setTimeout(() => {
+            socket.destroy();
+          }, managementTimeout);
       const seq = --sequence;
       const cancel = () => {
         if (!socket.destroyed) socket.write(JSON.stringify([0, seq]) + "\n");
