@@ -35,9 +35,10 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     await ledger.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true });
   });
-  function main(h = harness()) {
+  async function main(h = harness(), inventory = [launch]) {
     const token = h.grant.env["FOOM_CONTROL_TOKEN"] ?? "";
     const policy = h.service.localEffects(ledger, [{ launch, token }]);
+    await policy.reconcile(ledger.epoch, inventory);
     const call = (method: string, params: unknown, signal = new AbortController().signal) =>
       policy.invoke(
         {
@@ -66,7 +67,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
   test.each(["launch", "review"])(
     "%s replay survives changed defaults and absent reviewers",
     async (method) => {
-      const first = main(
+      const first = await main(
         harness({ reviewSnapshot: () => Promise.resolve({ head: "head", digest: "initial" }) }),
       );
       first.host.forge.read.mockReturnValue({
@@ -89,7 +90,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
       expect(first.host.launch).toHaveBeenCalledOnce();
       await ledger.close();
       ledger = await open();
-      const next = main();
+      const next = await main();
       next.host.defaultAgent.mockReturnValue("codex");
       const reviewAvailable = vi.fn(() => Promise.resolve(false));
       Object.assign(next.host, { reviewAvailable });
@@ -109,34 +110,51 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     },
   );
   test("disconnect and partial binding failure release the same launch without losing receipts", async () => {
-    const first = main();
+    const first = await main();
     const receipt = await first.call("create_worktree", input);
     first.policy.disconnect();
-    expect(() =>
-      first.service.localEffects(ledger, [
-        { launch, token: first.token },
-        { launch, token: "invalid" },
-      ]),
-    ).toThrow();
-    const again = main(first);
+    const partial = first.service.localEffects(ledger, [
+      { launch, token: first.token },
+      { launch, token: first.token },
+    ]);
+    await expect(partial.reconcile(launch.epoch, [launch])).rejects.toThrow("unauthorized");
+    const again = await main(first);
     expect(await again.call("create_worktree", input)).toEqual(receipt);
     expect(first.host.createWorktree).toHaveBeenCalledOnce();
     expect((await first.call("create_worktree", input)).status).toBe(503);
   });
+  test.each(["disconnect", "role"])(
+    "a %s during reconciliation cannot install a stale binding",
+    async (reason) => {
+      const h = harness();
+      const token = h.grant.env["FOOM_CONTROL_TOKEN"] ?? "";
+      const policy = h.service.localEffects(ledger, [{ launch, token }]);
+      const pending = policy.reconcile(launch.epoch, [launch]);
+      if (reason === "disconnect") policy.disconnect();
+      else {
+        h.service.setRole(launch.id, "agent");
+        h.service.setRole(launch.id, "orchestrator");
+      }
+      await expect(pending).rejects.toThrow();
+      await expect(policy.reconcile(launch.epoch, [launch])).rejects.toThrow("unauthorized");
+      const next = await main(h);
+      expect((await next.call("create_worktree", input)).status).toBe(200);
+    },
+  );
   test("only a valid reconnect inventory retires launches missed while disconnected", async () => {
-    const first = main();
+    const first = await main();
     await first.call("create_worktree", input);
     first.policy.disconnect();
-    const again = main(first);
-    await expect(again.policy.reconcile(randomUUID(), [])).rejects.toThrow();
+    const reconnect = () => first.service.localEffects(ledger, [{ launch, token: first.token }]);
+    await expect(reconnect().reconcile(randomUUID(), [])).rejects.toThrow();
     await expect(
-      again.policy.reconcile(launch.epoch, [{ ...launch, id: "wrong" }]),
+      reconnect().reconcile(launch.epoch, [{ ...launch, id: "wrong" }]),
     ).rejects.toThrow();
     expect(await bytes()).toContain("succeeded");
-    await again.policy.reconcile(launch.epoch, []);
+    await expect(reconnect().reconcile(launch.epoch, [])).rejects.toThrow("unauthorized");
     expect(await bytes()).not.toContain("succeeded");
-    expect((await again.call("create_worktree", input)).status).toBe(503);
-    expect(() => main()).toThrow("unauthorized");
+    expect((await first.call("create_worktree", input)).status).toBe(503);
+    expect(() => ledger.bind(launch, first.actor, first.operations)).toThrow("unauthorized");
   });
   test("requires a protected, readable epoch key and never writes the key in clear", async () => {
     await ledger.close();
@@ -191,7 +209,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     expect(a.operation.inputHash).not.toBe(b.operation.inputHash);
   });
   test("lost reply after a confirmed effect survives audit clearing and fresh main grants across both adapters", async () => {
-    const first = main();
+    const first = await main();
     const store = new ControlStore(root);
     first.persist.mockImplementation((record) => store.persist(record));
     // Discard the original reply. Only the caller's key is known.
@@ -214,7 +232,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
       expect(snapshot).not.toContain(secret);
     await new ControlStore(root).recover();
     ledger = await open();
-    const next = main();
+    const next = await main();
     expect(next.actor.generation).not.toBe(first.actor.generation);
     const query = { idempotencyKey: input.idempotencyKey };
     const lookup = await next.call("operation_status", query);
@@ -267,7 +285,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     await ledger.close();
     await expect(answer("identity", true)).rejects.toThrow("unauthorized");
     ledger = await open();
-    const next = main();
+    const next = await main();
     for (const key of ["send", "remove"]) {
       expect(await next.call("operation_status", { idempotencyKey: key })).toMatchObject({
         body: { result: { status: "indeterminate", reason: "uncertain" } },
@@ -277,7 +295,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     expect(next.host.dialog).not.toHaveBeenCalled();
   });
   test("loss during the effect never sends it again", async () => {
-    const first = main();
+    const first = await main();
     const started = Promise.withResolvers<undefined>();
     const release = Promise.withResolvers<undefined>();
     first.host.createWorktree.mockImplementationOnce(async () => {
@@ -289,7 +307,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     await started.promise;
     await ledger.close();
     ledger = await open();
-    const next = main();
+    const next = await main();
     expect(await next.call("create_worktree", input)).toMatchObject({
       body: { result: { status: "indeterminate" } },
     });
@@ -300,7 +318,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
   test.each(["caller", "lease", "role", "grant", "expiry"])(
     "loss of %s while syncing intent refuses the effect",
     async (reason) => {
-      const h = main();
+      const h = await main();
       const started = Promise.withResolvers<undefined>();
       const release = Promise.withResolvers<undefined>();
       const controller = new AbortController();
@@ -326,7 +344,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
       } else {
         if (reason !== "expiry") {
           if (reason === "role") h.service.setRole("parent", "orchestrator");
-          const rebound = reason === "grant" ? main() : main(h);
+          const rebound = await main(reason === "grant" ? harness() : h);
           expect(await rebound.call("create_worktree", input)).toMatchObject({
             body: { result: { status: "indeterminate" } },
           });
@@ -339,7 +357,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     },
   );
   test("role revocation aborts a live human confirmation and a late yes cannot delete", async () => {
-    const h = main();
+    const h = await main();
     const tree = await h.mutate("create_worktree", { branch: "owned" });
     const dialog = Promise.withResolvers<AbortSignal>();
     const answer = Promise.withResolvers<boolean>();
@@ -371,7 +389,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     expect(removed).not.toHaveBeenCalled();
   });
   test("expiry purges only the exact live generation and replacement epochs inherit nothing", async () => {
-    const h = main();
+    const h = await main();
     await h.call("create_worktree", input);
     await h.policy.expire({ ...launch, epoch: randomUUID() });
     expect(await bytes()).toContain("succeeded");
@@ -379,14 +397,14 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     expect(await bytes()).not.toContain("succeeded");
     await ledger.close();
     ledger = await LocalLedger.open(root, launch.epoch, [{ ...launch, code: 0 }], "resume", cipher);
-    expect(() => main()).toThrow("unauthorized");
+    await expect(main(harness(), [])).rejects.toThrow("unauthorized");
     await ledger.close();
     ledger = await LocalLedger.open(root, randomUUID(), [], "new-host", cipher);
-    expect(() => main()).toThrow("unauthorized");
+    await expect(main(harness(), [])).rejects.toThrow("unauthorized");
   });
   test("requires independent repository authority, exact identity and a single writer", async () => {
     await expect(open()).rejects.toThrow("unavailable");
-    const h = main();
+    const h = await main();
     for (const wrong of [{ epoch: randomUUID() }, { id: "other" }, { generation: randomUUID() }]) {
       expect(
         (
@@ -408,13 +426,13 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     );
     const next = harness();
     next.orchestration.revoke("parent");
-    expect(() => main(next)).toThrow("forbidden");
-    const valid = main();
-    expect(() => main(valid)).toThrow("unauthorized");
+    await expect(main(next)).rejects.toThrow("forbidden");
+    const valid = await main();
+    await expect(main(valid)).rejects.toThrow("unauthorized");
     valid.policy.disconnect();
   });
   test("fails shut on missing, unsafe or malformed recovery state", async () => {
-    const h = main();
+    const h = await main();
     await h.call("create_worktree", input);
     await ledger.close();
     const text = await bytes();
@@ -424,6 +442,11 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
       text.replace(/"key":"./u, '"key":"!'),
       text.replace("createdAt", "unknown"),
       text + " ",
+      JSON.stringify({
+        version: 1,
+        epoch: launch.epoch,
+        entries: object(JSON.parse(text))["entries"],
+      }),
       "{}",
     ]) {
       await writeFile(path(), bad);
@@ -435,7 +458,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     await expect(open()).rejects.toThrow("unavailable");
   });
   test("storage failure before reservation cannot dispatch", async () => {
-    const h = main();
+    const h = await main();
     await rename(root, root + "-moved");
     try {
       expect((await h.call("create_worktree", input)).status).toBe(503);
@@ -445,7 +468,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     }
   });
   test("child input retries return the receipt after the child disappears and never persist the prompt", async () => {
-    const first = main();
+    const first = await main();
     const { id } = await first.child("input");
     const params = { id, text: "private user input", idempotencyKey: "send" };
     const result = await first.call("prompt", params);
@@ -454,7 +477,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     expect(await bytes()).not.toContain(params.text);
     await ledger.close();
     ledger = await open();
-    const next = main();
+    const next = await main();
     expect(await next.call("prompt", params)).toEqual(result);
     expect((await next.call("prompt", { ...params, text: "different" })).body).toMatchObject({
       error: "conflict",
@@ -462,7 +485,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
     expect(next.host.reply).not.toHaveBeenCalled();
   });
   test("concurrent repeats share a reservation and malformed or stale inventory fails closed", async () => {
-    const h = main();
+    const h = await main();
     const responses = await Promise.all([
       h.call("create_worktree", input),
       h.call("create_worktree", input),
@@ -483,7 +506,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
   test.each([512, 4096])(
     "full ledger at %i refuses new work without evicting keys",
     async (size) => {
-      const h = main();
+      const h = await main();
       const result = await h.call("create_worktree", input);
       await ledger.close();
       const state = object(JSON.parse(await bytes()));
@@ -509,7 +532,7 @@ describe.skipIf(process.platform === "win32")("local effect recovery", () => {
       }
       await writeFile(path(), JSON.stringify(state));
       ledger = await LocalLedger.open(root, launch.epoch, launches, "resume", cipher);
-      const next = main();
+      const next = await main(harness(), launches);
       expect(
         (await next.call("create_worktree", { ...input, idempotencyKey: "new" })).body,
       ).toMatchObject({ error: "capacity" });

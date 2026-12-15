@@ -631,7 +631,8 @@ A new principal alone cannot inherit a previous launch's records. Main never
 restores a token, approval, role or callback from the ledger.
 
 Exit expires a generation. On each effects connection main requests a complete
-authenticated inventory before serving calls. Calls during reconciliation
+authenticated inventory before binding launches or serving calls. Main rechecks
+the pinned principals after reconciliation. Calls during reconciliation
 receive unavailable. Missing and exited launches lose their receipts, including
 after the host's 24-hour absence deadline. A verified new
 host replaces the expired epoch. Disconnect alone never evicts live keys, and

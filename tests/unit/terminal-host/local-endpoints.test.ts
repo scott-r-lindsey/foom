@@ -177,17 +177,27 @@ describe.skipIf(process.platform === "win32")("host-owned invocation endpoints",
         result: { structuredContent: receipt },
       });
       lease.disconnect();
+      // Only the reconnect inventory can tell main about this new launch.
+      const interim = host.connect(client);
+      const fresh = interim.create("parent", spec);
+      const freshBinding = interim.bindInvocation(fresh, invocation);
+      interim.disconnect();
       const renewed = await manageLocalSessions(
         { socket, profileId, secret },
         host.epoch,
         new Set(),
         false,
-        h.service.localEffects(ledger, [{ launch, token: grant.env["FOOM_CONTROL_TOKEN"] ?? "" }]),
+        h.service.localEffects(ledger, [
+          { launch, token: grant.env["FOOM_CONTROL_TOKEN"] ?? "" },
+          { launch: fresh, token: h.grant.env["FOOM_CONTROL_TOKEN"] ?? "" },
+        ]),
       );
       expect(object(await (await send("/control/v1", request)).json())["result"]).toEqual(receipt);
       grant.dispose();
       expect((await send("/control/v1", request)).status).toBe(503);
       expect(h.host.createWorktree).toHaveBeenCalledOnce();
+      binding = freshBinding;
+      expect(await (await control()).json()).toMatchObject({ result: { role: "orchestrator" } });
       renewed.disconnect();
     } finally {
       for (const peer of peers) peer.destroy();

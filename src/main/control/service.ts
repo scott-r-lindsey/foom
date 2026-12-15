@@ -255,9 +255,16 @@ export class ControlService {
       string,
       (request: LocalRead, signal: AbortSignal) => Promise<LocalReply>
     >();
-    try {
-      for (const { launch, token } of bindings) {
-        const actor = this.authenticate(token);
+    // Pin main's principals without retaining bearer tokens. The authenticated
+    // reconnect inventory may include launches unknown to the prior lease.
+    const candidates = bindings.map(({ launch, token }) => ({
+      launch: { ...launch },
+      actor: this.authenticate(token),
+    }));
+    let started = false;
+    const bind = () => {
+      for (const { launch, actor } of candidates) {
+        this.assertActive(actor);
         const grant = this.grants.get(actor.generation);
         const orchestration = this.orchestration;
         if (!grant || !orchestration?.authorizeBoard || grant.local)
@@ -308,19 +315,24 @@ export class ControlService {
           })(request);
         });
       }
-    } catch (error) {
-      lease.abort();
-      throw error;
-    }
+    };
     return {
       invoke: async (request, signal) =>
         bound.get(request.launch.generation)?.(request, signal) ?? {
           status: 503,
           body: { error: "unavailable" },
         },
-      reconcile: (epoch, inventory) => {
-        lease.signal.throwIfAborted();
-        return ledger.reconcile(epoch, inventory);
+      reconcile: async (epoch, inventory) => {
+        if (started || lease.signal.aborted) throw new ControlError("unauthorized");
+        started = true;
+        try {
+          await ledger.reconcile(epoch, inventory);
+          lease.signal.throwIfAborted();
+          bind();
+        } catch (error) {
+          lease.abort();
+          throw error;
+        }
       },
       expire: (launch) => ledger.expire(launch),
       disconnect: () => {
