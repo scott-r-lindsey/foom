@@ -1024,6 +1024,30 @@ test("live terminal themes update shared colors and fixed palettes ignore interf
   expect(mock.options.theme?.background).toBe("#fdf6e3");
 });
 
+test("contrast follows the selected companion even across equivalent portable colors", async () => {
+  const container = document.createElement("div");
+  mock.setupState.mockResolvedValueOnce(
+    setupState({ interfaceTheme: "clear-margin", terminalTheme: "follow" }),
+  );
+  const controller = createShell(container, vi.fn());
+  try {
+    await vi.waitFor(() => {
+      expect(mock.options.minimumContrastRatio).toBe(4.5);
+    });
+    expect(container.hasAttribute("data-terminal-contrast")).toBe(true);
+    const change = mock.onSetupChange.mock.calls[0]?.[0];
+    change?.(setupState({ terminalTheme: { ...terminalThemes["clear-margin"] } }));
+    expect(mock.options.minimumContrastRatio).toBe(1);
+    expect(container.hasAttribute("data-terminal-contrast")).toBe(false);
+    change?.(setupState({ terminalTheme: "nightjar" }));
+    expect(mock.options.minimumContrastRatio).toBe(4.5);
+    change?.(setupState({ terminalTheme: "dracula" }));
+    expect(mock.options.minimumContrastRatio).toBe(1);
+  } finally {
+    controller.dispose();
+  }
+});
+
 test("an equivalent companion keeps OSC colors until the resolved palette changes", async () => {
   mock.setupState.mockResolvedValueOnce(
     setupState({ terminalTheme: "follow", interfaceTheme: "machinist" }),

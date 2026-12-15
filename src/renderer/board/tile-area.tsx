@@ -38,6 +38,14 @@ const themesWithDistinctEmptyArt = new Set([
   "vectorscope",
   "bathysphere",
   "night-market",
+  "clear-margin",
+  "overture",
+  "herbarium",
+  "twill",
+  "lido",
+  "plinth",
+  "counterpoise",
+  "nightjar",
 ]);
 
 function Gutter({

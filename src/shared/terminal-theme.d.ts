@@ -36,5 +36,13 @@ export type TerminalThemeId =
   | "contour"
   | "vectorscope"
   | "bathysphere"
-  | "night-market";
+  | "night-market"
+  | "clear-margin"
+  | "overture"
+  | "herbarium"
+  | "twill"
+  | "lido"
+  | "plinth"
+  | "counterpoise"
+  | "nightjar";
 export type TerminalThemeChoice = TerminalThemeId | UserThemeId | TerminalTheme;

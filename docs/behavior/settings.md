@@ -204,7 +204,8 @@ Decoration uses highlight; Working continues to use accent.
 
 Appearance and the first-run rail share one **Theme** menu: Default, Eclipse Light,
 Eclipse Dark, High Contrast, Deep Field, Moonlight, Graphite, Midnight Indigo,
-Machinist, Risograph, Sumi, Greenbar, Contour, Vectorscope, Bathysphere and Night Market. User themes appear below a divider. Default follows OS light/dark changes live using
+Machinist, Risograph, Sumi, Greenbar, Contour, Vectorscope, Bathysphere, Night Market,
+Clear Margin, Overture, Herbarium, Twill, Lido, Plinth, Counterpoise and Nightjar. User themes appear below a divider. Default follows OS light/dark changes live using
 Eclipse Light/Dark. Fixed themes keep their own base. There is no separate mode
 control and no Themes page. Picking a theme saves immediately. A live switch
 to a theme with artwork applies the new palette and its available artwork together
@@ -226,7 +227,9 @@ Terminal font size applies to every terminal view: 10–32 pixels, 14 by default
 with no helper line beneath the heading. Terminal includes the preview of text size, all 16
 ANSI colors, bold, dim and selection. Its **Colors** menu lists Default, Foom Light,
 Foom Dark, Solarized Light, Solarized Dark, Dracula, Machinist Terminal,
-Risograph Terminal, Sumi Terminal, Greenbar Terminal, Contour Terminal, Vectorscope Terminal, Bathysphere Terminal and Night Market Terminal. User
+Risograph Terminal, Sumi Terminal, Greenbar Terminal, Contour Terminal, Vectorscope Terminal, Bathysphere Terminal, Night Market Terminal,
+Clear Margin Terminal, Overture Terminal, Herbarium Terminal, Twill Terminal,
+Lido Terminal, Plinth Terminal, Counterpoise Terminal and Nightjar Terminal. User
 terminal themes appear below a divider. Default follows the current interface
 theme’s companion palette when available and its base otherwise. Interface Default shows its resolved name in the closed picker and menu
 row only while selected, updating live; otherwise its row reads **Default**. The
