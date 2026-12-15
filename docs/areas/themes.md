@@ -253,12 +253,15 @@ folder controls, the separate status preview or the custom-theme hint. Default u
 `follow` ID: interface Default follows the OS live, terminal Default follows the
 resolved interface theme’s companion palette when available and its base otherwise. See [migration](settings.md#settings-and-setup).
 
-Each interface menu row shows background, surface, accent, highlight (falling
-back to accent), Needs you, Done and Failed swatches. Default shows both Eclipse
-palettes when the OS appearance is unknown. The menu uses the first available
-`empty` image for a thumbnail. Built-ins use bundled thumbnails and user themes
-can only show artwork already available in the active snapshot. Previews are
-decorative and leave the name and keyboard search unchanged.
+Each interface menu row shows a 48 × 24 CSS pixel preview beside the background,
+surface, accent, highlight (falling back to accent), Needs you, Done and Failed
+swatches. Built-ins with artwork use bundled thumbnails of the first `empty`
+image. User themes can only show artwork available in the active snapshot.
+Without artwork, the preview draws a tile using the theme’s background, surface,
+border, two text colors and accent working light. When a fixed theme is selected,
+the Default tile and swatches show Eclipse Light above Eclipse Dark. When Default
+is selected, both follow the system appearance. Previews are decorative and
+leave the name and keyboard search unchanged.
 
 While interface Default is selected, it displays its live resolved name in both
 the closed picker and menu row: `Default · Eclipse Light` / `Default · Eclipse Dark`
