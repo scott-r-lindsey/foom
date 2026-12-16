@@ -895,7 +895,7 @@ jobs:
     name: Sign and notarize tested macOS ZIP and DMG
     needs: [changes, quality]
     if: >-
-      needs.quality.result == 'success' && needs.changes.outputs.desktop_required == 'true' &&
+      !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.desktop_required == 'true' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish_nightly && !inputs.check_macos_credentials))
     runs-on: macos-15
@@ -986,7 +986,7 @@ jobs:
     name: Publish nightly
     needs: [changes, quality, macos-sign]
     if: >-
-      needs.quality.result == 'success' && needs.macos-sign.result == 'success' &&
+      !cancelled() && needs.quality.result == 'success' && needs.macos-sign.result == 'success' &&
       needs.changes.outputs.desktop_required == 'true' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish_nightly))
     runs-on: ubuntu-24.04
