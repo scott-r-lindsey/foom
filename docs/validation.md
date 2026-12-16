@@ -380,6 +380,15 @@ for the assignment method and measurement history.
 2. When desktop validation is required, host builds start after change detection. Each platform companion waits for the complete host catalog and produces one development build if it supplies Electron shards. The same job runs native checks and Forge installer/ZIP packaging and tests the package. Each Electron shard waits for its platform's companion job to succeed. On full runs the macOS shards and companion also wait for every Linux Electron shard to succeed.
 3. **Quality gate** requires current change detection, static checks and coverage to succeed. When desktop validation is required, all Electron, host build and packaging jobs must succeed. Full runs also require **SQLite view benchmarks**, which checks the [approved p95 budgets](areas/data.md#view-measurements-and-approved-budgets-1246) against samples from the three platforms’ Electron artifacts. Drafts skip this cross-platform job. An allowed documentation-only skip or verified reuse requires all desktop jobs in the current run to be skipped. Failed, cancelled or skipped required jobs fail the gate. Draft PRs report **Draft quality gate** and require only Linux Electron alongside the same host builds, native checks, packaging, change detection, static checks and coverage.
 
+On `main`, the draft-only macOS packaging job skips by design. The Quality
+gate uses `always()` to evaluate required results despite that skip.
+`macos-sign` and `nightly` use `!cancelled()` so the skip does not propagate
+through the gate and cancellation still stops both jobs. This lets a newer
+push to `main` cancel signing for a superseded commit even after its gate passed.
+Both jobs require a successful Quality gate and `desktop_required == 'true'`.
+Publication also requires successful signing and either a schedule or a
+manual run with `publish_nightly` enabled.
+
 The hand-written mapping in `scripts/electron-affected.mjs` uses the PR
 merge-base diff. When every changed
 path is mapped, those suites run once using shard `1/1`. Unmapped paths, empty

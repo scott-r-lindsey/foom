@@ -11,7 +11,7 @@ import {
   manageLocalSessions,
   readLocalInventory,
 } from "../../../src/main/terminals/local-inventory-client";
-import { LocalSessions } from "../../../src/terminal-host/local-sessions";
+import { LocalInputFull, LocalSessions } from "../../../src/terminal-host/local-sessions";
 import { localInventoryServer } from "../../../src/terminal-host/local-inventory";
 
 const manager = vi.hoisted(() => ({
@@ -293,6 +293,48 @@ describe.skipIf(process.platform === "win32")("detached management", () => {
     await back.input(launch, "recovered");
     expect(manager.write).toHaveBeenLastCalledWith("one", "recovered");
     back.disconnect();
+  });
+
+  test("desktop logs only queue counts on paste refusal and keeps the lease", async () => {
+    server.close();
+    await once(server, "close");
+    server = localInventoryServer(host, profileId, secret, build, () => ready, vi.fn());
+    server.listen(socket);
+    await once(server, "listening");
+    const app = await manageLocalSessions(enrollment(), host.epoch, new Set(), true);
+    const launch = await app.shell({
+      type: "create",
+      request: 1,
+      id: "private",
+      spec: {
+        command: "/bin/sh",
+        args: ["-l"],
+        shellIntegration: true,
+        cwd: "/",
+        env: {},
+        cols: 80,
+        rows: 24,
+      },
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    manager.write.mockImplementationOnce(() => {
+      throw new LocalInputFull(16380, 2);
+    });
+    await expect(app.paste(launch, "secret😀")).rejects.toThrow("unavailable");
+    expect(warn.mock.calls).toEqual([
+      ["Local PTY input refused", { refusedBytes: 10, pendingBytes: 16380, tasks: 2 }],
+    ]);
+    manager.write.mockImplementationOnce(() => {
+      throw new Error("unrelated failure");
+    });
+    await expect(app.paste(launch, "private")).rejects.toThrow("unavailable");
+    await expect(app.paste(launch, "ok")).resolves.toEqual({ units: 2, wait: 0 });
+    manager.write.mockImplementationOnce(() => {
+      throw new LocalInputFull(16385, 2);
+    });
+    await expect(app.paste(launch, "invalid counts")).rejects.toThrow("unavailable");
+    expect(warn).toHaveBeenCalledOnce();
+    app.disconnect();
   });
 
   test("refuses input after native exit", async () => {
