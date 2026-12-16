@@ -30,28 +30,48 @@ type Client = {
   dropped: (launch: Launch) => void;
 };
 
-// Pinned Unix node-pty CustomWriteStream keeps the in-flight task at
-// the head until fs.write completes. Charge the full retained buffer even
-// after a partial write. Unknown queue layouts must fail closed.
-export function localInputFits(pty: object, data: string): boolean {
+export class LocalInputFull extends Error {
+  constructor(
+    readonly pendingBytes: number,
+    readonly tasks: number,
+  ) {
+    super("Terminal unavailable");
+  }
+}
+
+// Pinned Unix node-pty advances only the head's byte offset after each
+// partial fs.write. Unknown layouts must fail closed.
+export function localInputRefusal(pty: object, data: string): Error | undefined {
   const stream = "_writeStream" in pty && pty._writeStream;
   if (
     !stream ||
     typeof stream !== "object" ||
     !("_writeQueue" in stream) ||
-    !Array.isArray(stream._writeQueue)
+    !Array.isArray(stream._writeQueue) ||
+    stream._writeQueue.length > 1024
   )
-    return false;
+    return new Error("Terminal unavailable");
   const queue: unknown[] = stream._writeQueue;
-  let remaining = 16 * 1024 - Buffer.byteLength(data);
-  if (queue.length >= 1024) return false;
-  for (const task of queue) {
-    if (!task || typeof task !== "object" || !("buffer" in task) || !Buffer.isBuffer(task.buffer))
-      return false;
-    remaining -= task.buffer.length;
-    if (remaining < 0) return false;
+  let pending = 0;
+  for (const [index, task] of queue.entries()) {
+    if (
+      !task ||
+      typeof task !== "object" ||
+      !("buffer" in task) ||
+      !Buffer.isBuffer(task.buffer) ||
+      !("offset" in task) ||
+      typeof task.offset !== "number" ||
+      !Number.isInteger(task.offset) ||
+      task.offset < 0 ||
+      task.offset >= task.buffer.length ||
+      (index !== 0 && task.offset !== 0)
+    )
+      return new Error("Terminal unavailable");
+    pending += task.buffer.length - task.offset;
   }
-  return remaining >= 0;
+  if (queue.length === 1024 || pending + Buffer.byteLength(data) > 16 * 1024)
+    return new LocalInputFull(pending, queue.length);
+  return undefined;
 }
 
 /** Host-internal operations behind a single authenticated app connection. */
@@ -76,7 +96,7 @@ export class LocalSessions {
       onForeground: (id, name) => this.owner?.client.event?.({ type: "foreground", id, name }),
     },
     process.platform === "win32" ? undefined : localProcessGroup,
-    localInputFits,
+    localInputRefusal,
   );
   private owner?: { client: Client };
   private deadline?: number;

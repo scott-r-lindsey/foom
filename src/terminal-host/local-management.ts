@@ -11,7 +11,7 @@ import {
   managementTimeout,
   inventoryBytes,
 } from "../shared/terminal-host-local";
-import type { LocalSessions } from "./local-sessions";
+import { LocalInputFull, type LocalSessions } from "./local-sessions";
 
 function dimension(value: unknown, max: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 2 && value <= max;
@@ -183,7 +183,13 @@ function transport(
           units += scalar.length;
         }
         if (units) {
-          app.write(launch, arg.slice(0, units));
+          try {
+            app.write(launch, arg.slice(0, units));
+          } catch (error) {
+            if (error instanceof LocalInputFull)
+              return ["refused", bytes, error.pendingBytes, error.tasks];
+            throw error;
+          }
           budget.input -= bytes;
         }
         return [units, units === arg.length ? 0 : remainingMs()];

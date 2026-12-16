@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { localInputFits } from "../../../src/terminal-host/local-sessions";
+import { localInputRefusal } from "../../../src/terminal-host/local-sessions";
 import { TerminalManager } from "../../../src/terminal-host/terminal-manager";
 
 const spawn = vi.hoisted(() => vi.fn());
@@ -14,7 +14,7 @@ function fixture(queue: unknown[] = []) {
     pid: 123,
     _writeStream: { _writeQueue: queue },
     write(data: string) {
-      queue.push({ buffer: Buffer.from(data) });
+      queue.push({ buffer: Buffer.from(data), offset: 0 });
     },
     pause,
     resume,
@@ -29,7 +29,7 @@ function fixture(queue: unknown[] = []) {
   });
   const group = { leaderExited: vi.fn(), stop: vi.fn<() => Promise<void>>() };
   const exited = vi.fn();
-  const manager = new TerminalManager(exited, {}, () => group, localInputFits);
+  const manager = new TerminalManager(exited, {}, () => group, localInputRefusal);
   const id = manager.create({ command: "fixture", args: [], cwd: "/", cols: 80, rows: 24 });
   return { manager, id, data, exit, pause, resume, group, exited };
 }
@@ -85,8 +85,36 @@ test("unconfirmed group cleanup outlives screen disposal and blocks shutdown unt
   expect(manager.hasPendingExits).toBe(false);
 });
 
+test("a slow reader frees paste capacity before the first buffer drains", async () => {
+  const queue: { buffer: Buffer; offset: number }[] = [];
+  const { manager, id, exit } = fixture(queue);
+  const paste = "a".repeat(18_000) + "b".repeat(2_000);
+  manager.write(id, paste.slice(0, 16384));
+  // Model node-pty completing short writes as the reader makes room.
+  const head = queue[0];
+  if (!head) throw new Error("Missing first write");
+  const read = (bytes: number) => {
+    const chunk = head.buffer.subarray(head.offset, head.offset + bytes);
+    head.offset += chunk.length;
+    return chunk;
+  };
+  const first = read(1616);
+  manager.write(id, paste.slice(16384, 18_000));
+  const second = read(2000);
+  manager.write(id, paste.slice(18_000));
+  expect(
+    Buffer.concat([
+      first,
+      second,
+      ...queue.map(({ buffer, offset }) => buffer.subarray(offset)),
+    ]).toString(),
+  ).toBe(paste);
+  exit({ exitCode: 0 });
+  await manager.shutdown();
+});
+
 test("pending PTY writes share a per-launch bound with parser replies until drained", async () => {
-  const queue: unknown[] = [{ buffer: Buffer.alloc(16380), offset: 1000 }];
+  const queue: unknown[] = [{ buffer: Buffer.alloc(16380), offset: 0 }];
   const { manager, id, data, exit } = fixture(queue);
   manager.write(id, "😀");
   expect(() => {
@@ -105,12 +133,18 @@ test("pending PTY writes share a per-launch bound with parser replies until drai
 });
 
 test("unknown queue layouts and excessive task counts refuse input", () => {
-  expect(localInputFits({}, "x")).toBe(false);
+  expect(localInputRefusal({}, "x")).toBeInstanceOf(Error);
   for (const queue of [
     null,
     [{}],
-    Array.from({ length: 1024 }, () => ({ buffer: Buffer.from("x") })),
+    ...[undefined, -1, 0.5, NaN, 2, 3].map((offset) => [{ buffer: Buffer.alloc(2), offset }]),
+    [
+      { buffer: Buffer.alloc(2), offset: 0 },
+      { buffer: Buffer.alloc(2), offset: 1 },
+    ],
+    Array.from({ length: 1025 }),
+    Array.from({ length: 1024 }, () => ({ buffer: Buffer.from("x"), offset: 0 })),
   ]) {
-    expect(localInputFits({ _writeStream: { _writeQueue: queue } }, "x")).toBe(false);
+    expect(localInputRefusal({ _writeStream: { _writeQueue: queue } }, "x")).toBeInstanceOf(Error);
   }
 });

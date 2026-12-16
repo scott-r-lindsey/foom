@@ -339,8 +339,11 @@ Input rejects unpaired surrogates. It is limited to 512 UTF-8 bytes per
 request and 16 KiB per host per one-second admission window, even across
 reconnects. Excess input returns null without closing the lease. Credit
 for the rate limit replenishes at the next window. A separate per-launch
-limit allows at most 16 KiB and 1,024 tasks in the pinned Unix node-pty
-write queue. A partially written buffer counts in full until removed.
+limit allows at most 16 KiB of unwritten data and 1,024 tasks in the pinned
+Unix node-pty write queue. Only the head can be partially written. It counts
+as one task and retains its entire buffer until its last byte is written.
+Retained payload memory is bounded by the full head buffer (up to 16 KiB)
+plus at most 16 KiB of unwritten data behind it, or about 32 KiB total.
 The host checks that queue synchronously before writing, including parser
 replies. An unknown queue layout or insufficient space refuses input with
 null and drops automatic replies. Neither reconnect nor time restores
@@ -404,7 +407,9 @@ each at most 65,536 UTF-16 units. Main splits at Unicode scalar boundaries.
 The host accepts the prefix that fits its remaining shared 16 KiB/s UTF-8
 budget. Only after an explicit acknowledgement may main send the remaining
 suffix, waiting outside the transport queue for the reported window reset.
-A blocked native PTY can still refuse input. A lost reply never authorizes
+A blocked native PTY can still refuse input. On native queue saturation,
+desktop paste returns `["refused", refusedBytes, pendingBytes, tasks]`.
+Main logs only these counts and rejects the write without retrying. A lost reply never authorizes
 resending any part of that frame.
 
 Main polls only when no action is queued. One frame retrieves events and
