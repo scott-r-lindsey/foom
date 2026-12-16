@@ -722,6 +722,69 @@ test("nightly publication waits for the full gate and reuses companion job packa
   );
 });
 
+test("main jobs with skipped ancestors override implicit success()", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { runInNewContext } = await import("node:vm");
+  const { jobs } = parse(
+    readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"),
+  );
+  const violations = new Set();
+  for (const [event_name, desktop, inputs] of [
+    ["push", true, {}],
+    ["push", false, {}],
+    ["schedule", true, {}],
+    ["schedule", false, {}],
+    ["workflow_dispatch", true, {}],
+    ["workflow_dispatch", true, { publish_nightly: true }],
+    ["workflow_dispatch", false, { check_macos_credentials: true }],
+  ]) {
+    const results = new Map();
+    function visit(name) {
+      if (results.has(name)) return results.get(name);
+      const job = jobs[name];
+      const dependencies = [job.needs ?? []].flat();
+      const needs = Object.fromEntries(dependencies.map((id) => [id, visit(id)]));
+      // Evaluate eligibility before GitHub applies implicit success(). A successful
+      // gate still carries its skipped ancestors to every downstream job.
+      const condition = String(job.if ?? true)
+        .replace(/^\s*\$\{\{|\}\}\s*$/g, "")
+        .trim();
+      const eligible = runInNewContext(condition.replace(/\bneeds\.([\w-]+)/g, 'needs["$1"]'), {
+        github: { event_name, ref: "refs/heads/main" },
+        inputs,
+        needs,
+        always: () => true,
+        cancelled: () => false,
+        failure: () => false,
+      });
+      const skipped = Object.values(needs).find((need) => need.skipped)?.skipped;
+      if (eligible && skipped && !/^!?(always|cancelled|failure)\(\)/.test(condition)) {
+        violations.add(
+          `${name} needs an explicit status check because ${skipped} skips on ${event_name}`,
+        );
+      }
+      const outputs = {};
+      if (eligible && name === "changes") {
+        Object.assign(outputs, {
+          desktop_required: String(desktop),
+          draft: "false",
+          reused_run_id: "",
+        });
+      }
+      if (eligible && name === "checks") outputs.dev_audit_report = "report";
+      const result = {
+        result: eligible ? "success" : "skipped",
+        outputs,
+        skipped: eligible ? skipped : name,
+      };
+      results.set(name, result);
+      return result;
+    }
+    for (const name of Object.keys(jobs)) visit(name);
+  }
+  assert.deepEqual([...violations], []);
+});
+
 test("the shared gate rejects any required job that fails, is cancelled or is skipped", {
   skip: process.platform === "win32",
 }, async () => {
