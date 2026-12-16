@@ -1,3 +1,11 @@
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import type { TLSSocket } from "node:tls";
+import type { LocalReader } from "../../../src/shared/terminal-host-local-policy";
+import { ControlService } from "../../../src/main/control/service";
+import { Operations } from "../../../src/main/control/operations";
+import { manageLocalSessions } from "../../../src/main/terminals/local-inventory-client";
+import { localInventoryServer } from "../../../src/terminal-host/local-inventory";
 import {
   existsSync,
   mkdtempSync,
@@ -113,6 +121,113 @@ describe.skipIf(process.platform === "win32")("host-owned invocation endpoints",
     if (!session) throw new Error("Missing session");
     return { "mcp-session-id": session };
   }
+  test("leases only synchronous reads over authenticated management and rechecks the exact grant", async () => {
+    const profileId = randomBytes(16).toString("hex");
+    const secret = randomBytes(32);
+    const socket = join(root, "s");
+    const server = localInventoryServer(host, profileId, secret, "f".repeat(64));
+    const service = new ControlService(
+      new Operations(
+        () => Promise.resolve(),
+        () => undefined,
+      ),
+    );
+    const grant = service.prepare(root, root, "orchestrator");
+    grant.bind(launch.id);
+    const token = grant.env["FOOM_CONTROL_TOKEN"] ?? "";
+    const reader = vi.fn(service.localReader([{ launch, token }]));
+    const open = (policy?: LocalReader) =>
+      manageLocalSessions({ socket, profileId, secret }, host.epoch, new Set(), false, policy);
+    server.listen(socket);
+    await once(server, "listening");
+    const peers = new Set<TLSSocket>();
+    server.on("secureConnection", (peer: TLSSocket) => peers.add(peer));
+    try {
+      await expect(
+        manageLocalSessions(
+          { socket, profileId, secret: randomBytes(32) },
+          host.epoch,
+          new Set(),
+          false,
+          reader,
+        ),
+      ).rejects.toThrow("unavailable");
+      const lease = await open(reader);
+      const session = await start();
+      expect((await send("/mcp", initialized, session)).status).toBe(202);
+      const [rows, identity, tools] = await Promise.all([
+        lease.list(),
+        control(),
+        send("/mcp", list, session),
+      ]);
+      expect(rows).toEqual([launch]);
+      expect(await identity.json()).toMatchObject({
+        result: { role: "orchestrator", capabilities: ["whoami", "sessions", "manual"] },
+      });
+      expect(await tools.json()).toMatchObject({
+        result: { tools: [{ name: "manual" }, { name: "whoami" }, { name: "sessions" }] },
+      });
+      const tool = (name: string) =>
+        send("/mcp", { ...list, method: "tools/call", params: { name } }, session);
+      expect(await (await tool("sessions")).json()).toMatchObject({
+        result: { structuredContent: { sessions: [] } },
+      });
+      for (const method of [
+        "launch",
+        "handoff",
+        "prompt",
+        "session_state",
+        "operation_status",
+        "release_cli",
+        "open_preview",
+        "board_read",
+        "unknown",
+      ]) {
+        const refused = await tool(method);
+        expect(refused.status).toBe(200);
+        expect(await refused.json()).toEqual({
+          jsonrpc: "2.0",
+          id: list.id,
+          result: { isError: true, content: [{ type: "text", text: "forbidden" }] },
+        });
+        expect(
+          (await send("/control/v1", { version: 1, instanceId: launch.epoch, method, params: {} }))
+            .status,
+        ).toBe(403);
+      }
+      const old = await open();
+      expect((await control()).status).toBe(503);
+      expect((await tool("sessions")).status).toBe(503);
+      const count = reader.mock.calls.length;
+      const replacement = await open(reader);
+      expect(await replacement.list()).toEqual([launch]);
+      expect(reader).toHaveBeenCalledTimes(count);
+      expect(old.closed()).toBe(true);
+      service.setRole(launch.id, "agent");
+      expect(await (await tool("whoami")).json()).toMatchObject({
+        result: { structuredContent: { role: "agent" } },
+      });
+      grant.dispose();
+      const other = service.prepare(root, root);
+      other.bind(launch.id);
+      expect((await control()).status).toBe(503);
+      reader.mockReturnValueOnce({ status: 200, body: { result: "a".repeat(300000) } });
+      expect((await control()).status).toBe(503);
+      expect(
+        (await send("/mcp", { jsonrpc: "2.0", method: "notifications/foo" }, session)).status,
+      ).toBe(503);
+      other.dispose();
+      replacement.disconnect();
+    } finally {
+      grant.dispose();
+      for (const peer of peers) peer.destroy();
+      await new Promise<void>((resolve) =>
+        server.close(() => {
+          resolve();
+        }),
+      );
+    }
+  });
   test("keeps the original grant, protocol and private files through app loss and discards absent calls", async () => {
     const file = join(binding.directory, "observer");
     writeFileSync(file, "fixture", { mode: 0o600 });

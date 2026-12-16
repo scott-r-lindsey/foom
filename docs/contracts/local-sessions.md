@@ -260,7 +260,7 @@ fields within the byte limit and a maximum of eight top-level keys in total.
 The following four fields remain mandatory and strictly validated.
 
 - `major` is an integer from 1 through 65535. This fixture speaks 2.
-- `minor` is an integer from 0 through 65535. The host sends 2.
+- `minor` is an integer from 0 through 65535. The host sends 2, or 3 with `invocation-reads`.
 - `build` is the lowercase 64-digit hexadecimal SHA-256 verified at bootstrap.
 - `capabilities` contains up to 32 unique names matching `[a-z][a-z0-9-]{0,31}`.
 
@@ -277,7 +277,8 @@ same one-byte request and bounded snapshot as v1.
 The [main client](../../src/main/terminals/local-inventory-client.ts) additionally
 requires the authenticated `management` and `views` capabilities. Instead of the inventory
 selector, it sends one byte (`0x02`) and waits for the same byte in reply.
-Only this selector takes the app lease. It retires the preceding socket.
+This selector and its [read extension](#authenticated-invocation-reads-862-phase-b-slice-3)
+take the app lease and retire the preceding socket.
 The authenticated channel fixes the epoch for all requests. V1 has no lease
 selector. The detached server refuses connections until bootstrap succeeds.
 
@@ -304,7 +305,7 @@ List reports exits. Inventory probes never take over the socket.
 The eight-connection cap and absolute five-second startup budget still
 apply. Only a successful lease extends the connection. Detached selectors
 and management requests share 64 admissions per host per fixed one-second
-window. Reconnect does not reset the counter. Each socket allows one request
+window. Reconnect does not reset the counter. Each socket allows one management request
 in flight. A new lease can act immediately while a retired operation settles.
 The host discards retired replies and bounds pending attaches and native
 stops across leases to eight each, with at most one Stop per generation.
@@ -504,8 +505,7 @@ An effect already started can have an unknown outcome.
 The policy adapter receives the host-selected launch, adapter kind, untrusted
 JSON object and cancellation signal. It must validate the method and arguments,
 resolve current repository, role and parent authority and check cancellation
-again before effects. The main transport and real policy adapter are future
-work. No hook or control credential authorizes an app connection. Hostile
+again before effects. Only [synchronous reads](#authenticated-invocation-reads-862-phase-b-slice-3) can cross the app lease. No hook or control credential authorizes an app connection. Hostile
 same-UID processes and root remain outside the guarantee.
 
 ## Hook evidence (#862, phase B slice 2)
@@ -542,3 +542,63 @@ App loss leaves collection active without renewing absence. Revocation and
 exit end access. Reuse of a terminal ID starts with a fresh generation and
 empty history. Inventory and detached exit records carry no hook evidence.
 This slice adds no management wire operation or desktop agent launch.
+
+## Authenticated invocation reads (#862, phase B slice 3)
+
+Only a v2 fixture with invocation endpoints advertises `invocation-reads`.
+Main with a reader requires that capability before takeover and exchanges
+selector `0x03` in place of `0x02`. Both selectors use the same authenticated
+channel, epoch, exclusive lease and management protocol. A probe or ordinary
+management client never serves reads. No selector binds an invocation,
+returns credentials or launches an agent.
+
+On selector 3, positive management sequences and negative read sequences
+share the stream. Frames can be split or coalesced. Each read starts at the
+host with `[sequence,id,generation,adapter,input]`. The adapter is `control`
+or `mcp` and input is the bounded untrusted request object. The epoch comes
+from the connection. Main answers synchronously in order with
+`[sequence,status,body]`, using an object for 200, 400, 403 or 503 and null
+for 202. Sequences start at −1 and decrease by one. Both directions require
+compact lossless UTF-8 JSON with LF and at most 264 KiB including framing.
+HTTP limits still apply. A partial reply must already be solicited at its
+first byte. Invalid framing, sequence or a ten-second partial frame or read
+deadline closes the lease. Up to 16 reads can be outstanding per lease.
+Overload fails closed. Cancelled calls discard their replies. Socket loss
+drops outstanding reads. Nothing transfers to another lease.
+
+Trusted main explicitly pairs each host launch tuple with an authenticated
+main grant for the same terminal. Only the grant generation is retained for
+lookup. Each read requires the exact tuple and current principal, including
+current role and scope, with another authority check before returning.
+The host bearer never travels as authentication on this channel. Nothing
+recreates authority from inventory or a terminal ID. The CLI and MCP allow
+only granted `whoami`, `manual` and `sessions` reads. Session metadata does
+not refresh hosts. Even `session_state` stays disabled because it can mark a
+child as read. All effects and operation recovery are disabled.
+
+MCP `tools/call` returns tool refusals and invalid tool arguments as HTTP
+200 JSON-RPC results with `isError: true`, including role guidance or valid
+manual section IDs when applicable. Malformed protocol envelopes and
+authentication failures remain transport errors. Control keeps HTTP 400
+for invalid requests and 403 for forbidden methods.
+
+### Unresolved decision about effect recovery
+
+A host grant survives main loss. If an effect succeeds and the reply is
+lost, a caller can submit the same key again. Cancelling old requests cannot
+identify that retry. [Same-grant deduplication and operation status](control-identity.md)
+must be reconciled with [retention ending at quit](control-privacy.md).
+Current main recovery clears settled receipts and a fresh principal has a
+new generation. Where should the evidence needed to recognize retries live?
+
+1. Keep main authoritative. Change retention and recovery to preserve bounded,
+   nonsecret hashed keys, fingerprints and receipts across main restarts for
+   the live host epoch and launch generation. Revalidate authority separately,
+   mark unresolved intents indeterminate and never restore approvals.
+2. Reserve keys before dispatch in a bounded, in-memory host ledger and keep
+   receipts there for the live grant. Mark uncertain outcomes indeterminate
+   on main loss. Policy and audit remain in main. This moves part of operation
+   ownership to the host ahead of #864.
+
+Neither option is selected or implemented. Effectful calls remain disabled
+pending that decision.

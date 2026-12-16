@@ -1,3 +1,5 @@
+import type { LocalReader } from "../../../src/shared/terminal-host-local-policy";
+import { localReadFrames } from "../../../src/shared/terminal-host-local";
 import { hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -344,7 +346,118 @@ describe.skipIf(process.platform === "win32")("detached management", () => {
     app.disconnect();
   });
 
-  async function raw() {
+  test("requires explicit read support before takeover and drops malformed calls", async () => {
+    const app = await open();
+    const reader = vi.fn<LocalReader>(() => ({ status: 200, body: {} }));
+    const lease = () => manageLocalSessions(enrollment(), host.epoch, new Set(), false, reader);
+    await expect(lease()).rejects.toThrow("update");
+    expect(await app.list()).toEqual([]);
+    await app.create("keep", 80, 24);
+    vi.spyOn(host, "supportsReads", "get").mockReturnValue(true);
+    for (const frame of [
+      [-1, "one", randomUUID(), "control", null],
+      [-1, "one", randomUUID(), "bad", {}],
+      [-2, "one", randomUUID(), "control", {}],
+    ]) {
+      await lease();
+      const peer = Array.from(peers).at(-1);
+      if (!peer) throw new Error("Missing peer");
+      peer.write(JSON.stringify(frame) + "\n");
+      await once(peer, "close");
+    }
+    expect(reader).not.toHaveBeenCalled();
+  });
+  async function readLease() {
+    vi.spyOn(host, "supportsReads", "get").mockReturnValue(true);
+    const connect = vi.spyOn(host, "connect");
+    const peer = await raw(3);
+    const policy = connect.mock.calls.at(-1)?.[0].policy;
+    if (!policy) throw new Error("Missing lease");
+    const socket = Array.from(peers).at(-1);
+    if (!socket) throw new Error("Missing host socket");
+    const launch = { id: "one", generation: randomUUID(), epoch: host.epoch };
+    return { policy, peer, socket, launch };
+  }
+  test("destroys a silent read lease at ten seconds and rejects the outstanding read", async () => {
+    const { policy, peer, socket, launch } = await readLease();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const closed = once(peer, "close");
+    const rejected = expect(
+      policy({ launch, adapter: "control", input: {}, signal: new AbortController().signal }),
+    ).rejects.toThrow("Unavailable");
+    await once(peer, "data");
+    vi.advanceTimersByTime(9999);
+    expect(socket.destroyed).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(socket.destroyed).toBe(true);
+    await Promise.all([closed, rejected]);
+  });
+  test("rejects oversized outgoing reads before writing or consuming a sequence", async () => {
+    const { policy, peer, socket, launch } = await readLease();
+    const write = vi.spyOn(socket, "write");
+    const call = (input: Record<string, unknown>) =>
+      policy({ launch, adapter: "control", input, signal: new AbortController().signal });
+    await expect(call({ text: "x".repeat(264 * 1024 + 1) })).rejects.toThrow("Unavailable");
+    expect(write).not.toHaveBeenCalled();
+    const pending = call({});
+    expect((await once(peer, "data"))[0]).toEqual(
+      Buffer.from(JSON.stringify([-1, launch.id, launch.generation, "control", {}]) + "\n"),
+    );
+    peer.write("[-1,200,{}]\n");
+    await expect(pending).resolves.toEqual({ status: 200, body: {} });
+    peer.destroy();
+  });
+  test("discards cancelled reads and refuses malformed replies and overload without replay", async () => {
+    const { policy, peer, launch } = await readLease();
+    const controller = new AbortController();
+    const call = () => policy({ launch, adapter: "control", input: {}, signal: controller.signal });
+    const first = call();
+    await once(peer, "data");
+    controller.abort();
+    peer.write("[-1,200,{}]\n");
+    await expect(first).rejects.toThrow();
+    await expect(call()).rejects.toThrow();
+    const live = () =>
+      policy({ launch, adapter: "mcp", input: {}, signal: new AbortController().signal });
+    const pending = Promise.allSettled(Array.from({ length: 16 }, live));
+    await expect(live()).rejects.toThrow();
+    const closed = once(peer, "close");
+    peer.write("[-2,301,{}]\n");
+    await closed;
+    expect((await pending).every((result) => result.status === "rejected")).toBe(true);
+  });
+  test("splits coalesced reads from management, bounds partial frames and rejects duplicate sequences", () => {
+    vi.useFakeTimers();
+    const abort = vi.fn();
+    const read = vi.fn();
+    const management = vi.fn();
+    let allowed = true;
+    const parser = () =>
+      localReadFrames(1024, management, read, abort, () => ({
+        management: allowed,
+        read: allowed,
+      }));
+    const frames = parser();
+    frames.receive(Buffer.from("["));
+    frames.receive(Buffer.from("-1,200,{}]\n[1,true]\n[-2,202,null]\n"));
+    expect(read.mock.calls).toEqual([[[-1, 200, {}]], [[-2, 202, null]]]);
+    expect(management).toHaveBeenCalledTimes(1);
+    frames.receive(Buffer.from("[-2,202,null]\n"));
+    parser().receive(Buffer.from("x".repeat(1025)));
+    parser().receive(Buffer.from("[-"));
+    expect(abort).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(10000);
+    expect(abort).toHaveBeenCalledTimes(3);
+    for (const rest of ["1,true]\n", "-1,200,{}]\n"]) {
+      const partial = parser();
+      allowed = false;
+      partial.receive(Buffer.from("["));
+      allowed = true;
+      partial.receive(Buffer.from(rest));
+    }
+    expect(abort).toHaveBeenCalledTimes(5);
+  });
+  async function raw(selector = 2) {
     const psk = Buffer.from(
       hkdfSync("sha256", secret, profileId, "foom-local-v2/" + host.epoch, 32),
     );
@@ -357,8 +470,8 @@ describe.skipIf(process.platform === "win32")("detached management", () => {
       pskCallback: () => ({ identity: "foom-local-v2", psk }),
     });
     await once(peer, "data");
-    peer.write(Buffer.from([2]));
-    expect((await once(peer, "data"))[0]).toEqual(Buffer.from([2]));
+    peer.write(Buffer.from([selector]));
+    expect((await once(peer, "data"))[0]).toEqual(Buffer.from([selector]));
     return peer;
   }
 

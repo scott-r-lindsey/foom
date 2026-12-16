@@ -110,6 +110,10 @@ export class LocalSessions {
     private readonly endpoints?: LocalEndpoints,
   ) {}
 
+  get supportsReads() {
+    return !!this.endpoints;
+  }
+
   private release(session: Session) {
     const binding = session.binding;
     if (!binding) return;
