@@ -758,7 +758,7 @@ test("main jobs with skipped ancestors override implicit success()", async () =>
         failure: () => false,
       });
       const skipped = Object.values(needs).find((need) => need.skipped)?.skipped;
-      if (eligible && skipped && !/^!?(always|cancelled|failure)\(\)/.test(condition)) {
+      if (eligible && skipped && !/^(!cancelled|always|failure)\(\)/.test(condition)) {
         violations.add(
           `${name} needs an explicit status check because ${skipped} skips on ${event_name}`,
         );
@@ -783,6 +783,34 @@ test("main jobs with skipped ancestors override implicit success()", async () =>
     for (const name of Object.keys(jobs)) visit(name);
   }
   assert.deepEqual([...violations], []);
+});
+
+test("cancellation stops release jobs even after their prerequisites succeeded", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { runInNewContext } = await import("node:vm");
+  const { jobs } = parse(
+    readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"),
+  );
+  for (const [name, event_name] of [
+    ["macos-sign", "push"],
+    ["nightly", "schedule"],
+  ]) {
+    const condition = jobs[name].if.replace(/\bneeds\.([\w-]+)/g, 'needs["$1"]');
+    for (const cancelled of [false, true]) {
+      const eligible = runInNewContext(condition, {
+        github: { event_name, ref: "refs/heads/main" },
+        needs: {
+          changes: { outputs: { desktop_required: "true" } },
+          quality: { result: "success" },
+          "macos-sign": { result: "success" },
+        },
+        always: () => true,
+        cancelled: () => cancelled,
+      });
+      assert.equal(eligible, !cancelled, `${name} with cancelled=${cancelled}`);
+    }
+    assert.match(condition, /^!cancelled\(\) &&/);
+  }
 });
 
 test("the shared gate rejects any required job that fails, is cancelled or is skipped", {
