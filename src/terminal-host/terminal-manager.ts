@@ -58,7 +58,7 @@ export class TerminalManager {
     private readonly onExit: (id: string, code: number) => void,
     private readonly events: TerminalTelemetry = {},
     private readonly ownGroup?: (pid: number, graceMs: number) => OwnedGroup,
-    private readonly inputFits?: (pty: IPty, data: string) => boolean,
+    private readonly inputRefusal?: (pty: IPty, data: string) => Error | undefined,
   ) {
     this.activity = new TerminalActivityMeter(events);
   }
@@ -270,7 +270,7 @@ export class TerminalManager {
   }
 
   private acceptsInput(session: Session, data: string) {
-    return !this.inputFits || this.inputFits(session.pty, data);
+    return !this.inputRefusal?.(session.pty, data);
   }
 
   private nativeAvailable(session: Session): boolean {
@@ -350,7 +350,8 @@ export class TerminalManager {
   write(id: string, data: string): void {
     const session = this.get(id);
     if (!this.nativeAvailable(session)) return;
-    if (!this.acceptsInput(session, data)) throw new Error("Terminal unavailable");
+    const refusal = this.inputRefusal?.(session.pty, data);
+    if (refusal) throw refusal;
     session.pty.write(data);
   }
 

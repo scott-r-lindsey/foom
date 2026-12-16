@@ -3441,6 +3441,43 @@ test("local host failed drain requires trusted Quit anyway and preserves the she
   });
 });
 
+test("local host delivers both paste writes while a slow reader pauses across input windows", {
+  skip: process.platform === "win32",
+}, async (context) => {
+  const { options } = await desktopHostFixture(context);
+  const app = await launchApp(context, { ...options, fixture: "empty-board" });
+  const page = await boardPage(app);
+  await evaluateSettings(page, () =>
+    window.desktop.saveSetup({ persistentShells: true, restoreSessions: false }),
+  );
+  const { terminalId } = await page.evaluate(() =>
+    window.desktop.sidebarCommand({ kind: "home-shell" }),
+  );
+  const tail = () =>
+    page.evaluate(async (id) => (await window.desktop.tail(id, 10)).join("\n"), terminalId);
+  await expect.poll(tail).toContain("f>");
+  const paste = require("node:crypto").randomBytes(10_000).toString("hex");
+  const probe = path.join(__dirname, "host-probe.js");
+  await page.evaluate(({ id, command }) => window.desktop.input(id, command), {
+    id: terminalId,
+    command: `"${process.execPath}" "${probe}" slow-paste ${paste.length} "$HOME/paste" && echo "paste:$$:complete"\r`,
+  });
+  await expect.poll(tail).toContain("SLOW_READER_READY");
+  await page.evaluate(
+    ({ id, paste }) => {
+      window.desktop.input(id, paste.slice(0, 18_000));
+      window.desktop.input(id, paste.slice(18_000));
+    },
+    { id: terminalId, paste },
+  );
+  await expect.poll(tail).toMatch(/paste:\d+:complete/);
+  assert.equal(await readFile(path.join(options.home, "paste"), "utf8"), paste);
+  await quitAndWait(app, async () => {
+    await app.evaluate(({ app }) => app.quit());
+    await (await confirmationPage(app)).getByRole("button", { name: "Stop all and quit" }).click();
+  });
+});
+
 test("local host desktop opt-in retains plain shells across main loss and toggles only new launches", {
   skip: process.platform === "win32",
   timeout: deadline(60_000),
