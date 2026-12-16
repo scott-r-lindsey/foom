@@ -31,6 +31,7 @@ function transport(
   desktop: boolean,
   remainingMs: () => number,
   policy?: LocalPolicy,
+  expire?: (id: string, generation: string) => void,
 ) {
   const views = new Map<string, View>();
   const events = new Map<string, HostResponse>();
@@ -43,7 +44,8 @@ function transport(
       events.delete(key);
       events.set(key, message);
     },
-    exit: ({ id, code }) => {
+    exit: ({ id, code, generation }) => {
+      expire?.(id, generation);
       if (desktop) events.set(id + ":exit", { type: "exit", id, code });
     },
     dropped: ({ generation }) => {
@@ -269,7 +271,7 @@ function transport(
   };
 }
 
-function readLane(socket: TLSSocket) {
+function readLane(socket: TLSSocket, effects: boolean) {
   const pending = new Map<number, (reply?: Awaited<ReturnType<LocalPolicy>>) => void>();
   let sequence = 0;
   socket.once("close", () => {
@@ -289,10 +291,20 @@ function readLane(socket: TLSSocket) {
         reject(new Error("Unavailable"));
         return;
       }
-      const timeout = setTimeout(() => {
-        socket.destroy();
-      }, managementTimeout);
-      pending.set(--sequence, (reply) => {
+      // Selector 4 has ordered replies behind potentially slow effects. Its HTTP
+      // caller budget cancels individual calls without taking down the lease.
+      const timeout = effects
+        ? undefined
+        : setTimeout(() => {
+            socket.destroy();
+          }, managementTimeout);
+      const seq = --sequence;
+      const cancel = () => {
+        if (!socket.destroyed) socket.write(JSON.stringify([0, seq]) + "\n");
+      };
+      if (effects) signal.addEventListener("abort", cancel, { once: true });
+      pending.set(seq, (reply) => {
+        signal.removeEventListener("abort", cancel);
         clearTimeout(timeout);
         if (reply && !signal.aborted) resolve(reply);
         else reject(new Error("Unavailable"));
@@ -306,7 +318,12 @@ function readLane(socket: TLSSocket) {
       !finish ||
       frame.length !== 3 ||
       (status === 202 ? body !== null : !body || typeof body !== "object" || Array.isArray(body)) ||
-      (status !== 200 && status !== 202 && status !== 400 && status !== 403 && status !== 503)
+      (status !== 200 &&
+        status !== 202 &&
+        status !== 400 &&
+        status !== 403 &&
+        !(effects && status === 404) &&
+        status !== 503)
     )
       throw new Error("Invalid read reply");
     pending.delete(seq);
@@ -331,14 +348,19 @@ export function management(host: Pick<LocalSessions, "connect" | "epoch">, deskt
     }
     return ++count <= 64;
   }
-  function open(socket: TLSSocket, reads = false) {
-    const lane = reads ? readLane(socket) : undefined;
+  function open(socket: TLSSocket, reads = false, effects = false) {
+    const lane = reads ? readLane(socket, effects) : undefined;
     const app = transport(
       host,
       budget,
       desktop,
       () => Math.max(1, Math.ceil(start + 1000 - performance.now())),
       lane?.policy,
+      effects
+        ? (id, generation) => {
+            if (!socket.destroyed) socket.write(JSON.stringify([0, id, generation]) + "\n");
+          }
+        : undefined,
     );
     current?.destroy();
     current = socket;
@@ -410,7 +432,7 @@ export function management(host: Pick<LocalSessions, "connect" | "epoch">, deskt
       socket.on("data", parser.receive);
       socket.once("close", parser.clear);
     } else socket.on("data", receive);
-    socket.write(Buffer.from([reads ? 3 : 2]));
+    socket.write(Buffer.from([effects ? 4 : reads ? 3 : 2]));
   }
   return { open, admit };
 }

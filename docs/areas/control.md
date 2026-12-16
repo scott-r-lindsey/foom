@@ -82,7 +82,7 @@ while human terminal control remains available.
 Audit files rotate before 10 MiB, retain at most five files and prune
 files older than 30 days on startup and writes; clearing them preserves live operation records.
 Terminal operation snapshots are removed after their outcome audit entry is synced;
-in-memory deduplication remains until quit. Before publishing the listener or granting
+ordinary in-memory deduplication remains until quit. Before publishing the listener or granting
 fresh credentials, recovery validates all snapshots, silently removes settled snapshots,
 and records only pending-confirmation and running operations as indeterminate. Recovery
 appends share one write and sync (split only at the 10 MiB rotation boundary), then
@@ -130,3 +130,12 @@ ControlService binds live grants in main and rechecks the current principal.
 The adapter intersects granted capabilities with a fixed synchronous read
 list for CLI, MCP and discovery. It cannot submit operations, refresh hosts,
 mark children read or recover effects after main loss.
+
+## Local host effects (#862)
+
+The explicitly negotiated [effects lease](../contracts/local-sessions.md#main-owned-effect-recovery-862-phase-b-slice-4)
+binds current orchestrator grants to [main-owned launch receipts](../../src/main/control/local-ledger.ts).
+Operations shares reservations across concurrent calls and checks cancellation
+at authorization boundaries. The private receipt file survives main loss.
+Recovery never dispatches work or restores approvals. The read-only lease
+and desktop launch paths retain their existing permissions.

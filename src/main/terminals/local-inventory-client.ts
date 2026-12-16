@@ -1,4 +1,9 @@
-import type { LocalReader } from "../../shared/terminal-host-local-policy";
+import type {
+  LocalReader,
+  LocalEffects,
+  LocalReply,
+  LocalRead,
+} from "../../shared/terminal-host-local-policy";
 import type { HostRequest, HostResponse } from "../../shared/terminal-host";
 import { hostResponse } from "../../shared/terminal-host-protocol";
 import { desktopBytes, desktopReplyBytes } from "../../shared/terminal-host-local";
@@ -41,6 +46,7 @@ function checkHello(
   manage: boolean,
   desktop = false,
   reads = false,
+  effects = false,
 ) {
   const body = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   const value: unknown = JSON.parse(body);
@@ -72,6 +78,7 @@ function checkHello(
         : "Local host is newer. Restart it.",
     );
   if (
+    (effects && !capabilities.includes("invocation-effects")) ||
     (reads && !capabilities.includes("invocation-reads")) ||
     (desktop && (!capabilities.includes("shells") || !capabilities.includes("batch"))) ||
     blocked.has(build) ||
@@ -112,7 +119,12 @@ function validateRows(rows: unknown, epoch: string) {
 }
 
 type Enrollment = Awaited<ReturnType<typeof localEnrollment>>;
-type Detached = { blocked: ReadonlySet<string>; desktop?: boolean; reads?: boolean };
+type Detached = {
+  blocked: ReadonlySet<string>;
+  desktop?: boolean;
+  reads?: boolean;
+  effects?: boolean;
+};
 
 function open(
   enrollment: Enrollment,
@@ -186,7 +198,7 @@ async function open(enrollment: Enrollment, epoch: string, detached?: Detached, 
             reject(new Error("Invalid handshake"));
             return;
           }
-          const selector = manage ? (detached?.reads ? 3 : 2) : 1;
+          const selector = manage ? (detached?.effects ? 4 : detached?.reads ? 3 : 2) : 1;
           let pending = detached;
           const receive = (chunk: Buffer) => {
             if (pending) {
@@ -204,6 +216,7 @@ async function open(enrollment: Enrollment, epoch: string, detached?: Detached, 
                   manage,
                   pending.desktop,
                   pending.reads,
+                  pending.effects,
                 );
                 size = 0;
                 pending = undefined;
@@ -215,7 +228,7 @@ async function open(enrollment: Enrollment, epoch: string, detached?: Detached, 
             }
             if (manage) {
               socket.off("data", receive);
-              if (chunk[0] !== selector || (selector !== 3 && chunk.length !== 1))
+              if (chunk[0] !== selector || (selector < 3 && chunk.length !== 1))
                 reject(new Error("Invalid lease"));
               else {
                 socket.pause();
@@ -264,13 +277,39 @@ export async function manageLocalSessions(
   epoch: string,
   blocked: ReadonlySet<string>,
   desktop = false,
-  reader?: LocalReader,
+  reader?: LocalReader | LocalEffects,
 ) {
-  const socket = await open(enrollment, epoch, { blocked, desktop, reads: !!reader }, true);
-  return client(socket, epoch, desktop, reader);
+  const effects = typeof reader === "object" ? reader : undefined;
+  let ready = !effects;
+  const socket = await open(
+    enrollment,
+    epoch,
+    { blocked, desktop, reads: !!reader, effects: !!effects },
+    true,
+  ).catch((error: unknown) => {
+    effects?.disconnect();
+    throw error;
+  });
+  const lease = client(socket, epoch, desktop, () => ready, reader);
+  if (effects) {
+    try {
+      await effects.reconcile(epoch, await lease.list());
+      ready = true;
+    } catch (error) {
+      lease.disconnect();
+      throw error;
+    }
+  }
+  return lease;
 }
 
-function client(socket: TLSSocket, epoch: string, desktop: boolean, reader?: LocalReader) {
+function client(
+  socket: TLSSocket,
+  epoch: string,
+  desktop: boolean,
+  ready: () => boolean,
+  reader?: LocalReader | LocalEffects,
+) {
   function unavailable(): never {
     throw new Error("Local management unavailable");
   }
@@ -278,7 +317,14 @@ function client(socket: TLSSocket, epoch: string, desktop: boolean, reader?: Loc
   let sequence = 0;
   let nextRequest = 0;
   let pending: ((chunk: Buffer) => void) | undefined;
+  const effects = typeof reader === "object" ? reader : undefined;
+  const release = () => {
+    socket.off("close", release);
+    effects?.disconnect();
+  };
+  socket.once("close", release);
   const abort = () => {
+    if (!socket.destroyed) release();
     socket.destroy();
   };
   function receive(chunk: Buffer) {
@@ -286,6 +332,28 @@ function client(socket: TLSSocket, epoch: string, desktop: boolean, reader?: Loc
     else abort();
   }
   if (reader) {
+    // A cancelled handler can outlive its response. Count it until it settles.
+    let running = 0;
+    const calls = new Map<number, { controller: AbortController; response?: Buffer }>();
+    socket.once("close", () => {
+      for (const call of calls.values()) call.controller.abort();
+      calls.clear();
+    });
+    // Start immediately. Sequence only the bounded replies, never the work.
+    function respond(seq: number, { status, body }: LocalReply) {
+      const call = calls.get(seq);
+      if (!call || call.response || socket.destroyed) return;
+      const bytes = Buffer.from(JSON.stringify([seq, status, body]) + "\n");
+      call.response =
+        bytes.length <= readFrameBytes
+          ? bytes
+          : Buffer.from(JSON.stringify([seq, 503, { error: "unavailable" }]) + "\n");
+      for (const [key, next] of calls) {
+        if (!next.response) break;
+        calls.delete(key);
+        socket.write(next.response);
+      }
+    }
     const parser = localReadFrames(
       reply.length,
       (bytes) => {
@@ -295,6 +363,8 @@ function client(socket: TLSSocket, epoch: string, desktop: boolean, reader?: Loc
         const [seq, id, generation, adapter, input] = frame;
         if (
           socket.destroyed ||
+          typeof seq !== "number" ||
+          calls.size >= 16 ||
           socket.writableLength > desktopReplyBytes ||
           frame.length !== 5 ||
           !isLocalSessionId(id) ||
@@ -303,18 +373,47 @@ function client(socket: TLSSocket, epoch: string, desktop: boolean, reader?: Loc
           !record(input)
         )
           unavailable();
-        const { status, body } = socket.writableNeedDrain
-          ? { status: 503, body: { error: "unavailable" } }
-          : reader({ launch: { epoch, id, generation }, adapter, input });
-        const response = Buffer.from(JSON.stringify([seq, status, body]) + "\n");
-        socket.write(
-          response.length <= readFrameBytes
-            ? response
-            : JSON.stringify([seq, 503, { error: "unavailable" }]) + "\n",
-        );
+        const controller = new AbortController();
+        calls.set(seq, { controller });
+        const request = { launch: { epoch, id, generation }, adapter, input } satisfies LocalRead;
+        if (!ready() || running >= 16 || socket.writableNeedDrain) {
+          respond(seq, { status: 503, body: { error: "unavailable" } });
+          return;
+        }
+        running++;
+        const work =
+          typeof reader === "function"
+            ? reader(request)
+            : reader.invoke(request, controller.signal);
+        void Promise.resolve(work)
+          .then((response) => {
+            respond(seq, response);
+          })
+          .finally(() => {
+            running--;
+          })
+          .catch(() => {
+            if (!controller.signal.aborted) abort();
+          });
       },
       abort,
       () => ({ management: !!pending && pending !== abort, read: true }),
+      effects
+        ? (frame) => {
+            const [, id, generation] = frame;
+            if (
+              frame.length === 2 &&
+              typeof id === "number" &&
+              id < 0 &&
+              Number.isSafeInteger(id)
+            ) {
+              calls.get(id)?.controller.abort();
+              respond(id, { status: 503, body: { error: "unavailable" } });
+            } else if (frame.length === 3 && isLocalSessionId(id) && uuid(generation)) {
+              void effects.expire({ epoch, id, generation }).catch(abort);
+            } else unavailable();
+          }
+        : undefined,
     );
     socket.on("data", parser.receive);
     socket.once("close", parser.clear);

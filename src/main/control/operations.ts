@@ -13,7 +13,7 @@ function failureDetail(reason: Reason): { detail?: string } {
   return entry ? { detail: entry[1] } : {};
 }
 
-const actions: readonly string[] = [
+const actions: readonly Action[] = [
   "wake",
   "create_worktree",
   "launch",
@@ -31,25 +31,109 @@ function hash(value: string): string {
 }
 
 function fingerprint(
+  digest: Digest,
   action: Action,
   targetId: string | null,
   confirmation: boolean,
   input: string,
 ) {
-  return hash(JSON.stringify([action, targetId, confirmation, input]));
+  return digest("request", JSON.stringify([action, targetId, confirmation, input]));
+}
+
+export function operationAction(value: unknown): value is Action {
+  return actions.some((action) => action === value);
+}
+
+export function operationReason(value: unknown): value is Reason {
+  return (
+    typeof value === "string" &&
+    [
+      "intent",
+      "completed",
+      "refused",
+      "revoked",
+      "uncertain",
+      "error",
+      "dispatcher_capacity",
+      ...Object.keys(removalReasons),
+      ...Object.keys(launchReasons),
+      ...Object.keys(launchRefusals),
+    ].includes(value)
+  );
+}
+
+type Digest = (domain: "request" | "key" | "input", value: string) => string;
+
+class History {
+  constructor(
+    readonly digest: Digest = (_, value) => hash(value),
+    readonly reserve?: (record: StoredOperation) => void,
+  ) {}
+  readonly records = new Map<string, StoredOperation>();
+  writes: Promise<void> = Promise.resolve();
 }
 
 /** Separate from rotated audit history: never evict live grant deduplication records. */
 export class Operations {
-  private readonly records = new Map<string, StoredOperation>();
-  private writes: Promise<void> = Promise.resolve();
+  private get records() {
+    return this.history.records;
+  }
   constructor(
     private readonly persist: (record: StoredOperation) => Promise<void>,
     private readonly active: (actor: Principal) => void,
     private readonly limit = 4096,
+    private readonly history = new History(),
+    readonly cancellation?: AbortSignal,
   ) {}
 
+  /** A fresh main grant can inherit only receipts selected by its trusted host binding. */
+  forLaunch(
+    actor: Principal,
+    recovered: readonly StoredOperation[],
+    save: (record: StoredOperation) => Promise<void>,
+    active: () => void,
+    digest: Digest,
+    quota: number,
+    reserve: (record: StoredOperation) => void,
+  ) {
+    const scoped = new Operations(
+      async (record) => {
+        await save(record);
+        await this.persist(record);
+      },
+      (current) => {
+        if (current !== actor) throw new ControlError("unauthorized");
+        active();
+        this.active(current);
+      },
+      Math.min(this.limit, quota),
+      new History(digest, reserve),
+    );
+    for (const record of recovered) scoped.records.set(actor.generation + ":" + record.key, record);
+    return scoped;
+  }
+
+  /** Share atomic reservations and write ordering while pinning each continuation to its caller. */
+  forRequest(signal: AbortSignal, authorize: () => void) {
+    return new Operations(
+      this.persist,
+      (actor) => {
+        authorize();
+        this.active(actor);
+      },
+      this.limit,
+      this.history,
+      signal,
+    );
+  }
+
+  /** Revalidate an optional host lease after an asynchronous preparation. */
+  checkLease(actor: Principal) {
+    if (this.cancellation) this.check(actor);
+  }
+
   private check(actor: Principal): void {
+    if (this.cancellation?.aborted) throw new ControlError("unavailable", "request-cancelled");
     this.active(actor);
     if (actor.role !== "orchestrator" && actor.role !== "dispatcher")
       throw new ControlError("forbidden");
@@ -67,7 +151,7 @@ export class Operations {
         record.actor.repository === actor.repository &&
         (selector["operationId"] !== undefined
           ? record.operation.operationId === value
-          : record.key === hash(value)),
+          : record.key === this.history.digest("key", value)),
     );
     if (!found) throw new ControlError("not_found");
     return { ...found.operation };
@@ -95,12 +179,14 @@ export class Operations {
   ): Promise<Operation> | undefined {
     this.check(actor);
     identifier(key);
-    const record = this.records.get(`${actor.generation}:${hash(key)}`);
+    const record = this.records.get(`${actor.generation}:${this.history.digest("key", key)}`);
     if (!record) return;
     const target = targetId === undefined ? record.operation.targetId : targetId;
-    if (record.fingerprint !== fingerprint(action, target, confirmation, input))
+    if (
+      record.fingerprint !== fingerprint(this.history.digest, action, target, confirmation, input)
+    )
       throw new ControlError("conflict", "idempotency-key-reused");
-    return this.writes.then(() =>
+    return this.history.writes.then(() =>
       this.lookup(actor, { operationId: record.operation.operationId }),
     );
   }
@@ -117,18 +203,18 @@ export class Operations {
   ): Promise<Operation & { readonly created: boolean }> {
     this.check(actor);
     identifier(key);
-    if (!actions.includes(action) || typeof input !== "string" || Buffer.byteLength(input) > 65536)
+    if (!operationAction(action) || typeof input !== "string" || Buffer.byteLength(input) > 65536)
       throw new ControlError("invalid_request");
     if (targetId !== null) identifier(targetId);
-    const index = `${actor.generation}:${hash(key)}`;
+    const index = `${actor.generation}:${this.history.digest("key", key)}`;
     const existing = this.replay(actor, action, key, input, targetId, confirmation);
     if (existing) return { ...(await existing), created: false };
     if (this.records.size >= this.limit) throw new ControlError("capacity");
     const now = new Date().toISOString();
     const record: StoredOperation = {
       actor,
-      key: hash(key),
-      fingerprint: fingerprint(action, targetId, confirmation, input),
+      key: this.history.digest("key", key),
+      fingerprint: fingerprint(this.history.digest, action, targetId, confirmation, input),
       operation: {
         operationId: randomUUID(),
         action,
@@ -139,11 +225,23 @@ export class Operations {
         updatedAt: now,
         reason: "intent",
         ...(proposal !== undefined ? { proposal } : {}),
-        ...(["prompt", "send_keys"].includes(action) ? { inputHash: hash(input) } : {}),
+        ...(["prompt", "send_keys"].includes(action)
+          ? { inputHash: this.history.digest("input", input) }
+          : {}),
       },
     };
+    this.history.reserve?.(record);
     // Reserve before awaiting disk, including failures: never retry an ambiguous intent.
     this.records.set(index, record);
+    this.cancellation?.addEventListener(
+      "abort",
+      () => {
+        const current = this.records.get(index)?.operation.status;
+        if (current === "pending_confirmation" || current === "running")
+          this.revoke(actor, record.operation.operationId);
+      },
+      { once: true },
+    );
     await this.save(index, record);
     this.check(actor);
     return { ...record.operation, created: true };
@@ -172,18 +270,7 @@ export class Operations {
       !["running", "succeeded", "failed", "declined", "cancelled", "indeterminate"].includes(
         status,
       ) ||
-      ![
-        "intent",
-        "completed",
-        "refused",
-        "revoked",
-        "uncertain",
-        "error",
-        "dispatcher_capacity",
-        ...Object.keys(removalReasons),
-        ...Object.keys(launchReasons),
-        ...Object.keys(launchRefusals),
-      ].includes(reason)
+      !operationReason(reason)
     )
       throw new ControlError("conflict", "operation-state-changed");
     const record = {
@@ -266,10 +353,11 @@ export class Operations {
   }
 
   /** Revocation cancels confirmations; effects already started require reconciliation. */
-  revoke(actor: Principal): void {
+  revoke(actor: Principal, operationId?: string): void {
     for (const [index, prior] of this.records) {
       if (
         prior.actor !== actor ||
+        (operationId !== undefined && prior.operation.operationId !== operationId) ||
         !["running", "pending_confirmation"].includes(prior.operation.status)
       )
         continue;
@@ -287,12 +375,12 @@ export class Operations {
   }
 
   async drain(): Promise<void> {
-    await this.writes;
+    await this.history.writes;
   }
 
   private async save(index: string, record: StoredOperation): Promise<void> {
-    const write = this.writes.then(() => this.persist(record));
-    this.writes = write.catch(() => undefined);
+    const write = this.history.writes.then(() => this.persist(record));
+    this.history.writes = write.catch(() => undefined);
     try {
       await write;
     } catch {
