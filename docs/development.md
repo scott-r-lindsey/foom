@@ -150,7 +150,8 @@ memory-constrained machines. Local measurements and tradeoffs are recorded in th
 The macOS signer invokes `notarytool` directly with bounded polling and visible
 submission progress (see [validation](validation.md)). The build dependencies
 retain the `@electron/notarize` 3.1.2 pin. A transitive
-`pnpm.overrides.vite` pin and explicit Vite development dependency at 8.3.3 fix GHSA-698v-4r3x-3vcv in Vitest's
+`pnpm.overrides.vite` pin and explicit Vite development dependency at 8.3.7 fix
+GHSA-698v-4r3x-3vcv and GHSA-p4f5-76q4-ffq7 in Vitest's
 Vite dependency. The explicit dependency supplies Vitest’s required peer with peer auto-installation disabled. It satisfies Vitest 5's Vite peer range; frozen installation,
 `pnpm run audit` and the full check/coverage runs validate the override.
 
