@@ -3251,12 +3251,6 @@ test("a seeded sidebar cache notices repository registration during a host check
       added = true;
       repositories.push({ path: "/local/new", name: "new" });
     }
-    if (request.operation === "repository")
-      return Promise.resolve({
-        ok: true,
-        facts,
-        checkout: { path: `${facts.codeFolder}/${request.directory}`, state: "clean" },
-      });
     return Promise.resolve({ ok: true, facts });
   });
   await hosts.action({ action: "preflight", host: "worker", codeFolder: facts.codeFolder });
@@ -4473,56 +4467,131 @@ test.each([
   },
 );
 
-const retryCases = [
-  ["unreachable", true],
-  ["host-key-unknown", true],
-  ["host-key-changed", true],
-  ["login-rejected", true],
-  ["version-mismatch", true],
-  ["provider-invalid", false],
-  ["configuration-changed", false],
-  ["invalid-reply", true],
-  ["cancelled", false],
-  ["facts-unavailable", true],
-  ["libc-too-old", true],
-  ["libc-unsupported", true],
-  ["unsupported", true],
-  ["artifact-unavailable", true],
-  ["folder-missing", true],
-  ["folder-refused", true],
-  ["unsafe-folder", true],
-  ["origin-unavailable", false],
-  ["origin-auth", true],
-  ["origin-host-key", true],
-  ["origin-unreachable", true],
-  ["timed-out", true],
-  ["checkout-invalid", true],
-  ["clone-failed", true],
-  ["checkout-refused", true],
-] as const;
-
-test.each(retryCases)("background reads share the retry policy for %s", async (reason, backoff) => {
-  expectTypeOf<(typeof retryCases)[number][0]>().toEqualTypeOf<HostFailure>();
+test("a failed sidebar checkout stays cached on its own row without blocking host inventory", async () => {
   settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
-  for (const source of ["fleet", "locations", "worktrees"]) {
-    const service = new Hosts(store, () => repositories, "0.1.0", run, "f".repeat(32));
-    run.mockClear().mockResolvedValue({ ok: false, reason });
-    try {
-      if (source === "locations") await service.locationsForSidebar();
-      else if (source === "worktrees") await service.worktrees("/local/repo");
-      else await service.fleet();
-      expect(run, source).toHaveBeenCalledOnce();
-      expect((await service.fleet())[0]?.result).toEqual({ ok: false, reason });
-      await service.worktrees("/local/repo");
-      await service.locationsForSidebar();
-      // A second sidebar read can reuse its own cached location.
-      const uncachedReads = source === "locations" ? 3 : 4;
-      expect(run, source).toHaveBeenCalledTimes(backoff ? 1 : uncachedReads);
-    } finally {
-      service.dispose();
+  repositories.unshift({ path: "/local/broken", name: "broken" });
+  mock.execute.mockResolvedValueOnce({ stdout: "git@forge.test:me/broken.git" });
+  const service = new Hosts(store, () => repositories, "0.1.0", run, "f".repeat(32));
+  const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+  const { createHash } = await import("node:crypto");
+  const origin = "git@forge.test:me/repo.git";
+  run.mockResolvedValueOnce({ ok: false, reason: "checkout-invalid" });
+  run.mockImplementation((_host, request) => {
+    if (request.operation === "repository")
+      return Promise.resolve({
+        ok: true,
+        facts,
+        checkout: { path: `${facts.codeFolder}/${request.directory}`, state: "clean" },
+      });
+    if (request.operation === "list-worktrees") {
+      const tree = {
+        origin,
+        repository: `${facts.codeFolder}/repository-${createHash("sha256").update(origin).digest("hex").slice(0, 24)}`,
+        path: `${facts.codeFolder}/.foom-worktree-feature`,
+        branch: "feature",
+        identity: "a".repeat(64),
+      };
+      return Promise.resolve({ ok: true, facts, inventory: { own: [tree], other: 0 } });
     }
+    return Promise.resolve({ ok: true, facts });
+  });
+  try {
+    const first = await service.locationsForSidebar();
+    expect(first.locations).toMatchObject([
+      { repository: "/local/broken", result: { ok: false, reason: "checkout-invalid" } },
+      { repository: "/local/repo", result: { ok: true, checkout: { state: "clean" } } },
+    ]);
+    expect((await service.fleet())[0]?.result.ok).toBe(true);
+    expect(await service.worktrees("/local/repo")).toMatchObject([{ branch: "feature" }]);
+    now.mockReturnValue(60999);
+    expect((await service.locationsForSidebar()).locations).toEqual(first.locations);
+    expect(run.mock.calls.map(([, request]) => request.operation)).toEqual([
+      "repository",
+      "repository",
+      "inspect",
+      "list-worktrees",
+    ]);
+  } finally {
+    now.mockRestore();
+    service.dispose();
   }
 });
+
+test("a sidebar timeout with a failed SSH check still backs off the whole host", async () => {
+  settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
+  run.mockResolvedValueOnce({
+    ok: false,
+    reason: "timed-out",
+    connection: {
+      ssh: { state: "fail", reason: "unreachable" },
+      platform: { state: "not-checked" },
+      artifact: { state: "not-checked" },
+    },
+  });
+  await hosts.locationsForSidebar();
+  expect((await hosts.fleet())[0]?.result).toMatchObject({ ok: false, reason: "timed-out" });
+  expect(run).toHaveBeenCalledOnce();
+});
+
+const retryCases = [
+  ["unreachable", "host"],
+  ["host-key-unknown", "host"],
+  ["host-key-changed", "host"],
+  ["login-rejected", "host"],
+  ["version-mismatch", "host"],
+  ["provider-invalid", "none"],
+  ["configuration-changed", "none"],
+  ["invalid-reply", "host"],
+  ["cancelled", "none"],
+  ["facts-unavailable", "host"],
+  ["libc-too-old", "host"],
+  ["libc-unsupported", "host"],
+  ["unsupported", "host"],
+  ["artifact-unavailable", "host"],
+  ["folder-missing", "host"],
+  ["folder-refused", "host"],
+  ["unsafe-folder", "host"],
+  ["origin-unavailable", "none"],
+  ["origin-auth", "inventory"],
+  ["origin-host-key", "inventory"],
+  ["origin-unreachable", "inventory"],
+  ["timed-out", "inventory"],
+  ["checkout-invalid", "inventory"],
+  ["clone-failed", "inventory"],
+  ["checkout-refused", "inventory"],
+] as const;
+
+test.each(retryCases)(
+  "background reads apply the %s retry policy by scope",
+  async (reason, scope) => {
+    expectTypeOf<(typeof retryCases)[number][0]>().toEqualTypeOf<HostFailure>();
+    settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
+    for (const source of ["fleet", "locations", "worktrees"]) {
+      const service = new Hosts(store, () => repositories, "0.1.0", run, "f".repeat(32));
+      const backoff = scope === "host" || (scope === "inventory" && source !== "locations");
+      run
+        .mockClear()
+        .mockResolvedValue({ ok: true, facts })
+        .mockResolvedValueOnce({ ok: false, reason });
+      try {
+        if (source === "locations") await service.locationsForSidebar();
+        else if (source === "worktrees") await service.worktrees("/local/repo");
+        else await service.fleet();
+        expect(run, source).toHaveBeenCalledOnce();
+        expect((await service.fleet())[0]?.result, source).toMatchObject(
+          backoff ? { ok: false, reason } : { ok: true },
+        );
+        await service.worktrees("/local/repo");
+        await service.locationsForSidebar();
+        // A second sidebar read can reuse its own cached location.
+        const uncachedReads = source === "locations" ? 3 : 4;
+        expect(run, source).toHaveBeenCalledTimes(backoff ? 1 : uncachedReads);
+      } finally {
+        service.dispose();
+      }
+    }
+  },
+);
 
 test("a missing local Git origin does not suppress SSH inventory", async () => {
   settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];

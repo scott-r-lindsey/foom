@@ -1033,9 +1033,12 @@ export class Hosts {
     const previous = this.results.get(host);
     const lifetime = this.registrationLifetime(host);
     const result = await this.repository(host, codeFolder, repository, false);
+    // The sidebar already caches individual repository failures for 60 seconds.
     if (
       !result.ok &&
       needsBackoff(result.reason) &&
+      (connectionFailure(result) ||
+        ["folder-missing", "folder-refused", "unsafe-folder"].includes(result.reason)) &&
       previous === this.results.get(host) &&
       lifetime === this.registrationLifetimes.get(host)
     )
