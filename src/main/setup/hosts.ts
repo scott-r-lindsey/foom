@@ -204,6 +204,7 @@ interface HostSetupRun {
 
 type HostOperation =
   | Exclude<HostsAction, { action: "setup-agent" | "show-setup-agent" }>
+  | { action: "sidebar-locations" }
   | { action: "setup-recheck"; host: string; registration: symbol };
 
 export class HostSetupRefusal extends Error {
@@ -449,6 +450,7 @@ export class Hosts {
     fresh = false,
     connection?: RemoteCheckConnection,
   ): Promise<readonly RemoteWorktree[]> {
+    if (!fresh && this.backgroundFailure(host)) return [];
     const cached = this.worktreeInventories.get(host);
     const registration = this.registered(host);
     if (
@@ -464,6 +466,7 @@ export class Hosts {
     const work = (async () => {
       this.worktreeInventories.delete(host);
       if (!this.profile) return [];
+      const previous = this.results.get(host);
       const result = await this.run(
         host,
         {
@@ -478,6 +481,8 @@ export class Hosts {
       // Its callers join the current observation; its reply cannot refill the cache.
       if (this.worktreeReads.get(host)?.token !== token) return this.readWorktrees(host);
       this.registered(host, registration.codeFolder);
+      if (!fresh && !result.ok && connectionFailure(result) && previous === this.results.get(host))
+        this.recordInventory(host, result);
       if (!result.ok || !result.inventory) return [];
       const own = result.inventory.own.filter(
         (tree) =>
@@ -636,8 +641,37 @@ export class Hosts {
     this.cancellation.abort();
   }
   private readonly observed = new Map<string, { at: number; revision: number; enabled: string }>();
-  /** No timers: stale or absent observations are refreshed on demand. */
-  async inventory(host: string): Promise<HostResult> {
+  /** Only the current observation can suppress background reads. No retry timers. */
+  private readonly failures = new Map<
+    string,
+    { result: HostResult; at: number; delay: number; ceiling: number }
+  >();
+
+  private backgroundFailure(host: string) {
+    const failure = this.failures.get(host);
+    if (!failure || failure.result !== this.results.get(host)) return;
+    const elapsed = Date.now() - failure.at;
+    if (elapsed >= 0 && elapsed < failure.delay) return failure.result;
+  }
+
+  private recordInventory(host: string, result: HostResult): void {
+    const previous = this.failures.get(host);
+    if (result.ok) {
+      if (previous) this.sidebarLocations = undefined;
+      this.failures.delete(host);
+    } else {
+      const ceiling = Math.min(300_000, (previous?.ceiling ?? 5000) * 2);
+      this.failures.set(host, {
+        result,
+        at: Date.now(),
+        ceiling,
+        delay: (ceiling * (1 + Math.random())) / 2,
+      });
+    }
+    this.results.set(host, result);
+  }
+
+  async inventory(host: string, retry = false): Promise<HostResult> {
     const registration = this.registered(host);
     const lifetime = this.registrationLifetime(host);
     const seen = this.observed.get(host);
@@ -645,6 +679,8 @@ export class Hosts {
     // cannot connect or supersede that observation with a local artifact failure.
     const blocked = this.results.get(host) ?? registration.observation?.preflight.result;
     if (blocked && unknownHostKey(blocked)) return blocked;
+    const failure = this.backgroundFailure(host);
+    if (!retry && failure) return failure;
     const enabled = JSON.stringify(this.store.get().agents);
     if (
       !seen ||
@@ -671,7 +707,7 @@ export class Hosts {
           { currentObservation: current },
         ).then((result) => {
           this.registered(host, registration.codeFolder);
-          if (current()) this.results.set(host, result);
+          if (current()) this.recordInventory(host, result);
           return result;
         });
         this.inventoryReads.set(host, pending);
@@ -697,7 +733,7 @@ export class Hosts {
     if (this.store.get().agents[agent] !== true) throw new LaunchFailure("agent_disabled");
     if (agentProviders().find((provider) => provider.id === agent)?.origin !== "bundled")
       throw new LaunchFailure("remote_agent_unsupported");
-    const result = await this.inventory(host);
+    const result = await this.inventory(host, true);
     if (!result.ok)
       throw new LaunchFailure(
         result.reason === "facts-unavailable"
@@ -950,11 +986,32 @@ export class Hosts {
       this.sidebarLocations = {
         at: Date.now(),
         repositories,
-        read: this.action({ action: "locations" }),
+        read: this.performAction({ action: "sidebar-locations" }).finally(() => {
+          viewChanges.publish("hosts", "agents");
+        }),
       };
     }
     return this.sidebarLocations.read;
   }
+  private async sidebarRepository(
+    { host, codeFolder }: RegisteredHost,
+    repository: string,
+  ): Promise<HostResult> {
+    const failure = this.backgroundFailure(host);
+    if (failure) return failure;
+    const previous = this.results.get(host);
+    const lifetime = this.registrationLifetime(host);
+    const result = await this.repository(host, codeFolder, repository, false);
+    if (
+      !result.ok &&
+      connectionFailure(result) &&
+      previous === this.results.get(host) &&
+      lifetime === this.registrationLifetimes.get(host)
+    )
+      this.recordInventory(host, result);
+    return result;
+  }
+
   private readonly locationTimes = new WeakMap<RepositoryLocation, number>();
   private rememberLocation(location: RepositoryLocation, at: number): RepositoryLocation {
     this.locationTimes.set(location, at);
@@ -2017,7 +2074,7 @@ export class Hosts {
               this.recordChecklist(input.host, preflight, checkedAt);
               const unsavedAgents = this.checklists.get(input.host)?.unsavedAgents;
               this.resourceResults.delete(input.host);
-              this.results.set(input.host, preflight.result);
+              this.recordInventory(input.host, preflight.result);
               await this.expandRegistration(input.host);
               if (this.profile && preflight.result.ok) {
                 await this.readSessions(input.host, connection).catch(() => undefined);
@@ -2201,7 +2258,7 @@ export class Hosts {
           }
           return this.state(result);
         }
-        if (input.action === "locations") {
+        if (input.action === "locations" || input.action === "sidebar-locations") {
           const key = (entry: RepositoryLocation) => JSON.stringify([entry.host, entry.repository]);
           const before = new Map(this.locations.map((entry) => [key(entry), entry]));
           const locations: RepositoryLocation[] = [];
@@ -2212,7 +2269,10 @@ export class Hosts {
                   {
                     repository: repo.path,
                     host: host.host,
-                    result: await this.repository(host.host, host.codeFolder, repo.path, false),
+                    result:
+                      input.action === "sidebar-locations"
+                        ? await this.sidebarRepository(host, repo.path)
+                        : await this.repository(host.host, host.codeFolder, repo.path, false),
                   },
                   observedAt,
                 ),
@@ -2247,6 +2307,7 @@ export class Hosts {
           this.registrationLifetimes.delete(host.host);
           this.locations = this.locations.filter((entry) => entry.host !== host.host);
           this.results.delete(host.host);
+          this.failures.delete(host.host);
           this.checklists.delete(host.host);
           this.resourceResults.delete(host.host);
           this.pendingRows.delete(host.host);

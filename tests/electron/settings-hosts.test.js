@@ -252,6 +252,12 @@ if (args.at(-1).includes('FOOM-LIBC-UNSUPPORTED') && !args.at(-1).includes('FOOM
  if(require('node:fs').readFileSync(${JSON.stringify(scenario)},'utf8').includes('musl')) { process.stdout.write('FOOM-LIBC-UNSUPPORTED'); process.exit(1); }
  process.exit(0);
 }
+if (current.failBootstrap) {
+ appendFileSync(${JSON.stringify(calls)},JSON.stringify({host,phase:'bootstrap'})+'\\n');
+ if (!current.holdBootstrap) process.exit(1);
+ setInterval(() => { if(!JSON.parse(require('node:fs').readFileSync(${JSON.stringify(scenario)},'utf8')).holdBootstrap) process.exit(1); },20);
+ return;
+}
 const checking=args.at(-1).includes('FOOM-PROBED');
 if(checking) for(const option of ['ControlMaster=no','ControlPath=none','ControlPersist=no']) assert.ok(args.includes(option));
 if(checking) process.stdout.write(${JSON.stringify(`${platform === "darwin" ? "Darwin" : "Linux"}\n${process.arch === "x64" ? "x86_64" : platform === "darwin" ? "arm64" : "aarch64"}\n`)}+(JSON.stringify(current).includes('musl')?'FOOM-LIBC-UNSUPPORTED':'FOOM-LIBC-OK')+'\\nFOOM-PROBED\\n');
@@ -396,8 +402,27 @@ process.stdin.on('data', bytes => {
   const suggestionReport = suggestHost
     ? await require("./manual-agent.js").installManualAgent(root, bin, true)
     : undefined;
+  const profile = path.join(root, "profile");
+  if (initialScenario.failBootstrap) {
+    await mkdir(profile);
+    await writeFile(
+      path.join(profile, "settings.json"),
+      JSON.stringify({
+        version: 1,
+        settings: {
+          setupComplete: true,
+          checkForUpdates: false,
+          registeredHosts: ["fixture-cloud", "other-cloud", "version-cloud"].map((host) => ({
+            host,
+            codeFolder: "/remote/code",
+          })),
+        },
+      }),
+    );
+  }
   const app = await launchApp(context, {
     fixture: "repository",
+    ...(initialScenario.failBootstrap ? { args: [`--user-data-dir=${profile}`] } : {}),
     env: { PATH: bin },
     trackSidebarReads: trackSidebar,
   });
@@ -453,6 +478,7 @@ process.stdin.on('data', bytes => {
     await writeFile(`${scenario}.next`, JSON.stringify(value));
     await rename(`${scenario}.next`, scenario);
   };
+  if (initialScenario.failBootstrap) return { board, calls, repository, updateScenario };
   const heldCloneCount = async () =>
     (await readFile(calls, "utf8"))
       .trim()
@@ -540,6 +566,54 @@ process.stdin.on('data', bytes => {
     setupArguments,
   };
 }
+
+test("Failed SSH bootstraps back off while a local worktree shell starts", {
+  skip: process.platform === "win32",
+  timeout: deadline(45000),
+}, async (context) => {
+  const { board, calls, repository, updateScenario } = await hostsFixture(context, false, {
+    failBootstrap: true,
+    holdBootstrap: true,
+  });
+  const attempts = async () =>
+    (await readFile(calls, "utf8"))
+      .split("\n")
+      .filter((line) => line.includes('"phase":"bootstrap"'))
+      .map((line) => JSON.parse(line).host);
+  await expect.poll(async () => new Set(await attempts()).size).toBe(3);
+  const shell = board.evaluate(
+    (repository) =>
+      window.desktop.startWorktree({ repository, branch: "fixture/local", run: "shell" }),
+    repository,
+  );
+  try {
+    await expect
+      .poll(() =>
+        board.evaluate(async () =>
+          (await window.desktop.workspace()).terminals.some(
+            (row) => row.kind === "shell" && !row.exited,
+          ),
+        ),
+      )
+      .toBe(true);
+  } finally {
+    await updateScenario({ failBootstrap: true });
+    await shell;
+  }
+  const refresh = () =>
+    board.evaluate(async () =>
+      (await window.desktop.sidebarInventory()).machines
+        .filter((machine) => machine.host !== null)
+        .map((machine) => machine.available),
+    );
+  assert.deepEqual(await refresh(), [false, false, false]);
+  await refresh();
+  await refresh();
+  // Startup sessions, fleet and worktree discovery can overlap on each host.
+  const observed = await attempts();
+  for (const host of new Set(observed))
+    assert.ok(observed.filter((value) => value === host).length <= 3, JSON.stringify(observed));
+});
 
 test("Hosts requires a human Test and Add click for a config agent suggestion", {
   skip: process.platform === "win32",

@@ -231,7 +231,7 @@ req.end(JSON.stringify(payload));
       ...options,
       fixture: "restored",
       ...(transient ? { restoreFixture: { failChildChecks: childPaths } } : {}),
-      ...(declined ? { restoreFixture: { holdDiscovery: true } } : {}),
+      ...(declined ? { restoreFixture: { holdRestart: true } } : {}),
     });
     let pages;
     await expect
@@ -560,7 +560,20 @@ test("quit preserves a saved shell while startup discovery is stalled", {
     await expect
       .poll(() => app.evaluate(() => globalThis.restoreFixture.discoveryWaiting))
       .toBe(true);
-    await quitAndWait(app, () => app.evaluate(({ app }) => app.quit()));
+    const board = await boardPage(app);
+    await expect
+      .poll(() =>
+        board.evaluate(
+          async () =>
+            (await window.desktop.workspace()).terminals.find((row) => row.id === "saved-shell")
+              ?.exited,
+        ),
+      )
+      .toBe(false);
+    await quitAndWait(app, async () => {
+      const dialog = await quitDialog(app);
+      await dialog.getByRole("button", { name: "Stop all and quit" }).click();
+    });
   } finally {
     if (child.exitCode === null && child.signalCode === null)
       await app.evaluate(() => globalThis.restoreFixture.release());

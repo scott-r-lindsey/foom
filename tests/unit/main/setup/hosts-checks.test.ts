@@ -168,6 +168,8 @@ test("repeated background fleet reads return current failures and bound warnings
     ],
   };
   const log = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  let now = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
   for (const reason of ["unreachable", "unreachable", "timed-out", "unreachable"] as const) {
     execute.mockResolvedValue({ ok: false, reason });
     const fleet = await hosts.fleet();
@@ -175,6 +177,8 @@ test("repeated background fleet reads return current failures and bound warnings
       { ok: false, reason },
       { ok: false, reason },
     ]);
+    expect(await hosts.fleet()).toEqual(fleet);
+    now += 300_000;
   }
   expect(execute).toHaveBeenCalledTimes(8);
   expect(log.mock.calls).toEqual([

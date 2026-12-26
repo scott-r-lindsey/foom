@@ -498,6 +498,11 @@ export class SessionOwner {
   /** Called only after all saved windows have been shown. */
   restartSaved(): Promise<void> {
     if (this.restoreWork) return this.restoreWork;
+    this.restoring.clear();
+    this.enqueueRestarts();
+    // Saved local rows already have their launch inputs. Hold only remote rows
+    // for daemon reconciliation, keeping their parent links in the queue.
+    if (this.discovery) this.continueRestore();
     this.restoreWork = this.discovery
       ? this.discovery.then((entries) => this.finishDiscovery(entries))
       : this.finishDiscovery([]);
@@ -507,11 +512,10 @@ export class SessionOwner {
   private async finishDiscovery(entries: readonly StoredSession[]): Promise<void> {
     if (this.quitPause) await this.waitForQuit();
     if (this.deps.closed()) return;
-    this.importEntries(entries, true);
+    const imported = this.importEntries(entries, true);
     this.discovery = undefined;
     this.claimedDuringDiscovery.clear();
-    this.restoring.clear();
-    this.enqueueRestarts();
+    this.enqueueRestarts(imported);
     this.deps.onChange?.();
     return this.drainRestore();
   }
@@ -561,6 +565,7 @@ export class SessionOwner {
     );
     const plan = queued.filter(
       (entry) =>
+        !(entry.remote && this.discovery) &&
         !held.has(entry.id) &&
         !(
           entry.parentId &&

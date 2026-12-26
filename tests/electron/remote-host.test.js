@@ -1405,7 +1405,7 @@ process.stdin.resume();
     home: hubHome,
     env: { PATH: bin, SSH_AUTH_SOCK: "" },
     args: [`--user-data-dir=${profilePath}`],
-    restoreFixture: { holdDiscovery: true },
+    restoreFixture: { holdDiscovery: true, holdRestart: true },
   }).finally(() => {
     cleanup.apps.splice(cleanup.apps.indexOf(closeDaemon), 1);
     cleanup.apps.push(closeDaemon);

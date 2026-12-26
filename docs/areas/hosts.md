@@ -319,8 +319,14 @@ bookkeeping also remains indeterminate and charged, even after a successful
 creation reply.
 
 The shared inventory has a 60-second on-demand freshness budget, also invalidated
-by provider or enablement changes. Concurrent reads share one probe. Missing,
-stale or failed observations are probed over management; missing/uncheckable agents
+by provider or enablement changes. Concurrent reads share one probe. Missing
+or stale observations are probed over management. After a failed probe or
+bootstrap, including version mismatch, background fleet, sidebar location and
+worktree reads share the host's failure status (#1612). They retry on demand
+after a randomized delay between half and all of a ten-second ceiling. Each
+consecutive failure doubles the ceiling up to five minutes. Success or removal
+resets the delay. Explicit checks, launch retries and forced reconciliation
+retain their immediate checks and SSH trust requirements. Missing/uncheckable agents
 are never inferred from the hub. A current non-ready observation refuses launch
 with `remote_agent_unavailable` before launch inspection/preparation or SSH launch
 work. A failed inventory connection reports `remote_host_unreachable`. The #971 sign-in observation is separate from discovery readiness; Settings → Hosts owns that presentation.

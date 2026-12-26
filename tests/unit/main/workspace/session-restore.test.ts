@@ -166,3 +166,26 @@ test("does not automatically resume either participant while a shared reviewer r
   const unrelated = { ...row, id: "other", worktree: "/other" };
   expect(restorePlan([row, reviewer, unrelated], true)).toEqual([unrelated]);
 });
+
+test("remote sessions cannot occupy the three restore slots ahead of local work", async () => {
+  const remotes = ["a", "b", "c"].map<StoredSession>((id) => ({
+    ...row,
+    id,
+    remote: true,
+    worktree: "/remote/" + id,
+  }));
+  const gate = Promise.withResolvers<undefined>();
+  const local: string[] = [];
+  const restoring = runRestore(
+    [...remotes, row, { ...row, id: "shell", kind: "shell", agent: "shell" }],
+    async (entry) => {
+      if (entry.remote) await gate.promise;
+      else local.push(entry.id);
+    },
+  );
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const started = [...local];
+  gate.resolve(undefined);
+  await restoring;
+  expect(started).toEqual(["agent", "shell"]);
+});

@@ -342,7 +342,9 @@ export async function launchChild(
     try {
       const tree = remote
         ? { path: worktree, branch: remote.branch, bare: false, locked: false, prunable: false }
-        : (await this.worktrees(repository)).find((item) => item.path === worktree);
+        : (await this.deps.worktrees.listWorktrees(repository)).find(
+            (item) => item.path === worktree,
+          );
       if (!tree || tree.bare || tree.locked || tree.prunable || tree.path === repository)
         throw new Error("Worktree is unavailable");
       const key = remote

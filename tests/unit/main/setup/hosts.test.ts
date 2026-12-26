@@ -4394,3 +4394,66 @@ test.each([
     }),
   ).rejects.toMatchObject({ reason: expected });
 });
+
+test("fleet backs off per host across failed probes and version mismatches, then resets on success", async () => {
+  settings = { ...settings, registeredHosts: [{ host: "worker", codeFolder: facts.codeFolder }] };
+  const now = vi.spyOn(Date, "now");
+  const random = vi.spyOn(Math, "random").mockReturnValue(0);
+  try {
+    let at = 1000;
+    run.mockResolvedValue({ ok: false, reason: "version-mismatch" });
+    run.mockRejectedValueOnce(new Error("offline"));
+    for (const [index, delay] of [5000, 10000, 20000, 40000, 80000, 150000, 150000].entries()) {
+      now.mockReturnValue(at);
+      const result = await hosts.fleet();
+      expect(result[0]?.result).toMatchObject({
+        ok: false,
+        reason: index === 0 ? "unreachable" : "version-mismatch",
+      });
+      at += delay;
+      now.mockReturnValue(at - 1);
+      expect(await hosts.fleet()).toEqual(result);
+      expect(run).toHaveBeenCalledTimes(index + 1);
+    }
+    now.mockReturnValue(at);
+    run.mockResolvedValueOnce({ ok: true, facts });
+    expect((await hosts.fleet())[0]?.result.ok).toBe(true);
+    random.mockReturnValue(0.5);
+    now.mockReturnValue(at + 60000);
+    await hosts.fleet();
+    now.mockReturnValue(at + 67499);
+    await hosts.fleet();
+    expect(run).toHaveBeenCalledTimes(9);
+    now.mockReturnValue(at + 67500);
+    await hosts.fleet();
+    expect(run).toHaveBeenCalledTimes(10);
+  } finally {
+    now.mockRestore();
+    random.mockRestore();
+  }
+});
+
+test.each(["worktrees", "locations"])(
+  "a failed %s bootstrap suppresses dependent background SSH but explicit checks run immediately",
+  async (source) => {
+    settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
+    const service = new Hosts(store, () => repositories, "0.1.0", run, "f".repeat(32));
+    run.mockResolvedValue({ ok: false, reason: "version-mismatch" });
+    if (source === "locations") await service.locationsForSidebar();
+    else await service.worktrees("/local/repo");
+    await service.locationsForSidebar();
+    await service.worktrees("/local/repo");
+    expect((await service.fleet())[0]?.result).toMatchObject({
+      ok: false,
+      reason: "version-mismatch",
+    });
+    expect(run).toHaveBeenCalledOnce();
+    await service.action({ action: "locations" });
+    expect(run).toHaveBeenCalledTimes(2);
+    await service.action({ action: "preflight", host: "worker", codeFolder: facts.codeFolder });
+    expect(run).toHaveBeenCalledTimes(3);
+    await service.fleet();
+    expect(run).toHaveBeenCalledTimes(3);
+    service.dispose();
+  },
+);

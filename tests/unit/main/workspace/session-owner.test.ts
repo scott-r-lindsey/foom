@@ -1228,3 +1228,20 @@ it("drops the old deferred child link before reattaching a discovered daemon inv
   expect(f.orchestration.restoreChild).not.toHaveBeenCalled();
   expect(f.store.save.mock.lastCall?.[0][1]).not.toHaveProperty("parentId");
 });
+
+it("starts local shells and agents before SSH discovery and three saved remote launches", async () => {
+  const remote = ["a", "b", "c"].map((id) =>
+    row(id, { remote: true, placement: { kind: "remote", host: "worker" } }),
+  );
+  const f = fixture([...remote, row("shell", { agent: "shell", kind: "shell" }), row("agent")]);
+  const discovery = Promise.withResolvers<StoredSession[]>();
+  f.deps.discover = () => discovery.promise;
+  await f.owner.restore();
+  const restoring = f.owner.restartSaved();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const started = vi.mocked(f.deps.launch).mock.calls.map(([entry]) => entry.id);
+  discovery.resolve([]);
+  await restoring;
+  expect(started).toEqual(["shell", "agent"]);
+  expect(f.deps.launch).toHaveBeenCalledTimes(5);
+});

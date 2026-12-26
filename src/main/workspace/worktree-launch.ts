@@ -54,7 +54,7 @@ export async function launch(
   confirm: ConfirmWorkspace = () => Promise.resolve(false),
 ): Promise<{ id: string; attention: "hooks" | "evaluator" } | null> {
   return this.withRepository(request.repository, async () => {
-    const tree = (await this.worktrees(request.repository)).find(
+    const tree = (await this.deps.worktrees.listWorktrees(request.repository)).find(
       (item) => item.path === request.worktree,
     );
     const key = worktreeReservation(request.repository, request.worktree, tree?.branch);
@@ -263,7 +263,7 @@ export async function startWorktree(
     let hold: CheckoutHold | undefined;
     try {
       await this.deps.worktrees.validateBranch(request.repository, request.branch);
-      const trees = await this.worktrees(request.repository);
+      const trees = await this.deps.worktrees.listWorktrees(request.repository);
       const existing = trees.find((tree) => tree.branch === request.branch);
       const tree =
         existing ?? (await this.addWorktree(request.repository, request.branch, this.location));

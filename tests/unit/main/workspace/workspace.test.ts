@@ -590,3 +590,18 @@ test.each([true, false])(
     }
   },
 );
+
+test("local shell and agent launch authorization reads only local checkout membership", async () => {
+  const worktrees = vi.fn().mockResolvedValue([]);
+  deps.hosts = {
+    fleet: vi.fn(),
+    registered: vi.fn(),
+    requireAgent: vi.fn(),
+    worktree: vi.fn(),
+    worktrees,
+  };
+  const workspace = await launched();
+  await workspace.startWorktree(start);
+  expect(worktrees).not.toHaveBeenCalled();
+  await workspace.dispose();
+});
