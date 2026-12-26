@@ -21,10 +21,14 @@ import {
   replaceConfigProviders,
 } from "../../../../src/main/agents/providers/registry";
 import type * as childProcess from "node:child_process";
-import { beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, expectTypeOf, test, vi } from "vitest";
 import { DEFAULT_SETTINGS, SettingsStore } from "../../../../src/main/setup/settings";
 import type { Settings } from "../../../../src/shared/setup";
-import type { HostManagement, HostResult } from "../../../../src/shared/registered-hosts.d";
+import type {
+  HostFailure,
+  HostManagement,
+  HostResult,
+} from "../../../../src/shared/registered-hosts.d";
 const mock = vi.hoisted(() => ({
   execute:
     vi.fn<
@@ -3247,6 +3251,12 @@ test("a seeded sidebar cache notices repository registration during a host check
       added = true;
       repositories.push({ path: "/local/new", name: "new" });
     }
+    if (request.operation === "repository")
+      return Promise.resolve({
+        ok: true,
+        facts,
+        checkout: { path: `${facts.codeFolder}/${request.directory}`, state: "clean" },
+      });
     return Promise.resolve({ ok: true, facts });
   });
   await hosts.action({ action: "preflight", host: "worker", codeFolder: facts.codeFolder });
@@ -4433,19 +4443,24 @@ test("fleet backs off per host across failed probes and version mismatches, then
   }
 });
 
-test.each(["worktrees", "locations"])(
-  "a failed %s bootstrap suppresses dependent background SSH but explicit checks run immediately",
-  async (source) => {
+test.each([
+  ["worktrees", "version-mismatch"],
+  ["locations", "version-mismatch"],
+  ["worktrees", "folder-missing"],
+  ["locations", "folder-refused"],
+] as const)(
+  "a %s failure (%s) suppresses dependent background SSH but explicit checks run immediately",
+  async (source, reason) => {
     settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
     const service = new Hosts(store, () => repositories, "0.1.0", run, "f".repeat(32));
-    run.mockResolvedValue({ ok: false, reason: "version-mismatch" });
+    run.mockResolvedValue({ ok: false, reason });
     if (source === "locations") await service.locationsForSidebar();
     else await service.worktrees("/local/repo");
     await service.locationsForSidebar();
     await service.worktrees("/local/repo");
     expect((await service.fleet())[0]?.result).toMatchObject({
       ok: false,
-      reason: "version-mismatch",
+      reason,
     });
     expect(run).toHaveBeenCalledOnce();
     await service.action({ action: "locations" });
@@ -4457,3 +4472,65 @@ test.each(["worktrees", "locations"])(
     service.dispose();
   },
 );
+
+const retryCases = [
+  ["unreachable", true],
+  ["host-key-unknown", true],
+  ["host-key-changed", true],
+  ["login-rejected", true],
+  ["version-mismatch", true],
+  ["provider-invalid", false],
+  ["configuration-changed", false],
+  ["invalid-reply", true],
+  ["cancelled", false],
+  ["facts-unavailable", true],
+  ["libc-too-old", true],
+  ["libc-unsupported", true],
+  ["unsupported", true],
+  ["artifact-unavailable", true],
+  ["folder-missing", true],
+  ["folder-refused", true],
+  ["unsafe-folder", true],
+  ["origin-unavailable", false],
+  ["origin-auth", true],
+  ["origin-host-key", true],
+  ["origin-unreachable", true],
+  ["timed-out", true],
+  ["checkout-invalid", true],
+  ["clone-failed", true],
+  ["checkout-refused", true],
+] as const;
+
+test.each(retryCases)("background reads share the retry policy for %s", async (reason, backoff) => {
+  expectTypeOf<(typeof retryCases)[number][0]>().toEqualTypeOf<HostFailure>();
+  settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
+  for (const source of ["fleet", "locations", "worktrees"]) {
+    const service = new Hosts(store, () => repositories, "0.1.0", run, "f".repeat(32));
+    run.mockClear().mockResolvedValue({ ok: false, reason });
+    try {
+      if (source === "locations") await service.locationsForSidebar();
+      else if (source === "worktrees") await service.worktrees("/local/repo");
+      else await service.fleet();
+      expect(run, source).toHaveBeenCalledOnce();
+      expect((await service.fleet())[0]?.result).toEqual({ ok: false, reason });
+      await service.worktrees("/local/repo");
+      await service.locationsForSidebar();
+      // A second sidebar read can reuse its own cached location.
+      const uncachedReads = source === "locations" ? 3 : 4;
+      expect(run, source).toHaveBeenCalledTimes(backoff ? 1 : uncachedReads);
+    } finally {
+      service.dispose();
+    }
+  }
+});
+
+test("a missing local Git origin does not suppress SSH inventory", async () => {
+  settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
+  mock.execute.mockRejectedValueOnce(new Error("missing origin"));
+  expect((await hosts.locationsForSidebar()).locations[0]?.result).toEqual({
+    ok: false,
+    reason: "origin-unavailable",
+  });
+  expect(run).not.toHaveBeenCalled();
+  expect((await hosts.fleet())[0]?.result.ok).toBe(true);
+});

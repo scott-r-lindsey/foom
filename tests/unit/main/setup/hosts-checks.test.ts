@@ -842,29 +842,30 @@ test("saved Settings views exclude unsolicited inventory failures", async () => 
   });
 });
 
-test.each(["create-folder", "change-folder", "refresh"] as const)(
-  "successful %s releases the background cooldown",
-  async (action) => {
-    settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
-    execute.mockResolvedValueOnce({ ok: false, reason: "unreachable" });
-    expect((await hosts.fleet())[0]?.result.ok).toBe(false);
-    const codeFolder = action === "change-folder" ? "/remote/new" : facts.codeFolder;
-    execute.mockResolvedValue({ ok: true, facts: { ...facts, codeFolder } });
-    await hosts.action({
-      action,
-      host: "worker",
-      ...(action === "change-folder" ? { codeFolder } : {}),
-    });
-    expect((await hosts.fleet())[0]?.result.ok).toBe(true);
-    expect(execute.mock.lastCall?.[1]).toMatchObject({
-      operation: "inspect",
-      codeFolder,
-      readOnly: true,
-    });
-  },
-);
-
-test.each(["provider-invalid", "configuration-changed", "folder-missing", "cancelled"] as const)(
+for (const reason of ["unreachable", "folder-refused"] as const) {
+  test.each(["create-folder", "change-folder", "refresh"] as const)(
+    `successful %s releases the ${reason} cooldown`,
+    async (action) => {
+      settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
+      execute.mockResolvedValueOnce({ ok: false, reason });
+      expect((await hosts.fleet())[0]?.result.ok).toBe(false);
+      const codeFolder = action === "change-folder" ? "/remote/new" : facts.codeFolder;
+      execute.mockResolvedValue({ ok: true, facts: { ...facts, codeFolder } });
+      await hosts.action({
+        action,
+        host: "worker",
+        ...(action === "change-folder" ? { codeFolder } : {}),
+      });
+      expect((await hosts.fleet())[0]?.result.ok).toBe(true);
+      expect(execute.mock.lastCall?.[1]).toMatchObject({
+        operation: "inspect",
+        codeFolder,
+        readOnly: true,
+      });
+    },
+  );
+}
+test.each(["provider-invalid", "configuration-changed", "cancelled"] as const)(
   "does not suppress a fresh inspection after %s",
   async (reason) => {
     settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];

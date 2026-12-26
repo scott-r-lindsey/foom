@@ -127,6 +127,14 @@ function connectionChecks(
   };
 }
 
+/** A healthy connection can still require SSH to rediscover a persistent failure.
+ * Only hub validation, cancellation and local Git origin lookup avoid that work. */
+function needsBackoff(reason: HostFailure): boolean {
+  return !["provider-invalid", "configuration-changed", "cancelled", "origin-unavailable"].includes(
+    reason,
+  );
+}
+
 /** Row-local failures do not invalidate a healthy connection. Everything else does. */
 function connectionFailure(result: Extract<HostResult, { ok: false }>): boolean {
   return (
@@ -481,7 +489,12 @@ export class Hosts {
       // Its callers join the current observation; its reply cannot refill the cache.
       if (this.worktreeReads.get(host)?.token !== token) return this.readWorktrees(host);
       this.registered(host, registration.codeFolder);
-      if (!fresh && !result.ok && connectionFailure(result) && previous === this.results.get(host))
+      if (
+        !fresh &&
+        !result.ok &&
+        needsBackoff(result.reason) &&
+        previous === this.results.get(host)
+      )
         this.recordInventory(host, result);
       if (!result.ok || !result.inventory) return [];
       const own = result.inventory.own.filter(
@@ -672,11 +685,7 @@ export class Hosts {
 
   private recordInventory(host: string, result: HostResult): void {
     const previous = this.failures.get(host);
-    if (
-      result.ok ||
-      !connectionFailure(result) ||
-      ["provider-invalid", "configuration-changed", "cancelled"].includes(result.reason)
-    ) {
+    if (result.ok || !needsBackoff(result.reason)) {
       if (previous) this.sidebarLocations = undefined;
       this.failures.delete(host);
     } else {
@@ -1026,7 +1035,7 @@ export class Hosts {
     const result = await this.repository(host, codeFolder, repository, false);
     if (
       !result.ok &&
-      connectionFailure(result) &&
+      needsBackoff(result.reason) &&
       previous === this.results.get(host) &&
       lifetime === this.registrationLifetimes.get(host)
     )
