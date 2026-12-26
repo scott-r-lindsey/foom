@@ -28,6 +28,25 @@ import type { Operation, Principal } from "./types";
 const PROMPT_BYTES = 16384;
 const REVIEW_PROMPT_BYTES = PROMPT_BYTES - Buffer.byteLength(`${AUTHOR_REVIEW_BRIEF}\n\n`);
 
+// Compare the wire request before consulting mutable defaults, catalogs or worktrees.
+// JSON objects (including nested review options) have no significant field order.
+function launchInput(
+  method: "launch" | "review",
+  params: Record<string, unknown>,
+  standalone = false,
+  authorId?: string,
+) {
+  return JSON.stringify([method, standalone, authorId, params], (_, value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((key) => [key, object(value)[key]]),
+        )
+      : value,
+  );
+}
+
 function lateLaunchRefusal(error: unknown, remote: boolean) {
   if (error instanceof ControlError) {
     if (isLaunchRefusal(error.code)) return error.code;
@@ -125,6 +144,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     this.note(parent, this.entry(operation, label));
     try {
       const unused = [...parent.worktrees.values()].filter((tree) => tree.state === "unused");
+      operations.checkLease(actor);
       const tree =
         number === undefined
           ? await this.host.createWorktree(parent.repository, branch, host)
@@ -133,6 +153,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
               number,
               unused,
               (path) => {
+                operations.checkLease(actor);
                 this.parent(actor);
                 if (path === undefined && this.unused(parent) + parent.creating > WORKTREE_LIMIT)
                   throw new ControlError("capacity");
@@ -219,6 +240,11 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       (params["postFindings"] !== undefined && typeof params["postFindings"] !== "boolean")
     )
       throw new ControlError("invalid_request");
+    const raw = operations.cancellation ? launchInput("review", params) : undefined;
+    if (raw) {
+      const prior = operations.replay(actor, "launch", key, raw, null);
+      if (prior) return prior;
+    }
     const agent = orchestrationAgent(params["agent"], this.host.defaultAgent?.());
     if (!knownAgentId(agent)) throw new ControlError("invalid_request");
     const focus = params["focus"] === undefined ? undefined : reviewFocus(params["focus"]);
@@ -229,7 +255,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       actor,
       "launch",
       key,
-      JSON.stringify([number, agent, since ?? null, focus ?? null, post, authorId ?? null]),
+      raw ?? JSON.stringify([number, agent, since ?? null, focus ?? null, post, authorId ?? null]),
     );
     if (!operation.created) return publicOperation(operation);
     const label = `PR #${String(number)}`;
@@ -339,6 +365,13 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const worktreeId = identifier(params["worktreeId"]);
     const host = params["host"];
     if (host !== undefined && !hostAlias(host)) throw new ControlError("invalid_request");
+    const raw = operations.cancellation
+      ? launchInput("launch", params, standalone, authorId)
+      : undefined;
+    if (raw) {
+      const prior = operations.replay(actor, "launch", key, raw, worktreeId);
+      if (prior) return prior;
+    }
     const agent = orchestrationAgent(params["agent"], this.host.defaultAgent?.());
     if (!knownAgentId(agent)) throw new ControlError("invalid_request");
     const selection = selectionInput(params);
@@ -403,17 +436,18 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       actor,
       "launch",
       key,
-      JSON.stringify([
-        worktreeId,
-        agent,
-        prompt ?? null,
-        params["review"] ?? null,
-        selection,
-        host ?? null,
-        params["pullRequest"] ?? null,
-        authorId ?? null,
-        ...(show === undefined ? [] : [show]),
-      ]),
+      raw ??
+        JSON.stringify([
+          worktreeId,
+          agent,
+          prompt ?? null,
+          params["review"] ?? null,
+          selection,
+          host ?? null,
+          params["pullRequest"] ?? null,
+          authorId ?? null,
+          ...(show === undefined ? [] : [show]),
+        ]),
       worktreeId,
     );
     if (!operation.created) return publicOperation(operation);
@@ -520,6 +554,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     let pressure: Operation["pressure"] = { measured: false };
     try {
       await this.board?.flushChildren();
+      operations.checkLease(actor);
       const parentCurrent = this.remoteParentGuard(actor.terminalId);
       if (authorId !== undefined && tree.pullRequest !== undefined && tree.pullRequest !== number)
         throw new ControlError("pr_binding_unresolved");
@@ -559,6 +594,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       if (review && options) tree.review = review;
       const board = this.host.childPlacement?.(show) ?? "board";
       const reviewerBoard = this.host.childPlacement?.(reviewerShow) ?? "board";
+      operations.checkLease(actor);
       const id = await this.host.launch(
         actor.terminalId,
         parent.repository,
@@ -769,6 +805,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     });
     const result = (async () => {
       try {
+        operations.checkLease(actor);
         const closed = await this.host.close(
           id,
           () => {
@@ -781,7 +818,9 @@ export class OrchestrationMutations extends OrchestrationAuthority {
               throw new ControlError("conflict", "review-in-progress", review.round);
             if (!child.exited) throw new ControlError("conflict", "session-running");
           },
-          scope.signal,
+          operations.cancellation
+            ? AbortSignal.any([scope.signal, operations.cancellation])
+            : scope.signal,
           async (reviewing) => {
             const record = reviewing
               ? await operations.reviewRemoval(actor, operation.operationId)
@@ -830,6 +869,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const child = this.own(parent, id);
     const label = child ? this.label(id) : metadataName(id);
     if (!child) return this.refuse(actor, parent, operations, operation, label, "not_found");
+    operations.checkLease(actor);
     this.reviews.stop(id);
     this.note(parent, this.entry(operation, label));
     if (child.exited)
@@ -897,6 +937,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const outcome = { accepted: false };
     void (async () => {
       try {
+        operations.checkLease(actor);
         const removed = await this.host.remove(
           parent.repository,
           tree.path,
@@ -946,7 +987,9 @@ export class OrchestrationMutations extends OrchestrationAuthority {
                 title: "Remove worktrees?",
                 accept: "Approve all",
               },
-              abort.signal,
+              operations.cancellation
+                ? AbortSignal.any([abort.signal, operations.cancellation])
+                : abort.signal,
             );
             const approved = answered && !abort.signal.aborted;
             const record = await answer(identity, approved);

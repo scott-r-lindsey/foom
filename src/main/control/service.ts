@@ -1,5 +1,6 @@
+import { type LocalLedger, localReceipt } from "./local-ledger";
+import type { LocalEffects, LocalReply, LocalRead } from "../../shared/terminal-host-local-policy";
 import { localReads } from "./local-reads";
-import type { LocalRead } from "../../shared/terminal-host-local-policy";
 import { readOption } from "../../shared/control-read-options";
 import { roleGuidance } from "../../shared/control-guidance";
 import { boardPost, boardResolve } from "../../shared/message-board-validation";
@@ -42,6 +43,7 @@ function digest(value: string): Buffer {
 }
 
 interface Grant {
+  local?: AbortController;
   digest: Buffer;
   principal: Principal | null;
   calls: number;
@@ -181,6 +183,7 @@ export class ControlService {
       dispose: () => {
         if (this.grants.get(generation) !== grant) return;
         if (grant.principal) {
+          grant.local?.abort();
           this.operations.revoke(grant.principal);
           this.previews?.revoke(grant.principal);
           if (grant.principal.source) this.dispatcher?.exited(grant.principal.terminalId);
@@ -239,6 +242,103 @@ export class ControlService {
       if (!actor || actor.terminalId !== id) throw new ControlError("unauthorized");
       return actor;
     });
+  }
+
+  // Main explicitly pairs live host launches with independently authorized
+  // orchestrators. Neither an inventory row nor a receipt grants authority.
+  localEffects(
+    ledger: LocalLedger,
+    bindings: readonly { launch: LocalRead["launch"]; token: string }[],
+  ): LocalEffects {
+    const lease = new AbortController();
+    const bound = new Map<
+      string,
+      (request: LocalRead, signal: AbortSignal) => Promise<LocalReply>
+    >();
+    // Pin main's principals without retaining bearer tokens. The authenticated
+    // reconnect inventory may include launches unknown to the prior lease.
+    const candidates = bindings.map(({ launch, token }) => ({
+      launch: { ...launch },
+      actor: this.authenticate(token),
+    }));
+    let started = false;
+    const bind = () => {
+      for (const { launch, actor } of candidates) {
+        this.assertActive(actor);
+        const grant = this.grants.get(actor.generation);
+        const orchestration = this.orchestration;
+        if (!grant || !orchestration?.authorizeBoard || grant.local)
+          throw new ControlError("unauthorized");
+        orchestration.authorizeBoard(actor);
+        const { operations, signal, release } = ledger.bind(launch, actor, this.operations);
+        const authority = new AbortController();
+        grant.local = authority;
+        const lifetime = AbortSignal.any([lease.signal, signal, authority.signal]);
+        lifetime.addEventListener(
+          "abort",
+          () => {
+            release();
+            delete grant.local;
+            operations.revoke(actor);
+          },
+          { once: true },
+        );
+        const { epoch, id, generation } = launch;
+        bound.set(generation, async (request, caller) => {
+          const cancellation = AbortSignal.any([lifetime, caller]);
+          const active = () => {
+            if (cancellation.aborted || request.launch.epoch !== epoch || request.launch.id !== id)
+              throw new ControlError("unauthorized");
+            this.assertActive(actor);
+            orchestration.authorizeBoard?.(actor);
+            return actor;
+          };
+          const scoped = operations.forRequest(cancellation, active);
+          return localReads(this, active, async (_, method, params) => {
+            active();
+            if (method === "operation_status") return localReceipt(scoped.lookup(actor, params));
+            try {
+              const result = await orchestration.call(
+                actor,
+                method,
+                params,
+                scoped,
+                active,
+                cancellation,
+              );
+              active();
+              return localReceipt(result);
+            } catch (error) {
+              await this.refused(actor, method, "refused", null);
+              throw error;
+            }
+          })(request);
+        });
+      }
+    };
+    return {
+      invoke: async (request, signal) =>
+        bound.get(request.launch.generation)?.(request, signal) ?? {
+          status: 503,
+          body: { error: "unavailable" },
+        },
+      reconcile: async (epoch, inventory) => {
+        if (started || lease.signal.aborted) throw new ControlError("unauthorized");
+        started = true;
+        try {
+          await ledger.reconcile(epoch, inventory);
+          lease.signal.throwIfAborted();
+          bind();
+        } catch (error) {
+          lease.abort();
+          throw error;
+        }
+      },
+      expire: (launch) => ledger.expire(launch),
+      disconnect: () => {
+        lease.abort();
+      },
+    };
   }
 
   authenticate(token: string): Principal {
@@ -366,6 +466,7 @@ export class ControlService {
     )
       throw new ControlError("forbidden");
     this.orchestration?.childEvents?.publish();
+    grant.local?.abort();
     grant.principal = Object.freeze({
       ...current,
       role,
@@ -604,6 +705,7 @@ export class ControlService {
   close(): void {
     this.closed = true;
     for (const grant of this.grants.values()) {
+      grant.local?.abort();
       clearTimeout(grant.timer);
       clearTimeout(grant.mcpTimer);
       if (grant.principal) this.connectionChanged(grant.principal.terminalId, undefined);

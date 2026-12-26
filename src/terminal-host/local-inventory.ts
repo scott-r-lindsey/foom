@@ -62,13 +62,13 @@ export function localInventoryServer(
           socket.write(
             JSON.stringify({
               major: detachedMajor,
-              minor: host.supportsReads ? 3 : 2,
+              minor: host.supportsReads ? 4 : 2,
               build,
               capabilities: [
                 "inventory",
                 "management",
                 "views",
-                ...(host.supportsReads ? ["invocation-reads"] : []),
+                ...(host.supportsReads ? ["invocation-reads", "invocation-effects"] : []),
                 ...(desktop ? ["shells", "batch"] : []),
               ],
             }) + "\n",
@@ -81,9 +81,10 @@ export function localInventoryServer(
             return;
           }
           const reads = request[0] === 3 && host.supportsReads === true;
-          if (lease && (request[0] === 2 || reads)) {
+          const effects = request[0] === 4 && host.supportsReads === true;
+          if (lease && (request[0] === 2 || reads || effects)) {
             try {
-              lease.open(socket, reads);
+              lease.open(socket, reads || effects, effects);
               desktop?.();
               clearTimeout(deadline);
             } catch {

@@ -367,6 +367,65 @@ describe.skipIf(process.platform === "win32")("detached management", () => {
     }
     expect(reader).not.toHaveBeenCalled();
   });
+  test("effect leases propagate cancellation and exact exit while keeping independent requests ordered", async () => {
+    vi.spyOn(host, "supportsReads", "get").mockReturnValue(true);
+    const connect = vi.spyOn(host, "connect");
+    const started = Promise.withResolvers<AbortSignal>();
+    const release = Promise.withResolvers<boolean>();
+    const second = Promise.withResolvers<boolean>();
+    const expire = vi.fn(() => Promise.resolve());
+    const disconnect = vi.fn();
+    const reconcile = vi.fn(() => Promise.resolve());
+    const client = await manageLocalSessions(enrollment(), host.epoch, new Set(), false, {
+      async invoke({ input }, signal) {
+        if (input["slow"]) {
+          started.resolve(signal);
+          await release.promise;
+          return { status: 503, body: { error: "unavailable" } };
+        }
+        second.resolve(true);
+        return { status: 404, body: { error: "not_found" } };
+      },
+      expire,
+      reconcile,
+      disconnect,
+    });
+    const policy = connect.mock.calls.at(-1)?.[0].policy;
+    if (!policy) throw new Error("Missing lease");
+    expect(reconcile).toHaveBeenCalledWith(host.epoch, []);
+    const launch = await client.create("parent", 80, 24);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const controller = new AbortController();
+    const rejected = expect(
+      policy({ launch, adapter: "control", input: { slow: true }, signal: controller.signal }),
+    ).rejects.toThrow();
+    const signal = await started.promise;
+    const later = policy({
+      launch,
+      adapter: "mcp",
+      input: {},
+      signal: new AbortController().signal,
+    });
+    await second.promise;
+    vi.advanceTimersByTime(10001);
+    expect(client.closed()).toBe(false);
+    expect(signal.aborted).toBe(false);
+    vi.useRealTimers();
+    const aborted = once(signal, "abort");
+    controller.abort();
+    await aborted;
+    await rejected;
+    expect(await later).toEqual({ status: 404, body: { error: "not_found" } });
+    release.resolve(true);
+    manager.exit("parent", 0);
+    await client.list();
+    expect(expire).toHaveBeenCalledWith(launch);
+    const peer = Array.from(peers).at(-1);
+    if (!peer) throw new Error("Missing peer");
+    peer.write('[0,"bad"]\n');
+    await once(peer, "close");
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
   async function readLease() {
     vi.spyOn(host, "supportsReads", "get").mockReturnValue(true);
     const connect = vi.spyOn(host, "connect");

@@ -368,3 +368,9 @@ can answer identity, manual and repository session queries while main is
 connected and has explicitly bound the launch. These queries leave child
 read markers unchanged. Requests to act on tiles are refused even with an
 orchestrator role. Reconnecting never runs a previous request.
+
+With the separate [effects fixture](../contracts/local-sessions.md#main-owned-effect-recovery-862-phase-b-slice-4),
+a freshly authorized orchestrator on the same live launch can check a lost
+reply by operation ID or key. A repeated request cannot duplicate a confirmed
+effect. Interrupted approvals require reconciliation. No desktop setting
+enables this fixture.

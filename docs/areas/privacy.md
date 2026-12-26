@@ -29,8 +29,10 @@ On profile load, `SettingsStore` drops legacy `inference` and `inferenceTimeoutM
 fields and atomically saves the migrated settings. It deletes the three fixed
 `inference-{anthropic,openai,google}.key` ciphertext files and strictly UUID-named
 temporary key files left by interrupted writes, without decrypting them. Unrelated files are preserved.
-Environment secrets (#215) are the only stored secrets; see
-[Launch environment](agent-launch.md#launch-environment-215).
+For environment secrets (#215) see
+[Launch environment](agent-launch.md#launch-environment-215). The opt-in
+local host also protects enrollment credentials and the
+[effects ledger key](../contracts/control-privacy.md) with safeStorage.
 Cleanup is idempotent and does not require OS encryption to be available; deletion
 errors fail startup instead of silently retaining secrets. Removed setup key/probe
 IPC channels have no handlers, and inference fields remain invalid in IPC patches.
