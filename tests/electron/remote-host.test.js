@@ -1164,6 +1164,8 @@ test("Forget removes an unavailable host session locally and recovers its live d
       (window) => window.webContents.getURL() === "app://bundle/index.html",
     );
     const pending = new Set();
+    const now = Date.now;
+    let offset = 0;
     const state = { held: false, armed: false, draining: false, drained: false };
     let workspace;
     let release;
@@ -1196,6 +1198,10 @@ test("Forget removes an unavailable host session locally and recovers its live d
         workspace.refresh();
       },
       supersede: () => workspace.refresh(),
+      expireBackoff: () => {
+        offset += 5 * 60_000 + 1;
+        Date.now = () => now() + offset;
+      },
       release: () => release(),
       drain: async () => {
         state.draining = true;
@@ -1203,6 +1209,7 @@ test("Forget removes an unavailable host session locally and recovers its live d
         state.drained = true;
       },
       restore: () => {
+        Date.now = now;
         Workspace.prototype.sidebarInventory = sidebar;
         Hosts.prototype.inventory = inventory;
         delete globalThis.forgetSidebar;
@@ -1250,27 +1257,37 @@ test("Forget removes an unavailable host session locally and recovers its live d
     .toBe(true);
   assert.equal(await restored.app.evaluate(() => globalThis.forgetSidebar.state.drained), false);
   const beforeRelease = await readFile(fixture.sshLog, "utf8");
-  await restored.app.evaluate(() => globalThis.forgetSidebar.release());
-  await settling;
-  await restored.page.evaluate(() => window.forgetSupersededSidebar);
-  assert.notEqual(await readFile(fixture.sshLog, "utf8"), beforeRelease);
-  const before = await readFile(fixture.sshLog, "utf8");
-  await dialog.getByRole("button", { name: "Forget", exact: true }).click();
-  await expect
-    .poll(async () =>
-      (await restored.page.evaluate(() => window.desktop.workspace())).terminals.some(
-        (row) => row.id === id,
-      ),
-    )
-    .toBe(false);
-  // Returning from the trusted dialog also focuses the board. Drain any
-  // inventory started by that native event before checking the SSH log.
-  await expect
-    .poll(() => restored.app.evaluate(() => globalThis.forgetSidebar.boardFocused()))
-    .toBe(true);
-  await restored.app.evaluate(() => globalThis.forgetSidebar.drain());
-  assert.equal(await readFile(fixture.sshLog, "utf8"), before);
-  await restored.app.evaluate(() => globalThis.forgetSidebar.restore());
+  try {
+    await restored.app.evaluate(() => {
+      // The newer offline read started a cooldown before this one could dispatch.
+      globalThis.forgetSidebar.expireBackoff();
+      globalThis.forgetSidebar.release();
+    });
+    await settling;
+    await restored.page.evaluate(() => window.forgetSupersededSidebar);
+    assert.notEqual(await readFile(fixture.sshLog, "utf8"), beforeRelease);
+    // Expire the held read's own failure too. A request caused by Forget must
+    // be able to reach fixture SSH and change the log.
+    await restored.app.evaluate(() => globalThis.forgetSidebar.expireBackoff());
+    const before = await readFile(fixture.sshLog, "utf8");
+    await dialog.getByRole("button", { name: "Forget", exact: true }).click();
+    await expect
+      .poll(async () =>
+        (await restored.page.evaluate(() => window.desktop.workspace())).terminals.some(
+          (row) => row.id === id,
+        ),
+      )
+      .toBe(false);
+    // Returning from the trusted dialog also focuses the board. Drain any
+    // inventory started by that native event before checking the SSH log.
+    await expect
+      .poll(() => restored.app.evaluate(() => globalThis.forgetSidebar.boardFocused()))
+      .toBe(true);
+    await restored.app.evaluate(() => globalThis.forgetSidebar.drain());
+    assert.equal(await readFile(fixture.sshLog, "utf8"), before);
+  } finally {
+    await restored.app.evaluate(() => globalThis.forgetSidebar.restore());
+  }
   const saved = JSON.parse(await readFile(path.join(profilePath, "sessions.json"), "utf8"));
   assert.ok(!JSON.stringify(saved).includes(id));
   await quitAndWait(restored.app, () => restored.app.evaluate(({ app }) => app.quit()));
