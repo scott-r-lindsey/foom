@@ -58,7 +58,12 @@ export async function runRestore(
   const rest = local.filter((entry) => entry.orchestrator === undefined);
   const remote = entries.filter((entry) => entry.remote);
   const paths = new Map<string, Promise<void>>();
-  for (const group of [parents, rest, remote]) {
+  for (const group of [
+    parents,
+    rest,
+    remote.filter((entry) => entry.orchestrator !== undefined),
+    remote.filter((entry) => entry.orchestrator === undefined),
+  ]) {
     let next = 0;
     await Promise.all(
       Array.from({ length: Math.min(3, group.length) }, async () => {

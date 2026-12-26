@@ -478,7 +478,7 @@ process.stdin.on('data', bytes => {
     await writeFile(`${scenario}.next`, JSON.stringify(value));
     await rename(`${scenario}.next`, scenario);
   };
-  if (initialScenario.failBootstrap) return { board, calls, repository, updateScenario };
+  if (initialScenario.failBootstrap) return { app, board, calls, repository, updateScenario };
   const heldCloneCount = async () =>
     (await readFile(calls, "utf8"))
       .trim()
@@ -571,7 +571,7 @@ test("Failed SSH bootstraps back off while a local worktree shell starts", {
   skip: process.platform === "win32",
   timeout: deadline(45000),
 }, async (context) => {
-  const { board, calls, repository, updateScenario } = await hostsFixture(context, false, {
+  const { app, board, calls, repository, updateScenario } = await hostsFixture(context, false, {
     failBootstrap: true,
     holdBootstrap: true,
   });
@@ -581,38 +581,52 @@ test("Failed SSH bootstraps back off while a local worktree shell starts", {
       .filter((line) => line.includes('"phase":"bootstrap"'))
       .map((line) => JSON.parse(line).host);
   await expect.poll(async () => new Set(await attempts()).size).toBe(3);
-  const shell = board.evaluate(
-    (repository) =>
-      window.desktop.startWorktree({ repository, branch: "fixture/local", run: "shell" }),
-    repository,
-  );
+  // Hold the main process clock while failures settle. Slow runners must not
+  // spend a retry interval between two otherwise consecutive sidebar reads.
+  await app.evaluate(() => {
+    const now = Date.now;
+    const time = now();
+    Date.now = () => time;
+    globalThis.restoreClock = () => {
+      Date.now = now;
+    };
+  });
   try {
-    await expect
-      .poll(() =>
-        board.evaluate(async () =>
-          (await window.desktop.workspace()).terminals.some(
-            (row) => row.kind === "shell" && !row.exited,
-          ),
-        ),
-      )
-      .toBe(true);
-  } finally {
-    await updateScenario({ failBootstrap: true });
-    await shell;
-  }
-  const refresh = () =>
-    board.evaluate(async () =>
-      (await window.desktop.sidebarInventory()).machines
-        .filter((machine) => machine.host !== null)
-        .map((machine) => machine.available),
+    const shell = board.evaluate(
+      (repository) =>
+        window.desktop.startWorktree({ repository, branch: "fixture/local", run: "shell" }),
+      repository,
     );
-  assert.deepEqual(await refresh(), [false, false, false]);
-  await refresh();
-  await refresh();
-  // Startup sessions, fleet and worktree discovery can overlap on each host.
-  const observed = await attempts();
-  for (const host of new Set(observed))
-    assert.ok(observed.filter((value) => value === host).length <= 3, JSON.stringify(observed));
+    try {
+      await expect
+        .poll(() =>
+          board.evaluate(async () =>
+            (await window.desktop.workspace()).terminals.some(
+              (row) => row.kind === "shell" && !row.exited,
+            ),
+          ),
+        )
+        .toBe(true);
+    } finally {
+      await updateScenario({ failBootstrap: true });
+      await shell;
+    }
+    const refresh = () =>
+      board.evaluate(async () =>
+        (await window.desktop.sidebarInventory()).machines
+          .filter((machine) => machine.host !== null)
+          .map((machine) => machine.available),
+      );
+    assert.deepEqual(await refresh(), [false, false, false]);
+    await refresh();
+    await refresh();
+    // Startup sessions, fleet and worktree discovery can overlap on each host.
+    const observed = await attempts();
+    for (const host of new Set(observed))
+      assert.ok(observed.filter((value) => value === host).length <= 3, JSON.stringify(observed));
+  } finally {
+    await app.evaluate(() => globalThis.restoreClock());
+  }
 });
 
 test("Hosts requires a human Test and Add click for a config agent suggestion", {

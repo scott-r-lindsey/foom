@@ -324,8 +324,12 @@ or stale observations are probed over management. After a failed probe or
 bootstrap, including version mismatch, background fleet, sidebar location and
 worktree reads share the host's failure status (#1612). They retry on demand
 after a randomized delay between half and all of a ten-second ceiling. Each
-consecutive failure doubles the ceiling up to five minutes. Success or removal
-resets the delay. Explicit checks, launch retries and forced reconciliation
+consecutive failure doubles the ceiling up to five minutes. A successful
+management request, including Create folder, Change folder or Refresh facts,
+resets the delay without granting agent readiness from a scoped check.
+Removing the registration or changing providers or enabled agents also resets
+it. Local validation, configuration changes, cancellation and repository or
+folder errors do not start a cooldown. Explicit checks, launch retries and forced reconciliation
 retain their immediate checks and SSH trust requirements. Missing/uncheckable agents
 are never inferred from the hub. A current non-ready observation refuses launch
 with `remote_agent_unavailable` before launch inspection/preparation or SSH launch

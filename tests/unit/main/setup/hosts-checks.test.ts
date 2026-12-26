@@ -170,7 +170,7 @@ test("repeated background fleet reads return current failures and bound warnings
   const log = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   let now = 0;
   vi.spyOn(Date, "now").mockImplementation(() => now);
-  for (const reason of ["unreachable", "unreachable", "timed-out", "unreachable"] as const) {
+  for (const reason of ["unreachable", "unreachable", "version-mismatch", "unreachable"] as const) {
     execute.mockResolvedValue({ ok: false, reason });
     const fleet = await hosts.fleet();
     expect(fleet.map(({ result }) => result)).toEqual([
@@ -183,7 +183,7 @@ test("repeated background fleet reads return current failures and bound warnings
   expect(execute).toHaveBeenCalledTimes(8);
   expect(log.mock.calls).toEqual([
     ["Host check failed: reason=unreachable step=connection"],
-    ["Host check failed: reason=timed-out step=connection"],
+    ["Host check failed: reason=version-mismatch step=connection"],
   ]);
 });
 
@@ -841,3 +841,51 @@ test("saved Settings views exclude unsolicited inventory failures", async () => 
     facts: { cores: 8 },
   });
 });
+
+test.each(["create-folder", "change-folder", "refresh"] as const)(
+  "successful %s releases the background cooldown",
+  async (action) => {
+    settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
+    execute.mockResolvedValueOnce({ ok: false, reason: "unreachable" });
+    expect((await hosts.fleet())[0]?.result.ok).toBe(false);
+    const codeFolder = action === "change-folder" ? "/remote/new" : facts.codeFolder;
+    execute.mockResolvedValue({ ok: true, facts: { ...facts, codeFolder } });
+    await hosts.action({
+      action,
+      host: "worker",
+      ...(action === "change-folder" ? { codeFolder } : {}),
+    });
+    expect((await hosts.fleet())[0]?.result.ok).toBe(true);
+    expect(execute.mock.lastCall?.[1]).toMatchObject({
+      operation: "inspect",
+      codeFolder,
+      readOnly: true,
+    });
+  },
+);
+
+test.each(["provider-invalid", "configuration-changed", "folder-missing", "cancelled"] as const)(
+  "does not suppress a fresh inspection after %s",
+  async (reason) => {
+    settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
+    execute.mockResolvedValueOnce({ ok: false, reason });
+    expect((await hosts.fleet())[0]?.result).toMatchObject({ ok: false, reason });
+    expect((await hosts.fleet())[0]?.result.ok).toBe(true);
+  },
+);
+test.each(["enabled", "revision"])(
+  "invalidates a failed SSH observation when %s changes",
+  async (change) => {
+    settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
+    execute.mockResolvedValueOnce({ ok: false, reason: "unreachable" });
+    await hosts.fleet();
+    if (change === "enabled")
+      settings = { ...settings, agents: { ...settings.agents, codex: false } };
+    else {
+      const [provider] = agentProviders();
+      if (!provider) throw new Error("Missing provider");
+      replaceConfigProviders([{ ...provider, id: "custom" }]);
+    }
+    expect((await hosts.fleet())[0]?.result.ok).toBe(true);
+  },
+);

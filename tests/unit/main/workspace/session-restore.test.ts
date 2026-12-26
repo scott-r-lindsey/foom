@@ -189,3 +189,24 @@ test("remote sessions cannot occupy the three restore slots ahead of local work"
   await restoring;
   expect(started).toEqual(["agent", "shell"]);
 });
+
+test("remote parents finish before remote children even in reversed save order", async () => {
+  const order: string[] = [];
+  await runRestore(
+    [
+      { ...row, remote: true, id: "child", parentId: "parent" },
+      {
+        ...row,
+        remote: true,
+        id: "parent",
+        worktree: "/other",
+        orchestrator: { identity: "identity", history: [] },
+      },
+    ],
+    async (entry) => {
+      if (entry.orchestrator) await new Promise<void>((resolve) => setImmediate(resolve));
+      order.push(entry.id);
+    },
+  );
+  expect(order).toEqual(["parent", "child"]);
+});

@@ -63,9 +63,14 @@ also survive exit/tombstone expiry, are validated on load and are never projecte
 to the renderer. They revalidate against the registered host/code folder and live
 Git identity before granting worktree ownership or relaunching. Credentials and terminal contents are never stored. Loading validates bounded records and rejects
 malformed IDs, paths, agents and duplicate terminal IDs. Unregistered repositories keep exited rows without launch authority. With restore enabled, eligible running records launch after all saved windows are shown, at most three at a time, with parents first and shared checkouts serialized. Local shells and agents can start while SSH discovery is pending (#1612).
-Only remote rows wait for daemon reconciliation. Within a restore batch,
-local parents and other local launches precede remote reattachments so SSH
-cannot take the three slots ahead of local launches. Interactive launches do
+Local parents reserve the full saved checkout budget immediately. Local
+checkout proofs and launches proceed before remote worktree checks. Remote
+checks run outside the launch slots after daemon reconciliation, and only a
+successful identity check grants checkout ownership. Remote parent links,
+including links to exited children, wait for reconciliation and pending proofs.
+If a daemon reports a saved exited child as live, recovery discards the old
+link and restores human access only. Within each local or remote batch,
+parents finish before children. Interactive launches do
 not use this restore queue. Local launches use the manual resume path and fresh credentials; remote sessions
 reattach existing daemon PTYs through [profile-scoped recovery](hosts.md#persistent-remote-sessions-757-pr-2); views attach only once the new host exists. Orchestrator re-grants additionally require the saved repository-root and parent-checkout identities to match their respective paths, supported per-launch MCP and provider restore capability (bundled Claude Code/Codex, or a valid v2 config provider declaring it); see [provider loading](providers.md#agent-provider-registry-and-manifest-approval-407) and [orchestration](../contracts/control-identity.md#identity-and-capability-model). Restoring a parent validates every owned checkout against the live Git inventory: it must still be a Foom-managed linked worktree in the parent's repository, with matching checkout identity; main, missing, foreign and replaced checkouts grant no ownership. Restored children, including already exited children, recover owned worktrees as used; legacy records without an ownership list use the child path and the host's current branch and identity. Unused owned worktrees remain launchable after restart, within the four-worktree unused budget; used worktrees cannot be launched into again. In-flight launches are saved as used to prevent reuse after an ambiguous shutdown. Restored running children still count against the configured child limit. Shutdown freezes the running records before terminating PTYs, so shutdown exits cannot overwrite the saved state.
 

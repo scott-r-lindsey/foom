@@ -644,19 +644,39 @@ export class Hosts {
   /** Only the current observation can suppress background reads. No retry timers. */
   private readonly failures = new Map<
     string,
-    { result: HostResult; at: number; delay: number; ceiling: number }
+    {
+      result: HostResult;
+      at: number;
+      delay: number;
+      ceiling: number;
+      revision: number;
+      enabled: string;
+    }
   >();
 
   private backgroundFailure(host: string) {
     const failure = this.failures.get(host);
-    if (!failure || failure.result !== this.results.get(host)) return;
+    if (!failure) return;
+    if (
+      failure.result !== this.results.get(host) ||
+      failure.revision !== providerRevision() ||
+      failure.enabled !== JSON.stringify(this.store.get().agents)
+    ) {
+      this.failures.delete(host);
+      this.sidebarLocations = undefined;
+      return;
+    }
     const elapsed = Date.now() - failure.at;
     if (elapsed >= 0 && elapsed < failure.delay) return failure.result;
   }
 
   private recordInventory(host: string, result: HostResult): void {
     const previous = this.failures.get(host);
-    if (result.ok) {
+    if (
+      result.ok ||
+      !connectionFailure(result) ||
+      ["provider-invalid", "configuration-changed", "cancelled"].includes(result.reason)
+    ) {
       if (previous) this.sidebarLocations = undefined;
       this.failures.delete(host);
     } else {
@@ -666,6 +686,8 @@ export class Hosts {
         at: Date.now(),
         ceiling,
         delay: (ceiling * (1 + Math.random())) / 2,
+        revision: providerRevision(),
+        enabled: JSON.stringify(this.store.get().agents),
       });
     }
     this.results.set(host, result);
@@ -2426,6 +2448,7 @@ export class Hosts {
     } = {},
   ): Promise<HostResult> {
     const currentObservation = options.currentObservation ?? (() => true);
+    const failure = this.failures.get(host);
     const failed = (
       reason: HostFailure,
       step: "providers" | "connection" | "reply" | "configuration" | "cancellation",
@@ -2506,6 +2529,12 @@ export class Hosts {
       if (changed()) {
         if (request.operation === "inspect" && attempt === 0) continue;
         return failed("configuration-changed", "configuration");
+      }
+      // A successful scoped repair permits a fresh full inspection. It does
+      // not itself supply agent readiness or supersede a newer failure.
+      if (failure && this.failures.get(host) === failure) {
+        this.failures.delete(host);
+        this.sidebarLocations = undefined;
       }
       if (request.operation === "inspect" && !request.target && currentObservation())
         this.observed.set(host, { at: Date.now(), revision, enabled });
