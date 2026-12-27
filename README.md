@@ -4,8 +4,8 @@ Foom is a desktop workspace for running coding agents in Git worktrees.
 
 ## Download
 
-Check [Releases](https://github.com/scott-r-lindsey/foom/releases) for stable builds.
-The first stable release (v0.1.0) is planned for two platforms.
+Get the [latest stable release](https://github.com/scott-r-lindsey/foom/releases/latest).
+Stable builds support two platforms.
 
 - **macOS on Apple silicon (arm64)** — Open the signed, notarized DMG and drag
   Foom to Applications. Intel Macs are unsupported.
