@@ -434,21 +434,13 @@ export function workspaceOrchestrationHost(caps: OrchestrationHostContext): Orch
     },
     defaultAgent: () => caps.defaultAgent,
     bypassDefaults: (agent) => hasBypassArgument(agent, caps.defaultArguments[agent] ?? []),
-    restoreWorktree: async (repository, path, expectedHost) => {
+    restoreWorktree: async (repository, path) => {
       const saved = remoteTree(path);
-      if (expectedHost) {
-        hosts().registered(expectedHost);
-        if (saved && saved.host !== expectedHost) return undefined;
-      }
       if (saved) {
         if (saved.localRepository !== repository) return undefined;
         const current = await inspect(repository, saved);
         return { branch: current.branch, identity: saved.identity };
       }
-      // Session discovery does not list unused worktrees. An opaque SSH path
-      // cannot be disproved (or verified) by the local Git inventory.
-      if (path.startsWith("/foom-remote/"))
-        return caps.deps.hosts && caps.deps.hosts.sessionHosts?.().length !== 0 ? null : undefined;
       if (path === repository) return undefined;
       const tree = (await caps.deps.worktrees.listWorktrees(repository)).find(
         (item) => item.path === path,

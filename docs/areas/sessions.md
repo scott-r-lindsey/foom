@@ -67,14 +67,7 @@ Local parents reserve the full saved checkout budget immediately. Local
 checkout proofs and launches proceed before remote worktree checks. Remote
 checks run outside the launch slots after each host’s daemon reconciliation.
 A checkout with no known host waits for discovery to finish before main
-looks up its placement again. Daemon discovery lists sessions, so an unused
-remote checkout may still lack a locator. Main keeps its identity private and
-charges the unused slot through one more startup. If verification is still
-unavailable then, main drops the claim and releases the slot. A refusal or
-identity mismatch drops it immediately. Main saves the known host alias to
-reject claims after host removal. Removing a host also discards unresolved
-legacy claims that cannot be attributed to a remaining host.
-Each host reattaches one session at a time.
+looks up its placement again. Each host reattaches one session at a time.
 The scheduler gives the next free slot to the least recently served eligible
 host and reserves one of the three slots while a local row is held manually.
 A stalled host does not hold up another host’s proofs or reattachment (#1616).
