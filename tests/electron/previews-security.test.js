@@ -104,6 +104,9 @@ test("preview host isolates hostile pages, blocks network and navigation, scales
     }
   }
   assert.equal(connections, 0);
+  // The blocked navigation can detach the view while the board still shows
+  // the scrim. Dismissing the dialog doesn't wait for the board to uncover it.
+  await expect.poll(async () => (await previewViewState(app, id)).attached).toBe(true);
   assert.deepEqual((await previewViewState(app, id)).bounds, {
     x: 400,
     y: 100,
