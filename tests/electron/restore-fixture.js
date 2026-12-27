@@ -32,13 +32,21 @@ function install(
   if (holdDiscovery) {
     const { Hosts } = load("./build/main/setup/hosts.js");
     const sessions = Hosts.prototype.sessions;
+    const sessionHosts = Hosts.prototype.sessionHosts;
+    // Include a stalled host even in the local-only quit fixture. It never dials SSH.
+    const stalled = "fixture-stalled";
+    Hosts.prototype.sessionHosts = function () {
+      const hosts = sessionHosts.call(this);
+      return holdDiscovery === "stalled" || !hosts.length ? [stalled, ...hosts] : hosts;
+    };
     const gate =
       ready ??
       new Promise((resolve) => {
         state.release = resolve;
       });
-    Hosts.prototype.sessions = async function () {
-      const rows = await sessions.call(this);
+    Hosts.prototype.sessions = async function (host) {
+      if (host !== stalled && holdDiscovery === "stalled") return sessions.call(this, host);
+      const rows = host === stalled ? [] : await sessions.call(this, host);
       state.captured = rows.map(({ session }) => session.id).sort();
       state.discoveryWaiting = true;
       await gate;

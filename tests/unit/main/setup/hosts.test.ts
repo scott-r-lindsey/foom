@@ -4568,7 +4568,9 @@ test.each(retryCases)(
     settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
     for (const source of ["fleet", "locations", "worktrees"]) {
       const service = new Hosts(store, () => repositories, "0.1.0", run, "f".repeat(32));
-      const backoff = scope === "host" || (scope === "inventory" && source !== "locations");
+      const listingOnly = source === "worktrees" && reason === "checkout-refused";
+      const backoff =
+        scope === "host" || (scope === "inventory" && source !== "locations" && !listingOnly);
       run
         .mockClear()
         .mockResolvedValue({ ok: true, facts })
@@ -4584,7 +4586,7 @@ test.each(retryCases)(
         await service.worktrees("/local/repo");
         await service.locationsForSidebar();
         // A second sidebar read can reuse its own cached location.
-        const uncachedReads = source === "locations" ? 3 : 4;
+        const uncachedReads = source === "locations" || listingOnly ? 3 : 4;
         expect(run, source).toHaveBeenCalledTimes(backoff ? 1 : uncachedReads);
       } finally {
         service.dispose();
@@ -4603,3 +4605,59 @@ test("a missing local Git origin does not suppress SSH inventory", async () => {
   expect(run).not.toHaveBeenCalled();
   expect((await hosts.fleet())[0]?.result.ok).toBe(true);
 });
+
+test("scoped daemon discovery distinguishes failed inventory from an empty host", async () => {
+  settings.registeredHosts = ["offline", "empty"].map((host) => ({
+    host,
+    codeFolder: facts.codeFolder,
+  }));
+  hosts = new Hosts(store, () => repositories, "0.1.0", run, "a".repeat(32));
+  expect(hosts.sessionHosts()).toEqual(["offline", "empty"]);
+  mock.inventory
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ type: "inventory-result", own: [], foreign: [] });
+  await expect(hosts.sessions("offline")).rejects.toThrow("offline");
+  expect(await hosts.sessions("empty")).toEqual([]);
+});
+
+test.each(["inspect", "list-worktrees"] as const)(
+  "keeps the %s retry ceiling across other successful reads",
+  async (operation) => {
+    settings.registeredHosts = [{ host: "worker", codeFolder: facts.codeFolder }];
+    const service = new Hosts(store, () => repositories, "0.1.0", run, "f".repeat(32));
+    const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      run.mockImplementation((_host, request) =>
+        Promise.resolve(
+          request.operation === operation
+            ? { ok: false, reason: operation === "inspect" ? "unreachable" : "checkout-refused" }
+            : { ok: true, facts, inventory: { own: [], other: 0 } },
+        ),
+      );
+      const read = async () => {
+        await service.worktrees("/local/repo");
+        expect((await service.inventory("worker", operation === "list-worktrees")).ok).toBe(
+          operation !== "inspect",
+        );
+      };
+      const attempts = () =>
+        run.mock.calls.filter(([, request]) => request.operation === operation).length;
+      if (operation === "inspect") await service.inventory("worker");
+      else await read();
+      now.mockReturnValue(6000);
+      await read();
+      expect(attempts()).toBe(2);
+      now.mockReturnValue(15999);
+      await read();
+      expect(attempts()).toBe(2);
+      now.mockReturnValue(16000);
+      await read();
+      expect(attempts()).toBe(3);
+    } finally {
+      now.mockRestore();
+      random.mockRestore();
+      service.dispose();
+    }
+  },
+);

@@ -3,6 +3,7 @@ import { SessionOwner } from "../../../../src/main/workspace/session-owner";
 import type { SessionOwnerDependencies } from "../../../../src/main/workspace/session-owner";
 import type { StoredSession } from "../../../../src/main/session-records";
 import type { WorkspaceTerminal } from "../../../../src/shared/workspace";
+import { LaunchFailure } from "../../../../src/shared/launch-failure";
 import { Handoffs } from "../../../../src/main/control/handoffs";
 import { homeDirectory } from "../../../../src/main/workspace/home-shell";
 
@@ -1329,4 +1330,185 @@ it("starts local shell and agent while the parent's remote worktree identity che
   }
   expect(h.orchestration.ownedWorktrees("restored")).toContainEqual(tree);
   expect(h.orchestration.view("child")).toMatchObject({ role: "child", parentId: "restored" });
+});
+
+it.each(["discovery", "proof", "reattach"] as const)(
+  "reattaches healthy siblings while another host stalls during %s",
+  async (stage) => {
+    const { harness } = await import("../control/orchestration-helpers");
+    const h = harness();
+    const hosts = ["slow", "healthy"];
+    const children = ["slow", "healthy", "second"].map((id) =>
+      row(id, {
+        parentId: "restored",
+        remote: true,
+        placement: { kind: "remote", host: id === "slow" ? id : "healthy" },
+        worktree: `/foom-remote/${id}`,
+      }),
+    );
+    const worktrees = children.map(({ worktree: path }) => ({
+      path,
+      identity: path,
+      state: "used" as const,
+    }));
+    const f = fixture([
+      parent({
+        id: "restored",
+        orchestrator: { identity: "identity", history: [], worktrees },
+        worktree: "/repo",
+      }),
+      ...children,
+    ]);
+    const gate = Promise.withResolvers<undefined>();
+    f.deps.orchestration = h.orchestration;
+    f.deps.sessionHosts = () => hosts;
+    f.deps.discover = async (host) => {
+      if (host === "slow" && stage === "discovery") await gate.promise;
+      return [];
+    };
+    h.host.restoreWorktree.mockImplementation(async (_repository, path) => {
+      if (path === "/foom-remote/slow" && stage === "proof") await gate.promise;
+      return { identity: path, branch: "topic" };
+    });
+    const launch = vi.mocked(f.deps.launch).getMockImplementation();
+    vi.mocked(f.deps.launch).mockImplementation(async (...args) => {
+      if (args[0].id === "slow" && stage === "reattach") await gate.promise;
+      return launch?.(...args);
+    });
+    await f.owner.restore();
+    const work = f.owner.restartSaved();
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(f.rows.get("second")?.dormant).toBe(false);
+      expect(h.orchestration.view("healthy")).toMatchObject({ parentId: "restored" });
+      expect(f.rows.get("slow")?.dormant).toBe(true);
+      if (stage !== "reattach") {
+        expect(h.orchestration.view("slow")).toBeUndefined();
+        expect(h.orchestration.ownedWorktrees("restored")).not.toContainEqual(worktrees[0]);
+      }
+    } finally {
+      gate.resolve(undefined);
+      await work;
+    }
+    expect(h.orchestration.view("slow")).toMatchObject({ parentId: "restored" });
+  },
+);
+
+it.each([true, false])(
+  "keeps a saved exited child private when discovery fails (recovers=%s)",
+  async (recovers) => {
+    const child = row("child", {
+      running: false,
+      parentId: "parent",
+      remote: true,
+      placement: { kind: "remote", host: "worker" },
+    });
+    const live = { ...child, running: true, recovered: true as const };
+    delete live.parentId;
+    const f = fixture([parent(), child]);
+    f.deps.sessionHosts = () => ["worker"];
+    const discover = vi
+      .fn<NonNullable<SessionOwnerDependencies["discover"]>>()
+      .mockRejectedValue(new Error("offline"));
+    if (recovers)
+      discover.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([live]);
+    f.deps.discover = discover;
+    await f.owner.restore();
+    await f.owner.restartSaved();
+    expect(discover).toHaveBeenCalledTimes(2);
+    expect(f.orchestration.restoreChild).not.toHaveBeenCalled();
+    expect(f.rows.get("child")?.dormant).toBe(!recovers);
+    await f.owner.save();
+    expect(f.store.save.mock.lastCall?.[0][1]?.parentId).toBe(recovers ? undefined : "parent");
+  },
+);
+
+it.each([true, false])(
+  "continues pending remote proofs across a verified same-tile re-grant (matches=%s)",
+  async (matches) => {
+    const { harness } = await import("../control/orchestration-helpers");
+    const h = harness();
+    const tree = { path: "/foom-remote/child", identity: "original", state: "used" as const };
+    const unavailable = { ...tree, path: "/foom-remote/offline", state: "unused" as const };
+    const child = row("child", {
+      parentId: "restored",
+      remote: true,
+      placement: { kind: "remote", host: "worker" },
+      worktree: tree.path,
+    });
+    const f = fixture([
+      parent({
+        id: "restored",
+        worktree: "/repo",
+        orchestrator: { identity: "identity", history: [], worktrees: [unavailable, tree] },
+      }),
+      child,
+    ]);
+    f.deps.orchestration = h.orchestration;
+    const gate = Promise.withResolvers<undefined>();
+    h.host.restoreWorktree.mockRejectedValueOnce(new LaunchFailure("remote_host_unreachable"));
+    h.host.restoreWorktree.mockImplementation(async () => {
+      await gate.promise;
+      return { branch: "topic", identity: matches ? tree.identity : "different" };
+    });
+    await f.owner.restore();
+    const work = f.owner.restartSaved();
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(h.host.restoreWorktree).toHaveBeenCalledTimes(2);
+      h.orchestration.exited("restored");
+      // A disk-restored role needs a disclosed human re-grant before Resume.
+      const identity = { repository: "identity", worktree: "identity" };
+      const slot = h.orchestration.reserve("/repo", "restored", true, identity);
+      if ("existing" in slot) throw new Error("expected re-grant");
+      slot.bind("restored");
+      h.orchestration.exited("restored");
+      const guard = h.orchestration.resumeGuard("restored", "/repo");
+      if (!guard) throw new Error("expected a consented resume");
+      guard();
+      const resume = h.orchestration.reserve("/repo", undefined, true, identity);
+      if ("existing" in resume) throw new Error("expected resume");
+      resume.bind("restored");
+      expect(h.orchestration.savedWorktrees("restored")).toEqual([tree, unavailable]);
+      expect(h.orchestration.ownedWorktrees("restored")).toEqual([]);
+      const result = await h.orchestration.restoreChild("restored", child);
+      expect(typeof result !== "boolean" && result.parentStillActive()).toBe(true);
+      expect(h.orchestration.view("child")).toBeUndefined();
+      await f.owner.save();
+      expect(f.store.save.mock.lastCall?.[0][1]?.parentId).toBe("restored");
+    } finally {
+      gate.resolve(undefined);
+      await work;
+    }
+    expect(h.orchestration.savedWorktrees("restored")).toContainEqual(unavailable);
+    expect(h.orchestration.ownedWorktrees("restored")).toEqual(matches ? [tree] : []);
+    expect(h.orchestration.view("child")?.role).toBe(matches ? "child" : undefined);
+  },
+);
+
+it("does not serialize home shells on separate hosts sharing the home placeholder", async () => {
+  const f = fixture(
+    ["slow", "healthy"].map((host) =>
+      row(host, {
+        agent: "shell",
+        kind: "shell",
+        home: true,
+        worktree: homeDirectory,
+        repository: homeDirectory,
+        remote: true,
+        placement: { kind: "remote", host },
+      }),
+    ),
+  );
+  const gate = Promise.withResolvers<string>();
+  vi.mocked(f.deps.launch).mockImplementationOnce(() => gate.promise);
+  await f.owner.restore();
+  const work = f.owner.restartSaved();
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(f.rows.get("healthy")?.exited).toBe(false);
+  } finally {
+    gate.resolve("slow");
+    await work;
+  }
 });

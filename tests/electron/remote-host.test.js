@@ -885,6 +885,7 @@ test("remote shell fixture restores profile sessions and palettes after hub rest
   fixture.phase("recovery preparation");
   const restarted = await launchApp(context, {
     fixture: "restored",
+    restoreFixture: { holdDiscovery: "stalled" },
     home: hubHome,
     env: { PATH: bin, SSH_AUTH_SOCK: "" },
     args: [`--user-data-dir=${profilePath}`, "--remote-shell-spike=fixture-cloud"],
@@ -908,6 +909,10 @@ test("remote shell fixture restores profile sessions and palettes after hub rest
         .sort(),
     )
     .toEqual([id, "lost-profile-write"].sort());
+  // Both PTYs are attached while the other host is still discovering sessions.
+  assert.equal(await restarted.evaluate(() => globalThis.restoreFixture.discoveryWaiting), true);
+  assert.equal(await restarted.evaluate(() => globalThis.restoreFixture.completed), false);
+  await restarted.evaluate(() => globalThis.restoreFixture.release());
   await expect(
     restored
       .locator(".terminal-tile")

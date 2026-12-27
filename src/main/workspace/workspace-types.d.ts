@@ -257,6 +257,7 @@ export interface WorkspaceDependencies {
         Hosts,
         | "onRemoved"
         | "sessions"
+        | "sessionHosts"
         | "placement"
         | "rememberPlacement"
         | "worktrees"

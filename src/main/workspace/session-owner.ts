@@ -11,7 +11,9 @@ import { ApplicationError } from "../../shared/application-errors";
 export interface SessionOwnerDependencies {
   registeredHost?: (host: string) => boolean;
   removeRow?: (id: string) => void;
-  discover?: () => Promise<readonly StoredSession[]>;
+  sessionHosts?: () => readonly string[] | undefined;
+  checkoutHost?: (path: string) => string | undefined;
+  discover?: (host?: string) => Promise<readonly StoredSession[]>;
   rememberRemote?: (entry: StoredSession) => void;
   store?: Pick<SessionStore, "load" | "save" | "flush">;
   configRoot?: string;
@@ -73,10 +75,12 @@ export class SessionOwner {
   >();
   private readonly unrestoredRoles = new Set<string>();
   private restoreWork: Promise<void> | undefined;
-  private readonly remoteProofs: (() => Promise<void>)[] = [];
-  private verifyingRemote: Promise<void> | undefined;
+  private readonly remoteProofs = new Map<string, (() => Promise<void>)[]>();
+  private readonly verifyingRemote = new Map<string, Promise<void>>();
+  private readonly activeRemote = new Map<string, Promise<void>>();
   private activeRestore: Promise<void> | undefined;
-  private discovery: Promise<readonly StoredSession[]> | undefined;
+  private readonly discovery = new Map<string, Promise<readonly StoredSession[] | undefined>>();
+  private readonly unavailable = new Set<string>();
   private quitAttempt = 0;
   private quitPause: { promise: Promise<void>; resolve: () => void } | undefined;
   private quitting = false;
@@ -98,7 +102,7 @@ export class SessionOwner {
 
   /** Accepted manual actions take precedence over saved rows and in-flight discovery. */
   claim(id: string): void {
-    if (this.discovery) this.claimedDuringDiscovery.add(id);
+    if (this.discovery.size) this.claimedDuringDiscovery.add(id);
     this.restoring.delete(id);
     this.saved.delete(id);
     this.restoreQueue.delete(id);
@@ -172,7 +176,12 @@ export class SessionOwner {
 
   async restore(shells?: ReadonlyMap<string, string | number> | null): Promise<void> {
     // Network discovery must not delay creating the board windows.
-    this.discovery = this.deps.discover?.().catch(() => []);
+    if (this.deps.discover)
+      for (const host of this.deps.sessionHosts?.() ?? [""])
+        this.discovery.set(
+          host,
+          this.deps.discover(host || undefined).catch(() => undefined),
+        );
     const loaded = (await this.deps.store?.load()) ?? [];
     const retained = this.retained(loaded);
     // Repair stale profiles before importing rows or granting saved authority.
@@ -504,19 +513,38 @@ export class SessionOwner {
     this.enqueueRestarts();
     // Saved local rows already have their launch inputs. Hold only remote rows
     // for daemon reconciliation, keeping their parent links in the queue.
-    if (this.discovery) this.continueRestore();
-    this.restoreWork = this.discovery
-      ? this.discovery.then((entries) => this.finishDiscovery(entries))
-      : this.finishDiscovery([]);
+    if (this.discovery.size) this.continueRestore();
+    this.restoreWork = this.discovery.size
+      ? Promise.all(
+          [...this.discovery].map(([host, read]) => this.finishDiscovery(host, read)),
+        ).then(() => {})
+      : this.drainRestore();
     return this.restoreWork;
   }
 
-  private async finishDiscovery(entries: readonly StoredSession[]): Promise<void> {
+  private async finishDiscovery(
+    host: string,
+    read: Promise<readonly StoredSession[] | undefined>,
+  ): Promise<void> {
+    let entries = await read;
     if (this.quitPause) await this.waitForQuit();
     if (this.deps.closed()) return;
-    const imported = this.importEntries(entries, true);
-    this.discovery = undefined;
-    this.claimedDuringDiscovery.clear();
+    // A failed inventory says nothing about a saved exited child. Reconcile
+    // once more before linking it, or keep its provenance private for restart.
+    if (
+      !entries &&
+      [...this.saved.values()].some(
+        (entry) => entry.parentId && !entry.running && this.hostOf(entry) === host,
+      )
+    ) {
+      entries = await this.deps.discover?.(host || undefined).catch(() => undefined);
+      if (this.quitPause) await this.waitForQuit();
+      if (this.deps.closed()) return;
+      if (!entries) this.unavailable.add(host);
+    }
+    const imported = this.importEntries(entries ?? [], true);
+    this.discovery.delete(host);
+    if (!this.discovery.size) this.claimedDuringDiscovery.clear();
     this.enqueueRestarts(imported);
     this.deps.onChange?.();
     return this.drainRestore();
@@ -540,6 +568,59 @@ export class SessionOwner {
     void this.drainRestore().catch(() => {
       console.error("Unable to continue saved session restore");
     });
+  }
+
+  private hostOf(entry: StoredSession): string {
+    return entry.placement?.kind === "remote" ? entry.placement.host : "";
+  }
+
+  private pendingRemote(entry: StoredSession): boolean {
+    const host = this.hostOf(entry);
+    return (
+      !!entry.remote &&
+      (this.discovery.has("") || this.discovery.has(host) || this.remoteProofs.has(host))
+    );
+  }
+
+  private async restoreRemote(eligible: StoredSession[]): Promise<void> {
+    // Proofs consume no launch slots. Serialize each host independently.
+    for (const [host, checks] of this.remoteProofs) {
+      if (this.discovery.has("") || this.discovery.has(host) || this.verifyingRemote.has(host))
+        continue;
+      const work = (async () => {
+        for (const verify of checks) {
+          if (this.quitPause) await this.waitForQuit();
+          if (this.deps.closed()) return;
+          await verify();
+        }
+      })()
+        .finally(() => {
+          this.remoteProofs.delete(host);
+          this.verifyingRemote.delete(host);
+        })
+        .then(() => this.drainRestore());
+      this.verifyingRemote.set(host, work);
+    }
+    // Refill each free slot as soon as its host finishes. A stalled reattach
+    // cannot occupy multiple slots or delay the next healthy host.
+    for (const entry of eligible.sort(
+      (a, b) => Number(!!b.orchestrator) - Number(!!a.orchestrator),
+    )) {
+      if (this.activeRemote.size >= 3) break;
+      const host = this.hostOf(entry);
+      if (this.activeRemote.has(host)) continue;
+      this.restoreQueue.delete(entry.id);
+      this.deps.busy(entry.id, true);
+      const work = runRestore([entry], (row) => this.restorePlannedEntry(row))
+        .finally(() => {
+          this.activeRemote.delete(host);
+        })
+        .then(() => this.drainRestore());
+      this.activeRemote.set(host, work);
+    }
+    if (!this.activeRemote.size && !this.restoreQueue.size && !this.deferredLinks.size)
+      this.restoredParents.clear();
+    await Promise.all([...this.verifyingRemote.values(), ...this.activeRemote.values()]);
   }
 
   /** Only runnable work enters the scheduler. Dialog lifetimes stay outside the quit barrier. */
@@ -567,7 +648,7 @@ export class SessionOwner {
     );
     const eligible = queued.filter(
       (entry) =>
-        !(entry.remote && (this.discovery || this.remoteProofs.length)) &&
+        !this.pendingRemote(entry) &&
         !held.has(entry.id) &&
         !(
           entry.parentId &&
@@ -576,24 +657,9 @@ export class SessionOwner {
         ),
     );
     // Local parents may queue proofs that remote children must wait for.
-    const local = eligible.filter((entry) => !entry.remote);
-    const plan = local.length ? local : eligible;
-    if (!plan.length && !this.discovery && this.remoteProofs.length) {
-      // Keep remote links and reattachments pending until the original grant's
-      // saved checkout identities have been checked. Never occupy a launch slot.
-      if (this.verifyingRemote) return this.verifyingRemote;
-      const checks = this.remoteProofs.slice(0, 3);
-      this.verifyingRemote = Promise.all(checks.map((verify) => verify())).then(() => {
-        this.remoteProofs.splice(0, checks.length);
-        this.verifyingRemote = undefined;
-        return this.drainRestore();
-      });
-      return this.verifyingRemote;
-    }
-    if (!plan.length) {
-      if (!this.restoreQueue.size && !this.deferredLinks.size) this.restoredParents.clear();
-      return;
-    }
+    const plan = eligible.filter((entry) => !entry.remote);
+    if (!plan.length) return this.restoreRemote(eligible);
+    if (this.activeRemote.size) return;
     for (const entry of plan) {
       this.restoreQueue.delete(entry.id);
       this.deps.busy(entry.id, true);
@@ -610,7 +676,8 @@ export class SessionOwner {
   private checkDeferredLinks(): void {
     for (const [id, link] of this.deferredLinks) {
       if (
-        (link.entry.remote && (this.discovery || this.remoteProofs.length)) ||
+        this.pendingRemote(link.entry) ||
+        (link.entry.remote && this.unavailable.has(this.hostOf(link.entry))) ||
         this.restoring.has(id) ||
         this.manualLaunches.has(id) ||
         this.checkingDeferredLinks.has(id)
@@ -762,14 +829,21 @@ export class SessionOwner {
         if (this.isQuitting) await this.waitForQuit();
         if (this.deps.closed()) return;
         slot.bind(id);
-        this.restoredParents.set(id, slot.isCurrent);
+        const parentCurrent = () => slot.isCurrent(true);
+        this.restoredParents.set(id, parentCurrent);
         this.deps.orchestration.restoreHistory(id, entry.orchestrator?.history ?? []);
         await this.deps.orchestration.restoreWorktrees(
           id,
           entry.orchestrator?.worktrees ?? [],
           entry.orchestrator?.uncertain ?? 0,
-          (verify) => {
-            this.remoteProofs.push(verify);
+          (path, verify) => {
+            const child = [...this.saved.values()].find(
+              (row) => row.remote && row.worktree === path,
+            );
+            const host = this.deps.checkoutHost?.(path) ?? (child ? this.hostOf(child) : "");
+            const checks = this.remoteProofs.get(host) ?? [];
+            checks.push(verify);
+            this.remoteProofs.set(host, checks);
           },
         );
         if (this.isQuitting) await this.waitForQuit();
@@ -789,7 +863,6 @@ export class SessionOwner {
             const identity =
               entry.orchestrator?.worktrees?.find((tree) => tree.path === child.worktree)
                 ?.identity ?? currentIdentity();
-            const parentCurrent = slot.isCurrent;
             this.deferredLinks.set(child.id, {
               entry: child,
               parentId: id,

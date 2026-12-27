@@ -127,6 +127,16 @@ function connectionChecks(
   };
 }
 
+function retryDelay(previous?: { ceiling: number }) {
+  const ceiling = Math.min(300_000, (previous?.ceiling ?? 5000) * 2);
+  return { at: Date.now(), ceiling, delay: (ceiling * (1 + Math.random())) / 2 };
+}
+
+function coolingDown(failure: { at: number; delay: number }) {
+  const elapsed = Date.now() - failure.at;
+  return elapsed >= 0 && elapsed < failure.delay;
+}
+
 /** A healthy connection can still require SSH to rediscover a persistent failure.
  * Only hub validation, cancellation and local Git origin lookup avoid that work. */
 function needsBackoff(reason: HostFailure): boolean {
@@ -449,7 +459,9 @@ export class Hosts {
     string,
     { token: symbol; work: Promise<readonly RemoteWorktree[]> }
   >();
+  private readonly listingFailures = new Map<string, ReturnType<typeof retryDelay>>();
   private invalidateWorktrees(host: string): void {
+    this.listingFailures.delete(host);
     this.worktreeInventories.delete(host);
     this.worktreeReads.delete(host);
   }
@@ -459,6 +471,8 @@ export class Hosts {
     connection?: RemoteCheckConnection,
   ): Promise<readonly RemoteWorktree[]> {
     if (!fresh && this.backgroundFailure(host)) return [];
+    const listing = this.listingFailures.get(host);
+    if (!fresh && listing && coolingDown(listing)) return [];
     const cached = this.worktreeInventories.get(host);
     const registration = this.registered(host);
     if (
@@ -489,6 +503,11 @@ export class Hosts {
       // Its callers join the current observation; its reply cannot refill the cache.
       if (this.worktreeReads.get(host)?.token !== token) return this.readWorktrees(host);
       this.registered(host, registration.codeFolder);
+      if (!result.ok && result.reason === "checkout-refused" && !connectionFailure(result)) {
+        this.listingFailures.set(host, retryDelay(listing));
+        return [];
+      }
+      if (result.ok) this.listingFailures.delete(host);
       if (
         !fresh &&
         !result.ok &&
@@ -557,7 +576,13 @@ export class Hosts {
     return entries.flat();
   }
   private readonly sessionInventories = new HostObservations<string, RemoteInventoryResult>();
-  async sessions(): Promise<readonly { host: string; session: RemoteSessionInfo }[]> {
+  sessionHosts(): string[] {
+    return (this.store.get().registeredHosts ?? []).map(({ host }) => host);
+  }
+  async sessions(host?: string): Promise<readonly { host: string; session: RemoteSessionInfo }[]> {
+    // A scoped discovery must distinguish an unreachable daemon from an empty one.
+    if (host !== undefined)
+      return (await this.readSessions(host)).own.map((session) => ({ host, session }));
     const rows: { host: string; session: RemoteSessionInfo }[] = [];
     for (const registration of this.store.get().registeredHosts ?? []) {
       try {
@@ -679,8 +704,7 @@ export class Hosts {
       this.sidebarLocations = undefined;
       return;
     }
-    const elapsed = Date.now() - failure.at;
-    if (elapsed >= 0 && elapsed < failure.delay) return failure.result;
+    if (coolingDown(failure)) return failure.result;
   }
 
   private recordInventory(host: string, result: HostResult): void {
@@ -689,12 +713,9 @@ export class Hosts {
       if (previous) this.sidebarLocations = undefined;
       this.failures.delete(host);
     } else {
-      const ceiling = Math.min(300_000, (previous?.ceiling ?? 5000) * 2);
       this.failures.set(host, {
         result,
-        at: Date.now(),
-        ceiling,
-        delay: (ceiling * (1 + Math.random())) / 2,
+        ...retryDelay(previous),
         revision: providerRevision(),
         enabled: JSON.stringify(this.store.get().agents),
       });
@@ -2544,7 +2565,12 @@ export class Hosts {
       }
       // A successful scoped repair permits a fresh full inspection. It does
       // not itself supply agent readiness or supersede a newer failure.
-      if (failure && this.failures.get(host) === failure) {
+      if (
+        failure &&
+        this.failures.get(host) === failure &&
+        (request.operation === "create-folder" ||
+          (request.operation === "inspect" && currentObservation()))
+      ) {
         this.failures.delete(host);
         this.sidebarLocations = undefined;
       }

@@ -10,8 +10,9 @@ import { homeDirectory } from "./home-shell";
 /** Only this profile's daemon inventory is eligible; discovery never restores grants. */
 export async function discoverRemoteSessions(
   hosts: Pick<Hosts, "registered"> & Partial<Pick<Hosts, "sessions" | "placement">>,
+  hostName?: string,
 ): Promise<StoredSession[]> {
-  const sessions = (await hosts.sessions?.()) ?? [];
+  const sessions = (await hosts.sessions?.(hostName)) ?? [];
   const recovered: StoredSession[] = [];
   for (const { host, session } of sessions) {
     const context = session.context;
