@@ -3,13 +3,14 @@
 Foom is a desktop workspace for running many coding agents at once, in git worktrees with one terminal per session. Its job is to route your attention. Terminals can stay hidden or share the workspace in tiles; Foom tells you which one needs you.
 
 
-The target is about 10 concurrent agents. Bundled agents are Claude Code (`claude`), Codex (`codex`) and Antigravity (`agy`). Valid config-authored plugins add providers; other CLIs can run in a plain shell watched by the evaluator.
+The target is about 10 concurrent agents. Bundled agents are Claude Code (`claude`), Codex (`codex`), Antigravity (`agy`), GitHub Copilot (`copilot`), OpenCode (`opencode`) and Pi (`pi`). Valid config-authored plugins add providers; other CLIs can run in a plain shell watched by the evaluator.
 
 Start with the [file map](map.md) and read the rules for the area you are changing. Decided rules live in the linked area and behavior documents; protocol details live in the contract documents. Changes to established decisions require their own PR and matching docs.
 
-Bundled forge support reads GitHub pull requests through `gh` and GitLab merge
-requests/head pipelines through `glab`, using existing CLI logins and explicit host
-assignments. See [forge behavior](behavior/worktrees.md) and [ownership](areas/forge.md).
+For assigned hosts, Foom reads GitHub pull requests and GitLab merge requests
+and head pipelines over HTTPS or through `gh` and `glab`. Direct GitHub requests
+borrow the `gh` login. Direct GitLab requests use a per-host `read_api` token
+saved with [OS encryption](areas/privacy.md#forge-requests-1432). See [forge behavior](behavior/worktrees.md) and [ownership](areas/forge.md).
 
 ## Terms
 
@@ -92,7 +93,7 @@ art dialog on every platform, replacing the native About panel. See
 ## Updates (#603)
 
 Settings → General has **Check for updates**, on by default and stored in the
-profile. Packaged builds check at launch and every six hours. Turning it off stops
+profile. Supported packaged builds check at launch and every six hours until they find an update. Turning it off stops
 future checks and aborts pending metadata and ZIP requests. A request already sent
 may have reached the server, and received bytes cannot be recalled. No native
 check starts after opt-out; a native local copy/verification already started may
@@ -120,15 +121,14 @@ notice with the full CI version stamp for nightlies. The notice leaves terminal
 focus in place. Fresh profiles, ordinary relaunches, downgrades and development
 launches show no installed notice.
 
-Stable Linux builds show **Update available** using an anonymous GET of
+Stable Linux builds show **Update available** and fall back to
 `api.github.com/repos/scott-r-lindsey/foom/releases/latest`. CI-stamped nightly
-builds use the [foom-term.com nightly feed](architecture.md#nightly-update-feed-604).
+builds fall back to the [foom-term.com nightly feed](architecture.md#nightly-update-feed-604).
 macOS nightlies install on normal quit with the same never-restart and opt-out
 rules as stable. Linux and Windows show notices only; Windows releases remain
 nightly-only. The build selects the channel and never crosses to the other channel.
 
-Update checks are Foom's only app-owned outbound network feature. Metadata
-requests first go to `foom-term.com/u/v1/<channel>/<os>/<arch>/<version>`, with
+Update metadata requests first go to `foom-term.com/u/v1/<channel>/<os>/<arch>/<version>`, with
 optional first-check-of-day/week/month flags for anonymous active-install counts.
 No install ID or request-linking identifier is used. Network failures, timeouts
 and non-2xx responses fall back to the existing channel source described above.

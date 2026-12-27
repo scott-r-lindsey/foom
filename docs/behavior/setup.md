@@ -33,13 +33,15 @@ The rail also saves **Session panel color** immediately. Choose Vivid, Subtle,
 or Plain to set the shared preference used by the board.
 
 At T-0, forge readiness lists only DNS hosts parsed from local remotes of the
-selected repositories. Enabled, explicitly assigned manifests use their existing
-auth preflight: Ready, Not installed, Not signed in or Unable to check. Unassigned
+selected repositories. CLI checks report Ready, Not installed, Not signed in or
+Unable to check. Native GitLab checks the saved token for that host. It can ask
+for a token, report a rejected token or flag unavailable secure storage. GitLab
+Auto checks `glab` when there is no saved token. Unassigned
 hosts quietly say PR status is unavailable. These are optional and never hold
 launch. Each host links to Settings → Forges; Back returns to T-0. Recheck refreshes
 the statuses. Checks start only on reaching T-0 (or opening Forges), not at startup.
 The step discloses that the CLI’s own auth-status command may contact its host.
-Foom never runs sign-in; GitHub users run `gh auth login` themselves.
+This step never runs sign-in. GitHub users run `gh auth login` themselves.
 
 Before #675, an Xvfb first-run check with an isolated login PATH containing no Git
 opened Welcome normally. Scanning still found a fixture repository from filesystem
