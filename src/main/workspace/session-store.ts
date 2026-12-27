@@ -493,7 +493,7 @@ function readOrchestrator(value: unknown): StoredSession["orchestrator"] {
     owned = worktrees.map((item: unknown) => {
       if (typeof item !== "object" || item === null) throw new Error("Invalid worktree");
       const row: Record<string, unknown> = { ...item };
-      const { path: checkout, identity, state } = row;
+      const { path: checkout, identity, state, remoteHost: host, unlocated } = row;
       if (
         Object.keys(row).some(
           (key) =>
@@ -501,6 +501,8 @@ function readOrchestrator(value: unknown): StoredSession["orchestrator"] {
               "path",
               "identity",
               "state",
+              "remoteHost",
+              "unlocated",
               "closedReviews",
               "pullRequest",
               "review",
@@ -508,6 +510,10 @@ function readOrchestrator(value: unknown): StoredSession["orchestrator"] {
             ].includes(key),
         ) ||
         !path(checkout) ||
+        ((host !== undefined || unlocated !== undefined) &&
+          !checkout.startsWith("/foom-remote/")) ||
+        (host !== undefined && !remoteHost(host)) ||
+        (unlocated !== undefined && (unlocated !== true || state !== "unused")) ||
         typeof identity !== "string" ||
         !identity ||
         identity.length > 4096 ||
@@ -567,6 +573,8 @@ function readOrchestrator(value: unknown): StoredSession["orchestrator"] {
         path: checkout,
         identity,
         state,
+        ...(host === undefined ? {} : { remoteHost: host }),
+        ...(unlocated === true ? { unlocated: true as const } : {}),
         ...(number === undefined ? {} : { pullRequest: number }),
         ...(row["reviewer"] === undefined ? {} : { reviewer: row["reviewer"] }),
         ...(review === undefined ? {} : { review }),

@@ -1120,3 +1120,102 @@ it.each(["resume", "new-conversation"] as const)(
     expect(save.mock.lastCall?.[0].find((row) => row.id === "child")?.parentId).toBe("parent");
   },
 );
+
+it.each(["located", "unlocated", "replaced", "refused", "removed", "forgotten"] as const)(
+  "keeps an unlocated remote checkout private for one more startup (%s)",
+  async (outcome) => {
+    const { readSessions } = await import("../../../../src/main/workspace/session-store");
+    const tree = {
+      path: "/foom-remote/unused",
+      identity: "a".repeat(64),
+      state: "unused",
+      ...(outcome === "removed" || outcome === "forgotten" ? { remoteHost: "worker" } : {}),
+    };
+    let saved = readSessions([
+      {
+        id: "parent",
+        agent: "claude",
+        repository: repo.path,
+        worktree: repo.path,
+        branch: "main",
+        conversationId: "conversation",
+        running: true,
+        orchestrator: { identity: "identity", history: [], worktrees: [tree] },
+      },
+    ]);
+    deps.sessions = {
+      load: () => Promise.resolve(saved),
+      save: (rows) => {
+        saved = readSessions(rows);
+        return Promise.resolve();
+      },
+      flush: () => Promise.resolve(),
+    };
+    const checkout = {
+      host: "worker",
+      codeFolder: "/code",
+      localRepository: repo.path,
+      repository: "/code/repo",
+      path: "/code/.foom-worktree-unused",
+      branch: "topic",
+      identity: outcome === "replaced" ? "b".repeat(64) : tree.identity,
+    };
+    let retry = false;
+    let forget: ((host: string) => Promise<void>) | undefined;
+    const inspect = vi.fn(() =>
+      outcome === "refused"
+        ? Promise.reject(new Error("refused"))
+        : Promise.resolve({ ...checkout, changes: "", sourceOrigin: "git@forge.test:me/repo.git" }),
+    );
+    deps.hosts = {
+      registered: () => {
+        if (retry && outcome === "removed") throw new Error("Host removed");
+        return { host: checkout.host, codeFolder: checkout.codeFolder };
+      },
+      onRemoved: (listener) => {
+        forget = listener;
+        return () => {};
+      },
+      sessionHosts: () => (retry && outcome === "removed" ? ["other"] : ["worker", "other"]),
+      sessions: () => Promise.resolve([]),
+      fleet: () => Promise.resolve([]),
+      requireAgent: () => Promise.resolve(),
+      placement: (path) =>
+        path !== tree.path || !retry || outcome === "unlocated" || outcome === "removed"
+          ? undefined
+          : checkout,
+      worktree: inspect,
+    };
+    const restart = async () => {
+      const workspace = createWorkspace();
+      workspace.configure({ hooks: false, agents: { claude: true, codex: true, agy: true } });
+      await workspace.restore();
+      await workspace.restartSaved();
+      if (outcome === "forgotten") {
+        if (!forget) throw new Error("Missing removal listener");
+        await forget("worker");
+      }
+      const owned = workspace.orchestration.ownedWorktrees("parent");
+      await workspace.prepareQuit();
+      await workspace.dispose();
+      return owned;
+    };
+    expect(await restart()).toEqual([]);
+    expect(inspect).not.toHaveBeenCalled();
+    if (outcome === "forgotten") {
+      expect(saved[0]?.orchestrator?.worktrees).toEqual([]);
+      return;
+    }
+    expect(saved[0]?.orchestrator?.worktrees).toMatchObject([{ ...tree, unlocated: true }]);
+    retry = true;
+    const owned = await restart();
+    if (outcome === "located") {
+      expect(inspect).toHaveBeenCalledOnce();
+      expect(owned).toMatchObject([tree]);
+      expect(saved[0]?.orchestrator?.worktrees).toEqual([{ ...tree, remoteHost: "worker" }]);
+    } else {
+      expect(owned).toEqual([]);
+      expect(saved[0]?.orchestrator?.worktrees).toEqual([]);
+    }
+  },
+);

@@ -81,11 +81,12 @@ export interface OrchestrationHost {
   inputBlocked?(id: string): boolean;
   reviewSnapshot?(repository: string, worktree: string, identity: string): Promise<ReviewSnapshot>;
   reviewAvailable?(agent: AgentId, worktree?: string): Promise<boolean>;
-  /** Only an existing Foom-managed linked checkout in this repository is eligible. */
+  /** A missing locator (null) is distinct from a refused checkout (undefined). */
   restoreWorktree(
     repository: string,
     path: string,
-  ): Promise<{ branch: string; identity: string } | undefined>;
+    expectedHost?: string,
+  ): Promise<{ branch: string; identity: string } | null | undefined>;
   /** Whether the user's default arguments for this agent bypass permissions. */
   bypassDefaults?(agent: AgentId): boolean;
   unavailable?(id: string): Promise<boolean>;

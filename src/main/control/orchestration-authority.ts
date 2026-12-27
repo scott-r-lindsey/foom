@@ -633,8 +633,28 @@ export class OrchestrationAuthority {
     const parent = this.parents.get(id);
     if (!parent) return [];
     const saved = this.unprovenWorktrees(parent);
-    for (const tree of this.ownedWorktrees(id)) saved.set(tree.path, tree);
+    for (const tree of this.ownedWorktrees(id)) {
+      const host = tree.path.startsWith("/foom-remote/") && this.host.worktreeHost?.(tree.path);
+      saved.set(tree.path, host ? { ...tree, remoteHost: host } : tree);
+    }
     return [...saved.values()];
+  }
+
+  /** Host removal invalidates even a queued proof. Legacy opaque paths
+   * without a host cannot safely survive an ambiguous removal. */
+  forgetRemoteProofs(host: string): void {
+    for (const [id, parent] of this.parents) {
+      for (const tree of this.savedWorktrees(id)) {
+        if (!tree.path.startsWith("/foom-remote/") || (tree.remoteHost && tree.remoteHost !== host))
+          continue;
+        const key = locationId(tree.path);
+        if (parent.worktrees.get(key)?.state === "used") continue;
+        parent.refusedWorktrees.add(key);
+        this.pendingWorktreeProofs.get(parent)?.delete(tree.path);
+        parent.unverifiedWorktrees.delete(key);
+        if (parent.worktrees.get(key)?.state === "unused") parent.worktrees.delete(key);
+      }
+    }
   }
 
   private unprovenWorktrees(parent: Parent): Map<string, OwnedWorktree> {
@@ -688,7 +708,7 @@ export class OrchestrationAuthority {
     for (const saved of trees) {
       const tree = currentParent()
         ? await this.host
-            .restoreWorktree(parent.repository, saved.path)
+            .restoreWorktree(parent.repository, saved.path, saved.remoteHost)
             .catch(restoreWorktreeFailure)
         : undefined;
       const current = currentParent();
@@ -703,6 +723,7 @@ export class OrchestrationAuthority {
         continue;
       }
       parent = current;
+      if (parent.refusedWorktrees.has(key)) continue;
       const keepUnused = () =>
         this.unused(parent) + (reserved ? 0 : parent.creating) < WORKTREE_LIMIT;
       const owned = parent.worktrees.get(key);
@@ -710,9 +731,15 @@ export class OrchestrationAuthority {
         parent.refusedWorktrees.add(key);
         continue;
       }
-      if (tree === "unavailable") {
-        if (!owned && !parent.refusedWorktrees.has(key) && (saved.state === "used" || keepUnused()))
-          parent.unverifiedWorktrees.set(key, saved);
+      // Allow one more startup to locate an unused tree. An absent inventory
+      // must not reserve one of the four creation slots indefinitely.
+      if (tree === "unavailable" || tree === null) {
+        if (saved.unlocated) parent.refusedWorktrees.add(key);
+        else if (!owned && (saved.state === "used" || keepUnused()))
+          parent.unverifiedWorktrees.set(
+            key,
+            tree === null && saved.state === "unused" ? { ...saved, unlocated: true } : saved,
+          );
         continue;
       }
       parent.unverifiedWorktrees.delete(key);
@@ -764,7 +791,7 @@ export class OrchestrationAuthority {
       (!entry.exited && this.running(parent) >= this.childLimit())
     )
       return false;
-    if (tree === "unavailable") return pending;
+    if (tree === "unavailable" || tree === null) return pending;
     if (!tree) return false;
     const owned = parent.worktrees.get(worktreeId);
     if (owned && owned.identity !== tree.identity) return false;

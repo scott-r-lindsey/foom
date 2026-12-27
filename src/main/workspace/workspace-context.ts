@@ -605,6 +605,7 @@ export class WorkspaceContext {
         );
     this.unsubscribeHostRemoval = registeredHosts?.onRemoved?.((host) => {
       this.agents.forgetHostPermissions(host);
+      this.orchestration.forgetRemoteProofs(host);
       return this.sessions.pruneHosts(host);
     });
   }

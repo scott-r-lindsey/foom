@@ -6,6 +6,9 @@ export interface OwnedWorktree {
   path: string;
   identity: string;
   state: "unused" | "used";
+  /** Private restore hints. Neither supplies a checkout locator or grants access. */
+  remoteHost?: string;
+  unlocated?: true;
   reviewer?: boolean;
   pullRequest?: number;
   review?: ReviewOptions;

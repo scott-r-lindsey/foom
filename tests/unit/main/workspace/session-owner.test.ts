@@ -1314,7 +1314,7 @@ it("starts local shell and agent while the parent's remote worktree identity che
     await new Promise<void>((resolve) => setImmediate(resolve));
     release(false);
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(h.host.restoreWorktree).toHaveBeenCalledWith("/repo", tree.path);
+    expect(h.host.restoreWorktree).toHaveBeenCalledWith("/repo", tree.path, undefined);
     expect(h.orchestration.savedWorktrees("restored")).toContainEqual(tree);
     expect(h.orchestration.ownedWorktrees("restored")).not.toContainEqual(tree);
     expect(vi.mocked(f.deps.launch).mock.calls.map(([entry]) => entry.id)).toEqual([
