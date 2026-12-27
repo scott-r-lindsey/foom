@@ -73,6 +73,8 @@ export class SessionOwner {
   >();
   private readonly unrestoredRoles = new Set<string>();
   private restoreWork: Promise<void> | undefined;
+  private readonly remoteProofs: (() => Promise<void>)[] = [];
+  private verifyingRemote: Promise<void> | undefined;
   private activeRestore: Promise<void> | undefined;
   private discovery: Promise<readonly StoredSession[]> | undefined;
   private quitAttempt = 0;
@@ -498,6 +500,11 @@ export class SessionOwner {
   /** Called only after all saved windows have been shown. */
   restartSaved(): Promise<void> {
     if (this.restoreWork) return this.restoreWork;
+    this.restoring.clear();
+    this.enqueueRestarts();
+    // Saved local rows already have their launch inputs. Hold only remote rows
+    // for daemon reconciliation, keeping their parent links in the queue.
+    if (this.discovery) this.continueRestore();
     this.restoreWork = this.discovery
       ? this.discovery.then((entries) => this.finishDiscovery(entries))
       : this.finishDiscovery([]);
@@ -507,11 +514,10 @@ export class SessionOwner {
   private async finishDiscovery(entries: readonly StoredSession[]): Promise<void> {
     if (this.quitPause) await this.waitForQuit();
     if (this.deps.closed()) return;
-    this.importEntries(entries, true);
+    const imported = this.importEntries(entries, true);
     this.discovery = undefined;
     this.claimedDuringDiscovery.clear();
-    this.restoring.clear();
-    this.enqueueRestarts();
+    this.enqueueRestarts(imported);
     this.deps.onChange?.();
     return this.drainRestore();
   }
@@ -559,8 +565,9 @@ export class SessionOwner {
         .filter((entry) => this.manualLaunches.has(entry.id) || heldCheckouts.has(entry.worktree))
         .map((entry) => entry.id),
     );
-    const plan = queued.filter(
+    const eligible = queued.filter(
       (entry) =>
+        !(entry.remote && (this.discovery || this.remoteProofs.length)) &&
         !held.has(entry.id) &&
         !(
           entry.parentId &&
@@ -568,6 +575,21 @@ export class SessionOwner {
           this.restoreQueue.get(entry.parentId)?.orchestrator
         ),
     );
+    // Local parents may queue proofs that remote children must wait for.
+    const local = eligible.filter((entry) => !entry.remote);
+    const plan = local.length ? local : eligible;
+    if (!plan.length && !this.discovery && this.remoteProofs.length) {
+      // Keep remote links and reattachments pending until the original grant's
+      // saved checkout identities have been checked. Never occupy a launch slot.
+      if (this.verifyingRemote) return this.verifyingRemote;
+      const checks = this.remoteProofs.slice(0, 3);
+      this.verifyingRemote = Promise.all(checks.map((verify) => verify())).then(() => {
+        this.remoteProofs.splice(0, checks.length);
+        this.verifyingRemote = undefined;
+        return this.drainRestore();
+      });
+      return this.verifyingRemote;
+    }
     if (!plan.length) {
       if (!this.restoreQueue.size && !this.deferredLinks.size) this.restoredParents.clear();
       return;
@@ -588,6 +610,7 @@ export class SessionOwner {
   private checkDeferredLinks(): void {
     for (const [id, link] of this.deferredLinks) {
       if (
+        (link.entry.remote && (this.discovery || this.remoteProofs.length)) ||
         this.restoring.has(id) ||
         this.manualLaunches.has(id) ||
         this.checkingDeferredLinks.has(id)
@@ -745,6 +768,9 @@ export class SessionOwner {
           id,
           entry.orchestrator?.worktrees ?? [],
           entry.orchestrator?.uncertain ?? 0,
+          (verify) => {
+            this.remoteProofs.push(verify);
+          },
         );
         if (this.isQuitting) await this.waitForQuit();
         if (this.deps.closed()) return;
@@ -752,8 +778,13 @@ export class SessionOwner {
         for (const child of [...this.saved.values()]) {
           if (this.isQuitting) await this.waitForQuit();
           if (this.deps.closed()) return;
-          if (child.parentId !== id || !this.saved.has(child.id)) continue;
-          if (this.manualLaunches.has(child.id) || this.restoreQueue.has(child.id)) {
+          if (child.parentId !== id || this.saved.get(child.id) !== child) continue;
+          // Discovery can replace a saved exited child with a human-only row.
+          if (
+            child.remote ||
+            this.manualLaunches.has(child.id) ||
+            this.restoreQueue.has(child.id)
+          ) {
             const currentIdentity = () => this.savedCheckoutIdentity(id, child.worktree);
             const identity =
               entry.orchestrator?.worktrees?.find((tree) => tree.path === child.worktree)

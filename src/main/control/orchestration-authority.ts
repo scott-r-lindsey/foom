@@ -621,6 +621,7 @@ export class OrchestrationAuthority {
     id: string,
     trees: readonly OwnedWorktree[],
     uncertain = 0,
+    deferRemote?: (verify: () => Promise<void>) => void,
   ): Promise<void> {
     const parent = this.parents.get(id);
     if (!parent?.active) return;
@@ -637,7 +638,24 @@ export class OrchestrationAuthority {
       pending.set(saved.path, saved);
     }
     this.pendingWorktreeProofs.set(parent, pending);
+    // Reserve the full budget now, but let local launches finish before SSH.
+    if (deferRemote) {
+      const remote = trees.filter((tree) => tree.path.startsWith("/foom-remote/"));
+      if (remote.length) {
+        deferRemote(() => this.verifyWorktrees(parent, remote, pending));
+        trees = trees.filter((tree) => !tree.path.startsWith("/foom-remote/"));
+      }
+    }
+    await this.verifyWorktrees(parent, trees, pending);
+  }
+
+  private async verifyWorktrees(
+    parent: Parent,
+    trees: readonly OwnedWorktree[],
+    pending: Map<string, OwnedWorktree>,
+  ): Promise<void> {
     for (const saved of trees) {
+      if (this.slots.get(parent.repository) !== parent) return;
       const tree = await this.host
         .restoreWorktree(parent.repository, saved.path)
         .catch(restoreWorktreeFailure);

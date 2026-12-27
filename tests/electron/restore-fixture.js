@@ -1,13 +1,23 @@
 const { createRequire } = require("node:module");
 const path = require("node:path");
 
-function install(entry, { holdDiscovery, failChildChecks, holdShell, holdAgent, failShutdown }) {
+function install(
+  entry,
+  { holdRestart, holdDiscovery, failChildChecks, holdShell, holdAgent, failShutdown },
+) {
   const load = createRequire(path.join(entry, "package.json"));
   const { Workspace } = load("./build/main/workspace/workspace.js");
   const restart = Workspace.prototype.restartSaved;
   const state = { captured: [], completed: false, failedChecks: [] };
   globalThis.restoreFixture = state;
-  Workspace.prototype.restartSaved = function () {
+  // Manual actions can claim saved rows before the startup scheduler runs.
+  const ready = holdRestart
+    ? new Promise((resolve) => {
+        state.release = resolve;
+      })
+    : undefined;
+  Workspace.prototype.restartSaved = async function () {
+    if (ready) await ready;
     const work = restart.call(this);
     void work.then(
       () => {
@@ -22,9 +32,11 @@ function install(entry, { holdDiscovery, failChildChecks, holdShell, holdAgent, 
   if (holdDiscovery) {
     const { Hosts } = load("./build/main/setup/hosts.js");
     const sessions = Hosts.prototype.sessions;
-    const gate = new Promise((resolve) => {
-      state.release = resolve;
-    });
+    const gate =
+      ready ??
+      new Promise((resolve) => {
+        state.release = resolve;
+      });
     Hosts.prototype.sessions = async function () {
       const rows = await sessions.call(this);
       state.captured = rows.map(({ session }) => session.id).sort();

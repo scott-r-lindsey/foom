@@ -127,6 +127,14 @@ function connectionChecks(
   };
 }
 
+/** A healthy connection can still require SSH to rediscover a persistent failure.
+ * Only hub validation, cancellation and local Git origin lookup avoid that work. */
+function needsBackoff(reason: HostFailure): boolean {
+  return !["provider-invalid", "configuration-changed", "cancelled", "origin-unavailable"].includes(
+    reason,
+  );
+}
+
 /** Row-local failures do not invalidate a healthy connection. Everything else does. */
 function connectionFailure(result: Extract<HostResult, { ok: false }>): boolean {
   return (
@@ -204,6 +212,7 @@ interface HostSetupRun {
 
 type HostOperation =
   | Exclude<HostsAction, { action: "setup-agent" | "show-setup-agent" }>
+  | { action: "sidebar-locations" }
   | { action: "setup-recheck"; host: string; registration: symbol };
 
 export class HostSetupRefusal extends Error {
@@ -449,6 +458,7 @@ export class Hosts {
     fresh = false,
     connection?: RemoteCheckConnection,
   ): Promise<readonly RemoteWorktree[]> {
+    if (!fresh && this.backgroundFailure(host)) return [];
     const cached = this.worktreeInventories.get(host);
     const registration = this.registered(host);
     if (
@@ -464,6 +474,7 @@ export class Hosts {
     const work = (async () => {
       this.worktreeInventories.delete(host);
       if (!this.profile) return [];
+      const previous = this.results.get(host);
       const result = await this.run(
         host,
         {
@@ -478,6 +489,13 @@ export class Hosts {
       // Its callers join the current observation; its reply cannot refill the cache.
       if (this.worktreeReads.get(host)?.token !== token) return this.readWorktrees(host);
       this.registered(host, registration.codeFolder);
+      if (
+        !fresh &&
+        !result.ok &&
+        needsBackoff(result.reason) &&
+        previous === this.results.get(host)
+      )
+        this.recordInventory(host, result);
       if (!result.ok || !result.inventory) return [];
       const own = result.inventory.own.filter(
         (tree) =>
@@ -636,8 +654,55 @@ export class Hosts {
     this.cancellation.abort();
   }
   private readonly observed = new Map<string, { at: number; revision: number; enabled: string }>();
-  /** No timers: stale or absent observations are refreshed on demand. */
-  async inventory(host: string): Promise<HostResult> {
+  /** Only the current observation can suppress background reads. No retry timers. */
+  private readonly failures = new Map<
+    string,
+    {
+      result: HostResult;
+      at: number;
+      delay: number;
+      ceiling: number;
+      revision: number;
+      enabled: string;
+    }
+  >();
+
+  private backgroundFailure(host: string) {
+    const failure = this.failures.get(host);
+    if (!failure) return;
+    if (
+      failure.result !== this.results.get(host) ||
+      failure.revision !== providerRevision() ||
+      failure.enabled !== JSON.stringify(this.store.get().agents)
+    ) {
+      this.failures.delete(host);
+      this.sidebarLocations = undefined;
+      return;
+    }
+    const elapsed = Date.now() - failure.at;
+    if (elapsed >= 0 && elapsed < failure.delay) return failure.result;
+  }
+
+  private recordInventory(host: string, result: HostResult): void {
+    const previous = this.failures.get(host);
+    if (result.ok || !needsBackoff(result.reason)) {
+      if (previous) this.sidebarLocations = undefined;
+      this.failures.delete(host);
+    } else {
+      const ceiling = Math.min(300_000, (previous?.ceiling ?? 5000) * 2);
+      this.failures.set(host, {
+        result,
+        at: Date.now(),
+        ceiling,
+        delay: (ceiling * (1 + Math.random())) / 2,
+        revision: providerRevision(),
+        enabled: JSON.stringify(this.store.get().agents),
+      });
+    }
+    this.results.set(host, result);
+  }
+
+  async inventory(host: string, retry = false): Promise<HostResult> {
     const registration = this.registered(host);
     const lifetime = this.registrationLifetime(host);
     const seen = this.observed.get(host);
@@ -645,6 +710,8 @@ export class Hosts {
     // cannot connect or supersede that observation with a local artifact failure.
     const blocked = this.results.get(host) ?? registration.observation?.preflight.result;
     if (blocked && unknownHostKey(blocked)) return blocked;
+    const failure = this.backgroundFailure(host);
+    if (!retry && failure) return failure;
     const enabled = JSON.stringify(this.store.get().agents);
     if (
       !seen ||
@@ -671,7 +738,7 @@ export class Hosts {
           { currentObservation: current },
         ).then((result) => {
           this.registered(host, registration.codeFolder);
-          if (current()) this.results.set(host, result);
+          if (current()) this.recordInventory(host, result);
           return result;
         });
         this.inventoryReads.set(host, pending);
@@ -697,7 +764,7 @@ export class Hosts {
     if (this.store.get().agents[agent] !== true) throw new LaunchFailure("agent_disabled");
     if (agentProviders().find((provider) => provider.id === agent)?.origin !== "bundled")
       throw new LaunchFailure("remote_agent_unsupported");
-    const result = await this.inventory(host);
+    const result = await this.inventory(host, true);
     if (!result.ok)
       throw new LaunchFailure(
         result.reason === "facts-unavailable"
@@ -950,11 +1017,35 @@ export class Hosts {
       this.sidebarLocations = {
         at: Date.now(),
         repositories,
-        read: this.action({ action: "locations" }),
+        read: this.performAction({ action: "sidebar-locations" }).finally(() => {
+          viewChanges.publish("hosts", "agents");
+        }),
       };
     }
     return this.sidebarLocations.read;
   }
+  private async sidebarRepository(
+    { host, codeFolder }: RegisteredHost,
+    repository: string,
+  ): Promise<HostResult> {
+    const failure = this.backgroundFailure(host);
+    if (failure) return failure;
+    const previous = this.results.get(host);
+    const lifetime = this.registrationLifetime(host);
+    const result = await this.repository(host, codeFolder, repository, false);
+    // The sidebar already caches individual repository failures for 60 seconds.
+    if (
+      !result.ok &&
+      needsBackoff(result.reason) &&
+      (connectionFailure(result) ||
+        ["folder-missing", "folder-refused", "unsafe-folder"].includes(result.reason)) &&
+      previous === this.results.get(host) &&
+      lifetime === this.registrationLifetimes.get(host)
+    )
+      this.recordInventory(host, result);
+    return result;
+  }
+
   private readonly locationTimes = new WeakMap<RepositoryLocation, number>();
   private rememberLocation(location: RepositoryLocation, at: number): RepositoryLocation {
     this.locationTimes.set(location, at);
@@ -2017,7 +2108,7 @@ export class Hosts {
               this.recordChecklist(input.host, preflight, checkedAt);
               const unsavedAgents = this.checklists.get(input.host)?.unsavedAgents;
               this.resourceResults.delete(input.host);
-              this.results.set(input.host, preflight.result);
+              this.recordInventory(input.host, preflight.result);
               await this.expandRegistration(input.host);
               if (this.profile && preflight.result.ok) {
                 await this.readSessions(input.host, connection).catch(() => undefined);
@@ -2201,7 +2292,7 @@ export class Hosts {
           }
           return this.state(result);
         }
-        if (input.action === "locations") {
+        if (input.action === "locations" || input.action === "sidebar-locations") {
           const key = (entry: RepositoryLocation) => JSON.stringify([entry.host, entry.repository]);
           const before = new Map(this.locations.map((entry) => [key(entry), entry]));
           const locations: RepositoryLocation[] = [];
@@ -2212,7 +2303,10 @@ export class Hosts {
                   {
                     repository: repo.path,
                     host: host.host,
-                    result: await this.repository(host.host, host.codeFolder, repo.path, false),
+                    result:
+                      input.action === "sidebar-locations"
+                        ? await this.sidebarRepository(host, repo.path)
+                        : await this.repository(host.host, host.codeFolder, repo.path, false),
                   },
                   observedAt,
                 ),
@@ -2247,6 +2341,7 @@ export class Hosts {
           this.registrationLifetimes.delete(host.host);
           this.locations = this.locations.filter((entry) => entry.host !== host.host);
           this.results.delete(host.host);
+          this.failures.delete(host.host);
           this.checklists.delete(host.host);
           this.resourceResults.delete(host.host);
           this.pendingRows.delete(host.host);
@@ -2365,6 +2460,7 @@ export class Hosts {
     } = {},
   ): Promise<HostResult> {
     const currentObservation = options.currentObservation ?? (() => true);
+    const failure = this.failures.get(host);
     const failed = (
       reason: HostFailure,
       step: "providers" | "connection" | "reply" | "configuration" | "cancellation",
@@ -2445,6 +2541,12 @@ export class Hosts {
       if (changed()) {
         if (request.operation === "inspect" && attempt === 0) continue;
         return failed("configuration-changed", "configuration");
+      }
+      // A successful scoped repair permits a fresh full inspection. It does
+      // not itself supply agent readiness or supersede a newer failure.
+      if (failure && this.failures.get(host) === failure) {
+        this.failures.delete(host);
+        this.sidebarLocations = undefined;
       }
       if (request.operation === "inspect" && !request.target && currentObservation())
         this.observed.set(host, { at: Date.now(), revision, enabled });

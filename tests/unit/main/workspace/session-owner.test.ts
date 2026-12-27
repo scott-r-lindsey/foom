@@ -1228,3 +1228,105 @@ it("drops the old deferred child link before reattaching a discovered daemon inv
   expect(f.orchestration.restoreChild).not.toHaveBeenCalled();
   expect(f.store.save.mock.lastCall?.[0][1]).not.toHaveProperty("parentId");
 });
+
+it("starts local shells and agents before SSH discovery and three saved remote launches", async () => {
+  const remote = ["a", "b", "c"].map((id) =>
+    row(id, { remote: true, placement: { kind: "remote", host: "worker" } }),
+  );
+  const f = fixture([...remote, row("shell", { agent: "shell", kind: "shell" }), row("agent")]);
+  const discovery = Promise.withResolvers<StoredSession[]>();
+  f.deps.discover = () => discovery.promise;
+  await f.owner.restore();
+  const restoring = f.owner.restartSaved();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const started = vi.mocked(f.deps.launch).mock.calls.map(([entry]) => entry.id);
+  discovery.resolve([]);
+  await restoring;
+  expect(started).toEqual(["shell", "agent"]);
+  expect(f.deps.launch).toHaveBeenCalledTimes(5);
+});
+
+it.each([true, false])(
+  "reconciles a saved exited remote child before restoring its link (live=%s)",
+  async (live) => {
+    const child = row("remote-child", {
+      parentId: "parent",
+      running: false,
+      remote: true,
+      placement: { kind: "remote", host: "worker" },
+    });
+    const f = fixture([parent(), child]);
+    const discovery = Promise.withResolvers<StoredSession[]>();
+    f.deps.discover = () => discovery.promise;
+    await f.owner.restore();
+    const work = f.owner.restartSaved();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const early = f.orchestration.restoreChild.mock.calls.length;
+    const recovered = { ...child, running: true, recovered: true as const };
+    delete recovered.parentId;
+    discovery.resolve(live ? [recovered] : []);
+    await work;
+    expect(f.bind).toHaveBeenCalledWith("parent");
+    expect(early).toBe(0);
+    expect(f.orchestration.restoreChild).toHaveBeenCalledTimes(live ? 0 : 1);
+    if (live) {
+      expect(f.deps.launch).toHaveBeenLastCalledWith(recovered, undefined, undefined);
+      await f.owner.save();
+      expect(f.store.save.mock.lastCall?.[0][1]).not.toHaveProperty("parentId");
+    }
+  },
+);
+
+it("starts local shell and agent while the parent's remote worktree identity check is pending", async () => {
+  const { harness } = await import("../control/orchestration-helpers");
+  const h = harness();
+  const tree = { path: "/foom-remote/child", identity: "id-child", state: "used" as const };
+  const f = fixture([
+    parent({
+      id: "restored",
+      orchestrator: {
+        identity: "identity",
+        worktreeIdentity: "identity",
+        history: [],
+        worktrees: [tree],
+      },
+    }),
+    row("shell", { agent: "shell", kind: "shell" }),
+    row("agent", { parentId: "restored" }),
+    row("held"),
+    row("child", {
+      parentId: "restored",
+      remote: true,
+      worktree: tree.path,
+      placement: { kind: "remote", host: "worker" },
+    }),
+  ]);
+  f.deps.orchestration = h.orchestration;
+  const check = Promise.withResolvers<{ branch: string; identity: string }>();
+  h.host.restoreWorktree.mockImplementation((_repository, path) =>
+    path === tree.path ? check.promise : Promise.resolve({ branch: "agent", identity: "id-agent" }),
+  );
+  await f.owner.restore();
+  const release = f.owner.reserveManualLaunch("held");
+  const work = f.owner.restartSaved();
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    release(false);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(h.host.restoreWorktree).toHaveBeenCalledWith("/repo", tree.path);
+    expect(h.orchestration.savedWorktrees("restored")).toContainEqual(tree);
+    expect(h.orchestration.ownedWorktrees("restored")).not.toContainEqual(tree);
+    expect(vi.mocked(f.deps.launch).mock.calls.map(([entry]) => entry.id)).toEqual([
+      "restored",
+      "shell",
+      "agent",
+      "held",
+    ]);
+    expect(h.orchestration.view("child")).toBeUndefined();
+  } finally {
+    check.resolve({ branch: "child", identity: tree.identity });
+    await work;
+  }
+  expect(h.orchestration.ownedWorktrees("restored")).toContainEqual(tree);
+  expect(h.orchestration.view("child")).toMatchObject({ role: "child", parentId: "restored" });
+});

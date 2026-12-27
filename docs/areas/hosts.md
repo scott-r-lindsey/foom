@@ -319,8 +319,26 @@ bookkeeping also remains indeterminate and charged, even after a successful
 creation reply.
 
 The shared inventory has a 60-second on-demand freshness budget, also invalidated
-by provider or enablement changes. Concurrent reads share one probe. Missing,
-stale or failed observations are probed over management; missing/uncheckable agents
+by provider or enablement changes. Concurrent reads share one probe. Missing
+or stale observations are probed over management. Background fleet and
+worktree inventory failures that require SSH trigger shared host backoff
+(#1612). Sidebar repository checks share that backoff for connection failures
+(including bootstrap and version mismatches) and missing or unusable code
+folders. On a healthy connection, origin, clone and checkout errors and
+repository timeouts stay on the affected row. The 60-second sidebar location
+cache bounds retries for that row while other repositories and host inventory
+remain available.
+
+Host-wide retries run on demand after a randomized delay between half and all
+of a ten-second ceiling. Each consecutive failure doubles the ceiling up to
+five minutes. A successful
+management request, including Create folder, Change folder or Refresh facts,
+resets the delay without granting agent readiness from a scoped check.
+Removing the registration or changing providers or enabled agents also resets
+it. Provider validation failures, configuration changes, cancellation and
+failed local Git origin lookups do not start a cooldown. Explicit checks,
+launch retries and forced reconciliation
+retain their immediate checks and SSH trust requirements. Missing/uncheckable agents
 are never inferred from the hub. A current non-ready observation refuses launch
 with `remote_agent_unavailable` before launch inspection/preparation or SSH launch
 work. A failed inventory connection reports `remote_host_unreachable`. The #971 sign-in observation is separate from discovery readiness; Settings → Hosts owns that presentation.
