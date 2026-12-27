@@ -513,7 +513,11 @@ export class OrchestrationAuthority {
     identity?: ParentIdentity,
   ):
     | { existing: string }
-    | { bind(terminalId: string): void; isCurrent: () => boolean; release(): void } {
+    | {
+        bind(terminalId: string): void;
+        isCurrent: (followRecovery?: boolean) => boolean;
+        release(): void;
+      } {
     if (recovering !== undefined) this.checkRecovery(recovering, identity);
     const current = this.slots.get(repository);
     if (current) {
@@ -555,6 +559,18 @@ export class OrchestrationAuthority {
               ...(child.readHandoff === undefined ? {} : { readHandoff: child.readHandoff }),
             });
           for (const [id, tree] of previous.worktrees) parent.worktrees.set(id, { ...tree });
+          // Only a verified same-tile recovery may continue startup proofs.
+          // Share their reservation, never put pending trees in live ownership.
+          const pending = this.pendingWorktreeProofs.get(previous);
+          if (
+            identity &&
+            pending &&
+            (recovering === terminalId || this.resumable.get(terminalId) === previous)
+          ) {
+            this.pendingWorktreeProofs.set(parent, pending);
+            for (const [id, tree] of previous.unverifiedWorktrees)
+              parent.unverifiedWorktrees.set(id, tree);
+          }
           parent.uncertain = previous.uncertain;
           for (const id of previous.refusedWorktrees) parent.refusedWorktrees.add(id);
           parent.history.push(...previous.history.slice(-HISTORY));
@@ -572,7 +588,18 @@ export class OrchestrationAuthority {
           this.retire(parent);
         this.changed();
       },
-      isCurrent: () => this.slots.get(repository) === parent && parent.terminalId !== null,
+      isCurrent: (followRecovery = false) => {
+        const current = this.slots.get(repository);
+        const pending = this.pendingWorktreeProofs.get(parent);
+        return (
+          parent.terminalId !== null &&
+          (current === parent ||
+            (followRecovery &&
+              current?.terminalId === parent.terminalId &&
+              pending !== undefined &&
+              this.pendingWorktreeProofs.get(current) === pending))
+        );
+      },
       release: () => {
         if (this.slots.get(repository) === parent && parent.terminalId === null)
           this.slots.delete(repository);
@@ -622,7 +649,7 @@ export class OrchestrationAuthority {
     id: string,
     trees: readonly OwnedWorktree[],
     uncertain = 0,
-    deferRemote?: (verify: () => Promise<void>) => void,
+    deferRemote?: (path: string, verify: () => Promise<void>) => void,
   ): Promise<void> {
     const parent = this.parents.get(id);
     if (!parent?.active) return;
@@ -641,11 +668,11 @@ export class OrchestrationAuthority {
     this.pendingWorktreeProofs.set(parent, pending);
     // Reserve the full budget now, but let local launches finish before SSH.
     if (deferRemote) {
-      const remote = trees.filter((tree) => tree.path.startsWith("/foom-remote/"));
-      if (remote.length) {
-        deferRemote(() => this.verifyWorktrees(parent, remote, pending));
-        trees = trees.filter((tree) => !tree.path.startsWith("/foom-remote/"));
-      }
+      trees = trees.filter((tree) => {
+        if (!tree.path.startsWith("/foom-remote/")) return true;
+        deferRemote(tree.path, () => this.verifyWorktrees(parent, [tree], pending));
+        return false;
+      });
     }
     await this.verifyWorktrees(parent, trees, pending);
   }
@@ -655,16 +682,30 @@ export class OrchestrationAuthority {
     trees: readonly OwnedWorktree[],
     pending: Map<string, OwnedWorktree>,
   ): Promise<void> {
+    const currentParent = () => {
+      const current = this.slots.get(parent.repository);
+      return current && this.pendingWorktreeProofs.get(current) === pending ? current : undefined;
+    };
     for (const saved of trees) {
-      if (this.slots.get(parent.repository) !== parent) return;
-      const tree = await this.host
-        .restoreWorktree(parent.repository, saved.path)
-        .catch(restoreWorktreeFailure);
-      if (this.slots.get(parent.repository) !== parent) return;
+      const tree = currentParent()
+        ? await this.host
+            .restoreWorktree(parent.repository, saved.path)
+            .catch(restoreWorktreeFailure)
+        : undefined;
+      const current = currentParent();
       const reserved = pending.delete(saved.path);
+      const key = locationId(saved.path);
+      if (!current) {
+        // No live grant can accept this result. Release its budget and
+        // prevent a later re-grant treating the child as a legacy checkout.
+        const retired = parent.terminalId && this.parents.get(parent.terminalId);
+        if (retired && this.pendingWorktreeProofs.get(retired) === pending)
+          retired.refusedWorktrees.add(key);
+        continue;
+      }
+      parent = current;
       const keepUnused = () =>
         this.unused(parent) + (reserved ? 0 : parent.creating) < WORKTREE_LIMIT;
-      const key = locationId(saved.path);
       const owned = parent.worktrees.get(key);
       if (owned && owned.identity !== saved.identity) {
         parent.refusedWorktrees.add(key);
@@ -713,7 +754,7 @@ export class OrchestrationAuthority {
       parent.unverifiedWorktrees.get(worktreeId) === unverified &&
       parent.worktrees.get(worktreeId)?.identity === identity;
     const pending = { parentStillActive: () => parentStillActive() && worktreeUnchanged() };
-    if (unverified) return pending;
+    if (unverified || this.pendingWorktreeProofs.get(parent)?.has(entry.worktree)) return pending;
     const tree = await this.host
       .restoreWorktree(parent.repository, entry.worktree)
       .catch(restoreWorktreeFailure);

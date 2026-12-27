@@ -322,7 +322,9 @@ The shared inventory has a 60-second on-demand freshness budget, also invalidate
 by provider or enablement changes. Concurrent reads share one probe. Missing
 or stale observations are probed over management. Background fleet and
 worktree inventory failures that require SSH trigger shared host backoff
-(#1612). Sidebar repository checks share that backoff for connection failures
+(#1612). A checkout refusal from list-worktrees on a healthy connection
+uses its own retry delay and leaves host availability unchanged (#1616).
+Sidebar repository checks share that backoff for connection failures
 (including bootstrap and version mismatches) and missing or unusable code
 folders. On a healthy connection, origin, clone and checkout errors and
 repository timeouts stay on the affected row. The 60-second sidebar location
@@ -331,9 +333,10 @@ remain available.
 
 Host-wide retries run on demand after a randomized delay between half and all
 of a ten-second ceiling. Each consecutive failure doubles the ceiling up to
-five minutes. A successful
-management request, including Create folder, Change folder or Refresh facts,
-resets the delay without granting agent readiness from a scoped check.
+five minutes. Successful inspection or folder creation resets the delay.
+Change folder and Refresh facts still permit immediate full inspection without
+granting agent readiness. Successful repository and worktree reads leave the
+host retry ceiling intact.
 Removing the registration or changing providers or enabled agents also resets
 it. Provider validation failures, configuration changes, cancellation and
 failed local Git origin lookups do not start a cooldown. Explicit checks,

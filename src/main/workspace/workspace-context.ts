@@ -448,7 +448,9 @@ export class WorkspaceContext {
                 }
               }
             },
-            discover: () => discoverRemoteSessions(registeredHosts),
+            sessionHosts: () => registeredHosts.sessionHosts?.(),
+            discover: (host) => discoverRemoteSessions(registeredHosts, host),
+            checkoutHost: (path) => registeredHosts.placement?.(path)?.host,
             rememberRemote: (entry: StoredSession) => {
               if (entry.remoteCheckout && entry.placement?.kind === "remote")
                 registeredHosts.rememberPlacement?.(
