@@ -24,32 +24,32 @@ test("preview live reload handles saves, assets, missing files, scroll and close
   await app.evaluate(({ app }, root) => {
     const fs = process.getBuiltinModule("node:fs");
     const original = fs.watch;
+    // Both resources live directly in the root. Git inventory can finish arming
+    // watches under .git after this probe starts, and keeps them after preview close.
+    const directory = fs.realpathSync.native(root);
     globalThis.liveStats = { watchers: 0, burst: undefined };
     fs.watch = function (filename, ...args) {
-      if (String(filename).startsWith(root)) {
-        const callback = args.pop();
-        args.push((event, name) => {
-          const burst = globalThis.liveStats.burst;
-          if (burst && (name === null || String(name) === "live.html")) {
-            burst.lastEvent = performance.now();
-            burst.firstEvent ??= burst.lastEvent;
-          }
-          callback(event, name);
-        });
-      }
+      if (filename !== directory) return original.call(this, filename, ...args);
+      const callback = args.pop();
+      args.push((event, name) => {
+        const burst = globalThis.liveStats.burst;
+        if (burst && (name === null || String(name) === "live.html")) {
+          burst.lastEvent = performance.now();
+          burst.firstEvent ??= burst.lastEvent;
+        }
+        callback(event, name);
+      });
       const watch = original.call(this, filename, ...args);
-      if (String(filename).startsWith(root)) {
-        globalThis.liveStats.watchers++;
-        const close = watch.close.bind(watch);
-        let closed = false;
-        watch.close = () => {
-          if (!closed) {
-            closed = true;
-            globalThis.liveStats.watchers--;
-          }
-          return close();
-        };
-      }
+      globalThis.liveStats.watchers++;
+      const close = watch.close.bind(watch);
+      let closed = false;
+      watch.close = () => {
+        if (!closed) {
+          closed = true;
+          globalThis.liveStats.watchers--;
+        }
+        return close();
+      };
       return watch;
     };
     app.on("web-contents-created", (_event, contents) => {
@@ -187,7 +187,7 @@ test("preview live reload handles saves, assets, missing files, scroll and close
   await loaded("File not found. Waiting for it to appear.");
   await writeFile(path.join(root, "live.html"), document("recreated"));
   await loaded("recreated");
-  assert.equal(await app.evaluate(() => globalThis.liveStats.watchers), 1);
+  await expect.poll(() => app.evaluate(() => globalThis.liveStats.watchers)).toBe(1);
   await page.evaluate((id) => window.desktop.previews.close(id), id);
   assert.equal(await app.evaluate(() => globalThis.liveStats.watchers), 0);
 });
