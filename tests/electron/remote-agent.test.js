@@ -890,6 +890,17 @@ else {
       }
     })
     .toBe("orchestrator");
+  // The role and repository metadata can return before the checkout proof links the child.
+  await expect
+    .poll(async () => {
+      const response = await request("session_state", { id });
+      const body = await response.json();
+      if (response.status === 404 && body.error === "not_found") return false;
+      assert.equal(response.status, 200);
+      const link = (await row())?.orchestration;
+      return body.result.id === id && link?.role === "child" && link.parentId === parentId;
+    })
+    .toBe(true);
   await rename(path.join(bin, "ssh"), path.join(bin, "ssh-hidden"));
   const unreachable = await call("close", { id, idempotencyKey: "unreachable-close" });
   assert.equal(unreachable.status, "failed");
