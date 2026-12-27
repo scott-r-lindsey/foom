@@ -1,3 +1,4 @@
+import { locationId } from "../../../../src/main/control/metadata";
 import { ApplicationError } from "../../../../src/shared/application-errors";
 import { legacyLaunchRefusalResult } from "../../../../src/shared/control-errors";
 import type { ReviewSnapshot } from "../../../../src/main/control/review-loops.d";
@@ -884,9 +885,13 @@ it.each([
   { binding: undefined, options: undefined, rounds: undefined },
   { binding: undefined, options: { rounds: 0 }, rounds: undefined },
   { binding: 7, options: { rounds: 0 }, rounds: undefined },
-  { binding: 7, options: undefined, rounds: 1 },
-  { binding: 7, options: { agent: "claude" }, rounds: 1 },
+  { binding: 7, options: undefined, rounds: 5 },
+  { binding: 7, options: { agent: "claude" }, rounds: 5 },
   { binding: 7, options: { rounds: 4 }, rounds: 4 },
+  { binding: 7, options: { rounds: 5 }, rounds: 5 },
+  { binding: undefined, options: {}, rounds: 5 },
+  { binding: undefined, options: { rounds: 2 }, rounds: 2 },
+  { binding: undefined, options: { rounds: 5 }, rounds: 5 },
 ])(
   "applies launch review options for $binding and $options",
   async ({ binding, options, rounds }) => {
@@ -936,7 +941,7 @@ it.each([
     const launched = await h.mutate("launch", request);
     expect(launched.status).toBe("succeeded");
     const loop = h.orchestration.reviews.view(launched.resultId ?? "");
-    if (reviewer) expect(loop).toMatchObject({ agent: reviewer, rounds: 1 });
+    if (reviewer) expect(loop).toMatchObject({ agent: reviewer, rounds: 5 });
     else {
       expect(loop).toBeUndefined();
       expect(h.host.launch.mock.calls.at(-1)?.[5]).toBe(prompt);
@@ -986,7 +991,7 @@ it("continues an owned checkout only after all prior rows are closed, retaining 
   expect(next.status).toBe("succeeded");
   expect(next.resultId).not.toBe(id);
   expect(h.orchestration.reviews.view(next.resultId ?? "")).toMatchObject({
-    rounds: 2,
+    rounds: 5,
     focus: "Check fit",
     pullRequest: 7,
     phase: "building",
@@ -1260,6 +1265,8 @@ it("keeps a failed continuation used and refuses a session that appears before s
 it.each([
   { pullRequest: 0 },
   { pullRequest: 1, since: "HEAD" },
+  { pullRequest: 1, rounds: 0 },
+  { pullRequest: 1, rounds: 1.5 },
   { pullRequest: 1, postFindings: "yes" },
   { pullRequest: 1, focus: "bad\0" },
   { pullRequest: 1, unknown: true },
@@ -1591,6 +1598,74 @@ it("launches an explicitly detached reviewer without inheriting or accepting an 
     expect(h.host.launch.mock.calls.at(-1)?.[6]).toMatchObject({ reviewer: true });
     expect(h.host.launch.mock.calls.at(-1)?.[6]?.loop).toBeUndefined();
     expect(h.orchestration.reviews.view(launched.resultId ?? "")).toBeUndefined();
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
+});
+
+it.each([false, true])(
+  "snapshots the configured rounds and rejects excess before spawn (bound %s)",
+  async (bound) => {
+    const h = fixture();
+    try {
+      const limit = vi.spyOn(h.orchestration, "reviewLimit").mockReturnValue(10);
+      const tree = await h.mutate("create_worktree", { branch: "feature" });
+      const request = {
+        worktreeId: tree.resultId,
+        agent: "claude",
+        ...(bound ? { pullRequest: 7 } : {}),
+      };
+      const result = await h.mutate("launch", { ...request, review: {} });
+      limit.mockReturnValue(2);
+      expect(h.orchestration.reviews.view(result.resultId ?? "")?.rounds).toBe(10);
+      await expect(h.mutate("launch", { ...request, review: { rounds: 3 } })).rejects.toThrow(
+        "review_rounds_exceeded",
+      );
+      await expect(h.mutate("review", { pullRequest: 7, rounds: 3 })).rejects.toThrow(
+        "review_rounds_exceeded",
+      );
+      expect(h.host.launch).toHaveBeenCalledTimes(1);
+    } finally {
+      h.orchestration.disposeUnreadChildren();
+    }
+  },
+);
+
+it.each([undefined, 1, 7])("budgets standalone review passes for %s rounds", async (rounds) => {
+  const h = fixture();
+  try {
+    vi.spyOn(h.orchestration, "reviewLimit").mockReturnValue(7);
+    await h.mutate("review", { pullRequest: 7, rounds });
+    expect(h.host.launch.mock.calls.at(-1)?.[5]).toContain(
+      `up to ${String(rounds ?? 7)} read-only review passes`,
+    );
+  } finally {
+    h.orchestration.disposeUnreadChildren();
+  }
+});
+
+it("reserves archive space for every configured reviewer before launching", async () => {
+  const h = fixture();
+  try {
+    vi.spyOn(h.orchestration, "reviewLimit").mockReturnValue(10);
+    const path = join(repo, "trees", "archive");
+    await h.orchestration.restoreWorktrees("parent", [
+      {
+        path,
+        identity: "id-archive",
+        state: "used",
+        closedReviews: Array.from({ length: 991 }, (_, index) => ({
+          id: `closed-${String(index)}`,
+          handoffs: [],
+        })),
+      },
+    ]);
+    const request = { worktreeId: locationId(path), agent: "claude" };
+    await expect(h.mutate("launch", { ...request, review: {} })).rejects.toThrow("capacity");
+    expect(h.host.launch).not.toHaveBeenCalled();
+    expect(await h.mutate("launch", { ...request, review: { rounds: 9 } })).toMatchObject({
+      status: "succeeded",
+    });
   } finally {
     h.orchestration.disposeUnreadChildren();
   }

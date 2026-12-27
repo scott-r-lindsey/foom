@@ -112,6 +112,7 @@ export class WorkspaceContext {
   hooksEnabled = true;
   agentHooks: Readonly<Record<string, boolean>> = {};
   concurrentChildren = 4;
+  reviewRounds = 5;
   showNewChildren: Settings["showNewChildren"] = "always";
   defaultAgent: string | null = null;
   codeFolder: string | null = null;
@@ -335,6 +336,7 @@ export class WorkspaceContext {
       this.orchestrationHost,
       this.now,
       () => this.concurrentChildren,
+      () => this.reviewRounds,
     );
     this.lifecycle = new SessionLifecycle({
       release: (id) => {
@@ -624,6 +626,7 @@ export class WorkspaceContext {
           | "defaultAgent"
           | "codeFolder"
           | "concurrentChildren"
+          | "reviewRounds"
           | "wakeOrchestrator"
           | "wakeIntervalMinutes"
           | "unreadChildMinutes"
@@ -639,6 +642,7 @@ export class WorkspaceContext {
     this.deps.forge?.setEnabled(settings.showPullRequests === true);
     this.sessions.configure(settings.restoreSessions ?? true);
     this.concurrentChildren = settings.concurrentChildren ?? 4;
+    this.reviewRounds = settings.reviewRounds ?? 5;
     this.showNewChildren = settings.showNewChildren ?? "always";
     this.defaultAgent = settings.defaultAgent ?? null;
     this.codeFolder = settings.codeFolder ?? null;

@@ -205,6 +205,8 @@ test("the settings schema and runtime parser agree on user theme IDs", () => {
       else expect(() => parseSettingsFile(JSON.stringify(settings))).toThrow("invalid-value");
     }
   }
+  delete properties["reviewRounds"];
+  expect(refreshable(file, Buffer.from(`${JSON.stringify(schema, null, 2)}\n`))).toBe(true);
   const encode = () => Buffer.from(`${JSON.stringify(schema, withoutWp4Themes, 2)}\n`);
   expect(refreshable(file, encode())).toBe(true);
   properties["showNewChildren"] = { type: "boolean", default: true };

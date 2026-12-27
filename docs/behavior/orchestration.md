@@ -217,9 +217,12 @@ the action log and supports the same operations and idempotency as other mutatio
 ## Optional build/review loop (#690)
 
 An orchestrator can opt a child into a Foom-run review loop when launching it.
-An unbound task without review options skips the loop. A PR binding defaults
-to one round. With an unbound task, explicit review options default to three
-rounds. The maximum is five.
+An unbound task without review options skips the loop.
+Settings → General → **Review rounds** sets the default and maximum for
+new reviews, including PR-bound launches (integer 1–10, default 5).
+A lower positive count is allowed. Higher requests fail with
+`review_rounds_exceeded`. Running loops keep their original limit.
+A continuation inherits reviewer options but uses the current limit when the count is omitted.
 Use `review.focus` (`--review-focus TEXT`) to give every reviewer the same
 scope. Hover over the review status in the sidebar or tile to read it.
 Use `--review-rounds 0` to skip review even with a bound PR. The reviewer uses the selected provider or

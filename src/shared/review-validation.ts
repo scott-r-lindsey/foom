@@ -2,6 +2,14 @@ import type { ReviewOptions, ReviewVerdict } from "./review";
 import { validAgentId } from "./providers/catalog";
 import { controlText, ControlError, exact, object, selectionInput } from "./control-validation";
 
+export function resolveReviewRounds(value: unknown, limit: number): number {
+  if (value === undefined) return limit;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1)
+    throw new ControlError("invalid_request");
+  if (value > limit) throw new ControlError("review_rounds_exceeded");
+  return value;
+}
+
 export function reviewFocus(value: unknown): string {
   return controlText(value, 4096);
 }
@@ -16,7 +24,7 @@ export function reviewInput(
   const postFindings = data["postFindings"] === undefined ? false : data["postFindings"];
   if (
     (rounds !== undefined &&
-      (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 0 || rounds > 5)) ||
+      (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 0 || rounds > 10)) ||
     (agent !== undefined && !validAgentId(agent)) ||
     typeof postFindings !== "boolean" ||
     (data["parentWaitMinutes"] !== undefined &&
@@ -56,7 +64,7 @@ export function reviewOptions(value: unknown, fallback?: string | null): ReviewO
   if (input.rounds === 0) throw new ControlError("invalid_request");
   return {
     ...input,
-    rounds: input.rounds ?? 3,
+    rounds: input.rounds ?? 5,
     agent: orchestrationAgent(input.agent, fallback, true),
   };
 }

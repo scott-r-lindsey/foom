@@ -184,8 +184,8 @@ describe.each(["CLI", "MCP"])("%s reviewer placement", (transport) => {
       const loop = orchestration.reviews.view("child");
       if (mode === "unbound") expect(loop).toBeUndefined();
       else if (mode === "implicit")
-        expect(loop).toMatchObject({ implicit: true, agent: "claude", rounds: 1, pullRequest: 7 });
-      else expect(loop).toMatchObject(saved);
+        expect(loop).toMatchObject({ implicit: true, agent: "claude", rounds: 5, pullRequest: 7 });
+      else expect(loop).toMatchObject({ ...saved, rounds: 5 });
       expect(orchestration.savedWorktrees("parent")[0]?.review).toEqual(
         mode === "inherited" ? saved : undefined,
       );

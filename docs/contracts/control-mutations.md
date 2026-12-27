@@ -18,7 +18,7 @@ for actionable refusals and retry guidance.
 |---|---|---|
 | `create_worktree` | Exactly one of `branch` or `pullRequest`; optional `review` boolean with `pullRequest`, optional registered `host` | New local branch, or continue an open same-repository PR; `resultId` is the opaque worktree ID |
 | `launch` | `worktreeId`, optional `agent` (a loaded provider ID; omission uses the configured default), optional boolean `show`, optional matching `host`, `model`, `effort`, `prompt` ≤16 KiB (including the fixed author brief when `review` is enabled) and `review` | `resultId` is the child session ID. See [boardPlacement and review.show](control-placement.md#child-board-placement-and-close-377) |
-| `review` | `pullRequest`, optional `agent` (loaded provider ID; omission uses the configured default), `since`, `focus`, `postFindings` | Detached PR-head reviewer; `resultId` is its session ID |
+| `review` | `pullRequest`, optional `agent` (loaded provider ID; omission uses the configured default), `rounds`, `since`, `focus`, `postFindings` | Detached PR-head reviewer; `resultId` is its session ID |
 | `prompt` | `id`, `text` ≤16 KiB | Text plus submit, honoring bracketed paste, without review |
 | `send_keys` | `id`, `keys` (1–64) | Validated logical keys, without review |
 | `stop` | `id` | Existing graceful stop; an already exited child succeeds; a stop error is `indeterminate` |
@@ -154,11 +154,15 @@ Only the owning orchestrator's single-child `session_state` includes `review.foc
 `sessions` and `wait_for` omit it to keep aggregate replies within the transport budget.
 Both one-shot and loop briefs escape Unicode line and paragraph separators in
 the quoted scope so it stays on one line.
-Rounds must be 0–5. Zero skips the loop for this launch, including on a bound PR
+Settings → General → **Review rounds** sets the default and maximum for
+new reviews, including PR-bound launches (integer 1–10, default 5).
+A lower positive count is allowed. Higher requests fail with
+`review_rounds_exceeded`. Running loops keep their original limit.
+A continuation inherits reviewer options but uses the current limit when the count is omitted.
+Launch accepts integer counts from zero through that limit. Zero skips the loop for this launch, including on a bound PR
 or continued checkout with saved review options. It does not need a reviewer.
 An unbound launch with no supplied or saved review options skips review.
-A PR binding defaults to one round. An explicit review object on an unbound
-launch defaults to three rounds. Posting defaults to off. An omitted reviewer
+Posting defaults to off. An omitted reviewer
 uses the Settings default agent for explicit options. For an implicit PR review,
 Foom tries the Settings default and then the launch provider. If neither can run
 the loop on the launch host, the author launches without a review. Saved review
@@ -354,7 +358,7 @@ the discovered PR. The loop cannot silently switch to another PR.
 The same owning parent may launch a new author in its existing checkout once
 every earlier session there has exited and closed. This includes human and
 taken-over rows. The branch, PR number and review options remain attached to the
-owned worktree; omission inherits them. Main rechecks identity, membership,
+owned worktree. Omission inherits them except for the round count, which defaults to the current setting. Main rechecks identity, membership,
 capacity, live authority and absence of prior rows before spawning. An inherited
 PR is revalidated before starting an implicit loop. A verified HEAD mismatch
 refuses continuation of a used checkout. If the forge cannot resolve an inherited PR for a new implicit
@@ -362,7 +366,7 @@ loop, the author launches without that loop. Starting
 launches still reserve the checkout. Failed continuation preserves used state.
 Restored metadata grants no authority and never starts automation.
 
-`review({pullRequest: N, authorId?, agent?, since?, focus?, postFindings?, idempotencyKey})`
+`review({pullRequest: N, authorId?, agent?, rounds?, since?, focus?, postFindings?, idempotencyKey})`
 launches one reviewer with the standard read-only brief and structured verdict.
 With `authorId`, main borrows that exact owned idle/exited author's clean checkout
 at the PR head, holds it until Close and refuses author input meanwhile (#1232).
@@ -374,7 +378,10 @@ Without `authorId`, review creates a detached checkout for isolation or concurre
 work. See [the full lease contract](../orchestration.md#reviews-in-the-authors-checkout-1232). `since` is a
 full lowercase 40- or 64-digit commit SHA; the reviewer checks its ancestry before
 scoping the diff. `focus` is quoted, bounded (4096 UTF-8 bytes) untrusted scope data.
-The console is `foom review --pull-request N [--author CHILD_ID] [--agent PROVIDER] [--since SHA] [--focus TEXT]
+Standalone `foom review --rounds N` budgets 1 through the configured maximum
+read-only passes in one reviewer brief. The reviewer stops on a clean pass
+and returns a single verdict. It cannot start an author loop.
+The console is `foom review --pull-request N [--rounds 1-10] [--author CHILD_ID] [--agent PROVIDER] [--since SHA] [--focus TEXT]
 [--post-findings true|false] --idempotency-key KEY`. No author's loop is changed;
 the parent reads the verdict and stops/closes the reviewer normally. Pending or
 red checks do not prevent a standalone review, but the fetched head must still

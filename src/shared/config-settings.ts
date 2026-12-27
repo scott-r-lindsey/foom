@@ -24,6 +24,7 @@ export const CONFIG_SETTINGS = [
   "showNewChildren",
   "closeFinishedAgents",
   "concurrentChildren",
+  "reviewRounds",
   "recentRepositoryDays",
 ] as const;
 export function isConfigSetting(key: string): key is ConfigSetting {
@@ -62,6 +63,14 @@ export function parseConfigSettings(value: unknown): ConfigSettings {
       entry <= 16
     )
       result.concurrentChildren = entry;
+    else if (
+      key === "reviewRounds" &&
+      typeof entry === "number" &&
+      Number.isInteger(entry) &&
+      entry >= 1 &&
+      entry <= 10
+    )
+      result.reviewRounds = entry;
     else if (
       key === "recentRepositoryDays" &&
       typeof entry === "number" &&

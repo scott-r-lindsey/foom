@@ -52,7 +52,7 @@ export function isReviewState(value: unknown): value is ReviewState {
     typeof data["rounds"] === "number" &&
     Number.isInteger(data["rounds"]) &&
     data["rounds"] >= 1 &&
-    data["rounds"] <= 5 &&
+    data["rounds"] <= 10 &&
     typeof data["round"] === "number" &&
     Number.isInteger(data["round"]) &&
     data["round"] >= 0 &&

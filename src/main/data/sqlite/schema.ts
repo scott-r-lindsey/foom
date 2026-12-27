@@ -134,8 +134,12 @@ export const profileSettings = sqliteTable(
   },
   (t) => [
     check(
+      "profile_settings_review_rounds",
+      sql`${t.key} != 'reviewRounds' OR (json_type(${t.value}) = 'integer' AND json_extract(${t.value}, '$') BETWEEN 1 AND 10)`,
+    ),
+    check(
       "profile_settings_key",
-      sql`${t.key} IN ('setupComplete','checkForUpdates','agyPluginOfferAnswered','hooks','agentHooks','restoreSessions','showNewChildren','closeFinishedAgents','wakeOrchestrator','wakeIntervalMinutes','concurrentChildren','defaultAgent','recentRepositoryDays','unreadChildMinutes','autoRemoveMergedWorktrees','showPullRequests','showNestedRepositoryNames','middleClickPaste','copyOnSelect','terminalClipboardWrites','forges','forgeHosts','agents','agentArguments','worktreeLocation','panelColor','interfaceTheme','interfaceScale','terminalFontSize','terminalFont','terminalTheme','terminalCursorStyle','terminalCursorBlink','sound','codeFolder')`,
+      sql`${t.key} IN ('setupComplete','checkForUpdates','agyPluginOfferAnswered','hooks','agentHooks','restoreSessions','showNewChildren','closeFinishedAgents','wakeOrchestrator','wakeIntervalMinutes','concurrentChildren','reviewRounds','defaultAgent','recentRepositoryDays','unreadChildMinutes','autoRemoveMergedWorktrees','showPullRequests','showNestedRepositoryNames','middleClickPaste','copyOnSelect','terminalClipboardWrites','forges','forgeHosts','agents','agentArguments','worktreeLocation','panelColor','interfaceTheme','interfaceScale','terminalFontSize','terminalFont','terminalTheme','terminalCursorStyle','terminalCursorBlink','sound','codeFolder')`,
     ),
     check("profile_settings_json", sql`json_valid(${t.value})`),
     check(

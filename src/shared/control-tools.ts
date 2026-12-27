@@ -120,7 +120,7 @@ const id = { type: "string", maxLength: 200 };
 /** Clients fetch tools once, so every agent lists these; calls are checked per request. */
 const ORCHESTRATOR_ONLY =
   "Orchestrator only: the human grants this role, and whoami shows whether you hold it.";
-const orchestration = (childLimit: number, agents: readonly string[]) =>
+const orchestration = (childLimit: number, agents: readonly string[], reviewLimit: number) =>
   [
     {
       name: "create_worktree",
@@ -144,7 +144,7 @@ const orchestration = (childLimit: number, agents: readonly string[]) =>
     {
       name: "review",
       description:
-        "Review an open same-repository PR read-only. authorId borrows your idle/exited author's clean checkout at the PR head; conflicts refuse without fallback. It blocks author input until Close, which checks drift and keeps the checkout. Omit authorId for detached concurrent review. Optional agent uses Settings default or agent_required. since is a full SHA; focus is quoted scope. Read read_handoff, then stop/close. Author loop unchanged. No forge writes unless postFindings is true.",
+        "Review an open same-repository PR read-only. authorId borrows your idle/exited author's clean checkout at the PR head; conflicts refuse without fallback. It blocks author input until Close, which checks drift and keeps the checkout. Omit authorId for detached concurrent review. Optional agent uses Settings default or agent_required. since is a full SHA; focus is quoted scope. Read read_handoff, then stop/close. Review rounds limits read-only passes (default and maximum from General, initially 5). Author loop unchanged. No forge writes unless postFindings is true.",
       properties: {
         idempotencyKey: key,
         pullRequest: { type: "integer", minimum: 1 },
@@ -158,6 +158,7 @@ const orchestration = (childLimit: number, agents: readonly string[]) =>
         since: { type: "string", pattern: "^[a-f0-9]{40}([a-f0-9]{24})?$" },
         focus,
         postFindings: { type: "boolean", default: false },
+        rounds: { type: "integer", minimum: 1, maximum: reviewLimit, default: reviewLimit },
       },
       required: ["idempotencyKey", "pullRequest"],
       readOnly: false,
@@ -166,7 +167,7 @@ const orchestration = (childLimit: number, agents: readonly string[]) =>
     {
       name: "launch",
       description:
-        "Launch a child in your worktree after earlier sessions close. Give it one task, acceptance criteria and limits. Omitted agent uses the Settings default. PR bindings default to one review round. Unbound launches skip review unless options are supplied or saved. Explicit review options on unbound work default to three rounds (max 5). Set review.rounds to 0 to skip the loop. pullRequest binds before spawn. resultId is the child ID. You remain the merge gate. On host_busy, wait and retry with a new key or another host.",
+        "Launch a child in your worktree after earlier sessions close. Give it one task, acceptance criteria and limits. Omitted agent uses the Settings default. PR bindings and explicit review options use General’s Review rounds as the default and maximum (initially 5). Unbound launches skip review unless options are supplied or saved. Set review.rounds to 0 to skip the loop. pullRequest binds before spawn. resultId is the child ID. You remain the merge gate. On host_busy, wait and retry with a new key or another host.",
       properties: {
         idempotencyKey: key,
         worktreeId: id,
@@ -203,7 +204,7 @@ const orchestration = (childLimit: number, agents: readonly string[]) =>
             rounds: {
               type: "integer",
               minimum: 0,
-              maximum: 5,
+              maximum: reviewLimit,
               description: "Zero skips the review loop for this launch.",
             },
             agent: { type: "string", enum: agents },
@@ -585,12 +586,17 @@ const dispatcherVariants = new Map([
 ]);
 
 /** The tool registry used by both MCP discovery and per-launch permission grants. */
-export function mcpTools(childLimit: number, agents: readonly string[], dispatcher = false) {
+export function mcpTools(
+  childLimit: number,
+  agents: readonly string[],
+  dispatcher = false,
+  reviewLimit = 5,
+) {
   const registry = [
     ...tools,
     ...previews,
     ...handoffTools,
-    ...orchestration(childLimit, agents),
+    ...orchestration(childLimit, agents, reviewLimit),
     {
       name: "repos",
       description:

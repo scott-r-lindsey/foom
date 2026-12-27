@@ -648,6 +648,7 @@ test("first run goes from no agents to go, launches by keyboard, and can be repl
     showNewChildren: "always",
     closeFinishedAgents: true,
     concurrentChildren: 4,
+    reviewRounds: 5,
     defaultAgent: null,
     recentRepositoryDays: 30,
     unreadChildMinutes: 5,

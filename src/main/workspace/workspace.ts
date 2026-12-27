@@ -133,6 +133,7 @@ export class Workspace {
           | "defaultAgent"
           | "codeFolder"
           | "concurrentChildren"
+          | "reviewRounds"
           | "wakeOrchestrator"
           | "wakeIntervalMinutes"
           | "unreadChildMinutes"

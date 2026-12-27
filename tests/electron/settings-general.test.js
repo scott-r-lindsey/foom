@@ -511,3 +511,21 @@ test("General default agent starts unset and saves an explicit provider or None"
     .toBe(null);
   await assertAccessible(page);
 });
+
+test("General review rounds defaults to five and updates the board", async (context) => {
+  const app = await launchApp(context, {
+    fixture: "empty-board",
+  });
+  const board = await boardPage(app);
+  const page = await openSettingsScreen(board);
+  const control = page.getByRole("spinbutton", { name: "Review rounds" });
+  await expect(control).toHaveValue("5");
+  await control.fill("10");
+  await expect
+    .poll(
+      async () => (await board.evaluate(() => window.desktop.setupState())).settings.reviewRounds,
+    )
+    .toBe(10);
+  await control.fill("11");
+  await expect(control).toHaveValue("10");
+});

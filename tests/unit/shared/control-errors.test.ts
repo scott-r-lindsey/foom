@@ -69,7 +69,7 @@ it("validates review rounds, ignores free text and regenerates retry hints", () 
   expect(formatControlError(body)).toBe(
     "conflict: review-in-progress (round 2). Retry when the review ends, or use stop to cancel it.",
   );
-  for (const reviewRound of [0, -1, 1.5, 6, Infinity, "2", "private-path"]) {
+  for (const reviewRound of [0, -1, 1.5, 11, Infinity, "2", "private-path"]) {
     expect(validControlErrorDetails({ ...body, reviewRound })).toBe(false);
     expect(readControlErrorDetails({ ...body, reviewRound })).not.toHaveProperty("reviewRound");
   }
@@ -106,4 +106,10 @@ it("negotiates recorded launch refusals independently of no-commits", () => {
   expect(legacyLaunchRefusalResult(discovery, false, true)).toEqual({
     launchReasons: { conflict: "busy", bypass_default: "policy" },
   });
+});
+
+it("directs an over-limit review request to the General setting", () => {
+  expect(
+    formatControlError(controlErrorBody(new ControlError("review_rounds_exceeded"))),
+  ).toContain("General → Review rounds");
 });

@@ -179,6 +179,7 @@ export class ControlMcp {
       this.service.childLimit(),
       agentProviders().map((provider) => provider.id),
       actor.role === "dispatcher",
+      this.service.reviewLimit(),
     );
     const available = this.service
       .listed(actor)

@@ -157,6 +157,7 @@ function serverError(value: Record<string, unknown>): ControlError {
     "invalid_request",
     "agent_required",
     "review_agent_required",
+    "review_rounds_exceeded",
     "unauthorized",
     "forbidden",
     "no_parent",

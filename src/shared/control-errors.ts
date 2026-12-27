@@ -76,7 +76,7 @@ function errorDetails(code: string, reason: unknown, numericDetail: unknown): Co
     typeof numericDetail === "number" &&
     Number.isInteger(numericDetail) &&
     numericDetail >= 1 &&
-    numericDetail <= 5
+    numericDetail <= 10
       ? { reviewRound: numericDetail }
       : {}),
     ...(known === "busy" ? { retryAfterMs: 1000 } : {}),
@@ -117,6 +117,8 @@ export function controlErrorBody(error: ControlError) {
 
 export function formatControlError(value: Record<string, unknown>): string {
   const code = String(value["error"]);
+  if (code === "review_rounds_exceeded")
+    return "Requested rounds exceed Settings → General → Review rounds. Omit rounds or use a lower value.";
   const { reason, hint, reviewRound, retryAfterMs, agent } = readControlErrorDetails(value);
   if (isLaunchRefusal(code) && !isDetailedLaunchRefusal(code)) {
     const message =

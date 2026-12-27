@@ -142,6 +142,7 @@ const settingsSchema = schema("foom:settings", {
       not: { enum: ["shell", "all", "constructor", "prototype"] },
     },
     concurrentChildren: { type: "integer", minimum: 1, maximum: 16 },
+    reviewRounds: { type: "integer", minimum: 1, maximum: 10, default: 5 },
     recentRepositoryDays: { type: "integer", minimum: 1, maximum: 365, default: 30 },
   },
 });
@@ -436,7 +437,7 @@ configuration or output.
 
 - \`settings.json\`: \`{ "kind": "settings", ... }\` with any of the allowed keys:
   \`panelColor\`, \`interfaceTheme\`, \`terminalTheme\`, \`interfaceScale\`,
-  \`defaultAgent\` (provider ID or null; no provider is selected by default), \`terminalFontSize\`, \`terminalFont\` (a family name, default Hack Nerd Font Mono), \`sound\`, \`agents\`, \`agentArguments\`, \`hooks\`, \`restoreSessions\`, \`showNewChildren\` ("always" by default, "never" or "orchestrator" for per-launch choice), \`closeFinishedAgents\` (boolean, default true; close finished children) and \`concurrentChildren\` (integer 1–16, default 4), and \`recentRepositoryDays\` (integer 1–365, default 30). Any other key rejects the file.
+  \`defaultAgent\` (provider ID or null; no provider is selected by default), \`terminalFontSize\`, \`terminalFont\` (a family name, default Hack Nerd Font Mono), \`sound\`, \`agents\`, \`agentArguments\`, \`hooks\`, \`restoreSessions\`, \`showNewChildren\` ("always" by default, "never" or "orchestrator" for per-launch choice), \`closeFinishedAgents\` (boolean, default true; close finished children) and \`concurrentChildren\` (integer 1–16, default 4), \`reviewRounds\` (default and maximum for new reviews, integer 1–10, default 5), and \`recentRepositoryDays\` (integer 1–365, default 30). Any other key rejects the file.
   Consent records, paths and secrets are not configurable here.
   \`interfaceTheme: "follow"\` means Default, following the OS live. A fixed theme keeps its base.
   \`terminalTheme: "follow"\` means Default, following the interface theme’s companion palette or its base.
@@ -698,6 +699,7 @@ export const OWNED_FILES: Readonly<Record<string, string>> = {
  * is unedited and is replaced on upgrade; anything else belongs to the user.
  */
 const GUIDE_HISTORY = [
+  "0a9c2c4eeca3b15a587be76dd9675901913273b73ca9d1fa0e738974a0fd63df",
   "cb669adc3bba52bbfb78ce3e44f07eee174774128ef901f38ed511921db635bd",
   "fc4f9961b6073d8a7846322dbc6a096a06d3e7e09e2e928ae8fec1f96f2ca23e",
   "8b55733ac05b5bd4d0e50933a7600fe00994eb1108af5568938c0a58a15b7ab8",
@@ -789,6 +791,7 @@ export const OWNED_HISTORY: Readonly<Record<string, readonly string[]>> = {
     "b2c07e88fd4e718edee697836cf3d52503d041d7ea5840bf10a3aac94db95bb8",
   ],
   "schemas/settings.schema.json": [
+    "96fb72aad9f298ab7e6b046dc2a73c8f37ffe8a86bb18b4fb21061e38f81d6a3",
     "8c9779191abc043e6c600ef38952c8a0f25c0a172f741f957e98c0d7a2c06664",
     "cc602bf4e47210c031604fac152a5b2f5c7c1b40e09702cf430c9118c926db62",
     "6d297d1c5b1140b6edae8a6e9b3c7e55521070443da8c15f139f01092d0efe9f",

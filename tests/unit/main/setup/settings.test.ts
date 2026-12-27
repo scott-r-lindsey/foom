@@ -1018,24 +1018,32 @@ test("plugin offer answers persist and invalid stored answers are rejected", asy
   expect((await SettingsStore.open(dir)).get().agyPluginOfferAnswered).toBe(false);
 });
 
-test("concurrent children validates integers 1–16 and persists with general settings", async () => {
+test("General validates and persists concurrency and review limits", async () => {
   expect(DEFAULT_SETTINGS.concurrentChildren).toBe(4);
+  expect(DEFAULT_SETTINGS.reviewRounds).toBe(5);
+  for (const reviewRounds of [1, 5, 10])
+    expect(parseSettingsPatch({ reviewRounds })).toEqual({ reviewRounds });
+  for (const reviewRounds of [0, 11, 1.5, "5", true, null])
+    expect(() => parseSettingsPatch({ reviewRounds })).toThrow();
   for (const concurrentChildren of [1, 4, 16])
     expect(parseSettingsPatch({ concurrentChildren })).toEqual({ concurrentChildren });
   for (const concurrentChildren of [0, 17, -1, 1.5, "4", null, true, NaN, Infinity, {}, []])
     expect(() => parseSettingsPatch({ concurrentChildren })).toThrow();
   const dir = await directory();
   const store = await SettingsStore.open(dir);
-  await store.update(parseSettingsPatch({ concurrentChildren: 2 }));
-  expect((await SettingsStore.open(dir)).get().concurrentChildren).toBe(2);
+  await store.update(parseSettingsPatch({ concurrentChildren: 2, reviewRounds: 10 }));
+  expect((await SettingsStore.open(dir)).get()).toMatchObject({
+    concurrentChildren: 2,
+    reviewRounds: 10,
+  });
   const writer = vi.fn(() => Promise.resolve());
-  await store.attachConfig(writer, { concurrentChildren: 2 }, null);
-  await store.update(parseSettingsPatch({ concurrentChildren: 16 }));
-  expect(writer).toHaveBeenCalledWith({ concurrentChildren: 16 });
-  store.setConfig({ concurrentChildren: 16 });
+  await store.attachConfig(writer, { concurrentChildren: 2, reviewRounds: 10 }, null);
+  await store.update(parseSettingsPatch({ concurrentChildren: 16, reviewRounds: 7 }));
+  expect(writer).toHaveBeenCalledWith({ concurrentChildren: 16, reviewRounds: 7 });
+  store.setConfig({ concurrentChildren: 16, reviewRounds: 7 });
   expect(store.get().concurrentChildren).toBe(16);
   store.setConfig({});
-  expect(store.get().concurrentChildren).toBe(4);
+  expect(store.get()).toMatchObject({ concurrentChildren: 4, reviewRounds: 5 });
 });
 
 test("auto-removal is a boolean, off by default and stored only in the profile", async () => {

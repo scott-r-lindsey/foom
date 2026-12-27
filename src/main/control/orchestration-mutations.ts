@@ -5,7 +5,12 @@ import { ApplicationError } from "../../shared/application-errors";
 import { RemovalError } from "../worktree-outcome";
 import type { RemovalReason } from "../worktree-outcome";
 import type { ReviewOptions } from "../../shared/review";
-import { reviewFocus, reviewInput, orchestrationAgent } from "../../shared/review-validation";
+import {
+  resolveReviewRounds,
+  reviewFocus,
+  reviewInput,
+  orchestrationAgent,
+} from "../../shared/review-validation";
 import { AUTHOR_REVIEW_BRIEF, focusBrief, reviewerBrief } from "./review-loops";
 import { agentProvider } from "../agents/providers/registry";
 import { createHash } from "node:crypto";
@@ -203,6 +208,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       "pullRequest",
       "agent",
       "since",
+      "rounds",
       "focus",
       "postFindings",
       "authorId",
@@ -210,6 +216,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const key = identifier(params["idempotencyKey"]);
     const number = params["pullRequest"];
     const since = params["since"];
+    const rounds = resolveReviewRounds(params["rounds"], this.reviewLimit());
     if (
       typeof number !== "number" ||
       !Number.isSafeInteger(number) ||
@@ -229,7 +236,15 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       actor,
       "launch",
       key,
-      JSON.stringify([number, agent, since ?? null, focus ?? null, post, authorId ?? null]),
+      JSON.stringify([
+        number,
+        agent,
+        since ?? null,
+        focus ?? null,
+        post,
+        authorId ?? null,
+        ...(params["rounds"] === undefined ? [] : [rounds]),
+      ]),
     );
     if (!operation.created) return publicOperation(operation);
     const label = `PR #${String(number)}`;
@@ -253,7 +268,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       const prompt =
         reviewerBrief(number, post).replace(
           "Foom will stop your process after validating a done verdict.",
-          "The orchestrator will read your result and stop or close your session.",
+          `Make up to ${String(rounds)} read-only review passes. Stop early on a clean review. Consolidate findings into one verdict. The orchestrator will read your result and stop or close your session.`,
         ) +
         (since === undefined
           ? ""
@@ -381,23 +396,25 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       params["prompt"] === undefined ? undefined : controlText(params["prompt"], PROMPT_BYTES);
     const fitsReview = prompt === undefined || Buffer.byteLength(prompt) <= REVIEW_PROMPT_BYTES;
     const configured = options ?? (reviewer ? undefined : inherited?.review);
+    const limit = this.reviewLimit();
     let review: ReviewOptions | undefined;
     if (configured && configured.rounds !== 0) {
       if (reviewer || !fitsReview) throw new ControlError("invalid_request");
+      const rounds = resolveReviewRounds(options?.rounds, limit);
       const reviewerAgent = orchestrationAgent(configured.agent, reviewerDefault, true);
       if (!(await reviewerAvailable(reviewerAgent))) throw new ControlError("invalid_request");
       review = {
         ...configured,
-        rounds: configured.rounds ?? (number === undefined ? 3 : 1),
+        rounds,
         agent: reviewerAgent,
       };
       validateSelection(agentProvider(review.agent).model, review);
     } else if (!configured && !reviewer && fitsReview && number !== undefined) {
       const preferred = reviewerDefault ?? agent;
       if (await implicitReviewerAvailable(preferred))
-        review = { rounds: 1, agent: preferred, postFindings: false };
+        review = { rounds: limit, agent: preferred, postFindings: false };
       else if (preferred !== agent && (await implicitReviewerAvailable(agent)))
-        review = { rounds: 1, agent, postFindings: false };
+        review = { rounds: limit, agent, postFindings: false };
     }
     const operation = await operations.begin(
       actor,
