@@ -199,8 +199,6 @@ function orchestration(name: string | undefined, words: string[]): Command {
       break;
     }
     case "review": {
-      const rounds = take("--rounds");
-      if (rounds !== undefined) params["rounds"] = integer(rounds, 10, 1);
       const author = take("--author");
       if (author !== undefined) params["authorId"] = identifier(author);
       const agent = take("--agent");

@@ -27,8 +27,11 @@ describe("review contracts", () => {
     const tools = mcpTools(4, ["claude"], false, 8);
     const schema = { type: "string", minLength: 1, maxLength: 4096 };
     expect(tools.find((tool) => tool.name === "review")?.inputSchema).toMatchObject({
-      properties: { focus: schema, rounds: { minimum: 1, maximum: 8, default: 8 } },
+      properties: { focus: schema },
     });
+    expect(tools.find((tool) => tool.name === "review")?.inputSchema).not.toHaveProperty(
+      "properties.rounds",
+    );
     expect(tools.find((tool) => tool.name === "launch")?.inputSchema).toMatchObject({
       properties: {
         show: { type: "boolean", default: true },
@@ -60,7 +63,6 @@ describe("review contracts", () => {
       ...[null, 1, "", "é".repeat(2049), "bad\0", "bad\u202e", " -flag"].map((focus) => ({
         focus,
       })),
-      { rounds: 0 },
       { rounds: null },
       { agent: null },
       { postFindings: null },
@@ -165,8 +167,7 @@ describe("review CLI launch flags", () => {
     });
     expect(command(args).params["review"]).toBeUndefined();
     const standalone = ["review", "--pull-request", "7", "--idempotency-key", "test", "--rounds"];
-    expect(command([...standalone, "10"]).params["rounds"]).toBe(10);
-    for (const value of ["0", "11", "1.5"]) expect(() => command([...standalone, value])).toThrow();
+    expect(() => command([...standalone, "2"])).toThrow("invalid_request");
     expect(command([...args, "--review-rounds", "10"]).params["review"]).toMatchObject({
       rounds: 10,
     });

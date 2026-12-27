@@ -5,12 +5,7 @@ import { ApplicationError } from "../../shared/application-errors";
 import { RemovalError } from "../worktree-outcome";
 import type { RemovalReason } from "../worktree-outcome";
 import type { ReviewOptions } from "../../shared/review";
-import {
-  resolveReviewRounds,
-  reviewFocus,
-  reviewInput,
-  orchestrationAgent,
-} from "../../shared/review-validation";
+import { reviewFocus, reviewInput, orchestrationAgent } from "../../shared/review-validation";
 import { AUTHOR_REVIEW_BRIEF, focusBrief, reviewerBrief } from "./review-loops";
 import { agentProvider } from "../agents/providers/registry";
 import { createHash } from "node:crypto";
@@ -208,7 +203,6 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       "pullRequest",
       "agent",
       "since",
-      "rounds",
       "focus",
       "postFindings",
       "authorId",
@@ -216,7 +210,6 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     const key = identifier(params["idempotencyKey"]);
     const number = params["pullRequest"];
     const since = params["since"];
-    const rounds = resolveReviewRounds(params["rounds"], this.reviewLimit());
     if (
       typeof number !== "number" ||
       !Number.isSafeInteger(number) ||
@@ -236,15 +229,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       actor,
       "launch",
       key,
-      JSON.stringify([
-        number,
-        agent,
-        since ?? null,
-        focus ?? null,
-        post,
-        authorId ?? null,
-        ...(params["rounds"] === undefined ? [] : [rounds]),
-      ]),
+      JSON.stringify([number, agent, since ?? null, focus ?? null, post, authorId ?? null]),
     );
     if (!operation.created) return publicOperation(operation);
     const label = `PR #${String(number)}`;
@@ -268,7 +253,7 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       const prompt =
         reviewerBrief(number, post).replace(
           "Foom will stop your process after validating a done verdict.",
-          `Make up to ${String(rounds)} read-only review passes. Stop early on a clean review. Consolidate findings into one verdict. The orchestrator will read your result and stop or close your session.`,
+          "The orchestrator will read your result and stop or close your session.",
         ) +
         (since === undefined
           ? ""
@@ -400,12 +385,13 @@ export class OrchestrationMutations extends OrchestrationAuthority {
     let review: ReviewOptions | undefined;
     if (configured && configured.rounds !== 0) {
       if (reviewer || !fitsReview) throw new ControlError("invalid_request");
-      const rounds = resolveReviewRounds(options?.rounds, limit);
+      if (options?.rounds !== undefined && options.rounds > limit)
+        throw new ControlError("review_rounds_exceeded");
       const reviewerAgent = orchestrationAgent(configured.agent, reviewerDefault, true);
       if (!(await reviewerAvailable(reviewerAgent))) throw new ControlError("invalid_request");
       review = {
         ...configured,
-        rounds,
+        rounds: Math.min(configured.rounds ?? limit, limit),
         agent: reviewerAgent,
       };
       validateSelection(agentProvider(review.agent).model, review);

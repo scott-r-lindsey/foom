@@ -1027,7 +1027,7 @@ esac
       assert.notEqual(continued.resultId, authorId);
       const current = await call("session_state", { id: continued.resultId });
       assert.equal(current.review.pullRequest, 340);
-      assert.equal(current.review.rounds, 5);
+      assert.equal(current.review.rounds, 3);
       assert.equal(current.review.phase, "building");
       assert.equal(current.name, "child-one");
       return;

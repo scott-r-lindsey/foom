@@ -180,13 +180,12 @@ for channel selection, exit codes and extension ownership.
 `foom launch --review-rounds 0` skips review for that launch, including with
 `--pull-request N`.
 Settings → General → **Review rounds** sets the default and maximum for
-new reviews, including PR-bound launches (integer 1–10, default 5).
+new launch review loops, including PR-bound launches (integer 1–10, default 5).
 A lower positive count is allowed. Higher requests fail with
 `review_rounds_exceeded`. Running loops keep their original limit.
-A continuation inherits reviewer options but uses the current limit when the count is omitted.
-Standalone `foom review --rounds N` budgets 1 through the configured maximum
-read-only passes in one reviewer brief. The reviewer stops on a clean pass
-and returns a single verdict. It cannot start an author loop.
+A continuation that inherits review options keeps the saved count up to the
+current limit. A saved zero skips review. An explicit count overrides the saved
+count and must stay within the limit. One-shot `foom review` is unaffected.
 Unbound launches
 without supplied or saved review options skip review.
 `--review-show true|false` sets placement for all reviewers in this launch under

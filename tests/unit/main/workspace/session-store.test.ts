@@ -492,10 +492,11 @@ test.each([3, 10])(
         },
       ],
     };
-    const role = { identity: "repo", history: [], worktrees: [tree] };
+    const skipped = { ...tree, path: join(root, "skipped"), review: { ...tree.review, rounds: 0 } };
+    const role = { identity: "repo", history: [], worktrees: [tree, skipped] };
     const saved = readSessions([{ ...record, orchestrator: role }]);
     await store.save(saved);
-    expect((await store.load())[0]?.orchestrator?.worktrees).toEqual([tree]);
+    expect((await store.load())[0]?.orchestrator?.worktrees).toEqual([tree, skipped]);
     for (const extra of [
       { pullRequest: 0 },
       { pullRequest: "972" },

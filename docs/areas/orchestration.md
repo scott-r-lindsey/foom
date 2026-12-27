@@ -178,10 +178,12 @@ brief as JSON-quoted, untrusted scope from the orchestrator. Read-only and
 no-merge rules always apply. Restart preserves the scope without resuming a loop.
 An unbound launch without supplied or saved review options skips the loop.
 Settings → General → **Review rounds** sets the default and maximum for
-new reviews, including PR-bound launches (integer 1–10, default 5).
+new launch review loops, including PR-bound launches (integer 1–10, default 5).
 A lower positive count is allowed. Higher requests fail with
 `review_rounds_exceeded`. Running loops keep their original limit.
-A continuation inherits reviewer options but uses the current limit when the count is omitted.
+A continuation that inherits review options keeps the saved count up to the
+current limit. A saved zero skips review. An explicit count overrides the saved
+count and must stay within the limit. One-shot `foom review` is unaffected.
 Posting defaults to off.
 Set `rounds: 0` to skip review for the launch while keeping any PR binding.
 Both author and reviewer providers must support resume for an enabled loop. Review-enabled task prompts

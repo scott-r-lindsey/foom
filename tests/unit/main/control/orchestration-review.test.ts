@@ -991,7 +991,7 @@ it("continues an owned checkout only after all prior rows are closed, retaining 
   expect(next.status).toBe("succeeded");
   expect(next.resultId).not.toBe(id);
   expect(h.orchestration.reviews.view(next.resultId ?? "")).toMatchObject({
-    rounds: 5,
+    rounds: 2,
     focus: "Check fit",
     pullRequest: 7,
     phase: "building",
@@ -1266,7 +1266,7 @@ it.each([
   { pullRequest: 0 },
   { pullRequest: 1, since: "HEAD" },
   { pullRequest: 1, rounds: 0 },
-  { pullRequest: 1, rounds: 1.5 },
+  { pullRequest: 1, rounds: 2 },
   { pullRequest: 1, postFindings: "yes" },
   { pullRequest: 1, focus: "bad\0" },
   { pullRequest: 1, unknown: true },
@@ -1621,9 +1621,6 @@ it.each([false, true])(
       await expect(h.mutate("launch", { ...request, review: { rounds: 3 } })).rejects.toThrow(
         "review_rounds_exceeded",
       );
-      await expect(h.mutate("review", { pullRequest: 7, rounds: 3 })).rejects.toThrow(
-        "review_rounds_exceeded",
-      );
       expect(h.host.launch).toHaveBeenCalledTimes(1);
     } finally {
       h.orchestration.disposeUnreadChildren();
@@ -1631,18 +1628,44 @@ it.each([false, true])(
   },
 );
 
-it.each([undefined, 1, 7])("budgets standalone review passes for %s rounds", async (rounds) => {
-  const h = fixture();
-  try {
-    vi.spyOn(h.orchestration, "reviewLimit").mockReturnValue(7);
-    await h.mutate("review", { pullRequest: 7, rounds });
-    expect(h.host.launch.mock.calls.at(-1)?.[5]).toContain(
-      `up to ${String(rounds ?? 7)} read-only review passes`,
-    );
-  } finally {
-    h.orchestration.disposeUnreadChildren();
-  }
-});
+it.each([
+  { saved: 2, explicit: undefined, expected: 2 },
+  { saved: 8, explicit: undefined, expected: 5 },
+  { saved: 0, explicit: undefined, expected: undefined },
+  { saved: 2, explicit: 4, expected: 4 },
+  { saved: 8, explicit: 0, expected: undefined },
+])(
+  "continues with saved rounds $saved and explicit rounds $explicit",
+  async ({ saved, explicit, expected }) => {
+    const h = fixture();
+    try {
+      const path = join(repo, "trees", "continue");
+      await h.orchestration.restoreWorktrees("parent", [
+        {
+          path,
+          identity: "id-continue",
+          state: "used",
+          pullRequest: 7,
+          review: { agent: "claude", rounds: saved, postFindings: false },
+        },
+      ]);
+      const request = { worktreeId: locationId(path), agent: "claude" };
+      await expect(h.mutate("launch", { ...request, review: { rounds: 6 } })).rejects.toThrow(
+        "review_rounds_exceeded",
+      );
+      const launch = await h.mutate("launch", {
+        ...request,
+        ...(explicit === undefined ? {} : { review: { rounds: explicit } }),
+      });
+      expect(launch.status).toBe("succeeded");
+      expect(h.orchestration.reviews.view(launch.resultId ?? "")?.rounds).toBe(expected);
+      if (explicit === undefined)
+        expect(h.orchestration.savedWorktrees("parent")[0]?.review?.rounds).toBe(saved);
+    } finally {
+      h.orchestration.disposeUnreadChildren();
+    }
+  },
+);
 
 it("reserves archive space for every configured reviewer before launching", async () => {
   const h = fixture();

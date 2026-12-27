@@ -2,14 +2,6 @@ import type { ReviewOptions, ReviewVerdict } from "./review";
 import { validAgentId } from "./providers/catalog";
 import { controlText, ControlError, exact, object, selectionInput } from "./control-validation";
 
-export function resolveReviewRounds(value: unknown, limit: number): number {
-  if (value === undefined) return limit;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1)
-    throw new ControlError("invalid_request");
-  if (value > limit) throw new ControlError("review_rounds_exceeded");
-  return value;
-}
-
 export function reviewFocus(value: unknown): string {
   return controlText(value, 4096);
 }
@@ -61,7 +53,6 @@ export function orchestrationAgent(
 
 export function reviewOptions(value: unknown, fallback?: string | null): ReviewOptions {
   const input = reviewInput(value);
-  if (input.rounds === 0) throw new ControlError("invalid_request");
   return {
     ...input,
     rounds: input.rounds ?? 5,

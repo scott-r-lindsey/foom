@@ -144,7 +144,7 @@ const orchestration = (childLimit: number, agents: readonly string[], reviewLimi
     {
       name: "review",
       description:
-        "Review an open same-repository PR read-only. authorId borrows your idle/exited author's clean checkout at the PR head; conflicts refuse without fallback. It blocks author input until Close, which checks drift and keeps the checkout. Omit authorId for detached concurrent review. Optional agent uses Settings default or agent_required. since is a full SHA; focus is quoted scope. Read read_handoff, then stop/close. Review rounds limits read-only passes (default and maximum from General, initially 5). Author loop unchanged. No forge writes unless postFindings is true.",
+        "Review an open same-repository PR read-only. authorId borrows your idle/exited author's clean checkout at the PR head; conflicts refuse without fallback. It blocks author input until Close, which checks drift and keeps the checkout. Omit authorId for detached concurrent review. Optional agent uses Settings default or agent_required. since is a full SHA; focus is quoted scope. Read read_handoff, then stop/close. Author loop unchanged. No forge writes unless postFindings is true.",
       properties: {
         idempotencyKey: key,
         pullRequest: { type: "integer", minimum: 1 },
@@ -158,7 +158,6 @@ const orchestration = (childLimit: number, agents: readonly string[], reviewLimi
         since: { type: "string", pattern: "^[a-f0-9]{40}([a-f0-9]{24})?$" },
         focus,
         postFindings: { type: "boolean", default: false },
-        rounds: { type: "integer", minimum: 1, maximum: reviewLimit, default: reviewLimit },
       },
       required: ["idempotencyKey", "pullRequest"],
       readOnly: false,

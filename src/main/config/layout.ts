@@ -437,7 +437,7 @@ configuration or output.
 
 - \`settings.json\`: \`{ "kind": "settings", ... }\` with any of the allowed keys:
   \`panelColor\`, \`interfaceTheme\`, \`terminalTheme\`, \`interfaceScale\`,
-  \`defaultAgent\` (provider ID or null; no provider is selected by default), \`terminalFontSize\`, \`terminalFont\` (a family name, default Hack Nerd Font Mono), \`sound\`, \`agents\`, \`agentArguments\`, \`hooks\`, \`restoreSessions\`, \`showNewChildren\` ("always" by default, "never" or "orchestrator" for per-launch choice), \`closeFinishedAgents\` (boolean, default true; close finished children) and \`concurrentChildren\` (integer 1–16, default 4), \`reviewRounds\` (default and maximum for new reviews, integer 1–10, default 5), and \`recentRepositoryDays\` (integer 1–365, default 30). Any other key rejects the file.
+  \`defaultAgent\` (provider ID or null; no provider is selected by default), \`terminalFontSize\`, \`terminalFont\` (a family name, default Hack Nerd Font Mono), \`sound\`, \`agents\`, \`agentArguments\`, \`hooks\`, \`restoreSessions\`, \`showNewChildren\` ("always" by default, "never" or "orchestrator" for per-launch choice), \`closeFinishedAgents\` (boolean, default true; close finished children) and \`concurrentChildren\` (integer 1–16, default 4), \`reviewRounds\` (default and maximum for launch review loops, integer 1–10, default 5), and \`recentRepositoryDays\` (integer 1–365, default 30). Any other key rejects the file.
   Consent records, paths and secrets are not configurable here.
   \`interfaceTheme: "follow"\` means Default, following the OS live. A fixed theme keeps its base.
   \`terminalTheme: "follow"\` means Default, following the interface theme’s companion palette or its base.
