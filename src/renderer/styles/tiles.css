@@ -260,8 +260,8 @@
 }
 @container terminal-tile (width > 112px) {
   .tile-title {
-    /* Leave a title-bar surface beside the controls for header gestures. */
-    padding-inline-end: clamp(min(5px, 2%), calc(100cqw - 112px), 24px);
+    /* Reserve background for gestures between the tile menu and window controls. */
+    column-gap: clamp(min(6px, 2%), calc(100cqw - 112px), 24px);
   }
 }
 @container terminal-tile (width < 84px) {
