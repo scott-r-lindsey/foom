@@ -629,7 +629,10 @@ test("long repository hints leave the window move trigger clickable", {
     for (const placement of ["middle", "right-edge"]) {
       const header = await tileTitle.boundingBox();
       assert.ok(header);
-      const x = placement === "middle" ? 550 : header.x + header.width - 20;
+      const controls = await tileTitle.locator(".tile-controls").boundingBox();
+      assert.ok(controls);
+      // Aim at the title-bar background immediately left of Maximize.
+      const x = placement === "middle" ? 550 : controls.x - 12;
       await source.mouse.click(x, header.y + header.height / 2, { button: "right" });
       await trigger.hover();
       await expect(trigger).toHaveAttribute("aria-expanded", "false");

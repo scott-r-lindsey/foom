@@ -47,8 +47,8 @@ another tile, that tile empties.
 
 Terminal title bars show the state light, agent badge, location and session name, followed by
 a tile number with a chevron ("Tile N menu") and three fixed slots for
-Maximize/Restore, Hide and Close. Unavailable
-actions are dimmed and disabled, with a tooltip that explains why.
+Maximize/Restore, Hide and Close. Close sits within 5px of the right edge.
+Unavailable actions are dimmed and disabled, with a tooltip that explains why.
 As the tile narrows, the session identity truncates and the Maximize/Restore
 and Hide slots shrink. Compact headers place the three fixed slots on a
 second row. With enough height for the header, the tile menu and Close each
@@ -59,8 +59,9 @@ available actions.
 Child terminals also show the sidebar’s robot mark, named Worker, including after takeover.
 Review-loop reviewers use the lens variant named Reviewer; authors and other children keep Worker.
 Double-clicking the title bar toggles maximize. Right-click on its background
-opens the tile panel at the pointer. Wide terminal headers leave room for
-this beside the window controls. Shift+F10 and the Context Menu key open the
+opens the tile panel at the pointer. Wide terminal headers leave 24px of background
+between the tile menu and Maximize/Restore for right-clicks, double-clicks
+and dragging. Shift+F10 and the Context Menu key open the
 panel from an enabled title-bar control. Pointer and keyboard context-menu
 input on a disabled control preserve selection, focus and any open menu.
 The panel matches the sidebar panels: commands on the left, state and reason,

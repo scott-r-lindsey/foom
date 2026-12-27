@@ -596,6 +596,27 @@ test("tile drag drops replace, split every edge, swap and move without reattachm
   await page.screenshot({ path: evidencePath("foom-133-tiles.png") });
 });
 
+test("terminal controls hug the right edge and leave title gestures on their left", async (context) => {
+  const app = await launchApp(context, { fixture: "running-shell" });
+  const page = await boardPage(app);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await sizeTileBoard(app, page);
+  await page.evaluate(() => window.desktop.appMenu.execute("split-right"));
+  await expect(page.locator(".terminal-tile")).toHaveCount(2);
+  const tile = page.locator('.terminal-tile[data-empty="false"]');
+  const title = tile.locator(".tile-title");
+  for (const maximized of ["true", "false"]) {
+    const header = await title.boundingBox();
+    const close = await title.getByRole("button", { name: "Close", exact: true }).boundingBox();
+    const controls = await title.locator(".tile-controls").boundingBox();
+    assert.ok(header && close && controls);
+    const inset = header.x + header.width - (close.x + close.width);
+    assert.ok(inset >= 0 && inset <= 5, `Close is ${inset}px from the right edge`);
+    await page.mouse.dblclick(controls.x - 12, header.y + header.height / 2);
+    await expect(tile).toHaveAttribute("data-maximized", maximized);
+  }
+});
+
 test("right-clicking the disabled Close slot leaves the other shell focused", async (context) => {
   const app = await launchApp(context, { fixture: "running-shell" });
   const page = await boardPage(app);
