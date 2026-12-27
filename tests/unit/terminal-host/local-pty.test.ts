@@ -185,11 +185,14 @@ test.skipIf(process.platform === "win32")(
         { timeout: 3000 },
       );
       expect(screen).not.toContain("MARKER_AFTER_BURST");
+      // Overrun drops the view before the last PTY chunk necessarily arrives.
+      // Wait for the headless parser to drain the burst before requesting replay.
       await vi.waitFor(async () => {
-        screen = "";
-        await app.attach(launch);
-        expect(screen).toContain("MARKER_AFTER_BURST");
+        expect((await app.screen(launch)).lines).toContain("MARKER_AFTER_BURST");
       });
+      screen = "";
+      await app.attach(launch);
+      expect(screen).toContain("MARKER_AFTER_BURST");
     } finally {
       await host.connect(client).shutdown();
     }

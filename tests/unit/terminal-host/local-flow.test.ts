@@ -1,11 +1,15 @@
 import { expect, test, vi } from "vitest";
-import { localInputRefusal } from "../../../src/terminal-host/local-sessions";
+import { LocalSessions, localInputRefusal } from "../../../src/terminal-host/local-sessions";
 import { TerminalManager } from "../../../src/terminal-host/terminal-manager";
 
 const spawn = vi.hoisted(() => vi.fn());
 vi.mock("node-pty", () => ({ spawn }));
 
-function fixture(queue: unknown[] = []) {
+vi.mock("../../../src/terminal-host/local-process-group", () => ({
+  localProcessGroup: () => ({ leaderExited: vi.fn(), stop: vi.fn().mockResolvedValue(undefined) }),
+}));
+
+function mockPty(queue: unknown[]) {
   const data = vi.fn<(chunk: string) => void>();
   const exit = vi.fn<(event: { exitCode: number }) => void>();
   const pause = vi.fn();
@@ -27,12 +31,67 @@ function fixture(queue: unknown[] = []) {
       return { dispose: vi.fn() };
     },
   });
+  return { data, exit, pause, resume };
+}
+
+function fixture(queue: unknown[] = []) {
+  const pty = mockPty(queue);
   const group = { leaderExited: vi.fn(), stop: vi.fn<() => Promise<void>>() };
   const exited = vi.fn();
   const manager = new TerminalManager(exited, {}, () => group, localInputRefusal);
   const id = manager.create({ command: "fixture", args: [], cwd: "/", cols: 80, rows: 24 });
-  return { manager, id, data, exit, pause, resume, group, exited };
+  return { manager, id, ...pty, group, exited };
 }
+
+test("a dropped local view resumes parsing and replays a later PTY chunk without an ACK", async () => {
+  const { data, exit, pause, resume } = mockPty([]);
+  const host = new LocalSessions(vi.fn());
+  const dropped = vi.fn();
+  let screen = "";
+  const app = host.connect({
+    exit: vi.fn(),
+    dropped,
+    output(_launch, _token, chunk) {
+      screen += chunk;
+      return true;
+    },
+  });
+  const launch = app.create("burst", {
+    command: "fixture",
+    args: [],
+    cwd: "/",
+    cols: 80,
+    rows: 24,
+  });
+  try {
+    await app.attach(launch);
+    // Fill the live allowance, then cross it with more data still queued for parsing.
+    data("x".repeat(262144));
+    await app.screen(launch);
+    expect(dropped).not.toHaveBeenCalled();
+    data("!");
+    data("\0".repeat(262144));
+    expect(pause).toHaveBeenCalledOnce();
+    await app.screen(launch);
+    expect(dropped).toHaveBeenCalledOnce();
+    expect(resume).toHaveBeenCalledOnce();
+
+    // A replay barrier covers only data already read from the PTY.
+    screen = "";
+    await app.attach(launch);
+    expect(screen).toContain("!");
+    expect(screen).not.toContain("MARKER_AFTER_BURST");
+    data("\r\nMARKER_AFTER_BURST\r\n");
+    await app.screen(launch);
+    expect(screen).toContain("MARKER_AFTER_BURST");
+    screen = "";
+    await app.attach(launch);
+    expect(screen).toContain("MARKER_AFTER_BURST");
+  } finally {
+    exit({ exitCode: 0 });
+    await app.shutdown();
+  }
+});
 
 test.each(["stop", "shutdown"])(
   "failed %s restores flow on queued and subsequent bursts, then retries",
