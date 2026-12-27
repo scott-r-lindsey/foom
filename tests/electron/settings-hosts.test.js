@@ -469,6 +469,10 @@ process.stdin.on('data', bytes => {
   const repository = await board.evaluate(
     async () => (await window.desktop.workspace()).repositories[0].path,
   );
+  // The repository preset only runs git init. Older Git (including Apple
+  // Git 154) needs a commit at HEAD for worktree add -b to create a branch.
+  if (initialScenario.failBootstrap)
+    gitSync(["commit", "--allow-empty", "-qm", "Fixture base"], { cwd: repository });
   gitSync(["remote", "add", "origin", "git@forge.test:team/project.git"], { cwd: repository });
   const capture = async (name) => {
     if (["partial-facts", "repositories-per-host"].includes(name)) await assertAccessible(page);
@@ -581,6 +585,23 @@ test("Failed SSH bootstraps back off while a local worktree shell starts", {
       .filter((line) => line.includes('"phase":"bootstrap"'))
       .map((line) => JSON.parse(line).host);
   await expect.poll(async () => new Set(await attempts()).size).toBe(3);
+  // Capture the main error before IPC replaces it with operation-failed.
+  await app.evaluate(({ app }) => {
+    const load = process
+      .getBuiltinModule("node:module")
+      .createRequire(app.getAppPath() + "/package.json");
+    const { Workspace } = load("./build/main/workspace/workspace.js");
+    const start = Workspace.prototype.startWorktree;
+    Workspace.prototype.startWorktree = async function (...args) {
+      Workspace.prototype.startWorktree = start;
+      try {
+        return await start.apply(this, args);
+      } catch (error) {
+        console.error("Fixture startWorktree failed:", error.stack ?? error);
+        throw error;
+      }
+    };
+  });
   // Hold the main process clock while failures settle. Slow runners must not
   // spend a retry interval between two otherwise consecutive sidebar reads.
   await app.evaluate(() => {
