@@ -365,7 +365,7 @@ Changes made in Settings are written to the same file. See the
 
 General includes **Check for updates** (on by default), **Update available** for
 notice-only channels, and a fixed **Could not check for updates.** failure message.
-A downloaded stable macOS update offers **Restart to update** and the number of
+A downloaded stable or nightly macOS update offers **Restart to update** and the number of
 running agents. Restart follows normal quit confirmation and session saving.
 See the [channel and privacy policy](../product.md#updates-603).
 
