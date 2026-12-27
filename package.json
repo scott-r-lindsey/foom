@@ -1,7 +1,7 @@
 {
   "name": "foom",
   "productName": "Foom",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A minimal Electron terminal.",
   "private": true,
   "license": "Apache-2.0",
