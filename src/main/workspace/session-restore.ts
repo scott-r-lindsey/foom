@@ -52,6 +52,7 @@ export function restoreAuthority(
 export async function runRestore(
   entries: readonly StoredSession[],
   launch: (entry: StoredSession) => Promise<void>,
+  slots = 3,
 ): Promise<void> {
   const local = entries.filter((entry) => !entry.remote);
   const parents = local.filter((entry) => entry.orchestrator !== undefined);
@@ -66,7 +67,7 @@ export async function runRestore(
   ]) {
     let next = 0;
     await Promise.all(
-      Array.from({ length: Math.min(3, group.length) }, async () => {
+      Array.from({ length: Math.min(slots, group.length) }, async () => {
         while (next < group.length) {
           const entry = group[next++];
           if (entry) {

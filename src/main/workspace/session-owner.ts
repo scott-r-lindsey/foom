@@ -78,6 +78,8 @@ export class SessionOwner {
   private readonly remoteProofs = new Map<string, (() => Promise<void>)[]>();
   private readonly verifyingRemote = new Map<string, Promise<void>>();
   private readonly activeRemote = new Map<string, Promise<void>>();
+  private readonly lastRemoteLaunch = new Map<string, number>();
+  private launchOrder = 0;
   private activeRestore: Promise<void> | undefined;
   private readonly discovery = new Map<string, Promise<readonly StoredSession[] | undefined>>();
   private readonly unavailable = new Set<string>();
@@ -585,7 +587,14 @@ export class SessionOwner {
   private async restoreRemote(eligible: StoredSession[]): Promise<void> {
     // Proofs consume no launch slots. Serialize each host independently.
     for (const [host, checks] of this.remoteProofs) {
-      if (this.discovery.has("") || this.discovery.has(host) || this.verifyingRemote.has(host))
+      // A never-launched tree may have no locator until daemon discovery.
+      // restoreWorktree resolves its placement again when the proof runs.
+      if (
+        (!host && this.discovery.size) ||
+        this.discovery.has("") ||
+        this.discovery.has(host) ||
+        this.verifyingRemote.has(host)
+      )
         continue;
       const work = (async () => {
         for (const verify of checks) {
@@ -601,14 +610,17 @@ export class SessionOwner {
         .then(() => this.drainRestore());
       this.verifyingRemote.set(host, work);
     }
-    // Refill each free slot as soon as its host finishes. A stalled reattach
-    // cannot occupy multiple slots or delay the next healthy host.
+    // Keep one slot for a local row held by a manual launch. Give hosts
+    // that have waited longest first use of the remaining slots.
+    const limit = [...this.restoreQueue.values()].some((entry) => !entry.remote) ? 2 : 3;
+    const turn = (entry: StoredSession) => this.lastRemoteLaunch.get(this.hostOf(entry)) ?? 0;
     for (const entry of eligible.sort(
-      (a, b) => Number(!!b.orchestrator) - Number(!!a.orchestrator),
+      (a, b) => turn(a) - turn(b) || Number(!!b.orchestrator) - Number(!!a.orchestrator),
     )) {
-      if (this.activeRemote.size >= 3) break;
+      if (this.activeRemote.size >= limit) break;
       const host = this.hostOf(entry);
       if (this.activeRemote.has(host)) continue;
+      this.lastRemoteLaunch.set(host, ++this.launchOrder);
       this.restoreQueue.delete(entry.id);
       this.deps.busy(entry.id, true);
       const work = runRestore([entry], (row) => this.restorePlannedEntry(row))
@@ -659,12 +671,13 @@ export class SessionOwner {
     // Local parents may queue proofs that remote children must wait for.
     const plan = eligible.filter((entry) => !entry.remote);
     if (!plan.length) return this.restoreRemote(eligible);
-    if (this.activeRemote.size) return;
+    const slots = 3 - this.activeRemote.size;
+    if (!slots) return;
     for (const entry of plan) {
       this.restoreQueue.delete(entry.id);
       this.deps.busy(entry.id, true);
     }
-    this.activeRestore = runRestore(plan, (entry) => this.restorePlannedEntry(entry))
+    this.activeRestore = runRestore(plan, (entry) => this.restorePlannedEntry(entry), slots)
       .finally(() => {
         this.activeRestore = undefined;
       })

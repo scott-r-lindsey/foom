@@ -66,7 +66,10 @@ malformed IDs, paths, agents and duplicate terminal IDs. Unregistered repositori
 Local parents reserve the full saved checkout budget immediately. Local
 checkout proofs and launches proceed before remote worktree checks. Remote
 checks run outside the launch slots after each host’s daemon reconciliation.
-Each host reattaches one session at a time within the three-launch limit.
+A checkout with no known host waits for discovery to finish before main
+looks up its placement again. Each host reattaches one session at a time.
+The scheduler gives the next free slot to the least recently served eligible
+host and reserves one of the three slots while a local row is held manually.
 A stalled host does not hold up another host’s proofs or reattachment (#1616).
 Only a successful identity check grants checkout ownership. Remote parent links,
 including links to exited children, wait for that host’s reconciliation and proofs.
@@ -84,8 +87,10 @@ startup. This metadata stays private and confers no child authority while the
 check is unproven. An otherwise eligible child starts with human access. A
 refused worktree, identity mismatch or replaced parent cannot restore the link
 or its authority. A verified same-tile re-grant can continue pending startup
-checks with the original saved identities and unused budget. An ordinary resume
-grants no authority. A manual action claiming the child cancels its pending link. A newly created or adopted checkout at the
+checks with the original saved identities and unused budget. If a check finishes
+between grants, main discards its result, releases the reservation and refuses
+the old child link. An ordinary resume grants no authority. A manual action
+claiming the child cancels its pending link. A newly created or adopted checkout at the
 same path supersedes unverified provenance and invalidates its retained child
 links. Unused checkouts with pending or unavailable proofs count toward both
 live creation capacity and the saved worktree budget. If a profile contains

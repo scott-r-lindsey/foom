@@ -686,17 +686,25 @@ export class OrchestrationAuthority {
       return current && this.pendingWorktreeProofs.get(current) === pending ? current : undefined;
     };
     for (const saved of trees) {
-      if (!currentParent()) return;
-      const tree = await this.host
-        .restoreWorktree(parent.repository, saved.path)
-        .catch(restoreWorktreeFailure);
+      const tree = currentParent()
+        ? await this.host
+            .restoreWorktree(parent.repository, saved.path)
+            .catch(restoreWorktreeFailure)
+        : undefined;
       const current = currentParent();
-      if (!current) return;
-      parent = current;
       const reserved = pending.delete(saved.path);
+      const key = locationId(saved.path);
+      if (!current) {
+        // No live grant can accept this result. Release its budget and
+        // prevent a later re-grant treating the child as a legacy checkout.
+        const retired = parent.terminalId && this.parents.get(parent.terminalId);
+        if (retired && this.pendingWorktreeProofs.get(retired) === pending)
+          retired.refusedWorktrees.add(key);
+        continue;
+      }
+      parent = current;
       const keepUnused = () =>
         this.unused(parent) + (reserved ? 0 : parent.creating) < WORKTREE_LIMIT;
-      const key = locationId(saved.path);
       const owned = parent.worktrees.get(key);
       if (owned && owned.identity !== saved.identity) {
         parent.refusedWorktrees.add(key);
