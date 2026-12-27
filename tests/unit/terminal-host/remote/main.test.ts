@@ -452,12 +452,25 @@ test("a detached inventory fixture has independent startup and orphan deadlines"
     });
     await expect(runHost(["node", "host", "--local-fixture"])).rejects.toThrow("exit");
     expect(exit).toHaveBeenLastCalledWith(1);
+    // Check the deadline before a readiness failure leaves its startup timer armed.
+    const readiness = Promise.withResolvers<never>();
+    daemon.mockClear().mockReturnValueOnce(readiness.promise);
+    exit.mockClear();
+    const starting = runHost(["node", "host", "--local-fixture"]);
+    try {
+      await vi.dynamicImportSettled();
+      expect(daemon).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(4999);
+      expect(exit).not.toHaveBeenCalled();
+      expect(() => vi.advanceTimersByTime(1)).toThrow("exit");
+      expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+    } finally {
+      // The mocked process.exit throws in the timer, leaving runHost awaiting readiness.
+      readiness.reject(new Error("readiness failed"));
+      await expect(starting).rejects.toThrow("exit");
+    }
     daemon.mockRejectedValueOnce(new Error("readiness failed"));
     await expect(runHost(["node", "host", "--local-fixture"])).rejects.toThrow("exit");
-    expect(exit).toHaveBeenLastCalledWith(1);
-    daemon.mockReturnValue(new Promise(() => {}));
-    void runHost(["node", "host", "--local-fixture"]);
-    expect(() => vi.advanceTimersByTime(5000)).toThrow("exit");
     expect(exit).toHaveBeenLastCalledWith(1);
   } finally {
     vi.unstubAllGlobals();
