@@ -422,8 +422,12 @@ function adapterKey(node: ts.Node, key: string) {
   return key;
 }
 
+function rendererPath(file: ts.SourceFile) {
+  return relative(root, file.fileName).replaceAll("\\", "/");
+}
+
 function inspect(file: ts.SourceFile) {
-  const path = relative(root, file.fileName).replaceAll("\\", "/");
+  const path = rendererPath(file);
   const allowed = { ...adapters[path] };
   const errors: string[] = [];
   function report(node: ts.Node, reason: string) {
@@ -498,19 +502,28 @@ function inspect(file: ts.SourceFile) {
   }
   return errors;
 }
-test("only query hooks read preload data and React state stays local", () => {
-  const files = program.getSourceFiles().filter((file) => {
-    const path = relative(root, file.fileName).replaceAll("\\", "/");
-    return (
-      !file.isDeclarationFile &&
-      !path.startsWith("../") &&
-      !path.includes("node_modules") &&
-      resolve(file.fileName) !== probe
-    );
-  });
-  expect(files.some((file) => file.fileName.endsWith("board-view.tsx"))).toBe(true);
-  expect(files.flatMap(inspect)).toEqual([]);
+// TypeScript resolves types lazily during inspection. Share the program but
+// check each file independently so one case never accumulates the whole scan.
+const files = program.getSourceFiles().filter((file) => {
+  const path = rendererPath(file);
+  return (
+    !file.isDeclarationFile &&
+    !path.startsWith("../") &&
+    !path.includes("node_modules") &&
+    resolve(file.fileName) !== probe
+  );
 });
+
+test("the renderer policy includes the board view", () => {
+  expect(files.some((file) => file.fileName.endsWith("board-view.tsx"))).toBe(true);
+});
+
+for (const file of files) {
+  test(`only query hooks read preload data and React state stays local in ${rendererPath(file)}`, () => {
+    expect(inspect(file)).toEqual([]);
+  });
+}
+
 test("policy catches direct, destructured and indexed bridge access, aliased effects and inferred snapshots", () => {
   const example = program.getSourceFile(probe);
   if (!example) throw new Error("Missing policy examples");
