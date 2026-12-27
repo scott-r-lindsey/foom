@@ -49,6 +49,14 @@ General offers **Always show** (default), **Never show** and **Let orchestrator
 choose** for [new children on the board](orchestration.md#child-board-placement-and-close-377).
 This display preference applies without Allow and leaves existing and restored tiles alone.
 
+Settings → General → **Review rounds** sets the default and maximum for
+new launch review loops, including PR-bound launches (integer 1–10, default 5).
+A lower positive count is allowed. Higher requests fail with
+`review_rounds_exceeded`. Running loops keep their original limit.
+A continuation that inherits review options keeps the saved count up to the
+current limit. A saved zero skips review. An explicit count overrides the saved
+count and must stay within the limit. One-shot `foom review` is unaffected.
+
 General has a **Close finished agents** switch, on by default. It closes eligible
 exited children as described in [Orchestration](orchestration.md).
 

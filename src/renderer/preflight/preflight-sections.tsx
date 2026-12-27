@@ -483,6 +483,20 @@ export function PreflightSections({
           />
         </label>
         <label className="concurrent-children">
+          Review rounds
+          <input
+            type="number"
+            min={1}
+            max={10}
+            step={1}
+            value={state.settings.reviewRounds}
+            onChange={(event) => {
+              if (event.target.validity.valid && event.target.value !== "")
+                save({ reviewRounds: Number(event.target.value) });
+            }}
+          />
+        </label>
+        <label className="concurrent-children">
           Unread child reminder (minutes; 0 turns off)
           <input
             type="number"

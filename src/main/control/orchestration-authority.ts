@@ -136,6 +136,7 @@ export class OrchestrationAuthority {
     protected readonly host: OrchestrationHost,
     protected readonly now: () => number = Date.now,
     readonly childLimit: () => number = () => 4,
+    readonly reviewLimit: () => number = () => 5,
   ) {
     this.reviewEffects = new ReviewEffects(
       {

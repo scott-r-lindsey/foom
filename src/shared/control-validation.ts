@@ -21,6 +21,7 @@ export class ControlError extends Error {
       | "invalid_request"
       | "agent_required"
       | "review_agent_required"
+      | "review_rounds_exceeded"
       | "unauthorized"
       | "forbidden"
       | "no_parent"

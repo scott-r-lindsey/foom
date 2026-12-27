@@ -110,7 +110,7 @@ See [area rules](contracts/control-previews.md#agent-previews-297).
 | `manual` | Read reference documentation about Foom, not instructions for the current task. No arguments lists sections (id, title, summary). Supply section to read plain text. Long blocks continue between lines or words. Pass nextPage back as page with the same section to continue. Offline bundled manual only. |
 | `whoami` | Call first: tells you whether you are this repository's Foom orchestrator, when your current role was granted (grantedAt), and your tools with CLI fallbacks. Only the human grants the role. If a tool is missing from your client, use its listed foom command with the same session credentials. As orchestrator, read manual section orchestrator-playbook for launch, waiting, CI and cleanup guidance. Verify handoffs against the diff or checks; you own integration and reporting to the human. Set errors to true for the error-code catalogs, or read manual section control-errors. |
 | `review` | Orchestrator only: the human grants this role, and whoami shows whether you hold it. Review an open same-repository PR read-only. authorId borrows your idle/exited author's clean checkout at the PR head; conflicts refuse without fallback. It blocks author input until Close, which checks drift and keeps the checkout. Omit authorId for detached concurrent review. Optional agent uses Settings default or agent_required. since is a full SHA; focus is quoted scope. Read read_handoff, then stop/close. Author loop unchanged. No forge writes unless postFindings is true. |
-| `launch` | Orchestrator only: the human grants this role, and whoami shows whether you hold it. Launch a child in your worktree after earlier sessions close. Give it one task, acceptance criteria and limits. Omitted agent uses the Settings default. PR bindings default to one review round. Unbound launches skip review unless options are supplied or saved. Explicit review options on unbound work default to three rounds (max 5). Set review.rounds to 0 to skip the loop. pullRequest binds before spawn. resultId is the child ID. You remain the merge gate. On host_busy, wait and retry with a new key or another host. |
+| `launch` | Orchestrator only: the human grants this role, and whoami shows whether you hold it. Launch a child in your worktree after earlier sessions close. Give it one task, acceptance criteria and limits. Omitted agent uses the Settings default. PR bindings and explicit review options use General’s Review rounds as the default and maximum (initially 5). Unbound launches skip review unless options are supplied or saved. Set review.rounds to 0 to skip the loop. pullRequest binds before spawn. resultId is the child ID. You remain the merge gate. On host_busy, wait and retry with a new key or another host. |
 | `prompt` | Orchestrator only: the human grants this role, and whoami shows whether you hold it. Send text and submit to your own child, honoring bracketed paste. Available while idle, done or working, without human review. Tag credential answers sensitive (or use send_keys): delivered text is omitted from board storage. Credential/provider attention also defaults to sensitive. Mark automatic continuation nudges automatic. At most 16 KiB UTF-8; no control characters except newline and tab. Poll operation_status after a lost response; never retry with a new key. |
 | `send_keys` | Orchestrator only: the human grants this role, and whoami shows whether you hold it. Send 1–64 logical keys to your own child without human review, including answering permission, credential and provider prompts. Every key is validated before any bytes are written. Poll operation_status after a lost response; never retry with a new key. |
 | `wait_for` | Orchestrator only: the human grants this role, and whoami shows whether you hold it. Omit ids to follow all your children and reviewers, or supply specific ids. Unread handoffs wake revision waits even when the cursor is current. Set until to handoff for unread reports, or attention to also wake for prompts and review escalations or parent waits. Use mode attention for the actionable event journal and board posts, passing cursor and boardAfter from its last response. Read report text with read_handoff. |
@@ -120,7 +120,7 @@ See [area rules](contracts/control-previews.md#agent-previews-297).
 ## Opt-in review launch (#690)
 
 The orchestrator-only `launch` tool accepts optional
-`review: {show?: boolean, rounds?: 0..5, agent?: PROVIDER, model?: string, effort?: string, focus?: string, postFindings?: boolean, parentWaitMinutes?: 1..1440}`.
+`review: {show?: boolean, rounds?: 0..10, agent?: PROVIDER, model?: string, effort?: string, focus?: string, postFindings?: boolean, parentWaitMinutes?: 1..1440}`.
 Under **Let orchestrator choose**, `review.show` controls placement for every
 reviewer in this launch only. It defaults to true and is never inherited.
 Supplying only `show` inside `review` keeps the same loop selection as omitting
@@ -135,14 +135,20 @@ including when binding a PR or continuing a checkout with saved review options.
 
 Omitting `review` on a continued checkout inherits saved options. The same
 provider, selection and prompt size checks apply as when supplying those options
-in the request. A PR binding without saved review options defaults to one round.
+in the request.
+Settings → General → **Review rounds** sets the default and maximum for
+new launch review loops, including PR-bound launches (integer 1–10, default 5).
+A lower positive count is allowed. Higher requests fail with
+`review_rounds_exceeded`. Running loops keep their original limit.
+A continuation that inherits review options keeps the saved count up to the
+current limit. A saved zero skips review. An explicit count overrides the saved
+count and must stay within the limit. One-shot `foom review` is unaffected.
 The implicit loop tries the Settings default reviewer, then the launch provider.
 The launch proceeds without automatic review if the host or providers cannot run
 it. Unbound work with no supplied or saved review options skips review.
 For a task expected to open a PR, supply an explicit positive round count.
 
-An explicit review request defaults to one round with a bound PR and three rounds
-otherwise. The author and reviewer must support resume. Explicit review options
+The author and reviewer must support resume. Explicit review options
 use the Settings default when the reviewer is omitted and return
 `review_agent_required` when that default is unset. The parent wait defaults to
 180 minutes. Posting is off by default. Set `postFindings: true` to ask the reviewer

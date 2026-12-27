@@ -113,7 +113,7 @@ legacy receipt reasons.
 
 | Error | Reason | Hint | When it applies |
 | --- | --- | --- | --- |
-| `conflict` | `review-in-progress` | `wait-for-review-or-stop` | A review round is active. Retry after the round or use `stop` to cancel the loop. `reviewRound`, when present, is an integer from 1 to 5. |
+| `conflict` | `review-in-progress` | `wait-for-review-or-stop` | A review round is active. Retry after the round or use `stop` to cancel the loop. `reviewRound`, when present, is an integer from 1 to 10. |
 | `conflict` | `session-running` | `stop-first` | The owned child must exit before it can close. |
 | `conflict` | `session-starting` | `wait-for-start` | The owned child is still starting. |
 | `conflict` | `session-exited` | | The child has exited and can no longer receive input. |

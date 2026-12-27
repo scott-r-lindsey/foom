@@ -616,9 +616,10 @@ esac
     // This fixture explicitly chooses its reviewer; production starts with no provider default.
     await evaluateSettings(
       page,
-      ({ oneShot, controlOnly, retainReviewers }) =>
+      ({ oneShot, controlOnly, retainReviewers, reviewRounds }) =>
         window.desktop.saveSetup({
           defaultAgent: "claude",
+          reviewRounds,
           ...(retainReviewers ? { closeFinishedAgents: false } : {}),
           // Control still observes the owned author. Keep board scans of
           // unrelated checkouts out of its serial forge reads.
@@ -628,6 +629,7 @@ esac
         }),
       {
         oneShot: scenario === "one-shot",
+        reviewRounds: scenario === "cap" ? 1 : 5,
         controlOnly: fixedCheckoutReview || scenario === "skip-bound",
         retainReviewers: scenario === "restart-verdicts",
       },

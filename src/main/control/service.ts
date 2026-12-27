@@ -72,6 +72,7 @@ export class ControlService {
           | "hosts"
           | "bindAutomation"
           | "childLimit"
+          | "reviewLimit"
           | "pullRequest"
           | "canHandoff"
           | "handoffMetadata"
@@ -109,6 +110,10 @@ export class ControlService {
   boardChanged(answers?: readonly BoardAnswerNotice[]): void {
     this.orchestration?.childEvents?.publish();
     if (answers) this.orchestration?.boardAnswered?.(answers);
+  }
+
+  reviewLimit(): number {
+    return this.orchestration?.reviewLimit?.() ?? 5;
   }
 
   childLimit(): number {

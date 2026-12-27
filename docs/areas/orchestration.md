@@ -177,9 +177,14 @@ the worktree options and loop state. Each round appends it once to the reviewer
 brief as JSON-quoted, untrusted scope from the orchestrator. Read-only and
 no-merge rules always apply. Restart preserves the scope without resuming a loop.
 An unbound launch without supplied or saved review options skips the loop.
-A bound PR with no saved or supplied options defaults to one round and no
-posting. An explicit review object on an unbound launch defaults to three rounds
-(maximum five).
+Settings → General → **Review rounds** sets the default and maximum for
+new launch review loops, including PR-bound launches (integer 1–10, default 5).
+A lower positive count is allowed. Higher requests fail with
+`review_rounds_exceeded`. Running loops keep their original limit.
+A continuation that inherits review options keeps the saved count up to the
+current limit. A saved zero skips review. An explicit count overrides the saved
+count and must stay within the limit. One-shot `foom review` is unaffected.
+Posting defaults to off.
 Set `rounds: 0` to skip review for the launch while keeping any PR binding.
 Both author and reviewer providers must support resume for an enabled loop. Review-enabled task prompts
 reserve the fixed author brief within the combined 16 KiB UTF-8 launch limit;

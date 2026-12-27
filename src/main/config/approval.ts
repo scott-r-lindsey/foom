@@ -100,6 +100,7 @@ const LABELS: Record<ConfigSetting, string> = {
   showNewChildren: "Show new children on the board",
   closeFinishedAgents: "Close finished agents",
   concurrentChildren: "Concurrent children per orchestrator",
+  reviewRounds: "Review rounds",
   recentRepositoryDays: "Recent repository days",
 };
 

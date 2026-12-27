@@ -36,6 +36,7 @@ export interface Settings {
   wakeIntervalMinutes: number;
   /** Starting, running and stopping children per orchestrator, integer 1–16. */
   concurrentChildren: number;
+  reviewRounds: number;
   /** User-chosen provider for omitted orchestration agent parameters; null means require one. */
   defaultAgent: string | null;
   /** Git activity window in days, integer 1–365, default 30. */

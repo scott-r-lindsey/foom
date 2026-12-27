@@ -1052,6 +1052,10 @@ test("cursor settings migration upgrades a prepared profile and imports both JSO
         .prepare("SELECT COUNT(*) AS count FROM _changes WHERE table_name='profile_settings'")
         .get()?.["count"],
     ).toBe(4);
+    const insert = raw.prepare("INSERT INTO profile_settings VALUES ('reviewRounds', ?)");
+    for (const value of ["0", "11", "1.5", "null", "true", '"5"'])
+      expect(() => insert.run(value)).toThrow(/CHECK/u);
+    insert.run("10");
     expect(() => {
       raw.exec("UPDATE profile_settings SET value='true' WHERE key='showNewChildren'");
     }).toThrow(/CHECK/u);

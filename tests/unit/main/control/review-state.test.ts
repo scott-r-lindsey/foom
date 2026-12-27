@@ -60,7 +60,7 @@ describe("review presentation and safe restore", () => {
       { ...state, focus: "" },
       { ...state, focus: 7 },
       { ...state, focus: "é".repeat(2049) },
-      { ...state, rounds: 6 },
+      { ...state, rounds: 11 },
       { ...state, round: -1 },
       { ...state, round: 4 },
       { ...state, postFindings: 1 },
@@ -94,7 +94,7 @@ describe("review presentation and safe restore", () => {
     });
     expect(restorePlan(restored, true)).toEqual([]);
     expect(readSessions([{ ...saved, parentId: undefined }])[0]?.review?.reason).toBe("restored");
-    expect(() => readSessions([{ ...saved, review: { ...state, rounds: 9 } }])).toThrow(
+    expect(() => readSessions([{ ...saved, review: { ...state, rounds: 11 } }])).toThrow(
       "Invalid review",
     );
   });

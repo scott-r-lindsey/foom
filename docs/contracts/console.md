@@ -178,7 +178,15 @@ stdin read or network call. All outcomes are silent. See [protocol 1](../agent-p
 for channel selection, exit codes and extension ownership.
 
 `foom launch --review-rounds 0` skips review for that launch, including with
-`--pull-request N`. A PR binding alone defaults to one round. Unbound launches
+`--pull-request N`.
+Settings → General → **Review rounds** sets the default and maximum for
+new launch review loops, including PR-bound launches (integer 1–10, default 5).
+A lower positive count is allowed. Higher requests fail with
+`review_rounds_exceeded`. Running loops keep their original limit.
+A continuation that inherits review options keeps the saved count up to the
+current limit. A saved zero skips review. An explicit count overrides the saved
+count and must stay within the limit. One-shot `foom review` is unaffected.
+Unbound launches
 without supplied or saved review options skip review.
 `--review-show true|false` sets placement for all reviewers in this launch under
 **Let orchestrator choose**. It defaults to true and is never inherited. By itself

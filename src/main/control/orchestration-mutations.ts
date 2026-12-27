@@ -381,23 +381,26 @@ export class OrchestrationMutations extends OrchestrationAuthority {
       params["prompt"] === undefined ? undefined : controlText(params["prompt"], PROMPT_BYTES);
     const fitsReview = prompt === undefined || Buffer.byteLength(prompt) <= REVIEW_PROMPT_BYTES;
     const configured = options ?? (reviewer ? undefined : inherited?.review);
+    const limit = this.reviewLimit();
     let review: ReviewOptions | undefined;
     if (configured && configured.rounds !== 0) {
       if (reviewer || !fitsReview) throw new ControlError("invalid_request");
+      if (options?.rounds !== undefined && options.rounds > limit)
+        throw new ControlError("review_rounds_exceeded");
       const reviewerAgent = orchestrationAgent(configured.agent, reviewerDefault, true);
       if (!(await reviewerAvailable(reviewerAgent))) throw new ControlError("invalid_request");
       review = {
         ...configured,
-        rounds: configured.rounds ?? (number === undefined ? 3 : 1),
+        rounds: Math.min(configured.rounds ?? limit, limit),
         agent: reviewerAgent,
       };
       validateSelection(agentProvider(review.agent).model, review);
     } else if (!configured && !reviewer && fitsReview && number !== undefined) {
       const preferred = reviewerDefault ?? agent;
       if (await implicitReviewerAvailable(preferred))
-        review = { rounds: 1, agent: preferred, postFindings: false };
+        review = { rounds: limit, agent: preferred, postFindings: false };
       else if (preferred !== agent && (await implicitReviewerAvailable(agent)))
-        review = { rounds: 1, agent, postFindings: false };
+        review = { rounds: limit, agent, postFindings: false };
     }
     const operation = await operations.begin(
       actor,

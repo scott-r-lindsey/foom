@@ -737,6 +737,15 @@ test("Settings shares setup controls, saves immediately and exposes planned sect
   await waitFor(() => {
     expect(source.save).toHaveBeenCalledWith({ concurrentChildren: 2 });
   });
+  const rounds = screen.getByRole("spinbutton", { name: "Review rounds" });
+  expect(rounds).toHaveProperty("value", "5");
+  const savesBeforeInvalidRounds = source.save.mock.calls.length;
+  for (const value of ["", "0", "11", "1.5"]) fireEvent.change(rounds, { target: { value } });
+  expect(source.save).toHaveBeenCalledTimes(savesBeforeInvalidRounds);
+  fireEvent.change(rounds, { target: { value: "10" } });
+  await waitFor(() => {
+    expect(source.save).toHaveBeenCalledWith({ reviewRounds: 10 });
+  });
   const reminder = screen.getByRole("spinbutton", {
     name: "Unread child reminder (minutes; 0 turns off)",
   });

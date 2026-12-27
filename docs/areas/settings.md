@@ -98,6 +98,7 @@ in the profile. Validation alone grants no approval.
 | `showNewChildren` | `"always"` (default), `"never"` or `"orchestrator"`. Legacy `true` and `false` load as `"always"` and `"never"`. Display-only, no Allow required |
 | `restoreSessions` | Boolean, default `true`; enabling through the file requires Allow |
 | `concurrentChildren` | Integer 1–16, default 4 |
+| `reviewRounds` | Integer 1–10, default 5. Default and maximum for launch review loops. Config edits apply like `concurrentChildren`. |
 | `recentRepositoryDays` | Integer 1–365, default 30 |
 
 Agent maps start empty. Existing explicit provider values load unchanged; saves add

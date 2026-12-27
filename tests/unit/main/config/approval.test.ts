@@ -19,6 +19,10 @@ const base = configPart({ ...DEFAULT_SETTINGS, agents: { claude: true, codex: tr
 
 test("only changes that weaken attention need approval", () => {
   expect(weakenings(base, base)).toEqual([]);
+  const limits = effective(base, { concurrentChildren: 8, reviewRounds: 10 });
+  expect(weakenings(base, limits)).toEqual([]);
+  expect(weakenings(limits, base)).toEqual([]);
+  expect(describe(base, effective(base, { reviewRounds: 7 }))).toContain("Review rounds");
   const quiet = effective(base, {
     sound: { ...base.sound, alerts: false, alertVolume: 0 },
     hooks: false,
@@ -116,6 +120,7 @@ test("owned files refresh only when missing or matching an earlier Foom version"
       "showNewChildren",
       "closeFinishedAgents",
       "concurrentChildren",
+      "reviewRounds",
       "defaultAgent",
       "recentRepositoryDays",
     ].sort(),

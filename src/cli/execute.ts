@@ -249,7 +249,8 @@ export async function execute(
     output(message !== code && !json && args[0] !== "pair" ? message : body, true);
     return code === "invalid_request" ||
       code === "agent_required" ||
-      code === "review_agent_required"
+      code === "review_agent_required" ||
+      code === "review_rounds_exceeded"
       ? 2
       : code === "unauthorized" ||
           code === "forbidden" ||

@@ -42,7 +42,7 @@ function readAcceptedReview(
     typeof round !== "number" ||
     !Number.isInteger(round) ||
     round < 1 ||
-    round > 5
+    round > 10
   )
     throw new Error("Invalid accepted review");
   return { reviewerId, seq, round };
@@ -550,7 +550,7 @@ function readOrchestrator(value: unknown): StoredSession["orchestrator"] {
                   (typeof verdictRound !== "number" ||
                     !Number.isInteger(verdictRound) ||
                     verdictRound < 1 ||
-                    verdictRound > 5))
+                    verdictRound > 10))
               )
                 throw new Error("Invalid closed review");
               const handoffs = storedHandoffs(record["handoffs"]);

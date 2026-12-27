@@ -16,7 +16,7 @@ export function reviewInput(
   const postFindings = data["postFindings"] === undefined ? false : data["postFindings"];
   if (
     (rounds !== undefined &&
-      (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 0 || rounds > 5)) ||
+      (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 0 || rounds > 10)) ||
     (agent !== undefined && !validAgentId(agent)) ||
     typeof postFindings !== "boolean" ||
     (data["parentWaitMinutes"] !== undefined &&
@@ -53,10 +53,9 @@ export function orchestrationAgent(
 
 export function reviewOptions(value: unknown, fallback?: string | null): ReviewOptions {
   const input = reviewInput(value);
-  if (input.rounds === 0) throw new ControlError("invalid_request");
   return {
     ...input,
-    rounds: input.rounds ?? 3,
+    rounds: input.rounds ?? 5,
     agent: orchestrationAgent(input.agent, fallback, true),
   };
 }

@@ -963,6 +963,7 @@ const validSettings: Validator<Settings> = shape({
   wakeOrchestrator: boolean,
   wakeIntervalMinutes: range(1, 1440, true),
   concurrentChildren: range(1, 16, true),
+  reviewRounds: range(1, 10, true),
   defaultAgent: either(nil, text),
   recentRepositoryDays: range(1, 365, true),
   unreadChildMinutes: range(0, 1440, true),

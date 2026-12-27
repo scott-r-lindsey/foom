@@ -154,11 +154,17 @@ Only the owning orchestrator's single-child `session_state` includes `review.foc
 `sessions` and `wait_for` omit it to keep aggregate replies within the transport budget.
 Both one-shot and loop briefs escape Unicode line and paragraph separators in
 the quoted scope so it stays on one line.
-Rounds must be 0–5. Zero skips the loop for this launch, including on a bound PR
+Settings → General → **Review rounds** sets the default and maximum for
+new launch review loops, including PR-bound launches (integer 1–10, default 5).
+A lower positive count is allowed. Higher requests fail with
+`review_rounds_exceeded`. Running loops keep their original limit.
+A continuation that inherits review options keeps the saved count up to the
+current limit. A saved zero skips review. An explicit count overrides the saved
+count and must stay within the limit. One-shot `foom review` is unaffected.
+Launch accepts integer counts from zero through that limit. Zero skips the loop for this launch, including on a bound PR
 or continued checkout with saved review options. It does not need a reviewer.
 An unbound launch with no supplied or saved review options skips review.
-A PR binding defaults to one round. An explicit review object on an unbound
-launch defaults to three rounds. Posting defaults to off. An omitted reviewer
+Posting defaults to off. An omitted reviewer
 uses the Settings default agent for explicit options. For an implicit PR review,
 Foom tries the Settings default and then the launch provider. If neither can run
 the loop on the launch host, the author launches without a review. Saved review
@@ -354,7 +360,7 @@ the discovered PR. The loop cannot silently switch to another PR.
 The same owning parent may launch a new author in its existing checkout once
 every earlier session there has exited and closed. This includes human and
 taken-over rows. The branch, PR number and review options remain attached to the
-owned worktree; omission inherits them. Main rechecks identity, membership,
+owned worktree. Omission inherits them with the round count capped at the current setting. Main rechecks identity, membership,
 capacity, live authority and absence of prior rows before spawning. An inherited
 PR is revalidated before starting an implicit loop. A verified HEAD mismatch
 refuses continuation of a used checkout. If the forge cannot resolve an inherited PR for a new implicit

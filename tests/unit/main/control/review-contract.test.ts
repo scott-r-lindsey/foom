@@ -24,21 +24,30 @@ const request = {
 
 describe("review contracts", () => {
   it("advertises the same bounded focus for launch and one-shot review", () => {
-    const tools = mcpTools(4, ["claude"]);
+    const tools = mcpTools(4, ["claude"], false, 8);
     const schema = { type: "string", minLength: 1, maxLength: 4096 };
     expect(tools.find((tool) => tool.name === "review")?.inputSchema).toMatchObject({
       properties: { focus: schema },
     });
+    expect(tools.find((tool) => tool.name === "review")?.inputSchema).not.toHaveProperty(
+      "properties.rounds",
+    );
     expect(tools.find((tool) => tool.name === "launch")?.inputSchema).toMatchObject({
       properties: {
         show: { type: "boolean", default: true },
-        review: { properties: { focus: schema, show: { type: "boolean", default: true } } },
+        review: {
+          properties: {
+            focus: schema,
+            rounds: { minimum: 0, maximum: 8 },
+            show: { type: "boolean", default: true },
+          },
+        },
       },
     });
   });
   it("defaults opt-in settings and validates all fields", () => {
     expect(reviewOptions({}, "claude")).toEqual({
-      rounds: 3,
+      rounds: 5,
       agent: "claude",
       postFindings: false,
     });
@@ -54,11 +63,10 @@ describe("review contracts", () => {
       ...[null, 1, "", "é".repeat(2049), "bad\0", "bad\u202e", " -flag"].map((focus) => ({
         focus,
       })),
-      { rounds: 0 },
       { rounds: null },
       { agent: null },
       { postFindings: null },
-      { rounds: 6 },
+      { rounds: 11 },
       { rounds: 1.5 },
       { rounds: "3" },
       { agent: "--evil" },
@@ -158,6 +166,11 @@ describe("review CLI launch flags", () => {
       postFindings: false,
     });
     expect(command(args).params["review"]).toBeUndefined();
+    const standalone = ["review", "--pull-request", "7", "--idempotency-key", "test", "--rounds"];
+    expect(() => command([...standalone, "2"])).toThrow("invalid_request");
+    expect(command([...args, "--review-rounds", "10"]).params["review"]).toMatchObject({
+      rounds: 10,
+    });
     expect(command([...args, "--review-show", "false"]).params["review"]).toEqual({ show: false });
     expect(
       command([...args, "--review-show", "true", "--review-rounds", "2"]).params["review"],
@@ -196,7 +209,7 @@ describe("review CLI launch flags", () => {
       ["--review-focus", ""],
       ["--review-focus", "é".repeat(2049)],
       ["--review-focus", "bad\u202e"],
-      ["--review-rounds", "6"],
+      ["--review-rounds", "11"],
       ["--review-rounds", "-1"],
       ["--review-post-findings", "yes"],
       ["--review-agent", "--evil"],

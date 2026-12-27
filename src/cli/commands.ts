@@ -253,7 +253,7 @@ function orchestration(name: string | undefined, words: string[]): Command {
         ...(focus === undefined ? {} : { focus }),
         ...(reviewModel === undefined ? {} : { model: reviewModel }),
         ...(reviewEffort === undefined ? {} : { effort: reviewEffort }),
-        ...(rounds === undefined ? {} : { rounds: integer(rounds, 5) }),
+        ...(rounds === undefined ? {} : { rounds: integer(rounds, 10) }),
         ...(reviewer === undefined ? {} : { agent: reviewer }),
         ...(post === undefined ? {} : { postFindings: post === "true" }),
         ...(parentWait === undefined ? {} : { parentWaitMinutes: integer(parentWait, 1440, 1) }),
