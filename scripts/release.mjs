@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { globSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
@@ -28,7 +29,20 @@ export function releaseFiles(directory, version) {
   return files;
 }
 
-export async function publishRelease({ github, context, execute = execFileSync, Publisher }) {
+// Large downloads outlast GitHub's idle connection timeout. Keep the event loop
+// running so the API client notices closed connections instead of reusing them.
+export async function runDownload(command, args) {
+  const [code, signal] = await once(spawn(command, args, { stdio: "inherit" }), "close");
+  assert.equal(code, 0, `${command} failed (${signal ?? `exit ${code}`})`);
+}
+
+export async function publishRelease({
+  github,
+  context,
+  execute = execFileSync,
+  download = runDownload,
+  Publisher,
+}) {
   const manifest = JSON.parse(readFileSync("package.json", "utf8"));
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
   assert.equal(context.eventName, "push");
@@ -69,21 +83,17 @@ export async function publishRelease({ github, context, execute = execFileSync, 
       jobs.some((job) => job.name === name && job.conclusion === "success"),
       `Missing successful ${name}`,
     );
-  execute(
-    "gh",
-    [
-      "run",
-      "download",
-      String(run.id),
-      "--name",
-      "Foom-ubuntu-24.04",
-      "--name",
-      "Foom-macos-signed",
-      "--dir",
-      "release-packages",
-    ],
-    { stdio: "inherit" },
-  );
+  await download("gh", [
+    "run",
+    "download",
+    String(run.id),
+    "--name",
+    "Foom-ubuntu-24.04",
+    "--name",
+    "Foom-macos-signed",
+    "--dir",
+    "release-packages",
+  ]);
   const files = releaseFiles("release-packages", manifest.version);
   // A retry may resume a draft, but must never mutate a published release or
   // silently accept different existing bytes (Forge otherwise skips duplicates).

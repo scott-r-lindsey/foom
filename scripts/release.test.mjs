@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { publishRelease, releaseFiles } from "./release.mjs";
+import { publishRelease, releaseFiles, runDownload } from "./release.mjs";
 
 function fixture(t) {
   const cwd = process.cwd();
@@ -58,6 +58,9 @@ function fixture(t) {
       if (command === "git" && args[0] === "rev-parse") return sha;
       return "";
     },
+    download: async (command, args) => {
+      calls.push([command, args]);
+    },
     Publisher: class {
       constructor(config) {
         assert.equal(config.draft, true);
@@ -79,6 +82,28 @@ test("release publisher consumes only tested same-commit main artifacts and crea
   assert.ok(!download[1].includes("Foom-windows-2025"));
   assert.equal(calls.at(-1)[0], "publish");
   assert.equal(calls.at(-1)[1].makeResults[0].artifacts.length, 5);
+});
+
+test("release downloads keep the event loop running and reject on failure", async () => {
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 10);
+  try {
+    await runDownload(process.execPath, ["-e", "setTimeout(() => {}, 200)"]);
+  } finally {
+    clearInterval(timer);
+  }
+  assert.ok(ticks > 0, "The event loop was blocked during the download");
+  await assert.rejects(runDownload(process.execPath, ["-e", "process.exit(3)"]), /exit 3/);
+  await assert.rejects(runDownload("foom-missing-command", []), { code: "ENOENT" });
+});
+
+test("a failed download stops before publishing", async (t) => {
+  const { options, calls } = fixture(t);
+  options.download = async () => {
+    throw new Error("download failed");
+  };
+  await assert.rejects(publishRelease(options), /download failed/);
+  assert.ok(!calls.some(([command]) => command === "publish"));
 });
 
 test("wrong tags, failed gates, missing signing, off-main runs and mismatched commits fail closed", async (t) => {
