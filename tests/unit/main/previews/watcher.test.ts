@@ -4,8 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { PreviewWatcher, scrollPosition } from "../../../../src/main/previews/watcher";
+import {
+  InventoryWatch,
+  inventoryWatchPaths,
+} from "../../../../src/main/workspace/inventory-watch";
+
 let root: string;
 const watches: {
+  directory: string;
   event: (event: fs.WatchEventType, name: string | null) => void;
   handle: EventEmitter & { close: ReturnType<typeof vi.fn> };
 }[] = [];
@@ -13,13 +19,14 @@ function fixture() {
   vi.useFakeTimers();
   root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "foom-watcher-")));
   vi.spyOn(fs, "watch").mockImplementation(
-    (_name: fs.PathLike, _options: unknown, callback?: fs.WatchListener<string>) => {
+    (directory: fs.PathLike, _options: unknown, callback?: fs.WatchListener<string>) => {
       const handle = Object.assign(new EventEmitter(), {
         close: vi.fn(),
         ref: vi.fn(),
         unref: vi.fn(),
       });
       watches.push({
+        directory: String(directory),
         event: (event, name) => {
           callback?.(event, name);
         },
@@ -178,4 +185,47 @@ test("resource recorders expire on generation replacement and close", async () =
   watcher.close();
   await current(path.join(root, "late.css"));
   expect(watcher.count).toBe(0);
+});
+
+test("late Git inventory watches outlive a missing and recreated preview", async () => {
+  const { watcher } = fixture();
+  const git = path.join(root, ".git");
+  const refs = path.join(git, "refs");
+  const heads = path.join(refs, "heads");
+  fs.mkdirSync(heads, { recursive: true });
+  const inventory = new InventoryWatch(
+    () => inventoryWatchPaths(git),
+    vi.fn(),
+    (directory, changed) =>
+      fs.watch(directory, { persistent: false }, (_event, name) => {
+        changed(name);
+      }),
+  );
+  const active = () =>
+    watches
+      .filter(({ handle }) => !handle.close.mock.calls.length)
+      .map(({ directory }) => directory);
+  const file = path.join(root, "live.html");
+  fs.writeFileSync(file, "first");
+  await watcher.record(file);
+  // Inventory discovery can finish after Electron starts counting fs.watch calls.
+  inventory.sync([{ path: root }]);
+  await inventory.whenSettled(root);
+  fs.unlinkSync(file);
+  watcher.beginGeneration();
+  await watcher.record(file);
+  expect(watcher.count).toBe(1);
+  fs.writeFileSync(file, "recreated");
+  fs.mkdirSync(path.join(root, "old"));
+  const pending = watcher.record(path.join(root, "old", "retired.css"));
+  watcher.beginGeneration();
+  await Promise.all([pending, watcher.record(file), watcher.record(path.join(root, "live.css"))]);
+  expect(active().sort()).toEqual([root, git, refs, heads]);
+  expect(watcher.count).toBe(1);
+  const closing = watcher.record(file);
+  watcher.close();
+  await closing;
+  expect(active().sort()).toEqual([git, refs, heads]);
+  inventory.dispose();
+  expect(active()).toEqual([]);
 });
